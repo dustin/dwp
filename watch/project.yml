@@ -5,6 +5,7 @@ options:
   bundleIdPrefix: pro.downwind
   deploymentTarget:
     watchOS: "10.0"
+    iOS: "17.0"
   createIntermediateGroups: true
 settings:
   base:
@@ -17,6 +18,24 @@ packages:
   DwpFeed:
     path: DwpFeed
 targets:
+  # The iPhone companion, which carries the watch app so it can be installed
+  # from the phone. The watch app still runs on its own.
+  DwpPhone:
+    type: application
+    platform: iOS
+    sources: [Phone]
+    dependencies:
+      - package: DwpFeed
+        products: [DwpFeed]
+      - target: DwpWatch
+    info:
+      path: Phone/Info.plist
+      properties:
+        CFBundleDisplayName: downwind
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app
   DwpWatch:
     type: application
     platform: watchOS
@@ -30,10 +49,11 @@ targets:
       properties:
         CFBundleDisplayName: downwind
         WKApplication: true
-        WKWatchOnly: true
+        WKRunsIndependentlyOfCompanionApp: true
+        WKCompanionAppBundleIdentifier: pro.downwind.app
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.watch
+        PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch
   DwpWidgets:
     type: app-extension
     platform: watchOS
@@ -49,4 +69,4 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.watch.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch.widgets

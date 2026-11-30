@@ -31,7 +31,11 @@ DWP_TEAM=XXXXXXXXXX nix run nixpkgs#xcodegen   # your Apple team ID
 open DwpWatch.xcodeproj
 ```
 
-In Xcode, pick the DwpWatch scheme and your watch, then Run. With a free
+In Xcode, pick the DwpWatch scheme and your watch, then Run. If Xcode can't
+see the watch, pick the **DwpPhone** scheme and your iPhone instead. That
+installs the small companion app (`Phone/`), which carries the watch app.
+Then open the iPhone's Watch app, find downwind under Available Apps, and
+tap Install. With a free
 Apple account the install lasts 7 days; a paid developer account makes
 it last a year, and TestFlight needs a paid one.
 

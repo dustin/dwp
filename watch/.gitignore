@@ -1,5 +1,6 @@
 DwpWatch.xcodeproj/
 App/Info.plist
 Widgets/Info.plist
+Phone/Info.plist
 DwpFeed/.build/
 DwpFeed/.swiftpm/
