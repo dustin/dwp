@@ -1,0 +1,113 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+/// Fetches the watch files from the CDN in front of the bucket.
+public struct FeedClient: Sendable {
+    public static let defaultBase = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/live/watch/")!
+
+    public var base: URL
+    public var session: URLSession
+
+    public init(base: URL = FeedClient.defaultBase, session: URLSession = .shared) {
+        self.base = base
+        self.session = session
+    }
+
+    public func spot(_ spot: Spot) async throws -> SpotFeed {
+        try await get("\(spot.rawValue).json")
+    }
+
+    public func summary() async throws -> Summary {
+        try await get("summary.json")
+    }
+
+    func get<T: Decodable>(_ name: String) async throws -> T {
+        var req = URLRequest(url: base.appendingPathComponent(name))
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        req.timeoutInterval = 20
+        let (data, resp) = try await session.data(for: req)
+        if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+            throw FeedError.status(http.statusCode)
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+}
+
+public enum FeedError: Error {
+    case status(Int)
+}
+
+// MARK: - Times
+
+public enum FeedTime {
+    private static func iso() -> ISO8601DateFormatter {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }
+
+    public static let hawaii = TimeZone(identifier: "Pacific/Honolulu")!
+
+    /// A feed stamp ("2026-11-30T09:50:37-10:00") as a Date.
+    public static func date(_ s: String) -> Date? { iso().date(from: s) }
+
+    /// "14:00", Hawaii time, 24-hour.
+    public static func clock(_ s: String) -> String {
+        guard let d = date(s) else { return "" }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = hawaii
+        let c = cal.dateComponents([.hour, .minute], from: d)
+        return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+    }
+
+    /// "Tue" for a "2026-12-01" day, or "Today".
+    public static func weekday(_ day: String, now: Date = Date()) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = hawaii
+        let parts = day.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3,
+              let d = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+        else { return day }
+        if cal.isDate(d, inSameDayAs: now) { return "Today" }
+        return ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][cal.component(.weekday, from: d) - 1]
+    }
+}
+
+// MARK: - Staleness
+
+/// How fresh a reading is, by the same rule as the hub's "● live":
+/// under 15 minutes is live, under an hour is stale (greyed), older is gone.
+public enum Freshness: Sendable {
+    case live, stale, gone
+
+    public init(stamp: String, now: Date = Date()) {
+        guard let d = FeedTime.date(stamp) else { self = .gone; return }
+        let age = now.timeIntervalSince(d)
+        self = age < 15 * 60 ? .live : age < 60 * 60 ? .stale : .gone
+    }
+
+    public static func minutes(_ stamp: String, now: Date = Date()) -> Int? {
+        guard let d = FeedTime.date(stamp) else { return nil }
+        return max(0, Int(now.timeIntervalSince(d) / 60))
+    }
+}
+
+// MARK: - Directions
+
+public enum Compass {
+    static let points = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+                         "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+
+    /// "NNE" for 22°.
+    public static func name(_ deg: Int) -> String {
+        points[Int((Double((deg % 360 + 360) % 360) / 22.5).rounded()) % 16]
+    }
+
+    /// An arrow for where the wind blows to (downwind), for inline text.
+    public static func downwindArrow(_ deg: Int) -> String {
+        let arrows = ["↓", "↙", "←", "↖", "↑", "↗", "→", "↘"]
+        return arrows[Int((Double((deg % 360 + 360) % 360) / 45).rounded()) % 8]
+    }
+}

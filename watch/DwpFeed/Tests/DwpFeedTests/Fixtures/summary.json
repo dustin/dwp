@@ -1,0 +1,40 @@
+{
+ "updated": "2026-11-30T09:56:36-10:00",
+ "spots": {
+  "kihei": {
+   "label": "Kīhei",
+   "now": {
+    "stamp": "2026-11-30T09:55:36-10:00",
+    "avg": 17.5,
+    "gust": 23,
+    "dir": 345,
+    "class": "magic"
+   },
+   "rating": {
+    "stamp": "2026-11-30T09:51:36-10:00",
+    "score": 7,
+    "best": true,
+    "dark": false,
+    "rec": "Kīhei"
+   }
+  },
+  "maliko": {
+   "label": "Maliko",
+   "now": {
+    "stamp": "2026-11-30T09:55:36-10:00",
+    "avg": 21.5,
+    "gust": 27,
+    "dir": 75,
+    "class": "good"
+   },
+   "rating": {
+    "stamp": "2026-11-30T09:51:36-10:00",
+    "score": 6,
+    "best": false,
+    "dark": false,
+    "rec": "Kīhei"
+   }
+  }
+ },
+ "best": "kihei"
+}
