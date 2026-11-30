@@ -15,6 +15,10 @@ Either can fail: live wind without history beats none.
 
     live-wind [--mqtt HOST[:PORT]] [--seed-cmd CMD] [--dry-run]
 
+It also writes the watch app's live/watch/{kihei,maliko,summary}.json
+(watch_feed.py), at most every WATCH_EVERY seconds, reading the published
+wind_forecast CSVs for the forecast part every FORECAST_EVERY seconds.
+
 Uploads with rclone (RCLONE_CONFIG picks the config) to $DWP_DEST
 (default s3:db.downwind.pro).
 """
@@ -31,12 +35,15 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mqtt_weather import HST, Weather  # noqa: E402
+import watch_feed  # noqa: E402
 
 DEST = (os.environ.get("DWP_DEST") or "s3:db.downwind.pro").rstrip("/") + "/"
 LIVE_KEY = "live/wind.json"
 LIVE_EVERY = 30  # at most one write per this many seconds
 LIVE_HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
                 "Cache-Control: public, max-age=30"]
+WATCH_EVERY = 60
+FORECAST_EVERY = 1800
 
 
 def log(msg):
@@ -78,23 +85,79 @@ def seed_from_cmd(weather, cmd):
     return {site: len(rows) for site, rows in by.items()}
 
 
+def upload(key, obj, dry_run=False):
+    body = gzip.compress(json.dumps(obj, separators=(",", ":")).encode(),
+                         mtime=0)
+    args = ["rclone", "rcat", DEST + key]
+    for h in LIVE_HEADERS:
+        args += ["--header-upload", h]
+    if dry_run:
+        log(f"would write {key}: {len(body)} bytes")
+        if os.environ.get("DWP_DRY_DIR"):
+            path = os.path.join(os.environ["DWP_DRY_DIR"], key)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                json.dump(obj, f, indent=1, ensure_ascii=False)
+        return
+    r = subprocess.run(args, input=body, capture_output=True)
+    if r.returncode != 0:
+        log(f"writing {key} failed: {r.stderr.decode(errors='replace').strip()}")
+
+
+class Forecasts:
+    """The published wind_forecast rows per site, re-read every FORECAST_EVERY
+    seconds; the last good read stands when a read fails."""
+
+    def __init__(self):
+        self.rows, self.read_at = {}, 0
+
+    def get(self):
+        now = time.time()
+        if now - self.read_at < FORECAST_EVERY:
+            return self.rows
+        self.read_at = now
+        for site in {s["forecast"] for s in watch_feed.SPOTS.values()}:
+            rows = []
+            for day in watch_feed.forecast_days(now):
+                key = f"wind_forecast/site={site}/day={day}/data.csv"
+                r = subprocess.run(["rclone", "cat", DEST + key], capture_output=True, timeout=60)
+                if r.returncode != 0:
+                    continue  # days ahead not published yet
+                body = r.stdout
+                if body[:2] == b"\x1f\x8b":
+                    body = gzip.decompress(body)
+                rows += watch_feed.parse_forecast(body.decode())
+            if rows:
+                self.rows[site] = rows
+            else:
+                log(f"no wind_forecast rows for {site}; keeping the last read")
+        return self.rows
+
+
+def write_watch(weather, forecasts, dry_run=False):
+    """The watch files, from what live/wind.json has plus the forecast."""
+    with weather.lock:
+        extra = {k: dict(v) for k, v in weather.extra.items()}
+        rating = weather.rating and dict(weather.rating)
+    files = watch_feed.build(weather.recent(), extra, rating, forecasts.get(), time.time())
+    for key, obj in files.items():
+        upload(key, obj, dry_run)
+
+
 def write_live(weather, dry_run=False):
     """Replace LIVE_KEY with weather's last 24 hours within LIVE_EVERY
-    seconds of each new reading."""
+    seconds of each new reading, and the watch files every WATCH_EVERY."""
+    forecasts, watched = Forecasts(), 0
     while True:
         weather.changed.wait()
         weather.changed.clear()
-        body = gzip.compress(json.dumps(weather.snapshot(), separators=(",", ":")).encode(),
-                             mtime=0)
-        args = ["rclone", "rcat", DEST + LIVE_KEY]
-        for h in LIVE_HEADERS:
-            args += ["--header-upload", h]
-        if dry_run:
-            log(f"would write {LIVE_KEY}: {len(body)} bytes")
-        else:
-            r = subprocess.run(args, input=body, capture_output=True)
-            if r.returncode != 0:
-                log(f"writing {LIVE_KEY} failed: {r.stderr.decode(errors='replace').strip()}")
+        upload(LIVE_KEY, weather.snapshot(), dry_run)
+        if time.time() - watched >= WATCH_EVERY:
+            watched = time.time()
+            try:
+                write_watch(weather, forecasts, dry_run)
+            except Exception as e:  # never let the watch files stop live/wind.json
+                log(f"writing the watch files failed: {e!r}")
         time.sleep(LIVE_EVERY)
 
 

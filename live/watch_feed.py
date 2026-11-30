@@ -1,0 +1,281 @@
+"""The watch app's feed: small per-spot JSON files next to live/wind.json.
+
+live-wind writes, at most every WATCH_EVERY seconds:
+
+    live/watch/kihei.json    Kīhei station (+ Wailea), rating, forecast, tides
+    live/watch/maliko.json   Hoʻokipa (+ Kanaha), rating, forecast, buoy lines
+    live/watch/summary.json  each spot's lead reading and the rating, for a
+                             best-bet complication
+
+The wind class (web/lib/data/wind-quality.json) and the forecast blend
+(web/lib/data/wind-forecast.json, as web/lib/components/forecast.js does it)
+are worked out here, so the watch only draws. Times are HST ISO strings;
+speeds kn; directions degrees from; ratings out of 10.
+"""
+
+import csv
+import io
+import json
+import math
+import os
+from datetime import date, datetime, timedelta, timezone
+
+from mqtt_weather import HST, tides
+
+HOUR = 3600
+DATA = os.environ.get("DWP_DATA") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "web", "lib", "data")
+RIDEABLE = {"magic", "good", "hard"}
+TREND_SPAN, TREND_STEP = 3600, 600  # the sparkline: last hour, every 10 min
+
+# Each watch spot: its stations (the first leads), the forecast and rating
+# keys, and where the sun is figured from (forecast.js SPOTS).
+SPOTS = {
+    "kihei": {"label": "Kīhei", "stations": ["kihei", "wailea"], "forecast": "kihei",
+              "rating": "kihei", "at": (20.785, -156.466)},
+    "maliko": {"label": "Maliko", "stations": ["hookipa", "kanaha"], "forecast": "hookipa",
+               "rating": "ns", "at": (20.933, -156.357)},
+}
+
+
+LABELS = {"kihei": "Kīhei", "wailea": "Wailea", "hookipa": "Hoʻokipa", "kanaha": "Kanaha"}
+
+
+def _load(name):
+    with open(os.path.join(DATA, name)) as f:
+        return json.load(f)
+
+
+QUALITY = _load("wind-quality.json")
+BLEND = _load("wind-forecast.json")["stations"]
+
+
+def hst(t):
+    return datetime.fromtimestamp(t, HST).isoformat(timespec="seconds")
+
+
+def wind_class(site, wavg, wdir):
+    """wind-quality.js windClass: a class key, or None (no table or no direction)."""
+    q = QUALITY["stations"].get(site)
+    if not q or wdir is None:
+        return None
+    deg = round(wdir) % 360
+    for r in q["ranges"]:
+        lo, hi = r["from"], r["to"]
+        if (lo <= deg <= hi) if lo <= hi else (deg >= lo or deg <= hi):
+            break
+    else:
+        return "nogo"
+    if wavg is not None and wavg < q["floor"]:
+        return "light"
+    return r["class"]
+
+
+def sun_times(day, lat, lon):
+    """forecast.js sunTimes: (rise, set) epoch seconds for a Hawaii day."""
+    rad = math.pi / 180
+    noon = datetime(day.year, day.month, day.day, 22, tzinfo=timezone.utc).timestamp()
+    n = round(noon / 86400 + 2440587.5 - 2451545 + lon / 360)
+    j = n - lon / 360
+    m = (357.5291 + 0.98560028 * j) % 360
+    c = 1.9148 * math.sin(m * rad) + 0.02 * math.sin(2 * m * rad) + 0.0003 * math.sin(3 * m * rad)
+    lam = (m + c + 180 + 102.9372) % 360
+    transit = 2451545 + j + 0.0053 * math.sin(m * rad) - 0.0069 * math.sin(2 * lam * rad)
+    decl = math.asin(math.sin(lam * rad) * math.sin(23.4397 * rad))
+    w = math.acos((math.sin(-0.833 * rad) - math.sin(lat * rad) * math.sin(decl))
+                  / (math.cos(lat * rad) * math.cos(decl))) / rad
+    to_t = lambda jd: (jd - 2440587.5) * 86400  # noqa: E731
+    return to_t(transit - w / 360), to_t(transit + w / 360)
+
+
+def _ts(s):
+    """A DuckDB CSV timestamp ('2026-11-30 00:00:00-10') as epoch seconds."""
+    s = s.strip().replace(" ", "T", 1)
+    if len(s) >= 3 and s[-3] in "+-" and s[-3:].lstrip("+-").isdigit():
+        s += ":00"
+    return datetime.fromisoformat(s).timestamp()
+
+
+def parse_forecast(text):
+    """wind_forecast rows from a published data.csv."""
+    out = []
+    for row in csv.DictReader(io.StringIO(text)):
+        try:
+            out.append({"model": row["model"], "issued": _ts(row["issued"]) if row["issued"] else None,
+                        "ts": _ts(row["ts"]), "wavg": float(row["wavg"]),
+                        "wdir": float(row["wdir"]) if row["wdir"] else None})
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
+def _mean_dir(ds):
+    s = sum(math.sin(d * math.pi / 180) for d in ds) / len(ds)
+    c = sum(math.cos(d * math.pi / 180) for d in ds) / len(ds)
+    return (math.atan2(s, c) * 180 / math.pi + 360) % 360
+
+
+def _newest_runs(rows):
+    """Each model's newest run, by hour: [(ts, {model: row})], oldest first."""
+    newest = {}
+    for r in rows:
+        if r["issued"] is not None and r["issued"] > newest.get(r["model"], -math.inf):
+            newest[r["model"]] = r["issued"]
+    by = {}
+    for r in rows:
+        if r["issued"] is not None and r["issued"] == newest.get(r["model"]):
+            by.setdefault(r["ts"], {})[r["model"]] = r
+    return sorted(by.items())
+
+
+def _blend_hour(site, models):
+    cfg = BLEND[site]
+    if not all(m in models and models[m]["wdir"] is not None for m in cfg["models"]):
+        return None
+    avg = sum(models[m]["wavg"] for m in cfg["models"]) / len(cfg["models"])
+    dm = cfg["directionModel"]
+    wdir = models[dm]["wdir"] if dm else _mean_dir([models[m]["wdir"] for m in cfg["models"]])
+    return avg, wdir
+
+
+def _hst_hour(t):
+    return datetime.fromtimestamp(t, HST).hour
+
+
+def _hst_day(t):
+    return datetime.fromtimestamp(t, HST).date()
+
+
+def forecast(site, rows, obs, now, at):
+    """forecast.js hourlyForecast + todayWindow + outlook, for the watch:
+    today's daylight hours ahead, the rideable window, coming afternoons.
+    obs are the station's readings ({t, wavg, wdir}), oldest first."""
+    cfg = BLEND[site]
+    runs = _newest_runs(rows)
+    hours = []
+    for ts, models in runs:
+        b = _blend_hour(site, models)
+        if b:
+            k = str(min(18, max(7, _hst_hour(ts))))
+            hours.append((ts, cfg["hourly"][k]["a"] + cfg["hourly"][k]["b"] * b[0], b[1]))
+    offset = 0.0
+    if obs and now - obs[-1]["t"] < HOUR and hours:
+        last = obs[-1]
+        recent = [d["wavg"] for d in obs if last["t"] - d["t"] <= HOUR / 2]
+        near = min(hours, key=lambda h: abs(h[0] - last["t"]))
+        if abs(near[0] - last["t"]) <= HOUR:
+            offset = sum(recent) / len(recent) - near[1]
+    rise, sunset = sun_times(_hst_day(now), *at)
+    ahead = []
+    for ts, wavg, wdir in hours:
+        lead = (ts - now) / HOUR
+        if lead > -1:
+            wavg += offset * math.exp(-max(0, lead) / cfg["nowcastHours"])
+        wavg = max(0.0, wavg)
+        if rise - HOUR / 2 <= ts <= sunset and ts >= now - HOUR / 2:
+            ahead.append({"ts": hst(ts), "avg": round(wavg, 1), "dir": round(wdir),
+                          "class": wind_class(site, wavg, wdir), "_t": ts})
+    ok = [h for h in ahead if h["class"] in RIDEABLE]
+    window = None
+    if ok:
+        peak = max(ok, key=lambda h: h["avg"])
+        window = {"from": ok[0]["ts"], "to": ok[-1]["ts"], "peak": peak["avg"], "peakAt": peak["ts"]}
+    days = {}
+    for ts, models in runs:
+        if 12 <= _hst_hour(ts) <= 16:
+            b = _blend_hour(site, models)
+            if b:
+                days.setdefault(_hst_day(ts), []).append(b)
+    afternoons = []
+    today = _hst_day(now)
+    for day, bs in sorted(days.items()):
+        if len(bs) < 4 or day < today or (day == today and _hst_hour(now) >= 16):
+            continue
+        wavg = cfg["afternoon"]["a"] + cfg["afternoon"]["b"] * sum(b[0] for b in bs) / len(bs)
+        wdir = _mean_dir([b[1] for b in bs])
+        afternoons.append({"day": day.isoformat(), "avg": round(wavg, 1), "dir": round(wdir),
+                           "class": wind_class(site, wavg, wdir)})
+    for h in ahead:
+        del h["_t"]
+    return {"sunrise": hst(rise), "sunset": hst(sunset), "offset": round(offset, 1),
+            "typicalError": cfg["typicalError"]["hourly"], "hours": ahead, "window": window,
+            "afternoons": afternoons[:3]}
+
+
+def _station(site, readings, label, now):
+    """A station's latest reading, class and last-hour trend, or None."""
+    if not readings:
+        return None
+    r = readings[-1]
+    trend = []
+    for k in range(TREND_SPAN // TREND_STEP, -1, -1):
+        edge = r["t"] - k * TREND_STEP
+        near = [d["wavg"] for d in readings if edge - TREND_STEP < d["t"] <= edge]
+        trend.append(round(sum(near) / len(near), 1) if near else None)
+    return {"site": site, "label": LABELS.get(site) or label or site, "stamp": hst(r["t"]), "age": round(now - r["t"]),
+            "avg": r["wavg"], "gust": r["wgust"], "lull": r["wlull"],
+            "dir": None if r["wdir"] is None else round(r["wdir"]),
+            "class": wind_class(site, r["wavg"], r["wdir"]), "trend": trend}
+
+
+def _rating(rating, side):
+    if not rating:
+        return None
+    score = rating[side]
+    other = rating["ns" if side == "kihei" else "kihei"]
+    best = rating["rec"] != "no can" and not rating.get("dark") and score >= other
+    return {"stamp": hst(rating["t"]), "score": round(score * 2.5), "best": best,
+            "dark": bool(rating.get("dark")), "rec": rating["rec"]}
+
+
+def build(recent, extra, rating, forecasts, now):
+    """{key: object} for every watch file. recent is Weather.recent(),
+    extra Weather.extra, rating Weather.rating, forecasts {site: rows}."""
+    files, summary = {}, {"updated": hst(now), "spots": {}}
+    for spot, s in SPOTS.items():
+        stations = [st for st in (_station(site, recent.get(site), (extra.get(site) or {}).get("label"), now)
+                                  for site in s["stations"]) if st]
+        lead = recent.get(s["stations"][0]) or []
+        obj = {"spot": spot, "label": s["label"], "updated": hst(now), "stations": stations,
+               "rating": _rating(rating, s["rating"]), "forecast": None}
+        rows = forecasts.get(s["forecast"])
+        if rows:
+            obj["forecast"] = forecast(s["forecast"], rows, lead, now, s["at"])
+        if spot == "kihei":
+            aux = (extra.get("kihei") or {}).get("aux2")
+            obj["tides"] = [{"ts": hst(t), "type": hl, "ft": ft} for t, hl, ft in tides(aux)]
+        else:
+            e = extra.get("hookipa") or {}
+            obj["buoy"] = [x for x in (e.get("aux1"), e.get("aux2")) if x]
+        files[f"live/watch/{spot}.json"] = obj
+        first = stations[0] if stations and stations[0]["site"] == s["stations"][0] else None
+        summary["spots"][spot] = {
+            "label": s["label"],
+            "now": first and {k: first[k] for k in ("stamp", "avg", "gust", "dir", "class")},
+            "rating": obj["rating"],
+        }
+    summary["best"] = next((k for k, v in summary["spots"].items() if v["rating"] and v["rating"]["best"]), None)
+    files["live/watch/summary.json"] = summary
+    return files
+
+
+def forecast_days(now):
+    """The Hawaii days whose forecast files the feed reads: today and the next three."""
+    today = _hst_day(now)
+    return [(today + timedelta(days=i)).isoformat() for i in range(4)]
+
+
+def _selftest():
+    assert wind_class("kihei", 18, 340) == "magic"
+    assert wind_class("kihei", 18, 5) == "good"
+    assert wind_class("kihei", 10, 340) == "light"
+    assert wind_class("kihei", 18, 90) == "nogo"
+    assert wind_class("wailea", 18, 90) is None
+    rise, sunset = sun_times(date(2026, 11, 30), 20.785, -156.466)
+    assert datetime.fromtimestamp(sunset, HST).strftime("%H") == "17"
+    assert _ts("2026-11-30 00:00:00-10") == datetime(2026, 11, 30, tzinfo=HST).timestamp()
+
+
+if __name__ == "__main__":
+    _selftest()
+    print("ok")

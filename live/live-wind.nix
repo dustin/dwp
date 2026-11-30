@@ -1,4 +1,5 @@
-# Home-manager module for live-wind: keeps live/wind.json in the bucket
+# Home-manager module for live-wind: keeps live/wind.json (and the watch
+# app's live/watch/*.json) in the bucket
 # from the weather/+ feed, as a systemd user service (Linux; it runs on
 # aws1, next to the broker). Imported by live/hm-module.nix. The script comes
 # from this source, not a checkout, so a dwp bump updates it.
@@ -12,8 +13,11 @@
 let
   cfg = config.services.dwp-live-wind;
   src = lib.fileset.toSource {
-    root = ./.;
-    fileset = lib.fileset.unions [ ./live-wind ./mqtt_weather.py ];
+    root = ../.;
+    fileset = lib.fileset.unions [
+      ./live-wind ./mqtt_weather.py ./watch_feed.py
+      ../web/lib/data/wind-quality.json ../web/lib/data/wind-forecast.json
+    ];
   };
   env = pkgs.writeShellApplication {
     name = "dwp-live-wind";
@@ -21,7 +25,7 @@ let
     text = ''
       export TZDIR="${pkgs.tzdata}/share/zoneinfo"
       export SSL_CERT_FILE="''${SSL_CERT_FILE:-${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt}"
-      exec python3 ${src}/live-wind "$@"
+      exec python3 ${src}/live/live-wind "$@"
     '';
   };
   command = [ (lib.getExe env) "--mqtt" cfg.mqtt ]
