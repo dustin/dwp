@@ -10,8 +10,8 @@ import WidgetKit
 @main
 struct WindWidgets: WidgetBundle {
     var body: some Widget {
-        SpotWidget(spot: .kihei)
-        SpotWidget(spot: .maliko)
+        KiheiWidget()
+        MalikoWidget()
     }
 }
 
@@ -48,18 +48,23 @@ struct Provider: TimelineProvider {
     }
 }
 
-struct SpotWidget: Widget {
-    let spot: Spot
+// Widget needs a plain init(), so one small type per spot.
+struct KiheiWidget: Widget {
+    var body: some WidgetConfiguration { spotConfiguration(.kihei) }
+}
 
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "wind-\(spot.rawValue)", provider: Provider(spot: spot)) { entry in
-            WindComplication(entry: entry)
-                .containerBackground(.clear, for: .widget)
-        }
-        .configurationDisplayName("\(spot.label) wind")
-        .description("Wind speed, direction and how good it is at \(spot.label).")
-        .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
+struct MalikoWidget: Widget {
+    var body: some WidgetConfiguration { spotConfiguration(.maliko) }
+}
+
+func spotConfiguration(_ spot: Spot) -> some WidgetConfiguration {
+    StaticConfiguration(kind: "wind-\(spot.rawValue)", provider: Provider(spot: spot)) { entry in
+        WindComplication(entry: entry)
+            .containerBackground(.clear, for: .widget)
     }
+    .configurationDisplayName("\(spot.label) wind")
+    .description("Wind speed, direction and how good it is at \(spot.label).")
+    .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
 }
 
 struct WindComplication: View {
