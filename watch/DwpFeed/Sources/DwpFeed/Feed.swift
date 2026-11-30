@@ -88,6 +88,19 @@ public enum Freshness: Sendable {
         self = age < 15 * 60 ? .live : age < 60 * 60 ? .stale : .gone
     }
 
+    /// "just now", "4 min ago", "1 h 5 min ago".
+    public static func ago(_ stamp: String, now: Date = Date()) -> String {
+        guard let m = minutes(stamp, now: now) else { return "no time" }
+        if m < 1 { return "just now" }
+        if m < 60 { return "\(m) min ago" }
+        return m % 60 == 0 ? "\(m / 60) h ago" : "\(m / 60) h \(m % 60) min ago"
+    }
+
+    /// "4 min ago · 11:38", the age and the reading's HST time.
+    public static func agoAndClock(_ stamp: String, now: Date = Date()) -> String {
+        "\(ago(stamp, now: now)) · \(FeedTime.clock(stamp))"
+    }
+
     public static func minutes(_ stamp: String, now: Date = Date()) -> Int? {
         guard let d = FeedTime.date(stamp) else { return nil }
         return max(0, Int(now.timeIntervalSince(d) / 60))

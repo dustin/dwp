@@ -39,10 +39,11 @@ struct Provider: TimelineProvider {
         Task {
             let now = Date()
             let feed = try? await FeedClient().spot(spot)
-            // A second entry at the 15-minute mark redraws the age/staleness
-            // if the next reload is late.
-            let entries = [WindEntry(date: now, spot: spot, feed: feed),
-                           WindEntry(date: now.addingTimeInterval(15 * 60), spot: spot, feed: feed)]
+            // Extra entries redraw the staleness (dimmed past 15 min, hidden
+            // past an hour) even if the next reload is late.
+            let entries = [0, 10, 15, 20, 30, 45, 60].map {
+                WindEntry(date: now.addingTimeInterval(Double($0) * 60), spot: spot, feed: feed)
+            }
             completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
         }
     }
@@ -143,7 +144,8 @@ struct WindComplication: View {
                         .foregroundStyle(classColor(s.windClass))
                 }
                 Text(detail(s)).font(.caption2).foregroundStyle(.secondary)
-                Sparkline(s.trend, color: classColor(s.windClass)).frame(height: 14)
+                age(s).font(.caption2).foregroundStyle(stale ? WindClass.hard.color : .secondary)
+                Sparkline(s.trend, color: classColor(s.windClass)).frame(height: 10)
             } else {
                 Text(entry.spot.label).font(.headline)
                 Text("No recent reading").font(.caption2).foregroundStyle(.secondary)
@@ -165,8 +167,13 @@ struct WindComplication: View {
         var parts: [String] = []
         if let g = s.gust { parts.append("gust \(kn(g))") }
         if let r = entry.feed?.rating, !r.dark { parts.append("run \(r.score)/10") }
-        if let m = Freshness.minutes(s.stamp, now: entry.date) { parts.append("\(m) min") }
         return parts.joined(separator: " · ")
+    }
+
+    /// The reading's time and a live-counting age ("11:38 · 4 min").
+    func age(_ s: Station) -> Text {
+        guard let d = FeedTime.date(s.stamp) else { return Text("") }
+        return Text("\(FeedTime.clock(s.stamp)) · \(d, style: .relative)")
     }
 }
 

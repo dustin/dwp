@@ -8,12 +8,45 @@ struct ContentView: View {
     @EnvironmentObject var store: Store
 
     var body: some View {
-        TabView {
-            ForEach(store.order) { spot in
-                SpotPage(spot: spot, feed: store.feeds[spot], now: store.now)
+        // Ticks every 10 s so ages count up while the screen is on.
+        TimelineView(.periodic(from: .now, by: 10)) { tl in
+            TabView {
+                ForEach(store.order) { spot in
+                    SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,
+                             status: FetchStatus(store: store, now: tl.date))
+                }
             }
+            .tabViewStyle(.page)
         }
-        .tabViewStyle(.page)
+    }
+}
+
+/// What the app knows about its own data: updating, failed, or current.
+struct FetchStatus {
+    var loading: Bool
+    var behind: Bool
+    var failedAt: Date?
+    var fetchedAt: Date?
+
+    @MainActor init(store: Store, now: Date) {
+        loading = store.loading
+        behind = store.behind(now: now)
+        failedAt = store.failedAt
+        fetchedAt = store.fetchedAt
+    }
+}
+
+struct StatusLine: View {
+    let status: FetchStatus
+
+    var body: some View {
+        if status.loading {
+            Label("Updating…", systemImage: "arrow.triangle.2.circlepath")
+                .font(.caption2).foregroundStyle(.secondary)
+        } else if status.failedAt != nil {
+            Label("Can't update", systemImage: "exclamationmark.triangle")
+                .font(.caption2).foregroundStyle(WindClass.hard.color)
+        }
     }
 }
 
@@ -21,12 +54,16 @@ struct SpotPage: View {
     let spot: Spot
     let feed: SpotFeed?
     let now: Date
+    let status: FetchStatus
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
+                StatusLine(status: status)
                 if let feed {
                     NowSection(feed: feed, now: now)
+                        // Off screen for a while: dim until the refresh lands.
+                        .opacity(status.behind && status.loading ? 0.4 : 1)
                     if let fc = feed.forecast {
                         Divider()
                         ForecastSection(forecast: fc)
@@ -51,14 +88,15 @@ struct NowSection: View {
     var body: some View {
         if let lead = feed.lead {
             let fresh = Freshness(stamp: lead.stamp, now: now)
-            HStack(alignment: .firstTextBaseline) {
-                Text(feed.label).font(.headline)
-                Spacer()
-                AgeLabel(stamp: lead.stamp, now: now)
-            }
+            Text(feed.label).font(.headline)
+            AgeLabel(stamp: lead.stamp, now: now)
             if fresh == .gone {
                 Text("No reading in the last hour").foregroundStyle(.secondary)
             } else {
+                if fresh == .stale {
+                    Text("Old reading").font(.caption2.weight(.semibold))
+                        .foregroundStyle(WindClass.hard.color)
+                }
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 0) {
                         HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -87,8 +125,10 @@ struct NowSection: View {
                 .font(.footnote.weight(.semibold))
         }
         ForEach(feed.stations.dropFirst()) { s in
-            Text("\(s.label) \(kn(s.avg)) kn\(s.dir.map { " " + Compass.name($0) } ?? "")")
-                .font(.footnote).foregroundStyle(.secondary)
+            if Freshness(stamp: s.stamp, now: now) != .gone {
+                Text("\(s.label) \(kn(s.avg)) kn\(s.dir.map { " " + Compass.name($0) } ?? "") · \(Freshness.ago(s.stamp, now: now))")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         if let next = feed.tides?.first(where: { (FeedTime.date($0.ts) ?? .distantPast) > now }) {
             Text("\(next.type == "H" ? "High" : "Low") \(FeedTime.clock(next.ts)) \(String(format: "%.1f", next.ft)) ft")
@@ -113,10 +153,9 @@ struct AgeLabel: View {
 
     var body: some View {
         let fresh = Freshness(stamp: stamp, now: now)
-        let mins = Freshness.minutes(stamp, now: now) ?? 0
-        Text(fresh == .live ? "● \(mins) min" : "\(mins) min ago")
+        Text(Freshness.agoAndClock(stamp, now: now))
             .font(.caption2)
-            .foregroundStyle(fresh == .live ? WindClass.good.color : .secondary)
+            .foregroundStyle(fresh == .live ? WindClass.good.color : WindClass.hard.color)
     }
 }
 

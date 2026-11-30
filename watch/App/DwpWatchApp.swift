@@ -13,9 +13,9 @@ struct DwpWatchApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
-                .task { await store.refresh() }
+                .onAppear { store.start() }
                 .onChange(of: phase) { _, p in
-                    if p == .active { Task { await store.refresh() } }
+                    if p == .active { store.start() } else { store.stop() }
                 }
         }
     }
