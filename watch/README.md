@@ -53,18 +53,16 @@ under "downwind".
 
 ## TestFlight
 
-Needs the paid Apple Developer Program. Upload the iPhone app, which carries
-the watch app:
+Needs the paid Apple Developer Program, and an Apple account signed in to
+Xcode (Settings → Accounts).
 
-1. `DWP_TEAM=<paid team ID> nix run nixpkgs#xcodegen` (Team ID is on
-   developer.apple.com → Account → Membership details).
-2. In App Store Connect, go to Apps → + → New App: platform iOS, bundle ID
-   `pro.downwind.app`, any name and SKU.
-3. In Xcode, pick the DwpPhone scheme and the "Any iOS Device" destination,
-   then Product → Archive, and in the Organizer choose Distribute App →
-   TestFlight Internal Only.
-4. Once the build finishes processing in App Store Connect, add yourself as an
-   internal tester under TestFlight. Install from the TestFlight app on the
-   iPhone, and the watch app installs from TestFlight on the watch.
-
-Bump `CURRENT_PROJECT_VERSION` in `project.yml` for every upload.
+1. Put your team ID (developer.apple.com → Account → Membership details) in
+   `watch/TEAM` and commit it. A team ID isn't secret.
+2. Once, in App Store Connect: Apps → + → New App, platform iOS, bundle ID
+   `pro.downwind.app`, any unique name and SKU.
+3. Run `watch/release`. It regenerates the project, archives the iPhone app
+   with the watch app inside, gives it a fresh build number and uploads it to
+   TestFlight (internal testing only).
+4. The first time, add yourself as an internal tester under TestFlight in App
+   Store Connect. Install from the TestFlight app on the iPhone, and the watch
+   app installs from TestFlight on the watch.
