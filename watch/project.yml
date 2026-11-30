@@ -14,6 +14,20 @@ settings:
     MARKETING_VERSION: "0.1"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
+# Explicit schemes, so Xcode shows the apps and not only the package's.
+schemes:
+  DwpPhone:
+    build:
+      targets:
+        DwpPhone: all
+    run:
+      config: Debug
+  DwpWatch:
+    build:
+      targets:
+        DwpWatch: all
+    run:
+      config: Debug
 packages:
   DwpFeed:
     path: DwpFeed
