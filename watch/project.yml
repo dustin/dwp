@@ -12,7 +12,7 @@ settings:
     DEVELOPMENT_TEAM: ${DWP_TEAM}
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.1"
-    CURRENT_PROJECT_VERSION: "1"
+    CURRENT_PROJECT_VERSION: "1"  # bump for every TestFlight upload
     SWIFT_VERSION: "5.0"
 # Explicit schemes, so Xcode shows the apps and not only the package's.
 schemes:
@@ -47,9 +47,12 @@ targets:
       properties:
         CFBundleDisplayName: downwind
         UILaunchScreen: {}
+        ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1"  # iPhone only: no iPad layout rules to meet
   DwpWatch:
     type: application
     platform: watchOS
@@ -65,9 +68,11 @@ targets:
         WKApplication: true
         WKRunsIndependentlyOfCompanionApp: true
         WKCompanionAppBundleIdentifier: pro.downwind.app
+        ITSAppUsesNonExemptEncryption: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
   DwpWidgets:
     type: app-extension
     platform: watchOS

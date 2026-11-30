@@ -50,3 +50,21 @@ under "downwind".
   under an hour they show greyed, and older ones are hidden.
 - The class and forecast blend come from the server. If `wind-quality.json`
   or `wind-forecast.json` change, the watch picks it up with no rebuild.
+
+## TestFlight
+
+Needs the paid Apple Developer Program. Upload the iPhone app, which carries
+the watch app:
+
+1. `DWP_TEAM=<paid team ID> nix run nixpkgs#xcodegen` (Team ID is on
+   developer.apple.com → Account → Membership details).
+2. In App Store Connect, go to Apps → + → New App: platform iOS, bundle ID
+   `pro.downwind.app`, any name and SKU.
+3. In Xcode, pick the DwpPhone scheme and the "Any iOS Device" destination,
+   then Product → Archive, and in the Organizer choose Distribute App →
+   TestFlight Internal Only.
+4. Once the build finishes processing in App Store Connect, add yourself as an
+   internal tester under TestFlight. Install from the TestFlight app on the
+   iPhone, and the watch app installs from TestFlight on the watch.
+
+Bump `CURRENT_PROJECT_VERSION` in `project.yml` for every upload.
