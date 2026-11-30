@@ -202,6 +202,10 @@ def forecast(site, rows, obs, now, at):
             "afternoons": afternoons[:3]}
 
 
+def _r1(v):
+    return None if v is None else round(v, 1)
+
+
 def _station(site, readings, label, now):
     """A station's latest reading, class and last-hour trend, or None."""
     if not readings:
@@ -213,7 +217,7 @@ def _station(site, readings, label, now):
         near = [d["wavg"] for d in readings if edge - TREND_STEP < d["t"] <= edge]
         trend.append(round(sum(near) / len(near), 1) if near else None)
     return {"site": site, "label": LABELS.get(site) or label or site, "stamp": hst(r["t"]), "age": round(now - r["t"]),
-            "avg": r["wavg"], "gust": r["wgust"], "lull": r["wlull"],
+            "avg": _r1(r["wavg"]), "gust": _r1(r["wgust"]), "lull": _r1(r["wlull"]),
             "dir": None if r["wdir"] is None else round(r["wdir"]),
             "class": wind_class(site, r["wavg"], r["wdir"]), "trend": trend}
 

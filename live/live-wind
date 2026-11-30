@@ -17,7 +17,7 @@ Either can fail: live wind without history beats none.
 
 It also writes the watch app's live/watch/{kihei,maliko,summary}.json
 (watch_feed.py), at most every WATCH_EVERY seconds, reading the published
-wind_forecast CSVs for the forecast part every FORECAST_EVERY seconds.
+wind_forecast CSVs (over the CDN) for the forecast part every FORECAST_EVERY seconds.
 
 Uploads with rclone (RCLONE_CONFIG picks the config) to $DWP_DEST
 (default s3:db.downwind.pro).
@@ -31,6 +31,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,6 +45,7 @@ LIVE_HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
                 "Cache-Control: public, max-age=30"]
 WATCH_EVERY = 60
 FORECAST_EVERY = 1800
+FORECAST_BASE = os.environ.get("DWP_DATA_URL") or "https://d2qwe1xndvncw9.cloudfront.net/"
 
 
 def log(msg):
@@ -119,11 +121,15 @@ class Forecasts:
         for site in {s["forecast"] for s in watch_feed.SPOTS.values()}:
             rows = []
             for day in watch_feed.forecast_days(now):
-                key = f"wind_forecast/site={site}/day={day}/data.csv"
-                r = subprocess.run(["rclone", "cat", DEST + key], capture_output=True, timeout=60)
-                if r.returncode != 0:
+                # Over the public CDN, so it needs no bucket creds (aws1's
+                # cover live/ only).
+                url = f"{FORECAST_BASE}wind_forecast/site%3D{site}/day%3D{day}/data.csv"
+                try:
+                    req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})
+                    with urllib.request.urlopen(req, timeout=60) as r:
+                        body = r.read()
+                except OSError:
                     continue  # days ahead not published yet
-                body = r.stdout
                 if body[:2] == b"\x1f\x8b":
                     body = gzip.decompress(body)
                 rows += watch_feed.parse_forecast(body.decode())
