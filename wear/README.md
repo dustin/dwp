@@ -56,8 +56,7 @@ build installs over the old one.
 Homebrew needed. The first run downloads the SDK and system image (a few GB).
 
 ```sh
-gh run download -R dustin/dwp -n downwind-pro-wear \
-  $(gh run list -R dustin/dwp -w "Wear OS" -s success -L 1 --json databaseId -q '.[0].databaseId')
+nix run ./wear#apk                   # the newest CI build's app-debug.apk
 nix run ./wear#emulator              # leave it running
 nix run ./wear#adb -- install -r app-debug.apk
 ```

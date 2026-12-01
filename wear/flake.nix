@@ -26,6 +26,18 @@
         apps = {
           # nix run ./wear#emulator
           emulator = { type = "app"; program = "${emulator}/bin/run-test-emulator"; };
+          # nix run ./wear#apk: the newest CI build's app-debug.apk, here.
+          apk = {
+            type = "app";
+            program = "${pkgs.writeShellScript "dwp-wear-apk" ''
+              set -euo pipefail
+              gh=${pkgs.gh}/bin/gh
+              run=$($gh run list -R dustin/dwp -w "Wear OS" -s success -L 1 --json databaseId -q '.[0].databaseId')
+              rm -f app-debug.apk
+              $gh run download "$run" -R dustin/dwp -n downwind-pro-wear
+              echo "app-debug.apk from run $run"
+            ''}";
+          };
           # nix run ./wear#adb -- install -r app-debug.apk
           adb = { type = "app"; program = "${pkgs.android-tools}/bin/adb"; };
         };
