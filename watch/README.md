@@ -13,6 +13,8 @@ watch" doc.
   the forecast. It refreshes on every return to the screen and every 30 s
   while there, and asks for a background refresh every 15 min from
   05:30 to 19:30 HST, which reloads the complications.
+- `Shared/` holds the spot page and its store, used by both the watch app and
+  the iPhone app (`Phone/`), which shows the same pages with a spot picker.
 - `Widgets/` holds the complications. Kīhei and Maliko each come in circular,
   corner, rectangular and inline families. The arrow points downwind; the
   circular notch marks where the wind comes from.

@@ -37,10 +37,10 @@ targets:
   DwpPhone:
     type: application
     platform: iOS
-    sources: [Phone]
+    sources: [Phone, Shared]
     dependencies:
       - package: DwpFeed
-        products: [DwpFeed]
+        products: [DwpFeed, DwpUI]
       - target: DwpWatch
     info:
       path: Phone/Info.plist
@@ -56,7 +56,7 @@ targets:
   DwpWatch:
     type: application
     platform: watchOS
-    sources: [App]
+    sources: [App, Shared]
     dependencies:
       - package: DwpFeed
         products: [DwpFeed, DwpUI]
