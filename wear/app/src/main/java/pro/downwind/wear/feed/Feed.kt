@@ -66,11 +66,15 @@ object FeedCache {
         return feed
     }
 
-    /** One fetched in the last minute, else a fresh fetch; if that fails, the last good one. */
-    suspend fun recent(spot: Spot, maxAge: Duration = Duration.ofMinutes(1)): SpotFeed? {
+    /**
+     * One fetched in the last minute, else a fresh fetch; if that fails, the
+     * last good one. With fetch false, only what's already here.
+     */
+    suspend fun recent(spot: Spot, maxAge: Duration = Duration.ofMinutes(1), fetch: Boolean = true): SpotFeed? {
         feeds[spot]?.let { (at, feed) ->
-            if (Duration.between(at, Instant.now()) < maxAge) return feed
+            if (!fetch || Duration.between(at, Instant.now()) < maxAge) return feed
         }
+        if (!fetch) return null
         return try {
             fetch(spot)
         } catch (e: Exception) {
@@ -89,8 +93,9 @@ object FeedCache {
     }
 
     /** Like recent(), for summary.json. */
-    suspend fun recentSummary(maxAge: Duration = Duration.ofMinutes(1)): Summary? {
-        summary?.let { (at, s) -> if (Duration.between(at, Instant.now()) < maxAge) return s }
+    suspend fun recentSummary(maxAge: Duration = Duration.ofMinutes(1), fetch: Boolean = true): Summary? {
+        summary?.let { (at, s) -> if (!fetch || Duration.between(at, Instant.now()) < maxAge) return s }
+        if (!fetch) return null
         return try {
             fetchSummary()
         } catch (e: Exception) {

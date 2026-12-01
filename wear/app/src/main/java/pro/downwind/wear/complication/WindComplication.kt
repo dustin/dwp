@@ -25,6 +25,7 @@ import androidx.wear.watchface.complications.datasource.TimeInterval
 import androidx.wear.watchface.complications.datasource.TimelineEntry
 import pro.downwind.wear.Pages
 import pro.downwind.wear.feed.Compass
+import pro.downwind.wear.feed.Daylight
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Freshness
@@ -44,8 +45,10 @@ import java.util.concurrent.TimeUnit
 
 abstract class WindComplication(private val spot: Spot) : SuspendingTimelineComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationDataTimeline? {
-        val lead = FeedCache.recent(spot)?.lead
-        return Complications.timeline(spot, lead, request.complicationType, Instant.now(), Pages.tap(this, spot.file))
+        val now = Instant.now()
+        // Overnight, no fetch: only what the app or a tile last got.
+        val lead = FeedCache.recent(spot, fetch = Daylight.on(now))?.lead
+        return Complications.timeline(spot, lead, request.complicationType, now, Pages.tap(this, spot.file))
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? {

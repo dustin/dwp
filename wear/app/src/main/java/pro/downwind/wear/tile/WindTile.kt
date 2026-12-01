@@ -21,6 +21,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
 import pro.downwind.wear.Pages
 import pro.downwind.wear.feed.Compass
+import pro.downwind.wear.feed.Daylight
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.Freshness
 import pro.downwind.wear.feed.Spot
@@ -86,7 +87,7 @@ object WindTiles {
         return TileBuilders.Tile.Builder()
             .setResourcesVersion(RES_VERSION)
             .setTileTimeline(timeline.build())
-            .setFreshnessIntervalMillis(15 * 60 * 1000L)
+            .setFreshnessIntervalMillis(Daylight.wait(now, Duration.ofMinutes(15)).toMillis())
             .build()
     }
 

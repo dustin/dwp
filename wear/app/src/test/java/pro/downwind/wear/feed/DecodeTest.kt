@@ -50,6 +50,16 @@ class DecodeTest {
     }
 
     @Test
+    fun daylight() {
+        val at = { s: String -> FeedTime.instant(s)!! }
+        assertEquals(true, Daylight.on(at("2026-12-01T05:30:00-10:00")))
+        assertEquals(false, Daylight.on(at("2026-12-01T19:31:00-10:00")))
+        assertEquals(at("2026-12-02T05:30:00-10:00"), Daylight.nextStart(at("2026-12-01T20:00:00-10:00")))
+        assertEquals(at("2026-12-01T05:30:00-10:00"), Daylight.nextStart(at("2026-12-01T03:00:00-10:00")))
+        assertEquals(Duration.ofMinutes(15), Daylight.wait(at("2026-12-01T12:00:00-10:00"), Duration.ofMinutes(15)))
+    }
+
+    @Test
     fun tideHeight() {
         val t = fixture("kihei").tide!!
         val prev = FeedTime.instant(t.prev!!.ts)!!

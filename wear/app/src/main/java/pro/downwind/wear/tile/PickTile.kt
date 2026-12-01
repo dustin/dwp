@@ -15,11 +15,13 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
 import pro.downwind.wear.Pages
 import pro.downwind.wear.complication.PickData
+import pro.downwind.wear.feed.Daylight
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Pick
 import pro.downwind.wear.feed.argbOrGrey
 import pro.downwind.wear.feed.kn
+import java.time.Duration
 import java.time.Instant
 
 /**
@@ -53,7 +55,7 @@ class PickTile : TileService() {
         return TileBuilders.Tile.Builder()
             .setResourcesVersion(RES_VERSION)
             .setTileTimeline(timeline)
-            .setFreshnessIntervalMillis(30 * 60 * 1000L)
+            .setFreshnessIntervalMillis(Daylight.wait(now, Duration.ofMinutes(30)).toMillis())
             .build()
     }
 

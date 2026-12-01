@@ -14,6 +14,7 @@ import androidx.wear.watchface.complications.datasource.SuspendingTimelineCompli
 import androidx.wear.watchface.complications.datasource.TimeInterval
 import androidx.wear.watchface.complications.datasource.TimelineEntry
 import pro.downwind.wear.Pages
+import pro.downwind.wear.feed.Daylight
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Pick
@@ -32,7 +33,7 @@ import java.time.Instant
 class PickComplication : SuspendingTimelineComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationDataTimeline? {
         val now = Instant.now()
-        val pick = FeedCache.recentSummary()?.pick
+        val pick = FeedCache.recentSummary(fetch = Daylight.on(now))?.pick
         val today = pick?.takeIf { it.isToday(now) }
         val tap = Pages.tap(this, Pages.PICK)
         val default = PickData.data(today, request.complicationType, tap) ?: return null

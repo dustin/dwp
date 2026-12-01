@@ -64,6 +64,10 @@ written down: when a feature changes in one app, change it in the other
   or marked old past 15 min and blank past an hour. Apple Watch:
   circular, corner, rectangular, inline complications. Wear OS: ranged
   value, short text and long text complications, plus a tile per spot.
+- Fresh data in the app reloads all complications. Background reloads run
+  only 05:30–19:30 HST (wind every 15 min, the pick every 30); overnight
+  they wait for 05:30. On Wear OS the complications don't fetch overnight
+  and tiles wait for 05:30 unless opened.
 - Tapping a complication opens its own page: a spot's wind goes to that
   spot, Today's pick to the pick page (Wear OS tiles too). Opening the app
   normally starts on the pick page.
