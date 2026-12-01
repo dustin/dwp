@@ -217,9 +217,8 @@ private fun ScalingLazyListScope.forecastItems(forecast: Forecast, now: Instant)
     } else {
         forecast.afternoons.forEach { a ->
             item {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    T(FeedTime.weekday(a.day, now), Small, modifier = Modifier.weight(1f))
-                    T("${kn(a.avg)} kn ${a.dir}° ", Small)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    T("${FeedTime.weekday(a.day, now)}  ${kn(a.avg)} kn ${a.dir}° ", Small)
                     ClassBadge(a.windClass)
                 }
             }
@@ -248,8 +247,8 @@ private fun HourRow(h: ForecastHour, top: Double) {
 /** A coming day: its afternoon, a strip of each daylight hour's class, and the rideable window. */
 @Composable
 fun DaySection(day: ForecastDay, now: Instant) = Section {
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        T(FeedTime.weekday(day.day, now), Small, bold = true, modifier = Modifier.weight(1f))
+    T(FeedTime.weekday(day.day, now), Small, bold = true, modifier = Modifier.padding(top = 4.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
         day.afternoon?.let { a ->
             T("${kn(a.avg)} kn ${a.dir}° ", Small)
             ClassBadge(a.windClass)
@@ -282,7 +281,7 @@ fun ClassStrip(hours: List<ForecastHour>) {
         // it's within two cells of an end).
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth()) {
-                T(FeedTime.clock(hours.first().ts), 9.sp, Secondary, modifier = Modifier.weight(1f))
+                T(FeedTime.clock(hours.first().ts), 9.sp, Secondary, modifier = Modifier.weight(1f), align = TextAlign.Start)
                 T(FeedTime.clock(hours.last().ts), 9.sp, Secondary)
             }
             val i = hours.indexOfFirst { FeedTime.clock(it.ts) == "12:00" }
@@ -323,10 +322,7 @@ fun TideSection(tide: TideInfo, now: Instant) = Section {
         T(enoughLine(tide, enough, h.ft, now), Small, if (h.ft >= enough) LiveColor else OldColor, bold = true)
     }
     tide.upcoming(now).take(2).forEach { t ->
-        Row(Modifier.fillMaxWidth()) {
-            T(if (t.high) "High" else "Low", Small, modifier = Modifier.weight(1f))
-            T("${FeedTime.clock(t.ts)}  ${one(t.ft)} ft", Small)
-        }
+        T("${if (t.high) "High" else "Low"} ${FeedTime.clock(t.ts)} · ${one(t.ft)} ft", Small)
     }
 }
 
@@ -395,19 +391,15 @@ fun SwellSection(buoys: List<Buoy>, now: Instant) = Section {
     buoys.forEach { b ->
         val stamp = b.stamp
         if (stamp != null && !offline(b, stamp, now)) {
-            Row(Modifier.fillMaxWidth()) {
-                T(b.label, Small, bold = true, modifier = Modifier.weight(1f))
-                T(swellLine(b.heightFt, b.period, b.dir), Small)
-            }
+            T(b.label, Small, bold = true, modifier = Modifier.padding(top = 2.dp))
+            T(swellLine(b.heightFt, b.period, b.dir), Small)
             T(Freshness.agoAndClock(stamp, now), Tiny, Secondary)
             (b.swells ?: emptyList()).drop(1).forEach { s ->
                 T(swellLine(s.heightFt, s.period, s.dir), Tiny, Secondary)
             }
         } else {
-            Row(Modifier.fillMaxWidth()) {
-                T(b.label, Small, bold = true, modifier = Modifier.weight(1f))
-                T(stamp?.let { "offline since ${Freshness.ago(it, now)}" } ?: "offline", Small, BadColor)
-            }
+            T(b.label, Small, bold = true, modifier = Modifier.padding(top = 2.dp))
+            T(stamp?.let { "offline since ${Freshness.ago(it, now)}" } ?: "offline", Small, BadColor)
         }
     }
 }
