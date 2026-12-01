@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Downwind Pro</string>
+    <string name="kihei_wind">Kīhei wind</string>
+    <string name="maliko_wind">Maliko wind</string>
+</resources>

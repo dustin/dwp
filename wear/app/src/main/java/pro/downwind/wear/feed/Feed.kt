@@ -1,0 +1,174 @@
+package pro.downwind.wear.feed
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import java.net.HttpURLConnection
+import java.net.URL
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** Fetches the watch files from the CDN in front of the bucket. */
+object FeedClient {
+    const val BASE = "https://d2qwe1xndvncw9.cloudfront.net/live/watch/"
+
+    val json = Json {
+        ignoreUnknownKeys = true
+        // A class or spot the app doesn't know yet reads as none, not a failure.
+        coerceInputValues = true
+    }
+
+    fun decode(text: String): SpotFeed = json.decodeFromString(SpotFeed.serializer(), text)
+
+    suspend fun spot(spot: Spot): SpotFeed = withContext(Dispatchers.IO) {
+        val conn = URL(BASE + spot.file + ".json").openConnection() as HttpURLConnection
+        try {
+            conn.useCaches = false
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 20_000
+            val code = conn.responseCode
+            if (code != 200) throw FeedError("HTTP $code")
+            decode(conn.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
+class FeedError(message: String) : Exception(message)
+
+/**
+ * The last good feed per spot, shared by the app, its tiles and its
+ * complications (all one process), so they don't each fetch the same file
+ * within a minute.
+ */
+object FeedCache {
+    private val feeds = ConcurrentHashMap<Spot, Pair<Instant, SpotFeed>>()
+
+    suspend fun fetch(spot: Spot): SpotFeed {
+        val feed = FeedClient.spot(spot)
+        feeds[spot] = Instant.now() to feed
+        return feed
+    }
+
+    /** One fetched in the last minute, else a fresh fetch; if that fails, the last good one. */
+    suspend fun recent(spot: Spot, maxAge: Duration = Duration.ofMinutes(1)): SpotFeed? {
+        feeds[spot]?.let { (at, feed) ->
+            if (Duration.between(at, Instant.now()) < maxAge) return feed
+        }
+        return try {
+            fetch(spot)
+        } catch (e: Exception) {
+            feeds[spot]?.second
+        }
+    }
+
+    fun all(): Map<Spot, SpotFeed> = feeds.mapValues { it.value.second }
+}
+
+// Times
+
+object FeedTime {
+    val hawaii: ZoneId = ZoneId.of("Pacific/Honolulu")
+    private val clockFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(hawaii)
+
+    /** A feed stamp ("2026-11-30T09:50:37-10:00") as an Instant. */
+    fun instant(s: String?): Instant? =
+        s?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+
+    /** "14:00", Hawaii time, 24-hour. */
+    fun clock(s: String): String = instant(s)?.let { clockFormat.format(it) } ?: ""
+
+    /** "Tue" for a "2026-12-01" day, or "Today". */
+    fun weekday(day: String, now: Instant = Instant.now()): String {
+        val d = runCatching { LocalDate.parse(day) }.getOrNull() ?: return day
+        if (d == now.atZone(hawaii).toLocalDate()) return "Today"
+        return d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.US)
+    }
+}
+
+// Staleness
+
+/**
+ * How fresh a reading is, by the same rule as the hub's "● live": under 15
+ * minutes is live, under an hour is stale (greyed), older is gone.
+ */
+enum class Freshness {
+    LIVE, STALE, GONE;
+
+    companion object {
+        val LIVE_FOR: Duration = Duration.ofMinutes(15)
+        val STALE_FOR: Duration = Duration.ofMinutes(60)
+
+        fun of(stamp: String?, now: Instant = Instant.now()): Freshness {
+            val t = FeedTime.instant(stamp) ?: return GONE
+            val age = Duration.between(t, now)
+            return when {
+                age < LIVE_FOR -> LIVE
+                age < STALE_FOR -> STALE
+                else -> GONE
+            }
+        }
+
+        fun minutes(stamp: String?, now: Instant = Instant.now()): Int? {
+            val t = FeedTime.instant(stamp) ?: return null
+            return maxOf(0L, Duration.between(t, now).toMinutes()).toInt()
+        }
+
+        /** "just now", "4 min ago", "1 h 5 min ago". */
+        fun ago(stamp: String?, now: Instant = Instant.now()): String {
+            val m = minutes(stamp, now) ?: return "no time"
+            return when {
+                m < 1 -> "just now"
+                m < 60 -> "$m min ago"
+                m % 60 == 0 -> "${m / 60} h ago"
+                else -> "${m / 60} h ${m % 60} min ago"
+            }
+        }
+
+        /** "4 min ago · 11:38", the age and the reading's HST time. */
+        fun agoAndClock(stamp: String, now: Instant = Instant.now()): String =
+            "${ago(stamp, now)} · ${FeedTime.clock(stamp)}"
+    }
+}
+
+/** Seconds since a stamp, or null. */
+fun ageOf(stamp: String?, now: Instant): Duration? = FeedTime.instant(stamp)?.let { Duration.between(it, now) }
+
+// Directions
+
+object Compass {
+    private val points = listOf(
+        "N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+        "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW",
+    )
+
+    private fun norm(deg: Int): Double = ((deg % 360 + 360) % 360).toDouble()
+
+    /** "NNE" for 22°. */
+    fun name(deg: Int): String = points[(norm(deg) / 22.5).roundToInt() % 16]
+
+    /** An arrow for where the wind blows to (downwind), for inline text. */
+    fun downwindArrow(deg: Int): String {
+        val arrows = listOf("↓", "↙", "←", "↖", "↑", "↗", "→", "↘")
+        return arrows[(norm(deg) / 45).roundToInt() % 8]
+    }
+}
+
+/** Knots, rounded: "17", or "–". */
+fun kn(v: Double?): String = v?.roundToInt()?.toString() ?: "–"
+
+/** One decimal: "1.5". */
+fun one(v: Double): String = String.format(Locale.US, "%.1f", v)
+
+/** "3.4" for −3.4. */
+fun oneAbs(v: Double): String = one(abs(v))

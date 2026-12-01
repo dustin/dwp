@@ -1,0 +1,232 @@
+package pro.downwind.wear.feed
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.time.Duration
+import java.time.Instant
+import kotlin.math.PI
+import kotlin.math.cos
+
+// The live/watch/*.json files that dwp's live-wind writes (live/watch_feed.py),
+// the same ones the Apple Watch reads (watch/DwpFeed/Sources/DwpFeed/Models.swift).
+// Times are HST ISO 8601 strings with their offset, speeds kn, directions
+// degrees the wind comes from, ratings out of 10.
+
+/** A watch spot: a file of its own under live/watch/. */
+@Serializable
+enum class Spot(val file: String, val label: String) {
+    @SerialName("kihei") KIHEI("kihei", "Kīhei"),
+    @SerialName("maliko") MALIKO("maliko", "Maliko"),
+}
+
+/** The good-wind class from web/lib/data/wind-quality.json. */
+@Serializable
+enum class WindClass(val label: String, val argb: Int) {
+    @SerialName("magic") MAGIC("magic", 0xFF14B8A6.toInt()),
+    @SerialName("good") GOOD("good", 0xFF3CA951.toInt()),
+    @SerialName("hard") HARD("harder", 0xFFEFB118.toInt()),
+    @SerialName("light") LIGHT("too light", 0xFF999999.toInt()),
+    @SerialName("nogo") NOGO("no go", 0xFFE8453C.toInt());
+
+    val rideable: Boolean get() = this == MAGIC || this == GOOD || this == HARD
+}
+
+/** Grey for a reading with no class. */
+const val NO_CLASS_ARGB: Int = 0xFFAAAAAA.toInt()
+
+fun WindClass?.argbOrGrey(): Int = this?.argb ?: NO_CLASS_ARGB
+
+@Serializable
+data class SpotFeed(
+    val spot: Spot,
+    val label: String,
+    val updated: String,
+    val stations: List<Station>,
+    val rating: Rating? = null,
+    val forecast: Forecast? = null,
+    val tide: TideInfo? = null,
+    val buoys: List<Buoy>? = null,
+    /** Kīhei: the Wailea cam's water motion and vision read. */
+    val water: Water? = null,
+) {
+    /** The station that leads the page (Kīhei; Hoʻokipa), when it's reporting. */
+    val lead: Station? get() = stations.firstOrNull()
+}
+
+@Serializable
+data class Station(
+    val site: String,
+    val label: String,
+    val stamp: String,
+    val age: Int = 0,
+    val avg: Double,
+    val gust: Double? = null,
+    val lull: Double? = null,
+    val dir: Int? = null,
+    @SerialName("class") val windClass: WindClass? = null,
+    /** 10-minute averages over the last hour, oldest first; null where there was no reading. */
+    val trend: List<Double?> = emptyList(),
+)
+
+@Serializable
+data class Rating(
+    val stamp: String,
+    val score: Int,
+    val best: Boolean,
+    val dark: Boolean,
+    val rec: String,
+)
+
+@Serializable
+data class Forecast(
+    val sunrise: String,
+    val sunset: String,
+    val offset: Double = 0.0,
+    val typicalError: Double,
+    val hours: List<ForecastHour> = emptyList(),
+    val window: RideWindow? = null,
+    val afternoons: List<Afternoon> = emptyList(),
+    /** The next few days, each with its daylight hours. */
+    val days: List<ForecastDay>? = null,
+)
+
+@Serializable
+data class ForecastDay(
+    val day: String,
+    val sunrise: String,
+    val sunset: String,
+    val hours: List<ForecastHour> = emptyList(),
+    val window: RideWindow? = null,
+    val afternoon: Afternoon? = null,
+)
+
+@Serializable
+data class ForecastHour(
+    val ts: String,
+    val avg: Double,
+    val dir: Int,
+    @SerialName("class") val windClass: WindClass? = null,
+)
+
+@Serializable
+data class RideWindow(
+    val from: String,
+    val to: String,
+    val peak: Double,
+    val peakAt: String,
+)
+
+@Serializable
+data class Afternoon(
+    val day: String,
+    val avg: Double,
+    val dir: Int,
+    @SerialName("class") val windClass: WindClass? = null,
+)
+
+/** A high or low tide. */
+@Serializable
+data class Tide(
+    val ts: String,
+    /** "H" or "L". */
+    val type: String,
+    val ft: Double,
+) {
+    val high: Boolean get() = type == "H"
+}
+
+/** A spot's tide: NOAA predictions for its station, ft above MLLW. */
+@Serializable
+data class TideInfo(
+    val spot: String,
+    val station: String,
+    /** The height and direction when the file was written. */
+    val ft: Double,
+    val rising: Boolean,
+    /** The last turn before the file was written, and the next ones. */
+    val prev: Tide? = null,
+    val next: List<Tide> = emptyList(),
+    /** The height the spot needs (Kaipukaihina), whether it has it, and when that changes. */
+    val enough: Double? = null,
+    val enoughNow: Boolean? = null,
+    val enoughChange: String? = null,
+) {
+    data class Height(val ft: Double, val rising: Boolean)
+
+    /**
+     * The height at a moment, on a half-cosine between the turns either side
+     * (as web/lib/components/tides.js does), and whether it's rising.
+     */
+    fun height(at: Instant): Height? {
+        val turns = (listOfNotNull(prev) + next).mapNotNull { t -> FeedTime.instant(t.ts)?.let { it to t.ft } }
+        for ((a, b) in turns.zipWithNext()) {
+            if (a.first <= at && at <= b.first) {
+                val span = Duration.between(a.first, b.first).toMillis().toDouble()
+                val f = if (span == 0.0) 0.0 else Duration.between(a.first, at).toMillis() / span
+                return Height(a.second + (b.second - a.second) * (1 - cos(PI * f)) / 2, b.second > a.second)
+            }
+        }
+        return null
+    }
+
+    /** The turns still to come. */
+    fun upcoming(after: Instant): List<Tide> = next.filter { (FeedTime.instant(it.ts) ?: Instant.MIN) > after }
+}
+
+/**
+ * A cam's water: motion (px/s; dx < 0 toward Mākena, with a north run,
+ * > 0 toward Kīhei, against it) and the latest vision read.
+ */
+@Serializable
+data class Water(
+    val site: String,
+    val motion: Motion? = null,
+    val read: Read? = null,
+) {
+    @Serializable
+    data class Motion(
+        val stamp: String,
+        val skipped: String? = null,
+        val dx: Double? = null,
+        val toward: String? = null,
+        /** Percent of the moving water going that way. */
+        val share: Int? = null,
+        /** Fast enough toward Mākena that the finish usually carries (≤ −2 px/s). */
+        val carries: Boolean? = null,
+        /** Moving up the coast, against the run. */
+        val opposed: Boolean? = null,
+        val whitecaps: Int? = null,
+    )
+
+    @Serializable
+    data class Read(
+        val stamp: String,
+        val sea: String? = null,
+        val shorebreak: String? = null,
+        val daylight: Boolean = false,
+        val description: String? = null,
+    )
+}
+
+/**
+ * A buoy's latest report (feet, seconds, degrees it comes from) and its top
+ * swells; offline when it hasn't reported for 3 hours.
+ */
+@Serializable
+data class Buoy(
+    val site: String,
+    val label: String,
+    val offline: Boolean,
+    val stamp: String? = null,
+    val heightFt: Double? = null,
+    val period: Double? = null,
+    val dir: Int? = null,
+    val swells: List<Swell>? = null,
+)
+
+@Serializable
+data class Swell(
+    val heightFt: Double,
+    val period: Double,
+    val dir: Int,
+)

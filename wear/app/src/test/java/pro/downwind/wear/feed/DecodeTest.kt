@@ -1,0 +1,67 @@
+package pro.downwind.wear.feed
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+import java.time.Duration
+
+// The same sample feed files the Apple Watch package tests against
+// (watch/DwpFeed/Tests/DwpFeedTests/Fixtures), so both apps read one shape.
+class DecodeTest {
+    private fun fixture(name: String): SpotFeed =
+        FeedClient.decode(javaClass.classLoader!!.getResource("$name.json")!!.readText())
+
+    @Test
+    fun kihei() {
+        val f = fixture("kihei")
+        assertEquals(Spot.KIHEI, f.spot)
+        assertEquals("kihei", f.lead?.site)
+        assertEquals(WindClass.MAGIC, f.lead?.windClass)
+        assertEquals(2, f.stations.size)
+        assertNull(f.stations[1].gust) // Wailea sends no gust at times
+        assertEquals(1.5, f.tide?.enough)
+        assertEquals(4, f.tide?.next?.size)
+        assertEquals(3, f.forecast?.days?.size)
+        assertEquals(true, f.water?.motion?.carries)
+        assertEquals("choppy", f.water?.read?.sea)
+        assertEquals(7, f.rating?.score)
+    }
+
+    @Test
+    fun maliko() {
+        val f = fixture("maliko")
+        assertEquals("hookipa", f.lead?.site)
+        assertEquals(listOf("pauwela", "waimea"), f.buoys?.map { it.site })
+        assertEquals(true, f.buoys?.first()?.offline)
+        assertEquals(3, f.buoys?.last()?.swells?.size)
+        assertNull(f.tide?.enough)
+    }
+
+    @Test
+    fun tideHeight() {
+        val t = fixture("kihei").tide!!
+        val prev = FeedTime.instant(t.prev!!.ts)!!
+        val next = FeedTime.instant(t.next[0].ts)!!
+        assertEquals(t.prev!!.ft, t.height(prev)!!.ft, 0.01)
+        assertEquals(t.next[0].ft, t.height(next)!!.ft, 0.01)
+        val mid = prev.plus(Duration.between(prev, next).dividedBy(2))
+        assertEquals((t.prev!!.ft + t.next[0].ft) / 2, t.height(mid)!!.ft, 0.01)
+        assertEquals(3, t.upcoming(next).size)
+    }
+
+    @Test
+    fun timesAndCompass() {
+        assertEquals("14:05", FeedTime.clock("2026-11-30T14:05:00-10:00"))
+        assertEquals("N", Compass.name(352))
+        assertEquals("ENE", Compass.name(78))
+        assertEquals("↓", Compass.downwindArrow(0))
+        assertEquals("←", Compass.downwindArrow(90))
+        val now = FeedTime.instant("2026-11-30T10:00:00-10:00")!!
+        assertEquals(Freshness.LIVE, Freshness.of("2026-11-30T09:50:00-10:00", now))
+        assertEquals(Freshness.STALE, Freshness.of("2026-11-30T09:30:00-10:00", now))
+        assertEquals(Freshness.GONE, Freshness.of("2026-11-30T08:30:00-10:00", now))
+        assertEquals("1 h 5 min ago", Freshness.ago("2026-11-30T08:55:00-10:00", now))
+        assertNotNull(FeedTime.instant("2026-11-30T10:00:00-10:00"))
+    }
+}

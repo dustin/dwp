@@ -1,0 +1,66 @@
+# downwind.pro on Wear OS
+
+The Wear OS app, "Downwind Pro": Kīhei and Maliko conditions, a tile per
+spot, and complications, from the same `live/watch/*.json` feed as the
+Apple Watch app (`watch/`). What it shows is listed once, for both watches,
+under "Features" in [`watch/README.md`](../watch/README.md). Keep the two
+apps and that list in step.
+
+Kotlin, Compose for Wear OS, Tiles and the complications data source API.
+It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
+
+- `app/src/main/java/pro/downwind/wear/feed/` holds the feed models,
+  client, a small shared cache, and the time, staleness and compass helpers.
+  They mirror `watch/DwpFeed/Sources/DwpFeed/`.
+- `ui/` is the app: one page per spot, best bet first. Swipe sideways
+  between them; scroll or turn the crown for water, tide, swell and the
+  forecast. It refreshes on every return to the screen and every 30 s
+  while there, and after each fetch asks the tiles and complications to
+  redraw.
+- `tile/` holds a tile per spot (Kīhei wind, Maliko wind). Its timeline has
+  an entry for every 5 minutes, so the age counts up and the reading greys
+  at 15 minutes even between refreshes; the system asks again every 15.
+- `complication/` holds a complication per spot in the ranged value (speed
+  on a 0–35 kn ring), short text and long text types. Direction is always
+  in degrees, with an arrow pointing downwind. Readings 15–60 min old show
+  "~17" or "Old:", older ones "–". The long text's age counts up on its own.
+  Watch faces refresh them about every 15 minutes.
+- Tests decode the Apple Watch package's sample files
+  (`watch/DwpFeed/Tests/DwpFeedTests/Fixtures`), so both apps read one
+  shape.
+
+## Build
+
+GitHub Actions (`.github/workflows/wear.yml`) runs the tests and builds the
+APK on every push to main that touches `wear/`. The APK is the
+`downwind-pro-wear` artifact on the run's page.
+
+Locally, with the Android SDK (Android Studio, or `ANDROID_HOME` set):
+
+```sh
+cd wear
+./gradlew test assembleDebug
+```
+
+Every build is signed with the debug key in `app/debug.keystore`, so a new
+build installs over the old one.
+
+## Install on a watch
+
+Until there's a Play Store listing, install the APK over Wi-Fi with `adb`:
+
+1. On the watch: Settings → System → About → tap the build number 7 times.
+   Then Settings → Developer options → turn on ADB debugging and Wireless
+   debugging.
+2. In Wireless debugging, tap "Pair new device" and note the pairing code
+   and address, then pair and connect from a computer on the same Wi-Fi:
+
+   ```sh
+   adb pair <ip>:<pairing port>     # enter the code
+   adb connect <ip>:<port>          # the port shown on the Wireless debugging screen
+   adb install -r app-debug.apk
+   ```
+
+3. Open Downwind Pro from the app list. Add tiles by swiping to the end of
+   the tiles and tapping +; add complications by long-pressing the watch
+   face, Edit, and picking "Kīhei wind" or "Maliko wind".

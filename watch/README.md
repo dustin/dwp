@@ -22,6 +22,42 @@ watch" doc.
 A later recording mode can join this app, or ship as a second app on the
 same package.
 
+## Features (Apple Watch and Wear OS)
+
+Both watch apps show the same things. This list is the one place they're
+written down: when a feature changes in one app, change it in the other
+(the Wear OS app is in `wear/`, see `wear/README.md`) and update the list.
+
+- One page per spot, Kīhei and Maliko, best bet first; swipe between them,
+  scroll (or turn the crown) for the rest.
+- Current wind at the lead station (Kīhei; Hoʻokipa): average, gust and
+  lull, a dial with the arrow pointing downwind, direction always in degrees
+  plus compass point, the wind-class badge, and an hour's sparkline of
+  10-minute averages.
+- Every reading shows its age and HST time. Under 15 min is live, under an
+  hour is greyed and says "Old reading", older is hidden.
+- The app refreshes on every return to the screen and every 30 s while
+  there, says "Updating…" or "Can't update", and dims a page that's
+  catching up after being off screen.
+- Run rating out of 10 and "best bet", or "Dark: no run rating".
+- The second station (Wailea; Kanaha) on one line with its age.
+- Kīhei: Wailea water from the cam (drift speed and direction, share of the
+  moving water, whitecaps, "finish carries" or "against the run") and the
+  latest vision read; over 3 h old isn't shown.
+- Tide at Kaipukaihina (with the 1.5 ft enough-water line and when that
+  changes) or Kaʻa: height now from the turns, rising or falling, next two
+  turns.
+- Maliko: swell at Pauwela and Waimea with top swells; offline buoys say
+  since when.
+- Forecast: today's hours to sunset as bars with direction in degrees, the
+  rideable window and its peak, then the next 3 days with the afternoon,
+  a class strip per daylight hour (first, 12:00 and last hour labeled), and
+  that day's window; the typical forecast error.
+- On the watch face, per spot: wind speed and direction in degrees, dimmed
+  or marked old past 15 min and blank past an hour. Apple Watch:
+  circular, corner, rectangular, inline complications. Wear OS: ranged
+  value, short text and long text complications, plus a tile per spot.
+
 ## Build and install
 
 The usual way onto the watch is TestFlight (below): run `watch/release`.
