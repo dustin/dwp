@@ -44,6 +44,8 @@ public struct SpotFeed: Codable, Sendable {
     public var forecast: Forecast?
     public var tide: TideInfo?
     public var buoys: [Buoy]?
+    /// Kīhei: the Wailea cam's water motion and vision read.
+    public var water: Water?
 
     /// The station that leads the page (Kīhei; Hoʻokipa), when it's reporting.
     public var lead: Station? { stations.first }
@@ -176,6 +178,36 @@ public struct TideInfo: Codable, Sendable {
     /// The turns still to come.
     public func upcoming(after now: Date) -> [Tide] {
         next.filter { (FeedTime.date($0.ts) ?? .distantPast) > now }
+    }
+}
+
+/// A cam's water: motion (px/s; dx < 0 toward Mākena, with a north run,
+/// > 0 toward Kīhei, against it) and the latest vision read.
+public struct Water: Codable, Sendable {
+    public var site: String
+    public var motion: Motion?
+    public var read: Read?
+
+    public struct Motion: Codable, Sendable {
+        public var stamp: String
+        public var skipped: String?
+        public var dx: Double?
+        public var toward: String?
+        /// Percent of the moving water going that way.
+        public var share: Int?
+        /// Fast enough toward Mākena that the finish usually carries (≤ −2 px/s).
+        public var carries: Bool?
+        /// Moving up the coast, against the run.
+        public var opposed: Bool?
+        public var whitecaps: Int?
+    }
+
+    public struct Read: Codable, Sendable {
+        public var stamp: String
+        public var sea: String?
+        public var shorebreak: String?
+        public var daylight: Bool
+        public var description: String?
     }
 }
 

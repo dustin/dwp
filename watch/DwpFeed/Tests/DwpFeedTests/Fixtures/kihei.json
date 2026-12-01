@@ -372,5 +372,25 @@
   "enoughNow": false,
   "enoughChange": "2026-11-30T23:29:43-10:00"
  },
- "buoys": []
+ "buoys": [],
+ "water": {
+  "site": "wailea",
+  "motion": {
+   "stamp": "2026-11-30T15:01:49-10:00",
+   "skipped": null,
+   "dx": -3.4,
+   "toward": "Mākena",
+   "share": 72,
+   "carries": true,
+   "opposed": false,
+   "whitecaps": 5
+  },
+  "read": {
+   "stamp": "2026-11-30T14:51:49-10:00",
+   "sea": "choppy",
+   "shorebreak": "small",
+   "daylight": true,
+   "description": "Whitecaps offshore."
+  }
+ }
 }

@@ -38,7 +38,7 @@ TREND_SPAN, TREND_STEP = 3600, 600  # the sparkline: last hour, every 10 min
 SPOTS = {
     "kihei": {"label": "Kīhei", "stations": ["kihei", "wailea"], "forecast": "kihei",
               "rating": "kihei", "at": (20.785, -156.466),
-              "tide": ("kihei", "Kaipukaihina", 1.5), "buoys": []},
+              "tide": ("kihei", "Kaipukaihina", 1.5), "buoys": [], "water": "wailea"},
     "maliko": {"label": "Maliko", "stations": ["hookipa", "kanaha"], "forecast": "hookipa",
                "rating": "ns", "at": (20.933, -156.357),
                "tide": ("kahului", "Kaʻa", None), "buoys": [("pauwela", "Pauwela"), ("waimea", "Waimea")]},
@@ -223,6 +223,34 @@ def _window(hours):
     return {"from": ok[0]["ts"], "to": ok[-1]["ts"], "peak": peak["avg"], "peakAt": peak["ts"]}
 
 
+# MARK: water
+
+CARRIES_DX = -2  # Wailea cam px/s toward Mākena where the finish usually carries (kihei.md)
+
+
+def water(site, mo, cam):
+    """A cam's latest water motion and vision read, as the Kīhei page's cam
+    card shows them: dx px/s, < 0 toward Mākena (down the coast, with the
+    run), > 0 toward Kīhei (up the coast, against it). None without either."""
+    if not mo and not cam:
+        return None
+    obj = {"site": site, "motion": None, "read": None}
+    if mo:
+        dx = mo.get("dx")
+        obj["motion"] = {"stamp": hst(mo["t"]), "skipped": mo.get("skipped") or None,
+                         "dx": None if dx is None else round(dx, 1),
+                         "toward": None if dx is None else ("Mākena" if dx < 0 else "Kīhei"),
+                         "share": None if dx is None else round(100 * (mo["left"] if dx < 0 else 1 - mo["left"])),
+                         "carries": None if dx is None else dx <= CARRIES_DX,
+                         "opposed": None if dx is None else dx > 0,
+                         "whitecaps": mo.get("whitecaps")}
+    if cam:
+        obj["read"] = {"stamp": hst(cam["t"]), "sea": cam.get("sea") or None,
+                       "shorebreak": cam.get("shorebreak") or None,
+                       "daylight": cam.get("daylight", True), "description": cam.get("description") or None}
+    return obj
+
+
 # MARK: buoys
 
 def parse_swell(text):
@@ -344,11 +372,12 @@ def _rating(rating, side):
             "dark": bool(rating.get("dark")), "rec": rating["rec"]}
 
 
-def build(recent, extra, rating, forecasts, now, buoys=None, tides=None):
+def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None):
     """{key: object} for every watch file. recent is Weather.recent(),
     extra Weather.extra, rating Weather.rating, forecasts {site: rows},
-    buoys {site: (swell rows, partition rows)}, tides {station: extremes}."""
-    buoys, tides = buoys or {}, tides or {}
+    buoys {site: (swell rows, partition rows)}, tides {station: extremes},
+    motion and cams Weather.motion and Weather.cams."""
+    buoys, tides, motion, cams = buoys or {}, tides or {}, motion or {}, cams or {}
     files, summary = {}, {"updated": hst(now), "spots": {}}
     for spot, s in SPOTS.items():
         stations = [st for st in (_station(site, recent.get(site), (extra.get(site) or {}).get("label"), now)
@@ -362,6 +391,8 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None):
         station, tide_spot, enough = s["tide"]
         obj["tide"] = tide(station, tide_spot, enough, tides[station], now) if tides.get(station) else None
         obj["buoys"] = [buoy(site, label, *buoys.get(site, ([], [])), now) for site, label in s["buoys"]]
+        if s.get("water"):
+            obj["water"] = water(s["water"], motion.get(s["water"]), cams.get(s["water"]))
         files[f"live/watch/{spot}.json"] = obj
         first = stations[0] if stations and stations[0]["site"] == s["stations"][0] else None
         summary["spots"][spot] = {

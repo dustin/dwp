@@ -21,6 +21,8 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(f.tide?.enough, 1.5)
         XCTAssertEqual(f.tide?.next.count, 4)
         XCTAssertEqual(f.forecast?.days?.count, 3)
+        XCTAssertEqual(f.water?.motion?.carries, true)
+        XCTAssertEqual(f.water?.read?.sea, "choppy")
         XCTAssertEqual(f.rating?.score, 7)
     }
 

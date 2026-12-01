@@ -64,6 +64,10 @@ struct SpotPage: View {
                     NowSection(feed: feed, now: now)
                         // Off screen for a while: dim until the refresh lands.
                         .opacity(status.behind && status.loading ? 0.4 : 1)
+                    if let water = feed.water {
+                        Divider()
+                        WaterSection(water: water, now: now)
+                    }
                     if let tide = feed.tide {
                         Divider()
                         TideSection(tide: tide, now: now)
@@ -309,6 +313,49 @@ struct TideSection: View {
     }
 
     func ft(_ v: Double) -> String { String(format: "%.1f", v) }
+}
+
+// MARK: - Water
+
+/// The Wailea cam: which way the water is moving and how hard, and the
+/// latest vision read, each with its age. Over 3 hours old isn't shown.
+struct WaterSection: View {
+    let water: Water
+    let now: Date
+
+    var body: some View {
+        Text("Wailea water").font(.headline)
+        if let m = water.motion, let d = FeedTime.date(m.stamp), now.timeIntervalSince(d) < 3 * 3600 {
+            if let dx = m.dx, let toward = m.toward {
+                Text("\(String(format: "%.1f", abs(dx))) px/s toward \(toward)")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(m.opposed == true ? WindClass.nogo.color
+                                     : m.carries == true ? WindClass.good.color : .primary)
+                Text(motionNote(m)).font(.caption2).foregroundStyle(.secondary)
+            } else {
+                Text("Not measured\(m.skipped.map { " (\($0))" } ?? "")").font(.footnote).foregroundStyle(.secondary)
+            }
+            Text(Freshness.agoAndClock(m.stamp, now: now)).font(.caption2)
+                .foregroundStyle(Freshness(stamp: m.stamp, now: now) == .live ? Color.secondary : WindClass.hard.color)
+        }
+        if let r = water.read, let d = FeedTime.date(r.stamp), now.timeIntervalSince(d) < 3 * 3600, r.daylight {
+            let what = [r.sea, r.shorebreak.map { "shorebreak \($0)" }].compactMap { $0 }.joined(separator: ", ")
+            if !what.isEmpty { Text(what.prefix(1).uppercased() + what.dropFirst()).font(.footnote) }
+            if let desc = r.description { Text(desc).font(.caption2).foregroundStyle(.secondary) }
+            Text("Cam read \(Freshness.agoAndClock(r.stamp, now: now))").font(.caption2).foregroundStyle(.secondary)
+        }
+        if water.motion == nil && water.read == nil {
+            Text("No cam reading").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    func motionNote(_ m: Water.Motion) -> String {
+        var parts: [String] = []
+        if let s = m.share { parts.append("\(s)% of the moving water") }
+        if let w = m.whitecaps { parts.append("\(w) whitecap\(w == 1 ? "" : "s")") }
+        if m.opposed == true { parts.append("against the run") } else if m.carries == true { parts.append("finish carries") }
+        return parts.joined(separator: " · ")
+    }
 }
 
 // MARK: - Swell

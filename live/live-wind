@@ -210,8 +210,11 @@ def write_watch(weather, sources, dry_run=False):
     with weather.lock:
         extra = {k: dict(v) for k, v in weather.extra.items()}
         rating = weather.rating and dict(weather.rating)
+        motion = {k: dict(v) for k, v in weather.motion.items()}
+        cams = {k: dict(v) for k, v in weather.cams.items()}
     files = watch_feed.build(weather.recent(), extra, rating, forecasts.get(), time.time(),
-                             buoys=buoys.get(), tides=tides.get())
+                             buoys=buoys.get(), tides=tides.get(),
+                             motion=motion, cams=cams)
     for key, obj in files.items():
         upload(key, obj, dry_run)
 
