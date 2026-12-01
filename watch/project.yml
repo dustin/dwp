@@ -45,7 +45,7 @@ targets:
     info:
       path: Phone/Info.plist
       properties:
-        CFBundleDisplayName: downwind
+        CFBundleDisplayName: Downwind Pro
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
     settings:
@@ -64,7 +64,7 @@ targets:
     info:
       path: App/Info.plist
       properties:
-        CFBundleDisplayName: downwind
+        CFBundleDisplayName: Downwind Pro
         WKApplication: true
         WKRunsIndependentlyOfCompanionApp: true
         WKCompanionAppBundleIdentifier: pro.downwind.app
@@ -83,7 +83,7 @@ targets:
     info:
       path: Widgets/Info.plist
       properties:
-        CFBundleDisplayName: downwind wind
+        CFBundleDisplayName: Downwind Pro wind
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:

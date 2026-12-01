@@ -38,7 +38,7 @@ Pick the DwpWatch scheme and a watch simulator, then Run. The team ID only
 lives in `watch/TEAM`; nothing else needs it.
 
 To add a complication, long-press the watch face, choose Edit, and look
-under "downwind".
+under "Downwind Pro".
 
 ## Notes
 
