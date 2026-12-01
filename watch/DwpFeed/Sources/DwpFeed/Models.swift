@@ -42,8 +42,8 @@ public struct SpotFeed: Codable, Sendable {
     public var stations: [Station]
     public var rating: Rating?
     public var forecast: Forecast?
-    public var tides: [Tide]?
-    public var buoy: [String]?
+    public var tide: TideInfo?
+    public var buoys: [Buoy]?
 
     /// The station that leads the page (Kīhei; Hoʻokipa), when it's reporting.
     public var lead: Station? { stations.first }
@@ -86,6 +86,19 @@ public struct Forecast: Codable, Sendable {
     public var hours: [ForecastHour]
     public var window: RideWindow?
     public var afternoons: [Afternoon]
+    /// The next few days, each with its daylight hours.
+    public var days: [ForecastDay]?
+}
+
+public struct ForecastDay: Codable, Sendable, Identifiable {
+    public var day: String
+    public var sunrise: String
+    public var sunset: String
+    public var hours: [ForecastHour]
+    public var window: RideWindow?
+    public var afternoon: Afternoon?
+
+    public var id: String { day }
 }
 
 public struct ForecastHour: Codable, Sendable, Identifiable {
@@ -123,12 +136,68 @@ public struct Afternoon: Codable, Sendable, Identifiable {
     }
 }
 
+/// A high or low tide.
 public struct Tide: Codable, Sendable, Identifiable {
     public var ts: String
+    /// "H" or "L".
     public var type: String
     public var ft: Double
 
     public var id: String { ts }
+    public var high: Bool { type == "H" }
+}
+
+/// A spot's tide: NOAA predictions for its station, ft above MLLW.
+public struct TideInfo: Codable, Sendable {
+    public var spot: String
+    public var station: String
+    /// The height and direction when the file was written.
+    public var ft: Double
+    public var rising: Bool
+    /// The last turn before the file was written, and the next ones.
+    public var prev: Tide?
+    public var next: [Tide]
+    /// The height the spot needs (Kaipukaihina), whether it has it, and when that changes.
+    public var enough: Double?
+    public var enoughNow: Bool?
+    public var enoughChange: String?
+
+    /// The height at a moment, on a half-cosine between the turns either
+    /// side (as web/lib/components/tides.js does), and whether it's rising.
+    public func height(at now: Date) -> (ft: Double, rising: Bool)? {
+        let turns = ([prev].compactMap { $0 } + next).compactMap { t in FeedTime.date(t.ts).map { ($0, t.ft) } }
+        for (a, b) in zip(turns, turns.dropFirst()) where a.0 <= now && now <= b.0 {
+            let f = now.timeIntervalSince(a.0) / b.0.timeIntervalSince(a.0)
+            return (a.1 + (b.1 - a.1) * (1 - cos(Double.pi * f)) / 2, b.1 > a.1)
+        }
+        return nil
+    }
+
+    /// The turns still to come.
+    public func upcoming(after now: Date) -> [Tide] {
+        next.filter { (FeedTime.date($0.ts) ?? .distantPast) > now }
+    }
+}
+
+/// A buoy's latest report (feet, seconds, degrees it comes from) and its
+/// top swells; offline when it hasn't reported for 3 hours.
+public struct Buoy: Codable, Sendable, Identifiable {
+    public var site: String
+    public var label: String
+    public var offline: Bool
+    public var stamp: String?
+    public var heightFt: Double?
+    public var period: Double?
+    public var dir: Int?
+    public var swells: [Swell]?
+
+    public var id: String { site }
+}
+
+public struct Swell: Codable, Sendable, Hashable {
+    public var heightFt: Double
+    public var period: Double
+    public var dir: Int
 }
 
 public struct Summary: Codable, Sendable {

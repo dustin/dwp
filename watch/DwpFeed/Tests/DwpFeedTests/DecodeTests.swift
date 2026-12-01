@@ -2,7 +2,7 @@ import XCTest
 @testable import DwpFeed
 
 // Fixtures are live-wind's output (live/watch_feed.py) from real forecast
-// files and made-up station readings, 2026-11-30.
+// files and Waimea buoy CSVs, with made-up station readings and tides, 2026-11-30.
 final class DecodeTests: XCTestCase {
     func fixture(_ name: String) throws -> Data {
         let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "json",
@@ -18,14 +18,29 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(f.stations.count, 2)
         XCTAssertNil(f.stations[1].gust) // Wailea sends no gust at times
         XCTAssertNotNil(f.forecast?.hours.first)
-        XCTAssertEqual(f.tides?.count, 2)
+        XCTAssertEqual(f.tide?.enough, 1.5)
+        XCTAssertEqual(f.tide?.next.count, 4)
+        XCTAssertEqual(f.forecast?.days?.count, 3)
         XCTAssertEqual(f.rating?.score, 7)
     }
 
     func testMaliko() throws {
         let f = try JSONDecoder().decode(SpotFeed.self, from: fixture("maliko"))
         XCTAssertEqual(f.lead?.site, "hookipa")
-        XCTAssertEqual(f.buoy?.count, 2)
+        XCTAssertEqual(f.buoys?.map(\.site), ["pauwela", "waimea"])
+        XCTAssertEqual(f.buoys?.first?.offline, true)
+        XCTAssertEqual(f.buoys?.last?.swells?.count, 3)
+        XCTAssertNil(f.tide?.enough)
+    }
+
+    func testTideHeight() throws {
+        let t = try XCTUnwrap(JSONDecoder().decode(SpotFeed.self, from: fixture("kihei")).tide)
+        let prev = try XCTUnwrap(FeedTime.date(t.prev!.ts)), next = try XCTUnwrap(FeedTime.date(t.next[0].ts))
+        XCTAssertEqual(t.height(at: prev)?.ft ?? 0, t.prev!.ft, accuracy: 0.01)
+        XCTAssertEqual(t.height(at: next)?.ft ?? 0, t.next[0].ft, accuracy: 0.01)
+        let mid = try XCTUnwrap(t.height(at: prev.addingTimeInterval(next.timeIntervalSince(prev) / 2)))
+        XCTAssertEqual(mid.ft, (t.prev!.ft + t.next[0].ft) / 2, accuracy: 0.01)
+        XCTAssertEqual(t.upcoming(after: next).count, 3)
     }
 
     func testSummary() throws {

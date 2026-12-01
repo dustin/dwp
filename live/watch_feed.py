@@ -2,8 +2,8 @@
 
 live-wind writes, at most every WATCH_EVERY seconds:
 
-    live/watch/kihei.json    Kīhei station (+ Wailea), rating, forecast, tides
-    live/watch/maliko.json   Hoʻokipa (+ Kanaha), rating, forecast, buoy lines
+    live/watch/kihei.json    Kīhei station (+ Wailea), rating, forecast, tide
+    live/watch/maliko.json   Hoʻokipa (+ Kanaha), rating, forecast, tide, buoys
     live/watch/summary.json  each spot's lead reading and the rating, for a
                              best-bet complication
 
@@ -20,21 +20,28 @@ import math
 import os
 from datetime import date, datetime, timedelta, timezone
 
-from mqtt_weather import HST, tides
+from mqtt_weather import HST
 
 HOUR = 3600
 DATA = os.environ.get("DWP_DATA") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "web", "lib", "data")
 RIDEABLE = {"magic", "good", "hard"}
+FT = 3.2808399
+BUOY_FRESH = 3 * HOUR  # a buoy with no report this recent is offline
+FORECAST_DAYS = 3  # days after today with an hourly outlook
+# NOAA CO-OPS tide stations (web/lib/components/tides.js STATIONS).
+TIDE_STATIONS = {"kahului": ("1615680", "Kahului Harbor"), "kihei": ("TPT2797", "Kīhei (Maʻalaea Bay)")}
 TREND_SPAN, TREND_STEP = 3600, 600  # the sparkline: last hour, every 10 min
 
 # Each watch spot: its stations (the first leads), the forecast and rating
 # keys, and where the sun is figured from (forecast.js SPOTS).
 SPOTS = {
     "kihei": {"label": "Kīhei", "stations": ["kihei", "wailea"], "forecast": "kihei",
-              "rating": "kihei", "at": (20.785, -156.466)},
+              "rating": "kihei", "at": (20.785, -156.466),
+              "tide": ("kihei", "Kaipukaihina", 1.5), "buoys": []},
     "maliko": {"label": "Maliko", "stations": ["hookipa", "kanaha"], "forecast": "hookipa",
-               "rating": "ns", "at": (20.933, -156.357)},
+               "rating": "ns", "at": (20.933, -156.357),
+               "tide": ("kahului", "Kaʻa", None), "buoys": [("pauwela", "Pauwela"), ("waimea", "Waimea")]},
 }
 
 
@@ -165,41 +172,146 @@ def forecast(site, rows, obs, now, at):
         near = min(hours, key=lambda h: abs(h[0] - last["t"]))
         if abs(near[0] - last["t"]) <= HOUR:
             offset = sum(recent) / len(recent) - near[1]
-    rise, sunset = sun_times(_hst_day(now), *at)
-    ahead = []
+    adj = []
     for ts, wavg, wdir in hours:
         lead = (ts - now) / HOUR
         if lead > -1:
             wavg += offset * math.exp(-max(0, lead) / cfg["nowcastHours"])
         wavg = max(0.0, wavg)
-        if rise - HOUR / 2 <= ts <= sunset and ts >= now - HOUR / 2:
-            ahead.append({"ts": hst(ts), "avg": round(wavg, 1), "dir": round(wdir),
-                          "class": wind_class(site, wavg, wdir), "_t": ts})
-    ok = [h for h in ahead if h["class"] in RIDEABLE]
-    window = None
-    if ok:
-        peak = max(ok, key=lambda h: h["avg"])
-        window = {"from": ok[0]["ts"], "to": ok[-1]["ts"], "peak": peak["avg"], "peakAt": peak["ts"]}
+        adj.append((ts, wavg, wdir))
+    hour = lambda ts, wavg, wdir: {"ts": hst(ts), "avg": round(wavg, 1), "dir": round(wdir),  # noqa: E731
+                                   "class": wind_class(site, wavg, wdir)}
+    rise, sunset = sun_times(_hst_day(now), *at)
+    ahead = [hour(*h) for h in adj if rise - HOUR / 2 <= h[0] <= sunset and h[0] >= now - HOUR / 2]
+    window = _window(ahead)
     days = {}
     for ts, models in runs:
         if 12 <= _hst_hour(ts) <= 16:
             b = _blend_hour(site, models)
             if b:
                 days.setdefault(_hst_day(ts), []).append(b)
-    afternoons = []
+    afternoons = {}
     today = _hst_day(now)
     for day, bs in sorted(days.items()):
         if len(bs) < 4 or day < today or (day == today and _hst_hour(now) >= 16):
             continue
         wavg = cfg["afternoon"]["a"] + cfg["afternoon"]["b"] * sum(b[0] for b in bs) / len(bs)
         wdir = _mean_dir([b[1] for b in bs])
-        afternoons.append({"day": day.isoformat(), "avg": round(wavg, 1), "dir": round(wdir),
-                           "class": wind_class(site, wavg, wdir)})
-    for h in ahead:
-        del h["_t"]
+        afternoons[day] = {"day": day.isoformat(), "avg": round(wavg, 1), "dir": round(wdir),
+                           "class": wind_class(site, wavg, wdir)}
+    # The coming days: each one's daylight hours, rideable window and afternoon.
+    coming = []
+    for i in range(1, FORECAST_DAYS + 1):
+        day = today + timedelta(days=i)
+        r, st = sun_times(day, *at)
+        hs = [hour(*h) for h in adj if r - HOUR / 2 <= h[0] <= st]
+        if not hs:
+            continue
+        coming.append({"day": day.isoformat(), "sunrise": hst(r), "sunset": hst(st), "hours": hs,
+                       "window": _window(hs), "afternoon": afternoons.get(day)})
     return {"sunrise": hst(rise), "sunset": hst(sunset), "offset": round(offset, 1),
             "typicalError": cfg["typicalError"]["hourly"], "hours": ahead, "window": window,
-            "afternoons": afternoons[:3]}
+            "afternoons": list(afternoons.values())[:FORECAST_DAYS + 1], "days": coming}
+
+
+def _window(hours):
+    """The first to last rideable hour, with the peak, or None."""
+    ok = [h for h in hours if h["class"] in RIDEABLE]
+    if not ok:
+        return None
+    peak = max(ok, key=lambda h: h["avg"])
+    return {"from": ok[0]["ts"], "to": ok[-1]["ts"], "peak": peak["avg"], "peakAt": peak["ts"]}
+
+
+# MARK: buoys
+
+def parse_swell(text):
+    """swell rows (the buoy's significant wave): {t, height m, period, dir}."""
+    out = []
+    for row in csv.DictReader(io.StringIO(text)):
+        try:
+            out.append({"t": _ts(row["ts"]), "height": float(row["wave_height"]),
+                        "period": float(row["wave_period"]) if row.get("wave_period") else None,
+                        "dir": float(row["wave_direction"]) if row.get("wave_direction") else None})
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
+def parse_partitions(text):
+    """swell_partition rows: {t, rank, height m, period, dir}."""
+    out = []
+    for row in csv.DictReader(io.StringIO(text)):
+        try:
+            out.append({"t": _ts(row["ts"]), "rank": int(row["rank"]), "height": float(row["height"]),
+                        "period": float(row["period"]), "dir": float(row["direction"])})
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
+def buoy(site, label, swell, parts, now):
+    """A buoy's latest report and its top swells; offline when the last
+    report is over BUOY_FRESH old (or there is none in what was read)."""
+    last = max(swell, key=lambda r: r["t"], default=None)
+    if not last:
+        return {"site": site, "label": label, "offline": True, "stamp": None}
+    top = sorted((p for p in parts if p["t"] == last["t"]), key=lambda p: p["rank"])[:3]
+    return {"site": site, "label": label, "offline": now - last["t"] > BUOY_FRESH,
+            "stamp": hst(last["t"]), "heightFt": round(last["height"] * FT, 1),
+            "period": _r1(last["period"]), "dir": None if last["dir"] is None else round(last["dir"]),
+            "swells": [{"heightFt": round(p["height"] * FT, 1), "period": round(p["period"], 1),
+                        "dir": round(p["dir"])} for p in top]}
+
+
+# MARK: tides
+
+def parse_tides(obj):
+    """NOAA hilo predictions JSON (time_zone=gmt) as [(t, ft, high)]."""
+    out = []
+    for p in obj.get("predictions") or []:
+        t = datetime.fromisoformat(p["t"].replace(" ", "T")).replace(tzinfo=timezone.utc).timestamp()
+        out.append((t, float(p["v"]), p["type"] == "H"))
+    return sorted(out)
+
+
+def _tide_height(ex, t):
+    """tides.js heightAt: half-cosine between the extremes either side."""
+    for (ta, ha, _), (tb, hb, _) in zip(ex, ex[1:]):
+        if ta <= t <= tb:
+            f = (t - ta) / (tb - ta)
+            return ha + (hb - ha) * (1 - math.cos(math.pi * f)) / 2, hb > ha
+    return None, None
+
+
+def _crossings(ex, level):
+    """tides.js crossings: times the curve passes level."""
+    out = []
+    for (ta, ha, _), (tb, hb, _) in zip(ex, ex[1:]):
+        if (level - ha) * (level - hb) >= 0:
+            continue
+        f = math.acos(1 - 2 * (level - ha) / (hb - ha)) / math.pi
+        out.append(ta + f * (tb - ta))
+    return out
+
+
+def tide(station, spot, enough, ex, now):
+    """Height now, rising or falling, the last turn and the next highs and
+    lows (so a reader can work out the height later itself), and for a spot
+    with an enough level when that changes. None without predictions."""
+    h, rising = _tide_height(ex, now)
+    if h is None:
+        return None
+    turn = lambda t, v, hi: {"ts": hst(t), "type": "H" if hi else "L", "ft": round(v, 2)}  # noqa: E731
+    obj = {"spot": spot, "station": TIDE_STATIONS[station][1], "ft": round(h, 1), "rising": rising,
+           "prev": turn(*[e for e in ex if e[0] <= now][-1]),
+           "next": [turn(*e) for e in ex if e[0] > now][:4],
+           "enough": enough, "enoughNow": None, "enoughChange": None}
+    if enough is not None:
+        obj["enoughNow"] = h >= enough
+        nxt = next((t for t in _crossings(ex, enough) if t > now), None)
+        obj["enoughChange"] = nxt and hst(nxt)
+    return obj
 
 
 def _r1(v):
@@ -232,9 +344,11 @@ def _rating(rating, side):
             "dark": bool(rating.get("dark")), "rec": rating["rec"]}
 
 
-def build(recent, extra, rating, forecasts, now):
+def build(recent, extra, rating, forecasts, now, buoys=None, tides=None):
     """{key: object} for every watch file. recent is Weather.recent(),
-    extra Weather.extra, rating Weather.rating, forecasts {site: rows}."""
+    extra Weather.extra, rating Weather.rating, forecasts {site: rows},
+    buoys {site: (swell rows, partition rows)}, tides {station: extremes}."""
+    buoys, tides = buoys or {}, tides or {}
     files, summary = {}, {"updated": hst(now), "spots": {}}
     for spot, s in SPOTS.items():
         stations = [st for st in (_station(site, recent.get(site), (extra.get(site) or {}).get("label"), now)
@@ -245,12 +359,9 @@ def build(recent, extra, rating, forecasts, now):
         rows = forecasts.get(s["forecast"])
         if rows:
             obj["forecast"] = forecast(s["forecast"], rows, lead, now, s["at"])
-        if spot == "kihei":
-            aux = (extra.get("kihei") or {}).get("aux2")
-            obj["tides"] = [{"ts": hst(t), "type": hl, "ft": ft} for t, hl, ft in tides(aux)]
-        else:
-            e = extra.get("hookipa") or {}
-            obj["buoy"] = [x for x in (e.get("aux1"), e.get("aux2")) if x]
+        station, tide_spot, enough = s["tide"]
+        obj["tide"] = tide(station, tide_spot, enough, tides[station], now) if tides.get(station) else None
+        obj["buoys"] = [buoy(site, label, *buoys.get(site, ([], [])), now) for site, label in s["buoys"]]
         files[f"live/watch/{spot}.json"] = obj
         first = stations[0] if stations and stations[0]["site"] == s["stations"][0] else None
         summary["spots"][spot] = {
@@ -263,10 +374,10 @@ def build(recent, extra, rating, forecasts, now):
     return files
 
 
-def forecast_days(now):
-    """The Hawaii days whose forecast files the feed reads: today and the next three."""
+def forecast_days(now, back=0, ahead=FORECAST_DAYS):
+    """Hawaii days around today, as 'YYYY-MM-DD': back days before through ahead after."""
     today = _hst_day(now)
-    return [(today + timedelta(days=i)).isoformat() for i in range(4)]
+    return [(today + timedelta(days=i)).isoformat() for i in range(-back, ahead + 1)]
 
 
 def _selftest():

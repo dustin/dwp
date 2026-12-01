@@ -17,7 +17,8 @@ Either can fail: live wind without history beats none.
 
 It also writes the watch app's live/watch/{kihei,maliko,summary}.json
 (watch_feed.py), at most every WATCH_EVERY seconds, reading the published
-wind_forecast CSVs (over the CDN) for the forecast part every FORECAST_EVERY seconds.
+wind_forecast CSVs (over the CDN) for the forecast part every FORECAST_EVERY seconds,
+the buoys' swell CSVs every BUOY_EVERY and NOAA tide predictions every TIDE_EVERY.
 
 Uploads with rclone (RCLONE_CONFIG picks the config) to $DWP_DEST
 (default s3:db.downwind.pro).
@@ -45,6 +46,9 @@ LIVE_HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
                 "Cache-Control: public, max-age=30"]
 WATCH_EVERY = 60
 FORECAST_EVERY = 1800
+BUOY_EVERY = 600
+TIDE_EVERY = 6 * 3600
+TIDE_URL = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
 FORECAST_BASE = os.environ.get("DWP_DATA_URL") or "https://d2qwe1xndvncw9.cloudfront.net/"
 
 
@@ -106,46 +110,108 @@ def upload(key, obj, dry_run=False):
         log(f"writing {key} failed: {r.stderr.decode(errors='replace').strip()}")
 
 
-class Forecasts:
-    """The published wind_forecast rows per site, re-read every FORECAST_EVERY
-    seconds; the last good read stands when a read fails."""
+def fetch(url, timeout=60):
+    """A URL's body (gunzipped), or None when it can't be read."""
+    try:
+        req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip", "User-Agent": "dwp-live-wind"})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            body = r.read()
+    except OSError:
+        return None
+    return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
+
+
+class Every:
+    """Re-reads its sources every `every` seconds; what a source last read
+    well stands when a read fails."""
+
+    every = FORECAST_EVERY
 
     def __init__(self):
-        self.rows, self.read_at = {}, 0
+        self.data, self.read_at = {}, 0
 
     def get(self):
         now = time.time()
-        if now - self.read_at < FORECAST_EVERY:
-            return self.rows
-        self.read_at = now
-        for site in {s["forecast"] for s in watch_feed.SPOTS.values()}:
-            rows = []
-            for day in watch_feed.forecast_days(now):
-                # Over the public CDN, so it needs no bucket creds (aws1's
-                # cover live/ only).
-                url = f"{FORECAST_BASE}wind_forecast/site%3D{site}/day%3D{day}/data.csv"
-                try:
-                    req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})
-                    with urllib.request.urlopen(req, timeout=60) as r:
-                        body = r.read()
-                except OSError:
-                    continue  # days ahead not published yet
-                if body[:2] == b"\x1f\x8b":
-                    body = gzip.decompress(body)
+        if now - self.read_at >= self.every:
+            self.read_at = now
+            for key in self.keys():
+                v = self.read(key, now)
+                if v:
+                    self.data[key] = v
+                else:
+                    log(f"{type(self).__name__}: nothing read for {key}; keeping the last read")
+        return self.data
+
+
+class Forecasts(Every):
+    """The published wind_forecast rows per site (over the public CDN, so it
+    needs no bucket creds: aws1's cover live/ only)."""
+
+    def keys(self):
+        return {s["forecast"] for s in watch_feed.SPOTS.values()}
+
+    def read(self, site, now):
+        rows = []
+        for day in watch_feed.forecast_days(now):
+            body = fetch(f"{FORECAST_BASE}wind_forecast/site%3D{site}/day%3D{day}/data.csv")
+            if body:  # days ahead may not be published yet
                 rows += watch_feed.parse_forecast(body.decode())
-            if rows:
-                self.rows[site] = rows
-            else:
-                log(f"no wind_forecast rows for {site}; keeping the last read")
-        return self.rows
+        return rows
 
 
-def write_watch(weather, forecasts, dry_run=False):
-    """The watch files, from what live/wind.json has plus the forecast."""
+class Buoys(Every):
+    """Each buoy's swell and swell_partition rows, yesterday and today."""
+
+    every = BUOY_EVERY
+
+    def keys(self):
+        return {site for s in watch_feed.SPOTS.values() for site, _ in s["buoys"]}
+
+    def read(self, site, now):
+        swell, parts = [], []
+        for day in watch_feed.forecast_days(now, back=1, ahead=0):
+            body = fetch(f"{FORECAST_BASE}swell/site%3D{site}/day%3D{day}/data.csv")
+            if body:
+                swell += watch_feed.parse_swell(body.decode())
+            body = fetch(f"{FORECAST_BASE}swell_partition/site%3D{site}/day%3D{day}/data.csv")
+            if body:
+                parts += watch_feed.parse_partitions(body.decode())
+        # Always a (truthy) pair: an offline buoy reads nothing, and says so
+        # rather than keeping an old read.
+        return (swell, parts)
+
+
+class Tides(Every):
+    """NOAA hilo tide predictions for each spot's station, from yesterday
+    through the next four days."""
+
+    every = TIDE_EVERY
+
+    def keys(self):
+        return {s["tide"][0] for s in watch_feed.SPOTS.values()}
+
+    def read(self, station, now):
+        begin = time.strftime("%Y%m%d", time.gmtime(now - 86400))
+        url = (f"{TIDE_URL}?product=predictions&application=downwind.pro&begin_date={begin}&range=120"
+               f"&datum=MLLW&station={watch_feed.TIDE_STATIONS[station][0]}&time_zone=gmt"
+               "&units=english&interval=hilo&format=json")
+        body = fetch(url, timeout=30)
+        try:
+            return body and watch_feed.parse_tides(json.loads(body))
+        except (ValueError, KeyError) as e:
+            log(f"tides for {station}: {e!r}")
+            return None
+
+
+def write_watch(weather, sources, dry_run=False):
+    """The watch files, from what live/wind.json has plus the forecast,
+    buoys and tides."""
+    forecasts, buoys, tides = sources
     with weather.lock:
         extra = {k: dict(v) for k, v in weather.extra.items()}
         rating = weather.rating and dict(weather.rating)
-    files = watch_feed.build(weather.recent(), extra, rating, forecasts.get(), time.time())
+    files = watch_feed.build(weather.recent(), extra, rating, forecasts.get(), time.time(),
+                             buoys=buoys.get(), tides=tides.get())
     for key, obj in files.items():
         upload(key, obj, dry_run)
 
@@ -153,7 +219,7 @@ def write_watch(weather, forecasts, dry_run=False):
 def write_live(weather, dry_run=False):
     """Replace LIVE_KEY with weather's last 24 hours within LIVE_EVERY
     seconds of each new reading, and the watch files every WATCH_EVERY."""
-    forecasts, watched = Forecasts(), 0
+    sources, watched = (Forecasts(), Buoys(), Tides()), 0
     while True:
         weather.changed.wait()
         weather.changed.clear()
@@ -161,7 +227,7 @@ def write_live(weather, dry_run=False):
         if time.time() - watched >= WATCH_EVERY:
             watched = time.time()
             try:
-                write_watch(weather, forecasts, dry_run)
+                write_watch(weather, sources, dry_run)
             except Exception as e:  # never let the watch files stop live/wind.json
                 log(f"writing the watch files failed: {e!r}")
         time.sleep(LIVE_EVERY)

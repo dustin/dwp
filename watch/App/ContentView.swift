@@ -64,9 +64,17 @@ struct SpotPage: View {
                     NowSection(feed: feed, now: now)
                         // Off screen for a while: dim until the refresh lands.
                         .opacity(status.behind && status.loading ? 0.4 : 1)
+                    if let tide = feed.tide {
+                        Divider()
+                        TideSection(tide: tide, now: now)
+                    }
+                    if let buoys = feed.buoys, !buoys.isEmpty {
+                        Divider()
+                        SwellSection(buoys: buoys, now: now)
+                    }
                     if let fc = feed.forecast {
                         Divider()
-                        ForecastSection(forecast: fc)
+                        ForecastSection(forecast: fc, now: now)
                     }
                 } else {
                     Text(spot.label).font(.headline)
@@ -130,13 +138,6 @@ struct NowSection: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        if let next = feed.tides?.first(where: { (FeedTime.date($0.ts) ?? .distantPast) > now }) {
-            Text("\(next.type == "H" ? "High" : "Low") \(FeedTime.clock(next.ts)) \(String(format: "%.1f", next.ft)) ft")
-                .font(.footnote).foregroundStyle(.secondary)
-        }
-        ForEach(feed.buoy ?? [], id: \.self) { line in
-            Text(line).font(.footnote).foregroundStyle(.secondary)
-        }
     }
 
     func gustLine(_ s: Station) -> String {
@@ -163,9 +164,11 @@ struct AgeLabel: View {
 
 struct ForecastSection: View {
     let forecast: Forecast
+    let now: Date
 
     var body: some View {
-        Text("Forecast to sunset \(FeedTime.clock(forecast.sunset))").font(.headline)
+        Text("Forecast").font(.headline)
+        Text("Today to sunset \(FeedTime.clock(forecast.sunset))").font(.footnote.weight(.semibold))
         if forecast.hours.isEmpty {
             Text("Dark, or nothing left for today").foregroundStyle(.secondary)
         }
@@ -189,15 +192,167 @@ struct ForecastSection: View {
         } else if !forecast.hours.isEmpty {
             Text("Not rideable for the rest of today").font(.footnote)
         }
-        ForEach(forecast.afternoons) { a in
-            HStack {
-                Text(FeedTime.weekday(a.day)).font(.footnote)
-                Spacer()
-                Text("\(kn(a.avg)) kn \(Compass.name(a.dir))").font(.footnote)
-                ClassBadge(a.windClass)
+        if let days = forecast.days, !days.isEmpty {
+            ForEach(days) { d in DaySection(day: d, now: now) }
+        } else {
+            ForEach(forecast.afternoons) { a in
+                HStack {
+                    Text(FeedTime.weekday(a.day, now: now)).font(.footnote)
+                    Spacer()
+                    Text("\(kn(a.avg)) kn \(Compass.name(a.dir))").font(.footnote)
+                    ClassBadge(a.windClass)
+                }
             }
         }
-        Text("Afternoons 12–16; typically within \(kn(forecast.typicalError)) kn")
+        Text("Typically within \(kn(forecast.typicalError)) kn of the forecast")
             .font(.caption2).foregroundStyle(.secondary)
+    }
+}
+
+/// A coming day: its afternoon, a strip of each daylight hour's class, and
+/// the rideable window.
+struct DaySection: View {
+    let day: ForecastDay
+    let now: Date
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(FeedTime.weekday(day.day, now: now)).font(.footnote.weight(.semibold))
+                Spacer()
+                if let a = day.afternoon {
+                    Text("\(kn(a.avg)) kn \(Compass.name(a.dir))").font(.footnote)
+                    ClassBadge(a.windClass)
+                }
+            }
+            ClassStrip(hours: day.hours)
+            if let w = day.window {
+                Text("\(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) kn")
+                    .font(.caption2)
+            } else {
+                Text("Not rideable").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.top, 4)
+    }
+}
+
+/// One cell per daylight hour in its class color, sunrise to sunset, with
+/// the first hour's time and the last's under it.
+struct ClassStrip: View {
+    let hours: [ForecastHour]
+
+    var body: some View {
+        VStack(spacing: 1) {
+            HStack(spacing: 1) {
+                ForEach(hours) { h in
+                    Rectangle().fill(classColor(h.windClass).opacity(h.windClass?.rideable == true ? 1 : 0.45))
+                        .frame(height: 8)
+                }
+            }
+            if let first = hours.first, let last = hours.last {
+                HStack {
+                    Text(FeedTime.clock(first.ts))
+                    Spacer()
+                    Text(FeedTime.clock(last.ts))
+                }
+                .font(.system(size: 9)).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - Tide
+
+/// The height now (worked out from the turns, so it stays right however old
+/// the file is), rising or falling, the next turns, and for Kaipukaihina
+/// whether there's enough water.
+struct TideSection: View {
+    let tide: TideInfo
+    let now: Date
+
+    var body: some View {
+        let h = tide.height(at: now)
+        let coming = tide.upcoming(after: now)
+        HStack(alignment: .firstTextBaseline) {
+            Text("Tide").font(.headline)
+            Spacer()
+            if let h {
+                Text("\(ft(h.ft)) ft \(h.rising ? "↑ rising" : "↓ falling")").font(.footnote)
+            } else {
+                Text("No prediction").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        Text(tide.spot).font(.caption2).foregroundStyle(.secondary)
+        if let enough = tide.enough, let h {
+            Text(enoughLine(enough: enough, height: h.ft))
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(h.ft >= enough ? WindClass.good.color : WindClass.hard.color)
+        }
+        ForEach(coming.prefix(2)) { t in
+            HStack {
+                Text(t.high ? "High" : "Low").font(.footnote)
+                Spacer()
+                Text("\(FeedTime.clock(t.ts))  \(ft(t.ft)) ft").font(.footnote)
+            }
+        }
+    }
+
+    /// "Enough water until 16:20" / "Too shallow until 23:29" (1.5 ft).
+    func enoughLine(enough: Double, height: Double) -> String {
+        let change = tide.enoughChange.flatMap { c in FeedTime.date(c).flatMap { $0 > now ? c : nil } }
+        let level = "\(ft(enough)) ft"
+        if height >= enough {
+            return change.map { "Enough water (\(level)) until \(FeedTime.clock($0))" } ?? "Enough water (\(level))"
+        }
+        return change.map { "Under \(level) until \(FeedTime.clock($0))" } ?? "Under \(level)"
+    }
+
+    func ft(_ v: Double) -> String { String(format: "%.1f", v) }
+}
+
+// MARK: - Swell
+
+/// Each buoy's latest report and top swells; an offline buoy says so.
+struct SwellSection: View {
+    let buoys: [Buoy]
+    let now: Date
+
+    var body: some View {
+        Text("Swell").font(.headline)
+        ForEach(buoys) { b in
+            if let stamp = b.stamp, !offline(b, stamp: stamp) {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(b.label).font(.footnote.weight(.semibold))
+                        Spacer()
+                        Text(line(b.heightFt, b.period, b.dir)).font(.footnote)
+                    }
+                    Text(Freshness.agoAndClock(stamp, now: now)).font(.caption2).foregroundStyle(.secondary)
+                    ForEach((b.swells ?? []).dropFirst(), id: \.self) { s in
+                        Text(line(s.heightFt, s.period, s.dir)).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                HStack {
+                    Text(b.label).font(.footnote.weight(.semibold))
+                    Spacer()
+                    Text(b.stamp.map { "offline since \(Freshness.ago($0, now: now))" } ?? "offline")
+                        .font(.footnote).foregroundStyle(WindClass.nogo.color)
+                }
+            }
+        }
+    }
+
+    /// Over 3 hours since its last report, whatever the file said then.
+    func offline(_ b: Buoy, stamp: String) -> Bool {
+        guard let d = FeedTime.date(stamp) else { return true }
+        return b.offline || now.timeIntervalSince(d) > 3 * 3600
+    }
+
+    /// "7.9 ft 11 s N"
+    func line(_ h: Double?, _ p: Double?, _ d: Int?) -> String {
+        [h.map { String(format: "%.1f ft", $0) }, p.map { "\(Int($0.rounded())) s" }, d.map { Compass.name($0) }]
+            .compactMap { $0 }.joined(separator: " ")
     }
 }
