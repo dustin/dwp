@@ -72,7 +72,7 @@ private fun T(
     fontSize = size,
     color = color,
     fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
-    textAlign = align,
+    textAlign = align ?: TextAlign.Center,
 )
 
 @Composable
@@ -86,6 +86,7 @@ private fun Divider() = Box(
 @Composable
 private fun Section(content: @Composable () -> Unit) = Column(
     Modifier.fillMaxWidth(),
+    horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(2.dp),
 ) { content() }
 
@@ -93,7 +94,7 @@ private fun Section(content: @Composable () -> Unit) = Column(
 fun StatusLine(status: FetchStatus) {
     when {
         status.loading -> T("Updating…", Small, Secondary)
-        status.failedAt != null -> Column {
+        status.failedAt != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
             T("Can't update", Small, OldColor)
             status.error?.let { T(it, 9.sp, Secondary) }
         }
@@ -106,7 +107,8 @@ fun SpotPage(spot: Spot, feed: SpotFeed?, now: Instant, status: FetchStatus) {
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = listState,
-        horizontalAlignment = Alignment.Start,
+        // Centered, so nothing sits under the round edge.
+        horizontalAlignment = Alignment.CenterHorizontally,
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 28.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -140,10 +142,11 @@ fun NowSection(feed: SpotFeed, now: Instant) = Section {
         } else {
             if (fresh == Freshness.STALE) T("Old reading", Tiny, OldColor, bold = true)
             Row(
-                Modifier.fillMaxWidth().alpha(if (fresh == Freshness.STALE) 0.5f else 1f),
+                Modifier.alpha(if (fresh == Freshness.STALE) 0.5f else 1f),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Column(Modifier.weight(1f)) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Row(verticalAlignment = Alignment.Bottom) {
                         T(kn(lead.avg), 40.sp, bold = true)
                         T(" kn", Body, Secondary, modifier = Modifier.padding(bottom = 6.dp))
@@ -308,14 +311,11 @@ fun ClassStrip(hours: List<ForecastHour>) {
 @Composable
 fun TideSection(tide: TideInfo, now: Instant) = Section {
     val h = tide.height(now)
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-        Heading("Tide")
-        Spacer(Modifier.weight(1f))
-        if (h != null) {
-            T("${one(h.ft)} ft ${if (h.rising) "↑ rising" else "↓ falling"}", Small)
-        } else {
-            T("No prediction", Small, Secondary)
-        }
+    Heading("Tide")
+    if (h != null) {
+        T("${one(h.ft)} ft ${if (h.rising) "↑ rising" else "↓ falling"}", Small)
+    } else {
+        T("No prediction", Small, Secondary)
     }
     T(tide.spot, Tiny, Secondary)
     val enough = tide.enough

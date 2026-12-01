@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
@@ -31,17 +32,19 @@ fun PickPage(pick: Pick?, hours: List<ForecastHour>, status: FetchStatus) {
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = rememberScalingLazyListState(),
-        horizontalAlignment = Alignment.Start,
+        horizontalAlignment = Alignment.CenterHorizontally,
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 28.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         item { StatusLine(status) }
         item {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(Modifier.fillMaxWidth()) {
-                    Text("TODAY'S PICK", Modifier.weight(1f), color = Secondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                    if (pick != null) Text("as of ${FeedTime.clock(pick.stamp)}", color = Secondary, fontSize = 10.sp)
-                }
+            Column(
+                Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Text("TODAY'S PICK", color = Secondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                if (pick != null) Text("as of ${FeedTime.clock(pick.stamp)}", color = Secondary, fontSize = 10.sp)
                 val w = pick?.window
                 val label = pick?.label
                 when {
@@ -58,7 +61,7 @@ fun PickPage(pick: Pick?, hours: List<ForecastHour>, status: FetchStatus) {
                     pick != null -> {
                         Text(
                             if (pick.dark) "Dark, see you tomorrow" else "Nothing looks rideable today",
-                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
                         )
                         pick.others.forEach { OtherLine(it) }
                     }
@@ -74,6 +77,6 @@ private fun OtherLine(o: PickOption) {
     val w = o.window
     Text(
         if (w != null) "${o.label} ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, ~${kn(w.peak)} kn" else "${o.label}: not rideable",
-        color = Secondary, fontSize = 12.sp,
+        color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center,
     )
 }
