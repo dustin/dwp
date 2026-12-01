@@ -372,6 +372,38 @@ def _rating(rating, side):
             "dark": bool(rating.get("dark")), "rec": rating["rec"]}
 
 
+def pick(forecasts, now):
+    """Today's pick, as the hub's Today's pick card makes it: the spot with
+    the most rideable hours left today, each weighted by its class rank.
+    {stamp, dark, spot (None when nothing's rideable), label, from, to, peak,
+    peakDir, peakClass, others: [{spot, label, window or None}]}."""
+    rank = {k: v["rank"] for k, v in QUALITY["classes"].items()}
+    opts = []
+    for spot, fc in forecasts.items():
+        hours = (fc or {}).get("hours") or []
+        ok = [h for h in hours if h["class"] in RIDEABLE]
+        opts.append((sum(rank[h["class"]] for h in ok), spot, fc, ok))
+    opts.sort(key=lambda o: -o[0])
+    sunset = [datetime.fromisoformat(fc["sunset"]).timestamp() for _, _, fc, _ in opts if fc]
+    obj = {"stamp": hst(now), "dark": bool(sunset) and all(now > t for t in sunset), "spot": None,
+           "others": []}
+
+    def window(spot, fc, ok):
+        if not ok:
+            return {"spot": spot, "label": SPOTS[spot]["label"], "window": None}
+        peak = max(ok, key=lambda h: h["avg"])
+        return {"spot": spot, "label": SPOTS[spot]["label"],
+                "window": {"from": ok[0]["ts"], "to": ok[-1]["ts"], "peak": peak["avg"], "peakAt": peak["ts"]},
+                "peakDir": peak["dir"], "peakClass": peak["class"]}
+
+    if opts and opts[0][0] > 0:
+        obj.update(window(*opts[0][1:]))
+        obj["others"] = [window(*o[1:]) for o in opts[1:]]
+    else:
+        obj["others"] = [window(*o[1:]) for o in opts]
+    return obj
+
+
 def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None):
     """{key: object} for every watch file. recent is Weather.recent(),
     extra Weather.extra, rating Weather.rating, forecasts {site: rows},
@@ -400,6 +432,7 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
             "now": first and {k: first[k] for k in ("stamp", "avg", "gust", "dir", "class")},
             "rating": obj["rating"],
         }
+    summary["pick"] = pick({spot: files[f"live/watch/{spot}.json"]["forecast"] for spot in SPOTS}, now)
     summary["best"] = next((k for k, v in summary["spots"].items() if v["rating"] and v["rating"]["best"]), None)
     files["live/watch/summary.json"] = summary
     return files

@@ -36,5 +36,33 @@
    }
   }
  },
- "best": "kihei"
+ "best": "kihei",
+ "pick": {
+  "stamp": "2026-12-01T07:05:00-10:00",
+  "dark": false,
+  "spot": "maliko",
+  "others": [
+   {
+    "spot": "kihei",
+    "label": "Kīhei",
+    "window": {
+     "from": "2026-12-01T12:00:00-10:00",
+     "to": "2026-12-01T17:00:00-10:00",
+     "peak": 13.0,
+     "peakAt": "2026-12-01T17:00:00-10:00"
+    },
+    "peakDir": 356,
+    "peakClass": "good"
+   }
+  ],
+  "label": "Maliko",
+  "window": {
+   "from": "2026-12-01T08:00:00-10:00",
+   "to": "2026-12-01T16:00:00-10:00",
+   "peak": 20.6,
+   "peakAt": "2026-12-01T12:00:00-10:00"
+  },
+  "peakDir": 81,
+  "peakClass": "good"
+ }
 }

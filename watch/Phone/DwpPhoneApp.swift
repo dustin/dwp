@@ -22,7 +22,8 @@ struct DwpPhoneApp: App {
     }
 }
 
-/// A picker for the spot (best bet first) over that spot's page.
+/// Today's pick on top, then a picker for the spot (the pick's first) over
+/// that spot's page.
 struct PhoneView: View {
     @EnvironmentObject var store: Store
     @State private var picked: Spot?
@@ -31,11 +32,18 @@ struct PhoneView: View {
         NavigationStack {
             // Ticks every 10 s so ages count up while the screen is on.
             TimelineView(.periodic(from: .now, by: 10)) { tl in
-                let spot = picked ?? store.order[0]
-                VStack(spacing: 0) {
+                let order = store.order(now: tl.date)
+                let spot = picked ?? order[0]
+                let pick = store.pick(now: tl.date)
+                VStack(spacing: 8) {
+                    PickView(pick: pick, hours: pick?.spot.flatMap { store.feeds[$0]?.forecast?.hours } ?? [],
+                             now: tl.date)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
+                        .padding(.horizontal)
                     Picker("Spot", selection: Binding(get: { spot }, set: { picked = $0 })) {
-                        ForEach(store.order) { s in
-                            Text(label(s)).tag(s)
+                        ForEach(order) { s in
+                            Text(s.label).tag(s)
                         }
                     }
                     .pickerStyle(.segmented)
@@ -47,9 +55,5 @@ struct PhoneView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
         }
-    }
-
-    func label(_ s: Spot) -> String {
-        store.feeds[s]?.rating?.best == true ? "\(s.label) ★" : s.label
     }
 }

@@ -2,7 +2,7 @@ import XCTest
 @testable import DwpFeed
 
 // Fixtures are live-wind's output (live/watch_feed.py) from real forecast
-// files and Waimea buoy CSVs, with made-up station readings and tides, 2026-11-30.
+// files and Waimea buoy CSVs (the pick from 2026-12-01 forecasts), with made-up station readings and tides, 2026-11-30.
 final class DecodeTests: XCTestCase {
     func fixture(_ name: String) throws -> Data {
         let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "json",
@@ -49,6 +49,11 @@ final class DecodeTests: XCTestCase {
         let s = try JSONDecoder().decode(Summary.self, from: fixture("summary"))
         XCTAssertEqual(s.best, "kihei")
         XCTAssertNotNil(s.spots["maliko"]?.now)
+        XCTAssertEqual(s.pick?.spot, .maliko)
+        XCTAssertEqual(s.pick?.peakDir, 81)
+        XCTAssertEqual(s.pick?.others.first?.spot, .kihei)
+        XCTAssertEqual(s.pick?.isToday(FeedTime.date("2026-12-01T15:00:00-10:00")!), true)
+        XCTAssertEqual(s.pick?.isToday(FeedTime.date("2026-12-02T06:00:00-10:00")!), false)
     }
 
     func testTimesAndCompass() {

@@ -16,6 +16,14 @@ public enum Spot: String, CaseIterable, Codable, Identifiable, Sendable {
         case .maliko: return "Maliko"
         }
     }
+
+    /// Three letters, for small complications.
+    public var short: String {
+        switch self {
+        case .kihei: return "KĪH"
+        case .maliko: return "MAL"
+        }
+    }
 }
 
 /// The good-wind class from web/lib/data/wind-quality.json.
@@ -232,11 +240,46 @@ public struct Swell: Codable, Sendable, Hashable {
     public var dir: Int
 }
 
+/// Today's pick, as the hub's Today's pick card makes it: the spot with the
+/// most rideable hours left today, weighted by class. spot is nil when
+/// nothing's rideable (dark says whether the day is over).
+public struct Pick: Codable, Sendable {
+    public var stamp: String
+    public var dark: Bool
+    public var spot: Spot?
+    public var label: String?
+    public var window: RideWindow?
+    public var peakDir: Int?
+    public var peakClass: WindClass?
+    /// The other spots, each with its own window (nil when not rideable).
+    public var others: [PickOption]
+
+    /// Whether it's for the Hawaii day `now` is in.
+    public func isToday(_ now: Date) -> Bool {
+        guard let d = FeedTime.date(stamp) else { return false }
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = FeedTime.hawaii
+        return cal.isDate(d, inSameDayAs: now)
+    }
+}
+
+public struct PickOption: Codable, Sendable, Identifiable {
+    public var spot: Spot
+    public var label: String
+    public var window: RideWindow?
+    public var peakDir: Int?
+    public var peakClass: WindClass?
+
+    public var id: String { spot.rawValue }
+}
+
 public struct Summary: Codable, Sendable {
     public var updated: String
     public var spots: [String: SummarySpot]
-    /// The spot that's the best bet now, if either is.
+    /// The spot the live run rating calls the best bet, if either (check the rating's age).
     public var best: String?
+    /// Today's pick from the forecast.
+    public var pick: Pick?
 
     public struct SummarySpot: Codable, Sendable {
         public var label: String

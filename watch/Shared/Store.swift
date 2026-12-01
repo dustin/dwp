@@ -7,6 +7,7 @@ import SwiftUI
 @MainActor
 final class Store: ObservableObject {
     @Published var feeds: [Spot: SpotFeed] = [:]
+    @Published var summary: Summary?
     @Published var loading = false
     @Published var failedAt: Date?
     /// When the feeds were last fetched successfully.
@@ -15,12 +16,15 @@ final class Store: ObservableObject {
     private let client = FeedClient()
     private var ticker: Task<Void, Never>?
 
-    /// The best bet first, else Kīhei first.
-    var order: [Spot] {
-        if feeds[.maliko]?.rating?.best == true && feeds[.kihei]?.rating?.best != true {
-            return [.maliko, .kihei]
-        }
-        return [.kihei, .maliko]
+    /// Today's pick, when it's for today.
+    func pick(now: Date) -> Pick? {
+        guard let p = summary?.pick, p.isToday(now) else { return nil }
+        return p
+    }
+
+    /// Today's pick first, else Kīhei first.
+    func order(now: Date) -> [Spot] {
+        pick(now: now)?.spot == .maliko ? [.maliko, .kihei] : [.kihei, .maliko]
     }
 
     /// True when what's on screen may be behind: never fetched, or the last
@@ -43,6 +47,7 @@ final class Store: ObservableObject {
                 if let feed { feeds[spot] = feed } else { ok = false }
             }
         }
+        if let s = try? await client.summary() { summary = s } else { ok = false }
         if ok { fetchedAt = Date(); failedAt = nil } else { failedAt = Date() }
     }
 

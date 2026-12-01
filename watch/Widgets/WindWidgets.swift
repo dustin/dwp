@@ -12,6 +12,7 @@ struct WindWidgets: WidgetBundle {
     var body: some Widget {
         KiheiWidget()
         MalikoWidget()
+        PickWidget()
     }
 }
 
@@ -173,6 +174,119 @@ struct WindComplication: View {
     func age(_ s: Station) -> Text {
         guard let d = FeedTime.date(s.stamp) else { return Text("") }
         return Text("\(FeedTime.clock(s.stamp)) · \(d, style: .relative)")
+    }
+}
+
+// MARK: - Today's pick
+
+struct PickEntry: TimelineEntry {
+    let date: Date
+    let pick: Pick?
+}
+
+struct PickProvider: TimelineProvider {
+    func placeholder(in context: Context) -> PickEntry { PickEntry(date: Date(), pick: nil) }
+
+    func getSnapshot(in context: Context, completion: @escaping (PickEntry) -> Void) {
+        Task { completion(PickEntry(date: Date(), pick: try? await FeedClient().summary().pick)) }
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<PickEntry>) -> Void) {
+        Task {
+            let now = Date()
+            let pick = try? await FeedClient().summary().pick
+            // Hourly entries so a window that's passed, or a new day, redraws.
+            let entries = (0...3).map { PickEntry(date: now.addingTimeInterval(Double($0) * 3600), pick: pick) }
+            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(30 * 60))))
+        }
+    }
+}
+
+struct PickWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "pick", provider: PickProvider()) { entry in
+            PickComplication(entry: entry).containerBackground(.clear, for: .widget)
+        }
+        .configurationDisplayName("Today's pick")
+        .description("Where and when the forecast looks best today.")
+        .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
+    }
+}
+
+struct PickComplication: View {
+    let entry: PickEntry
+    @Environment(\.widgetFamily) private var family
+
+    /// Today's pick only; yesterday's says nothing.
+    var pick: Pick? { entry.pick.flatMap { $0.isToday(entry.date) ? $0 : nil } }
+    var window: RideWindow? { pick?.window }
+    var color: Color { window == nil ? .secondary : classColor(pick?.peakClass) }
+
+    var hours: String {
+        guard let w = window else { return "–" }
+        return "\(FeedTime.clock(w.from).prefix(2))–\(FeedTime.clock(w.to).prefix(2))"
+    }
+
+    var body: some View {
+        switch family {
+        case .accessoryCircular: circular
+        case .accessoryCorner: corner
+        case .accessoryRectangular: rectangular
+        default: inline
+        }
+    }
+
+    var circular: some View {
+        ZStack {
+            Circle().stroke(color, lineWidth: 4)
+            VStack(spacing: -1) {
+                Text("PICK").font(.system(size: 7, weight: .semibold)).foregroundStyle(color)
+                Text(window != nil ? (pick?.spot?.short ?? "–") : "–").font(.system(size: 15, weight: .bold, design: .rounded))
+                Text(hours).font(.system(size: 9))
+            }
+        }
+        .widgetAccentable()
+    }
+
+    var corner: some View {
+        VStack(spacing: -2) {
+            Text(window != nil ? (pick?.spot?.short ?? "–") : "–").font(.system(size: 15, weight: .bold, design: .rounded))
+            if let w = window { Text("\(kn(w.peak)) kn").font(.system(size: 11)) }
+        }
+        .widgetLabel {
+            Text(cornerLabel).foregroundStyle(color)
+        }
+    }
+
+    var cornerLabel: String {
+        guard window != nil else { return pick?.dark == true ? "Dark" : "No pick today" }
+        return "\(hours) · \(pick?.peakDir.map { "\($0)°" } ?? "")\(pick?.peakClass.map { " " + $0.label } ?? "")"
+    }
+
+    var rectangular: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if let p = pick, let w = window, let label = p.label {
+                Text("Pick: \(label)").font(.headline).foregroundStyle(color)
+                Text("\(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)) ~\(kn(w.peak)) kn\(p.peakDir.map { " \($0)°" } ?? "")")
+                    .font(.caption)
+                ForEach(p.others) { o in
+                    Text(o.window.map { "\(o.label) \(FeedTime.clock($0.from))–\(FeedTime.clock($0.to)) ~\(kn($0.peak)) kn" }
+                         ?? "\(o.label): not rideable")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Today's pick").font(.headline)
+                Text(pick?.dark == true ? "Dark, see you tomorrow" : pick == nil ? "No forecast yet" : "Nothing rideable today")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    var inline: some View {
+        guard let p = pick, let w = window, let label = p.label else {
+            return Text(pick?.dark == true ? "Dark" : "No pick today")
+        }
+        return Text("Pick: \(label) \(hours) ~\(kn(w.peak)) kn")
     }
 }
 
