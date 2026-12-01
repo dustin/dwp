@@ -37,7 +37,7 @@ struct StatusLine: View {
 
 struct SpotPage: View {
     #if os(watchOS)
-    static let inset: CGFloat = 4
+    static let inset: CGFloat = 8
     #else
     static let inset: CGFloat = 16
     #endif
@@ -169,19 +169,22 @@ struct ForecastSection: View {
         }
         let top = max(25, forecast.hours.map(\.avg).max() ?? 0)
         ForEach(forecast.hours) { h in
-            HStack(spacing: 6) {
-                Text(FeedTime.clock(h.ts)).font(.caption2).foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .leading)
+            // Each label keeps its natural width on one line; the bar gets the rest.
+            HStack(spacing: 4) {
+                Text(FeedTime.clock(h.ts)).foregroundStyle(.secondary)
+                    .lineLimit(1).fixedSize()
                 GeometryReader { g in
                     RoundedRectangle(cornerRadius: 2)
-                        .fill(classColor(h.windClass).opacity(0.6))
-                        .frame(width: max(2, g.size.width * h.avg / top))
+                        .fill(classColor(h.windClass).opacity(0.7))
+                        .frame(width: max(2, g.size.width * h.avg / top), height: 8)
+                        .frame(maxHeight: .infinity)
                 }
-                .frame(height: 10)
-                Text(kn(h.avg)).font(.caption2).frame(width: 20, alignment: .trailing)
-                Text("\(h.dir)°").font(.caption2).foregroundStyle(.secondary)
-                    .frame(width: 32, alignment: .trailing)
+                .frame(minWidth: 20)
+                Text(kn(h.avg)).lineLimit(1).fixedSize()
+                Text("\(h.dir)°").foregroundStyle(.secondary).lineLimit(1).fixedSize()
             }
+            .font(.system(size: 12).monospacedDigit())
+            .frame(height: 16)
         }
         if let w = forecast.window {
             Text("Rideable \(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) kn\(peakDir(w).map { " \($0)°" } ?? "")")
