@@ -1,5 +1,6 @@
 package pro.downwind.wear.complication
 
+import android.app.PendingIntent
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -22,6 +23,7 @@ import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingTimelineComplicationDataSourceService
 import androidx.wear.watchface.complications.datasource.TimeInterval
 import androidx.wear.watchface.complications.datasource.TimelineEntry
+import pro.downwind.wear.Pages
 import pro.downwind.wear.feed.Compass
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.FeedTime
@@ -43,7 +45,7 @@ import java.util.concurrent.TimeUnit
 abstract class WindComplication(private val spot: Spot) : SuspendingTimelineComplicationDataSourceService() {
     override suspend fun onComplicationRequest(request: ComplicationRequest): ComplicationDataTimeline? {
         val lead = FeedCache.recent(spot)?.lead
-        return Complications.timeline(spot, lead, request.complicationType, Instant.now())
+        return Complications.timeline(spot, lead, request.complicationType, Instant.now(), Pages.tap(this, spot.file))
     }
 
     override fun getPreviewData(type: ComplicationType): ComplicationData? {
@@ -62,9 +64,9 @@ class MalikoComplication : WindComplication(Spot.MALIKO)
 object Complications {
     const val MAX_KN = 35f
 
-    fun timeline(spot: Spot, lead: Station?, type: ComplicationType, now: Instant): ComplicationDataTimeline? {
+    fun timeline(spot: Spot, lead: Station?, type: ComplicationType, now: Instant, tap: PendingIntent? = null): ComplicationDataTimeline? {
         val t = FeedTime.instant(lead?.stamp)
-        if (lead == null || t == null) return ComplicationDataTimeline(data(spot, null, type, Freshness.GONE) ?: return null, emptyList())
+        if (lead == null || t == null) return ComplicationDataTimeline(data(spot, null, type, Freshness.GONE, tap = tap) ?: return null, emptyList())
         val staleAt = t.plus(Freshness.LIVE_FOR)
         val goneAt = t.plus(Freshness.STALE_FOR)
         val bands = listOf(
@@ -73,14 +75,14 @@ object Complications {
             Triple(goneAt, goneAt.plus(Duration.ofDays(1)), Freshness.GONE),
         )
         val current = Freshness.of(lead.stamp, now)
-        val default = data(spot, lead, type, current) ?: return null
+        val default = data(spot, lead, type, current, tap = tap) ?: return null
         val entries = bands.filter { it.first > now }.mapNotNull { (start, end, fresh) ->
-            data(spot, lead, type, fresh)?.let { TimelineEntry(TimeInterval(start, end), it) }
+            data(spot, lead, type, fresh, tap = tap)?.let { TimelineEntry(TimeInterval(start, end), it) }
         }
         return ComplicationDataTimeline(default, entries)
     }
 
-    fun data(spot: Spot, lead: Station?, type: ComplicationType, fresh: Freshness, preview: Boolean = false): ComplicationData? {
+    fun data(spot: Spot, lead: Station?, type: ComplicationType, fresh: Freshness, preview: Boolean = false, tap: PendingIntent? = null): ComplicationData? {
         val s = lead?.takeIf { fresh != Freshness.GONE }
         val stale = fresh == Freshness.STALE
         val speed = s?.let { (if (stale) "~" else "") + kn(it.avg) } ?: "–"
@@ -94,10 +96,10 @@ object Complications {
         return when (type) {
             ComplicationType.RANGED_VALUE -> RangedValueComplicationData.Builder(
                 (s?.avg?.toFloat() ?: 0f).coerceIn(0f, MAX_KN), 0f, MAX_KN, desc,
-            ).setText(plain(speed)).setTitle(plain(deg)).apply { arrow?.let { setMonochromaticImage(it) } }.build()
+            ).setText(plain(speed)).setTitle(plain(deg)).setTapAction(tap).apply { arrow?.let { setMonochromaticImage(it) } }.build()
 
             ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(plain(speed), desc)
-                .setTitle(plain(deg)).apply { arrow?.let { setMonochromaticImage(it) } }.build()
+                .setTitle(plain(deg)).setTapAction(tap).apply { arrow?.let { setMonochromaticImage(it) } }.build()
 
             ComplicationType.LONG_TEXT -> {
                 val text = if (s == null) {
@@ -107,6 +109,7 @@ object Complications {
                     "${if (stale) "Old: " else ""}${spot.label} ${kn(s.avg)} kn$dir ${s.windClass?.label ?: ""}".trim()
                 }
                 LongTextComplicationData.Builder(plain(text), desc)
+                    .setTapAction(tap)
                     .apply { s?.let { setTitle(ageText(it)) } }
                     .apply { arrow?.let { setMonochromaticImage(it) } }
                     .build()

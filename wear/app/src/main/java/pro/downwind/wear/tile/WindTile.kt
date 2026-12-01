@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
+import pro.downwind.wear.Pages
 import pro.downwind.wear.feed.Compass
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.Freshness
@@ -119,11 +120,11 @@ object WindTiles {
                 col.addContent(text(age, 12f, if (stale) WindClass.HARD.argb else WindClass.GOOD.argb))
             }
         }
-        return openApp(context, col.build())
+        return openApp(context, col.build(), spot.file)
     }
 
     /** The content, filling the tile, opening the app on a tap. */
-    fun openApp(context: Context, content: LayoutElementBuilders.LayoutElement): LayoutElementBuilders.LayoutElement =
+    fun openApp(context: Context, content: LayoutElementBuilders.LayoutElement, page: String): LayoutElementBuilders.LayoutElement =
         LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
             .setHeight(expand())
@@ -138,6 +139,10 @@ object WindTiles {
                                         ActionBuilders.AndroidActivity.Builder()
                                             .setPackageName(context.packageName)
                                             .setClassName(MainActivity::class.java.name)
+                                            .addKeyToExtraMapping(
+                                                Pages.EXTRA,
+                                                ActionBuilders.AndroidStringExtra.Builder().setValue(page).build(),
+                                            )
                                             .build(),
                                     )
                                     .build(),

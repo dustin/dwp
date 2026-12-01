@@ -64,6 +64,9 @@ written down: when a feature changes in one app, change it in the other
   or marked old past 15 min and blank past an hour. Apple Watch:
   circular, corner, rectangular, inline complications. Wear OS: ranged
   value, short text and long text complications, plus a tile per spot.
+- Tapping a complication opens its own page: a spot's wind goes to that
+  spot, Today's pick to the pick page (Wear OS tiles too). Opening the app
+  normally starts on the pick page.
 - A "Today's pick" complication: spot (MAL / KĪH), window hours, peak kn,
   degrees and class, the other spot's line where there's room; blank once
   it's not today's. Apple Watch in all four families; Wear OS in ranged

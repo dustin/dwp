@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.guava.future
+import pro.downwind.wear.Pages
 import pro.downwind.wear.complication.PickData
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.FeedTime
@@ -91,6 +92,6 @@ class PickTile : TileService() {
             col.addContent(t.text(PickData.otherLine(it), 12f, GREY))
         }
         pick?.let { col.addContent(t.text("as of ${FeedTime.clock(it.stamp)}", 11f, GREY)) }
-        return t.openApp(context, col.build())
+        return t.openApp(context, col.build(), Pages.PICK)
     }
 }

@@ -1,5 +1,6 @@
 package pro.downwind.wear.complication
 
+import android.app.PendingIntent
 import androidx.wear.watchface.complications.data.ComplicationData
 import androidx.wear.watchface.complications.data.ComplicationText
 import androidx.wear.watchface.complications.data.ComplicationType
@@ -12,6 +13,7 @@ import androidx.wear.watchface.complications.datasource.ComplicationRequest
 import androidx.wear.watchface.complications.datasource.SuspendingTimelineComplicationDataSourceService
 import androidx.wear.watchface.complications.datasource.TimeInterval
 import androidx.wear.watchface.complications.datasource.TimelineEntry
+import pro.downwind.wear.Pages
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Pick
@@ -32,9 +34,10 @@ class PickComplication : SuspendingTimelineComplicationDataSourceService() {
         val now = Instant.now()
         val pick = FeedCache.recentSummary()?.pick
         val today = pick?.takeIf { it.isToday(now) }
-        val default = PickData.data(today, request.complicationType) ?: return null
+        val tap = Pages.tap(this, Pages.PICK)
+        val default = PickData.data(today, request.complicationType, tap) ?: return null
         val midnight = now.atZone(FeedTime.hawaii).toLocalDate().plusDays(1).atStartOfDay(FeedTime.hawaii).toInstant()
-        val blank = PickData.data(null, request.complicationType) ?: return ComplicationDataTimeline(default, emptyList())
+        val blank = PickData.data(null, request.complicationType, tap) ?: return ComplicationDataTimeline(default, emptyList())
         val entries = if (today != null) {
             listOf(TimelineEntry(TimeInterval(midnight, midnight.plus(Duration.ofDays(1))), blank))
         } else {
@@ -63,7 +66,7 @@ object PickData {
         o.window?.let { "${o.label} ${FeedTime.clock(it.from)}–${FeedTime.clock(it.to)} ~${kn(it.peak)} kn" } ?: "${o.label}: not rideable"
 
     /** For today's pick, or null for none (no forecast yet, or it's yesterday's). */
-    fun data(pick: Pick?, type: ComplicationType): ComplicationData? {
+    fun data(pick: Pick?, type: ComplicationType, tap: PendingIntent? = null): ComplicationData? {
         val w = pick?.window
         val spot = pick?.spot
         val label = pick?.label
@@ -82,11 +85,12 @@ object PickData {
                 (w?.peak?.toFloat() ?: 0f).coerceIn(0f, Complications.MAX_KN), 0f, Complications.MAX_KN, desc,
             ).setText(plain(if (w != null && spot != null) spot.short else "–"))
                 .setTitle(plain(w?.let { hours(it) } ?: "PICK"))
+                .setTapAction(tap)
                 .build()
 
             ComplicationType.SHORT_TEXT -> ShortTextComplicationData.Builder(
                 plain(if (w != null && spot != null) spot.short else "–"), desc,
-            ).setTitle(plain(w?.let { hours(it) } ?: "PICK")).build()
+            ).setTitle(plain(w?.let { hours(it) } ?: "PICK")).setTapAction(tap).build()
 
             ComplicationType.LONG_TEXT -> {
                 val text = if (w != null && label != null) {
@@ -95,6 +99,7 @@ object PickData {
                     "Pick: $none"
                 }
                 LongTextComplicationData.Builder(plain(text), desc)
+                    .setTapAction(tap)
                     .apply { pick?.others?.firstOrNull()?.let { setTitle(plain(otherLine(it))) } }
                     .build()
             }

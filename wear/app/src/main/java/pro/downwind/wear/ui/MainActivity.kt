@@ -1,6 +1,7 @@
 package pro.downwind.wear.ui
 
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,6 +17,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -37,6 +39,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import pro.downwind.wear.Pages
 import pro.downwind.wear.Updates
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.Pick
@@ -70,7 +73,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        if (savedInstanceState == null) store.open(intent)
         setContent { App(store) }
+    }
+
+    // A complication or tile tap while the app is already open.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        store.open(intent)
     }
 }
 
@@ -107,6 +117,13 @@ class Store(app: Application) : AndroidViewModel(app) {
 
     fun tick() = state.update { it.copy(now = Instant.now()) }
 
+    /** The page a complication or tile asked for, until the pager has gone there. */
+    val requestedPage = MutableStateFlow<String?>(null)
+
+    fun open(intent: Intent?) {
+        intent?.getStringExtra(Pages.EXTRA)?.let { requestedPage.value = it }
+    }
+
     suspend fun refresh() {
         if (state.value.loading) return
         state.update { it.copy(loading = true, now = Instant.now()) }
@@ -142,6 +159,13 @@ fun App(store: Store) {
         val order = ui.order
         // Page 0 is Today's pick, then the spots.
         val pager = rememberPagerState { order.size + 1 }
+        val requested by store.requestedPage.collectAsState()
+        LaunchedEffect(requested, order) {
+            val page = requested ?: return@LaunchedEffect
+            val i = if (page == Pages.PICK) 0 else order.indexOfFirst { it.file == page } + 1
+            if (i >= 0) pager.scrollToPage(i)
+            store.requestedPage.value = null
+        }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             HorizontalPager(
                 state = pager,
