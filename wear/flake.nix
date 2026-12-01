@@ -47,6 +47,24 @@
               echo "app-debug.apk from run $run"
             ''}";
           };
+          # nix run ./wear#screenshot [out.png]: the watch screen, round,
+          # with clear corners.
+          screenshot = {
+            type = "app";
+            program = "${pkgs.writeShellScript "dwp-wear-screenshot" ''
+              set -euo pipefail
+              out=''${1:-wear-$(date +%Y%m%d-%H%M%S).png}
+              tmp=$(mktemp -t wear-shot.XXXXXX)
+              trap 'rm -f "$tmp"' EXIT
+              ${pkgs.android-tools}/bin/adb exec-out screencap -p > "$tmp"
+              read -r w h < <(${pkgs.imagemagick}/bin/magick identify -format '%w %h' "$tmp")
+              ${pkgs.imagemagick}/bin/magick "$tmp" \
+                \( -size "''${w}x''${h}" xc:black -fill white \
+                   -draw "circle $((w / 2)),$((h / 2)) $((w / 2)),0" \) \
+                -alpha off -compose CopyOpacity -composite "$out"
+              echo "$out"
+            ''}";
+          };
           # nix run ./wear#adb -- install -r app-debug.apk
           adb = { type = "app"; program = "${pkgs.android-tools}/bin/adb"; };
         };
