@@ -14,6 +14,7 @@ rm -rf "$out"
 mkdir -p "$out"
 
 ./gen
+team="${DWP_TEAM:-$(tr -d "[:space:]" < TEAM)}"  # gen checked it
 
 xcodebuild -project DwpWatch.xcodeproj -scheme DwpPhone -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$out/DwpPhone.xcarchive" \
