@@ -254,11 +254,23 @@ struct ClassStrip: View {
                 }
             }
             if let first = hours.first, let last = hours.last {
-                HStack {
-                    Text(FeedTime.clock(first.ts))
-                    Spacer()
-                    Text(FeedTime.clock(last.ts))
+                // First and last hour at the ends, noon under its own cell.
+                GeometryReader { g in
+                    let cell = (g.size.width - CGFloat(hours.count - 1)) / CGFloat(hours.count)
+                    ZStack(alignment: .topLeading) {
+                        HStack {
+                            Text(FeedTime.clock(first.ts))
+                            Spacer()
+                            Text(FeedTime.clock(last.ts))
+                        }
+                        if let i = hours.firstIndex(where: { FeedTime.clock($0.ts) == "12:00" }),
+                           i > 1, i < hours.count - 2 {
+                            Text("12:00")
+                                .position(x: CGFloat(i) * (cell + 1) + cell / 2, y: 6)
+                        }
+                    }
                 }
+                .frame(height: 12)
                 .font(.system(size: 9)).foregroundStyle(.secondary)
             }
         }
