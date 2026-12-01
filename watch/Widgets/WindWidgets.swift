@@ -50,13 +50,23 @@ struct Provider: TimelineProvider {
     }
 }
 
-// Widget needs a plain init(), so one small type per spot.
+// Widget needs a plain init(), so one small type per spot. The names and
+// descriptions must be string literals: WidgetKit asserts (and the
+// extension crashes, so no complications show) on interpolated ones.
 struct KiheiWidget: Widget {
-    var body: some WidgetConfiguration { spotConfiguration(.kihei) }
+    var body: some WidgetConfiguration {
+        spotConfiguration(.kihei)
+            .configurationDisplayName("Kīhei wind")
+            .description("Wind speed, direction and how good it is at Kīhei.")
+    }
 }
 
 struct MalikoWidget: Widget {
-    var body: some WidgetConfiguration { spotConfiguration(.maliko) }
+    var body: some WidgetConfiguration {
+        spotConfiguration(.maliko)
+            .configurationDisplayName("Maliko wind")
+            .description("Wind speed, direction and how good it is at Maliko.")
+    }
 }
 
 func spotConfiguration(_ spot: Spot) -> some WidgetConfiguration {
@@ -64,8 +74,6 @@ func spotConfiguration(_ spot: Spot) -> some WidgetConfiguration {
         WindComplication(entry: entry)
             .containerBackground(.clear, for: .widget)
     }
-    .configurationDisplayName("\(spot.label) wind")
-    .description("Wind speed, direction and how good it is at \(spot.label).")
     .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
 }
 
