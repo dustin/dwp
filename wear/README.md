@@ -50,6 +50,20 @@ cd wear
 Every build is signed with the debug key in `app/debug.keystore`, so a new
 build installs over the old one.
 
+## Try it in an emulator
+
+`wear/flake.nix` brings up a Wear OS 5 emulator; no Android Studio or
+Homebrew needed. The first run downloads the SDK and system image (a few GB).
+
+```sh
+gh run download -R dustin/dwp -n downwind-pro-wear \
+  $(gh run list -R dustin/dwp -w "Wear OS" -s success -L 1 --json databaseId -q '.[0].databaseId')
+nix run ./wear#emulator              # leave it running
+nix run ./wear#adb -- install -r app-debug.apk
+```
+
+Then open Downwind Pro from the app list (press the crown button).
+
 ## Install on a watch
 
 Until there's a Play Store listing, install the APK over Wi-Fi with `adb`:
