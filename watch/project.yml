@@ -28,6 +28,15 @@ schemes:
         DwpWatch: all
     run:
       config: Debug
+  # Runs the complications on their own, so Xcode shows why they fail to load.
+  DwpWidgets:
+    build:
+      targets:
+        DwpWidgets: all
+        DwpWatch: all
+    run:
+      config: Debug
+      executable: DwpWatch
 packages:
   DwpFeed:
     path: DwpFeed
