@@ -3,4 +3,5 @@
     <string name="app_name">Downwind Pro</string>
     <string name="kihei_wind">Kīhei wind</string>
     <string name="maliko_wind">Maliko wind</string>
+    <string name="todays_pick">Today\'s pick</string>
 </resources>

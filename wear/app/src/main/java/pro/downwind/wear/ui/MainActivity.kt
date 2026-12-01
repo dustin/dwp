@@ -39,13 +39,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import pro.downwind.wear.Updates
 import pro.downwind.wear.feed.FeedCache
+import pro.downwind.wear.feed.Pick
+import pro.downwind.wear.feed.Summary
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import java.time.Duration
 import java.time.Instant
 
 /**
- * One page per spot, best bet first; swipe sideways between them and scroll
+ * Today's pick first, then one page per spot (the pick's first); swipe sideways between them and scroll
  * (or turn the crown) for the rest. Refreshes on every return to the screen
  * and every 30 s while there; ages tick every 10 s.
  */
@@ -77,19 +79,19 @@ data class FetchStatus(val loading: Boolean, val behind: Boolean, val failedAt: 
 
 data class UiState(
     val feeds: Map<Spot, SpotFeed> = emptyMap(),
+    val summary: Summary? = null,
     val loading: Boolean = false,
     val failedAt: Instant? = null,
     /** When the feeds were last fetched successfully. */
     val fetchedAt: Instant? = null,
     val now: Instant = Instant.now(),
 ) {
-    /** The best bet first, else Kīhei first. */
+    /** Today's pick, when it's for today. */
+    val pick: Pick? get() = summary?.pickFor(now)
+
+    /** Today's pick first, else Kīhei first. */
     val order: List<Spot>
-        get() = if (feeds[Spot.MALIKO]?.rating?.best == true && feeds[Spot.KIHEI]?.rating?.best != true) {
-            listOf(Spot.MALIKO, Spot.KIHEI)
-        } else {
-            listOf(Spot.KIHEI, Spot.MALIKO)
-        }
+        get() = if (pick?.spot == Spot.MALIKO) listOf(Spot.MALIKO, Spot.KIHEI) else listOf(Spot.KIHEI, Spot.MALIKO)
 
     /** Never fetched, or the last fetch is over a minute old (the app was off screen). */
     val behind: Boolean
@@ -100,7 +102,7 @@ data class UiState(
 
 /** The spots' feeds. A failed fetch keeps the last good one and says so. */
 class Store(app: Application) : AndroidViewModel(app) {
-    private val state = MutableStateFlow(UiState(feeds = FeedCache.all()))
+    private val state = MutableStateFlow(UiState(feeds = FeedCache.all(), summary = FeedCache.lastSummary()))
     val ui: StateFlow<UiState> = state.asStateFlow()
 
     fun tick() = state.update { it.copy(now = Instant.now()) }
@@ -108,15 +110,20 @@ class Store(app: Application) : AndroidViewModel(app) {
     suspend fun refresh() {
         if (state.value.loading) return
         state.update { it.copy(loading = true, now = Instant.now()) }
+        var summary: Summary? = null
         val results = coroutineScope {
-            Spot.entries.map { s -> async { s to runCatching { FeedCache.fetch(s) }.getOrNull() } }.awaitAll()
+            val sum = async { runCatching { FeedCache.fetchSummary() }.getOrNull() }
+            val spots = Spot.entries.map { s -> async { s to runCatching { FeedCache.fetch(s) }.getOrNull() } }.awaitAll()
+            summary = sum.await()
+            spots
         }
-        val ok = results.all { it.second != null }
+        val ok = results.all { it.second != null } && summary != null
         val got = results.mapNotNull { (s, f) -> f?.let { s to it } }.toMap()
         val at = Instant.now()
         state.update {
             it.copy(
                 feeds = it.feeds + got,
+                summary = summary ?: it.summary,
                 loading = false,
                 fetchedAt = if (ok) at else it.fetchedAt,
                 failedAt = if (ok) null else at,
@@ -133,18 +140,28 @@ fun App(store: Store) {
     val ui by store.ui.collectAsState()
     MaterialTheme {
         val order = ui.order
-        val pager = rememberPagerState { order.size }
+        // Page 0 is Today's pick, then the spots.
+        val pager = rememberPagerState { order.size + 1 }
         Box(Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), key = { order[it] }) { i ->
-                val spot = order[i]
-                SpotPage(spot, ui.feeds[spot], ui.now, ui.status)
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.fillMaxSize(),
+                key = { if (it == 0) "pick" else order[it - 1].file },
+            ) { i ->
+                if (i == 0) {
+                    val pick = ui.pick
+                    PickPage(pick, pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList(), ui.status)
+                } else {
+                    val spot = order[i - 1]
+                    SpotPage(spot, ui.feeds[spot], ui.now, ui.status)
+                }
             }
             // Which page, as dots along the bottom.
             Row(
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                order.indices.forEach { i ->
+                (0..order.size).forEach { i ->
                     Box(
                         Modifier.size(5.dp).background(
                             if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f),

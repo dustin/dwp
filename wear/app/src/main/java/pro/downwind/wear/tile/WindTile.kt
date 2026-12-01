@@ -34,9 +34,9 @@ import java.time.Instant
 // A tile per spot: speed, direction in degrees and compass, class, gust,
 // run rating, and the reading's age. Tap opens the app.
 
-private const val RES_VERSION = "1"
-private const val WHITE = 0xFFFFFFFF.toInt()
-private const val GREY = 0xFFAAAAAA.toInt()
+internal const val RES_VERSION = "1"
+internal const val WHITE = 0xFFFFFFFF.toInt()
+internal const val GREY = 0xFFAAAAAA.toInt()
 
 abstract class WindTile(private val spot: Spot) : TileService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -70,7 +70,7 @@ object WindTiles {
         for (k in 0..12) {
             val start = now.plus(Duration.ofMinutes(5L * k))
             val validity = TimelineBuilders.TimeInterval.Builder().setStartMillis(start.toEpochMilli())
-            if (k < 12) validity.setEndMillis(start.plus(Duration.ofMinutes(5)).toEpochMilli())
+            validity.setEndMillis(if (k < 12) start.plus(Duration.ofMinutes(5)).toEpochMilli() else Long.MAX_VALUE)
             timeline.addTimelineEntry(
                 TimelineBuilders.TimelineEntry.Builder()
                     .setValidity(validity.build())
@@ -119,7 +119,12 @@ object WindTiles {
                 col.addContent(text(age, 12f, if (stale) WindClass.HARD.argb else WindClass.GOOD.argb))
             }
         }
-        return LayoutElementBuilders.Box.Builder()
+        return openApp(context, col.build())
+    }
+
+    /** The content, filling the tile, opening the app on a tap. */
+    fun openApp(context: Context, content: LayoutElementBuilders.LayoutElement): LayoutElementBuilders.LayoutElement =
+        LayoutElementBuilders.Box.Builder()
             .setWidth(expand())
             .setHeight(expand())
             .setModifiers(
@@ -141,13 +146,12 @@ object WindTiles {
                     )
                     .build(),
             )
-            .addContent(col.build())
+            .addContent(content)
             .build()
-    }
 
-    private fun spacer() = LayoutElementBuilders.Spacer.Builder().setHeight(dp(4f)).build()
+    fun spacer() = LayoutElementBuilders.Spacer.Builder().setHeight(dp(4f)).build()
 
-    private fun text(s: String, size: Float, color: Int, bold: Boolean = false) =
+    fun text(s: String, size: Float, color: Int, bold: Boolean = false) =
         LayoutElementBuilders.Text.Builder()
             .setText(s)
             .setMaxLines(2)

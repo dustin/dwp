@@ -1,0 +1,79 @@
+package pro.downwind.wear.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.Text
+import pro.downwind.wear.feed.FeedTime
+import pro.downwind.wear.feed.ForecastHour
+import pro.downwind.wear.feed.Pick
+import pro.downwind.wear.feed.PickOption
+import pro.downwind.wear.feed.kn
+
+/**
+ * Today's pick, as the hub's card shows it: the spot, its rideable window,
+ * the peak, a strip of the hours left today, and the other spot's window.
+ * The app opens on it. Mirrors watch/Shared/PickView.swift.
+ */
+@Composable
+fun PickPage(pick: Pick?, hours: List<ForecastHour>, status: FetchStatus) {
+    ScalingLazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = rememberScalingLazyListState(),
+        horizontalAlignment = Alignment.Start,
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 28.dp, bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        item { StatusLine(status) }
+        item {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(Modifier.fillMaxWidth()) {
+                    Text("TODAY'S PICK", Modifier.weight(1f), color = Secondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    if (pick != null) Text("as of ${FeedTime.clock(pick.stamp)}", color = Secondary, fontSize = 10.sp)
+                }
+                val w = pick?.window
+                val label = pick?.label
+                when {
+                    pick != null && w != null && label != null -> {
+                        Text(label, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("~${kn(w.peak)} kn${pick.peakDir?.let { " $it°" } ?: ""}", fontSize = 12.sp)
+                            ClassBadge(pick.peakClass)
+                        }
+                        if (hours.isNotEmpty()) ClassStrip(hours)
+                        pick.others.forEach { OtherLine(it) }
+                    }
+                    pick != null -> {
+                        Text(
+                            if (pick.dark) "Dark, see you tomorrow" else "Nothing looks rideable today",
+                            fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                        )
+                        pick.others.forEach { OtherLine(it) }
+                    }
+                    else -> Text("No forecast for today yet", color = Secondary, fontSize = 12.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtherLine(o: PickOption) {
+    val w = o.window
+    Text(
+        if (w != null) "${o.label} ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, ~${kn(w.peak)} kn" else "${o.label}: not rideable",
+        color = Secondary, fontSize = 12.sp,
+    )
+}

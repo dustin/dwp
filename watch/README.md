@@ -28,8 +28,13 @@ Both watch apps show the same things. This list is the one place they're
 written down: when a feature changes in one app, change it in the other
 (the Wear OS app is in `wear/`, see `wear/README.md`) and update the list.
 
-- One page per spot, Kīhei and Maliko, best bet first; swipe between them,
-  scroll (or turn the crown) for the rest.
+- Opens on Today's pick (summary.json `pick`, the hub's Today's pick rule),
+  shown only when it's for today in HST: the spot, its window, ~peak kn with
+  degrees and class badge, a class strip of the pick spot's remaining hours,
+  the other spot's window line, and its "as of" time. With no pick: "Dark,
+  see you tomorrow" or "Nothing looks rideable today".
+- Then one page per spot, Kīhei and Maliko, the pick's spot first; swipe
+  between them, scroll (or turn the crown) for the rest.
 - Current wind at the lead station (Kīhei; Hoʻokipa): average, gust and
   lull, a dial with the arrow pointing downwind, direction always in degrees
   plus compass point, the wind-class badge, and an hour's sparkline of
@@ -57,6 +62,10 @@ written down: when a feature changes in one app, change it in the other
   or marked old past 15 min and blank past an hour. Apple Watch:
   circular, corner, rectangular, inline complications. Wear OS: ranged
   value, short text and long text complications, plus a tile per spot.
+- A "Today's pick" complication: spot (MAL / KĪH), window hours, peak kn,
+  degrees and class, the other spot's line where there's room; blank once
+  it's not today's. Apple Watch in all four families; Wear OS in ranged
+  value, short text and long text, plus a Today's pick tile.
 
 ## Build and install
 

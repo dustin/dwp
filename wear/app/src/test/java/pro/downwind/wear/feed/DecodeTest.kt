@@ -39,6 +39,17 @@ class DecodeTest {
     }
 
     @Test
+    fun summary() {
+        val s = FeedClient.decodeSummary(javaClass.classLoader!!.getResource("summary.json")!!.readText())
+        assertEquals("kihei", s.best)
+        assertEquals(Spot.MALIKO, s.pick?.spot)
+        assertEquals(81, s.pick?.peakDir)
+        assertEquals(Spot.KIHEI, s.pick?.others?.first()?.spot)
+        assertEquals(true, s.pick?.isToday(FeedTime.instant("2026-12-01T15:00:00-10:00")!!))
+        assertEquals(false, s.pick?.isToday(FeedTime.instant("2026-12-02T06:00:00-10:00")!!))
+    }
+
+    @Test
     fun tideHeight() {
         val t = fixture("kihei").tide!!
         val prev = FeedTime.instant(t.prev!!.ts)!!

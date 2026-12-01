@@ -14,9 +14,9 @@ import kotlin.math.cos
 
 /** A watch spot: a file of its own under live/watch/. */
 @Serializable
-enum class Spot(val file: String, val label: String) {
-    @SerialName("kihei") KIHEI("kihei", "Kīhei"),
-    @SerialName("maliko") MALIKO("maliko", "Maliko"),
+enum class Spot(val file: String, val label: String, val short: String) {
+    @SerialName("kihei") KIHEI("kihei", "Kīhei", "KĪH"),
+    @SerialName("maliko") MALIKO("maliko", "Maliko", "MAL"),
 }
 
 /** The good-wind class from web/lib/data/wind-quality.json. */
@@ -230,3 +230,49 @@ data class Swell(
     val period: Double,
     val dir: Int,
 )
+
+/**
+ * Today's pick, as the hub's Today's pick card makes it: the spot with the
+ * most rideable hours left today, weighted by class. spot is null when
+ * nothing's rideable (dark says whether the day is over).
+ */
+@Serializable
+data class Pick(
+    val stamp: String,
+    val dark: Boolean = false,
+    val spot: Spot? = null,
+    val label: String? = null,
+    val window: RideWindow? = null,
+    val peakDir: Int? = null,
+    val peakClass: WindClass? = null,
+    /** The other spots, each with its own window (null when not rideable). */
+    val others: List<PickOption> = emptyList(),
+) {
+    /** Whether it's for the Hawaii day `now` is in. */
+    fun isToday(now: Instant): Boolean {
+        val t = FeedTime.instant(stamp) ?: return false
+        return t.atZone(FeedTime.hawaii).toLocalDate() == now.atZone(FeedTime.hawaii).toLocalDate()
+    }
+}
+
+@Serializable
+data class PickOption(
+    val spot: Spot,
+    val label: String,
+    val window: RideWindow? = null,
+    val peakDir: Int? = null,
+    val peakClass: WindClass? = null,
+)
+
+/** summary.json: the parts the watch uses. */
+@Serializable
+data class Summary(
+    val updated: String,
+    /** The spot the live run rating calls the best bet, if either (check the rating's age). */
+    val best: String? = null,
+    /** Today's pick from the forecast. */
+    val pick: Pick? = null,
+) {
+    /** Today's pick, when it's for today. */
+    fun pickFor(now: Instant): Pick? = pick?.takeIf { it.isToday(now) }
+}

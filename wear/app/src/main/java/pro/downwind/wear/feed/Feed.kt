@@ -29,15 +29,21 @@ object FeedClient {
 
     fun decode(text: String): SpotFeed = json.decodeFromString(SpotFeed.serializer(), text)
 
-    suspend fun spot(spot: Spot): SpotFeed = withContext(Dispatchers.IO) {
-        val conn = URL(BASE + spot.file + ".json").openConnection() as HttpURLConnection
+    fun decodeSummary(text: String): Summary = json.decodeFromString(Summary.serializer(), text)
+
+    suspend fun spot(spot: Spot): SpotFeed = decode(get(spot.file + ".json"))
+
+    suspend fun summary(): Summary = decodeSummary(get("summary.json"))
+
+    private suspend fun get(name: String): String = withContext(Dispatchers.IO) {
+        val conn = URL(BASE + name).openConnection() as HttpURLConnection
         try {
             conn.useCaches = false
             conn.connectTimeout = 20_000
             conn.readTimeout = 20_000
             val code = conn.responseCode
             if (code != 200) throw FeedError("HTTP $code")
-            decode(conn.inputStream.bufferedReader().use { it.readText() })
+            conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
             conn.disconnect()
         }
@@ -73,6 +79,26 @@ object FeedCache {
     }
 
     fun all(): Map<Spot, SpotFeed> = feeds.mapValues { it.value.second }
+
+    @Volatile private var summary: Pair<Instant, Summary>? = null
+
+    suspend fun fetchSummary(): Summary {
+        val s = FeedClient.summary()
+        summary = Instant.now() to s
+        return s
+    }
+
+    /** Like recent(), for summary.json. */
+    suspend fun recentSummary(maxAge: Duration = Duration.ofMinutes(1)): Summary? {
+        summary?.let { (at, s) -> if (Duration.between(at, Instant.now()) < maxAge) return s }
+        return try {
+            fetchSummary()
+        } catch (e: Exception) {
+            summary?.second
+        }
+    }
+
+    fun lastSummary(): Summary? = summary?.second
 }
 
 // Times

@@ -12,11 +12,14 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
 - `app/src/main/java/pro/downwind/wear/feed/` holds the feed models,
   client, a small shared cache, and the time, staleness and compass helpers.
   They mirror `watch/DwpFeed/Sources/DwpFeed/`.
-- `ui/` is the app: one page per spot, best bet first. Swipe sideways
+- `ui/` is the app: Today's pick, then one page per spot. Swipe sideways
   between them; scroll or turn the crown for water, tide, swell and the
   forecast. It refreshes on every return to the screen and every 30 s
   while there, and after each fetch asks the tiles and complications to
   redraw.
+- The app opens on Today's pick (from `summary.json`), then the spots, the
+  pick's first. There's a Today's pick tile and complication too; both go
+  blank at HST midnight until the next day's pick arrives.
 - `tile/` holds a tile per spot (Kīhei wind, Maliko wind). Its timeline has
   an entry for every 5 minutes, so the age counts up and the reading greys
   at 15 minutes even between refreshes; the system asks again every 15.
