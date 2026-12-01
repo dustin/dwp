@@ -59,7 +59,7 @@ exists in App Store Connect as `pro.downwind.app`.
 
 1. Run `watch/release`. It regenerates the project, archives the iPhone app
    with the watch app inside, gives it a fresh build number and uploads it to
-   TestFlight (internal testing only).
+   TestFlight, for internal testers and (after Beta App Review) external ones.
 2. The first time, add yourself as an internal tester under TestFlight in App
    Store Connect. Install from the TestFlight app on the iPhone, and the watch
    app installs from TestFlight on the watch.
