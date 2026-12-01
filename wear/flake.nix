@@ -20,6 +20,15 @@
           abiVersion = if arm then "arm64-v8a" else "x86_64";
           systemImageType = "android-wear";
           avdHomeDir = "$HOME/.android-wear-dwp";
+          # A round Wear OS hardware profile: crown, side buttons and the
+          # watch frame, which the emulator's default device lacks.
+          androidAvdFlags = "-d wearos_large_round";
+          configOptions = {
+            "hw.keyboard" = "yes";
+            "hw.gpu.enabled" = "yes";
+            "hw.gpu.mode" = "auto";
+            "showDeviceFrame" = "yes";
+          };
         };
       in
       {

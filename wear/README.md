@@ -61,7 +61,11 @@ nix run ./wear#emulator              # leave it running
 nix run ./wear#adb -- install -r app-debug.apk
 ```
 
-Then open Downwind Pro from the app list (press the crown button).
+Then open Downwind Pro from the app list (press the crown button), or
+`nix run ./wear#adb -- shell am start -n pro.downwind.app/pro.downwind.wear.ui.MainActivity`.
+The emulator's "…" panel has the crown (rotary input) and buttons. The AVD
+is made once; after changing `flake.nix`, `rm -rf ~/.android-wear-dwp` so
+it's made again.
 
 ## Install on a watch
 
