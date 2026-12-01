@@ -9,8 +9,9 @@ watch" doc.
   (Foundation only), and `DwpUI` holds the small SwiftUI parts the app and the
   complications share (class colors, wind dial, sparkline, badge).
 - `App/` is the watch app. Each spot gets a page, best bet first. Swipe
-  sideways between them and scroll down for the forecast. It refreshes every
-  minute while open and asks for a background refresh every 15 min from
+  sideways between them and scroll down for tide, swell, Wailea water and
+  the forecast. It refreshes on every return to the screen and every 30 s
+  while there, and asks for a background refresh every 15 min from
   05:30 to 19:30 HST, which reloads the complications.
 - `Widgets/` holds the complications. Kīhei and Maliko each come in circular,
   corner, rectangular and inline families. The arrow points downwind; the
@@ -21,23 +22,18 @@ same package.
 
 ## Build and install
 
-You need Xcode 15 or newer on the Mac and the watch paired to it (or
-a simulator).
+The usual way onto the watch is TestFlight (below): run `watch/release`.
+
+To work on it in Xcode or the simulator:
 
 ```sh
-cd watch
-(cd DwpFeed && swift test)          # decode tests against sample feed files
-DWP_TEAM=XXXXXXXXXX nix run nixpkgs#xcodegen   # your Apple team ID
-open DwpWatch.xcodeproj
+(cd watch/DwpFeed && swift test)   # decode tests against sample feed files
+watch/gen                          # generates the project, team from watch/TEAM
+open watch/DwpWatch.xcodeproj
 ```
 
-In Xcode, pick the DwpWatch scheme and your watch, then Run. If Xcode can't
-see the watch, pick the **DwpPhone** scheme and your iPhone instead. That
-installs the small companion app (`Phone/`), which carries the watch app.
-Then open the iPhone's Watch app, find downwind under Available Apps, and
-tap Install. With a free
-Apple account the install lasts 7 days; a paid developer account makes
-it last a year, and TestFlight needs a paid one.
+Pick the DwpWatch scheme and a watch simulator, then Run. The team ID only
+lives in `watch/TEAM`; nothing else needs it.
 
 To add a complication, long-press the watch face, choose Edit, and look
 under "downwind".
@@ -56,13 +52,12 @@ under "downwind".
 Needs the paid Apple Developer Program, and an Apple account signed in to
 Xcode (Settings → Accounts).
 
-1. Put your team ID (developer.apple.com → Account → Membership details) in
-   `watch/TEAM` and commit it. A team ID isn't secret.
-2. Once, in App Store Connect: Apps → + → New App, platform iOS, bundle ID
-   `pro.downwind.app`, any unique name and SKU.
-3. Run `watch/release`. It regenerates the project, archives the iPhone app
+Already done: the team ID (N6X26WACUN) is in `watch/TEAM`, and the app
+exists in App Store Connect as `pro.downwind.app`.
+
+1. Run `watch/release`. It regenerates the project, archives the iPhone app
    with the watch app inside, gives it a fresh build number and uploads it to
    TestFlight (internal testing only).
-4. The first time, add yourself as an internal tester under TestFlight in App
+2. The first time, add yourself as an internal tester under TestFlight in App
    Store Connect. Install from the TestFlight app on the iPhone, and the watch
    app installs from TestFlight on the watch.
