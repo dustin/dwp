@@ -75,6 +75,7 @@ struct MalikoWidget: Widget {
 func spotConfiguration(_ spot: Spot) -> some WidgetConfiguration {
     StaticConfiguration(kind: "wind-\(spot.rawValue)", provider: Provider(spot: spot)) { entry in
         WindComplication(entry: entry)
+            .widgetURL(URL(string: "downwindpro://\(spot.rawValue)"))
             .containerBackground(.clear, for: .widget)
     }
     .supportedFamilies([.accessoryCircular, .accessoryCorner, .accessoryRectangular, .accessoryInline])
@@ -219,6 +220,7 @@ struct PickWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "pick", provider: PickProvider()) { entry in
             PickComplication(entry: entry).containerBackground(.clear, for: .widget)
+                .widgetURL(URL(string: "downwindpro://pick"))
         }
         .configurationDisplayName("Today's pick")
         .description("Where and when the forecast looks best today.")

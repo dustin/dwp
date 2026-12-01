@@ -80,6 +80,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
+        CFBundleURLTypes:  # complications open their own page (ContentView)
+          - CFBundleURLName: pro.downwind.app.watch
+            CFBundleURLSchemes: [downwindpro]
         WKRunsIndependentlyOfCompanionApp: true
         WKCompanionAppBundleIdentifier: pro.downwind.app
         ITSAppUsesNonExemptEncryption: false

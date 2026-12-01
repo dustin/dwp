@@ -4,13 +4,16 @@ import SwiftUI
 
 /// Today's pick first, then one page per spot (the pick's first); swipe
 /// sideways between them and scroll down a page for the rest.
+/// A complication opens its own page: downwindpro://kihei, downwindpro://maliko
+/// or downwindpro://pick (Widgets/WindWidgets.swift).
 struct ContentView: View {
     @EnvironmentObject var store: Store
+    @State private var page = "pick"
 
     var body: some View {
         // Ticks every 10 s so ages count up while the screen is on.
         TimelineView(.periodic(from: .now, by: 10)) { tl in
-            TabView {
+            TabView(selection: $page) {
                 let pick = store.pick(now: tl.date)
                 ScrollView {
                     VStack(alignment: .leading, spacing: 6) {
@@ -20,12 +23,17 @@ struct ContentView: View {
                     }
                     .padding(.horizontal, 4)
                 }
+                .tag("pick")
                 ForEach(store.order(now: tl.date)) { spot in
                     SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,
                              status: FetchStatus(store: store, now: tl.date))
+                        .tag(spot.rawValue)
                 }
             }
             .tabViewStyle(.page)
+        }
+        .onOpenURL { url in
+            if let host = url.host, host == "pick" || Spot(rawValue: host) != nil { page = host }
         }
     }
 }
