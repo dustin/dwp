@@ -85,13 +85,20 @@ class MainActivity : ComponentActivity() {
 }
 
 /** What the app knows about its own data. */
-data class FetchStatus(val loading: Boolean, val behind: Boolean, val failedAt: Instant?)
+data class FetchStatus(
+    val loading: Boolean,
+    val behind: Boolean,
+    val failedAt: Instant?,
+    /** Why the last fetch failed, short ("UnknownHostException"). */
+    val error: String? = null,
+)
 
 data class UiState(
     val feeds: Map<Spot, SpotFeed> = emptyMap(),
     val summary: Summary? = null,
     val loading: Boolean = false,
     val failedAt: Instant? = null,
+    val error: String? = null,
     /** When the feeds were last fetched successfully. */
     val fetchedAt: Instant? = null,
     val now: Instant = Instant.now(),
@@ -107,7 +114,7 @@ data class UiState(
     val behind: Boolean
         get() = fetchedAt?.let { Duration.between(it, now) > Duration.ofMinutes(1) } ?: true
 
-    val status: FetchStatus get() = FetchStatus(loading, behind, failedAt)
+    val status: FetchStatus get() = FetchStatus(loading, behind, failedAt, error)
 }
 
 /** The spots' feeds. A failed fetch keeps the last good one and says so. */
@@ -128,9 +135,12 @@ class Store(app: Application) : AndroidViewModel(app) {
         if (state.value.loading) return
         state.update { it.copy(loading = true, now = Instant.now()) }
         var summary: Summary? = null
+        val failures = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
         val results = coroutineScope {
-            val sum = async { runCatching { FeedCache.fetchSummary() }.getOrNull() }
-            val spots = Spot.entries.map { s -> async { s to runCatching { FeedCache.fetch(s) }.getOrNull() } }.awaitAll()
+            val sum = async { runCatching { FeedCache.fetchSummary() }.onFailure { failures.add(it) }.getOrNull() }
+            val spots = Spot.entries.map { s ->
+                async { s to runCatching { FeedCache.fetch(s) }.onFailure { failures.add(it) }.getOrNull() }
+            }.awaitAll()
             summary = sum.await()
             spots
         }
@@ -144,6 +154,9 @@ class Store(app: Application) : AndroidViewModel(app) {
                 loading = false,
                 fetchedAt = if (ok) at else it.fetchedAt,
                 failedAt = if (ok) null else at,
+                error = failures.firstOrNull()?.let { e ->
+                    listOfNotNull(e::class.java.simpleName, e.message?.take(80)).joinToString(": ")
+                },
                 now = at,
             )
         }

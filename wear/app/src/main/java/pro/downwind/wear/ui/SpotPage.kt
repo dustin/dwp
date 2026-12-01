@@ -93,7 +93,10 @@ private fun Section(content: @Composable () -> Unit) = Column(
 fun StatusLine(status: FetchStatus) {
     when {
         status.loading -> T("Updating…", Small, Secondary)
-        status.failedAt != null -> T("Can't update", Small, OldColor)
+        status.failedAt != null -> Column {
+            T("Can't update", Small, OldColor)
+            status.error?.let { T(it, 9.sp, Secondary) }
+        }
     }
 }
 
