@@ -57,7 +57,7 @@
               tmp=$(mktemp -t wear-shot.XXXXXX)
               trap 'rm -f "$tmp"' EXIT
               ${pkgs.android-tools}/bin/adb exec-out screencap -p > "$tmp"
-              read -r w h < <(${pkgs.imagemagick}/bin/magick identify -format '%w %h' "$tmp")
+              read -r w h < <(${pkgs.imagemagick}/bin/magick identify -format '%w %h\n' "$tmp")
               ${pkgs.imagemagick}/bin/magick "$tmp" \
                 \( -size "''${w}x''${h}" xc:black -fill white \
                    -draw "circle $((w / 2)),$((h / 2)) $((w / 2)),0" \) \
