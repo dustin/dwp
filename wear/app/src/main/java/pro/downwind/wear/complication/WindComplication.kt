@@ -84,7 +84,8 @@ object Complications {
         val s = lead?.takeIf { fresh != Freshness.GONE }
         val stale = fresh == Freshness.STALE
         val speed = s?.let { (if (stale) "~" else "") + kn(it.avg) } ?: "–"
-        val deg = s?.dir?.let { "$it°" } ?: "kn"
+        // The spot first, so two spots on one face can be told apart.
+        val deg = "${spot.short} ${s?.dir?.let { "$it°" } ?: "kn"}"
         val desc = plain(
             if (s == null) "${spot.label}: no recent wind reading"
             else "${spot.label} ${kn(s.avg)} knots${s.dir?.let { " from $it degrees" } ?: ""}${if (stale) ", old reading" else ""}",
