@@ -112,16 +112,18 @@ struct WindComplication: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .rotationEffect(.degrees(Double(d)))
             }
+            // The spot on top, so the picker and the face say which one it is.
             VStack(spacing: -2) {
-                Text(kn(lead?.avg)).font(.system(size: 20, weight: .semibold, design: .rounded))
-                Text(lead?.dir.map { "\($0)°" } ?? "kn").font(.system(size: 9))
+                Text(entry.spot.short).font(.system(size: 7, weight: .semibold))
+                Text(kn(lead?.avg)).font(.system(size: 18, weight: .semibold, design: .rounded))
+                Text(lead?.dir.map { "\($0)°" } ?? "kn").font(.system(size: 8))
             }
         }
         .opacity(stale ? 0.5 : 1)
         .widgetAccentable()
     }
 
-    // Speed and a downwind arrow; the direction in degrees along the corner.
+    // Speed and a downwind arrow; the spot and direction along the corner.
     var corner: some View {
         ZStack {
             if let d = lead?.dir {
@@ -135,7 +137,7 @@ struct WindComplication: View {
         }
         // The direction curves along the corner.
         .widgetLabel {
-            Text(lead?.dir.map { "\($0)° \(Compass.name($0))" } ?? "kn")
+            Text("\(entry.spot.short) \(lead?.dir.map { "\($0)° \(Compass.name($0))" } ?? "kn")")
                 .foregroundStyle(classColor(lead?.windClass))
         }
         .opacity(stale ? 0.5 : 1)
