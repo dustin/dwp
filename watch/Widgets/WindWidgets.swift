@@ -20,19 +20,22 @@ struct WindEntry: TimelineEntry {
     let date: Date
     let spot: Spot
     let feed: SpotFeed?
+    /// Drawn for the face's complication picker: name the spot. On the
+    /// face itself the space goes to bigger numbers.
+    var preview = false
 }
 
 struct Provider: TimelineProvider {
     let spot: Spot
 
     func placeholder(in context: Context) -> WindEntry {
-        WindEntry(date: Date(), spot: spot, feed: nil)
+        WindEntry(date: Date(), spot: spot, feed: nil, preview: true)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (WindEntry) -> Void) {
         Task {
             let feed = try? await FeedClient().spot(spot)
-            completion(WindEntry(date: Date(), spot: spot, feed: feed))
+            completion(WindEntry(date: Date(), spot: spot, feed: feed, preview: context.isPreview))
         }
     }
 
@@ -112,18 +115,18 @@ struct WindComplication: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .rotationEffect(.degrees(Double(d)))
             }
-            // The spot on top, so the picker and the face say which one it is.
             VStack(spacing: -2) {
-                Text(entry.spot.short).font(.system(size: 7, weight: .semibold))
-                Text(kn(lead?.avg)).font(.system(size: 18, weight: .semibold, design: .rounded))
-                Text(lead?.dir.map { "\($0)°" } ?? "kn").font(.system(size: 8))
+                // In the picker, the spot on top so it's clear which one this is.
+                if entry.preview { Text(entry.spot.short).font(.system(size: 7, weight: .semibold)) }
+                Text(kn(lead?.avg)).font(.system(size: entry.preview ? 18 : 22, weight: .semibold, design: .rounded))
+                Text(lead?.dir.map { "\($0)°" } ?? "kn").font(.system(size: entry.preview ? 8 : 10))
             }
         }
         .opacity(stale ? 0.5 : 1)
         .widgetAccentable()
     }
 
-    // Speed and a downwind arrow; the spot and direction along the corner.
+    // Speed and a downwind arrow; the direction along the corner (and the spot, in the picker).
     var corner: some View {
         ZStack {
             if let d = lead?.dir {
@@ -137,7 +140,7 @@ struct WindComplication: View {
         }
         // The direction curves along the corner.
         .widgetLabel {
-            Text("\(entry.spot.short) \(lead?.dir.map { "\($0)° \(Compass.name($0))" } ?? "kn")")
+            Text("\(entry.preview ? entry.spot.short + " " : "")\(lead?.dir.map { "\($0)° \(Compass.name($0))" } ?? "kn")")
                 .foregroundStyle(classColor(lead?.windClass))
         }
         .opacity(stale ? 0.5 : 1)
