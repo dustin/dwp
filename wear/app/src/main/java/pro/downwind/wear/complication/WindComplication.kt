@@ -51,7 +51,7 @@ abstract class WindComplication(private val spot: Spot) : SuspendingTimelineComp
             site = spot.file, label = spot.label, stamp = Instant.now().atZone(FeedTime.hawaii).toOffsetDateTime().toString(),
             avg = 17.0, gust = 23.0, dir = 345, windClass = WindClass.MAGIC,
         )
-        return Complications.data(spot, sample, type, Freshness.LIVE)
+        return Complications.data(spot, sample, type, Freshness.LIVE, preview = true)
     }
 }
 
@@ -80,12 +80,12 @@ object Complications {
         return ComplicationDataTimeline(default, entries)
     }
 
-    fun data(spot: Spot, lead: Station?, type: ComplicationType, fresh: Freshness): ComplicationData? {
+    fun data(spot: Spot, lead: Station?, type: ComplicationType, fresh: Freshness, preview: Boolean = false): ComplicationData? {
         val s = lead?.takeIf { fresh != Freshness.GONE }
         val stale = fresh == Freshness.STALE
         val speed = s?.let { (if (stale) "~" else "") + kn(it.avg) } ?: "–"
-        // The spot first, so two spots on one face can be told apart.
-        val deg = "${spot.short} ${s?.dir?.let { "$it°" } ?: "kn"}"
+        // The spot's name only in the picker's preview, so the face keeps room.
+        val deg = (if (preview) "${spot.short} " else "") + (s?.dir?.let { "$it°" } ?: "kn")
         val desc = plain(
             if (s == null) "${spot.label}: no recent wind reading"
             else "${spot.label} ${kn(s.avg)} knots${s.dir?.let { " from $it degrees" } ?: ""}${if (stale) ", old reading" else ""}",

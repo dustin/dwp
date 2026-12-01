@@ -58,8 +58,9 @@ written down: when a feature changes in one app, change it in the other
   rideable window and its peak, then the next 3 days with the afternoon,
   a class strip per daylight hour (first, 12:00 and last hour labeled), and
   that day's window; the typical forecast error.
-- On the watch face, per spot: the spot (MAL / KĪH, or its name where
-  there's room), wind speed and direction in degrees, dimmed
+- On the watch face, per spot: wind speed and direction in degrees (the
+  small ones name the spot, MAL / KĪH, only in the picker's preview, so the
+  face keeps big numbers; rectangular/long text start with it), dimmed
   or marked old past 15 min and blank past an hour. Apple Watch:
   circular, corner, rectangular, inline complications. Wear OS: ranged
   value, short text and long text complications, plus a tile per spot.

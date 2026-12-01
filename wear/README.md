@@ -24,8 +24,9 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
   an entry for every 5 minutes, so the age counts up and the reading greys
   at 15 minutes even between refreshes; the system asks again every 15.
 - `complication/` holds a complication per spot in the ranged value (speed
-  on a 0–35 kn ring), short text and long text types. Each names its spot
-  ("MAL 89°" over the speed; the long text starts with the name). Direction
+  on a 0–35 kn ring), short text and long text types. The picker's
+  preview names the spot ("MAL 89°"); on the face it's just speed and
+  degrees, and the long text starts with the name. Direction
   is always in degrees, with an arrow pointing downwind. Readings 15–60 min old show
   "~17" or "Old:", older ones "–". The long text's age counts up on its own.
   Watch faces refresh them about every 15 minutes.
