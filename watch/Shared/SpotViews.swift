@@ -129,7 +129,7 @@ struct NowSection: View {
         }
         ForEach(feed.stations.dropFirst()) { s in
             if Freshness(stamp: s.stamp, now: now) != .gone {
-                Text("\(s.label) \(kn(s.avg)) kn\(s.dir.map { " " + Compass.name($0) } ?? "") · \(Freshness.ago(s.stamp, now: now))")
+                Text("\(s.label) \(kn(s.avg)) kn\(s.dir.map { " \($0)°" } ?? "") · \(Freshness.ago(s.stamp, now: now))")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -179,10 +179,12 @@ struct ForecastSection: View {
                 }
                 .frame(height: 10)
                 Text(kn(h.avg)).font(.caption2).frame(width: 20, alignment: .trailing)
+                Text("\(h.dir)°").font(.caption2).foregroundStyle(.secondary)
+                    .frame(width: 32, alignment: .trailing)
             }
         }
         if let w = forecast.window {
-            Text("Rideable \(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) kn")
+            Text("Rideable \(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) kn\(peakDir(w).map { " \($0)°" } ?? "")")
                 .font(.footnote.weight(.semibold))
         } else if !forecast.hours.isEmpty {
             Text("Not rideable for the rest of today").font(.footnote)
@@ -194,7 +196,7 @@ struct ForecastSection: View {
                 HStack {
                     Text(FeedTime.weekday(a.day, now: now)).font(.footnote)
                     Spacer()
-                    Text("\(kn(a.avg)) kn \(Compass.name(a.dir))").font(.footnote)
+                    Text("\(kn(a.avg)) kn \(a.dir)°").font(.footnote)
                     ClassBadge(a.windClass)
                 }
             }
@@ -202,6 +204,11 @@ struct ForecastSection: View {
         Text("Typically within \(kn(forecast.typicalError)) kn of the forecast")
             .font(.caption2).foregroundStyle(.secondary)
     }
+}
+
+extension ForecastSection {
+    /// The direction at the window's peak hour.
+    func peakDir(_ w: RideWindow) -> Int? { forecast.hours.first { $0.ts == w.peakAt }?.dir }
 }
 
 /// A coming day: its afternoon, a strip of each daylight hour's class, and
@@ -216,13 +223,14 @@ struct DaySection: View {
                 Text(FeedTime.weekday(day.day, now: now)).font(.footnote.weight(.semibold))
                 Spacer()
                 if let a = day.afternoon {
-                    Text("\(kn(a.avg)) kn \(Compass.name(a.dir))").font(.footnote)
+                    Text("\(kn(a.avg)) kn \(a.dir)°").font(.footnote)
                     ClassBadge(a.windClass)
                 }
             }
             ClassStrip(hours: day.hours)
             if let w = day.window {
-                Text("\(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) kn")
+                let d = day.hours.first { $0.ts == w.peakAt }?.dir
+                Text("\(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), peak ~\(kn(w.peak)) kn\(d.map { " \($0)°" } ?? "")")
                     .font(.caption2)
             } else {
                 Text("Not rideable").font(.caption2).foregroundStyle(.secondary)

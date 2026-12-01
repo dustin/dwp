@@ -105,14 +105,14 @@ struct WindComplication: View {
             }
             VStack(spacing: -2) {
                 Text(kn(lead?.avg)).font(.system(size: 20, weight: .semibold, design: .rounded))
-                Text(lead?.dir.map { Compass.name($0) } ?? "kn").font(.system(size: 9))
+                Text(lead?.dir.map { "\($0)°" } ?? "kn").font(.system(size: 9))
             }
         }
         .opacity(stale ? 0.5 : 1)
         .widgetAccentable()
     }
 
-    // Speed and a downwind arrow; a 0–35 kn gauge along the corner.
+    // Speed and a downwind arrow; the direction in degrees along the corner.
     var corner: some View {
         ZStack {
             if let d = lead?.dir {
@@ -124,11 +124,10 @@ struct WindComplication: View {
             Text(kn(lead?.avg)).font(.system(size: 18, weight: .semibold, design: .rounded))
                 .offset(x: -4, y: 6)
         }
+        // The direction curves along the corner.
         .widgetLabel {
-            Gauge(value: min(35, lead?.avg ?? 0), in: 0...35) {
-                Text("kn")
-            }
-            .tint(classColor(lead?.windClass))
+            Text(lead?.dir.map { "\($0)° \(Compass.name($0))" } ?? "kn")
+                .foregroundStyle(classColor(lead?.windClass))
         }
         .opacity(stale ? 0.5 : 1)
     }
@@ -138,7 +137,7 @@ struct WindComplication: View {
             if let s = lead {
                 HStack(spacing: 4) {
                     Text("\(entry.spot.label) \(kn(s.avg)) kn").font(.headline)
-                    if let d = s.dir { Text(Compass.name(d)).font(.headline) }
+                    if let d = s.dir { Text("\(d)°").font(.headline) }
                     Spacer(minLength: 0)
                     Text(s.windClass?.label ?? "").font(.caption2)
                         .foregroundStyle(classColor(s.windClass))
@@ -157,7 +156,7 @@ struct WindComplication: View {
     var inline: some View {
         if let s = lead {
             let arrow = s.dir.map { Compass.downwindArrow($0) + " " } ?? ""
-            let dir = s.dir.map { " " + Compass.name($0) } ?? ""
+            let dir = s.dir.map { " \($0)°" } ?? ""
             return Text("\(arrow)\(entry.spot.label) \(kn(s.avg))\(dir) \(s.windClass?.label ?? "")")
         }
         return Text("\(entry.spot.label) –")
