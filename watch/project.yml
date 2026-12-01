@@ -46,6 +46,8 @@ targets:
       path: Phone/Info.plist
       properties:
         CFBundleDisplayName: Downwind Pro
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
     settings:
@@ -61,10 +63,13 @@ targets:
       - package: DwpFeed
         products: [DwpFeed, DwpUI]
       - target: DwpWidgets
+        embed: true  # into the watch app's PlugIns, or the complications never show
     info:
       path: App/Info.plist
       properties:
         CFBundleDisplayName: Downwind Pro
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
         WKRunsIndependentlyOfCompanionApp: true
         WKCompanionAppBundleIdentifier: pro.downwind.app
@@ -84,8 +89,11 @@ targets:
       path: Widgets/Info.plist
       properties:
         CFBundleDisplayName: Downwind Pro wind
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch.widgets
+        SKIP_INSTALL: YES
