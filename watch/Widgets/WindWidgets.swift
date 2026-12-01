@@ -48,7 +48,8 @@ struct Provider: TimelineProvider {
             let entries = [0, 10, 15, 20, 30, 45, 60].map {
                 WindEntry(date: now.addingTimeInterval(Double($0) * 60), spot: spot, feed: feed)
             }
-            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
+            // No reloads overnight, so daylight gets watchOS's reload allowance.
+            completion(Timeline(entries: entries, policy: .after(FeedTime.nextFetch(after: now, every: 15 * 60))))
         }
     }
 }
@@ -211,7 +212,7 @@ struct PickProvider: TimelineProvider {
             let pick = try? await FeedClient().summary().pick
             // Hourly entries so a window that's passed, or a new day, redraws.
             let entries = (0...3).map { PickEntry(date: now.addingTimeInterval(Double($0) * 3600), pick: pick) }
-            completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(30 * 60))))
+            completion(Timeline(entries: entries, policy: .after(FeedTime.nextFetch(after: now, every: 30 * 60))))
         }
     }
 }

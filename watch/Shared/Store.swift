@@ -1,5 +1,8 @@
 import DwpFeed
 import SwiftUI
+#if os(watchOS)
+import WidgetKit
+#endif
 
 /// The spots' feeds. Refreshed whenever the app comes to the screen and every
 /// 30 s while it's there; a failed fetch keeps the last good one and says so.
@@ -48,7 +51,17 @@ final class Store: ObservableObject {
             }
         }
         if let s = try? await client.summary() { summary = s } else { ok = false }
-        if ok { fetchedAt = Date(); failedAt = nil } else { failedAt = Date() }
+        if ok {
+            fetchedAt = Date()
+            failedAt = nil
+            #if os(watchOS)
+            // Fresh data in the app: bring the complications up to date too.
+            // WidgetKit doesn't count reloads asked for while the app is open.
+            WidgetCenter.shared.reloadAllTimelines()
+            #endif
+        } else {
+            failedAt = Date()
+        }
     }
 
     /// Refresh now and every 30 s until stop().

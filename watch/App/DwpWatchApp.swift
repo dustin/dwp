@@ -44,14 +44,5 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
     }
 
     /// 15 minutes on between 05:30 and 19:30 Hawaii time, else 05:30 next.
-    static func next(after now: Date) -> Date {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = FeedTime.hawaii
-        let soon = now.addingTimeInterval(15 * 60)
-        let c = cal.dateComponents([.hour, .minute], from: soon)
-        let minutes = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-        if minutes >= 5 * 60 + 30 && minutes <= 19 * 60 + 30 { return soon }
-        let start = cal.date(bySettingHour: 5, minute: 30, second: 0, of: soon) ?? soon
-        return start > soon ? start : cal.date(byAdding: .day, value: 1, to: start) ?? soon
-    }
+    static func next(after now: Date) -> Date { FeedTime.nextFetch(after: now, every: 15 * 60) }
 }

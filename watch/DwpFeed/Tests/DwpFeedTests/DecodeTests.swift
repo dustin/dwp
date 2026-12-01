@@ -45,6 +45,13 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(t.upcoming(after: next).count, 3)
     }
 
+    func testNextFetch() {
+        let d = { FeedTime.date($0)! }
+        XCTAssertEqual(FeedTime.nextFetch(after: d("2026-12-01T10:00:00-10:00"), every: 900), d("2026-12-01T10:15:00-10:00"))
+        XCTAssertEqual(FeedTime.nextFetch(after: d("2026-12-01T19:20:00-10:00"), every: 900), d("2026-12-02T05:30:00-10:00"))
+        XCTAssertEqual(FeedTime.nextFetch(after: d("2026-12-02T02:00:00-10:00"), every: 900), d("2026-12-02T05:30:00-10:00"))
+    }
+
     func testSummary() throws {
         let s = try JSONDecoder().decode(Summary.self, from: fixture("summary"))
         XCTAssertEqual(s.best, "kihei")

@@ -62,6 +62,19 @@ public enum FeedTime {
         return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
     }
 
+    /// When to fetch next: `every` from now between 05:30 and 19:30 Hawaii
+    /// time, else 05:30 the next morning (nothing's polled or ridden at night).
+    public static func nextFetch(after now: Date, every: TimeInterval) -> Date {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = hawaii
+        let soon = now.addingTimeInterval(every)
+        let c = cal.dateComponents([.hour, .minute], from: soon)
+        let minutes = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        if minutes >= 5 * 60 + 30 && minutes <= 19 * 60 + 30 { return soon }
+        let start = cal.date(bySettingHour: 5, minute: 30, second: 0, of: soon) ?? soon
+        return start > soon ? start : cal.date(byAdding: .day, value: 1, to: start) ?? soon
+    }
+
     /// "Tue" for a "2026-12-01" day, or "Today".
     public static func weekday(_ day: String, now: Date = Date()) -> String {
         var cal = Calendar(identifier: .gregorian)
