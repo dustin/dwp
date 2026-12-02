@@ -51,7 +51,6 @@ struct RunScreenEditor: View {
                     .disabled(store.screen.pages.count >= 5)
             }
             Section {
-                Toggle("Clock at the top", isOn: $store.screen.clockOnTop)
                 Toggle("Tap on each new 5-minute max", isOn: $store.screen.maxHaptic)
                 Button("Back to the standard pages") { store.screen = .standard }
             } footer: {

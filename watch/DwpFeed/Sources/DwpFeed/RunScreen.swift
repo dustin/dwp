@@ -141,7 +141,7 @@ public struct RunPage: Codable, Sendable, Equatable, Identifiable {
 
 public struct RunScreen: Codable, Sendable, Equatable {
     public var pages: [RunPage]
-    /// The clock small at the top of every page.
+    /// Unused: watchOS shows the time at the top anyway (kept so saved setups decode).
     public var clockOnTop: Bool
     /// A tap on the wrist for each new 5-minute max.
     public var maxHaptic: Bool
@@ -218,7 +218,7 @@ extension Slot {
     public func shown(_ n: RunNow) -> FieldShown {
         let su = speed ?? .kmh, du = distance ?? .km
         func spd(_ v: Double?) -> FieldShown {
-            guard let v else { return FieldShown("–", su.label, dim: true) }
+            guard let v else { return FieldShown("--", su.label, dim: true) }
             return FieldShown(String(format: "%.1f", su.from(ms: v)), su.label)
         }
         switch field {
@@ -230,7 +230,7 @@ extension Slot {
             f.dateFormat = "HH:mm"
             return FieldShown(f.string(from: n.now))
         case .heartRate:
-            guard let hr = n.heartRate, let at = n.heartRateAt else { return FieldShown("–", "bpm", dim: true) }
+            guard let hr = n.heartRate, let at = n.heartRateAt else { return FieldShown("--", "bpm", dim: true) }
             return FieldShown("\(Int(hr.rounded()))", "bpm", dim: n.now.timeIntervalSince(at) > 15)
         case .speed: return spd(n.speed)
         case .maxSpeed5: return spd(n.max5)
@@ -239,7 +239,7 @@ extension Slot {
             return FieldShown(String(format: du == .km && n.meters < 10_000 ? "%.2f" : "%.1f", du.from(m: n.meters)),
                               du.label)
         case .wind:
-            guard let avg = n.windAvg, (n.windAge ?? 0) < 3600 else { return FieldShown("–", "kn", dim: true) }
+            guard let avg = n.windAvg, (n.windAge ?? 0) < 3600 else { return FieldShown("--", "kn", dim: true) }
             let dir = n.windDir.map { " \($0)°" } ?? ""
             return FieldShown("\(Int(avg.rounded()))", "kn\(dir)", dim: (n.windAge ?? 0) > 900)
         case .live:

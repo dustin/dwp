@@ -85,8 +85,12 @@ struct RunView: View {
             let n = now(tl.date)
             let screen = prefs.screen
             VStack(spacing: 2) {
-                TopLine(locked: locked, date: tl.date, clock: screen.clockOnTop, problem: recorder.problem ?? live.refused.map { "Live off: \($0)" }
-                            ?? live.failing.map { "Live: \($0)" } ?? gpsWarning(tl.date))
+                // watchOS already shows the time and the Water Lock drop up top;
+                // this line is only for something wrong.
+                if let p = recorder.problem ?? live.refused.map({ "Live off: \($0)" })
+                    ?? live.failing.map({ "Live: \($0)" }) ?? gpsWarning(tl.date) {
+                    Text(p).font(.caption2).foregroundStyle(.yellow).lineLimit(1)
+                }
                 TabView(selection: $page) {
                     StopPage(locked: locked).tag(-1) // left of the pages, like Workout's controls
                     ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
@@ -123,35 +127,6 @@ struct RunView: View {
                       sharing: recorder.live && live.refused == nil, liveSentAt: live.sentAt,
                       lastFixAt: recorder.lastFix.map { Date(timeIntervalSince1970: $0.t) },
                       accuracy: recorder.lastFix?.acc)
-    }
-}
-
-private struct TopLine: View {
-    var locked: Bool
-    var date: Date
-    var clock: Bool
-    var problem: String?
-
-    var body: some View {
-        HStack {
-            if locked {
-                Image(systemName: "drop.fill").foregroundStyle(.blue)
-            } else {
-                Text("Unlocked").foregroundStyle(.secondary)
-            }
-            if let problem { Text(problem).foregroundStyle(.yellow).lineLimit(1) }
-            Spacer()
-            if clock { Text(Self.hhmm(date)).monospacedDigit().foregroundStyle(.secondary) }
-        }
-        .font(.caption2)
-        .padding(.horizontal, 8)
-    }
-
-    static func hhmm(_ d: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm"
-        return f.string(from: d)
     }
 }
 
