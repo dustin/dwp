@@ -254,6 +254,7 @@ final class Recorder: NSObject, ObservableObject {
                     alt: loc.verticalAccuracy >= 0 ? loc.altitude : nil)
         guard f.valid else { return }
         if let last = record?.fixes.last, f.t <= last.t { return } // replayed or out of order
+        if problem?.hasPrefix("GPS ") == true { problem = nil } // a fix: whatever it was is over
         try? journal?.append(f)
         record?.fixes.append(f)
         stats.add(f)
@@ -387,7 +388,10 @@ extension Recorder: CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         MainActor.assumeIsolated {
-            if phase == .running { problem = "GPS: \(error.localizedDescription)" }
+            guard phase == .running else { return }
+            let code = (error as? CLError)?.code.rawValue ?? (error as NSError).code
+            let what = [0: "no fix yet", 1: "location denied", 2: "network"][code] ?? "error"
+            problem = "GPS \(what) (CL \(code))"
         }
     }
 
