@@ -281,10 +281,41 @@ struct RunSummaryView: View {
 
     private var state: String {
         guard let u = uploads.log[id] else { return "⏳ Saving" }
+        return RecentRuns.state(u, uploads)
+    }
+}
+
+/// The runs recorded on this watch (the last 10), newest first, with where
+/// each one stands. On the You page.
+struct RecentRuns: View {
+    @EnvironmentObject var uploads: RunUploads
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Runs").font(.headline)
+            if uploads.log.uploads.isEmpty {
+                Text("None recorded on this watch yet.").font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(uploads.log.uploads) { u in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(u.fileName.replacingOccurrences(of: ".gpx", with: "")).font(.footnote.bold())
+                    Text(([u.summary.map { String(format: "%.1f km", $0.meters / 1000) }]
+                          + [u.summary?.duration.map { "\(Int(($0 / 60).rounded())) min" }])
+                        .compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption2).foregroundStyle(.secondary)
+                    Text(Self.state(u, uploads)).font(.caption2)
+                }
+            }
+        }
+        .onAppear { uploads.kick() }
+    }
+
+    @MainActor
+    static func state(_ u: Upload, _ uploads: RunUploads) -> String {
         switch u.state {
         case .accepted:
             if (uploads.notLinkedUntil ?? .distantPast) > Date() {
-                return uploads.atPhone(id) ? "📱 With your phone, which sends it" : "⏳ Waiting for your phone"
+                return uploads.atPhone(u.id) ? "📱 With your phone, which sends it" : "⏳ Waiting for your phone"
             }
             return "⏳ Sending to downwind.pro"
         case .queued: return "⏳ Waiting to import"

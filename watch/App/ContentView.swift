@@ -51,7 +51,13 @@ struct ContentView: View {
                              status: FetchStatus(store: store, now: tl.date))
                         .tag(spot.rawValue)
                 }
-                ScrollView { AccountView().padding(.horizontal, 4) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        AccountView()
+                        RecentRuns()
+                    }
+                    .padding(.horizontal, 4)
+                }
                     .tag("you")
             }
             .tabViewStyle(.page)
