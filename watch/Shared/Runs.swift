@@ -1,0 +1,140 @@
+import CryptoKit
+import DwpFeed
+import Foundation
+import Security
+
+/// Going / went / ratings (DwpFeed/Runs.swift): the taps change local state
+/// at once and go out later. The outbox is a file, sent after each change,
+/// when the app comes to the screen and in the watch's background refresh;
+/// an event leaves it only once dwp-api says it's stored.
+///
+/// No sign-in: the device makes an Ed25519 key on first use and keeps it,
+/// with its seq counter, in the Keychain; dwp-api knows it by a hash of the
+/// public key.
+@MainActor
+final class Runs: ObservableObject {
+    static let shared = Runs()
+    static let api = URL(string: "https://api.downwind.pro/v1/events")!
+
+    @Published private(set) var log: RunLog
+    private var sending = false
+    private let file: URL
+
+    init() {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        file = dir.appendingPathComponent("runs.json")
+        log = (try? JSONDecoder().decode(RunLog.self, from: Data(contentsOf: file))) ?? RunLog()
+    }
+
+    func mine(spot: Spot, now: Date) -> [MyRun] { log.mine(spot: spot, day: RunClock.day(now)) }
+
+    /// Going at `at` today. Moving to another hour moves the run, so the
+    /// old one gets a not-going.
+    func going(_ spot: Spot, at: String, from old: MyRun?, now: Date = Date()) {
+        let run = RunClock.run(day: RunClock.day(now), spot: spot, at: at)
+        if let old, old.run != run, old.at != nil { record(.notGoing, run: old.run, now: now) }
+        record(.going, run: run, at: at, now: now)
+    }
+
+    /// Went, on a run that may not have been announced.
+    func went(_ spot: Spot, at: String, now: Date = Date()) {
+        record(.went, run: RunClock.run(day: RunClock.day(now), spot: spot, at: at), now: now)
+    }
+
+    func record(_ cmd: RunCmd, run: String, at: String? = nil, score: Int? = nil, now: Date = Date()) {
+        guard var id = Identity.load() else { return }
+        id.seq += 1
+        guard id.save() else { return }
+        log.record(cmd, run: run, at: at, score: score, seq: id.seq, now: now)
+        save()
+        Task { await flush() }
+    }
+
+    /// Send what's waiting, a batch at a time. Failures keep it for later.
+    func flush() async {
+        guard !sending else { return }
+        sending = true
+        defer { sending = false }
+        log.prune(now: Date())
+        save()
+        while !log.pending.isEmpty, var id = Identity.load() {
+            let batch = log.batch
+            guard let body = try? JSONEncoder().encode(RunBatch(key: id.publicKey, events: batch)),
+                  let sig = try? id.key.signature(for: body) else { return }
+            var req = URLRequest(url: Self.api)
+            req.httpMethod = "POST"
+            req.httpBody = body
+            req.timeoutInterval = 20
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+            guard let got = try? await URLSession.shared.data(for: req),
+                  let status = (got.1 as? HTTPURLResponse)?.statusCode else { return }
+            let data = got.0
+            switch status {
+            case 200:
+                guard let ack = try? JSONDecoder().decode(Ack.self, from: data) else { return }
+                let issued = log.acked(ack.acked, issued: id.seq)
+                if issued != id.seq {
+                    id.seq = issued
+                    _ = id.save()
+                }
+            case 400, 413:
+                log.refused(batch) // wrong in itself: resending won't help
+            default:
+                return // 429, 5xx, nginx down: later
+            }
+            save()
+        }
+    }
+
+    private func save() {
+        try? JSONEncoder().encode(log).write(to: file, options: .atomic)
+    }
+
+    private struct Ack: Decodable { var acked: Int }
+}
+
+/// The device's signing key and seq counter, one Keychain item.
+struct Identity {
+    var key: Curve25519.Signing.PrivateKey
+    var seq: Int
+
+    var publicKey: String { key.publicKey.rawRepresentation.base64EncodedString() }
+
+    private struct Stored: Codable {
+        var key: Data
+        var seq: Int
+    }
+
+    private static let query: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "pro.downwind.runs",
+        kSecAttrAccount as String: "identity",
+    ]
+
+    /// The saved identity, or a new one (saved) on first use.
+    static func load() -> Identity? {
+        var q = query
+        q[kSecReturnData as String] = true
+        var out: AnyObject?
+        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+           let data = out as? Data,
+           let s = try? JSONDecoder().decode(Stored.self, from: data),
+           let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: s.key) {
+            return Identity(key: key, seq: s.seq)
+        }
+        let id = Identity(key: Curve25519.Signing.PrivateKey(), seq: 0)
+        return id.save() ? id : nil
+    }
+
+    func save() -> Bool {
+        guard let data = try? JSONEncoder().encode(Stored(key: key.rawRepresentation, seq: seq)) else { return false }
+        let update = SecItemUpdate(Self.query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if update == errSecSuccess { return true }
+        var add = Self.query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    }
+}

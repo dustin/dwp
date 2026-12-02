@@ -54,6 +54,8 @@ public struct SpotFeed: Codable, Sendable {
     public var buoys: [Buoy]?
     /// Kīhei: the Wailea cam's water motion and vision read.
     public var water: Water?
+    /// Who's going, went and how it was, for today's runs (Runs.swift).
+    public var people: People?
 
     /// The station that leads the page (Kīhei; Hoʻokipa), when it's reporting.
     public var lead: Station? { stations.first }

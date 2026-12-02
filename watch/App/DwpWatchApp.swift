@@ -7,22 +7,26 @@ import WidgetKit
 struct DwpWatchApp: App {
     @WKApplicationDelegateAdaptor private var delegate: AppDelegate
     @StateObject private var store = Store()
+    @StateObject private var runs = Runs.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
+                .environmentObject(runs)
                 .onAppear { store.start() }
                 .onChange(of: phase) { _, p in
                     if p == .active { store.start() } else { store.stop() }
+                    if p == .active { Task { await runs.flush() } }
                 }
         }
     }
 }
 
 /// Background refresh: every 15 minutes in daylight, nudge the
-/// complications to reload. Nothing overnight.
+/// complications to reload and send any run events still waiting.
+/// Nothing overnight.
 final class AppDelegate: NSObject, WKApplicationDelegate {
     func applicationDidFinishLaunching() { schedule() }
 
@@ -31,7 +35,10 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
             if let refresh = task as? WKApplicationRefreshBackgroundTask {
                 WidgetCenter.shared.reloadAllTimelines()
                 schedule()
-                refresh.setTaskCompletedWithSnapshot(false)
+                Task { @MainActor in
+                    await Runs.shared.flush() // anything still in the run outbox
+                    refresh.setTaskCompletedWithSnapshot(false)
+                }
             } else {
                 task.setTaskCompletedWithSnapshot(false)
             }

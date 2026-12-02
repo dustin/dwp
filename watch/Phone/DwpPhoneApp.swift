@@ -8,15 +8,18 @@ import SwiftUI
 @main
 struct DwpPhoneApp: App {
     @StateObject private var store = Store()
+    @StateObject private var runs = Runs.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
         WindowGroup {
             PhoneView()
                 .environmentObject(store)
+                .environmentObject(runs)
                 .onAppear { store.start() }
                 .onChange(of: phase) { _, p in
                     if p == .active { store.start() } else { store.stop() }
+                    if p == .active { Task { await runs.flush() } }
                 }
         }
     }

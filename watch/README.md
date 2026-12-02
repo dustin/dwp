@@ -75,6 +75,15 @@ written down: when a feature changes in one app, change it in the other
   degrees and class, the other spot's line where there's room; blank once
   it's not today's. Apple Watch in all four families; Wear OS in ranged
   value, short text and long text, plus a Today's pick tile.
+- Runs today (on each spot page and under Today's pick): everyone's counts
+  from the feed's `people` (per start hour: going times, went, average
+  rating), then my own say. "I'm going" picks a start in quarter hours
+  (crown); before it I can change it or say not going, after it "Did you
+  go?" (Went / Didn't), then "How was it?" 0–10. "I went" logs an
+  unannounced run. Taps show at once and wait in an outbox until dwp-api
+  stores them (`live/run_events.py`, `api.downwind.pro/v1/events`); no
+  sign-in, each install signs with its own Ed25519 key. Logic and tests in
+  `DwpFeed/Runs.swift`, sending in `Shared/Runs.swift`.
 
 ## Build and install
 

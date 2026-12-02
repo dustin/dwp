@@ -1,0 +1,212 @@
+import Foundation
+
+// Going / went / ratings: the app keeps its own state and an outbox of
+// signed events for dwp-api (live/run_events.py), and the feed carries
+// everyone's counts back (`people` in live/watch/*.json). This file is the
+// part that needs no network or keys, so `swift test` covers it; the
+// sending lives in the apps (Shared/Runs.swift).
+//
+// A run is "YYYY-MM-DD/<spot>/HH": the Hawaii day, the spot and the hour the
+// run starts. One state per (run, kind) per device; the highest seq wins.
+
+// MARK: - The feed's counts
+
+public struct People: Codable, Sendable {
+    public var runs: [PeopleRun]
+}
+
+public struct PeopleRun: Codable, Sendable, Identifiable {
+    public var run: String
+    public var hour: Int
+    public var going: [GoingAt]
+    public var went: Int
+    public var didntGo: Int
+    public var rated: Rated?
+
+    public var id: String { run }
+    public var goingCount: Int { going.reduce(0) { $0 + $1.n } }
+}
+
+public struct GoingAt: Codable, Sendable, Hashable {
+    public var at: String
+    public var n: Int
+}
+
+public struct Rated: Codable, Sendable {
+    public var n: Int
+    public var avg: Double
+}
+
+// MARK: - Events
+
+public enum RunCmd: String, Codable, Sendable {
+    case going, notGoing = "not-going", went, didntGo = "didnt-go", rate
+
+    public enum Kind: Sendable { case plan, outcome, rate }
+
+    public var kind: Kind {
+        switch self {
+        case .going, .notGoing: return .plan
+        case .went, .didntGo: return .outcome
+        case .rate: return .rate
+        }
+    }
+}
+
+public struct RunEvent: Codable, Sendable, Equatable {
+    public var seq: Int
+    public var ts: String
+    public var cmd: RunCmd
+    public var run: String
+    public var at: String?
+    public var score: Int?
+}
+
+/// What dwp-api takes: the device's public key and its events, signed whole.
+public struct RunBatch: Codable, Sendable {
+    public var key: String
+    public var events: [RunEvent]
+
+    public init(key: String, events: [RunEvent]) {
+        self.key = key
+        self.events = events
+    }
+}
+
+// MARK: - Hawaii clock
+
+public enum RunClock {
+    static var cal: Calendar {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = FeedTime.hawaii
+        return c
+    }
+
+    /// "2026-12-01", the Hawaii day.
+    public static func day(_ d: Date) -> String {
+        let c = cal.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// Minutes since Hawaii midnight.
+    public static func minutes(_ d: Date) -> Int {
+        let c = cal.dateComponents([.hour, .minute], from: d)
+        return (c.hour ?? 0) * 60 + (c.minute ?? 0)
+    }
+
+    /// "HH:MM" for minutes since midnight.
+    public static func clock(_ m: Int) -> String { String(format: "%02d:%02d", m / 60, m % 60) }
+
+    /// Minutes since midnight for "HH:MM".
+    public static func minutes(_ clock: String) -> Int? {
+        let p = clock.split(separator: ":").compactMap { Int($0) }
+        return p.count == 2 ? p[0] * 60 + p[1] : nil
+    }
+
+    /// An event's ts: ISO 8601 with the Hawaii offset.
+    public static func stamp(_ d: Date) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        f.timeZone = FeedTime.hawaii
+        return f.string(from: d)
+    }
+
+    /// Quarter hours from `from` to `to` (minutes since midnight), as "HH:MM".
+    public static func quarters(from: Int, to: Int) -> [String] {
+        let start = (max(0, from) + 14) / 15 * 15
+        return stride(from: start, through: min(to, 23 * 60 + 45), by: 15).map { clock($0) }
+    }
+
+    /// The run a start at "HH:MM" on `day` belongs to.
+    public static func run(day: String, spot: Spot, at: String) -> String {
+        "\(day)/\(spot.rawValue)/\(at.prefix(2))"
+    }
+}
+
+// MARK: - Local state and outbox
+
+/// One of my runs, as the app shows it before the feed catches up.
+public struct MyRun: Codable, Sendable, Identifiable, Equatable {
+    public var run: String
+    /// The start I said, while I'm going.
+    public var at: String?
+    public var outcome: RunCmd?
+    public var score: Int?
+
+    public var id: String { run }
+    public var day: String { String(run.split(separator: "/").first ?? "") }
+    public var spot: Spot? { run.split(separator: "/").dropFirst().first.flatMap { Spot(rawValue: String($0)) } }
+    public var hour: Int { Int(run.split(separator: "/").last ?? "") ?? 0 }
+    var empty: Bool { at == nil && outcome == nil && score == nil }
+}
+
+/// The app's run state, saved as one file: my runs and the events not yet
+/// acked. Only the latest event per (run, kind) waits in the outbox; the
+/// server settles by seq, so dropping a superseded one changes nothing.
+public struct RunLog: Codable, Sendable {
+    public var pending: [RunEvent] = []
+    public var mine: [String: MyRun] = [:]
+
+    public static let maxBatch = 100
+    /// The server refuses events older than 2 days; give up a little before.
+    public static let maxAge: TimeInterval = 47 * 3600
+
+    public init() {}
+
+    /// Record a change with the next seq (the caller keeps the counter with
+    /// the key, so it survives a reinstall along with it).
+    public mutating func record(_ cmd: RunCmd, run: String, at: String? = nil, score: Int? = nil,
+                                seq: Int, now: Date) {
+        let e = RunEvent(seq: seq, ts: RunClock.stamp(now), cmd: cmd, run: run,
+                         at: cmd == .going ? at : nil, score: cmd == .rate ? score : nil)
+        pending.removeAll { $0.run == run && $0.cmd.kind == cmd.kind }
+        pending.append(e)
+        var m = mine[run] ?? MyRun(run: run)
+        switch cmd {
+        case .going: m.at = at
+        case .notGoing: m.at = nil
+        case .went, .didntGo: m.outcome = cmd
+        case .rate: m.score = score
+        }
+        mine[run] = m.empty ? nil : m
+    }
+
+    /// The next batch to send.
+    public var batch: [RunEvent] { Array(pending.prefix(Self.maxBatch)) }
+
+    /// The server holds everything up to `acked` for this key. `issued` is
+    /// the highest seq this device has handed out; if the server holds more,
+    /// the counter was lost and the events sent were taken as repeats, so
+    /// they're renumbered from past the server's and kept for the next send.
+    /// Returns the new highest seq.
+    public mutating func acked(_ acked: Int, issued: Int) -> Int {
+        if acked > issued {
+            pending.sort { $0.seq < $1.seq }
+            for i in pending.indices { pending[i].seq = acked + 1 + i }
+            return acked + pending.count
+        }
+        pending.removeAll { $0.seq <= acked }
+        return issued
+    }
+
+    /// The server refused this batch as wrong in itself: drop it.
+    public mutating func refused(_ batch: [RunEvent]) {
+        let seqs = Set(batch.map(\.seq))
+        pending.removeAll { seqs.contains($0.seq) }
+    }
+
+    /// Drop events too old to be taken and runs from before yesterday.
+    public mutating func prune(now: Date) {
+        pending.removeAll { e in
+            guard let d = FeedTime.date(e.ts) else { return true }
+            return now.timeIntervalSince(d) > Self.maxAge
+        }
+        let keep = Set([RunClock.day(now), RunClock.day(now.addingTimeInterval(-86400))])
+        mine = mine.filter { keep.contains($0.value.day) }
+    }
+
+    /// My runs at a spot on a day, by start hour.
+    public func mine(spot: Spot, day: String) -> [MyRun] {
+        mine.values.filter { $0.spot == spot && $0.day == day }.sorted { $0.hour < $1.hour }
+    }
+}

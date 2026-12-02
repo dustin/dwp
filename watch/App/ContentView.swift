@@ -20,6 +20,11 @@ struct ContentView: View {
                         StatusLine(status: FetchStatus(store: store, now: tl.date))
                         PickView(pick: pick, hours: pick?.spot.flatMap { store.feeds[$0]?.forecast?.hours } ?? [],
                                  now: tl.date)
+                        if let spot = pick?.spot, pick?.window != nil {
+                            Divider()
+                            RunCard(spot: spot, people: store.feeds[spot]?.people,
+                                    suggest: pick?.window.map { FeedTime.clock($0.from) }, now: tl.date)
+                        }
                     }
                     .padding(.horizontal, 4)
                 }
