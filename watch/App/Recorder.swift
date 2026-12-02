@@ -124,6 +124,7 @@ final class Recorder: NSObject, ObservableObject {
         problem = nil
         warnedBattery = false
         phase = .running
+        wantsStart = false  // the start screen is done with
         WKInterfaceDevice.current().enableWaterLock()  // splashes can't tap anything from here on
         WKInterfaceDevice.current().play(.start)
         location.startUpdatingLocation()

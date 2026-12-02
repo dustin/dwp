@@ -90,11 +90,12 @@ written down: when a feature changes in one app, change it in the other
 Plan: the project's "Run recording and live tracking plan" doc. Logic and
 tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`.
 
-- Start run: the page after the spots, or the Action button (Settings →
-  Action Button → Workout → Downwind Pro, `App/StartRunIntent.swift`),
-  which only opens this page. Spot is the nearest one (else today's
-  pick), foil and board the last used there (the list comes from the
-  phone), Live on or off. Nothing records until Start.
+- Start run: opened over the conditions pages by the Action button
+  (Settings → Action Button → Workout → Downwind Pro,
+  `App/StartRunIntent.swift`) or `downwindpro://run`; it's not one of the
+  swipe pages. Spot is the nearest one (else today's pick); foil and board
+  rows show only once the phone has sent the rider's gear, defaulting to
+  the last used there; Live on or off. Nothing records until Start.
 - Start turns Water Lock on at once. Recording is a HealthKit workout
   session (paddle sports, outdoor) with GPS at 1 Hz and heart rate; every
   fix and sample is appended to the run's journal (JSON lines in

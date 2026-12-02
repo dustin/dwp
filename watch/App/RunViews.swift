@@ -5,7 +5,8 @@ import WatchKit
 // The run screens (mockup: "Watch run screens" artifact): Start, the run
 // pages from the phone's setup (WatchPrefs.screen), Stop, and the summary.
 
-/// Pick the spot and gear, then Start. The Action button lands here; it
+/// Pick the spot (and gear, once there's a history), then Start. Opened by
+/// the Action button or downwindpro://run, over whatever's on screen; it
 /// never starts a run by itself.
 struct StartRunView: View {
     @EnvironmentObject var recorder: Recorder
@@ -17,39 +18,36 @@ struct StartRunView: View {
     @State private var picked = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Start run").font(.headline)
-                Picker("Spot", selection: Binding(get: { spot }, set: { spot = $0; pickGear() })) {
-                    ForEach(Spot.allCases) { Text($0.label).tag(Optional($0)) }
-                    Text("Elsewhere").tag(Spot?.none)
-                }
+        // A List, so each picker is one tidy "Spot  Maliko ›" row. Gear rows
+        // only show once the phone has sent a gear list (a rider with runs).
+        List {
+            Picker("Spot", selection: Binding(get: { spot }, set: { spot = $0; pickGear() })) {
+                ForEach(Spot.allCases) { Text($0.label).tag(Optional($0)) }
+                Text("Elsewhere").tag(Spot?.none)
+            }
+            if !prefs.foils.isEmpty {
                 Picker("Foil", selection: $foil) {
                     ForEach(prefs.foils, id: \.self) { Text($0).tag(Optional($0)) }
-                    if prefs.foils.isEmpty { Text("Unknown").tag(String?.none) }
                 }
+            }
+            if !prefs.boards.isEmpty {
                 Picker("Board", selection: $board) {
                     ForEach(prefs.boards, id: \.self) { Text($0).tag(Optional($0)) }
                     Text("None").tag(String?.none)
                 }
-                Toggle("Live", isOn: Binding(get: { prefs.live }, set: { prefs.live = $0 }))
-                if prefs.foils.isEmpty {
-                    Text("Open Downwind Pro on the phone once to get your gear here.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if let p = recorder.problem {
-                    Text(p).font(.footnote).foregroundStyle(.yellow)
-                }
-                Button {
-                    prefs.used(spot: spot, foil: foil, board: board)
-                    Task { await recorder.start(spot: spot, foil: foil, board: board, live: prefs.live) }
-                } label: {
-                    Text("Start").font(.title3.bold()).frame(maxWidth: .infinity)
-                }
-                .tint(.green)
-                .buttonStyle(.borderedProminent)
             }
-            .padding(.horizontal, 4)
+            Toggle("Live", isOn: Binding(get: { prefs.live }, set: { prefs.live = $0 }))
+            if let p = recorder.problem {
+                Text(p).font(.footnote).foregroundStyle(.yellow)
+            }
+            Button {
+                prefs.used(spot: spot, foil: foil, board: board)
+                Task { await recorder.start(spot: spot, foil: foil, board: board, live: prefs.live) }
+            } label: {
+                Text("Start").font(.title3.bold()).frame(maxWidth: .infinity)
+            }
+            .listRowBackground(RoundedRectangle(cornerRadius: 12).fill(Color.green))
+            .foregroundStyle(.black)
         }
         .onAppear {
             recorder.locate()
