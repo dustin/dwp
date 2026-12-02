@@ -86,7 +86,7 @@ struct RunView: View {
             let screen = prefs.screen
             VStack(spacing: 2) {
                 TopLine(locked: locked, date: tl.date, clock: screen.clockOnTop, problem: recorder.problem ?? live.refused.map { "Live off: \($0)" }
-                            ?? live.failing.map { "Live: \($0)" })
+                            ?? live.failing.map { "Live: \($0)" } ?? gpsWarning(tl.date))
                 TabView(selection: $page) {
                     StopPage(locked: locked).tag(-1) // left of the pages, like Workout's controls
                     ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
@@ -102,6 +102,13 @@ struct RunView: View {
             }
         }
         .ignoresSafeArea(edges: .bottom)
+    }
+
+    /// Always on the top line, whatever the pages hold: no fix, or a stale one.
+    private func gpsWarning(_ date: Date) -> String? {
+        guard let f = recorder.lastFix else { return "No GPS yet" }
+        let age = date.timeIntervalSince1970 - f.t
+        return age > 5 ? "GPS lost \(Int(age))s" : nil
     }
 
     private func now(_ date: Date) -> RunNow {
