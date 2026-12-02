@@ -17,6 +17,8 @@ final class LiveSender: ObservableObject {
     @Published private(set) var sentAt: Date?
     /// Why live is off for this run (the server refused it).
     @Published private(set) var refused: String?
+    /// Why the last try didn't get through (it keeps trying).
+    @Published private(set) var failing: String?
 
     private var last = 0
     private var limit = Live.maxPoints
@@ -33,6 +35,7 @@ final class LiveSender: ObservableObject {
             last = 0
             sentAt = nil
             refused = nil
+            failing = nil
             limit = Live.maxPoints
         }
         loop?.cancel()
@@ -82,8 +85,14 @@ final class LiveSender: ObservableObject {
             req.timeoutInterval = Self.timeout
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
-            guard let (reply, resp) = try? await URLSession.shared.data(for: req),
-                  let status = (resp as? HTTPURLResponse)?.statusCode else { return false }
+            let got: (Data, URLResponse)
+            do { got = try await URLSession.shared.data(for: req) } catch {
+                failing = "no connection"
+                return false
+            }
+            let reply = got.0
+            guard let status = (got.1 as? HTTPURLResponse)?.statusCode else { return false }
+            failing = status == 200 ? nil : "HTTP \(status)"
             switch status {
             case 200:
                 if let r = try? JSONDecoder().decode(Reply.self, from: reply) {

@@ -85,7 +85,8 @@ struct RunView: View {
             let n = now(tl.date)
             let screen = prefs.screen
             VStack(spacing: 2) {
-                TopLine(locked: locked, date: tl.date, clock: screen.clockOnTop, problem: recorder.problem ?? live.refused.map { "Live off: \($0)" })
+                TopLine(locked: locked, date: tl.date, clock: screen.clockOnTop, problem: recorder.problem ?? live.refused.map { "Live off: \($0)" }
+                            ?? live.failing.map { "Live: \($0)" })
                 TabView(selection: $page) {
                     StopPage(locked: locked).tag(-1) // left of the pages, like Workout's controls
                     ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
