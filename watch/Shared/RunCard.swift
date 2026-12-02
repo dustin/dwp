@@ -68,15 +68,13 @@ struct RunCard: View {
         }
     }
 
-    /// "10:00 · going 10:30 ×2, 11:00 · went 1 · 7.5/10 (2)"
+    /// "10:00 · going 10:30 ×2 · went 1 · 7.5/10 (2) · unknown: going 10:45":
+    /// known riders first, then devices nobody has linked yet.
     static func line(_ r: PeopleRun) -> String {
-        var parts = [String(format: "%02d:00", r.hour)]
-        if !r.going.isEmpty {
-            parts.append("going " + r.going.map { $0.n > 1 ? "\($0.at) ×\($0.n)" : $0.at }.joined(separator: ", "))
-        }
-        if r.went > 0 { parts.append("went \(r.went)") }
-        if let rated = r.rated { parts.append(String(format: "%.1f/10 (%d)", rated.avg, rated.n)) }
-        return parts.joined(separator: " · ")
+        let known = Tally(going: r.going, went: r.went, didntGo: r.didntGo, rated: r.rated).summary
+        let unknown = r.unknown?.summary ?? ""
+        return ([String(format: "%02d:00", r.hour)] + [known].filter { !$0.isEmpty }
+                + (unknown.isEmpty ? [] : ["unknown: " + unknown])).joined(separator: " · ")
     }
 }
 

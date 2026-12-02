@@ -43,6 +43,15 @@ final class RunLogTests: XCTestCase {
         XCTAssertNil(old.account)
     }
 
+    func testPeopleRunUnknown() throws {
+        let json = #"{"run":"2026-12-01/kihei/10","hour":10,"going":[{"at":"10:30","n":2}],"went":1,"didntGo":0,"rated":null,"unknown":{"going":[{"at":"10:45","n":1}],"went":0,"didntGo":0,"rated":null}}"#
+        let r = try JSONDecoder().decode(PeopleRun.self, from: Data(json.utf8))
+        XCTAssertEqual(r.unknown?.summary, "going 10:45")
+        XCTAssertEqual(Tally(going: r.going, went: r.went).summary, "going 10:30 ×2 · went 1")
+        let old = #"{"run":"2026-12-01/kihei/10","hour":10,"going":[],"went":0,"didntGo":0,"rated":null}"#
+        XCTAssertNil(try JSONDecoder().decode(PeopleRun.self, from: Data(old.utf8)).unknown)
+    }
+
     func testVouch() {
         var log = RunLog()
         XCTAssertNil(log.devices)

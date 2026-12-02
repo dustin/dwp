@@ -468,8 +468,9 @@ export async function fetchLiveWind() {
 
 // Today's runs at a watch spot (kihei, maliko) from the watch feed: who
 // said they're going (start times), who went, and their ratings, as
-// [{run, hour, going: [{at, n}], went, didntGo, rated: {n, avg} | null}]
-// by start hour (runCountsFeed below). Only today's (HST) runs.
+// [{run, hour, going: [{at, n}], went, didntGo, rated: {n, avg} | null,
+// unknown}] by start hour: the counts are known riders (devices linked to
+// one), and unknown has the same for devices nobody has linked (or null) (runCountsFeed below). Only today's (HST) runs.
 const todaysRuns = runs => {
   const today = new Date(Date.now() - 10 * 3600e3).toISOString().slice(0, 10);
   return runs.filter(d => d.run.startsWith(`${today}/`));

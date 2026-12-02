@@ -15,6 +15,8 @@ public struct People: Codable, Sendable {
     public var runs: [PeopleRun]
 }
 
+/// One run's counts. The top level is known riders (devices linked to
+/// one); `unknown` has the same counts for devices nobody has linked yet.
 public struct PeopleRun: Codable, Sendable, Identifiable {
     public var run: String
     public var hour: Int
@@ -22,9 +24,35 @@ public struct PeopleRun: Codable, Sendable, Identifiable {
     public var went: Int
     public var didntGo: Int
     public var rated: Rated?
+    public var unknown: Tally?
 
     public var id: String { run }
     public var goingCount: Int { going.reduce(0) { $0 + $1.n } }
+}
+
+public struct Tally: Codable, Sendable {
+    public var going: [GoingAt]
+    public var went: Int
+    public var didntGo: Int
+    public var rated: Rated?
+
+    public init(going: [GoingAt] = [], went: Int = 0, didntGo: Int = 0, rated: Rated? = nil) {
+        self.going = going
+        self.went = went
+        self.didntGo = didntGo
+        self.rated = rated
+    }
+
+    /// "going 10:30 ×2, 11:00 · went 1 · 7.5/10 (2)", or "" when there's nothing.
+    public var summary: String {
+        var parts: [String] = []
+        if !going.isEmpty {
+            parts.append("going " + going.map { $0.n > 1 ? "\($0.at) ×\($0.n)" : $0.at }.joined(separator: ", "))
+        }
+        if went > 0 { parts.append("went \(went)") }
+        if let rated { parts.append(String(format: "%.1f/10 (%d)", rated.avg, rated.n)) }
+        return parts.joined(separator: " · ")
+    }
 }
 
 public struct GoingAt: Codable, Sendable, Hashable {

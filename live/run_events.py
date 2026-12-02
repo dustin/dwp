@@ -288,15 +288,16 @@ def _has_people(db):
 
 def current(db, runs_like, public=False):
     """Each person's latest state per (run, kind) for runs matching a LIKE
-    pattern: [{person, run, cmd, at, score}]. public leaves out hidden
+    pattern: [{person, known, run, cmd, at, score}] (known: linked to a
+    rider, public only). public leaves out hidden
     people and counts a rider's linked devices as one person (the rider):
     within a device the highest seq wins, between devices the latest ts."""
     if public and _has_people(db):
-        q = ("SELECT coalesce(p.rider, e.person) AS person, e.person AS device, e.seq, e.ts, e.cmd, e.run,"
-             " e.at, e.score FROM events e LEFT JOIN people p USING (person)"
+        q = ("SELECT coalesce(p.rider, e.person) AS person, p.rider IS NOT NULL AS known, e.person AS device,"
+             " e.seq, e.ts, e.cmd, e.run, e.at, e.score FROM events e LEFT JOIN people p USING (person)"
              " WHERE e.run LIKE ? AND NOT coalesce(p.hidden, 0) ORDER BY e.person, e.seq")
     else:
-        q = ("SELECT person, person AS device, seq, ts, cmd, run, at, score FROM events"
+        q = ("SELECT person, 0 AS known, person AS device, seq, ts, cmd, run, at, score FROM events"
              " WHERE run LIKE ? ORDER BY person, seq")
     out = {}
     for r in db.execute(q, (runs_like,)):
@@ -308,29 +309,36 @@ def current(db, runs_like, public=False):
     return [{k: v for k, v in s.items() if k not in ("device", "ts", "seq")} for s in out.values()]
 
 
+def _tally(states):
+    going, went, didnt, scores = {}, 0, 0, []
+    for s in states:
+        if s["cmd"] == "going":
+            going[s["at"]] = going.get(s["at"], 0) + 1
+        elif s["cmd"] == "went":
+            went += 1
+        elif s["cmd"] == "didnt-go":
+            didnt += 1
+        elif s["cmd"] == "rate":
+            scores.append(s["score"])
+    return {"going": [{"at": at, "n": n} for at, n in sorted(going.items())], "went": went, "didntGo": didnt,
+            "rated": {"n": len(scores), "avg": round(sum(scores) / len(scores), 1)} if scores else None}
+
+
 def counts(states, spot):
-    """What the apps show for a spot's runs: {runs: [{run, hour, going:
-    [{at, n}], went, didntGo, rated: {n, avg}}]}, by start hour."""
+    """What the apps show for a spot's runs, by start hour: {runs: [{run,
+    hour, going: [{at, n}], went, didntGo, rated: {n, avg}, unknown}]}.
+    The top-level counts are known riders (devices linked to one); unknown
+    has the same counts for devices nobody has linked, or is null."""
     by_run = {}
     for s in states:
         m = RUN.match(s["run"])
-        if not m or m.group(2) != spot:
-            continue
-        r = by_run.setdefault(s["run"], {"run": s["run"], "hour": int(m.group(3)), "going": {},
-                                         "went": 0, "didntGo": 0, "scores": []})
-        if s["cmd"] == "going":
-            r["going"][s["at"]] = r["going"].get(s["at"], 0) + 1
-        elif s["cmd"] == "went":
-            r["went"] += 1
-        elif s["cmd"] == "didnt-go":
-            r["didntGo"] += 1
-        elif s["cmd"] == "rate":
-            r["scores"].append(s["score"])
+        if m and m.group(2) == spot:
+            by_run.setdefault((int(m.group(3)), s["run"]), []).append(s)
     runs = []
-    for r in sorted(by_run.values(), key=lambda r: r["hour"]):
-        scores = r.pop("scores")
-        r["going"] = [{"at": at, "n": n} for at, n in sorted(r["going"].items())]
-        r["rated"] = {"n": len(scores), "avg": round(sum(scores) / len(scores), 1)} if scores else None
+    for (hour, run), ss in sorted(by_run.items()):
+        unknown = [s for s in ss if not s.get("known")]
+        r = {"run": run, "hour": hour, **_tally([s for s in ss if s.get("known")])}
+        r["unknown"] = _tally(unknown) if unknown else None
         runs.append(r)
     return {"runs": runs}
 

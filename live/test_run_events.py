@@ -53,8 +53,10 @@ class EventsTest(unittest.TestCase):
                                     a.ev("rate", run, score=8)), now=NOW)
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "maliko")["runs"]
         self.assertEqual(len(c), 1)
-        self.assertEqual(c[0]["going"], [{"at": "10:30", "n": 1}, {"at": "11:00", "n": 1}])
-        self.assertEqual((c[0]["went"], c[0]["rated"]), (1, {"n": 1, "avg": 8.0}))
+        self.assertEqual((c[0]["going"], c[0]["went"]), ([], 0))  # nobody's linked: all unknown
+        u = c[0]["unknown"]
+        self.assertEqual(u["going"], [{"at": "10:30", "n": 1}, {"at": "11:00", "n": 1}])
+        self.assertEqual((u["went"], u["rated"]), (1, {"n": 1, "avg": 8.0}))
         self.assertEqual(rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei"), {"runs": []})
 
     def test_resend_and_out_of_order(self):
@@ -65,13 +67,13 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(rv.accept(self.db, *a.batch(e1, e2), now=NOW), {"acked": 2, "account": {}})  # and both again
         self.assertEqual(self.db.execute("SELECT count(*) FROM events").fetchone()[0], 2)
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"]
-        self.assertEqual(c[0]["going"], [])
+        self.assertEqual(c[0]["unknown"]["going"], [])
 
     def test_didnt_go(self):
         a = Device()
         run = "2026-12-01/kihei/13"
         rv.accept(self.db, *a.batch(a.ev("going", run, at="13:00"), a.ev("didnt-go", run)), now=NOW)
-        c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"][0]
+        c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"][0]["unknown"]
         self.assertEqual((c["going"], c["didntGo"], c["went"]), ([{"at": "13:00", "n": 1}], 1, 0))
 
     def test_refusals(self):
@@ -108,15 +110,15 @@ class EventsTest(unittest.TestCase):
         self.send(b, b.ev("going", "2026-12-01/kihei/10", at="10:30"))
         pb = rv.person_of(b.key)[0]
         rv.change(self.db, pb[:6], "hide", note="app review", now=NOW)
-        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 1}])
+        self.assertEqual(self.public()[0]["unknown"]["going"], [{"at": "10:30", "n": 1}])
         everyone = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"]
-        self.assertEqual(everyone[0]["going"], [{"at": "10:30", "n": 2}])
+        self.assertEqual(everyone[0]["unknown"]["going"], [{"at": "10:30", "n": 2}])
         listed = {p["person"]: p for p in rv.people(self.db, "2026-11-30")}
         self.assertEqual((listed[pb]["hidden"], listed[pb]["note"]), (1, "app review"))
         rv.change(self.db, pb, "unhide", now=NOW)  # keeps the note
         listed = {p["person"]: p for p in rv.people(self.db)}
         self.assertEqual((listed[pb]["hidden"], listed[pb]["note"]), (0, "app review"))
-        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 2}])
+        self.assertEqual(self.public()[0]["unknown"]["going"], [{"at": "10:30", "n": 2}])
         with self.assertRaises(rv.Refused):
             rv.change(self.db, "", "hide")  # too short
         with self.assertRaises(rv.Refused):
@@ -189,15 +191,20 @@ class EventsTest(unittest.TestCase):
         later = {**watch.ev("going", "2026-12-01/kihei/10", at="10:45"), "ts": NOW.isoformat()}
         self.send(watch, later)
         self.send(other, other.ev("going", "2026-12-01/kihei/10", at="10:30"))
-        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 2}, {"at": "10:45", "n": 1}])
+        self.assertEqual(self.public()[0]["unknown"]["going"], [{"at": "10:30", "n": 2}, {"at": "10:45", "n": 1}])
+        self.assertEqual(self.public()[0]["going"], [])
         for d in (phone, watch):
             rv.change(self.db, rv.person_of(d.key)[0], "link", rider="dustin")
-        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 1}, {"at": "10:45", "n": 1}])
+        r = self.public()[0]
+        self.assertEqual((r["going"], r["unknown"]["going"]), ([{"at": "10:45", "n": 1}], [{"at": "10:30", "n": 1}]))
         # the phone saying it later wins, though the watch's seq is higher
         self.send(phone, {**phone.ev("not-going", "2026-12-01/kihei/10"),
                          "ts": (NOW + timedelta(seconds=1)).isoformat()})
         watch.seq = 50
-        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 1}])
+        r = self.public()[0]
+        self.assertEqual((r["going"], r["unknown"]["going"]), ([], [{"at": "10:30", "n": 1}]))
+        rv.change(self.db, rv.person_of(other.key)[0], "link", rider="walter")
+        self.assertEqual((self.public()[0]["going"], self.public()[0]["unknown"]), ([{"at": "10:30", "n": 1}], None))
 
     def test_public_without_people_table(self):
         path = os.path.join(self.dir.name, "old.sqlite")

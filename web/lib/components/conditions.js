@@ -39,21 +39,31 @@ export function ratingCard(r, side) {
 
 // Today's runs from the watch and phone apps (runCountsFeed): per start
 // hour, the going times (×n when several), how many went and their
-// average rating out of 10.
+// average rating out of 10. Known riders first; devices nobody has linked
+// yet are counted after them, muted, as "unknown".
 export function runsCard(runs) {
   const head = html`<h2>Runs today <span class="muted" style="font-weight: normal">from the watch and phone apps</span></h2>`;
   if (runs == null) return html`<div class="card">${head}<div class="muted">Couldn't load today's runs</div></div>`;
   if (!runs.length) return html`<div class="card">${head}<div class="muted">Nobody's said yet</div></div>`;
   const hh = h => `${String(h).padStart(2, '0')}:00`;
   const none = html`<span class="muted">–</span>`;
+  const going = t => t.going.map(g => g.n > 1 ? `${g.at} ×${g.n}` : g.at).join(', ');
+  const rated = t => html`${t.rated.avg.toFixed(1)}/10 <span class="muted">(${t.rated.n})</span>`;
+  // A cell: the known riders' value, then the unknown devices' (muted).
+  const cell = (r, has, show) => {
+    const u = r.unknown;
+    const known = has(r) ? show(r) : null;
+    const unknown = u && has(u) ? html`<span class="muted">${known ? ' + ' : ''}${show(u)} unknown</span>` : null;
+    return known || unknown ? html`${known}${unknown}` : none;
+  };
   return html`<div class="card">${head}
     <div class="similar-wrap"><table class="similar">
       <tr><th>Run</th><th>Going</th><th class="num">Went</th><th class="num">Rated</th></tr>
       ${runs.map(r => html`<tr>
         <td><b>${hh(r.hour)}</b></td>
-        <td>${r.going.length ? r.going.map(g => g.n > 1 ? `${g.at} ×${g.n}` : g.at).join(', ') : none}</td>
-        <td class="num">${r.went || none}</td>
-        <td class="num">${r.rated ? html`${r.rated.avg.toFixed(1)}/10 <span class="muted">(${r.rated.n})</span>` : none}</td>
+        <td>${cell(r, t => t.going.length, going)}</td>
+        <td class="num">${cell(r, t => t.went, t => t.went)}</td>
+        <td class="num">${cell(r, t => t.rated, rated)}</td>
       </tr>`)}
     </table></div>
   </div>`;
