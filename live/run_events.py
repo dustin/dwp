@@ -81,13 +81,14 @@ CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_up
   foil TEXT NOT NULL,                    -- as picked in the app; "new <name>" for a new one
   board TEXT,
   gpx BLOB,                              -- dropped once imported
-  state TEXT NOT NULL,                   -- queued, importing, done, failed
+  state TEXT NOT NULL,                   -- queued, importing, done, failed, trial
   taken TEXT,                            -- when the bot started importing it
   finished TEXT,
   report TEXT                            -- JSON: {text, url, run} or {why}
 );
 CREATE INDEX IF NOT EXISTS uploads_state ON uploads(state);
 """
+UPLOAD_COLUMNS = ("source",)  # added after uploads first shipped
 PEOPLE_COLUMNS = ("rider", "claim", "refused", "vouched_by", "claimed", "why")
 CLAIM_TTL = timedelta(hours=24)  # a claim nobody answers expires; the app can ask again  # added after people first shipped
 
@@ -110,6 +111,12 @@ def connect(path, readonly=False):
     else:
         db = sqlite3.connect(path, timeout=10, isolation_level=None)
         db.executescript(SCHEMA)
+        import app_live
+        db.executescript(app_live.SCHEMA)
+        have = {r[1] for r in db.execute("PRAGMA table_info(uploads)")}
+        for col in UPLOAD_COLUMNS:
+            if col not in have:
+                db.execute(f"ALTER TABLE uploads ADD COLUMN {col} TEXT")
         have = {r[1] for r in db.execute("PRAGMA table_info(people)")}
         for col in PEOPLE_COLUMNS:
             if col not in have:

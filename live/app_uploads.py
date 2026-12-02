@@ -10,6 +10,12 @@ run events (run_events.SCHEMA):
     importing  the bot took it (POST /v1/uploads/<id> {state: importing})
     done       imported; report {text, url, run}
     failed     report {why}; the app can send it again as a new upload
+    trial      the watch app's runs while it's on trial next to the rider's
+               usual recorder: kept for comparing (db/compare-tracks), never
+               imported, so it can't replace the usual track
+
+An upload may say where it came from (source, "watch/1.0") and ask to be a
+trial (trial: true).
 
 The app makes the id (a UUID), so a resend after a lost reply finds the
 one it already sent instead of a second copy. Only a device linked to a
@@ -32,7 +38,7 @@ MAX_BODY = 12 << 20  # base64 of a long run's GPX, with room to spare
 MAX_STATUS_BODY = 16 * 1024
 STALE = timedelta(minutes=30)
 ID = re.compile(r"^[0-9A-Za-z-]{8,64}$")
-STATES = ("queued", "importing", "done", "failed")
+STATES = ("queued", "importing", "done", "failed", "trial")
 MOVES = {"importing": ("queued",), "done": ("importing",), "failed": ("queued", "importing")}
 
 
@@ -76,16 +82,22 @@ def accept(db, body, sig_b64, now=None):
     if not isinstance(uid, str) or not ID.match(uid):
         raise Refused("id is a UUID")
     old = db.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
+    p = db.execute("SELECT rider FROM people WHERE person = ?", (person,)).fetchone()
     if old:
-        if old["person"] != person:
+        # The watch sends a run itself and through its phone with the same
+        # id: any device of the same rider finds the one already sent.
+        if old["person"] != person and not (p and p["rider"] and p["rider"] == old["rider"]):
             raise Refused("that id is taken")
         return shown(old)
-    p = db.execute("SELECT rider FROM people WHERE person = ?", (person,)).fetchone()
     if not p or not p["rider"]:
         raise Refused("this device isn't linked to a rider yet")
     name = _text(req, "name", 200)
     foil = _text(req, "foil", 100)
     board = _text(req, "board", 100, required=False)
+    source = _text(req, "source", 40, required=False)
+    trial = req.get("trial", False)
+    if not isinstance(trial, bool):
+        raise Refused("trial is true or false")
     try:
         gpx = base64.b64decode(req.get("gpx") or "", validate=True)
     except ValueError as e:
@@ -94,21 +106,24 @@ def accept(db, body, sig_b64, now=None):
         raise Refused("that isn't a GPX file")
     with db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("INSERT OR IGNORE INTO uploads(id, person, rider, received, name, foil, board, gpx, state)"
-                   " VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued')",
-                   (uid, person, p["rider"], _now(now), name, foil, board, gpx))
+        db.execute("INSERT OR IGNORE INTO uploads(id, person, rider, received, name, foil, board, gpx, state, source)"
+                   " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                   (uid, person, p["rider"], _now(now), name, foil, board, gpx, "trial" if trial else "queued", source))
     return shown(db.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone())
 
 
 def status(db, body, sig_b64):
-    """A device's own uploads, from a signed {key, ids}: {uploads: [...]};
-    ids it doesn't have are left out."""
+    """Uploads by id, from a signed {key, ids}: {uploads: [...]}. A linked
+    device sees its rider's uploads from any of their devices (the watch's
+    runs on the phone); an unlinked one only its own. Others are left out."""
     req, person = _signed(body, sig_b64, MAX_STATUS_BODY)
     ids = req.get("ids")
     if not isinstance(ids, list) or len(ids) > 100 or not all(isinstance(i, str) for i in ids):
         raise Refused("ids is a list of at most 100 upload ids")
-    rows = db.execute(f"SELECT * FROM uploads WHERE person = ? AND id IN ({','.join('?' * len(ids))})",
-                      (person, *ids)) if ids else []
+    p = db.execute("SELECT rider FROM people WHERE person = ?", (person,)).fetchone()
+    rider = p["rider"] if p else None
+    rows = db.execute(f"SELECT * FROM uploads WHERE (person = ? OR rider = ?) AND id IN ({','.join('?' * len(ids))})",
+                      (person, rider, *ids)) if ids else []
     return {"uploads": [shown(r) for r in rows]}
 
 
@@ -119,6 +134,13 @@ def waiting(db, now=None):
     return [{k: r[k] for k in ("id", "person", "rider", "received", "name", "foil", "board", "state", "taken")}
             for r in db.execute("SELECT * FROM uploads WHERE state IN ('queued', 'importing') ORDER BY received")
             if r["state"] == "queued" or datetime.fromisoformat(r["taken"]) < stale]
+
+
+def trials(db, rider=None):
+    """Trial uploads, newest first, without the GPX: for the comparison."""
+    return [{k: r[k] for k in ("id", "rider", "received", "name", "foil", "board", "source")}
+            for r in db.execute("SELECT * FROM uploads WHERE state = 'trial' AND (? IS NULL OR rider = ?)"
+                                " ORDER BY received DESC", (rider, rider))]
 
 
 def gpx(db, uid):

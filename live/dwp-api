@@ -19,6 +19,13 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
     GET  /v1/uploads/<id>/gpx  the file (token)
     POST /v1/uploads/<id>    {state, report}: the bot moves it on. Always
                              needs the bearer token, on either listener.
+    GET  /v1/uploads?state=trial  the watch's trial runs (token)
+    POST /v1/live            live points from the watch, signed (app_live.py)
+                             -> {last}
+    GET  /v1/live?riders=a,b&after=T  who's live now, for the follow page;
+                             public, any origin
+    GET  /v1/live/started?since=T  sessions started since T (token), for
+                             the bot's "started a run" post
     GET  /v1/health          ok
 
 Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
@@ -41,6 +48,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import app_live  # noqa: E402
 import app_uploads  # noqa: E402
 import run_events  # noqa: E402
 
@@ -81,9 +89,11 @@ def handler(db_path, token, limiter, reads_only=False):
         def client(self):
             return self.headers.get("X-Real-IP") or self.client_address[0]
 
-        def reply(self, code, obj):
+        def reply(self, code, obj, public=False):
             body = json.dumps(obj).encode()
             self.send_response(code)
+            if public:  # the follow page, on downwind.pro and the rider names
+                self.send_header("Access-Control-Allow-Origin", "*")
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
@@ -109,6 +119,9 @@ def handler(db_path, token, limiter, reads_only=False):
             if not reads_only and not self.authorized():
                 return self.reply(401, {"error": "token"})
             if path == "/v1/uploads":
+                q = parse_qs(urlparse(self.path).query)
+                if q.get("state") == ["trial"]:
+                    return self.reply(200, {"uploads": app_uploads.trials(db(), (q.get("rider") or [None])[0])})
                 return self.reply(200, {"uploads": app_uploads.waiting(db())})
             uid = path.removeprefix("/v1/uploads/").removesuffix("/gpx")
             data = app_uploads.gpx(db(), uid) if path.endswith("/gpx") else None
@@ -159,6 +172,8 @@ def handler(db_path, token, limiter, reads_only=False):
                 return self.reply(200, {"ok": True})
             if url.path.startswith("/v1/uploads"):
                 return self.uploads_get(url.path)
+            if url.path.startswith("/v1/live"):
+                return self.live_get(url)
             if url.path not in ("/v1/events", "/v1/people"):
                 return self.reply(404, {"error": "not found"})
             if not reads_only and not self.authorized():
@@ -185,6 +200,8 @@ def handler(db_path, token, limiter, reads_only=False):
                 return self.people()
             if path.startswith("/v1/uploads"):
                 return self.uploads_post(path)
+            if path == "/v1/live":
+                return self.live_post()
             if reads_only:
                 return self.reply(405, {"error": "reads only"})
             if path != "/v1/events":
@@ -200,6 +217,35 @@ def handler(db_path, token, limiter, reads_only=False):
             body = self.rfile.read(n)
             try:
                 self.reply(200, run_events.accept(db(), body, self.headers.get("X-Signature")))
+            except run_events.Refused as e:
+                self.reply(400, {"error": str(e)})
+
+        def live_get(self, url):
+            q = parse_qs(url.query)
+            try:
+                after = float(q.get("after", ["0"])[0])
+                since = float(q.get("since", ["0"])[0])
+            except ValueError:
+                return self.reply(400, {"error": "after and since are numbers"})
+            if url.path == "/v1/live/started":
+                if not reads_only and not self.authorized():
+                    return self.reply(401, {"error": "token"})
+                return self.reply(200, {"started": app_live.started(db(), since)})
+            if url.path != "/v1/live":
+                return self.reply(404, {"error": "not found"})
+            riders = {r for r in ",".join(q.get("riders", [])).split(",") if r} or None
+            self.reply(200, app_live.live(db(), riders, after), public=True)
+
+        def live_post(self):
+            if reads_only:
+                return self.reply(405, {"error": "reads only"})
+            if not limiter.ok(self.client()):
+                return self.reply(429, {"error": "slow down"})
+            body = self.body(app_live.MAX_BODY)
+            if body is None:
+                return
+            try:
+                self.reply(200, app_live.accept(db(), body, self.headers.get("X-Signature")))
             except run_events.Refused as e:
                 self.reply(400, {"error": str(e)})
 

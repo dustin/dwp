@@ -78,6 +78,19 @@ class UploadsTest(unittest.TestCase):
         with self.assertRaisesRegex(rv.Refused, "taken"):
             up.accept(self.db, *upload(b), now=NOW)
 
+    def test_same_rider_other_device_and_trials(self):
+        watch = Device()
+        link(self.db, watch, "dustin")
+        got = up.accept(self.db, *upload(watch, source="watch/1.0", trial=True), now=NOW)
+        self.assertEqual(got["state"], "trial")
+        self.assertEqual(up.accept(self.db, *upload(self.a, source="watch/1.0", trial=True), now=NOW)["id"], UID)
+        self.assertEqual([u["id"] for u in up.status(self.db, *signed(self.a, {"ids": [UID]}))["uploads"]], [UID])
+        self.assertEqual(up.waiting(self.db, now=NOW), [])  # never imported
+        self.assertEqual([(t["id"], t["source"]) for t in up.trials(self.db, "dustin")], [(UID, "watch/1.0")])
+        self.assertEqual(up.trials(self.db, "walter"), [])
+        with self.assertRaisesRegex(rv.Refused, "trial"):
+            up.accept(self.db, *upload(self.a, uid="0F6C2A4E-2222-4222-8333-944455556666", trial="yes"), now=NOW)
+
     def test_refusals(self):
         body, sig = upload(self.a)
         with self.assertRaisesRegex(rv.Refused, "signature"):

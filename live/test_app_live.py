@@ -1,0 +1,129 @@
+"""Tests for app_live.py and its dwp-api routes:  python3 -m unittest live/test_app_live.py"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import app_live as lv  # noqa: E402
+import run_events as rv  # noqa: E402
+from test_app_uploads import link, signed  # noqa: E402
+from test_run_events import NOW, Device  # noqa: E402
+
+T0 = NOW.timestamp()
+SID = "6B1D2C3E-1111-4222-8333-944455556666"
+
+
+def batch(dev, pts, sid=SID, **kw):
+    return signed(dev, {"session": sid, "spot": "maliko", "started": NOW.isoformat(),
+                        "points": [{"t": T0 + i, "lat": 20.9 + i * 1e-4, "lon": -156.3, "spd": 5.0, "hr": 120}
+                                   for i in pts], **kw})
+
+
+class LiveTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.db = rv.connect(os.path.join(self.dir.name, "events.sqlite"))
+        self.a = Device()
+        link(self.db, self.a, "dustin")
+
+    def tearDown(self):
+        self.db.close()
+        self.dir.cleanup()
+
+    def test_batches_catch_up_and_follow(self):
+        self.assertEqual(lv.accept(self.db, *batch(self.a, range(0, 10)), now=T0 + 10), {"last": T0 + 9})
+        lv.accept(self.db, *batch(self.a, range(5, 30)), now=T0 + 30)  # a resend overlapping
+        self.assertEqual(self.db.execute("SELECT count(*) FROM live_points").fetchone()[0], 30)
+        got = lv.live(self.db, now=T0 + 31)
+        self.assertEqual([(r["rider"], r["spot"], len(r["points"])) for r in got["riders"]], [("dustin", "maliko", 30)])
+        self.assertEqual(len(lv.live(self.db, after=T0 + 25, now=T0 + 31)["riders"][0]["points"]), 4)
+        self.assertEqual(lv.live(self.db, riders={"walter"}, now=T0 + 31)["riders"], [])
+        self.assertEqual(lv.live(self.db, now=T0 + 30 + lv.ACTIVE + 1)["riders"], [])  # gone quiet
+        self.assertEqual([s["rider"] for s in lv.started(self.db, T0 - 1)], ["dustin"])
+
+    def test_two_riders_ended_and_thinned(self):
+        b = Device()
+        link(self.db, b, "walter")
+        lv.accept(self.db, *batch(self.a, range(0, 900)), now=T0 + 900)
+        lv.accept(self.db, *batch(self.a, range(900, 1800)), now=T0 + 1800)
+        lv.accept(self.db, *batch(b, range(0, 5), sid="6B1D2C3E-2222-4222-8333-944455556666", ended=True),
+                  now=T0 + 1800)
+        got = {r["rider"]: r for r in lv.live(self.db, now=T0 + 1801)["riders"]}
+        self.assertEqual(set(got), {"dustin", "walter"})
+        self.assertLessEqual(len(got["dustin"]["points"]), lv.TRAIL + 1)
+        self.assertEqual(got["dustin"]["points"][-1][0], T0 + 1799)
+        self.assertIsNotNone(got["walter"]["ended"])
+        self.assertNotIn("walter", {r["rider"] for r in lv.live(self.db, now=T0 + 1800 + lv.ENDED_SHOWN + 1)["riders"]})
+
+    def test_refusals(self):
+        b = Device()
+        with self.assertRaisesRegex(rv.Refused, "linked"):
+            lv.accept(self.db, *batch(b, range(3)), now=T0 + 3)
+        link(self.db, b, "walter")
+        lv.accept(self.db, *batch(self.a, range(3)), now=T0 + 3)
+        with self.assertRaisesRegex(rv.Refused, "taken"):
+            lv.accept(self.db, *batch(b, range(3)), now=T0 + 3)
+        bad = signed(self.a, {"session": SID, "spot": None, "started": NOW.isoformat(),
+                              "points": [{"t": T0, "lat": 99, "lon": 0, "spd": None, "hr": None}]})
+        with self.assertRaisesRegex(rv.Refused, "lat"):
+            lv.accept(self.db, *bad, now=T0)
+        with self.assertRaisesRegex(rv.Refused, "points"):
+            lv.accept(self.db, *batch(self.a, range(lv.MAX_POINTS + 1)), now=T0 + 1000)
+
+    def test_old_sessions_pruned(self):
+        lv.accept(self.db, *batch(self.a, range(3)), now=T0 + 3)
+        other = "6B1D2C3E-3333-4222-8333-944455556666"
+        later = T0 + lv.LIVE_KEEP + 100
+        body = signed(self.a, {"session": other, "spot": None, "started": NOW.isoformat(),
+                               "points": [{"t": later, "lat": 20.9, "lon": -156.3, "spd": None, "hr": None}]})
+        lv.accept(self.db, *body, now=later)
+        self.assertEqual([r[0] for r in self.db.execute("SELECT id FROM live_sessions")], [other])
+
+
+class ServerTest(unittest.TestCase):
+    def test_http(self):
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "e.sqlite")
+            a = Device()
+            c = rv.connect(db)
+            link(c, a, "dustin")
+            c.close()
+            tok = os.path.join(d, "token")
+            open(tok, "w").write("sekrit\n")
+            port = 19000 + os.getpid() % 1000
+            p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "dwp-api"),
+                                  "--db", db, "--listen", f"127.0.0.1:{port}", "--token-file", tok],
+                                 stderr=subprocess.DEVNULL)
+            try:
+                base = f"http://127.0.0.1:{port}/v1"
+                for _ in range(50):
+                    try:
+                        urllib.request.urlopen(base + "/health")
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+                now = time.time()
+                body, sig = signed(a, {"session": SID, "spot": "kihei", "started": NOW.isoformat(),
+                                       "points": [{"t": now, "lat": 20.75, "lon": -156.45, "spd": 6.1, "hr": 130}]})
+                req = urllib.request.Request(base + "/live", body, {"X-Signature": sig}, method="POST")
+                self.assertEqual(json.load(urllib.request.urlopen(req)), {"last": now})
+                r = urllib.request.urlopen(base + "/live?riders=dustin")
+                self.assertEqual(r.headers["Access-Control-Allow-Origin"], "*")
+                self.assertEqual(json.load(r)["riders"][0]["points"][0][1:], [20.75, -156.45, 6.1, 130])
+                with self.assertRaises(urllib.error.HTTPError):
+                    urllib.request.urlopen(base + "/live/started?since=0")
+                ok = urllib.request.Request(base + "/live/started?since=0", headers={"Authorization": "Bearer sekrit"})
+                self.assertEqual(json.load(urllib.request.urlopen(ok))["started"][0]["rider"], "dustin")
+            finally:
+                p.terminate()
+                p.wait()
+
+
+if __name__ == "__main__":
+    unittest.main()
