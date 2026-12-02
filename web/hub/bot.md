@@ -48,6 +48,9 @@ by what the stations are reading right now.
   Before 11:00 it only speaks up for a side that's already looking good.
 - **New runs.** At 16:00, 18:00 and 23:00 the bot imports new runs from every
   rider's shared Drive folder and posts them.
+- **Live runs.** When someone starts a run with live tracking in the
+  Downwind Pro watch app, the room hears 🟢 with a link to follow them on
+  [downwind.pro/live.html](https://downwind.pro/live.html).
 - **Data sources.** If a wind station, buoy, cam or the run rating goes quiet
   during its usual hours, the room hears ⚠️ once (pinned until it's back) and ✅
   once it's back.
@@ -61,6 +64,7 @@ admins can change them:
 | --- | --- |
 | `!alerts ratings off` | Stop run alerts (`on` turns any of these back on) |
 | `!alerts runs off` | Stop new-run posts from the scheduled syncs |
+| `!alerts live off` | Stop live-run posts |
 | `!alerts sources off` | Stop data source alerts |
 | `!alerts pinned off` | Stop the pinned conditions message, and unpin it |
 | `!alerts buoys pauwela barbers_point` | Which buoys this room's conditions show |

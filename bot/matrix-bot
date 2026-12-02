@@ -147,6 +147,7 @@ import ask  # noqa: E402
 import forecast  # noqa: E402
 import importing  # noqa: E402
 import app_people  # noqa: E402
+import live_runs  # noqa: E402
 import phone_uploads  # noqa: E402
 from common import HST, DWP_DB_DIR, RUN_ID, escape, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
 from run_edits import GEAR, TRIM_AT, delete_run, glitch, resolve_gear, set_gear, split, trim, unsplit  # noqa: E402
@@ -230,6 +231,7 @@ HELP_PEOPLE = [
 ]
 HELP_ALERTS = [
     ("!alerts runs off", "stop new-run posts from the 16:00, 18:00 and 23:00 syncs in this room"),
+    ("!alerts live off", "stop posts when someone starts a run with live tracking"),
     ("!alerts sources off", "stop data source alerts (a feed going offline and coming back)"),
     ("!alerts ratings off", "stop run alerts (worth considering, good, really good, and the drop-off)"),
     ("!alerts pinned off", "stop the pinned conditions message (and unpin it)"),
@@ -245,7 +247,8 @@ HELP_ROOMS = [
 # to type on a phone: "!c chart" is "!conditions chart", "!l" is "!last".
 COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "glitch", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import"]
 ROOM_SETTINGS = {"alerts": "run alerts", "sources": "data source alerts",
-                 "runs": "new runs from scheduled syncs", "pinned": "pinned conditions"}
+                 "runs": "new runs from scheduled syncs", "pinned": "pinned conditions",
+                 "live": "riders starting a run with live tracking"}
 # What !alerts and !room call each setting: "ratings" for run alerts, since
 # "!alerts alerts off" reads badly; "alerts" still works.
 SETTING_WORDS = {"ratings": "alerts", **{k: k for k in ROOM_SETTINGS}}
@@ -1242,8 +1245,9 @@ class Bot:
         return True
 
     def phone_uploads(self):
-        """Import GPX files shared to the phone app (phone_uploads.py), in
-        the background, looking at most every UPLOAD_EVERY seconds."""
+        """Import GPX files shared to the phone app (phone_uploads.py) and
+        announce runs starting with live tracking (live_runs.py), in the
+        background, looking at most every UPLOAD_EVERY seconds."""
         if not phone_uploads.enabled():
             return
         if getattr(self, "uploading", None) and self.uploading.is_alive():
@@ -1252,7 +1256,14 @@ class Bot:
             return
         self.uploads_at = time.monotonic()
 
+        if not hasattr(self, "starts"):
+            self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
+
         def work():
+            try:
+                self.starts.check(lambda content: self.broadcast(content, "live"))
+            except Exception as e:
+                log(f"live runs failed: {e!r}")
             try:
                 phone_uploads.process(lambda content: self.broadcast(content, "runs"))
             except Exception as e:
