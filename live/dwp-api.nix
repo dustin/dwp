@@ -19,7 +19,7 @@ let
   cfg = config.services.dwp-api;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./dwp-api ./run_events.py ];
+    fileset = lib.fileset.unions [ ./dwp-api ./run_events.py ./app_uploads.py ];
   };
   python = pkgs.python3.withPackages (ps: [ ps.cryptography ]);
   db = "${cfg.stateDir}/events.sqlite";

@@ -1,0 +1,314 @@
+import Foundation
+#if canImport(FoundationXML)
+import FoundationXML
+#endif
+
+// GPX uploads from the phone app: a run file shared to the app, with the
+// foil and board picked there, goes to dwp-api (live/app_uploads.py) and the
+// Matrix bot imports it the way it imports a GPX sent to the room. This file
+// is the part that needs no network or keys, so `swift test` covers it; the
+// sending lives in the phone app (Phone/Uploads.swift).
+//
+// Each upload is a little state machine. Every step is saved before the next
+// is tried, and each moves on by itself in the background:
+//
+//   accepted   saved on the phone (the file and the picks); not sent yet
+//   queued     dwp-api has it, waiting for the bot
+//   importing  the bot is on it
+//   done       imported; the report is the bot's summary
+//   failed     the report says why; "Try again" makes a new upload
+
+public enum UploadState: String, Codable, Sendable {
+    case accepted, queued, importing, done, failed
+
+    /// Finished one way or the other: nothing more to send or ask.
+    public var settled: Bool { self == .done || self == .failed }
+}
+
+/// What the bot said: a summary like its Matrix reply (`text`, the run's
+/// page `url`), or why it failed (`why`).
+public struct UploadReport: Codable, Sendable, Equatable {
+    public var text: String?
+    public var url: String?
+    public var run: String?
+    public var published: Bool?
+    public var publishError: String?
+    public var why: String?
+
+    public init(text: String? = nil, url: String? = nil, why: String? = nil) {
+        self.text = text
+        self.url = url
+        self.why = why
+    }
+}
+
+public struct Upload: Codable, Sendable, Identifiable, Equatable {
+    public var id: String          // a UUID: a resend finds the one already sent
+    public var fileName: String
+    public var foil: String        // a known name, or "new <name>"
+    public var board: String?
+    public var summary: GPXSummary?
+    public var created: Date
+    public var state: UploadState
+    public var report: UploadReport?
+    public var finished: Date?
+    /// The notification about how it ended has gone out.
+    public var told: Bool
+
+    public init(id: String = UUID().uuidString, fileName: String, foil: String, board: String?,
+                summary: GPXSummary?, created: Date = Date()) {
+        self.id = id
+        self.fileName = fileName
+        self.foil = foil
+        self.board = board
+        self.summary = summary
+        self.created = created
+        self.state = .accepted
+        self.told = false
+    }
+}
+
+/// The server's word on an upload (dwp-api's reply to the upload and to
+/// /v1/uploads/status).
+public struct UploadStatus: Codable, Sendable {
+    public var id: String
+    public var state: UploadState
+    public var report: UploadReport?
+
+    public init(id: String, state: UploadState, report: UploadReport? = nil) {
+        self.id = id
+        self.state = state
+        self.report = report
+    }
+}
+
+/// All of this device's uploads, newest first, saved as one file.
+public struct UploadLog: Codable, Sendable {
+    public var uploads: [Upload] = []
+
+    /// How many settled uploads are kept, so their reports can be read.
+    public static let keep = 10
+
+    public init() {}
+
+    public mutating func accept(_ u: Upload) {
+        uploads.insert(u, at: 0)
+    }
+
+    public subscript(id: String) -> Upload? { uploads.first { $0.id == id } }
+
+    /// Not on the server yet.
+    public var unsent: [Upload] { uploads.filter { $0.state == .accepted } }
+    /// On the server, not finished.
+    public var waiting: [Upload] { uploads.filter { $0.state == .queued || $0.state == .importing } }
+    /// Finished, and nobody's been told.
+    public var untold: [Upload] { uploads.filter { $0.state.settled && !$0.told } }
+
+    /// What the server said. A state never goes backwards (a late reply to
+    /// an earlier ask can't undo a later one).
+    public mutating func heard(_ s: UploadStatus, now: Date = Date()) {
+        guard let i = uploads.firstIndex(where: { $0.id == s.id }) else { return }
+        guard Self.rank(s.state) > Self.rank(uploads[i].state) else { return }
+        uploads[i].state = s.state
+        uploads[i].report = s.report ?? uploads[i].report
+        if s.state.settled { uploads[i].finished = now }
+    }
+
+    /// The server refused it outright (not linked, not a GPX): failed here.
+    public mutating func refused(_ id: String, why: String, now: Date = Date()) {
+        heard(UploadStatus(id: id, state: .failed, report: UploadReport(why: why)), now: now)
+    }
+
+    public mutating func told(_ id: String) {
+        if let i = uploads.firstIndex(where: { $0.id == id }) { uploads[i].told = true }
+    }
+
+    /// Keep the newest `keep` settled uploads (and every unsettled one);
+    /// returns the ids dropped (the app deletes their files).
+    public mutating func prune() -> [String] {
+        let old = uploads.filter(\.state.settled).dropFirst(Self.keep).map(\.id)
+        uploads.removeAll { old.contains($0.id) }
+        return old
+    }
+
+    static func rank(_ s: UploadState) -> Int {
+        switch s {
+        case .accepted: return 0
+        case .queued: return 1
+        case .importing: return 2
+        case .done, .failed: return 3
+        }
+    }
+}
+
+// MARK: - The rider's gear, from their published runs.csv
+
+/// The foils and boards a rider has used, most recent first: the first of
+/// each is the default for a new upload.
+public struct Gear: Codable, Sendable, Equatable {
+    public var foils: [String]
+    public var boards: [String]
+    /// When the newest run in it started.
+    public var latest: Date?
+
+    public init(foils: [String] = [], boards: [String] = [], latest: Date? = nil) {
+        self.foils = foils
+        self.boards = boards
+        self.latest = latest
+    }
+
+    /// From runs.csv (db/export-lists.sql: ts as epoch seconds, foil, board).
+    public static func from(csv: String) -> Gear {
+        let rows = CSV.parse(csv)
+        guard let head = rows.first,
+              let ts = head.firstIndex(of: "ts"),
+              let foil = head.firstIndex(of: "foil"),
+              let board = head.firstIndex(of: "board") else { return Gear() }
+        var lastFoil: [String: Double] = [:], lastBoard: [String: Double] = [:]
+        var newest: Double?
+        func use(_ raw: String, at t: Double, in d: inout [String: Double]) {
+            let name = raw.trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty, name.lowercased() != "unknown" else { return }
+            d[name] = max(d[name] ?? t, t)
+        }
+        for row in rows.dropFirst() where row.count > max(ts, foil, board) {
+            guard let t = Double(row[ts]) else { continue }
+            newest = max(newest ?? t, t)
+            use(row[foil], at: t, in: &lastFoil)
+            use(row[board], at: t, in: &lastBoard)
+        }
+        func order(_ d: [String: Double]) -> [String] {
+            d.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+        }
+        return Gear(foils: order(lastFoil), boards: order(lastBoard),
+                    latest: newest.map { Date(timeIntervalSince1970: $0) })
+    }
+}
+
+/// Just enough RFC 4180 CSV: quoted fields with commas, quotes and newlines.
+public enum CSV {
+    public static func parse(_ text: String) -> [[String]] {
+        var rows: [[String]] = [], row: [String] = [], field = ""
+        var quoted = false, i = text.startIndex
+        while i < text.endIndex {
+            let c = text[i]
+            if quoted {
+                if c == "\"" {
+                    let next = text.index(after: i)
+                    if next < text.endIndex, text[next] == "\"" {
+                        field.append("\"")
+                        i = next
+                    } else {
+                        quoted = false
+                    }
+                } else {
+                    field.append(c)
+                }
+            } else if c == "\"" {
+                quoted = true
+            } else if c == "," {
+                row.append(field)
+                field = ""
+            } else if c == "\n" || c == "\r\n" || c == "\r" {
+                row.append(field)
+                rows.append(row)
+                row = []
+                field = ""
+            } else {
+                field.append(c)
+            }
+            i = text.index(after: i)
+        }
+        if !field.isEmpty || !row.isEmpty {
+            row.append(field)
+            rows.append(row)
+        }
+        return rows
+    }
+}
+
+// MARK: - What's in a GPX file
+
+/// When a track starts and ends and how far it goes, for the upload screen.
+public struct GPXSummary: Codable, Sendable, Equatable {
+    public var start: Date?
+    public var end: Date?
+    public var meters: Double
+    public var points: Int
+
+    public var duration: TimeInterval? {
+        guard let start, let end else { return nil }
+        return end.timeIntervalSince(start)
+    }
+
+    /// nil if it isn't a GPX track at all.
+    public static func read(_ data: Data) -> GPXSummary? {
+        let reader = Reader()
+        let parser = XMLParser(data: data)
+        parser.delegate = reader
+        guard parser.parse(), reader.sawGPX else { return nil }
+        return GPXSummary(start: reader.start, end: reader.end, meters: reader.meters, points: reader.points)
+    }
+
+    private final class Reader: NSObject, XMLParserDelegate {
+        var sawGPX = false
+        var start: Date?, end: Date?
+        var meters = 0.0, points = 0
+        private var last: (Double, Double)?
+        private var inPoint = false, inTime = false, text = ""
+        private let iso: ISO8601DateFormatter = {
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime]
+            return f
+        }()
+        private let isoFrac: ISO8601DateFormatter = {
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return f
+        }()
+
+        func parser(_ parser: XMLParser, didStartElement name: String, namespaceURI: String?,
+                    qualifiedName: String?, attributes: [String: String] = [:]) {
+            let local = name.split(separator: ":").last.map(String.init) ?? name
+            switch local {
+            case "gpx": sawGPX = true
+            case "trkpt":
+                inPoint = true
+                if let lat = attributes["lat"].flatMap(Double.init), let lon = attributes["lon"].flatMap(Double.init) {
+                    if let last { meters += Self.haversine(last, (lat, lon)) }
+                    last = (lat, lon)
+                    points += 1
+                }
+            case "time" where inPoint:
+                inTime = true
+                text = ""
+            default: break
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCharacters string: String) {
+            if inTime { text += string }
+        }
+
+        func parser(_ parser: XMLParser, didEndElement name: String, namespaceURI: String?, qualifiedName: String?) {
+            let local = name.split(separator: ":").last.map(String.init) ?? name
+            if local == "time", inTime {
+                inTime = false
+                let s = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let t = iso.date(from: s) ?? isoFrac.date(from: s) {
+                    if start == nil { start = t }
+                    end = t
+                }
+            } else if local == "trkpt" {
+                inPoint = false
+            }
+        }
+
+        static func haversine(_ a: (Double, Double), _ b: (Double, Double)) -> Double {
+            let r = 6_371_000.0, rad = Double.pi / 180
+            let dLat = (b.0 - a.0) * rad, dLon = (b.1 - a.1) * rad
+            let h = sin(dLat / 2) * sin(dLat / 2) + cos(a.0 * rad) * cos(b.0 * rad) * sin(dLon / 2) * sin(dLon / 2)
+            return 2 * r * asin(min(1, sqrt(h)))
+        }
+    }
+}

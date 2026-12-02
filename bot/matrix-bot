@@ -107,7 +107,8 @@ room: it doesn't speak E2EE.
 
 This file is the Matrix client, the commands and the conditions. Beside
 it: common.py (db/ commands, database queries, run summaries), importing.py
-(GPX and zip imports, sync announcements), run_edits.py (!foil, !board,
+(GPX and zip imports, sync announcements), phone_uploads.py (GPX files
+shared to the phone app), run_edits.py (!foil, !board,
 !glitch, !trim, !split, !unsplit, !delete), ask.py, forecast.py,
 run_alerts.py, sources.py and ../live/mqtt_weather.py.
 
@@ -146,6 +147,7 @@ import ask  # noqa: E402
 import forecast  # noqa: E402
 import importing  # noqa: E402
 import app_people  # noqa: E402
+import phone_uploads  # noqa: E402
 from common import HST, DWP_DB_DIR, RUN_ID, escape, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
 from run_edits import GEAR, TRIM_AT, delete_run, glitch, resolve_gear, set_gear, split, trim, unsplit  # noqa: E402
 from importing import SYNC_LOCK, announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
@@ -158,6 +160,7 @@ WATCH_EVERY = 2 * 60  # how often the bot checks its data sources (sources.py)
 WATCH_GRACE = 10 * 60  # after starting, so the live feed has a chance to arrive
 SYNC_HOURS = (16, 18, 23)  # Hawaii hours the bot syncs every Drive by itself
 G = 9.80665  # for the kJ shares, as in web/lib/components/spectral-partitions.js
+UPLOAD_EVERY = 30  # seconds between looks for phone app uploads
 PENDING_TTL = 30 * 60  # how long an uncaptioned GPX waits for its foil
 RETRY_TTL = 24 * 3600  # how long a GPX that failed to import waits for !retry
 ASK_TTL = 24 * 3600  # how long an !ask change waits for a room admin's ✅
@@ -1150,6 +1153,25 @@ class Bot:
             if self.on(room, key):
                 self.mx.send(room, content)
 
+    def phone_uploads(self):
+        """Import GPX files shared to the phone app (phone_uploads.py), in
+        the background, looking at most every UPLOAD_EVERY seconds."""
+        if not phone_uploads.enabled():
+            return
+        if getattr(self, "uploading", None) and self.uploading.is_alive():
+            return
+        if time.monotonic() - getattr(self, "uploads_at", -UPLOAD_EVERY) < UPLOAD_EVERY:
+            return
+        self.uploads_at = time.monotonic()
+
+        def work():
+            try:
+                phone_uploads.process(lambda content: self.broadcast(content, "runs"))
+            except Exception as e:
+                log(f"phone uploads failed: {e!r}")
+        self.uploading = threading.Thread(target=work, name="phone-uploads", daemon=True)
+        self.uploading.start()
+
     def announce_ratings(self):
         """Tell the room when a run's getting good (see run_alerts.py), as
         plain text rather than a notice, so it notifies like a person would."""
@@ -1899,6 +1921,10 @@ def main(argv=None):
             bot.scheduled_sync()
         except Exception as e:
             log(f"scheduled sync failed: {e!r}")
+        try:
+            bot.phone_uploads()
+        except Exception as e:
+            log(f"phone uploads failed: {e!r}")
         try:
             bot.refresh_status()
         except Exception as e:  # the pinned conditions are nice to have

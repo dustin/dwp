@@ -1,0 +1,68 @@
+import XCTest
+@testable import DwpFeed
+
+final class UploadTests: XCTestCase {
+    func testStatesOnlyMoveForward() {
+        var log = UploadLog()
+        let u = Upload(id: "a", fileName: "run.gpx", foil: "F4 Hammerhead 585", board: nil, summary: nil)
+        log.accept(u)
+        XCTAssertEqual(log.unsent.map(\.id), ["a"])
+        log.heard(UploadStatus(id: "a", state: .importing))
+        log.heard(UploadStatus(id: "a", state: .queued)) // a late reply to an earlier ask
+        XCTAssertEqual(log["a"]?.state, .importing)
+        XCTAssertEqual(log.waiting.map(\.id), ["a"])
+        XCTAssertTrue(log.untold.isEmpty)
+        log.heard(UploadStatus(id: "a", state: .done, report: UploadReport(text: "Maliko → Kanaha", url: "https://x")))
+        XCTAssertEqual(log["a"]?.report?.text, "Maliko → Kanaha")
+        XCTAssertEqual(log.untold.map(\.id), ["a"])
+        log.told("a")
+        XCTAssertTrue(log.untold.isEmpty)
+    }
+
+    func testRefusedFails() {
+        var log = UploadLog()
+        log.accept(Upload(id: "a", fileName: "run.gpx", foil: "585", board: nil, summary: nil))
+        log.refused("a", why: "this device isn't linked to a rider yet")
+        XCTAssertEqual(log["a"]?.state, .failed)
+        XCTAssertEqual(log["a"]?.report?.why, "this device isn't linked to a rider yet")
+    }
+
+    func testKeepsTheLastFewSettled() {
+        var log = UploadLog()
+        for i in 0..<12 {
+            log.accept(Upload(id: "\(i)", fileName: "f", foil: "x", board: nil, summary: nil))
+            if i != 0 { log.heard(UploadStatus(id: "\(i)", state: .done)) }
+        }
+        XCTAssertEqual(log.prune(), ["1"])  // newest first: 11...2 kept, 0 still unsent
+        XCTAssertEqual(log.uploads.count, 11)
+        XCTAssertNotNil(log["0"])
+    }
+
+    func testGearMostRecentFirst() {
+        let csv = """
+        ts,name,board,foil,id
+        100,"Maliko, again",Gator,F4 Orca 685,a
+        300,x,"Kalama Gator LP 8'8""",F4 Hammerhead 585,b
+        200,y,Gator,unknown,c
+        """
+        let g = Gear.from(csv: csv)
+        XCTAssertEqual(g.foils, ["F4 Hammerhead 585", "F4 Orca 685"])
+        XCTAssertEqual(g.boards, ["Kalama Gator LP 8'8\"", "Gator"])
+        XCTAssertEqual(g.latest, Date(timeIntervalSince1970: 300))
+    }
+
+    func testGPXSummary() {
+        let gpx = """
+        <?xml version="1.0"?>
+        <gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1"><trk><trkseg>
+        <trkpt lat="20.9" lon="-156.3"><time>2026-12-01T17:41:00Z</time></trkpt>
+        <trkpt lat="20.91" lon="-156.3"><time>2026-12-01T18:33:00.500Z</time></trkpt>
+        </trkseg></trk></gpx>
+        """
+        let s = GPXSummary.read(Data(gpx.utf8))
+        XCTAssertEqual(s?.points, 2)
+        XCTAssertEqual(s?.meters ?? 0, 1112, accuracy: 5)
+        XCTAssertEqual(s?.duration ?? 0, 52 * 60 + 0.5, accuracy: 0.01)
+        XCTAssertNil(GPXSummary.read(Data("<kml/>".utf8)))
+    }
+}

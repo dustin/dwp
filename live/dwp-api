@@ -12,6 +12,13 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              unhide | link | unlink | refuse, rider, note}
                              -> the person; the bot's !hide / !link. Always
                              needs the bearer token, on either listener.
+    POST /v1/uploads         a GPX from the phone app, signed like the events
+                             (app_uploads.py) -> how it stands
+    POST /v1/uploads/status  {key, ids}, signed -> {uploads: [...]}
+    GET  /v1/uploads         uploads waiting for the bot (token)
+    GET  /v1/uploads/<id>/gpx  the file (token)
+    POST /v1/uploads/<id>    {state, report}: the bot moves it on. Always
+                             needs the bearer token, on either listener.
     GET  /v1/health          ok
 
 Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
@@ -19,7 +26,7 @@ second listener serves the GETs with no token (and POST /v1/people with it): bin
 tailnet reaches (aws1's firewall trusts tailscale0 and nothing else on that
 port), for the sync on pitrick. An ack means the event is
 on disk (WAL, synchronous=FULL), so the apps drop it from their outbox only
-then.
+then. The same goes for an upload.
 """
 
 import argparse
@@ -34,6 +41,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import app_uploads  # noqa: E402
 import run_events  # noqa: E402
 
 RATE = 60  # POSTs per minute per address, plenty for an outbox flush
@@ -86,10 +94,71 @@ def handler(db_path, token, limiter, reads_only=False):
             given = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
             return bool(token) and hmac.compare_digest(given, token)
 
+        def body(self, limit):
+            """The request body, or None (having replied) when it's the wrong size."""
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = -1
+            if not 0 < n <= limit:
+                self.reply(413, {"error": "body size"})
+                return None
+            return self.rfile.read(n)
+
+        def uploads_get(self, path):
+            if not reads_only and not self.authorized():
+                return self.reply(401, {"error": "token"})
+            if path == "/v1/uploads":
+                return self.reply(200, {"uploads": app_uploads.waiting(db())})
+            uid = path.removeprefix("/v1/uploads/").removesuffix("/gpx")
+            data = app_uploads.gpx(db(), uid) if path.endswith("/gpx") else None
+            if data is None:
+                return self.reply(404, {"error": "no such upload"})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/gpx+xml")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def uploads_post(self, path):
+            if path in ("/v1/uploads", "/v1/uploads/status"):
+                if reads_only:
+                    return self.reply(405, {"error": "reads only"})
+                if not limiter.ok(self.client()):
+                    return self.reply(429, {"error": "slow down"})
+                status = path.endswith("/status")
+                body = self.body(app_uploads.MAX_STATUS_BODY if status else app_uploads.MAX_BODY)
+                if body is None:
+                    return
+                sig = self.headers.get("X-Signature")
+                try:
+                    return self.reply(200, app_uploads.status(db(), body, sig) if status
+                                      else app_uploads.accept(db(), body, sig))
+                except run_events.Refused as e:
+                    return self.reply(400, {"error": str(e)})
+            if not self.authorized():
+                return self.reply(401, {"error": "token"})
+            body = self.body(16 * 1024)
+            if body is None:
+                return
+            try:
+                req = json.loads(body)
+                if not isinstance(req, dict):
+                    raise ValueError
+            except ValueError:
+                return self.reply(400, {"error": "body is {state, report}"})
+            try:
+                self.reply(200, app_uploads.move(db(), path.removeprefix("/v1/uploads/"),
+                                                 req.get("state"), req.get("report")))
+            except run_events.Refused as e:
+                self.reply(400, {"error": str(e)})
+
         def do_GET(self):
             url = urlparse(self.path)
             if url.path == "/v1/health":
                 return self.reply(200, {"ok": True})
+            if url.path.startswith("/v1/uploads"):
+                return self.uploads_get(url.path)
             if url.path not in ("/v1/events", "/v1/people"):
                 return self.reply(404, {"error": "not found"})
             if not reads_only and not self.authorized():
@@ -113,6 +182,8 @@ def handler(db_path, token, limiter, reads_only=False):
             path = urlparse(self.path).path
             if path == "/v1/people":
                 return self.people()
+            if path.startswith("/v1/uploads"):
+                return self.uploads_post(path)
             if reads_only:
                 return self.reply(405, {"error": "reads only"})
             if path != "/v1/events":

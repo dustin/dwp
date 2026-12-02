@@ -67,6 +67,21 @@ CREATE TABLE IF NOT EXISTS people(       -- what we know about a person (the bot
   claim TEXT,                            -- the name the app asked for, until linked or refused
   refused TEXT                           -- a claim that was turned down
 );
+CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_uploads.py)
+  id TEXT PRIMARY KEY,                   -- the app's UUID, so a resend finds the first
+  person TEXT NOT NULL,
+  rider TEXT NOT NULL,                   -- the person's rider when it came in
+  received TEXT NOT NULL,
+  name TEXT NOT NULL,                    -- the file's name
+  foil TEXT NOT NULL,                    -- as picked in the app; "new <name>" for a new one
+  board TEXT,
+  gpx BLOB,                              -- dropped once imported
+  state TEXT NOT NULL,                   -- queued, importing, done, failed
+  taken TEXT,                            -- when the bot started importing it
+  finished TEXT,
+  report TEXT                            -- JSON: {text, url, run} or {why}
+);
+CREATE INDEX IF NOT EXISTS uploads_state ON uploads(state);
 """
 PEOPLE_COLUMNS = ("rider", "claim", "refused")  # added after people first shipped
 

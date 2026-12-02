@@ -59,6 +59,23 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
+        # GPX files shared to the app ("Open in Downwind Pro") upload as runs.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: GPX track
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.topografix.gpx]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.topografix.gpx
+            UTTypeDescription: GPX track
+            UTTypeConformsTo: [public.xml]
+            UTTypeTagSpecification:
+              public.filename-extension: [gpx]
+              public.mime-type: [application/gpx+xml]
+        LSSupportsOpeningDocumentsInPlace: false
+        # Uploads carry on in the background (Phone/Uploads.swift).
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [pro.downwind.app.uploads]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app

@@ -85,6 +85,20 @@ written down: when a feature changes in one app, change it in the other
   sign-in, each install signs with its own Ed25519 key. Logic and tests in
   `DwpFeed/Runs.swift`, sending in `Shared/Runs.swift`.
 
+### iPhone only
+
+- The person button opens "You": the device's name and link status, then
+  the last 10 uploads with their state (waiting to send, waiting to import,
+  importing, imported with the bot's report, failed with why).
+- GPX upload: share a .gpx to the app ("Open in Downwind Pro"). Pick the
+  foil and board (the linked rider's gear from their runs.csv, most recently
+  used first and the default; "New…" for one never ridden) and upload. It's
+  accepted on the phone at once; sending, the import and the report happen
+  later on their own (`live/app_uploads.py`, the bot's `phone_uploads.py`),
+  and a notification says when it's imported or failed. A failed one can
+  be tried again with other picks. Logic and tests in `DwpFeed/Uploads.swift`,
+  sending in `Phone/Uploads.swift`.
+
 ## Build and install
 
 The usual way onto the watch is TestFlight (below): run `watch/release`.
