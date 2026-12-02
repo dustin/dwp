@@ -150,15 +150,19 @@ public struct Gear: Codable, Sendable, Equatable {
     public var boards: [String]
     /// When the newest run in it started.
     public var latest: Date?
+    /// Basic stats for the You page: all runs, and this (Hawaii) year's.
+    public var stats: RiderStats?
 
-    public init(foils: [String] = [], boards: [String] = [], latest: Date? = nil) {
+    public init(foils: [String] = [], boards: [String] = [], latest: Date? = nil, stats: RiderStats? = nil) {
         self.foils = foils
         self.boards = boards
         self.latest = latest
+        self.stats = stats
     }
 
-    /// From runs.csv (db/export-lists.sql: ts as epoch seconds, foil, board).
-    public static func from(csv: String) -> Gear {
+    /// From runs.csv (db/export-lists.sql: ts as epoch seconds, foil, board,
+    /// distance_km, distance_on_foil in meters). `now` picks this year.
+    public static func from(csv: String, now: Date = Date()) -> Gear {
         let rows = CSV.parse(csv)
         guard let head = rows.first,
               let ts = head.firstIndex(of: "ts"),
@@ -166,6 +170,12 @@ public struct Gear: Codable, Sendable, Equatable {
               let board = head.firstIndex(of: "board") else { return Gear() }
         var lastFoil: [String: Double] = [:], lastBoard: [String: Double] = [:]
         var newest: Double?
+        let km = head.firstIndex(of: "distance_km"), onFoil = head.firstIndex(of: "distance_on_foil")
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = FeedTime.hawaii
+        let year = cal.component(.year, from: now)
+        var all = RiderStats.Tally(), thisYear = RiderStats.Tally()
+        func num(_ row: [String], _ i: Int?) -> Double { i.flatMap { $0 < row.count ? Double(row[$0]) : nil } ?? 0 }
         func use(_ raw: String, at t: Double, in d: inout [String: Double]) {
             let name = raw.trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty, name.lowercased() != "unknown" else { return }
@@ -176,13 +186,35 @@ public struct Gear: Codable, Sendable, Equatable {
             newest = max(newest ?? t, t)
             use(row[foil], at: t, in: &lastFoil)
             use(row[board], at: t, in: &lastBoard)
+            let k = num(row, km), f = num(row, onFoil) / 1000
+            all.add(km: k, foilKm: f)
+            if cal.component(.year, from: Date(timeIntervalSince1970: t)) == year { thisYear.add(km: k, foilKm: f) }
         }
         func order(_ d: [String: Double]) -> [String] {
             d.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
         }
         return Gear(foils: order(lastFoil), boards: order(lastBoard),
-                    latest: newest.map { Date(timeIntervalSince1970: $0) })
+                    latest: newest.map { Date(timeIntervalSince1970: $0) },
+                    stats: all.runs == 0 ? nil : RiderStats(all: all, year: year, thisYear: thisYear))
     }
+}
+
+public struct RiderStats: Codable, Sendable, Equatable {
+    public struct Tally: Codable, Sendable, Equatable {
+        public var runs = 0
+        public var km = 0.0
+        public var foilKm = 0.0
+
+        mutating func add(km: Double, foilKm: Double) {
+            runs += 1
+            self.km += km
+            self.foilKm += foilKm
+        }
+    }
+
+    public var all: Tally
+    public var year: Int
+    public var thisYear: Tally
 }
 
 /// Just enough RFC 4180 CSV: quoted fields with commas, quotes and newlines.

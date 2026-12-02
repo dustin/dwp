@@ -87,7 +87,8 @@ written down: when a feature changes in one app, change it in the other
 
 ### iPhone only
 
-- The person button opens "You": the device's name and link status, then
+- The person button opens "You": the device's name and link status, basic
+  stats from the rider's runs.csv with a link to their site, then
   the last 10 uploads with their state (waiting to send, waiting to import,
   importing, imported with the bot's report, failed with why).
 - GPX upload: share a .gpx to the app ("Open in Downwind Pro"). Pick the

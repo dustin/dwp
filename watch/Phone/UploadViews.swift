@@ -271,6 +271,7 @@ struct UploadDetail: View {
 struct YouView: View {
     @EnvironmentObject var runs: Runs
     @EnvironmentObject var uploads: Uploads
+    @ObservedObject private var gearStore = GearStore.shared
     let start: String?
     @State private var path: [String] = []
     @Environment(\.dismiss) private var dismiss
@@ -279,6 +280,22 @@ struct YouView: View {
         NavigationStack(path: $path) {
             List {
                 Section { AccountView() }
+                if let rider = linkedRider {
+                    Section("Your runs") {
+                        if let st = gearStore.gear?.stats {
+                            Text(String(format: "%d runs · %.0f km · %.0f km on foil",
+                                        st.all.runs, st.all.km, st.all.foilKm))
+                            Text(String(format: "%d: %d runs · %.0f km · %.0f km on foil", st.year,
+                                        st.thisYear.runs, st.thisYear.km, st.thisYear.foilKm))
+                            if let latest = gearStore.gear?.latest {
+                                Text("Latest run \(UploadText.day(latest))")
+                            }
+                        }
+                        if let site = URL(string: "https://\(rider).downwind.pro/") {
+                            Link("\(rider).downwind.pro", destination: site)
+                        }
+                    }
+                }
                 Section("Uploads") {
                     if uploads.log.uploads.isEmpty {
                         Text("Share a GPX file to Downwind Pro to upload a run.")
@@ -308,6 +325,12 @@ struct YouView: View {
         .onAppear {
             if let start { path = [start] }
             uploads.kick()
+            if let rider = linkedRider { gearStore.load(rider: rider) }
         }
+    }
+
+    private var linkedRider: String? {
+        guard let a = runs.log.account, a.status == "linked" else { return nil }
+        return a.name
     }
 }

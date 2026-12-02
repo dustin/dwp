@@ -40,15 +40,20 @@ final class UploadTests: XCTestCase {
 
     func testGearMostRecentFirst() {
         let csv = """
-        ts,name,board,foil,id
-        100,"Maliko, again",Gator,F4 Orca 685,a
-        300,x,"Kalama Gator LP 8'8""",F4 Hammerhead 585,b
-        200,y,Gator,unknown,c
+        ts,name,board,foil,id,distance_km,distance_on_foil
+        100,"Maliko, again",Gator,F4 Orca 685,a,10.5,9000
+        1796174308,x,"Kalama Gator LP 8'8""",F4 Hammerhead 585,b,12,11500
+        200,y,Gator,unknown,c,1.5,
         """
-        let g = Gear.from(csv: csv)
+        let g = Gear.from(csv: csv, now: Date(timeIntervalSince1970: 1_796_148_000))
         XCTAssertEqual(g.foils, ["F4 Hammerhead 585", "F4 Orca 685"])
         XCTAssertEqual(g.boards, ["Kalama Gator LP 8'8\"", "Gator"])
-        XCTAssertEqual(g.latest, Date(timeIntervalSince1970: 300))
+        XCTAssertEqual(g.latest, Date(timeIntervalSince1970: 1_796_174_308))
+        XCTAssertEqual(g.stats?.all.runs, 3)
+        XCTAssertEqual(g.stats?.all.km ?? 0, 24, accuracy: 0.001)
+        XCTAssertEqual(g.stats?.all.foilKm ?? 0, 20.5, accuracy: 0.001)
+        XCTAssertEqual(g.stats?.year, 2026)
+        XCTAssertEqual(g.stats?.thisYear.runs, 1)
     }
 
     func testGPXSummary() {
