@@ -5,7 +5,8 @@ import WatchKit
 // The run screens (mockup: "Watch run screens" artifact): Start, the run
 // pages from the phone's setup (WatchPrefs.screen), Stop, and the summary.
 
-/// Pick the spot (and gear, once there's a history), then Start. Opened by
+/// Gear (once there's a history) and Live, then Start. No spot to pick:
+/// the run's spot comes from where the watch is. Opened by
 /// the Action button or downwindpro://run, over whatever's on screen; it
 /// never starts a run by itself.
 struct StartRunView: View {
@@ -18,13 +19,9 @@ struct StartRunView: View {
     @State private var picked = false
 
     var body: some View {
-        // A List, so each picker is one tidy "Spot  Maliko ›" row. Gear rows
+        // A List, so each picker is one tidy "Foil  Spitfire ›" row. Gear rows
         // only show once the phone has sent a gear list (a rider with runs).
         List {
-            Picker("Spot", selection: Binding(get: { spot }, set: { spot = $0; pickGear() })) {
-                ForEach(Spot.allCases) { Text($0.label).tag(Optional($0)) }
-                Text("Elsewhere").tag(Spot?.none)
-            }
             if !prefs.foils.isEmpty {
                 Picker("Foil", selection: $foil) {
                     ForEach(prefs.foils, id: \.self) { Text($0).tag(Optional($0)) }
@@ -42,7 +39,8 @@ struct StartRunView: View {
             }
             Button {
                 prefs.used(spot: spot, foil: foil, board: board)
-                Task { await recorder.start(spot: spot, foil: foil, board: board, live: prefs.live) }
+                // The spot comes from GPS (Recorder: nearest within 15 km, else none).
+                Task { await recorder.start(spot: nil, foil: foil, board: board, live: prefs.live) }
             } label: {
                 Text("Start").font(.title3.bold()).frame(maxWidth: .infinity)
             }
@@ -54,7 +52,7 @@ struct StartRunView: View {
             Task { await recorder.askPermissions() }
             if !picked {
                 picked = true
-                spot = recorder.nearSpot ?? store.pick(now: Date())?.spot
+                spot = recorder.nearSpot
                 pickGear()
             }
         }
