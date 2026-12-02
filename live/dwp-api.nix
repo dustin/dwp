@@ -6,13 +6,13 @@
 #
 #   services.dwp-api = {
 #     enable = true;
-#     tokenFile = config.my.secrets.dwp-api-token.path;  # for run-events-sync
+#     readsListen = "0.0.0.0:8485";  # the sync on pitrick, over the tailnet
 #     rcloneConfig = config.my.secrets.rclone-config.extra.dwp-live.path;
-#     backupDest = "s3:<private bucket>/dwp-api";
+#     backupDest = "s3-dwp-live:db.downwind.pro/live/...";
 #   };
 #
-# nginx (system config): api.downwind.pro -> http://127.0.0.1:8484, with
-# proxy_set_header X-Real-IP $remote_addr.
+# haproxy (system config): api.downwind.pro /v1/ -> 127.0.0.1:8484, setting
+# X-Real-IP to the client's address.
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.dwp-api;
@@ -29,7 +29,8 @@ let
       mkdir -p ${lib.escapeShellArg cfg.stateDir}
       exec python3 ${src}/dwp-api --db ${lib.escapeShellArg db} \
         --listen ${lib.escapeShellArg cfg.listen} \
-        ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} "$@"
+        ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} \
+        ${lib.optionalString (cfg.readsListen != null) "--reads-listen ${lib.escapeShellArg cfg.readsListen}"} "$@"
     '';
   };
   backup = pkgs.writeShellApplication {
@@ -61,6 +62,12 @@ in
       type = types.nullOr types.str;
       default = null;
       description = "Bearer token for GET /v1/events (db/run-events-sync). Null: GET is refused.";
+    };
+    readsListen = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "0.0.0.0:8485";
+      description = "HOST:PORT serving GET /v1/events with no token, for the sync. Only where the firewall keeps it to the tailnet.";
     };
     rcloneConfig = mkOption {
       type = types.nullOr types.str;

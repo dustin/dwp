@@ -3,7 +3,9 @@
 aws1, live/run_events.py) into run_events in the dwp database.
 
     ./run-events-sync     # DWP_API (default https://api.downwind.pro) and
-                          # DWP_API_TOKEN_FILE (the bearer token) from the env
+                          # DWP_API_TOKEN_FILE (the bearer token) from the env,
+                          # or DWP_API at dwp-api's tailnet reads listener
+                          # (http://aws1:8485), which needs no token
 
 Asks for the events after the database's max(id), in pages, and inserts
 them; an id the database already has is skipped, so it's safe to rerun and
@@ -30,7 +32,7 @@ COLS = [("id", "BIGINT"), ("person", "VARCHAR"), ("seq", "BIGINT"), ("ts", "TIME
 
 def fetch(after, token):
     req = urllib.request.Request(f"{API}/v1/events?after={after}&limit={PAGE}",
-                                 headers={"Authorization": f"Bearer {token}"})
+                                 headers={"Authorization": f"Bearer {token}"} if token else {})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)["events"]
 
@@ -43,9 +45,9 @@ def row(e):
 
 def main():
     token_file = os.environ.get("DWP_API_TOKEN_FILE")
-    if not token_file:
-        sys.exit("run-events-sync: set DWP_API_TOKEN_FILE")
-    token = open(token_file).read().strip()
+    if not token_file and "DWP_API" not in os.environ:
+        sys.exit("run-events-sync: set DWP_API_TOKEN_FILE, or DWP_API to the reads listener")
+    token = open(token_file).read().strip() if token_file else None
     last = duckdb("select coalesce(max(id), 0) as last from run_events;", json_out=True)[0]["last"]
     total = 0
     while True:

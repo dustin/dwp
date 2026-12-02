@@ -26,6 +26,12 @@ in
       default = "${config.home.homeDirectory}/.config/duckq/dwp";
       description = "DWP_DB: a directory whose quack-init.sql connects to the database.";
     };
+    api = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "http://aws1:8485";
+      description = "DWP_API: dwp-api's reads listener, for the run events sync (run-events-sync). Null skips it.";
+    };
     onCalendar = mkOption {
       type = types.str;
       default = "*-*-* *:10,40:00";
@@ -39,7 +45,7 @@ in
       Service = {
         Type = "oneshot";
         ExecStart = lib.getExe' cfg.package "dwp-update-buoys";
-        Environment = [ "DWP_DB=${cfg.db}" ];
+        Environment = [ "DWP_DB=${cfg.db}" ] ++ lib.optional (cfg.api != null) "DWP_API=${cfg.api}";
         TimeoutStartSec = "25min";
       };
     };

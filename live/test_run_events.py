@@ -102,7 +102,8 @@ class ServerTest(unittest.TestCase):
             port = 18000 + os.getpid() % 1000
             p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "dwp-api"),
                                   "--db", os.path.join(d, "e.sqlite"), "--listen", f"127.0.0.1:{port}",
-                                  "--token-file", tok], stderr=subprocess.DEVNULL)
+                                  "--token-file", tok, "--reads-listen", f"127.0.0.1:{port + 1}"],
+                                 stderr=subprocess.DEVNULL)
             try:
                 base = f"http://127.0.0.1:{port}/v1"
                 for _ in range(50):
@@ -123,6 +124,12 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(e.exception.code, 401)
                 ok = urllib.request.Request(base + "/events?after=0", headers={"Authorization": "Bearer sekrit"})
                 self.assertEqual(len(json.load(urllib.request.urlopen(ok))["events"]), 1)
+                reads = f"http://127.0.0.1:{port + 1}/v1"
+                self.assertEqual(len(json.load(urllib.request.urlopen(reads + "/events?after=0"))["events"]), 1)
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(urllib.request.Request(reads + "/events", body, {"X-Signature": sig},
+                                                                  method="POST"))
+                self.assertEqual(e.exception.code, 405)
             finally:
                 p.terminate()
                 p.wait()

@@ -8,7 +8,10 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              into the dwp database; needs the bearer token
     GET  /v1/health          ok
 
-Listens on localhost only; nginx terminates TLS. An ack means the event is
+Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
+second listener serves only the GETs, with no token: bind it where only the
+tailnet reaches (aws1's firewall trusts tailscale0 and nothing else on that
+port), for the sync on pitrick. An ack means the event is
 on disk (WAL, synchronous=FULL), so the apps drop it from their outbox only
 then.
 """
@@ -46,7 +49,7 @@ class Limiter:
             return len(hits) <= RATE
 
 
-def handler(db_path, token, limiter):
+def handler(db_path, token, limiter, reads_only=False):
     local = threading.local()
 
     def db():
@@ -79,7 +82,7 @@ def handler(db_path, token, limiter):
             if url.path != "/v1/events":
                 return self.reply(404, {"error": "not found"})
             given = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
-            if not token or not hmac.compare_digest(given, token):
+            if not reads_only and not (token and hmac.compare_digest(given, token)):
                 return self.reply(401, {"error": "token"})
             q = parse_qs(url.query)
             try:
@@ -90,6 +93,8 @@ def handler(db_path, token, limiter):
             self.reply(200, {"events": run_events.after(db(), last, limit)})
 
         def do_POST(self):
+            if reads_only:
+                return self.reply(405, {"error": "reads only"})
             if urlparse(self.path).path != "/v1/events":
                 return self.reply(404, {"error": "not found"})
             if not limiter.ok(self.client()):
@@ -114,9 +119,16 @@ def main(argv=None):
     ap.add_argument("--db", required=True, help="the SQLite event log")
     ap.add_argument("--listen", default="127.0.0.1:8484", metavar="HOST:PORT")
     ap.add_argument("--token-file", help="bearer token for GET /v1/events (the sync)")
+    ap.add_argument("--reads-listen", metavar="HOST:PORT",
+                    help="also serve the GETs here with no token (tailnet only)")
     args = ap.parse_args(argv)
     token = open(args.token_file).read().strip() if args.token_file else None
     run_events.connect(args.db).close()  # create the schema up front
+    if args.reads_listen:
+        rhost, rport = args.reads_listen.rsplit(":", 1)
+        reads = ThreadingHTTPServer((rhost, int(rport)), handler(args.db, None, None, reads_only=True))
+        threading.Thread(target=reads.serve_forever, daemon=True).start()
+        log(f"dwp-api reads on {args.reads_listen}")
     host, port = args.listen.rsplit(":", 1)
     server = ThreadingHTTPServer((host, int(port)), handler(args.db, token, Limiter()))
     log(f"dwp-api on {args.listen}, log {args.db}")
