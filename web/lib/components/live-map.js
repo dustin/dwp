@@ -60,21 +60,39 @@ export function ago(s) {
 const asPoint = ([t, lat, lon, spd, hr]) => ({ t, lat, lon, spd, hr });
 
 // What a rider's card shows, from their points (oldest first).
+// m/s from positions between the point at i and the last one at least
+// `span` s before it, or null. For points the watch sent without a GPS
+// speed (the fix had none).
+function moved(points, i, span = 3) {
+  let j = i;
+  while (j > 0 && points[i].t - points[j].t < span) j--;
+  const dt = points[i].t - points[j].t;
+  if (dt < 2 || dt > 15) return null;
+  let d = 0;
+  for (let k = j + 1; k <= i; k++) d += distance(points[k - 1], points[k]);
+  return d / dt;
+}
+
+// A point's speed: the GPS speed it came with, else from positions.
+const speedAt = (points, i) => points[i].spd ?? moved(points, i);
+
 export function stats(points, now) {
   const last = points.at(-1);
   let dist = 0;
   for (let i = 1; i < points.length; i++) dist += distance(points[i - 1], points[i]);
-  const recent = points.filter(p => p.t >= last.t - 300 && p.spd != null);
+  // Latest speed: the newest point within 10 s that has one.
+  let kmh = null;
+  for (let i = points.length - 1; i >= 0 && points[i].t >= last.t - 10; i--) {
+    const v = speedAt(points, i);
+    if (v != null) { kmh = v * 3.6; break; }
+  }
+  let max5 = null;
+  for (let i = points.length - 1; i >= 0 && points[i].t >= last.t - 300; i--) {
+    const v = speedAt(points, i);
+    if (v != null && v <= 60) max5 = Math.max(max5 ?? 0, v * 3.6);
+  }
   const hr = [...points].reverse().find(p => p.hr != null && p.t >= last.t - 30)?.hr ?? null;
-  return {
-    last,
-    age: now - last.t,
-    kmh: last.spd != null ? last.spd * 3.6 : null,
-    max5: recent.length ? Math.max(...recent.map(p => p.spd)) * 3.6 : null,
-    hr,
-    km: dist / 1000,
-    secs: last.t - points[0].t,
-  };
+  return { last, age: now - last.t, kmh, max5, hr, km: dist / 1000, secs: last.t - points[0].t };
 }
 
 // The trail as line pieces, broken where the watch had no fix for GAP_S.
