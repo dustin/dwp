@@ -59,9 +59,33 @@ final class Uploads: ObservableObject {
                        summary: GPXSummary.read(data), source: run.source, trial: run.trial, created: run.created)
         guard (try? data.write(to: path(u.id), options: .atomic)) != nil else { return }
         log.accept(u)
+        log.supersede(by: u)  // the phone's own copy of this run stays a backup
         save()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         kick()
+    }
+
+    /// A run recorded on the phone (Recorder): into the list and iCloud
+    /// Drive. If the watch recorded the same run, the watch's goes (it has
+    /// heart rate) and this one is kept as a backup; if the watch was
+    /// recording but its run isn't here yet, this one waits for it.
+    /// false: it couldn't be saved (the journal stays for the next try).
+    func acceptRecorded(_ rec: RunRecord, sawWatch: Bool) -> Bool {
+        let id = rec.header.session
+        guard log[id] == nil else { return true }
+        let data = rec.gpx()
+        ICloudRuns.save(data, name: rec.fileName.replacingOccurrences(of: ".gpx", with: " phone.gpx"))
+        var u = Upload(watchRun: id, fileName: rec.fileName, foil: rec.header.foil ?? "unknown",
+                       board: rec.header.board, summary: GPXSummary.read(data), source: rec.header.app,
+                       trial: RecordedRuns.trial, created: Date(timeIntervalSince1970: rec.header.started))
+        if sawWatch { u.state = .held }
+        guard (try? data.write(to: path(id), options: .atomic)) != nil else { return false }
+        log.accept(u)
+        if let w = log.uploads.first(where: { $0.fromWatch && $0.overlaps(u) }) { log.supersede(by: w) }
+        save()
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        kick()
+        return true
     }
 
     func kick() {
@@ -80,6 +104,7 @@ final class Uploads: ObservableObject {
         }
         defer { UIApplication.shared.endBackgroundTask(bg) }
 
+        log.release()  // phone runs whose watch copy never came
         var failed = false
         // The watch may have sent its runs already: ask before sending again.
         let fromWatch = log.unsent.filter(\.fromWatch).map(\.id)
@@ -100,6 +125,8 @@ final class Uploads: ObservableObject {
         if !log.unsent.isEmpty || !log.waiting.isEmpty {
             again(after: failed ? 60 : 15)
             scheduleRefresh()
+        } else if !log.held.isEmpty {
+            scheduleRefresh()
         }
     }
 
@@ -114,7 +141,7 @@ final class Uploads: ObservableObject {
 
     /// Ask iOS to wake the app to carry on while it's in the background.
     func scheduleRefresh() {
-        guard !log.unsent.isEmpty || !log.waiting.isEmpty else { return }
+        guard !log.unsent.isEmpty || !log.waiting.isEmpty || !log.held.isEmpty else { return }
         let req = BGAppRefreshTaskRequest(identifier: Self.refreshTask)
         req.earliestBeginDate = Date(timeIntervalSinceNow: 5 * 60)
         try? BGTaskScheduler.shared.submit(req)
@@ -199,7 +226,7 @@ final class Uploads: ObservableObject {
 
     /// A notification for each upload that's finished.
     private func tell() {
-        for u in log.untold {
+        for u in log.untold where u.state != .backup {
             let content = UNMutableNotificationContent()
             content.title = u.state == .done ? "Run imported"
                 : u.state == .trial ? "Run kept for comparison" : "Upload failed"

@@ -323,6 +323,7 @@ struct RecentRuns: View {
         case .done: return "✅ " + (u.report?.text?.components(separatedBy: "\n").first ?? "Imported")
         case .trial: return "🧪 Kept for comparison"
         case .failed: return "❌ " + (u.report?.why ?? "Failed")
+        case .held, .backup: return "📱 Phone's copy"  // phone-only states; never on the watch
         }
     }
 }

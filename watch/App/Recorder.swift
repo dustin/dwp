@@ -151,6 +151,7 @@ final class Recorder: NSObject, ObservableObject {
         startWorkout(at: now)
         tick()
         LiveSender.shared.begin()
+        Pairing.shared.tellPhone()  // the phone leaves live and the upload to this run
     }
 
     private var isDone: Bool { if case .done = phase { return true } else { return false } }
@@ -211,6 +212,7 @@ final class Recorder: NSObject, ObservableObject {
         WKInterfaceDevice.current().enableWaterLock()
         tick()
         LiveSender.shared.begin()
+        Pairing.shared.tellPhone()  // the phone leaves live and the upload to this run
     }
 
     /// At launch: a run whose app and session both died (reboot, dead
@@ -238,6 +240,7 @@ final class Recorder: NSObject, ObservableObject {
     func setLive(_ on: Bool) {
         record?.header.live = on
         objectWillChange.send()
+        Pairing.shared.tellPhone()
     }
 
     var live: Bool { record?.header.live ?? false }
@@ -368,6 +371,7 @@ final class Recorder: NSObject, ObservableObject {
         let trimmed = rec.trimmed()
         let id = RunUploads.shared.accept(trimmed)
         phase = .done(id)
+        Pairing.shared.tellPhone()
         await LiveSender.shared.finish()  // before the workout ends and the app may be suspended
         await saveWorkout(trimmed)
     }

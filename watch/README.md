@@ -102,7 +102,7 @@ tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`.
   session (paddle sports, outdoor) with GPS at 1 Hz and heart rate; every
   fix and sample is appended to the run's journal (JSON lines in
   Application Support/journals/) and forced to storage every 5 s.
-- The run pages are set up on the phone (You → Run screen on the watch):
+- The run pages are set up on the phone (You → Run screen):
   up to 5 pages, each a layout (one big, two, one big + two, four) with a
   field and units per slot. Fields: duration, clock, heart rate, 3 s
   speed, max 3 s speed over 5 min, top speed, distance, wind now (spot's
@@ -144,7 +144,8 @@ tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`.
   screen (everything first, then only newer points), last poll cached.
   Place names are the beaches in `db/beaches.kml`; after changing the KML,
   run `watch/beaches-json` to refresh `DwpFeed/.../Resources/beaches.json`.
-  Logic and tests in `DwpFeed/WhosOut.swift`, the page in `App/WhosOut.swift`.
+  Logic and tests in `DwpFeed/WhosOut.swift`, polling in `Shared/WhosOut.swift`,
+  the watch page in `App/WhosOutPage.swift`, the phone's in `Phone/RunScreens.swift`.
 
 ### iPhone only
 
@@ -160,6 +161,20 @@ tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`.
   and a notification says when it's imported or failed. A failed one can
   be tried again with other picks. Logic and tests in `DwpFeed/Uploads.swift`,
   sending in `Phone/Uploads.swift`.
+- Recording (toolbar ● button): foil, board, Share live, Start. GPS keeps
+  going with the screen locked (`CLLocationUpdate.liveUpdates` under a
+  background activity session); the same journal, live sending
+  (`Shared/LiveSender.swift`) and upload path as the watch, source
+  `phone/<version>`, trial for now. No heart rate. Run pages are the same
+  setup as the watch's, bigger; Hold to stop. `Phone/Recorder.swift`,
+  `Phone/RunScreens.swift`.
+- Recording on both: while the watch records it tells the phone (Pairing).
+  The phone then leaves live to the watch, and its own run waits (held)
+  for the watch's run, which goes instead (the phone's is kept as a backup
+  and in iCloud Drive as "… phone.gpx"). If no watch run comes within 3 h,
+  the phone's goes.
+- Out now (toolbar people button, and on the run screen): the watch's list,
+  arrows turned by the phone's compass.
 
 ## Build and install
 

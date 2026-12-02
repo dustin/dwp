@@ -55,6 +55,8 @@ enum UploadText {
         case .done: return "✅ Imported"
         case .failed: return "❌ Failed"
         case .trial: return "🧪 Kept for comparison (trial, not imported)"
+        case .held: return "⌚︎ Waiting for your watch's copy of this run"
+        case .backup: return "📱 Kept on the phone: your watch's run went instead"
         }
     }
 }
@@ -230,7 +232,7 @@ struct UploadDetail: View {
                     Section {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(UploadText.when(u.summary?.start) ?? u.fileName).font(.title2.bold())
-                            Text(([UploadText.gear(u)] + (u.fromWatch ? ["Apple Watch"] : []))
+                            Text(([UploadText.gear(u)] + (u.fromWatch ? ["Apple Watch"] : u.fromPhone ? ["Recorded on the phone"] : []))
                                 .joined(separator: " · "))
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
@@ -284,7 +286,7 @@ struct YouView: View {
             List {
                 Section { AccountView() }
                 Section {
-                    NavigationLink("Run screen on the watch") { RunScreenEditor() }
+                    NavigationLink("Run screen") { RunScreenEditor() }
                 }
                 if let rider = linkedRider {
                     Section("Your runs") {
@@ -311,7 +313,7 @@ struct YouView: View {
                         NavigationLink(value: u.id) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(UploadText.when(u.summary?.start) ?? u.fileName).font(.headline)
-                                Text(([UploadText.gear(u)] + (u.fromWatch ? ["⌚︎"] : [])).joined(separator: " · "))
+                                Text(([UploadText.gear(u)] + (u.fromWatch ? ["⌚︎"] : u.fromPhone ? ["📱"] : [])).joined(separator: " · "))
                                     .font(.footnote).foregroundStyle(.secondary)
                                 Text(u.state == .done
                                      ? (u.report?.text?.components(separatedBy: "\n").first ?? UploadText.state(u))

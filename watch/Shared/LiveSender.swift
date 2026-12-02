@@ -6,6 +6,10 @@ import Foundation
 /// like run events. Anything that doesn't get through stays in the journal
 /// and goes with the next batch, oldest first, so the trail fills in. The
 /// last batch says `ended`. Nothing on screen waits on it.
+///
+/// Shared by the watch and the phone: each app has its own `Recorder` with
+/// `record`. On the phone it holds off while the paired watch records with
+/// live on (Pairing.watchLive), so followers see one track per rider.
 @MainActor
 final class LiveSender: ObservableObject {
     static let shared = LiveSender()
@@ -70,6 +74,9 @@ final class LiveSender: ObservableObject {
     private func batch(ended: Bool) -> (body: Data, sig: String, last: Int?, more: Bool)?? {
         guard refused == nil, let rec = Recorder.shared.record, rec.header.session == session,
               rec.header.live else { return .some(nil) }
+        #if os(iOS)
+        if Pairing.watchLive && (!ended || last == 0) { return .some(nil) }  // the watch is the live one
+        #endif
         let points = Live.points(rec, after: last, limit: limit)
         let more = points.count == limit
         if points.isEmpty && !ended { return .some(nil) }

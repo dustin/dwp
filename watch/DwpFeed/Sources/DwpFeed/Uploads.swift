@@ -19,16 +19,21 @@ import FoundationXML
 //   failed     the report says why; "Try again" makes a new upload
 //   trial      kept on the server for comparison, never imported (runs
 //              recorded by the watch app while it's on trial)
+//   held       recorded on the phone while the watch recorded too: kept
+//              until the watch's run arrives (it has heart rate), or sent
+//              after `UploadLog.holdFor` if it never does
+//   backup     recorded on the phone, the watch's run went instead: kept
+//              on the phone and in iCloud Drive, never sent
 //
 // Runs recorded on the watch use the same machine, on the watch and (relayed
 // over WatchConnectivity) on the phone, with the same id: dwp-api takes a
 // resend of an id from any device of the same rider as the same upload.
 
 public enum UploadState: String, Codable, Sendable {
-    case accepted, queued, importing, done, failed, trial
+    case accepted, queued, importing, done, failed, trial, held, backup
 
     /// Finished one way or the other: nothing more to send or ask.
-    public var settled: Bool { self == .done || self == .failed || self == .trial }
+    public var settled: Bool { self == .done || self == .failed || self == .trial || self == .backup }
 }
 
 /// What the bot said: a summary like its Matrix reply (`text`, the run's
@@ -60,13 +65,24 @@ public struct Upload: Codable, Sendable, Identifiable, Equatable {
     public var finished: Date?
     /// The notification about how it ended has gone out.
     public var told: Bool
-    /// "watch/<version>" for runs recorded by the watch app; nil for files.
+    /// "watch/<version>" or "phone/<version>" for runs recorded by the app;
+    /// nil for files.
     public var source: String?
     /// Kept for comparison on the server, never imported.
     public var trial: Bool?
 
     /// Recorded by the watch app (not a file shared to the phone).
     public var fromWatch: Bool { source?.hasPrefix("watch/") ?? false }
+    /// Recorded by the phone app.
+    public var fromPhone: Bool { source?.hasPrefix("phone/") ?? false }
+
+    /// The two runs' times cross: the same run recorded twice.
+    public func overlaps(_ o: Upload) -> Bool {
+        guard let a = summary?.start, let b = summary?.end, let c = o.summary?.start, let d = o.summary?.end else {
+            return false
+        }
+        return a < d && c < b
+    }
 
     public init(id: String = UUID().uuidString, fileName: String, foil: String, board: String?,
                 summary: GPXSummary?, created: Date = Date()) {
@@ -80,7 +96,7 @@ public struct Upload: Codable, Sendable, Identifiable, Equatable {
         self.told = false
     }
 
-    /// A run recorded by the watch app.
+    /// A run recorded by the app (watch or phone).
     public init(watchRun id: String, fileName: String, foil: String, board: String?, summary: GPXSummary?,
                 source: String, trial: Bool, created: Date = Date()) {
         self.init(id: id, fileName: fileName, foil: foil, board: board, summary: summary, created: created)
@@ -125,6 +141,34 @@ public struct UploadLog: Codable, Sendable {
     public var waiting: [Upload] { uploads.filter { $0.state == .queued || $0.state == .importing } }
     /// Finished, and nobody's been told.
     public var untold: [Upload] { uploads.filter { $0.state.settled && !$0.told } }
+    /// Phone runs waiting to hear about the watch's.
+    public var held: [Upload] { uploads.filter { $0.state == .held } }
+
+    /// How long a phone run waits for the watch's copy of the same run.
+    public static let holdFor: TimeInterval = 3 * 3600
+
+    /// A watch run arrived: unsent phone runs of the same time become
+    /// backups. Returns their ids.
+    @discardableResult
+    public mutating func supersede(by watch: Upload, now: Date = Date()) -> [String] {
+        var ids: [String] = []
+        for i in uploads.indices where uploads[i].fromPhone && (uploads[i].state == .held || uploads[i].state == .accepted)
+            && uploads[i].overlaps(watch) {
+            uploads[i].state = .backup
+            uploads[i].finished = now
+            uploads[i].told = true  // nothing to tell: the watch's run is the news
+            ids.append(uploads[i].id)
+        }
+        return ids
+    }
+
+    /// Held runs whose watch copy never came: send them after all.
+    public mutating func release(now: Date = Date()) {
+        for i in uploads.indices where uploads[i].state == .held
+            && now.timeIntervalSince(uploads[i].summary?.end ?? uploads[i].created) > Self.holdFor {
+            uploads[i].state = .accepted
+        }
+    }
 
     /// What the server said. A state never goes backwards (a late reply to
     /// an earlier ask can't undo a later one).
@@ -155,10 +199,10 @@ public struct UploadLog: Codable, Sendable {
 
     static func rank(_ s: UploadState) -> Int {
         switch s {
-        case .accepted: return 0
+        case .accepted, .held: return 0
         case .queued: return 1
         case .importing: return 2
-        case .done, .failed, .trial: return 3
+        case .done, .failed, .trial, .backup: return 3
         }
     }
 }

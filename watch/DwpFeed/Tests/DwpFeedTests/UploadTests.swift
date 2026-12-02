@@ -70,4 +70,33 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(s?.duration ?? 0, 52 * 60 + 0.5, accuracy: 0.01)
         XCTAssertNil(GPXSummary.read(Data("<kml/>".utf8)))
     }
+
+    func testPhoneRunGivesWayToTheWatchRun() {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        func run(_ id: String, _ source: String, from: Double, to: Double) -> Upload {
+            Upload(watchRun: id, fileName: "\(id).gpx", foil: "x", board: nil,
+                   summary: GPXSummary(start: t0 + from, end: t0 + to, meters: 1000, points: 10),
+                   source: source, trial: true, created: t0 + from)
+        }
+        var log = UploadLog()
+        var held = run("p1", "phone/1.0", from: 0, to: 3600)
+        held.state = .held
+        log.accept(held)
+        log.accept(run("p2", "phone/1.0", from: 7200, to: 9000))  // a later run: not the same one
+        XCTAssertTrue(log.unsent.map(\.id) == ["p2"])
+        let watch = run("w1", "watch/1.0", from: 60, to: 3500)
+        log.accept(watch)
+        XCTAssertEqual(log.supersede(by: watch, now: t0 + 4000), ["p1"])
+        XCTAssertEqual(log["p1"]?.state, .backup)
+        XCTAssertEqual(log["p2"]?.state, .accepted)
+        XCTAssertTrue(log.untold.isEmpty)  // a backup tells nobody
+
+        var late = run("p3", "phone/1.0", from: 20000, to: 23600)
+        late.state = .held
+        log.accept(late)
+        log.release(now: t0 + 23600 + 600)
+        XCTAssertEqual(log["p3"]?.state, .held)
+        log.release(now: t0 + 23600 + UploadLog.holdFor + 1)
+        XCTAssertEqual(log["p3"]?.state, .accepted)  // no watch copy came: it goes
+    }
 }

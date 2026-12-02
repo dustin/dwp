@@ -12,6 +12,10 @@ import WatchConnectivity
 ///   (application context the other way).
 /// - The watch sends each recorded run's GPX to the phone (a file
 ///   transfer); the phone adds it to its uploads and the iCloud Drive copy.
+/// - The watch tells the phone while it records (application context
+///   "recording", "live", "since"): the phone, recording the same run,
+///   leaves live to the watch and holds its own copy back until the
+///   watch's run arrives (Uploads.acceptRecorded).
 final class Pairing: NSObject, WCSessionDelegate {
     static let shared = Pairing()
 
@@ -25,9 +29,9 @@ final class Pairing: NSObject, WCSessionDelegate {
                  error: Error?) {
         guard state == .activated else { return }
         #if os(watchOS)
-        if let id = Identity.load()?.person { try? session.updateApplicationContext(["device": id]) }
         let context = session.receivedApplicationContext
         Task { @MainActor in
+            Pairing.shared.tellPhone()
             WatchPrefs.shared.take(context)
             RunUploads.shared.kick() // hand over any runs waiting for the phone
         }
@@ -46,6 +50,23 @@ final class Pairing: NSObject, WCSessionDelegate {
     }
 
     #if os(watchOS)
+    /// This watch's id, and whether it's recording. Each update replaces the
+    /// whole context, so it always carries both. Recorder calls it at start,
+    /// recovery, stop and when Live changes.
+    @MainActor
+    func tellPhone() {
+        let s = WCSession.default
+        guard WCSession.isSupported(), s.activationState == .activated else { return }
+        var ctx: [String: Any] = [:]
+        if let id = Identity.load()?.person { ctx["device"] = id }
+        if Recorder.shared.phase == .running, let h = Recorder.shared.record?.header {
+            ctx["recording"] = h.session
+            ctx["live"] = h.live
+            ctx["since"] = h.started
+        }
+        try? s.updateApplicationContext(ctx)
+    }
+
     func session(_ session: WCSession, didFinish transfer: WCSessionFileTransfer, error: Error?) {
         guard let id = transfer.file.metadata?["upload"] as? String else { return }
         Task { @MainActor in RunUploads.shared.transferred(id, ok: error == nil) }
@@ -59,9 +80,31 @@ final class Pairing: NSObject, WCSessionDelegate {
         session.activate() // a different watch was paired
     }
 
+    /// The paired watch is recording now (its run's session id), and with
+    /// live on. A context left saying so by a watch that died stops
+    /// counting after 8 hours.
+    @MainActor static private(set) var watchRecording: String?
+    @MainActor static private(set) var watchLiveOn = false
+    @MainActor static private var watchSince = 0.0
+
+    @MainActor static var watchRecordingNow: Bool {
+        watchRecording != nil && Date().timeIntervalSince1970 - watchSince < 8 * 3600
+    }
+
+    @MainActor static var watchLive: Bool { watchRecordingNow && watchLiveOn }
+
     private func take(_ context: [String: Any]) {
-        guard let device = context["device"] as? String else { return }
-        Task { @MainActor in Runs.shared.vouch(device) }
+        let device = context["device"] as? String
+        let rec = context["recording"] as? String
+        let live = context["live"] as? Bool ?? false
+        let since = context["since"] as? Double ?? 0
+        Task { @MainActor in
+            if let device { Runs.shared.vouch(device) }
+            Pairing.watchRecording = rec
+            Pairing.watchLiveOn = live
+            Pairing.watchSince = since
+            if Pairing.watchRecordingNow { Recorder.shared.watchRecords() }
+        }
     }
 
     /// A run recorded on the watch. The file goes away when this returns,
