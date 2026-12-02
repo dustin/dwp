@@ -29,6 +29,16 @@ final class Runs: ObservableObject {
 
     func mine(spot: Spot, now: Date) -> [MyRun] { log.mine(spot: spot, day: RunClock.day(now)) }
 
+    /// Ask to be known as `name` (a room admin links it to that rider).
+    func claim(_ name: String) {
+        log.claimName(name)
+        save()
+        kick()
+    }
+
+    /// This device's id as the bot's !people shows it.
+    var deviceId: String? { Identity.load()?.person }
+
     /// Going at `at` today. Moving to another hour moves the run, so the
     /// old one gets a not-going.
     func going(_ spot: Spot, at: String, from old: MyRun?, now: Date = Date()) {
@@ -76,9 +86,11 @@ final class Runs: ObservableObject {
         defer { sending = false }
         log.prune(now: Date())
         save()
-        while !log.pending.isEmpty, var id = Identity.load() {
+        var asked = false // one eventless send per flush, for the name
+        while !log.pending.isEmpty || (log.wantsWord && !asked), var id = Identity.load() {
+            asked = true
             let batch = log.batch
-            guard let body = try? JSONEncoder().encode(RunBatch(key: id.publicKey, events: batch)),
+            guard let body = try? JSONEncoder().encode(RunBatch(key: id.publicKey, events: batch, claim: log.claim)),
                   let sig = try? id.key.signature(for: body) else { return }
             var req = URLRequest(url: Self.api)
             req.httpMethod = "POST"
@@ -92,6 +104,7 @@ final class Runs: ObservableObject {
             switch status {
             case 200:
                 guard let ack = try? JSONDecoder().decode(Ack.self, from: data) else { return }
+                log.heard(ack.account)
                 let issued = log.acked(ack.acked, issued: id.seq)
                 if issued != id.seq {
                     id.seq = issued
@@ -110,7 +123,10 @@ final class Runs: ObservableObject {
         try? JSONEncoder().encode(log).write(to: file, options: .atomic)
     }
 
-    private struct Ack: Decodable { var acked: Int }
+    private struct Ack: Decodable {
+        var acked: Int
+        var account: Account?
+    }
 }
 
 /// The device's signing key and seq counter, one Keychain item.
@@ -119,6 +135,10 @@ struct Identity {
     var seq: Int
 
     var publicKey: String { key.publicKey.rawRepresentation.base64EncodedString() }
+    /// dwp-api's name for this key: sha256 of it, hex, first 32.
+    var person: String {
+        String(SHA256.hash(data: key.publicKey.rawRepresentation).map { String(format: "%02x", $0) }.joined().prefix(32))
+    }
 
     private struct Stored: Codable {
         var key: Data

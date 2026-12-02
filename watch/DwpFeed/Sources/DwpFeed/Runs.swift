@@ -62,14 +62,31 @@ public struct RunEvent: Codable, Sendable, Equatable {
     public var score: Int?
 }
 
-/// What dwp-api takes: the device's public key and its events, signed whole.
+/// What dwp-api takes: the device's public key and its events, signed whole,
+/// and a name to be known by while one is waiting to be heard.
 public struct RunBatch: Codable, Sendable {
     public var key: String
     public var events: [RunEvent]
+    public var claim: String?
 
-    public init(key: String, events: [RunEvent]) {
+    public init(key: String, events: [RunEvent], claim: String? = nil) {
         self.key = key
         self.events = events
+        self.claim = claim
+    }
+}
+
+/// Where this device's name stands, from every ack: pending until a room
+/// admin links it to that rider, then linked (or refused, with why).
+public struct Account: Codable, Sendable, Equatable {
+    public var name: String?
+    public var status: String?
+    public var why: String?
+
+    public init(name: String? = nil, status: String? = nil, why: String? = nil) {
+        self.name = name
+        self.status = status
+        self.why = why
     }
 }
 
@@ -146,6 +163,10 @@ public struct MyRun: Codable, Sendable, Identifiable, Equatable {
 public struct RunLog: Codable, Sendable {
     public var pending: [RunEvent] = []
     public var mine: [String: MyRun] = [:]
+    /// A name I asked for that the server hasn't answered yet.
+    public var claim: String?
+    /// The server's last word on my name.
+    public var account: Account?
 
     public static let maxBatch = 100
     /// The server refuses events older than 2 days; give up a little before.
@@ -173,6 +194,31 @@ public struct RunLog: Codable, Sendable {
 
     /// The next batch to send.
     public var batch: [RunEvent] { Array(pending.prefix(Self.maxBatch)) }
+
+    /// Ask to be known as `name`: it goes with the next send, events or not.
+    public mutating func claimName(_ name: String) {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !n.isEmpty, n != account?.name || account?.status == "refused" else { return }
+        claim = n
+    }
+
+    /// The name I'm known as or waiting on, and where it stands.
+    public var shownAccount: Account? {
+        if let claim, claim != account?.name { return Account(name: claim, status: "sending") }
+        return account
+    }
+
+    /// Whether a send is worth making with no events: a claim to deliver,
+    /// or a pending one to hear back about.
+    public var wantsWord: Bool { claim != nil || account?.status == "pending" }
+
+    /// What the server said about my name with an ack (nothing from an
+    /// older server). Once it names my claim, the claim has been heard.
+    public mutating func heard(_ a: Account?) {
+        guard let a else { return }
+        account = a.name == nil ? nil : a
+        if claim != nil, a.name == claim { claim = nil }
+    }
 
     /// The server holds everything up to `acked` for this key. `issued` is
     /// the highest seq this device has handed out; if the server holds more,

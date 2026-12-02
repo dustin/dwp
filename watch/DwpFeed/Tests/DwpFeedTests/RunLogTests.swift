@@ -17,6 +17,29 @@ final class RunLogTests: XCTestCase {
         XCTAssertNil(log.mine[run]?.at)
     }
 
+    func testClaim() {
+        var log = RunLog()
+        XCTAssertFalse(log.wantsWord)
+        log.claimName(" Dustin ")
+        XCTAssertEqual(log.claim, "dustin")
+        XCTAssertEqual(log.shownAccount, Account(name: "dustin", status: "sending"))
+        XCTAssertTrue(log.wantsWord)
+        log.heard(Account(name: "dustin", status: "pending"))
+        XCTAssertNil(log.claim)
+        XCTAssertTrue(log.wantsWord) // keep asking until it's decided
+        log.heard(Account(name: "dustin", status: "linked"))
+        XCTAssertFalse(log.wantsWord)
+        log.claimName("dustin") // already mine: nothing to send
+        XCTAssertNil(log.claim)
+        log.claimName("api")
+        log.heard(Account(name: "api", status: "refused", why: "that name is reserved"))
+        XCTAssertEqual(log.shownAccount?.why, "that name is reserved")
+        log.heard(nil) // an older server says nothing: keep what we had
+        XCTAssertEqual(log.account?.status, "refused")
+        let old = try! JSONDecoder().decode(RunLog.self, from: Data(#"{"pending":[],"mine":{}}"#.utf8))
+        XCTAssertNil(old.account)
+    }
+
     func testAckAndLostCounter() {
         var log = RunLog()
         log.record(.going, run: run, at: "10:30", seq: 1, now: now)

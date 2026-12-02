@@ -29,7 +29,9 @@ struct DwpPhoneApp: App {
 /// that spot's page.
 struct PhoneView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var runs: Runs
     @State private var picked: Spot?
+    @State private var account = false
 
     var body: some View {
         NavigationStack {
@@ -57,6 +59,13 @@ struct PhoneView: View {
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                Button { account = true } label: { Image(systemName: "person.crop.circle") }
+                    .accessibilityLabel("Your name")
+            }
+            .sheet(isPresented: $account) {
+                AccountView().padding().environmentObject(runs).presentationDetents([.medium])
+            }
         }
     }
 }
