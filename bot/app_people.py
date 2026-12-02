@@ -14,8 +14,8 @@ device to a rider, hiding one from the public counts.
 
 Link requests (Requests): each name an app claims is posted to the main
 room as its own message. A room admin replies with a rider to link it,
-"new" (or "new <name>") to add a new rider and link it, or reacts 👎 to
-refuse it; dwp-api expires it after 24 h. The message is edited to say how
+"new" (or "new <name>") to add a new rider and link it, reacts ✅ to take
+the name asked for (a new rider if there's none), or 👎 to refuse it; dwp-api expires it after 24 h. The message is edited to say how
 it ended. Needs
 DWP_API_TOKEN_FILE (dwp-api's bearer token); DWP_API is the server
 (default https://api.downwind.pro, or the tailnet reads listener).
@@ -146,8 +146,8 @@ def request_text(p):
         pass
     seen = f"{p['n']} events" + (f", last {_clock(p['last'])}" if p.get("last") else "") if p.get("n") else "no events yet"
     return (f"📱 Device {p['person'][:8]} asks to be {p['claim']} ({seen}). "
-            "Reply with a rider to link it, \"new\" to add them as a new rider "
-            "(\"new <name>\" for another name), or 👎 to refuse."
+            "✅ to accept that name (a new rider if there's none), reply with a rider "
+            "to link it to, \"new <name>\" to add them under another name, or 👎 to refuse."
             + (f" Expires {expires}." if expires else ""))
 
 

@@ -226,7 +226,7 @@ HELP_PEOPLE = [
     ("!refuse 2924ab", "turn down the name it claimed"),
     ("!hide 2924ab app review", "leave it out of what everyone else sees (it still sees its own)"),
     ("!unhide 2924ab", "count it again"),
-    ("(a reply to a 📱 request) walter", "link that device to Walter; \"new\" adds them as a new rider; 👎 refuses"),
+    ("(a reply to a 📱 request) walter", "link that device to Walter; \"new\" adds them as a new rider; ✅ takes the name asked for; 👎 refuses"),
 ]
 HELP_ALERTS = [
     ("!alerts runs off", "stop new-run posts from the 16:00, 18:00 and 23:00 syncs in this room"),
@@ -1183,12 +1183,8 @@ class Bot:
         # Drop the quoted original a reply carries ("> ..." lines).
         body = "\n".join(l for l in c.get("body", "").splitlines() if not l.startswith(">")).strip()
 
-        def add_rider(name):
-            ok, out = run(["duckdb", "--init", "quack-init.sql", "-c",
-                           f"use dwp; insert into riders(rider) values ({sql_str(name)});"], cwd=DWP_DB_DIR)
-            return None if ok else tail(out)
-
-        self.mx.notice(room, self.requests.answer(target, body.split(), ev["sender"], self.riders(), add_rider),
+        self.mx.notice(room, self.requests.answer(target, body.split(), ev["sender"], self.riders(),
+                                                  self.add_rider),
                        reply_to=eid)
         try:
             self.link_requests()  # edit the request to say how it ended
@@ -1196,19 +1192,31 @@ class Bot:
             log(f"link requests failed: {e!r}")
         return True
 
+    def add_rider(self, name):
+        """A riders row for a new rider; an error string, or None."""
+        ok, out = run(["duckdb", "--init", "quack-init.sql", "-c",
+                       f"use dwp; insert into riders(rider) values ({sql_str(name)});"], cwd=DWP_DB_DIR)
+        return None if ok else tail(out)
+
     def deny_request(self, room, ev):
-        """A room admin's 👎 on a link request refuses it."""
+        """A room admin's ✅ on a link request takes the name it asked for
+        (a new rider if there's none by that name); 👎 refuses it."""
         rel = ev.get("content", {}).get("m.relates_to", {})
         target = rel.get("event_id")
         if not target or not self.request_for(room, target):
             return False
-        if (rel.get("key") or "").replace("\ufe0f", "") not in app_people.DENY:
+        key = (rel.get("key") or "").replace("\ufe0f", "")
+        if (key not in app_people.DENY and not approves(key)) or not self.room_admin(room, ev["sender"]):
             return True
-        if not self.room_admin(room, ev["sender"]):
-            return True
-        trouble = self.requests.deny(target, ev["sender"])
-        if trouble:
-            self.mx.notice(room, trouble, reply_to=target)
+        if approves(key):  # take the name they asked for: link it, or add it as a new rider
+            riders = self.riders()
+            claim = self.requests.open[target]["claim"]
+            self.mx.notice(room, self.requests.answer(target, [claim] if claim in riders else ["new"],
+                                                      ev["sender"], riders, self.add_rider), reply_to=target)
+        else:
+            trouble = self.requests.deny(target, ev["sender"])
+            if trouble:
+                self.mx.notice(room, trouble, reply_to=target)
         try:
             self.link_requests()
         except Exception as e:
