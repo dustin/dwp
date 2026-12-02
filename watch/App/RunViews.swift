@@ -110,7 +110,9 @@ struct RunView: View {
 
     /// Always on the top line, whatever the pages hold: no fix, or a stale one.
     private func gpsWarning(_ date: Date) -> String? {
-        guard let f = recorder.lastFix else { return "No GPS yet" }
+        guard let f = recorder.lastFix else {
+            return "No GPS yet (location \(recorder.locationAuth), \(recorder.callbacks) updates)"
+        }
         let age = date.timeIntervalSince1970 - f.t
         return age > 5 ? "GPS lost \(Int(age))s" : nil
     }

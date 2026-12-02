@@ -36,6 +36,18 @@ final class Recorder: NSObject, ObservableObject {
     /// Health saved the workout (shown on the summary).
     @Published private(set) var savedToHealth = false
     private(set) var record: RunRecord?
+    /// Location callbacks so far (for "No GPS yet" diagnostics).
+    @Published private(set) var callbacks = 0
+    var locationAuth: String {
+        switch location.authorizationStatus {
+        case .notDetermined: return "not asked"
+        case .denied: return "denied"
+        case .restricted: return "restricted"
+        case .authorizedWhenInUse: return "when in use"
+        case .authorizedAlways: return "always"
+        @unknown default: return "?"
+        }
+    }
     /// Where the watch is before Start, for the start screen's spot.
     @Published private(set) var here: CLLocation?
 
@@ -368,6 +380,7 @@ extension Recorder: CLLocationManagerDelegate {
     // CLLocationManager calls back on the thread it was made on: main.
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         MainActor.assumeIsolated {
+            callbacks += 1
             for l in locations { take(l) }
         }
     }
