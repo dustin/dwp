@@ -127,6 +127,14 @@ final class Recorder: NSObject, ObservableObject {
         wantsStart = false  // the start screen is done with
         WKInterfaceDevice.current().enableWaterLock()  // splashes can't tap anything from here on
         WKInterfaceDevice.current().play(.start)
+        switch location.authorizationStatus {
+        case .notDetermined:
+            problem = "Allow location for Downwind Pro"
+            location.requestWhenInUseAuthorization() // updates start once it's allowed
+        case .denied, .restricted:
+            problem = "Location is off for Downwind Pro: Settings → Privacy → Location Services."
+        default: break
+        }
         location.startUpdatingLocation()
         startWorkout(at: now)
         tick()
@@ -364,13 +372,20 @@ extension Recorder: CLLocationManagerDelegate {
         }
     }
 
-    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        MainActor.assumeIsolated {
+            if phase == .running { problem = "GPS: \(error.localizedDescription)" }
+        }
+    }
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         MainActor.assumeIsolated {
             let s = manager.authorizationStatus
             if s == .denied || s == .restricted {
                 problem = "Location is off for Downwind Pro: Settings → Privacy → Location Services."
+            } else if s == .authorizedWhenInUse || s == .authorizedAlways {
+                if problem?.contains("ocation") == true { problem = nil }
+                if phase == .running { manager.startUpdatingLocation() }
             }
         }
     }
