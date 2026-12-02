@@ -203,12 +203,26 @@ public struct RunRecord: Sendable {
         return f.string(from: Date(timeIntervalSince1970: t))
     }
 
+    /// Point times, written by hand: a DateFormatter per point made Stop
+    /// take seconds on a 2 h run.
     static func time(_ t: Double) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
-        return f.string(from: Date(timeIntervalSince1970: t))
+        let ms = Int((t * 1000).rounded())
+        var secs = ms / 1000
+        let frac = ms % 1000
+        let days = secs / 86_400
+        secs %= 86_400
+        // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+        let z = days + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let d = doy - (153 * mp + 2) / 5 + 1
+        let m = mp < 10 ? mp + 3 : mp - 9
+        let y = yoe + era * 400 + (m <= 2 ? 1 : 0)
+        return String(format: "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", y, m, d, secs / 3600, secs / 60 % 60,
+                      secs % 60, frac)
     }
 
     static func coord(_ v: Double) -> String { String(format: "%.7f", v) }

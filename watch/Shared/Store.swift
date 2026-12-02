@@ -79,11 +79,25 @@ final class Store: ObservableObject {
         guard ticker == nil else { return }
         ticker = Task { [weak self] in
             while !Task.isCancelled {
-                Runs.shared.kick()
-                await self?.refresh()
+                if self?.recording == true {
+                    // During a run only the wind field reads this: every 5 min
+                    // is plenty, and the radio is for the live track.
+                    if self?.fetchedAt.map({ Date().timeIntervalSince($0) > 300 }) ?? true { await self?.refresh() }
+                } else {
+                    Runs.shared.kick()
+                    await self?.refresh()
+                }
                 try? await Task.sleep(for: .seconds(30))
             }
         }
+    }
+
+    private var recording: Bool {
+        #if os(watchOS)
+        Recorder.shared.phase == .running
+        #else
+        false
+        #endif
     }
 
     func stop() {

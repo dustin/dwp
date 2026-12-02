@@ -255,14 +255,24 @@ final class Recorder: NSObject, ObservableObject {
         guard f.valid else { return }
         if let last = record?.fixes.last, f.t <= last.t { return } // replayed or out of order
         if problem?.hasPrefix("GPS ") == true { problem = nil } // a fix: whatever it was is over
-        try? journal?.append(f)
+        note { try journal?.append(f) }
         record?.fixes.append(f)
         stats.add(f)
         lastFix = f
         maxHaptic(at: f.t)
         if record?.header.spot == nil, let s = Spot.near(lat: f.lat, lon: f.lon) {
             record?.header.spot = s
-            try? journal?.spot(s)
+            note { try journal?.spot(s) }
+        }
+    }
+
+    /// A journal write that fails (storage full) is said on screen; the
+    /// points stay in memory, so live and the upload still have them.
+    private func note(_ write: () throws -> Void) {
+        do { try write() } catch {
+            if problem == nil || problem?.hasPrefix("GPS") == true {
+                problem = "Can't save to storage: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -283,7 +293,7 @@ final class Recorder: NSObject, ObservableObject {
         guard phase == .running else { return }
         let b = Beat(t: date.timeIntervalSince1970, bpm: bpm)
         if let last = record?.beats.last, b.t <= last.t { return }
-        try? journal?.append(b)
+        note { try journal?.append(b) }
         record?.beats.append(b)
         heartRate = b
     }
@@ -293,9 +303,10 @@ final class Recorder: NSObject, ObservableObject {
         ticker?.cancel()
         ticker = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
+                try? await Task.sleep(for: .seconds(10))
                 guard let self, self.phase == .running else { return }
                 self.journal?.sync(force: true)
+                self.watchdog()
                 let moved = self.stats.lastMoved ?? self.stats.started
                 if Date().timeIntervalSince1970 - moved > Self.idleStop {
                     await self.stop(auto: true)
@@ -309,6 +320,29 @@ final class Recorder: NSObject, ObservableObject {
                     dev.play(.notification)
                 }
             }
+        }
+    }
+
+    /// Things that would quietly stop a recording, checked every 10 s:
+    /// - no fix for 30 s: restart location updates (CoreLocation can stall);
+    /// - the workout session gone (ended by the system or another workout
+    ///   app): start a new one, or the app is suspended with the wrist down.
+    private var lastKick = 0.0
+
+    private func watchdog() {
+        let now = Date().timeIntervalSince1970
+        let lastT = lastFix?.t ?? stats.started
+        if now - lastT > 30, now - lastKick > 30 {
+            lastKick = now
+            location.stopUpdatingLocation()
+            location.startUpdatingLocation()
+        }
+        if let s = session, s.state == .ended || s.state == .stopped {
+            session = nil
+            builder = nil
+        }
+        if session == nil {
+            startWorkout(at: Date())
         }
     }
 
@@ -333,8 +367,8 @@ final class Recorder: NSObject, ObservableObject {
 
         let trimmed = rec.trimmed()
         let id = RunUploads.shared.accept(trimmed)
-        LiveSender.shared.finish()
         phase = .done(id)
+        await LiveSender.shared.finish()  // before the workout ends and the app may be suspended
         await saveWorkout(trimmed)
     }
 

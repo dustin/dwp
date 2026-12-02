@@ -47,44 +47,56 @@ final class LiveSender: ObservableObject {
         }
     }
 
-    /// The run stopped: send what's left with `ended`, retrying for a while.
-    /// The upload carries the whole track anyway.
-    func finish() {
+    /// The run stopped: send what's left with `ended` now, while the workout
+    /// still keeps the app running (followers see the run end at once), then
+    /// retry for a while if that didn't get through. The upload carries the
+    /// whole track anyway.
+    func finish() async {
         loop?.cancel()
+        loop = nil
+        if await send(ended: true) { return }
         loop = Task { [weak self] in
-            for _ in 0..<40 {
+            for i in 0..<40 {
+                try? await Task.sleep(for: .seconds(i == 0 ? 3 : 30))
                 let done = await self?.send(ended: true) ?? true
                 if done { return }
-                try? await Task.sleep(for: .seconds(30))
             }
         }
+    }
+
+    /// The next batch, signed, built from the recorder's points and nothing
+    /// kept: holding the run across a network wait would make the recorder
+    /// copy every point on its next fix.
+    private func batch(ended: Bool) -> (body: Data, sig: String, last: Int?, more: Bool)?? {
+        guard refused == nil, let rec = Recorder.shared.record, rec.header.session == session,
+              rec.header.live else { return .some(nil) }
+        let points = Live.points(rec, after: last, limit: limit)
+        let more = points.count == limit
+        if points.isEmpty && !ended { return .some(nil) }
+        guard let id = Identity.load() else { return nil }
+        let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
+                            started: rec.header.started, points: points, ended: ended && !more)
+        guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
+            return nil
+        }
+        return (data, sig.base64EncodedString(), points.last?.t, more)
     }
 
     /// true: nothing more to send.
     @discardableResult
     private func send(ended: Bool) async -> Bool {
-        guard !sending, refused == nil, let rec = Recorder.shared.record, rec.header.session == session else {
-            return true
-        }
-        guard rec.header.live else { return true }
+        guard !sending else { return false }
         sending = true
         defer { sending = false }
         while true {
-            let points = Live.points(rec, after: last, limit: limit)
-            let more = points.count == limit
-            if points.isEmpty && !ended { return true }
-            guard let id = Identity.load() else { return false }
-            let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
-                                started: rec.header.started, points: points, ended: ended && !more)
-            guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
-                return false
-            }
+            guard let made = batch(ended: ended) else { return false }  // no key yet: later
+            guard let b = made else { return true }                      // nothing to send
             var req = URLRequest(url: Self.api)
             req.httpMethod = "POST"
-            req.httpBody = data
+            req.httpBody = b.body
             req.timeoutInterval = Self.timeout
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+            req.setValue(b.sig, forHTTPHeaderField: "X-Signature")
             let got: (Data, URLResponse)
             do { got = try await URLSession.shared.data(for: req) } catch {
                 failing = "no connection"
@@ -95,13 +107,13 @@ final class LiveSender: ObservableObject {
             failing = status == 200 ? nil : "HTTP \(status)"
             switch status {
             case 200:
-                if let r = try? JSONDecoder().decode(Reply.self, from: reply) {
-                    last = max(last, r.last ?? 0)
-                } else if let p = points.last {
-                    last = max(last, p.t)
+                if let r = try? JSONDecoder().decode(Reply.self, from: reply), let l = r.last {
+                    last = max(last, Int(l))
+                } else if let t = b.last {
+                    last = max(last, t)
                 }
                 sentAt = Date()
-                if !more { return true }
+                if !b.more { return true }
             case 413:
                 limit = max(60, limit / 2)  // smaller batches
             case 400, 401, 403:
@@ -115,7 +127,7 @@ final class LiveSender: ObservableObject {
     }
 
     private struct Reply: Decodable {
-        var last: Int?
+        var last: Double?  // the server stores REAL
     }
 
     private struct Problem: Decodable {

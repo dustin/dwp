@@ -225,10 +225,8 @@ extension Slot {
         case .duration:
             return FieldShown(Self.clock(n.now.timeIntervalSince(n.started)))
         case .clock:
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.dateFormat = "HH:mm"
-            return FieldShown(f.string(from: n.now))
+            let c = Calendar.current.dateComponents([.hour, .minute], from: n.now)
+            return FieldShown(String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0))
         case .heartRate:
             guard let hr = n.heartRate, let at = n.heartRateAt else { return FieldShown("--", "bpm", dim: true) }
             return FieldShown("\(Int(hr.rounded()))", "bpm", dim: n.now.timeIntervalSince(at) > 15)
