@@ -12,7 +12,7 @@ let package = Package(
         .library(name: "DwpUI", targets: ["DwpUI"]),
     ],
     targets: [
-        .target(name: "DwpFeed"),
+        .target(name: "DwpFeed", resources: [.copy("Resources/beaches.json")]),
         .target(name: "DwpUI", dependencies: ["DwpFeed"]),
         .testTarget(name: "DwpFeedTests", dependencies: ["DwpFeed"],
                     resources: [.copy("Fixtures")]),

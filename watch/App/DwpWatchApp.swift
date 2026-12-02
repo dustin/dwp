@@ -25,6 +25,7 @@ struct DwpWatchApp: App {
                 .onAppear { store.start() }
                 .onChange(of: phase) { _, p in
                     if p == .active { store.start() } else { store.stop() }
+                    if p == .background { WhosOut.shared.stop() } // the page starts it again
                     if p == .active {
                         Task { await runs.flush() }
                         uploads.kick()

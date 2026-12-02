@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""The beaches in db/beaches.kml as the watch's place names ("passing Ka'a"):
+name, region and a center point per beach, written to
+DwpFeed/Sources/DwpFeed/Resources/beaches.json. Rerun after changing the KML:
+    watch/beaches-json
+"""
+import json
+import pathlib
+import sys
+
+here = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent / "db"))
+import kml  # noqa: E402
+
+out = []
+for name, region, wkt in kml.placemarks(here.parent / "db" / "beaches.kml"):
+    # The outer ring (or the line): the mean of its points is close enough.
+    first = wkt[wkt.index("(") :].lstrip("(").split(")")[0]
+    pts = [tuple(map(float, p.split())) for p in first.split(",")]
+    lon = sum(p[0] for p in pts) / len(pts)
+    lat = sum(p[1] for p in pts) / len(pts)
+    out.append({"name": name, "region": region, "lat": round(lat, 5), "lon": round(lon, 5)})
+
+dest = here / "DwpFeed" / "Sources" / "DwpFeed" / "Resources" / "beaches.json"
+dest.parent.mkdir(parents=True, exist_ok=True)
+dest.write_text(json.dumps(out, ensure_ascii=False, indent=0) + "\n")
+print(f"{len(out)} beaches -> {dest.relative_to(here.parent)}")

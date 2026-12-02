@@ -46,6 +46,8 @@ struct ContentView: View {
                     .padding(.horizontal, 4)
                 }
                 .tag("pick")
+                WhosOutPage()
+                    .tag("out")
                 ForEach(store.order(now: tl.date)) { spot in
                     SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,
                              status: FetchStatus(store: store, now: tl.date))
@@ -67,7 +69,7 @@ struct ContentView: View {
         }
         .onOpenURL { url in
             if url.host == "run" { recorder.wantsStart = true }
-            if let host = url.host, host == "pick" || Spot(rawValue: host) != nil { page = host }
+            if let host = url.host, host == "pick" || host == "out" || Spot(rawValue: host) != nil { page = host }
         }
     }
 }

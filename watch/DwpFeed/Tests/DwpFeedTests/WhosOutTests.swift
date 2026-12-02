@@ -1,0 +1,64 @@
+@testable import DwpFeed
+import XCTest
+
+final class WhosOutTests: XCTestCase {
+    let kaa = Beach(name: "Ka'a", region: "Maui North Shore", lat: 20.89891, lon: -156.44946)
+    let kanaha = Beach(name: "Kanaha", region: "Maui North Shore", lat: 20.90152, lon: -156.44048)
+    let harbor = Beach(name: "Kahului Harbor", region: "Maui North Shore", lat: 20.89897, lon: -156.47459)
+    var beaches: [Beach] { [kaa, kanaha, harbor] }
+
+    func testBeachesShipWithThePackage() {
+        XCTAssertTrue(Beach.all.contains { $0.name == "Maliko" })
+    }
+
+    func testPlaces() {
+        // Just off Ka'a heading west (downwind on the north shore).
+        let p = Beach.describe(lat: 20.9005, lon: -156.4500, course: 270, moving: true, beaches: beaches)
+        XCTAssertEqual(p.here, "passing Ka'a")
+        XCTAssertEqual(p.toward, "Kahului Harbor")
+        XCTAssertEqual(Beach.describe(lat: 20.9005, lon: -156.4500, course: nil, moving: false, beaches: beaches).here,
+                       "at Ka'a")
+        XCTAssertEqual(Beach.describe(lat: 20.92, lon: -156.46, course: nil, moving: true, beaches: beaches).here,
+                       "off Ka'a")
+    }
+
+    func testBoardMergesPollsAndDropsRidersGone() throws {
+        var b = OutBoard()
+        let first = """
+        {"now": 1000, "riders": [
+          {"rider": "walter", "session": "S1", "spot": "maliko", "started": 400, "last": 990, "ended": null,
+           "points": [[970, 20.9005, -156.4480, null, 140], [980, 20.9005, -156.4490, 7.0, 150],
+                      [990, 20.9005, -156.4500, 7.2, 152]]},
+          {"rider": "dustin", "session": "S2", "spot": null, "started": 500, "last": 995, "ended": null,
+           "points": [[995, 20.95, -156.40, 3.0, null]]}]}
+        """
+        b.take(try JSONDecoder().decode(LiveFeed.self, from: Data(first.utf8)))
+        XCTAssertEqual(b.after, 995)
+        let rows = b.rows(from: (20.91, -156.44), now: 1000, me: "dustin", beaches: beaches)
+        XCTAssertEqual(rows.map(\.rider), ["walter"])
+        let w = rows[0]
+        XCTAssertEqual(w.place, "passing Ka'a")
+        XCTAssertEqual(w.toward, "Kahului Harbor")
+        XCTAssertEqual(w.hr, 152)
+        XCTAssertEqual(w.age, 10)
+        XCTAssertEqual(w.minutesOut, 9)
+        XCTAssertEqual(w.bearing!, 225, accuracy: 25)  // south-west of here
+        XCTAssertEqual(w.meters!, 1500, accuracy: 300)
+
+        let second = """
+        {"now": 1010, "riders": [
+          {"rider": "walter", "session": "S1", "started": 400, "last": 1000, "ended": 1009,
+           "points": [[1000, 20.9005, -156.4510, 6.0, 150]]}]}
+        """
+        b.take(try JSONDecoder().decode(LiveFeed.self, from: Data(second.utf8)))
+        XCTAssertEqual(b.riders.count, 1)
+        XCTAssertEqual(b.riders[0].recent.count, 4)
+        XCTAssertTrue(b.rows(from: nil, now: 1010, me: nil, beaches: beaches)[0].ended)
+    }
+
+    func testDistanceText() {
+        XCTAssertTrue(Geo.distance(642) == ("640", "m"))
+        XCTAssertTrue(Geo.distance(1834) == ("1.8", "km"))
+        XCTAssertEqual(Geo.bearing(20, -156, 21, -156), 0, accuracy: 0.01)
+    }
+}

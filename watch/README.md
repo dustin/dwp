@@ -130,6 +130,22 @@ tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`.
   upload. Journal and GPX stay on the watch 7 days after the server has
   the run. `App/RunUploads.swift`, `Phone/Uploads.swift`.
 
+### Apple Watch only: who's out
+
+- The page after Today's pick (`downwindpro://out`): everyone recording
+  live now, like Find My's people list. Nearest first. Each row has an
+  arrow pointing at them from here, turned with the watch's compass
+  (north-up with an N when there's none), the distance, and where they
+  are with their speed, e.g. "passing Ka'a · 24 km/h". A run that ended in
+  the last 30 min stays, dimmed. Your own rider is left out. Tap a rider
+  for a big arrow and distance, "passing Ka'a, toward Kahului Harbor",
+  speed, heart rate, minutes out and the last point's age.
+- Data: dwp-api `GET /v1/live?after=T` every 10 s while the page is on
+  screen (everything first, then only newer points), last poll cached.
+  Place names are the beaches in `db/beaches.kml`; after changing the KML,
+  run `watch/beaches-json` to refresh `DwpFeed/.../Resources/beaches.json`.
+  Logic and tests in `DwpFeed/WhosOut.swift`, the page in `App/WhosOut.swift`.
+
 ### iPhone only
 
 - The person button opens "You": the device's name and link status, basic
