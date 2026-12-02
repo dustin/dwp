@@ -390,7 +390,8 @@ CREATE TABLE rider_devices(
   refused VARCHAR,  -- a claim that was turned down
   hidden BOOLEAN,
   note VARCHAR,
-  changed TIMESTAMP WITH TIME ZONE
+  changed TIMESTAMP WITH TIME ZONE,
+  vouched_by VARCHAR  -- the phone whose link this watch follows
 );
 
 -- Each person's latest state per run: plan (going/not-going), outcome

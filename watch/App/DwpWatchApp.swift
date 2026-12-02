@@ -28,7 +28,10 @@ struct DwpWatchApp: App {
 /// complications to reload and send any run events still waiting.
 /// Nothing overnight.
 final class AppDelegate: NSObject, WKApplicationDelegate {
-    func applicationDidFinishLaunching() { schedule() }
+    func applicationDidFinishLaunching() {
+        schedule()
+        Pairing.shared.start() // tell the phone this watch's id
+    }
 
     func handle(_ tasks: Set<WKRefreshBackgroundTask>) {
         for task in tasks {

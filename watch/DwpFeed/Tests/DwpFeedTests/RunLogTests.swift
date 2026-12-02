@@ -40,6 +40,17 @@ final class RunLogTests: XCTestCase {
         XCTAssertNil(old.account)
     }
 
+    func testVouch() {
+        var log = RunLog()
+        XCTAssertNil(log.devices)
+        log.vouch = "0123456789abcdef0123456789abcdef"
+        XCTAssertTrue(log.wantsWord)
+        XCTAssertEqual(log.devices, ["0123456789abcdef0123456789abcdef"])
+        log.vouched("0123456789abcdef0123456789abcdef")
+        XCTAssertNil(log.vouch)
+        XCTAssertFalse(log.wantsWord)
+    }
+
     func testAckAndLostCounter() {
         var log = RunLog()
         log.record(.going, run: run, at: "10:30", seq: 1, now: now)

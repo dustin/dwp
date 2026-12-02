@@ -16,6 +16,7 @@ struct DwpPhoneApp: App {
 
     init() {
         UNUserNotificationCenter.current().delegate = NotificationRelay.shared
+        Pairing.shared.start() // hear the paired watch's id and vouch for it
     }
 
     var body: some Scene {

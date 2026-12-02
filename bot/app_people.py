@@ -54,7 +54,9 @@ def describe(p):
     """One line about a person."""
     bits = [p["person"][:8]]
     if p.get("rider"):
-        bits.append(f"is {p['rider']}")
+        bits.append(f"is {p['rider']}" + (f" (watch of {p['vouched_by'][:8]})" if p.get("vouched_by") else ""))
+    elif p.get("vouched_by"):
+        bits.append(f"watch of {p['vouched_by'][:8]}")
     if p.get("claim"):
         bits.append(f"asks to be \"{p['claim']}\"")
     elif p.get("refused"):

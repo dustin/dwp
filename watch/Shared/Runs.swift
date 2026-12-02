@@ -36,6 +36,20 @@ final class Runs: ObservableObject {
         kick()
     }
 
+    /// The paired watch's id (Pairing): vouch for it with the next send, so
+    /// it follows this phone's link.
+    func vouch(_ device: String) {
+        guard device != deviceId, device != log.vouch, !vouched.contains(device) else { return }
+        log.vouch = device
+        save()
+        kick()
+    }
+
+    /// Watches already vouched for, so a repeat context doesn't resend.
+    private var vouched: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: "vouched") ?? [])
+    }
+
     /// This device's id as the bot's !people shows it.
     var deviceId: String? { Identity.load()?.person }
 
@@ -90,7 +104,8 @@ final class Runs: ObservableObject {
         while !log.pending.isEmpty || (log.wantsWord && !asked), var id = Identity.load() {
             asked = true
             let batch = log.batch
-            guard let body = try? JSONEncoder().encode(RunBatch(key: id.publicKey, events: batch, claim: log.claim)),
+            guard let body = try? JSONEncoder().encode(RunBatch(key: id.publicKey, events: batch, claim: log.claim,
+                                                                devices: log.devices)),
                   let sig = try? id.key.signature(for: body) else { return }
             var req = URLRequest(url: Self.api)
             req.httpMethod = "POST"
@@ -105,6 +120,10 @@ final class Runs: ObservableObject {
             case 200:
                 guard let ack = try? JSONDecoder().decode(Ack.self, from: data) else { return }
                 log.heard(ack.account)
+                if let sent = log.vouch {
+                    UserDefaults.standard.set(Array(vouched.union([sent])), forKey: "vouched")
+                    log.vouched(sent)
+                }
                 let issued = log.acked(ack.acked, issued: id.seq)
                 if issued != id.seq {
                     id.seq = issued

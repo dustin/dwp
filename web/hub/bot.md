@@ -165,7 +165,8 @@ own plans but nobody else counts it.
 | `!hide 2924ab app review` | Leave it out of what everyone else sees |
 | `!unhide 2924ab` | Count it again |
 
-A device is any 4 or more characters of its hash from `!people`.
+A device is any 4 or more characters of its hash from `!people`. An iPhone
+vouches for its paired Apple Watch, so linking the phone links the watch too.
 
 In the main room admins also have `!rooms` (every room the bot is in, with what
 each gets), `!room 2 sources off` (`!alerts` for another room, by its `!rooms`

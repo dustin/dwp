@@ -93,9 +93,10 @@ class EventsTest(unittest.TestCase):
         rv.accept(self.db, *a.batch(*[a.ev("went", f"2026-12-01/kihei/{h:02}") for h in range(8, 12)]), now=NOW)
         self.assertEqual([e["id"] for e in rv.after(self.db, 2)], [3, 4])
 
-    def send(self, dev, *events, claim=None):
+    def send(self, dev, *events, claim=None, devices=None):
         body = json.dumps({"key": dev.key, "events": list(events),
-                           **({"claim": claim} if claim is not None else {})}).encode()
+                           **({"claim": claim} if claim is not None else {}),
+                           **({"devices": devices} if devices is not None else {})}).encode()
         return rv.accept(self.db, body, base64.b64encode(dev.priv.sign(body)).decode(), now=NOW)
 
     def public(self, spot="kihei"):
@@ -147,6 +148,28 @@ class EventsTest(unittest.TestCase):
         with self.assertRaises(rv.Refused):
             rv.change(self.db, rv.person_of(a.key)[0], "link", rider="www")
 
+    def test_phone_vouches_for_watch(self):
+        phone, watch, other = Device(), Device(), Device()
+        pw = rv.person_of(watch.key)[0]
+        self.send(watch, watch.ev("going", "2026-12-01/kihei/10", at="10:30"), claim="dustin")
+        self.send(phone, claim="dustin", devices=[pw])
+        self.assertEqual(self.send(watch)["account"]["status"], "pending")  # nobody linked yet
+        rv.change(self.db, rv.person_of(phone.key)[0], "link", rider="dustin")
+        self.assertEqual(self.send(watch)["account"], {"name": "dustin", "status": "linked"})
+        # vouching again after the link is a no-op; a stranger can't take it over
+        self.send(phone, devices=[pw])
+        self.send(other, devices=[pw])
+        self.assertEqual({p["person"]: p for p in rv.people(self.db)}[pw]["rider"], "dustin")
+        rv.change(self.db, rv.person_of(phone.key)[0], "unlink")
+        self.assertEqual(self.send(watch)["account"], {})
+        # a watch vouched for by an already-linked phone is linked at once
+        watch2 = Device()
+        rv.change(self.db, rv.person_of(phone.key)[0], "link", rider="dustin")
+        self.send(phone, devices=[rv.person_of(watch2.key)[0]])
+        self.assertEqual(self.send(watch2)["account"], {"name": "dustin", "status": "linked"})
+        with self.assertRaises(rv.Refused):
+            self.send(phone, devices=["nope"])
+
     def test_rider_devices_count_once(self):
         phone, watch, other = Device(), Device(), Device()
         self.send(phone, phone.ev("going", "2026-12-01/kihei/10", at="10:30"))
@@ -158,7 +181,8 @@ class EventsTest(unittest.TestCase):
             rv.change(self.db, rv.person_of(d.key)[0], "link", rider="dustin")
         self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 1}, {"at": "10:45", "n": 1}])
         # the phone saying it later wins, though the watch's seq is higher
-        self.send(phone, {**phone.ev("not-going", "2026-12-01/kihei/10"), "ts": NOW.isoformat()})
+        self.send(phone, {**phone.ev("not-going", "2026-12-01/kihei/10"),
+                         "ts": (NOW + timedelta(seconds=1)).isoformat()})
         watch.seq = 50
         self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 1}])
 

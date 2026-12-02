@@ -68,11 +68,14 @@ public struct RunBatch: Codable, Sendable {
     public var key: String
     public var events: [RunEvent]
     public var claim: String?
+    /// Devices this one vouches for (the phone's paired watch): they follow its link.
+    public var devices: [String]?
 
-    public init(key: String, events: [RunEvent], claim: String? = nil) {
+    public init(key: String, events: [RunEvent], claim: String? = nil, devices: [String]? = nil) {
         self.key = key
         self.events = events
         self.claim = claim
+        self.devices = devices
     }
 }
 
@@ -167,6 +170,8 @@ public struct RunLog: Codable, Sendable {
     public var claim: String?
     /// The server's last word on my name.
     public var account: Account?
+    /// My paired watch's id, waiting to be vouched for (sent once, then nil).
+    public var vouch: String?
 
     public static let maxBatch = 100
     /// The server refuses events older than 2 days; give up a little before.
@@ -210,7 +215,10 @@ public struct RunLog: Codable, Sendable {
 
     /// Whether a send is worth making with no events: a claim to deliver,
     /// or a pending one to hear back about.
-    public var wantsWord: Bool { claim != nil || account?.status == "pending" }
+    public var wantsWord: Bool { claim != nil || vouch != nil || account?.status == "pending" }
+
+    /// What to vouch for with the next send.
+    public var devices: [String]? { vouch.map { [$0] } }
 
     /// What the server said about my name with an ack (nothing from an
     /// older server). Once it names my claim, the claim has been heard.
@@ -218,6 +226,11 @@ public struct RunLog: Codable, Sendable {
         guard let a else { return }
         account = a.name == nil ? nil : a
         if claim != nil, a.name == claim { claim = nil }
+    }
+
+    /// The vouch went with an acked send.
+    public mutating func vouched(_ device: String?) {
+        if vouch == device { vouch = nil }
     }
 
     /// The server holds everything up to `acked` for this key. `issued` is

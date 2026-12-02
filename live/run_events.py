@@ -12,7 +12,9 @@ out-of-order deliveries all settle the same way.
 People (devices) and riders: an app can claim a name ({key, claim, events}),
 which waits until a room admin links the device to that dwp rider with the
 bot's !link (POST /v1/people); every ack says where the claim stands. A
-rider's devices count once between them. A hidden person (!hide) is still
+rider's devices count once between them. A phone vouches for its paired
+watch ({devices: [person]}), and the watch then follows the phone's link,
+so linking the phone links both. A hidden person (!hide) is still
 stored and synced, and their own app still shows what they said, but
 they're left out of the counts everyone else sees.
 
@@ -65,7 +67,8 @@ CREATE TABLE IF NOT EXISTS people(       -- what we know about a person (the bot
   changed TEXT,
   rider TEXT,                            -- the dwp rider this device is linked to
   claim TEXT,                            -- the name the app asked for, until linked or refused
-  refused TEXT                           -- a claim that was turned down
+  refused TEXT,                          -- a claim that was turned down
+  vouched_by TEXT                        -- the phone that said this is its watch; links follow it
 );
 CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_uploads.py)
   id TEXT PRIMARY KEY,                   -- the app's UUID, so a resend finds the first
@@ -83,13 +86,15 @@ CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_up
 );
 CREATE INDEX IF NOT EXISTS uploads_state ON uploads(state);
 """
-PEOPLE_COLUMNS = ("rider", "claim", "refused")  # added after people first shipped
+PEOPLE_COLUMNS = ("rider", "claim", "refused", "vouched_by")  # added after people first shipped
 
 # Names that can't be claimed: they're (or may become) downwind.pro hosts.
 RESERVED = {"api", "www", "hub", "admin", "root", "mail", "live", "cams", "cam", "db", "cdn", "static",
             "app", "apps", "dwp", "downwind", "help", "status", "login", "auth", "account", "support",
             "test", "dev", "staging", "ns", "ns1", "ns2", "smtp", "imap", "ftp", "bot", "matrix"}
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,19}$")
+PERSON = re.compile(r"^[0-9a-f]{32}$")
+MAX_DEVICES = 4
 
 
 class Refused(Exception):
@@ -177,6 +182,10 @@ def accept(db, body, sig_b64, now=None):
     claim = req.get("claim")
     if claim is not None and not isinstance(claim, str):
         raise Refused("claim is a name")
+    devices = req.get("devices") or []
+    if not isinstance(devices, list) or len(devices) > MAX_DEVICES or \
+            not all(isinstance(d, str) and PERSON.match(d) for d in devices):
+        raise Refused(f"devices is a list of at most {MAX_DEVICES} person hashes")
     received = now.astimezone(HST).isoformat(timespec="seconds")
     with db:
         db.execute("BEGIN IMMEDIATE")
@@ -185,6 +194,8 @@ def accept(db, body, sig_b64, now=None):
                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (person, seq, ts, received, cmd, run, at, score))
         if claim is not None:
             _claim(db, person, claim.strip().lower(), received)
+        for d in devices:
+            _vouch(db, person, d, received)
     acked = db.execute("SELECT max(seq) FROM events WHERE person = ?", (person,)).fetchone()[0]
     return {"acked": acked or 0, "account": account(db, person)}
 
@@ -211,6 +222,23 @@ def _claim(db, person, name, when):
                " ON CONFLICT(person) DO UPDATE SET claim = excluded.claim, refused = excluded.refused,"
                " changed = excluded.changed",
                (person, None if name_problem(name) else name, name if name_problem(name) else None, when))
+
+
+def _vouch(db, phone, device, when):
+    # The device follows the phone's rider from now on, unless a room admin
+    # already linked it to someone directly.
+    if device == phone:
+        return
+    rider = db.execute("SELECT rider FROM people WHERE person = ?", (phone,)).fetchone()
+    rider = rider and rider["rider"]
+    db.execute("INSERT INTO people(person, vouched_by, rider, changed) VALUES (?, ?, ?, ?)"
+               " ON CONFLICT(person) DO UPDATE SET vouched_by = excluded.vouched_by, rider = excluded.rider,"
+               " changed = excluded.changed"
+               " WHERE people.vouched_by = excluded.vouched_by OR people.rider IS NULL",
+               (device, phone, rider, when))
+    if rider:  # linked through the phone: nothing left to ask for
+        db.execute("UPDATE people SET claim = NULL, refused = NULL WHERE person = ? AND vouched_by = ?",
+                   (device, phone))
 
 
 def account(db, person):
@@ -325,6 +353,10 @@ def change(db, person, action, rider=None, note=None, now=None):
                    {"person": person, "when": when})
         db.execute(f"UPDATE people SET {sets}, note = coalesce(:note, note), changed = :when"
                    " WHERE person = :person", {"person": person, "rider": rider, "note": note, "when": when})
+        if action in ("link", "unlink"):  # its watch follows
+            db.execute("UPDATE people SET rider = :rider, claim = NULL, refused = NULL, changed = :when"
+                       " WHERE vouched_by = :person",
+                       {"person": person, "rider": rider if action == "link" else None, "when": when})
     return dict(db.execute("SELECT * FROM people WHERE person = ?", (person,)).fetchone())
 
 
@@ -337,7 +369,7 @@ def people(db, since=None):
         " group_concat(DISTINCT run) AS runs FROM events GROUP BY person),"
         " everyone AS (SELECT person FROM ev UNION SELECT person FROM people)"
         " SELECT x.person, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,"
-        " coalesce(p.hidden, 0) AS hidden, p.note, p.rider, p.claim, p.refused, p.changed"
+        " coalesce(p.hidden, 0) AS hidden, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.changed"
         " FROM everyone x LEFT JOIN ev USING (person) LEFT JOIN people p USING (person)"
         " ORDER BY coalesce(ev.last, p.changed) DESC")
     out = [dict(r) for r in rows]
