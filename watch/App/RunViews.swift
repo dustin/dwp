@@ -85,7 +85,7 @@ struct RunView: View {
             let n = now(tl.date)
             let screen = prefs.screen
             VStack(spacing: 2) {
-                TopLine(locked: locked, date: tl.date, clock: screen.clockOnTop, problem: recorder.problem)
+                TopLine(locked: locked, date: tl.date, clock: screen.clockOnTop, problem: recorder.problem ?? live.refused.map { "Live off: \($0)" })
                 TabView(selection: $page) {
                     StopPage(locked: locked).tag(-1) // left of the pages, like Workout's controls
                     ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
@@ -256,6 +256,7 @@ private struct StopPage: View {
 struct RunSummaryView: View {
     @EnvironmentObject var recorder: Recorder
     @EnvironmentObject var uploads: RunUploads
+    @EnvironmentObject var live: LiveSender
     let id: String
 
     var body: some View {
@@ -276,6 +277,7 @@ struct RunSummaryView: View {
                 }
                 .font(.footnote)
                 if let p = recorder.problem { Text(p).font(.footnote).foregroundStyle(.yellow) }
+                if let r = live.refused { Text("Live was off: \(r)").font(.footnote).foregroundStyle(.yellow) }
                 Button("Done") { recorder.dismiss() }
             }
             .padding(.horizontal, 4)
