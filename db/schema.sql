@@ -358,4 +358,38 @@ CREATE TABLE publish_manifest(
   uploaded_at TIMESTAMP WITH TIME ZONE
 );
 
+-- The watch and phone apps' run plans and ratings (live/run_events.py),
+-- copied from dwp-api's SQLite log on aws1 by db/run-events-sync. One row
+-- per event as the server stored it; id is the log's order (the sync reads
+-- after max(id)). person is a hash of the device's key, not a rider.
+-- run is "YYYY-MM-DD/<spot>/HH" (HST day, spot, start hour).
+CREATE TABLE run_events(
+  id BIGINT PRIMARY KEY,
+  person VARCHAR,
+  seq BIGINT,      -- the device's own counter; the highest wins
+  ts TIMESTAMP WITH TIME ZONE,        -- when the device made it
+  received TIMESTAMP WITH TIME ZONE,  -- when the server stored it
+  cmd VARCHAR,     -- going, not-going, went, didnt-go, rate
+  run VARCHAR,
+  day DATE,
+  spot VARCHAR,
+  hour INTEGER,
+  start_at VARCHAR,  -- going: HH:MM ("at" is reserved)
+  score INTEGER    -- rate: 0-10
+);
+
+-- Each person's latest state per run: plan (going/not-going), outcome
+-- (went/didnt-go) and rating, as the apps' counts see them.
+CREATE VIEW run_event_state AS (
+  SELECT * EXCLUDE (rn) FROM (
+    SELECT *, CASE WHEN cmd IN ('going', 'not-going') THEN 'plan'
+                   WHEN cmd IN ('went', 'didnt-go') THEN 'outcome' ELSE 'rate' END AS kind,
+           row_number() OVER (PARTITION BY person, run,
+             CASE WHEN cmd IN ('going', 'not-going') THEN 'plan'
+                  WHEN cmd IN ('went', 'didnt-go') THEN 'outcome' ELSE 'rate' END
+             ORDER BY seq DESC) AS rn
+    FROM run_events)
+  WHERE rn = 1
+);
+
 commit;

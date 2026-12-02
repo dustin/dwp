@@ -15,7 +15,7 @@ let
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
-      ./live-wind ./mqtt_weather.py ./watch_feed.py
+      ./live-wind ./mqtt_weather.py ./watch_feed.py ./run_events.py
       ../web/lib/data/wind-quality.json ../web/lib/data/wind-forecast.json
     ];
   };

@@ -50,6 +50,8 @@ cd "$here"
 step ./forecast-ingest
 # bee1's InfluxDB being away only stalls the database's wind; publish goes on.
 step ./wind-ingest
+# The apps' run events from dwp-api, when this host has the sync token.
+if [ -n "${DWP_API_TOKEN_FILE:-}" ]; then step ./run-events-sync; fi
 ./publish  # through publishd, wherever that runs
 
 if [ -n "$failed" ]; then

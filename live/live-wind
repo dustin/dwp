@@ -47,6 +47,8 @@ LIVE_HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
 WATCH_EVERY = 60
 FORECAST_EVERY = 1800
 BUOY_EVERY = 600
+# The watch and phone apps' run event log (dwp-api), for who's going.
+EVENTS_DB = os.environ.get("DWP_EVENTS_DB")
 TIDE_EVERY = 6 * 3600
 TIDE_URL = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
 FORECAST_BASE = os.environ.get("DWP_DATA_URL") or "https://d2qwe1xndvncw9.cloudfront.net/"
@@ -203,6 +205,29 @@ class Tides(Every):
             return None
 
 
+def people(path, now):
+    """{spot: run_events.counts} for today's (HST) runs from the apps' event
+    log, or {} without one."""
+    if not path or not os.path.exists(path):
+        return {}
+    try:
+        return _people(path, now)
+    except Exception as e:  # never let the counts stop the watch files
+        log(f"reading {path} failed: {e!r}")
+        return {}
+
+
+def _people(path, now):
+    import run_events
+    day = time.strftime("%Y-%m-%d", time.gmtime(now - 10 * 3600))
+    db = run_events.connect(path, readonly=True)
+    try:
+        states = run_events.current(db, f"{day}/%")
+    finally:
+        db.close()
+    return {spot: run_events.counts(states, spot) for spot in run_events.SPOTS}
+
+
 def write_watch(weather, sources, dry_run=False):
     """The watch files, from what live/wind.json has plus the forecast,
     buoys and tides."""
@@ -214,7 +239,7 @@ def write_watch(weather, sources, dry_run=False):
         cams = {k: dict(v) for k, v in weather.cams.items()}
     files = watch_feed.build(weather.recent(), extra, rating, forecasts.get(), time.time(),
                              buoys=buoys.get(), tides=tides.get(),
-                             motion=motion, cams=cams)
+                             motion=motion, cams=cams, people=people(EVENTS_DB, time.time()))
     for key, obj in files.items():
         upload(key, obj, dry_run)
 

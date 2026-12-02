@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Copy the watch and phone apps' run events (dwp-api's SQLite log on
+aws1, live/run_events.py) into run_events in the dwp database.
+
+    ./run-events-sync     # DWP_API (default https://api.downwind.pro) and
+                          # DWP_API_TOKEN_FILE (the bearer token) from the env
+
+Asks for the events after the database's max(id), in pages, and inserts
+them; an id the database already has is skipped, so it's safe to rerun and
+catches up after any gap. The log on aws1 is never pruned, so a restored
+database just pulls again. It never creates or changes tables: run_events
+must already exist (schema.sql). Run it with the conditions job.
+"""
+
+import json
+import os
+import sys
+import urllib.request
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dwp_publish import duckdb, temp_table  # noqa: E402
+
+API = os.environ.get("DWP_API", "https://api.downwind.pro").rstrip("/")
+PAGE = 1000
+COLS = [("id", "BIGINT"), ("person", "VARCHAR"), ("seq", "BIGINT"), ("ts", "TIMESTAMPTZ"),
+        ("received", "TIMESTAMPTZ"), ("cmd", "VARCHAR"), ("run", "VARCHAR"), ("day", "DATE"),
+        ("spot", "VARCHAR"), ("hour", "INTEGER"), ("start_at", "VARCHAR"), ("score", "INTEGER")]
+
+
+def fetch(after, token):
+    req = urllib.request.Request(f"{API}/v1/events?after={after}&limit={PAGE}",
+                                 headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)["events"]
+
+
+def row(e):
+    day, spot, hour = e["run"].split("/")
+    return (e["id"], e["person"], e["seq"], e["ts"], e["received"], e["cmd"], e["run"],
+            day, spot, int(hour), e["at"], e["score"])
+
+
+def main():
+    token_file = os.environ.get("DWP_API_TOKEN_FILE")
+    if not token_file:
+        sys.exit("run-events-sync: set DWP_API_TOKEN_FILE")
+    token = open(token_file).read().strip()
+    last = duckdb("select coalesce(max(id), 0) as last from run_events;", json_out=True)[0]["last"]
+    total = 0
+    while True:
+        events = fetch(last, token)
+        if not events:
+            break
+        rows = [row(e) for e in events]
+        duckdb(temp_table("new_events", COLS, rows) + """
+            insert into run_events by name
+            select * from new_events where id not in (select id from run_events);
+            """, what="run_events insert")
+        total += len(rows)
+        last = rows[-1][0]
+        if len(events) < PAGE:
+            break
+    print(f"run-events-sync: {total} new events, up to id {last}")
+
+
+if __name__ == "__main__":
+    main()

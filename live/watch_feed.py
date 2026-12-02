@@ -404,12 +404,13 @@ def pick(forecasts, now):
     return obj
 
 
-def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None):
+def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None, people=None):
     """{key: object} for every watch file. recent is Weather.recent(),
     extra Weather.extra, rating Weather.rating, forecasts {site: rows},
     buoys {site: (swell rows, partition rows)}, tides {station: extremes},
-    motion and cams Weather.motion and Weather.cams."""
-    buoys, tides, motion, cams = buoys or {}, tides or {}, motion or {}, cams or {}
+    motion and cams Weather.motion and Weather.cams, people {spot:
+    run_events.counts} for today's runs."""
+    buoys, tides, motion, cams, people = buoys or {}, tides or {}, motion or {}, cams or {}, people or {}
     files, summary = {}, {"updated": hst(now), "spots": {}}
     for spot, s in SPOTS.items():
         stations = [st for st in (_station(site, recent.get(site), (extra.get(site) or {}).get("label"), now)
@@ -425,6 +426,7 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
         obj["buoys"] = [buoy(site, label, *buoys.get(site, ([], [])), now) for site, label in s["buoys"]]
         if s.get("water"):
             obj["water"] = water(s["water"], motion.get(s["water"]), cams.get(s["water"]))
+        obj["people"] = people.get(spot) or {"runs": []}
         files[f"live/watch/{spot}.json"] = obj
         first = stations[0] if stations and stations[0]["site"] == s["stations"][0] else None
         summary["spots"][spot] = {
