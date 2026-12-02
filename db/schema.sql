@@ -378,6 +378,21 @@ CREATE TABLE run_events(
   score INTEGER    -- rate: 0-10
 );
 
+-- The apps' people (devices) as dwp-api knows them, replaced on each
+-- db/run-events-sync: the rider a device is linked to (the bot's !link; a
+-- rider's devices count once), a name it claimed and is waiting on, and
+-- whether it's hidden from the public counts (!hide). Join run_events on
+-- person for a rider's plans and ratings.
+CREATE TABLE rider_devices(
+  person VARCHAR PRIMARY KEY,
+  rider VARCHAR,    -- riders.rider, once linked
+  claim VARCHAR,    -- the name the app asked for, until linked or refused
+  refused VARCHAR,  -- a claim that was turned down
+  hidden BOOLEAN,
+  note VARCHAR,
+  changed TIMESTAMP WITH TIME ZONE
+);
+
 -- Each person's latest state per run: plan (going/not-going), outcome
 -- (went/didnt-go) and rating, as the apps' counts see them.
 CREATE VIEW run_event_state AS (

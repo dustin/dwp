@@ -145,6 +145,7 @@ import sources  # noqa: E402
 import ask  # noqa: E402
 import forecast  # noqa: E402
 import importing  # noqa: E402
+import app_people  # noqa: E402
 from common import HST, DWP_DB_DIR, RUN_ID, escape, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
 from run_edits import GEAR, TRIM_AT, delete_run, glitch, resolve_gear, set_gear, split, trim, unsplit  # noqa: E402
 from importing import SYNC_LOCK, announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
@@ -212,6 +213,17 @@ HELP_ADMIN = [
 ]
 # Commands only --user riders can run; anyone else gets a 🚫.
 RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!glitch", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish"}
+# The apps' people (bot/app_people.py), room admins only. Full names only,
+# not in COMMANDS, so short forms like !l (last) and !p (publish) still work.
+PEOPLE_COMMANDS = {"!people", *app_people.ACTIONS}
+HELP_PEOPLE = [
+    ("!people", "who's been using the apps (last 7 days; !people 30 for more): hash, rider, claimed name, events"),
+    ("!link 2924ab dustin", "that device is Dustin's (approves its claim; a rider's devices count once)"),
+    ("!unlink 2924ab", "undo a link"),
+    ("!refuse 2924ab", "turn down the name it claimed"),
+    ("!hide 2924ab app review", "leave it out of what everyone else sees (it still sees its own)"),
+    ("!unhide 2924ab", "count it again"),
+]
 HELP_ALERTS = [
     ("!alerts runs off", "stop new-run posts from the 16:00, 18:00 and 23:00 syncs in this room"),
     ("!alerts sources off", "stop data source alerts (a feed going offline and coming back)"),
@@ -1303,6 +1315,13 @@ class Bot:
             else:
                 self.room_command(room, eid, text.split()[1:])
             return
+        if text.split()[:1] and text.split()[0] in PEOPLE_COMMANDS:
+            if not self.room_admin(room, sender):
+                self.mx.notice(room, "Only room admins can see or change the apps' people.", reply_to=eid)
+            else:
+                words = text.split()
+                self.mx.notice(room, app_people.command(words[0], words[1:], self.riders()), reply_to=eid)
+            return
         if not rider:
             if text.split()[:1] and text.split()[0] in RIDER_COMMANDS:
                 self.mx.react(room, eid, "🚫")  # seen, and not for them
@@ -1525,6 +1544,7 @@ class Bot:
                             ("Your runs", [h for h in HELP_RIDER if h[0] != "!sync"]),
                             ("Room admins: any rider", HELP_ADMIN),
                             ("Room admins: publishing", HELP_ROOM_ADMIN),
+                            ("Room admins: app people", HELP_PEOPLE),
                             ("Room admins: what this room gets", HELP_ALERTS)]
                 if room == self.rooms[0]:
                     sections.append(("Room admins: rooms", HELP_ROOMS))

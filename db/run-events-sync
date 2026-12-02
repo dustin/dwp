@@ -10,8 +10,10 @@ aws1, live/run_events.py) into run_events in the dwp database.
 Asks for the events after the database's max(id), in pages, and inserts
 them; an id the database already has is skipped, so it's safe to rerun and
 catches up after any gap. The log on aws1 is never pruned, so a restored
-database just pulls again. It never creates or changes tables: run_events
-must already exist (schema.sql). Run it with the conditions job.
+database just pulls again. Then replaces rider_devices with dwp-api's
+people (linked riders, claims, hidden). It never creates or changes
+tables: run_events and rider_devices must already exist (schema.sql). Run
+it with the conditions job.
 """
 
 import json
@@ -28,6 +30,29 @@ PAGE = 1000
 COLS = [("id", "BIGINT"), ("person", "VARCHAR"), ("seq", "BIGINT"), ("ts", "TIMESTAMPTZ"),
         ("received", "TIMESTAMPTZ"), ("cmd", "VARCHAR"), ("run", "VARCHAR"), ("day", "DATE"),
         ("spot", "VARCHAR"), ("hour", "INTEGER"), ("start_at", "VARCHAR"), ("score", "INTEGER")]
+
+
+DEVICE_COLS = [("person", "VARCHAR"), ("rider", "VARCHAR"), ("claim", "VARCHAR"), ("refused", "VARCHAR"),
+               ("hidden", "BOOLEAN"), ("note", "VARCHAR"), ("changed", "TIMESTAMPTZ")]
+
+
+def get(path, token):
+    req = urllib.request.Request(f"{API}{path}", headers={"Authorization": f"Bearer {token}"} if token else {})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.load(r)
+
+
+def sync_devices(token):
+    people = get("/v1/people?days=0", token)["people"]
+    rows = [(p["person"], p["rider"], p["claim"], p["refused"], bool(p["hidden"]), p["note"], p["changed"])
+            for p in people if p["changed"]]  # only those with something said about them
+    duckdb((temp_table("new_devices", DEVICE_COLS, rows) if rows else "") + """
+        begin transaction;
+        delete from rider_devices;
+        """ + ("insert into rider_devices by name select * from new_devices;" if rows else "") + """
+        commit;
+        """, what="rider_devices replace")
+    return len(rows)
 
 
 def fetch(after, token):
@@ -63,7 +88,7 @@ def main():
         last = rows[-1][0]
         if len(events) < PAGE:
             break
-    print(f"run-events-sync: {total} new events, up to id {last}")
+    print(f"run-events-sync: {total} new events, up to id {last}; {sync_devices(token)} devices")
 
 
 if __name__ == "__main__":

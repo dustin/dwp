@@ -9,9 +9,12 @@ and is known by a hash of its public key. One state per (person, run, kind),
 the one with the highest seq that person sent, so late, repeated or
 out-of-order deliveries all settle the same way.
 
-A hidden person (people.hidden, set with dwp-people) is still stored and
-synced, and their own app still shows what they said, but they're left out
-of the counts everyone else sees.
+People (devices) and riders: an app can claim a name ({key, claim, events}),
+which waits until a room admin links the device to that dwp rider with the
+bot's !link (POST /v1/people); every ack says where the claim stands. A
+rider's devices count once between them. A hidden person (!hide) is still
+stored and synced, and their own app still shows what they said, but
+they're left out of the counts everyone else sees.
 
 A run is "YYYY-MM-DD/<spot>/HH": the HST day, the spot (kihei, maliko) and
 the hour the run starts, so a second run that day is its own run.
@@ -55,13 +58,23 @@ CREATE TABLE IF NOT EXISTS events(
   UNIQUE(person, seq)
 );
 CREATE INDEX IF NOT EXISTS events_run ON events(run);
-CREATE TABLE IF NOT EXISTS people(       -- what we know about a person (dwp-people)
+CREATE TABLE IF NOT EXISTS people(       -- what we know about a person (the bot's !people)
   person TEXT PRIMARY KEY,
   hidden INTEGER NOT NULL DEFAULT 0,     -- 1: left out of the public counts
   note TEXT,
-  changed TEXT
+  changed TEXT,
+  rider TEXT,                            -- the dwp rider this device is linked to
+  claim TEXT,                            -- the name the app asked for, until linked or refused
+  refused TEXT                           -- a claim that was turned down
 );
 """
+PEOPLE_COLUMNS = ("rider", "claim", "refused")  # added after people first shipped
+
+# Names that can't be claimed: they're (or may become) downwind.pro hosts.
+RESERVED = {"api", "www", "hub", "admin", "root", "mail", "live", "cams", "cam", "db", "cdn", "static",
+            "app", "apps", "dwp", "downwind", "help", "status", "login", "auth", "account", "support",
+            "test", "dev", "staging", "ns", "ns1", "ns2", "smtp", "imap", "ftp", "bot", "matrix"}
+NAME = re.compile(r"^[a-z][a-z0-9-]{1,19}$")
 
 
 class Refused(Exception):
@@ -74,6 +87,10 @@ def connect(path, readonly=False):
     else:
         db = sqlite3.connect(path, timeout=10, isolation_level=None)
         db.executescript(SCHEMA)
+        have = {r[1] for r in db.execute("PRAGMA table_info(people)")}
+        for col in PEOPLE_COLUMNS:
+            if col not in have:
+                db.execute(f"ALTER TABLE people ADD COLUMN {col} TEXT")
         db.execute("PRAGMA synchronous = FULL")  # an ack means it's on disk
     db.row_factory = sqlite3.Row
     return db
@@ -142,14 +159,59 @@ def accept(db, body, sig_b64, now=None):
     if not isinstance(events, list) or len(events) > MAX_BATCH:
         raise Refused(f"events must be a list of at most {MAX_BATCH}")
     rows = [_event(e, now) for e in events]  # all or nothing
+    claim = req.get("claim")
+    if claim is not None and not isinstance(claim, str):
+        raise Refused("claim is a name")
     received = now.astimezone(HST).isoformat(timespec="seconds")
     with db:
         db.execute("BEGIN IMMEDIATE")
         for seq, ts, cmd, run, at, score in rows:
             db.execute("INSERT OR IGNORE INTO events(person, seq, ts, received, cmd, run, at, score)"
                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (person, seq, ts, received, cmd, run, at, score))
+        if claim is not None:
+            _claim(db, person, claim.strip().lower(), received)
     acked = db.execute("SELECT max(seq) FROM events WHERE person = ?", (person,)).fetchone()[0]
-    return {"acked": acked or 0}
+    return {"acked": acked or 0, "account": account(db, person)}
+
+
+def name_problem(name):
+    """Why a name can't be claimed or linked, or None."""
+    if not NAME.match(name):
+        return "2-20 letters, digits or -, starting with a letter"
+    if name in RESERVED:
+        return "that name is reserved"
+    return None
+
+
+def _claim(db, person, name, when):
+    # A bad name is answered in the ack, never by refusing the batch, so a
+    # claim can't cost the events that came with it.
+    p = db.execute("SELECT rider, claim, refused FROM people WHERE person = ?", (person,)).fetchone()
+    if p and name == p["rider"]:  # back to the name it has: drop any other ask
+        db.execute("UPDATE people SET claim = NULL, refused = NULL, changed = ? WHERE person = ?", (when, person))
+        return
+    if p and (name == p["claim"] or (name == p["refused"] and not p["claim"])):
+        return
+    db.execute("INSERT INTO people(person, claim, refused, changed) VALUES (?, ?, ?, ?)"
+               " ON CONFLICT(person) DO UPDATE SET claim = excluded.claim, refused = excluded.refused,"
+               " changed = excluded.changed",
+               (person, None if name_problem(name) else name, name if name_problem(name) else None, when))
+
+
+def account(db, person):
+    """Where this device stands: {name, status} with status linked,
+    pending or refused (and why), or {} if it never claimed a name."""
+    p = db.execute("SELECT rider, claim, refused FROM people WHERE person = ?", (person,)).fetchone()
+    if not p:
+        return {}
+    if p["claim"]:
+        return {"name": p["claim"], "status": "pending"}
+    if p["refused"]:
+        return {"name": p["refused"], "status": "refused",
+                "why": name_problem(p["refused"]) or "not approved"}
+    if p["rider"]:
+        return {"name": p["rider"], "status": "linked"}
+    return {}
 
 
 def after(db, last_id, limit=1000):
@@ -165,15 +227,24 @@ def _has_people(db):
 
 def current(db, runs_like, public=False):
     """Each person's latest state per (run, kind) for runs matching a LIKE
-    pattern: [{person, run, kind, cmd, at, score}]. public leaves out
-    hidden people."""
-    q = "SELECT person, seq, cmd, run, at, score FROM events WHERE run LIKE ?"
+    pattern: [{person, run, cmd, at, score}]. public leaves out hidden
+    people and counts a rider's linked devices as one person (the rider):
+    within a device the highest seq wins, between devices the latest ts."""
     if public and _has_people(db):
-        q += " AND person NOT IN (SELECT person FROM people WHERE hidden)"
+        q = ("SELECT coalesce(p.rider, e.person) AS person, e.person AS device, e.seq, e.ts, e.cmd, e.run,"
+             " e.at, e.score FROM events e LEFT JOIN people p USING (person)"
+             " WHERE e.run LIKE ? AND NOT coalesce(p.hidden, 0) ORDER BY e.person, e.seq")
+    else:
+        q = ("SELECT person, person AS device, seq, ts, cmd, run, at, score FROM events"
+             " WHERE run LIKE ? ORDER BY person, seq")
     out = {}
-    for r in db.execute(q + " ORDER BY seq", (runs_like,)):
-        out[(r["person"], r["run"], KIND[r["cmd"]])] = dict(r)
-    return list(out.values())
+    for r in db.execute(q, (runs_like,)):
+        k = (r["person"], r["run"], KIND[r["cmd"]])
+        old = out.get(k)
+        if old is None or old["device"] == r["device"] or \
+                datetime.fromisoformat(r["ts"]) >= datetime.fromisoformat(old["ts"]):
+            out[k] = dict(r)
+    return [{k: v for k, v in s.items() if k not in ("device", "ts", "seq")} for s in out.values()]
 
 
 def counts(states, spot):
@@ -207,27 +278,54 @@ def find_person(db, prefix):
     """The one person whose hash starts with prefix. Raises Refused."""
     if len(prefix) < 4:
         raise Refused("give at least 4 characters of the person")
-    found = [r[0] for r in db.execute("SELECT DISTINCT person FROM events WHERE person LIKE ? || '%'",
-                                      (prefix,))]
+    found = [r[0] for r in db.execute(
+        "SELECT person FROM events WHERE person LIKE ? || '%' UNION SELECT person FROM people"
+        " WHERE person LIKE ? || '%'", (prefix, prefix))]
     if len(found) != 1:
         raise Refused(f"{len(found)} people match {prefix!r}")
     return found[0]
 
 
-def set_hidden(db, person, hidden, note=None, now=None):
-    changed = (now or datetime.now(timezone.utc)).astimezone(HST).isoformat(timespec="seconds")
+ACTIONS = ("hide", "unhide", "link", "unlink", "refuse")
+
+
+def change(db, person, action, rider=None, note=None, now=None):
+    """What a room admin did to a person (POST /v1/people): hide, unhide,
+    link (to rider; also approves a claim), unlink, refuse (a claim).
+    Returns the person's row. Raises Refused."""
+    if action not in ACTIONS:
+        raise Refused(f"action is one of {', '.join(ACTIONS)}")
+    if action == "link":
+        if not isinstance(rider, str) or name_problem(rider):
+            raise Refused(f"rider: {name_problem(rider or '') or 'a name'}")
+    person = find_person(db, person)
+    when = (now or datetime.now(timezone.utc)).astimezone(HST).isoformat(timespec="seconds")
+    sets = {"hide": "hidden = 1", "unhide": "hidden = 0",
+            "link": "rider = :rider, claim = NULL, refused = NULL",
+            "unlink": "rider = NULL",
+            "refuse": "refused = coalesce(claim, refused), claim = NULL"}[action]
     with db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("INSERT INTO people(person, hidden, note, changed) VALUES (?, ?, ?, ?)"
-                   " ON CONFLICT(person) DO UPDATE SET hidden = excluded.hidden,"
-                   " note = coalesce(excluded.note, note), changed = excluded.changed",
-                   (person, int(hidden), note, changed))
+        db.execute("INSERT OR IGNORE INTO people(person, changed) VALUES (:person, :when)",
+                   {"person": person, "when": when})
+        db.execute(f"UPDATE people SET {sets}, note = coalesce(:note, note), changed = :when"
+                   " WHERE person = :person", {"person": person, "rider": rider, "note": note, "when": when})
+    return dict(db.execute("SELECT * FROM people WHERE person = ?", (person,)).fetchone())
 
 
-def people(db, since):
-    """Everyone who sent events received since an ISO time, latest first:
-    [{person, first, last, n, runs, hidden, note}]."""
-    return [dict(r) for r in db.execute(
-        "SELECT person, min(received) AS first, max(received) AS last, count(*) AS n,"
-        " group_concat(DISTINCT run) AS runs, coalesce(p.hidden, 0) AS hidden, p.note"
-        " FROM events LEFT JOIN people p USING (person) GROUP BY person HAVING max(received) >= ? ORDER BY last DESC", (since,))]
+def people(db, since=None):
+    """People with events received since an ISO time (and everyone in the
+    people table when since is None), latest first: [{person, first, last,
+    n, runs, hidden, note, rider, claim, refused, changed}]."""
+    rows = db.execute(
+        "WITH ev AS (SELECT person, min(received) AS first, max(received) AS last, count(*) AS n,"
+        " group_concat(DISTINCT run) AS runs FROM events GROUP BY person),"
+        " everyone AS (SELECT person FROM ev UNION SELECT person FROM people)"
+        " SELECT x.person, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,"
+        " coalesce(p.hidden, 0) AS hidden, p.note, p.rider, p.claim, p.refused, p.changed"
+        " FROM everyone x LEFT JOIN ev USING (person) LEFT JOIN people p USING (person)"
+        " ORDER BY coalesce(ev.last, p.changed) DESC")
+    out = [dict(r) for r in rows]
+    if since is not None:
+        out = [r for r in out if max(r["last"] or "", r["changed"] or "") >= since]
+    return out

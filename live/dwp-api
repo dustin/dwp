@@ -6,10 +6,16 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              the body -> {"acked": highest seq stored}
     GET  /v1/events?after=N  events after id N, oldest first, for the sync
                              into the dwp database; needs the bearer token
+    GET  /v1/people?days=N   app people (devices): events, linked rider,
+                             claim, hidden; same token as the events
+    POST /v1/people          {person (4+ chars of the hash), action: hide |
+                             unhide | link | unlink | refuse, rider, note}
+                             -> the person; the bot's !hide / !link. Always
+                             needs the bearer token, on either listener.
     GET  /v1/health          ok
 
 Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
-second listener serves only the GETs, with no token: bind it where only the
+second listener serves the GETs with no token (and POST /v1/people with it): bind it where only the
 tailnet reaches (aws1's firewall trusts tailscale0 and nothing else on that
 port), for the sync on pitrick. An ack means the event is
 on disk (WAL, synchronous=FULL), so the apps drop it from their outbox only
@@ -23,6 +29,7 @@ import os
 import sys
 import threading
 import time
+from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -75,16 +82,26 @@ def handler(db_path, token, limiter, reads_only=False):
             self.end_headers()
             self.wfile.write(body)
 
+        def authorized(self):
+            given = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
+            return bool(token) and hmac.compare_digest(given, token)
+
         def do_GET(self):
             url = urlparse(self.path)
             if url.path == "/v1/health":
                 return self.reply(200, {"ok": True})
-            if url.path != "/v1/events":
+            if url.path not in ("/v1/events", "/v1/people"):
                 return self.reply(404, {"error": "not found"})
-            given = (self.headers.get("Authorization") or "").removeprefix("Bearer ")
-            if not reads_only and not (token and hmac.compare_digest(given, token)):
+            if not reads_only and not self.authorized():
                 return self.reply(401, {"error": "token"})
             q = parse_qs(url.query)
+            if url.path == "/v1/people":
+                try:
+                    days = float(q.get("days", ["7"])[0])
+                except ValueError:
+                    return self.reply(400, {"error": "days is a number"})
+                since = (datetime.now(run_events.HST) - timedelta(days=days)).isoformat(timespec="seconds")
+                return self.reply(200, {"people": run_events.people(db(), None if days <= 0 else since)})
             try:
                 last = int(q.get("after", ["0"])[0])
                 limit = min(5000, int(q.get("limit", ["1000"])[0]))
@@ -93,9 +110,12 @@ def handler(db_path, token, limiter, reads_only=False):
             self.reply(200, {"events": run_events.after(db(), last, limit)})
 
         def do_POST(self):
+            path = urlparse(self.path).path
+            if path == "/v1/people":
+                return self.people()
             if reads_only:
                 return self.reply(405, {"error": "reads only"})
-            if urlparse(self.path).path != "/v1/events":
+            if path != "/v1/events":
                 return self.reply(404, {"error": "not found"})
             if not limiter.ok(self.client()):
                 return self.reply(429, {"error": "slow down"})
@@ -111,6 +131,22 @@ def handler(db_path, token, limiter, reads_only=False):
             except run_events.Refused as e:
                 self.reply(400, {"error": str(e)})
 
+        def people(self):
+            if not self.authorized():
+                return self.reply(401, {"error": "token"})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(n)) if 0 < n <= 4096 else None
+                if not isinstance(req, dict):
+                    raise ValueError
+            except ValueError:
+                return self.reply(400, {"error": "body is {person, action, rider, note}"})
+            try:
+                self.reply(200, run_events.change(db(), str(req.get("person") or ""), req.get("action"),
+                                                  req.get("rider"), req.get("note")))
+            except run_events.Refused as e:
+                self.reply(400, {"error": str(e)})
+
     return Handler
 
 
@@ -118,7 +154,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", required=True, help="the SQLite event log")
     ap.add_argument("--listen", default="127.0.0.1:8484", metavar="HOST:PORT")
-    ap.add_argument("--token-file", help="bearer token for GET /v1/events (the sync)")
+    ap.add_argument("--token-file", help="bearer token for GET /v1/events and /v1/people, and POST /v1/people (the bot)")
     ap.add_argument("--reads-listen", metavar="HOST:PORT",
                     help="also serve the GETs here with no token (tailnet only)")
     args = ap.parse_args(argv)
@@ -126,7 +162,7 @@ def main(argv=None):
     run_events.connect(args.db).close()  # create the schema up front
     if args.reads_listen:
         rhost, rport = args.reads_listen.rsplit(":", 1)
-        reads = ThreadingHTTPServer((rhost, int(rport)), handler(args.db, None, None, reads_only=True))
+        reads = ThreadingHTTPServer((rhost, int(rport)), handler(args.db, token, None, reads_only=True))
         threading.Thread(target=reads.serve_forever, daemon=True).start()
         log(f"dwp-api reads on {args.reads_listen}")
     host, port = args.listen.rsplit(":", 1)

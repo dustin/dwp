@@ -149,6 +149,24 @@ Admins can do everything above for any rider by naming them first:
 | `!ask walter ...` | Ask about, or change, another rider's runs |
 | `!publish` | Publish whatever changed (`--dry-run` to just look) |
 
+### The apps' people
+
+Each install of the watch or phone app is known by a hash of its key until
+it's linked to a rider. The app can ask for a name; admins approve it by
+linking. A rider's devices count once, and a hidden device still sees its
+own plans but nobody else counts it.
+
+| Command | What it does |
+| --- | --- |
+| `!people` | Who's been using the apps (last 7 days; `!people 30` for more) |
+| `!link 2924ab dustin` | That device is Dustin's (approves its claim) |
+| `!unlink 2924ab` | Undo a link |
+| `!refuse 2924ab` | Turn down the name it asked for |
+| `!hide 2924ab app review` | Leave it out of what everyone else sees |
+| `!unhide 2924ab` | Count it again |
+
+A device is any 4 or more characters of its hash from `!people`.
+
 In the main room admins also have `!rooms` (every room the bot is in, with what
 each gets), `!room 2 sources off` (`!alerts` for another room, by its `!rooms`
 number) and `!room 2 leave`. Inviting the bot to a new room asks the main room

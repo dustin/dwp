@@ -1,0 +1,109 @@
+"""Room admins' commands for the apps' people (devices), through dwp-api
+(live/dwp-api, /v1/people): who's been saying they're going, linking a
+device to a rider, hiding one from the public counts.
+
+    !people [days]               people with events or changes in the last
+                                 days (default 7)
+    !link <person> <rider>       this device is that rider (approves a claim)
+    !unlink <person>
+    !refuse <person>             turn down the name it claimed
+    !hide <person> [note]        leave it out of the counts everyone sees
+    !unhide <person>
+
+<person> is 4 or more characters of the hash !people shows. Needs
+DWP_API_TOKEN_FILE (dwp-api's bearer token); DWP_API is the server
+(default https://api.downwind.pro, or the tailnet reads listener).
+"""
+
+import json
+import os
+import urllib.error
+import urllib.request
+
+API = os.environ.get("DWP_API", "https://api.downwind.pro").rstrip("/")
+ACTIONS = {"!link": "link", "!unlink": "unlink", "!refuse": "refuse", "!hide": "hide", "!unhide": "unhide"}
+USAGE = {"link": "!link <person> <rider>", "unlink": "!unlink <person>", "refuse": "!refuse <person>",
+         "hide": "!hide <person> [note]", "unhide": "!unhide <person>"}
+
+
+class Trouble(Exception):
+    pass
+
+
+def _call(path, body=None):
+    token_file = os.environ.get("DWP_API_TOKEN_FILE")
+    if not token_file:
+        raise Trouble("I don't have dwp-api's token (DWP_API_TOKEN_FILE).")
+    token = open(token_file).read().strip()
+    req = urllib.request.Request(API + path, json.dumps(body).encode() if body is not None else None,
+                                 {"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
+                                 method="POST" if body is not None else "GET")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            raise Trouble(json.load(e).get("error", str(e))) from e
+        except ValueError:
+            raise Trouble(str(e)) from e
+    except OSError as e:
+        raise Trouble(f"can't reach dwp-api: {e}") from e
+
+
+def describe(p):
+    """One line about a person."""
+    bits = [p["person"][:8]]
+    if p.get("rider"):
+        bits.append(f"is {p['rider']}")
+    if p.get("claim"):
+        bits.append(f"asks to be \"{p['claim']}\"")
+    elif p.get("refused"):
+        bits.append(f"\"{p['refused']}\" refused")
+    if p.get("hidden"):
+        bits.append("hidden")
+    if p.get("n") is not None:
+        bits.append(f"{p['n']} events" + (f", last {p['last'][5:16].replace('T', ' ')}" if p.get("last") else ""))
+    if p.get("runs"):
+        runs = p["runs"].split(",")
+        bits.append(", ".join(runs[:3]) + (f" +{len(runs) - 3}" if len(runs) > 3 else ""))
+    if p.get("note"):
+        bits.append(f"({p['note']})")
+    return " · ".join(bits)
+
+
+def people_text(words):
+    try:
+        days = float(words[0]) if words else 7
+    except ValueError:
+        return "!people takes a number of days, like !people 30"
+    people = _call(f"/v1/people?days={days:g}")["people"]
+    if not people:
+        return f"Nobody in the apps in the last {days:g} days."
+    return "\n".join(describe(p) for p in people)
+
+
+def change_text(cmd, words, riders):
+    """Run !link and friends; returns the reply."""
+    action = ACTIONS[cmd]
+    if not words or (action == "link" and len(words) != 2) or (action not in ("link", "hide") and len(words) != 1):
+        return f"Use {USAGE[action]} (the person is 4+ characters of a hash from !people)."
+    body = {"person": words[0], "action": action}
+    if action == "link":
+        rider = words[1].lower()
+        if rider not in riders:
+            return f"{rider} isn't a rider yet; add them to riders first."
+        body["rider"] = rider
+    if action == "hide" and len(words) > 1:
+        body["note"] = " ".join(words[1:])
+    p = _call("/v1/people", body)
+    done = {"link": f"now {p['rider']}", "unlink": "unlinked", "refuse": "claim refused",
+            "hide": "hidden from the counts", "unhide": "counted again"}[action]
+    return f"✅ {p['person'][:8]} {done}; the apps catch up within a minute.\n{describe(p)}"
+
+
+def command(cmd, words, riders):
+    """The reply to a people command, problems included."""
+    try:
+        return people_text(words) if cmd == "!people" else change_text(cmd, words, riders)
+    except Trouble as e:
+        return f"❌ {e}"

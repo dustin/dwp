@@ -47,7 +47,7 @@ class EventsTest(unittest.TestCase):
     def test_going_then_moved_and_rated(self):
         a, b = Device(), Device()
         run = "2026-12-01/maliko/10"
-        self.assertEqual(rv.accept(self.db, *a.batch(a.ev("going", run, at="10:30")), now=NOW), {"acked": 1})
+        self.assertEqual(rv.accept(self.db, *a.batch(a.ev("going", run, at="10:30")), now=NOW), {"acked": 1, "account": {}})
         rv.accept(self.db, *b.batch(b.ev("going", run, at="10:30")), now=NOW)
         rv.accept(self.db, *a.batch(a.ev("going", run, at="11:00"), a.ev("went", run),
                                     a.ev("rate", run, score=8)), now=NOW)
@@ -62,7 +62,7 @@ class EventsTest(unittest.TestCase):
         run = "2026-12-01/kihei/13"
         e1, e2 = a.ev("going", run, at="13:00"), a.ev("not-going", run)
         rv.accept(self.db, *a.batch(e2), now=NOW)  # the later one arrives first
-        self.assertEqual(rv.accept(self.db, *a.batch(e1, e2), now=NOW), {"acked": 2})  # and both again
+        self.assertEqual(rv.accept(self.db, *a.batch(e1, e2), now=NOW), {"acked": 2, "account": {}})  # and both again
         self.assertEqual(self.db.execute("SELECT count(*) FROM events").fetchone()[0], 2)
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"]
         self.assertEqual(c[0]["going"], [])
@@ -93,24 +93,74 @@ class EventsTest(unittest.TestCase):
         rv.accept(self.db, *a.batch(*[a.ev("went", f"2026-12-01/kihei/{h:02}") for h in range(8, 12)]), now=NOW)
         self.assertEqual([e["id"] for e in rv.after(self.db, 2)], [3, 4])
 
+    def send(self, dev, *events, claim=None):
+        body = json.dumps({"key": dev.key, "events": list(events),
+                           **({"claim": claim} if claim is not None else {})}).encode()
+        return rv.accept(self.db, body, base64.b64encode(dev.priv.sign(body)).decode(), now=NOW)
+
+    def public(self, spot="kihei"):
+        return rv.counts(rv.current(self.db, "2026-12-01/%", public=True), spot)["runs"]
+
     def test_hidden(self):
         a, b = Device(), Device()
-        rv.accept(self.db, *a.batch(a.ev("going", "2026-12-01/kihei/10", at="10:30")), now=NOW)
-        rv.accept(self.db, *b.batch(b.ev("going", "2026-12-01/kihei/10", at="10:30")), now=NOW)
-        pb = rv.find_person(self.db, rv.person_of(b.key)[0][:6])
-        rv.set_hidden(self.db, pb, True, "app review", now=NOW)
-        public = rv.counts(rv.current(self.db, "2026-12-01/%", public=True), "kihei")["runs"]
-        self.assertEqual(public[0]["going"], [{"at": "10:30", "n": 1}])
+        self.send(a, a.ev("going", "2026-12-01/kihei/10", at="10:30"))
+        self.send(b, b.ev("going", "2026-12-01/kihei/10", at="10:30"))
+        pb = rv.person_of(b.key)[0]
+        rv.change(self.db, pb[:6], "hide", note="app review", now=NOW)
+        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 1}])
         everyone = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"]
         self.assertEqual(everyone[0]["going"], [{"at": "10:30", "n": 2}])
         listed = {p["person"]: p for p in rv.people(self.db, "2026-11-30")}
         self.assertEqual((listed[pb]["hidden"], listed[pb]["note"]), (1, "app review"))
-        rv.set_hidden(self.db, pb, False, now=NOW)  # keeps the note
-        listed = {p["person"]: p for p in rv.people(self.db, "2026-11-30")}
+        rv.change(self.db, pb, "unhide", now=NOW)  # keeps the note
+        listed = {p["person"]: p for p in rv.people(self.db)}
         self.assertEqual((listed[pb]["hidden"], listed[pb]["note"]), (0, "app review"))
-        self.assertEqual(len(rv.current(self.db, "2026-12-01/%", public=True)), 2)
+        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 2}])
         with self.assertRaises(rv.Refused):
-            rv.find_person(self.db, "")  # too short
+            rv.change(self.db, "", "hide")  # too short
+        with self.assertRaises(rv.Refused):
+            rv.change(self.db, pb, "explode")
+
+    def test_claim_and_link(self):
+        a = Device()
+        self.assertEqual(self.send(a, a.ev("going", "2026-12-01/kihei/10", at="10:30"))["account"], {})
+        ack = self.send(a, claim="Dustin ")
+        self.assertEqual((ack["acked"], ack["account"]), (1, {"name": "dustin", "status": "pending"}))
+        pa = rv.person_of(a.key)[0]
+        rv.change(self.db, pa[:8], "link", rider="dustin", now=NOW)
+        self.assertEqual(self.send(a, claim="dustin")["account"], {"name": "dustin", "status": "linked"})
+        # a new claim while linked waits for approval; refusing it keeps the link
+        self.assertEqual(self.send(a, claim="dustin2")["account"]["status"], "pending")
+        rv.change(self.db, pa, "refuse")
+        self.assertEqual(self.send(a)["account"], {"name": "dustin2", "status": "refused", "why": "not approved"})
+        self.assertEqual(self.send(a, claim="dustin2")["account"]["status"], "refused")  # no re-ask
+        self.assertEqual(self.send(a, claim="dustin")["account"], {"name": "dustin", "status": "linked"})
+
+    def test_bad_claims_keep_the_events(self):
+        a = Device()
+        for name, why in (("api", "that name is reserved"), ("x", "2-20 letters, digits or -, starting with a letter")):
+            ack = self.send(a, a.ev("going", "2026-12-01/kihei/10", at="10:30"), claim=name)
+            self.assertEqual(ack["account"], {"name": name, "status": "refused", "why": why})
+        self.assertEqual(ack["acked"], 2)
+        with self.assertRaises(rv.Refused):
+            self.send(a, claim=7)
+        with self.assertRaises(rv.Refused):
+            rv.change(self.db, rv.person_of(a.key)[0], "link", rider="www")
+
+    def test_rider_devices_count_once(self):
+        phone, watch, other = Device(), Device(), Device()
+        self.send(phone, phone.ev("going", "2026-12-01/kihei/10", at="10:30"))
+        later = {**watch.ev("going", "2026-12-01/kihei/10", at="10:45"), "ts": NOW.isoformat()}
+        self.send(watch, later)
+        self.send(other, other.ev("going", "2026-12-01/kihei/10", at="10:30"))
+        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 2}, {"at": "10:45", "n": 1}])
+        for d in (phone, watch):
+            rv.change(self.db, rv.person_of(d.key)[0], "link", rider="dustin")
+        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 1}, {"at": "10:45", "n": 1}])
+        # the phone saying it later wins, though the watch's seq is higher
+        self.send(phone, {**phone.ev("not-going", "2026-12-01/kihei/10"), "ts": NOW.isoformat()})
+        watch.seq = 50
+        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 1}])
 
     def test_public_without_people_table(self):
         path = os.path.join(self.dir.name, "old.sqlite")
@@ -145,7 +195,7 @@ class ServerTest(unittest.TestCase):
                       "ts": datetime.now(timezone.utc).isoformat()}
                 body, sig = a.batch(ev)
                 req = urllib.request.Request(base + "/events", body, {"X-Signature": sig}, method="POST")
-                self.assertEqual(json.load(urllib.request.urlopen(req)), {"acked": 1})
+                self.assertEqual(json.load(urllib.request.urlopen(req)), {"acked": 1, "account": {}})
                 bad = urllib.request.Request(base + "/events?after=0")
                 with self.assertRaises(urllib.error.HTTPError) as e:
                     urllib.request.urlopen(bad)
@@ -158,6 +208,20 @@ class ServerTest(unittest.TestCase):
                     urllib.request.urlopen(urllib.request.Request(reads + "/events", body, {"X-Signature": sig},
                                                                   method="POST"))
                 self.assertEqual(e.exception.code, 405)
+                pa = rv.person_of(a.key)[0]
+                change = json.dumps({"person": pa[:6], "action": "link", "rider": "dustin"}).encode()
+                for url, headers, code in ((reads, {}, 401), (base, {"Authorization": "Bearer nope"}, 401)):
+                    with self.assertRaises(urllib.error.HTTPError) as e:
+                        urllib.request.urlopen(urllib.request.Request(url + "/people", change, headers, method="POST"))
+                    self.assertEqual(e.exception.code, code)
+                got = json.load(urllib.request.urlopen(urllib.request.Request(
+                    reads + "/people", change, {"Authorization": "Bearer sekrit"}, method="POST")))
+                self.assertEqual((got["person"], got["rider"]), (pa, "dustin"))
+                listed = json.load(urllib.request.urlopen(reads + "/people?days=1"))["people"]
+                self.assertEqual([(p["person"], p["rider"], p["n"]) for p in listed], [(pa, "dustin", 1)])
+                with self.assertRaises(urllib.error.HTTPError) as e:
+                    urllib.request.urlopen(base + "/people")
+                self.assertEqual(e.exception.code, 401)
             finally:
                 p.terminate()
                 p.wait()

@@ -2,8 +2,8 @@
 # events (going / went / ratings, run_events.py) into a SQLite log, as a
 # systemd user service on aws1 behind nginx at api.downwind.pro. Imported by
 # live/hm-module.nix. Also points live-wind at the log for the counts in
-# live/watch/*.json, and backs the log up hourly with rclone. Puts
-# dwp-people on the PATH to list people and hide one from the counts.
+# live/watch/*.json, and backs the log up hourly with rclone. tokenFile is
+# also what the bot's !people / !hide / !link need (POST /v1/people).
 #
 #   services.dwp-api = {
 #     enable = true;
@@ -19,7 +19,7 @@ let
   cfg = config.services.dwp-api;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./dwp-api ./dwp-people ./run_events.py ];
+    fileset = lib.fileset.unions [ ./dwp-api ./run_events.py ];
   };
   python = pkgs.python3.withPackages (ps: [ ps.cryptography ]);
   db = "${cfg.stateDir}/events.sqlite";
@@ -32,14 +32,6 @@ let
         --listen ${lib.escapeShellArg cfg.listen} \
         ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} \
         ${lib.optionalString (cfg.readsListen != null) "--reads-listen ${lib.escapeShellArg cfg.readsListen}"} "$@"
-    '';
-  };
-  # dwp-people list | hide PERSON [NOTE] | unhide PERSON, on this log.
-  people = pkgs.writeShellApplication {
-    name = "dwp-people";
-    runtimeInputs = [ python ];
-    text = ''
-      exec python3 ${src}/dwp-people --db ${lib.escapeShellArg db} "$@"
     '';
   };
   backup = pkgs.writeShellApplication {
@@ -70,7 +62,7 @@ in
     tokenFile = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "Bearer token for GET /v1/events (db/run-events-sync). Null: GET is refused.";
+      description = "Bearer token for GET /v1/events and /v1/people on the public listener, and for POST /v1/people (the bot's !hide / !link) on either. Null: those are refused.";
     };
     readsListen = mkOption {
       type = types.nullOr types.str;
@@ -103,8 +95,6 @@ in
       };
       Install.WantedBy = [ "default.target" ];
     };
-
-    home.packages = [ people ];
 
     # live-wind reads the log (read-only) for the people counts.
     services.dwp-live-wind.eventsDb = lib.mkDefault db;

@@ -43,7 +43,8 @@ let
   # The bot's publishes ask publishd on the same broker it reads weather
   # from (on macOS a launchd agent may only reach it by a Tailscale name).
   publishEnv = lib.optionalAttrs (cfg.mqtt != "") { DWP_MQTT = cfg.mqtt; }
-    // lib.optionalAttrs (cfg.rcloneConfig != null) { RCLONE_CONFIG = cfg.rcloneConfig; };
+    // lib.optionalAttrs (cfg.rcloneConfig != null) { RCLONE_CONFIG = cfg.rcloneConfig; }
+    // lib.optionalAttrs (cfg.apiTokenFile != null) { DWP_API = cfg.api; DWP_API_TOKEN_FILE = cfg.apiTokenFile; };
 in
 {
   # The aws1 publishers (live-wind, surf-alerts, rating) live in ../live;
@@ -102,6 +103,16 @@ in
       default = null;
       example = "http://100.123.110.66:11434";
       description = "Ollama's URL for !ask (null: the bot's default, localhost).";
+    };
+    api = mkOption {
+      type = types.str;
+      default = "https://api.downwind.pro";
+      description = "dwp-api, for !people / !link / !hide (the apps' people).";
+    };
+    apiTokenFile = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = "dwp-api's bearer token (services.dwp-api.tokenFile on aws1). Null: !people and friends say they can't.";
     };
     rcloneConfig = mkOption {
       type = types.nullOr types.str;
