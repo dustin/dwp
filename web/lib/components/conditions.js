@@ -37,6 +37,28 @@ export function ratingCard(r, side) {
   </div>`;
 }
 
+// Today's runs from the watch and phone apps (fetchRunCounts): per start
+// hour, the going times (×n when several), how many went and their
+// average rating out of 10.
+export function runsCard(runs) {
+  const head = html`<h2>Runs today <span class="muted" style="font-weight: normal">from the watch and phone apps</span></h2>`;
+  if (runs == null) return html`<div class="card">${head}<div class="muted">Couldn't load today's runs</div></div>`;
+  if (!runs.length) return html`<div class="card">${head}<div class="muted">Nobody's said yet</div></div>`;
+  const hh = h => `${String(h).padStart(2, '0')}:00`;
+  const none = html`<span class="muted">–</span>`;
+  return html`<div class="card">${head}
+    <div class="similar-wrap"><table class="similar">
+      <tr><th>Run</th><th>Going</th><th class="num">Went</th><th class="num">Rated</th></tr>
+      ${runs.map(r => html`<tr>
+        <td><b>${hh(r.hour)}</b></td>
+        <td>${r.going.length ? r.going.map(g => g.n > 1 ? `${g.at} ×${g.n}` : g.at).join(', ') : none}</td>
+        <td class="num">${r.went || none}</td>
+        <td class="num">${r.rated ? html`${r.rated.avg.toFixed(1)}/10 <span class="muted">(${r.rated.n})</span>` : none}</td>
+      </tr>`)}
+    </table></div>
+  </div>`;
+}
+
 // One station's readings over xDomain, on the page's shared wind scale.
 export function stationCard({site, name, where, rows, live}, yMax, xDomain, {resize, hours}) {
   const last = rows.at(-1);

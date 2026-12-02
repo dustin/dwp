@@ -466,6 +466,23 @@ export async function fetchLiveWind() {
   }
 }
 
+// Today's runs at a watch spot (kihei, maliko) from the watch feed: who
+// said they're going (start times), who went, and their ratings, as
+// [{run, hour, going: [{at, n}], went, didntGo, rated: {n, avg} | null}]
+// by start hour. Only today's (HST) runs, so a stale feed shows none.
+// null if the feed is missing or unreadable.
+export async function fetchRunCounts(spot) {
+  try {
+    const r = await fetch(`https://${DATAHOST}/live/watch/${spot}.json`, {cache: 'no-cache'});
+    if (!r.ok) return null;
+    const {people} = await r.json();
+    const today = new Date(Date.now() - 10 * 3600e3).toISOString().slice(0, 10);
+    return (people?.runs ?? []).filter(d => d.run.startsWith(`${today}/`));
+  } catch {
+    return null;
+  }
+}
+
 // The last `hours` of a wind station's readings, oldest first.
 export async function fetchRecentWind(site, hours = 6) {
   const end = new Date();
