@@ -105,8 +105,9 @@ tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`.
   speed, max 3 s speed over 5 min, top speed, distance, wind now (spot's
   lead station), live, GPS. km/h by default. Speeds skip poor-accuracy
   fixes and impossible jumps. Optional tap on each new 5-minute max.
-- Stop: turn the crown to clear Water Lock, which brings up the Stop page;
-  hold the ring 2 s. Letting go early keeps recording; "Lock again" relocks.
+- Stop: turn the crown to clear Water Lock (it blocks touches, so no
+  swiping while locked), swipe right to the Stop page left of the run
+  pages, and hold the ring 2 s. Unlocking alone changes nothing. Letting go early keeps recording; "Lock again" relocks.
   A run left 30 min without moving stops itself, ending at the last
   movement, and every run is trimmed to its last movement plus 30 s.
 - Crash: watchOS relaunches the app with the workout and the same journal

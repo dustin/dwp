@@ -74,8 +74,8 @@ struct StartRunView: View {
     }
 }
 
-/// While recording: the pages, then Stop. Turning the crown to clear Water
-/// Lock brings Stop up.
+/// While recording: Stop on the left, then the pages. Water Lock blocks
+/// touches; once the crown clears it, swipe right for Stop.
 struct RunView: View {
     @EnvironmentObject var recorder: Recorder
     @EnvironmentObject var store: Store
@@ -91,19 +91,17 @@ struct RunView: View {
             VStack(spacing: 2) {
                 TopLine(locked: locked, date: tl.date, clock: screen.clockOnTop, problem: recorder.problem)
                 TabView(selection: $page) {
+                    StopPage(locked: locked).tag(-1) // left of the pages, like Workout's controls
                     ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
                         PageView(page: p, now: n).tag(i)
                     }
-                    StopPage(locked: locked).tag(-1)
                 }
                 .tabViewStyle(.page)
             }
             .onChange(of: tl.date) { _, _ in
+                // Water Lock blocks touches, so pages only change once it's off.
                 let l = WKInterfaceDevice.current().isWaterLockEnabled
-                if l != locked {
-                    locked = l
-                    if !l { page = -1 } // unlocked: straight to Stop
-                }
+                if l != locked { locked = l }
             }
         }
         .ignoresSafeArea(edges: .bottom)
