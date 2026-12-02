@@ -52,6 +52,11 @@ in
         live/wind.json at start. Failing is fine.
       '';
     };
+    eventsDb = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = "dwp-api's SQLite log, read for the people counts (dwp-api.nix sets it).";
+    };
     extraPath = mkOption {
       type = types.listOf types.package;
       default = [ ];
@@ -70,7 +75,7 @@ in
         Environment = [
           "RCLONE_CONFIG=${cfg.rcloneConfig}"
           "PATH=${lib.makeBinPath cfg.extraPath}"
-        ];
+        ] ++ lib.optional (cfg.eventsDb != null) "DWP_EVENTS_DB=${cfg.eventsDb}";
         Restart = "always";
         RestartSec = 30;
       };
