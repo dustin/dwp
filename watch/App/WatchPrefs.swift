@@ -1,0 +1,56 @@
+import DwpFeed
+import Foundation
+
+/// What the start screen and run pages need from the phone (gear, the run
+/// screen setup), plus the picks last used at each spot. Kept on the watch,
+/// so a run starts with no phone around.
+@MainActor
+final class WatchPrefs: ObservableObject {
+    static let shared = WatchPrefs()
+    private let d = UserDefaults.standard
+
+    @Published private(set) var foils: [String]
+    @Published private(set) var boards: [String]
+    @Published private(set) var screen: RunScreen
+
+    init() {
+        foils = d.stringArray(forKey: "gear-foils") ?? []
+        boards = d.stringArray(forKey: "gear-boards") ?? []
+        screen = (d.data(forKey: "run-screen")).flatMap { try? JSONDecoder().decode(RunScreen.self, from: $0) }
+            ?? .standard
+    }
+
+    /// The phone's application context.
+    func take(_ ctx: [String: Any]) {
+        if let f = ctx["foils"] as? [String], !f.isEmpty {
+            foils = f
+            d.set(f, forKey: "gear-foils")
+        }
+        if let b = ctx["boards"] as? [String], !b.isEmpty {
+            boards = b
+            d.set(b, forKey: "gear-boards")
+        }
+        if let data = ctx["screen"] as? Data, let s = try? JSONDecoder().decode(RunScreen.self, from: data) {
+            screen = s
+            d.set(data, forKey: "run-screen")
+        }
+    }
+
+    /// Last used at this spot, else the most recently used overall.
+    func foil(at spot: Spot?) -> String? { d.string(forKey: "foil-\(spot?.rawValue ?? "other")") ?? foils.first }
+    func board(at spot: Spot?) -> String? { d.string(forKey: "board-\(spot?.rawValue ?? "other")") ?? boards.first }
+
+    var live: Bool {
+        get { d.object(forKey: "live") as? Bool ?? true }
+        set {
+            d.set(newValue, forKey: "live")
+            objectWillChange.send()
+        }
+    }
+
+    func used(spot: Spot?, foil: String?, board: String?) {
+        let key = spot?.rawValue ?? "other"
+        if let foil { d.set(foil, forKey: "foil-\(key)") }
+        if let board { d.set(board, forKey: "board-\(key)") }
+    }
+}

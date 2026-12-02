@@ -5,3 +5,5 @@ Phone/Info.plist
 DwpFeed/.build/
 DwpFeed/.swiftpm/
 build/
+App/DwpWatch.entitlements
+Phone/DwpPhone.entitlements

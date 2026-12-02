@@ -73,9 +73,22 @@ targets:
               public.filename-extension: [gpx]
               public.mime-type: [application/gpx+xml]
         LSSupportsOpeningDocumentsInPlace: false
+        # Runs from the watch also go to iCloud Drive/Downwind Pro/Runs/
+        # (Phone/Uploads.swift ICloudRuns).
+        NSUbiquitousContainers:
+          iCloud.pro.downwind.app:
+            NSUbiquitousContainerIsDocumentScopePublic: true
+            NSUbiquitousContainerName: Downwind Pro
+            NSUbiquitousContainerSupportedFolderLevels: Any
         # Uploads carry on in the background (Phone/Uploads.swift).
         UIBackgroundModes: [fetch]
         BGTaskSchedulerPermittedIdentifiers: [pro.downwind.app.uploads]
+    entitlements:
+      path: Phone/DwpPhone.entitlements
+      properties:
+        com.apple.developer.icloud-container-identifiers: [iCloud.pro.downwind.app]
+        com.apple.developer.ubiquity-container-identifiers: [iCloud.pro.downwind.app]
+        com.apple.developer.icloud-services: [CloudDocuments]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app
@@ -103,6 +116,17 @@ targets:
         WKRunsIndependentlyOfCompanionApp: true
         WKCompanionAppBundleIdentifier: pro.downwind.app
         ITSAppUsesNonExemptEncryption: false
+        # Recording runs (App/Recorder.swift): a workout session keeps the
+        # app running wrist-down, with GPS and heart rate.
+        WKBackgroundModes: [workout-processing]
+        NSHealthShareUsageDescription: Heart rate during your runs goes on the run's track.
+        NSHealthUpdateUsageDescription: Each run is saved to Health as a paddle workout with its route.
+        NSLocationWhenInUseUsageDescription: Your run's track, and the spot you're at.
+    entitlements:
+      path: App/DwpWatch.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch

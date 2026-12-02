@@ -54,6 +54,7 @@ enum UploadText {
         case .importing: return "⏳ Importing"
         case .done: return "✅ Imported"
         case .failed: return "❌ Failed"
+        case .trial: return "🧪 Kept for comparison (trial, not imported)"
         }
     }
 }
@@ -229,7 +230,9 @@ struct UploadDetail: View {
                     Section {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(UploadText.when(u.summary?.start) ?? u.fileName).font(.title2.bold())
-                            Text(UploadText.gear(u)).font(.footnote).foregroundStyle(.secondary)
+                            Text(([UploadText.gear(u)] + (u.fromWatch ? ["Apple Watch"] : []))
+                                .joined(separator: " · "))
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
                     Section {
@@ -280,6 +283,9 @@ struct YouView: View {
         NavigationStack(path: $path) {
             List {
                 Section { AccountView() }
+                Section {
+                    NavigationLink("Run screen on the watch") { RunScreenEditor() }
+                }
                 if let rider = linkedRider {
                     Section("Your runs") {
                         if let st = gearStore.gear?.stats {
@@ -298,14 +304,15 @@ struct YouView: View {
                 }
                 Section("Uploads") {
                     if uploads.log.uploads.isEmpty {
-                        Text("Share a GPX file to Downwind Pro to upload a run.")
+                        Text("Record a run on the watch, or share a GPX file to Downwind Pro, to upload a run.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     ForEach(uploads.log.uploads) { u in
                         NavigationLink(value: u.id) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(UploadText.when(u.summary?.start) ?? u.fileName).font(.headline)
-                                Text(UploadText.gear(u)).font(.footnote).foregroundStyle(.secondary)
+                                Text(([UploadText.gear(u)] + (u.fromWatch ? ["⌚︎"] : [])).joined(separator: " · "))
+                                    .font(.footnote).foregroundStyle(.secondary)
                                 Text(u.state == .done
                                      ? (u.report?.text?.components(separatedBy: "\n").first ?? UploadText.state(u))
                                      : UploadText.state(u))

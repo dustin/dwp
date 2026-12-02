@@ -1,0 +1,459 @@
+import Foundation
+
+// Recording a run on the watch: the pieces that need no sensors, network or
+// keys, so `swift test` covers them. The watch app (App/Recorder.swift) feeds
+// fixes and heart rate in; everything else comes out of the journal.
+//
+// The journal is one file per run, JSON lines, append only:
+//
+//   {"k":"start","s":{session, started, spot, foil, board, live, app}}
+//   {"k":"f","f":{t, lat, lon, acc, spd, crs, alt}}      a GPS fix
+//   {"k":"h","h":{t, bpm}}                                 a heart rate sample
+//   {"k":"spot","spot":"kihei"}                            the spot, once known
+//   {"k":"end","t":1733170000.0}                           Stop (or auto stop)
+//
+// A crash can leave half a line at the end; reading skips any line it can't
+// decode, and reopening starts a fresh line first.
+
+/// One GPS fix. Times are epoch seconds.
+public struct Fix: Codable, Sendable, Equatable {
+    public var t: Double
+    public var lat: Double
+    public var lon: Double
+    /// Horizontal accuracy in meters.
+    public var acc: Double?
+    /// Speed over ground in m/s (nil when the GPS had none).
+    public var spd: Double?
+    public var crs: Double?
+    public var alt: Double?
+
+    public init(t: Double, lat: Double, lon: Double, acc: Double? = nil, spd: Double? = nil,
+                crs: Double? = nil, alt: Double? = nil) {
+        self.t = t
+        self.lat = lat
+        self.lon = lon
+        self.acc = acc
+        self.spd = spd
+        self.crs = crs
+        self.alt = alt
+    }
+
+    /// Finite and on the globe: anything else never leaves the watch.
+    public var valid: Bool {
+        t.isFinite && lat.isFinite && lon.isFinite && abs(lat) <= 90 && abs(lon) <= 180
+            && !(lat == 0 && lon == 0)
+    }
+}
+
+/// One heart rate sample.
+public struct Beat: Codable, Sendable, Equatable {
+    public var t: Double
+    public var bpm: Double
+
+    public init(t: Double, bpm: Double) {
+        self.t = t
+        self.bpm = bpm
+    }
+}
+
+/// What's known at Start.
+public struct RunHeader: Codable, Sendable, Equatable {
+    /// A UUID: the live session and the upload id.
+    public var session: String
+    public var started: Double
+    public var spot: Spot?
+    public var foil: String?
+    public var board: String?
+    /// Followers can see it.
+    public var live: Bool
+    /// "watch/<version>", the upload's source.
+    public var app: String
+
+    public init(session: String = UUID().uuidString, started: Double, spot: Spot?, foil: String?,
+                board: String?, live: Bool, app: String) {
+        self.session = session
+        self.started = started
+        self.spot = spot
+        self.foil = foil
+        self.board = board
+        self.live = live
+        self.app = app
+    }
+}
+
+struct JournalLine: Codable {
+    var k: String
+    var s: RunHeader?
+    var f: Fix?
+    var h: Beat?
+    var spot: Spot?
+    var t: Double?
+}
+
+/// A run as read back from its journal.
+public struct RunRecord: Sendable {
+    public var header: RunHeader
+    public var fixes: [Fix] = []
+    public var beats: [Beat] = []
+    /// When Stop was pressed; nil if the run never ended (crash, dead battery).
+    public var ended: Double?
+
+    public init(header: RunHeader) {
+        self.header = header
+    }
+
+    public var lastTime: Double { max(fixes.last?.t ?? header.started, beats.last?.t ?? header.started) }
+
+    public static func read(_ data: Data) -> RunRecord? {
+        var rec: RunRecord?
+        let dec = JSONDecoder()
+        for line in data.split(separator: UInt8(ascii: "\n")) {
+            guard let l = try? dec.decode(JournalLine.self, from: Data(line)) else { continue }
+            switch l.k {
+            case "start": if let s = l.s, rec == nil { rec = RunRecord(header: s) }
+            case "f": if let f = l.f { rec?.fixes.append(f) }
+            case "h": if let h = l.h { rec?.beats.append(h) }
+            case "spot": rec?.header.spot = l.spot
+            case "end": rec?.ended = l.t
+            default: break
+            }
+        }
+        return rec
+    }
+
+    /// The heart rate nearest `t`, within `within` seconds.
+    public func bpm(at t: Double, within: Double = 10) -> Int? {
+        Self.nearest(beats, t, within).map { Int($0.bpm.rounded()) }
+    }
+
+    static func nearest(_ beats: [Beat], _ t: Double, _ within: Double) -> Beat? {
+        // Binary search for the first beat at or after t.
+        var lo = 0, hi = beats.count
+        while lo < hi {
+            let mid = (lo + hi) / 2
+            if beats[mid].t < t { lo = mid + 1 } else { hi = mid }
+        }
+        var best: Beat?
+        for i in [lo - 1, lo] where i >= 0 && i < beats.count {
+            let d = abs(beats[i].t - t)
+            if d <= within, best.map({ d < abs($0.t - t) }) ?? true { best = beats[i] }
+        }
+        return best
+    }
+
+    /// The run cut at the last movement (plus `grace` seconds), like the
+    /// bot's trims: a watch left running on the beach adds nothing.
+    public func trimmed(moving: Double = RunStats.moving, grace: Double = 30) -> RunRecord {
+        var stats = RunStats(started: header.started)
+        for f in fixes { stats.add(f) }
+        guard let last = stats.lastMoved else { return self }
+        let cut = last + grace
+        var out = self
+        out.fixes = fixes.filter { $0.t <= cut }
+        out.beats = beats.filter { $0.t <= cut }
+        if let e = ended { out.ended = min(e, cut) }
+        return out
+    }
+
+    /// A GPX 1.1 track with heart rate on each point (Garmin's
+    /// TrackPointExtension, which the import already reads).
+    public func gpx() -> Data {
+        var s = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <gpx version="1.1" creator="Downwind Pro \(Self.escape(header.app))" \
+        xmlns="http://www.topografix.com/GPX/1/1" \
+        xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+        <metadata><time>\(Self.time(header.started))</time></metadata>
+        <trk><name>\(Self.escape(name))</name><type>sup</type><trkseg>
+
+        """
+        s.reserveCapacity(fixes.count * 220)
+        for f in fixes where f.valid {
+            s += "<trkpt lat=\"\(Self.coord(f.lat))\" lon=\"\(Self.coord(f.lon))\">"
+            if let alt = f.alt, alt.isFinite { s += "<ele>\(String(format: "%.1f", alt))</ele>" }
+            s += "<time>\(Self.time(f.t))</time>"
+            if let hr = bpm(at: f.t) {
+                s += "<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>\(hr)</gpxtpx:hr>"
+                    + "</gpxtpx:TrackPointExtension></extensions>"
+            }
+            s += "</trkpt>\n"
+        }
+        s += "</trkseg></trk>\n</gpx>\n"
+        return Data(s.utf8)
+    }
+
+    /// "2026-12-02 10:18 Kīhei", in Hawaii time.
+    public var name: String {
+        let when = Self.local(header.started, "yyyy-MM-dd HH:mm")
+        return header.spot.map { "\(when) \($0.label)" } ?? when
+    }
+
+    /// For the iCloud Drive copy: "2026-12-02 1018 Kihei.gpx".
+    public var fileName: String {
+        let when = Self.local(header.started, "yyyy-MM-dd HHmm")
+        let spot: String? = header.spot.map { $0 == .kihei ? "Kihei" : "Maliko" }
+        return ([when] + [spot].compactMap { $0 }).joined(separator: " ") + ".gpx"
+    }
+
+    static func local(_ t: Double, _ format: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = FeedTime.hawaii
+        f.dateFormat = format
+        return f.string(from: Date(timeIntervalSince1970: t))
+    }
+
+    static func time(_ t: Double) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"
+        return f.string(from: Date(timeIntervalSince1970: t))
+    }
+
+    static func coord(_ v: Double) -> String { String(format: "%.7f", v) }
+
+    static func escape(_ s: String) -> String {
+        s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+}
+
+/// The run's journal file. Every write goes to the file at once; `sync`
+/// forces it to storage every few seconds, so a crash or a dead battery
+/// loses at most those seconds.
+public final class Journal {
+    public let url: URL
+    private let handle: FileHandle
+    private var lastSync = Date.distantPast
+    private let enc = JSONEncoder()
+    /// How often appends are forced to storage.
+    public static let syncEvery: TimeInterval = 5
+
+    private init(url: URL, handle: FileHandle) {
+        self.url = url
+        self.handle = handle
+    }
+
+    deinit { try? handle.close() }
+
+    /// A new journal starting with `header`.
+    public static func create(at url: URL, header: RunHeader) throws -> Journal {
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        let j = Journal(url: url, handle: try FileHandle(forWritingTo: url))
+        try j.write(JournalLine(k: "start", s: header))
+        j.sync(force: true)
+        return j
+    }
+
+    /// Carry on writing an existing journal (crash recovery).
+    public static func reopen(at url: URL) throws -> Journal {
+        let h = try FileHandle(forUpdating: url)
+        let end = try h.seekToEnd()
+        if end > 0 {
+            try h.seek(toOffset: end - 1)
+            let last = try h.read(upToCount: 1)
+            try h.seekToEnd()
+            if last != Data([UInt8(ascii: "\n")]) {
+                try h.write(contentsOf: Data([UInt8(ascii: "\n")])) // close off a torn line
+            }
+        }
+        return Journal(url: url, handle: h)
+    }
+
+    public func append(_ f: Fix) throws { try write(JournalLine(k: "f", f: f)) }
+    public func append(_ b: Beat) throws { try write(JournalLine(k: "h", h: b)) }
+    public func spot(_ s: Spot) throws { try write(JournalLine(k: "spot", spot: s)) }
+
+    public func end(at t: Double) throws {
+        try write(JournalLine(k: "end", t: t))
+        sync(force: true)
+    }
+
+    private func write(_ l: JournalLine) throws {
+        var data = try enc.encode(l)
+        data.append(UInt8(ascii: "\n"))
+        try handle.write(contentsOf: data)
+        sync()
+    }
+
+    public func sync(force: Bool = false) {
+        let now = Date()
+        guard force || now.timeIntervalSince(lastSync) >= Self.syncEvery else { return }
+        try? handle.synchronize()
+        lastSync = now
+    }
+
+    public func close() {
+        sync(force: true)
+        try? handle.close()
+    }
+}
+
+// MARK: - Speed, distance and max speed while riding
+
+/// A speed at a time.
+public struct Sample: Codable, Sendable, Equatable {
+    public var t: Double
+    public var v: Double
+}
+
+/// Running numbers for the run screen, fed one fix at a time.
+///
+/// Glitches: a fix's speed counts only when its accuracy is within
+/// `goodAccuracy` and the jump from the last good fix is possible (under
+/// `fastest`), similar to the site's speed_exclusions. Speed is the average
+/// over the last 3 s, so one bad fix can't make a top speed by itself.
+public struct RunStats: Sendable {
+    public static let goodAccuracy = 20.0
+    public static let fastest = 25.0      // m/s, 90 km/h
+    public static let moving = 1.0        // m/s
+    public static let window = 3.0        // s, for speed
+    public static let maxWindow = 300.0   // s, for the recent max
+
+    public let started: Double
+    public private(set) var meters = 0.0
+    public private(set) var lastFix: Fix?
+    /// Last time the 3 s speed was at least `moving`.
+    public private(set) var lastMoved: Double?
+    /// Best 3 s speed of the whole run.
+    public private(set) var best: Double?
+    private var lastGood: Fix?
+    /// Fixes refused in a row as impossible jumps; enough of them and the
+    /// new place is believed (the old fix was the glitch).
+    private var jumps = 0
+    private var recent: [Sample] = []
+    private var speeds: [Sample] = []
+
+    public init(started: Double) {
+        self.started = started
+    }
+
+    public mutating func add(_ f: Fix) {
+        guard f.valid else { return }
+        lastFix = f
+        guard (f.acc ?? 0) <= Self.goodAccuracy else { return }
+        var v = f.spd.flatMap { $0 >= 0 && $0.isFinite ? $0 : nil }
+        if let g = lastGood {
+            let dt = f.t - g.t
+            guard dt > 0 else { return }
+            let d = Self.meters(g, f)
+            if d / dt > Self.fastest {         // a jump no rider makes
+                jumps += 1
+                guard jumps >= 5 else { return }
+                v = nil
+            } else {
+                meters += d
+                if v == nil { v = d / dt }
+            }
+        }
+        jumps = 0
+        lastGood = f
+        guard let v, v <= Self.fastest else { return }
+        recent.append(Sample(t: f.t, v: v))
+        recent.removeAll { $0.t <= f.t - Self.window }
+        let avg = recent.map(\.v).reduce(0, +) / Double(recent.count)
+        speeds.append(Sample(t: f.t, v: avg))
+        speeds.removeAll { $0.t <= f.t - Self.maxWindow }
+        best = max(best ?? avg, avg)
+        if avg >= Self.moving { lastMoved = f.t }
+    }
+
+    /// The 3 s speed, if the last good fix is recent.
+    public func speed(now: Double) -> Double? {
+        guard let s = speeds.last, now - s.t <= 5 else { return nil }
+        return s.v
+    }
+
+    /// The top 3 s speed in the last 5 minutes.
+    public func max5(now: Double) -> Double? {
+        speeds.filter { $0.t > now - Self.maxWindow }.map(\.v).max()
+    }
+
+    static func meters(_ a: Fix, _ b: Fix) -> Double {
+        let r = 6_371_000.0, rad = Double.pi / 180
+        let dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad
+        let h = sin(dLat / 2) * sin(dLat / 2) + cos(a.lat * rad) * cos(b.lat * rad) * sin(dLon / 2) * sin(dLon / 2)
+        return 2 * r * asin(min(1, sqrt(h)))
+    }
+}
+
+// MARK: - Which spot
+
+extension Spot {
+    /// Where each spot's runs happen, roughly mid-run.
+    static let centers: [Spot: (Double, Double)] = [
+        .kihei: (20.75, -156.46),
+        .maliko: (20.93, -156.33),
+    ]
+
+    /// The spot a run at this position is at, if it's near one (within 15 km).
+    public static func near(lat: Double, lon: Double) -> Spot? {
+        let here = Fix(t: 0, lat: lat, lon: lon)
+        return allCases.map { s -> (Spot, Double) in
+            let c = centers[s]!
+            return (s, RunStats.meters(here, Fix(t: 0, lat: c.0, lon: c.1)))
+        }.filter { $0.1 < 15_000 }.min { $0.1 < $1.1 }?.0
+    }
+}
+
+// MARK: - Live batches (POST /v1/live)
+
+/// One point as dwp-api's /v1/live takes it: whole seconds, speed in m/s.
+public struct LivePoint: Codable, Sendable, Equatable {
+    public var t: Int
+    public var lat: Double
+    public var lon: Double
+    public var spd: Double?
+    public var hr: Int?
+}
+
+public struct LiveBody: Codable, Sendable {
+    public var key: String
+    public var session: String
+    public var spot: String?
+    public var started: String
+    public var points: [LivePoint]
+    public var ended: Bool?
+
+    public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool) {
+        self.key = key
+        self.session = session
+        self.spot = spot?.rawValue
+        self.started = Live.iso(started)
+        self.points = points
+        self.ended = ended ? true : nil
+    }
+}
+
+public enum Live {
+    /// dwp-api's cap per batch.
+    public static let maxPoints = 900
+
+    /// The points after `after` (the server's `last`), oldest first, at most
+    /// `limit`. One per second (the last fix in a second wins); invalid fixes
+    /// are dropped, since one bad point fails the whole batch.
+    public static func points(_ rec: RunRecord, after: Int, limit: Int = maxPoints) -> [LivePoint] {
+        var out: [LivePoint] = []
+        for f in rec.fixes where f.valid && Int(f.t) > after {
+            let t = Int(f.t)
+            let spd = f.spd.flatMap { $0 >= 0 && $0 <= 60 && $0.isFinite ? $0 : nil }
+            let hr = rec.bpm(at: f.t, within: 15).flatMap { (20...250).contains($0) ? $0 : nil }
+            let p = LivePoint(t: t, lat: f.lat, lon: f.lon, spd: spd.map { ($0 * 100).rounded() / 100 }, hr: hr)
+            if out.last?.t == t { out[out.count - 1] = p } else { out.append(p) }
+            if out.count > limit { out.removeLast(); break }
+        }
+        return out
+    }
+
+    /// ISO 8601 with the Hawaii offset, e.g. 2026-12-02T10:18:34-10:00.
+    public static func iso(_ t: Double) -> String {
+        let f = ISO8601DateFormatter()
+        f.timeZone = FeedTime.hawaii
+        f.formatOptions = [.withInternetDateTime]
+        return f.string(from: Date(timeIntervalSince1970: t))
+    }
+}

@@ -49,6 +49,21 @@ final class Uploads: ObservableObject {
         return u.id
     }
 
+    /// A run recorded on the watch (Pairing): into the list, same id, and
+    /// a copy in iCloud Drive. The watch sends it too; whichever gets there
+    /// first, the server keeps one.
+    func acceptWatchRun(_ run: WatchRun, gpx data: Data) {
+        ICloudRuns.save(data, name: run.name)
+        guard log[run.id] == nil else { return }
+        let u = Upload(watchRun: run.id, fileName: run.name, foil: run.foil, board: run.board,
+                       summary: GPXSummary.read(data), source: run.source, trial: run.trial, created: run.created)
+        guard (try? data.write(to: path(u.id), options: .atomic)) != nil else { return }
+        log.accept(u)
+        save()
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        kick()
+    }
+
     func kick() {
         Task { await step() }
     }
@@ -66,10 +81,15 @@ final class Uploads: ObservableObject {
         defer { UIApplication.shared.endBackgroundTask(bg) }
 
         var failed = false
+        // The watch may have sent its runs already: ask before sending again.
+        let fromWatch = log.unsent.filter(\.fromWatch).map(\.id)
+        if !fromWatch.isEmpty, !(await ask(fromWatch)) {
+            failed = true
+        }
         for u in log.unsent {
             if !(await send(u)) { failed = true }
         }
-        if !log.waiting.isEmpty, !(await ask()) {
+        if !log.waiting.isEmpty, !(await ask(log.waiting.map(\.id))) {
             failed = true
         }
         tell()
@@ -107,6 +127,8 @@ final class Uploads: ObservableObject {
         var foil: String
         var board: String?
         var gpx: String
+        var source: String?
+        var trial: Bool?
     }
 
     private struct Problem: Decodable {
@@ -121,7 +143,7 @@ final class Uploads: ObservableObject {
             return true
         }
         let body = Body(key: id.publicKey, id: u.id, name: u.fileName, foil: u.foil, board: u.board,
-                        gpx: data.base64EncodedString())
+                        gpx: data.base64EncodedString(), source: u.source, trial: u.trial)
         guard let (status, reply) = await post(Self.api, body, id, timeout: Self.sendTimeout) else { return false }
         switch status {
         case 200:
@@ -146,9 +168,9 @@ final class Uploads: ObservableObject {
         var uploads: [UploadStatus]
     }
 
-    private func ask() async -> Bool {
+    private func ask(_ ids: [String]) async -> Bool {
         guard let id = Identity.load() else { return false }
-        let body = StatusAsk(key: id.publicKey, ids: log.waiting.map(\.id))
+        let body = StatusAsk(key: id.publicKey, ids: ids)
         guard let (status, reply) = await post(Self.api.appendingPathComponent("status"), body, id,
                                                  timeout: FeedClient.timeout),
               status == 200,
@@ -179,8 +201,9 @@ final class Uploads: ObservableObject {
     private func tell() {
         for u in log.untold {
             let content = UNMutableNotificationContent()
-            content.title = u.state == .done ? "Run imported" : "Upload failed"
-            content.body = u.state == .done
+            content.title = u.state == .done ? "Run imported"
+                : u.state == .trial ? "Run kept for comparison" : "Upload failed"
+            content.body = u.state != .failed
                 ? (u.report?.text?.components(separatedBy: "\n").first ?? u.fileName)
                 : (u.report?.why ?? u.fileName)
             content.sound = .default
@@ -244,6 +267,27 @@ final class GearStore: ObservableObject {
             guard self.rider == rider, !fresh.foils.isEmpty || !fresh.boards.isEmpty else { return }
             gear = fresh
             try? JSONEncoder().encode(fresh).write(to: cache(rider), options: .atomic)
+            Pairing.shared.sendToWatch() // the watch's start screen picks from it
+        }
+    }
+}
+
+/// Each run from the watch is also saved as a GPX in the app's iCloud Drive
+/// folder, iCloud Drive/Downwind Pro/Runs/, which shows in Files and Finder.
+/// No iCloud (signed out, turned off): skipped, the run still uploads.
+enum ICloudRuns {
+    static let container = "iCloud.pro.downwind.app"
+
+    static func save(_ data: Data, name: String) {
+        DispatchQueue.global(qos: .utility).async {
+            guard let root = FileManager.default.url(forUbiquityContainerIdentifier: container) else { return }
+            let dir = root.appendingPathComponent("Documents/Runs", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appendingPathComponent(name)
+            var err: NSError?
+            NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &err) { u in
+                try? data.write(to: u, options: .atomic)
+            }
         }
     }
 }

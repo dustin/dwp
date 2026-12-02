@@ -1,0 +1,398 @@
+import CoreLocation
+import DwpFeed
+import Foundation
+import HealthKit
+import WatchKit
+
+/// Records a run: a HealthKit workout session (paddle sports, outdoor) keeps
+/// the app running with the wrist down; every GPS fix (1 Hz) and heart rate
+/// sample goes to the run's journal (DwpFeed/Recording.swift) as it arrives.
+///
+/// If the app dies mid-run, watchOS relaunches it and hands the session back
+/// (AppDelegate.handleActiveWorkoutRecovery → recover): the same journal
+/// carries on. If the session is gone too (reboot, dead battery), the
+/// journal is saved as the run at the next launch (finishOrphans).
+///
+/// Live sending (LiveSender) and the upload (RunUploads) both read from the
+/// journal's copy in memory, `record`.
+@MainActor
+final class Recorder: NSObject, ObservableObject {
+    static let shared = Recorder()
+
+    enum Phase: Equatable {
+        case idle, running, saving
+        /// Saved; the upload's id.
+        case done(String)
+    }
+
+    @Published private(set) var phase: Phase = .idle
+    /// The Action button asked for the start screen.
+    @Published var wantsStart = false
+    @Published private(set) var stats = RunStats(started: 0)
+    @Published private(set) var heartRate: Beat?
+    @Published private(set) var lastFix: Fix?
+    /// Something the rider should know (no GPS permission, low battery).
+    @Published private(set) var problem: String?
+    /// Health saved the workout (shown on the summary).
+    @Published private(set) var savedToHealth = false
+    private(set) var record: RunRecord?
+    /// Where the watch is before Start, for the start screen's spot.
+    @Published private(set) var here: CLLocation?
+
+    /// Stops a run left running after this long without moving.
+    static let idleStop: TimeInterval = 30 * 60
+
+    let health = HKHealthStore()
+    private let location = CLLocationManager()
+    private var session: HKWorkoutSession?
+    private var builder: HKLiveWorkoutBuilder?
+    private var journal: Journal?
+    private var ticker: Task<Void, Never>?
+    private var warnedBattery = false
+
+    static var journals: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("journals", isDirectory: true)
+    }
+
+    static func journal(_ session: String) -> URL { journals.appendingPathComponent("\(session).jsonl") }
+
+    /// The run being recorded, if any: survives the app dying.
+    private static let currentKey = "recording"
+    private var current: String? {
+        get { UserDefaults.standard.string(forKey: Self.currentKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.currentKey) }
+    }
+
+    static var appVersion: String {
+        "watch/" + ((Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "?")
+            + "." + ((Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? "?")
+    }
+
+    override init() {
+        super.init()
+        location.delegate = self
+        location.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        location.distanceFilter = kCLDistanceFilterNone
+        location.activityType = .other
+    }
+
+    // MARK: - Permissions
+
+    private static var shareTypes: Set<HKSampleType> {
+        [HKObjectType.workoutType(), HKSeriesType.workoutRoute(), HKQuantityType(.heartRate),
+         HKQuantityType(.activeEnergyBurned)]
+    }
+
+    private static var readTypes: Set<HKObjectType> {
+        [HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned), HKObjectType.workoutType()]
+    }
+
+    /// Ask for Health and location once, on the start screen, so Start
+    /// itself never waits on a dialog.
+    func askPermissions() async {
+        if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
+        try? await health.requestAuthorization(toShare: Self.shareTypes, read: Self.readTypes)
+    }
+
+    /// One fix for the start screen's spot.
+    func locate() {
+        if phase != .running { location.requestLocation() }
+    }
+
+    /// The spot the watch is at, if it's near one.
+    var nearSpot: Spot? { here.flatMap { Spot.near(lat: $0.coordinate.latitude, lon: $0.coordinate.longitude) } }
+
+    // MARK: - Start
+
+    func start(spot: Spot?, foil: String?, board: String?, live: Bool) async {
+        guard phase == .idle || isDone else { return }
+        let now = Date()
+        let header = RunHeader(started: now.timeIntervalSince1970, spot: spot ?? nearSpot, foil: foil, board: board, live: live, app: Self.appVersion)
+        do {
+            journal = try Journal.create(at: Self.journal(header.session), header: header)
+        } catch {
+            problem = "Can't write the run to storage."
+            return
+        }
+        current = header.session
+        record = RunRecord(header: header)
+        stats = RunStats(started: header.started)
+        maxTold = 0
+        heartRate = nil
+        savedToHealth = false
+        problem = nil
+        warnedBattery = false
+        phase = .running
+        WKInterfaceDevice.current().enableWaterLock()  // splashes can't tap anything from here on
+        WKInterfaceDevice.current().play(.start)
+        location.startUpdatingLocation()
+        startWorkout(at: now)
+        tick()
+        LiveSender.shared.begin()
+    }
+
+    private var isDone: Bool { if case .done = phase { return true } else { return false } }
+
+    private func startWorkout(at start: Date) {
+        let config = HKWorkoutConfiguration()
+        config.activityType = .paddleSports
+        config.locationType = .outdoor
+        do {
+            let s = try HKWorkoutSession(healthStore: health, configuration: config)
+            let b = s.associatedWorkoutBuilder()
+            b.dataSource = HKLiveWorkoutDataSource(healthStore: health, workoutConfiguration: config)
+            s.delegate = self
+            b.delegate = self
+            session = s
+            builder = b
+            s.startActivity(with: start)
+            Task {
+                do { try await b.beginCollection(at: start) } catch {
+                    self.problem = "Heart rate is off: \(error.localizedDescription)"
+                }
+            }
+        } catch {
+            // Still records GPS while the app is on screen; say why it may stop.
+            problem = "No workout session: \(error.localizedDescription)"
+        }
+    }
+
+    /// Back from a crash: watchOS relaunched the app with the workout still
+    /// running. Same journal, same session id.
+    func recover(_ s: HKWorkoutSession) {
+        guard phase != .running else { return }
+        if let id = current, let data = try? Data(contentsOf: Self.journal(id)), let rec = RunRecord.read(data),
+           let j = try? Journal.reopen(at: Self.journal(id)) {
+            journal = j
+            record = rec
+        } else {
+            // The journal never got its first line: start one from the session.
+            let header = RunHeader(started: (s.startDate ?? Date()).timeIntervalSince1970, spot: nil, foil: nil,
+                                   board: nil, live: true, app: Self.appVersion)
+            journal = try? Journal.create(at: Self.journal(header.session), header: header)
+            current = header.session
+            record = RunRecord(header: header)
+        }
+        var st = RunStats(started: record!.header.started)
+        for f in record!.fixes { st.add(f) }
+        stats = st
+        lastFix = record!.fixes.last
+        heartRate = record!.beats.last
+        session = s
+        s.delegate = self
+        let b = s.associatedWorkoutBuilder()
+        b.dataSource = HKLiveWorkoutDataSource(healthStore: health, workoutConfiguration: s.workoutConfiguration)
+        b.delegate = self
+        builder = b
+        phase = .running
+        location.startUpdatingLocation()
+        WKInterfaceDevice.current().enableWaterLock()
+        tick()
+        LiveSender.shared.begin()
+    }
+
+    /// At launch: a run whose app and session both died (reboot, dead
+    /// battery) is saved from its journal as it stands, and any journal
+    /// that ended but never became an upload becomes one.
+    func finishOrphans() {
+        guard phase == .idle else { return }
+        let files = (try? FileManager.default.contentsOfDirectory(at: Self.journals, includingPropertiesForKeys: nil)) ?? []
+        for url in files where url.pathExtension == "jsonl" {
+            let id = url.deletingPathExtension().lastPathComponent
+            guard RunUploads.shared.log[id] == nil, !RunUploads.shared.forgotten(id),
+                  let data = try? Data(contentsOf: url), var rec = RunRecord.read(data) else { continue }
+            if rec.ended == nil {
+                // Written to in the last 10 minutes: its workout may still come back.
+                if Date().timeIntervalSince1970 - rec.lastTime < 600 { continue }
+                rec.ended = rec.lastTime
+            }
+            _ = RunUploads.shared.accept(rec.trimmed())
+            if id == current { current = nil }
+        }
+    }
+
+    // MARK: - While running
+
+    func setLive(_ on: Bool) {
+        record?.header.live = on
+        objectWillChange.send()
+    }
+
+    var live: Bool { record?.header.live ?? false }
+
+    private func take(_ loc: CLLocation) {
+        guard loc.horizontalAccuracy >= 0 else { return }
+        guard phase == .running else {
+            here = loc
+            return
+        }
+        let f = Fix(t: loc.timestamp.timeIntervalSince1970, lat: loc.coordinate.latitude,
+                    lon: loc.coordinate.longitude, acc: loc.horizontalAccuracy,
+                    spd: loc.speed >= 0 ? loc.speed : nil, crs: loc.course >= 0 ? loc.course : nil,
+                    alt: loc.verticalAccuracy >= 0 ? loc.altitude : nil)
+        guard f.valid else { return }
+        if let last = record?.fixes.last, f.t <= last.t { return } // replayed or out of order
+        try? journal?.append(f)
+        record?.fixes.append(f)
+        stats.add(f)
+        lastFix = f
+        maxHaptic(at: f.t)
+        if record?.header.spot == nil, let s = Spot.near(lat: f.lat, lon: f.lon) {
+            record?.header.spot = s
+            try? journal?.spot(s)
+        }
+    }
+
+    /// The 5-minute max told so far; a tap for each new one, if asked for.
+    private var maxTold = 0.0
+
+    private func maxHaptic(at t: Double) {
+        guard WatchPrefs.shared.screen.maxHaptic, let m = stats.max5(now: t) else { return }
+        if m > maxTold + 0.2, stats.speed(now: t) == m {
+            WKInterfaceDevice.current().play(.directionUp)
+            maxTold = m
+        } else if m < maxTold {
+            maxTold = m
+        }
+    }
+
+    private func take(bpm: Double, at date: Date) {
+        guard phase == .running else { return }
+        let b = Beat(t: date.timeIntervalSince1970, bpm: bpm)
+        if let last = record?.beats.last, b.t <= last.t { return }
+        try? journal?.append(b)
+        record?.beats.append(b)
+        heartRate = b
+    }
+
+    /// Every 30 s: stop a run left running, warn about the battery.
+    private func tick() {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                guard let self, self.phase == .running else { return }
+                self.journal?.sync(force: true)
+                let moved = self.stats.lastMoved ?? self.stats.started
+                if Date().timeIntervalSince1970 - moved > Self.idleStop {
+                    await self.stop(auto: true)
+                    return
+                }
+                let dev = WKInterfaceDevice.current()
+                dev.isBatteryMonitoringEnabled = true
+                if !self.warnedBattery, dev.batteryLevel >= 0, dev.batteryLevel <= 0.10 {
+                    self.warnedBattery = true
+                    self.problem = "Battery 10%. Still recording."
+                    dev.play(.notification)
+                }
+            }
+        }
+    }
+
+    // MARK: - Stop
+
+    /// Stop and save. `auto`: left running without moving; the run ends at
+    /// the last movement.
+    func stop(auto: Bool = false) async {
+        guard phase == .running, var rec = record else { return }
+        phase = .saving
+        ticker?.cancel()
+        location.stopUpdatingLocation()
+        let now = Date().timeIntervalSince1970
+        let end = auto ? min(now, (stats.lastMoved ?? stats.started) + 30) : now
+        rec.ended = end
+        try? journal?.end(at: end)
+        journal?.close()
+        journal = nil
+        current = nil
+        record = rec
+        WKInterfaceDevice.current().play(.stop)
+
+        let trimmed = rec.trimmed()
+        let id = RunUploads.shared.accept(trimmed)
+        LiveSender.shared.finish()
+        phase = .done(id)
+        await saveWorkout(trimmed)
+    }
+
+    /// End the workout and save it, with its route, to Health.
+    private func saveWorkout(_ rec: RunRecord) async {
+        guard let session, let builder else { return }
+        let end = Date(timeIntervalSince1970: rec.ended ?? rec.lastTime)
+        session.end()
+        defer {
+            if self.session === session { // not a run started since
+                self.session = nil
+                self.builder = nil
+            }
+        }
+        do {
+            try await builder.endCollection(at: end)
+            guard let workout = try await builder.finishWorkout() else { return }
+            let route = HKWorkoutRouteBuilder(healthStore: health, device: nil)
+            let locs = rec.fixes.map { f in
+                CLLocation(coordinate: CLLocationCoordinate2D(latitude: f.lat, longitude: f.lon),
+                           altitude: f.alt ?? 0, horizontalAccuracy: f.acc ?? 10, verticalAccuracy: f.alt == nil ? -1 : 10,
+                           course: f.crs ?? -1, speed: f.spd ?? -1,
+                           timestamp: Date(timeIntervalSince1970: f.t))
+            }
+            var i = 0
+            while i < locs.count {
+                try await route.insertRouteData(Array(locs[i..<min(i + 500, locs.count)]))
+                i += 500
+            }
+            if !locs.isEmpty { _ = try await route.finishRoute(with: workout, metadata: nil) }
+            savedToHealth = true
+        } catch {
+            problem = "Health didn't save it: \(error.localizedDescription). The run itself is safe."
+        }
+    }
+
+    /// Back to the start screen after the summary.
+    func dismiss() {
+        if isDone { phase = .idle }
+    }
+}
+
+extension Recorder: CLLocationManagerDelegate {
+    // CLLocationManager calls back on the thread it was made on: main.
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        MainActor.assumeIsolated {
+            for l in locations { take(l) }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        MainActor.assumeIsolated {
+            let s = manager.authorizationStatus
+            if s == .denied || s == .restricted {
+                problem = "Location is off for Downwind Pro: Settings → Privacy → Location Services."
+            }
+        }
+    }
+}
+
+extension Recorder: HKWorkoutSessionDelegate {
+    nonisolated func workoutSession(_ s: HKWorkoutSession, didChangeTo to: HKWorkoutSessionState,
+                                    from: HKWorkoutSessionState, date: Date) {}
+
+    nonisolated func workoutSession(_ s: HKWorkoutSession, didFailWithError error: Error) {
+        Task { @MainActor in self.problem = "Workout session: \(error.localizedDescription)" }
+    }
+}
+
+extension Recorder: HKLiveWorkoutBuilderDelegate {
+    nonisolated func workoutBuilderDidCollectEvent(_ b: HKLiveWorkoutBuilder) {}
+
+    nonisolated func workoutBuilder(_ b: HKLiveWorkoutBuilder, didCollectDataOf types: Set<HKSampleType>) {
+        let hr = HKQuantityType(.heartRate)
+        guard types.contains(hr), let stat = b.statistics(for: hr),
+              let q = stat.mostRecentQuantity() else { return }
+        let bpm = q.doubleValue(for: HKUnit.count().unitDivided(by: .minute()))
+        let at = stat.mostRecentQuantityDateInterval()?.end ?? Date()
+        Task { @MainActor in self.take(bpm: bpm, at: at) }
+    }
+}

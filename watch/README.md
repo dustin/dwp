@@ -85,6 +85,47 @@ written down: when a feature changes in one app, change it in the other
   sign-in, each install signs with its own Ed25519 key. Logic and tests in
   `DwpFeed/Runs.swift`, sending in `Shared/Runs.swift`.
 
+### Apple Watch only: recording runs
+
+Plan: the project's "Run recording and live tracking plan" doc. Logic and
+tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`.
+
+- Start run: the page after the spots, or the Action button (Settings →
+  Action Button → Workout → Downwind Pro, `App/StartRunIntent.swift`),
+  which only opens this page. Spot is the nearest one (else today's
+  pick), foil and board the last used there (the list comes from the
+  phone), Live on or off. Nothing records until Start.
+- Start turns Water Lock on at once. Recording is a HealthKit workout
+  session (paddle sports, outdoor) with GPS at 1 Hz and heart rate; every
+  fix and sample is appended to the run's journal (JSON lines in
+  Application Support/journals/) and forced to storage every 5 s.
+- The run pages are set up on the phone (You → Run screen on the watch):
+  up to 5 pages, each a layout (one big, two, one big + two, four) with a
+  field and units per slot. Fields: duration, clock, heart rate, 3 s
+  speed, max 3 s speed over 5 min, top speed, distance, wind now (spot's
+  lead station), live, GPS. km/h by default. Speeds skip poor-accuracy
+  fixes and impossible jumps. Optional tap on each new 5-minute max.
+- Stop: turn the crown to clear Water Lock, which brings up the Stop page;
+  hold the ring 2 s. Letting go early keeps recording; "Lock again" relocks.
+  A run left 30 min without moving stops itself, ending at the last
+  movement, and every run is trimmed to its last movement plus 30 s.
+- Crash: watchOS relaunches the app with the workout and the same journal
+  carries on. If the workout is gone too (reboot, dead battery), the next
+  launch saves the journal as the run.
+- Live: every 10 s the points since the server's `last` go to
+  `POST /v1/live` (signed, ≤900 points a batch, GPS speed in m/s, heart
+  rate), oldest first after a gap; the last batch says `ended`.
+  `App/LiveSender.swift`.
+- At Stop the run is saved to Health with its route, and becomes a GPX
+  (heart rate as Garmin TrackPointExtension) uploaded with
+  `source: watch/<version>` and `trial: true` (kept on the server for
+  comparison, not imported) until the side-by-side runs pass. It goes
+  straight from the watch (background URL session) and to the phone,
+  which lists it with its uploads, saves it to iCloud Drive/Downwind
+  Pro/Runs/ and sends it too if the server doesn't have it; same id, one
+  upload. Journal and GPX stay on the watch 7 days after the server has
+  the run. `App/RunUploads.swift`, `Phone/Uploads.swift`.
+
 ### iPhone only
 
 - The person button opens "You": the device's name and link status, basic
@@ -132,6 +173,18 @@ under "Downwind Pro".
   under an hour they show greyed, and older ones are hidden.
 - The class and forecast blend come from the server. If `wind-quality.json`
   or `wind-forecast.json` change, the watch picks it up with no rebuild.
+
+## Recording: one-time setup
+
+- HealthKit (watch) and iCloud Documents (phone, container
+  `iCloud.pro.downwind.app`) are in `project.yml` as entitlements.
+  Automatic signing should register both; if the archive complains, add
+  them once under Signing & Capabilities in Xcode (iCloud → iCloud
+  Documents → container `iCloud.pro.downwind.app`).
+- The first Start asks for Health and location on the watch.
+- To test the recorder without water: run DwpWatch in a watch simulator
+  and pick Features → Location → a GPX of a real run (Xcode's Debug →
+  Simulate Location also takes a .gpx).
 
 ## TestFlight
 

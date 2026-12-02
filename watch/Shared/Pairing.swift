@@ -1,11 +1,17 @@
+import DwpFeed
 import Foundation
 import WatchConnectivity
 
-/// The Apple Watch tells its iPhone its device id (WatchConnectivity's
-/// application context, delivered whenever the phone app next runs); the
-/// phone vouches for it with its next send to dwp-api, and from then on the
-/// watch follows the phone's link: link the phone with the bot's !link and
-/// the watch is that rider too. Nothing waits on either side.
+/// The watch and the phone talking (WatchConnectivity). Nothing waits on
+/// either side; everything is queued until they're in range.
+///
+/// - The watch tells the phone its device id (application context); the
+///   phone vouches for it with its next send to dwp-api, and from then on
+///   the watch follows the phone's link.
+/// - The phone tells the watch the rider's gear and the run screen setup
+///   (application context the other way).
+/// - The watch sends each recorded run's GPX to the phone (a file
+///   transfer); the phone adds it to its uploads and the iCloud Drive copy.
 final class Pairing: NSObject, WCSessionDelegate {
     static let shared = Pairing()
 
@@ -17,13 +23,34 @@ final class Pairing: NSObject, WCSessionDelegate {
 
     func session(_ session: WCSession, activationDidCompleteWith state: WCSessionActivationState,
                  error: Error?) {
+        guard state == .activated else { return }
         #if os(watchOS)
-        guard state == .activated, let id = Identity.load()?.person else { return }
-        try? session.updateApplicationContext(["device": id])
+        if let id = Identity.load()?.person { try? session.updateApplicationContext(["device": id]) }
+        let context = session.receivedApplicationContext
+        Task { @MainActor in
+            WatchPrefs.shared.take(context)
+            RunUploads.shared.kick() // hand over any runs waiting for the phone
+        }
         #else
-        if state == .activated { take(session.receivedApplicationContext) }
+        take(session.receivedApplicationContext)
+        Task { @MainActor in Pairing.shared.sendToWatch() }
         #endif
     }
+
+    func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
+        #if os(watchOS)
+        Task { @MainActor in WatchPrefs.shared.take(context) }
+        #else
+        take(context)
+        #endif
+    }
+
+    #if os(watchOS)
+    func session(_ session: WCSession, didFinish transfer: WCSessionFileTransfer, error: Error?) {
+        guard let id = transfer.file.metadata?["upload"] as? String else { return }
+        Task { @MainActor in RunUploads.shared.transferred(id, ok: error == nil) }
+    }
+    #endif
 
     #if os(iOS)
     func sessionDidBecomeInactive(_ session: WCSession) {}
@@ -32,13 +59,51 @@ final class Pairing: NSObject, WCSessionDelegate {
         session.activate() // a different watch was paired
     }
 
-    func session(_ session: WCSession, didReceiveApplicationContext context: [String: Any]) {
-        take(context)
-    }
-
     private func take(_ context: [String: Any]) {
         guard let device = context["device"] as? String else { return }
         Task { @MainActor in Runs.shared.vouch(device) }
     }
+
+    /// A run recorded on the watch. The file goes away when this returns,
+    /// so it's read here.
+    func session(_ session: WCSession, didReceive file: WCSessionFile) {
+        guard let meta = file.metadata, let id = meta["upload"] as? String,
+              let data = try? Data(contentsOf: file.fileURL) else { return }
+        let run = WatchRun(id: id, name: meta["name"] as? String ?? "\(id).gpx",
+                           foil: meta["foil"] as? String ?? "unknown", board: meta["board"] as? String,
+                           source: meta["source"] as? String ?? "watch", trial: meta["trial"] as? Bool ?? false,
+                           created: (meta["created"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date())
+        Task { @MainActor in Uploads.shared.acceptWatchRun(run, gpx: data) }
+    }
+
+    /// The gear and the run screen, for the watch's start screen and run
+    /// pages. Sent whenever either changes; the latest wins.
+    @MainActor
+    func sendToWatch() {
+        let s = WCSession.default
+        guard WCSession.isSupported(), s.activationState == .activated, s.isPaired, s.isWatchAppInstalled else {
+            return
+        }
+        var ctx: [String: Any] = [:]
+        if let g = GearStore.shared.gear {
+            ctx["foils"] = g.foils
+            ctx["boards"] = g.boards
+        }
+        if let screen = try? JSONEncoder().encode(RunScreenStore.shared.screen) { ctx["screen"] = screen }
+        try? s.updateApplicationContext(ctx)
+    }
     #endif
 }
+
+#if os(iOS)
+/// A run file from the watch and what it says about itself.
+struct WatchRun {
+    var id: String
+    var name: String
+    var foil: String
+    var board: String?
+    var source: String
+    var trial: Bool
+    var created: Date
+}
+#endif

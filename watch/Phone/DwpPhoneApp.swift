@@ -31,6 +31,10 @@ struct DwpPhoneApp: App {
                     if p == .active {
                         Task { await runs.flush() }
                         uploads.kick()
+                        // Fresh gear for the watch's start screen (Pairing.sendToWatch).
+                        if let a = runs.log.account, a.status == "linked", let rider = a.name {
+                            GearStore.shared.load(rider: rider)
+                        }
                     }
                     if p == .background { uploads.scheduleRefresh() }
                 }

@@ -1,4 +1,5 @@
 import DwpFeed
+import HealthKit
 import SwiftUI
 import WatchKit
 import WidgetKit
@@ -8,6 +9,9 @@ struct DwpWatchApp: App {
     @WKApplicationDelegateAdaptor private var delegate: AppDelegate
     @StateObject private var store = Store()
     @StateObject private var runs = Runs.shared
+    @StateObject private var recorder = Recorder.shared
+    @StateObject private var uploads = RunUploads.shared
+    @StateObject private var live = LiveSender.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -15,10 +19,16 @@ struct DwpWatchApp: App {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(runs)
+                .environmentObject(recorder)
+                .environmentObject(uploads)
+                .environmentObject(live)
                 .onAppear { store.start() }
                 .onChange(of: phase) { _, p in
                     if p == .active { store.start() } else { store.stop() }
-                    if p == .active { Task { await runs.flush() } }
+                    if p == .active {
+                        Task { await runs.flush() }
+                        uploads.kick()
+                    }
                 }
         }
     }
@@ -31,6 +41,21 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
     func applicationDidFinishLaunching() {
         schedule()
         Pairing.shared.start() // tell the phone this watch's id
+        // A run whose app and workout both died (reboot, dead battery) is
+        // saved from its journal, unless the workout comes back first.
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            Recorder.shared.finishOrphans()
+            RunUploads.shared.kick()
+        }
+    }
+
+    /// The app died mid-run and watchOS relaunched it: take the workout back.
+    func handleActiveWorkoutRecovery() {
+        Recorder.shared.health.recoverActiveWorkoutSession { session, _ in
+            guard let session else { return }
+            Task { @MainActor in Recorder.shared.recover(session) }
+        }
     }
 
     func handle(_ tasks: Set<WKRefreshBackgroundTask>) {
@@ -40,7 +65,15 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
                 schedule()
                 Task { @MainActor in
                     await Runs.shared.flush() // anything still in the run outbox
+                    await RunUploads.shared.step()
                     refresh.setTaskCompletedWithSnapshot(false)
+                }
+            } else if let urlTask = task as? WKURLSessionRefreshBackgroundTask,
+                      urlTask.sessionIdentifier == RunUploads.sessionId {
+                Task { @MainActor in
+                    // Touching the uploads wakes their session, which delivers what's done.
+                    RunUploads.shared.backgroundDone = { urlTask.setTaskCompletedWithSnapshot(false) }
+                    RunUploads.shared.kick()
                 }
             } else {
                 task.setTaskCompletedWithSnapshot(false)
