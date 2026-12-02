@@ -92,7 +92,8 @@ tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`.
 
 - Start run: opened over the conditions pages by the Action button
   (Settings → Action Button → Workout → Downwind Pro,
-  `App/StartRunIntent.swift`) or `downwindpro://run`; it's not one of the
+  `App/StartRunIntent.swift`), the Start run button at the bottom of
+  Today's pick, or `downwindpro://run`; it's not one of the
   swipe pages. Spot is the nearest one (else today's pick); foil and board
   rows show only once the phone has sent the rider's gear, defaulting to
   the last used there; Live on or off. Nothing records until Start.

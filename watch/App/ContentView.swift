@@ -19,7 +19,7 @@ struct ContentView: View {
         }
     }
 
-    /// Conditions, then you. Start run comes up over them (Action button).
+    /// Conditions, then you. Start run comes up over them (Action button, or the button under Today's pick).
     private var pages: some View {
         // Ticks every 10 s so ages count up while the screen is on.
         TimelineView(.periodic(from: .now, by: 10)) { tl in
@@ -35,6 +35,13 @@ struct ContentView: View {
                             RunCard(spot: spot, people: store.feeds[spot]?.people,
                                     suggest: pick?.window.map { FeedTime.clock($0.from) }, now: tl.date)
                         }
+                        Divider()
+                        Button {
+                            recorder.wantsStart = true // same sheet as the Action button
+                        } label: {
+                            Label("Start run", systemImage: "figure.surfing")
+                        }
+                        .tint(.green)
                     }
                     .padding(.horizontal, 4)
                 }
