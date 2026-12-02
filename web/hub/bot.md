@@ -166,12 +166,13 @@ own plans but nobody else counts it.
 | `!unhide 2924ab` | Count it again |
 
 When an app asks for a name, the bot posts it in the main room as its own
-📱 request. React ✅ to accept the name it asked for (adding a new rider if
-there's none by that name), reply with a rider's name to link that device, `new` to add
-them as a new rider under the name they asked for (`new <name>` for another),
-or react 👎 to refuse. A request nobody answers expires after 24 hours and
-the app can ask again; the bot edits the request to say how it ended. A new
-rider's own site (`<name>.downwind.pro`) still needs adding on the server.
+📱 request. React ✅ to accept the name it asked for, reply with a rider's
+name to link that device, `new <name>` to add a new rider under another name,
+or react 👎 to refuse. Adding a new rider (a ✅ on a name nobody has, or
+`new`) asks once more: ✅ the bot's ➕ question to add them, 👎 to drop it. A
+request nobody answers expires after 24 hours and the app can ask again; the
+bot edits the request to say how it ended. A new rider's own site
+(`<name>.downwind.pro`) still needs adding on the server.
 
 A device is any 4 or more characters of its hash from `!people`. An iPhone
 vouches for its paired Apple Watch, so linking the phone links the watch too.

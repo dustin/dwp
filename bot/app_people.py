@@ -14,8 +14,9 @@ device to a rider, hiding one from the public counts.
 
 Link requests (Requests): each name an app claims is posted to the main
 room as its own message. A room admin replies with a rider to link it,
-"new" (or "new <name>") to add a new rider and link it, reacts ✅ to take
-the name asked for (a new rider if there's none), or 👎 to refuse it; dwp-api expires it after 24 h. The message is edited to say how
+"new <name>" to add a new rider, reacts ✅ to take the name asked for, or
+👎 to refuse it. Adding a new rider asks once more (a ✅ on the bot's ➕
+question); dwp-api expires it after 24 h. The message is edited to say how
 it ended. Needs
 DWP_API_TOKEN_FILE (dwp-api's bearer token); DWP_API is the server
 (default https://api.downwind.pro, or the tailnet reads listener).
@@ -146,8 +147,8 @@ def request_text(p):
         pass
     seen = f"{p['n']} events" + (f", last {_clock(p['last'])}" if p.get("last") else "") if p.get("n") else "no events yet"
     return (f"📱 Device {p['person'][:8]} asks to be {p['claim']} ({seen}). "
-            "✅ to accept that name (a new rider if there's none), reply with a rider "
-            "to link it to, \"new <name>\" to add them under another name, or 👎 to refuse."
+            "✅ to accept that name, reply with a rider to link it to, "
+            "\"new <name>\" to add them under another name, or 👎 to refuse."
             + (f" Expires {expires}." if expires else ""))
 
 
@@ -168,22 +169,25 @@ def outcome_text(req, p, by=None):
 
 
 class Requests:
-    """The open link requests: {message id: {person, claim, claimed}},
+    """The open link requests: {message id: {person, claim, claimed}}, and
+    new-rider questions waiting for a second ✅: {message id: {req, name}},
     kept in a state file so a restart doesn't post them again."""
 
     def __init__(self, path):
         self.path = path
         try:
             with open(path) as f:
-                self.open = json.load(f)
+                state = json.load(f)
         except (OSError, ValueError):
-            self.open = {}
+            state = {}
+        self.open = state.get("open", {})
+        self.confirms = state.get("confirms", {})
         self.at = -REQUESTS_EVERY
 
     def save(self):
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump(self.open, f)
+            json.dump({"open": self.open, "confirms": self.confirms}, f)
         os.replace(tmp, self.path)
 
     def check(self, post, edit):
@@ -199,6 +203,7 @@ class Requests:
             if text:
                 edit(mid, text)
                 del self.open[mid]
+        self.confirms = {q: c for q, c in self.confirms.items() if c["req"] in self.open}
         asked = {(r["person"], r["claimed"]) for r in self.open.values()}
         for p in people.values():
             if p.get("claim") and (p["person"], p["claimed"]) not in asked:
@@ -207,29 +212,44 @@ class Requests:
                     self.open[mid] = {"person": p["person"], "claim": p["claim"], "claimed": p["claimed"]}
         self.save()
 
-    def answer(self, mid, words, sender, riders, add_rider):
-        """A room admin's reply to request mid: a rider, "new" or "new
-        <name>". Returns the bot's reply. add_rider(name) adds a riders row
-        and returns an error string or None."""
+    def plan(self, mid, words, riders):
+        """What a reply (or a ✅, as the name asked for) means:
+        ("link", rider), ("new", name) to be confirmed, or ("say", text)."""
         req = self.open[mid]
         words = [w.lower() for w in words]
         if not words or len(words) > 2 or (len(words) == 2 and words[0] != "new"):
-            return "Reply with a rider's name, \"new\", or \"new <name>\" (👎 to refuse)."
-        if words[0] == "new":
+            return "say", "Reply with a rider's name, or \"new <name>\" (✅ for the name asked for, 👎 to refuse)."
+        if words[0] == "new" or (len(words) == 1 and words[0] == req["claim"] and words[0] not in riders):
             name = words[1] if len(words) == 2 else req["claim"]
             if name in riders:
-                return f"{name} is already a rider; reply just {name} to link it."
+                return "say", f"{name} is already a rider; reply just {name} to link it."
             if not NAME.match(name):
-                return f"{name} won't do as a rider name: 2-20 letters, digits or -, starting with a letter."
+                return "say", f"{name} won't do as a rider name: 2-20 letters, digits or -, starting with a letter."
+            return "new", name
+        if words[0] not in riders:
+            return "say", f"{words[0]} isn't a rider; reply \"new {words[0]}\" to add them."
+        return "link", words[0]
+
+    def ask_new(self, mid, name, post):
+        """Ask before adding a rider: post(text) returns the question's id."""
+        qid = post(f"➕ {name} isn't a rider yet. ✅ this to add {name} as a new rider and link "
+                   f"device {self.open[mid]['person'][:8]} to them, 👎 to drop it.")
+        if qid:
+            self.confirms[qid] = {"req": mid, "name": name}
+            self.save()
+
+    def link(self, mid, name, sender, add_rider=None):
+        """Link request mid's device to rider name, adding the rider first
+        when add_rider is given (it returns an error string or None).
+        Returns the bot's reply."""
+        req = self.open[mid]
+        note = ""
+        if add_rider:
             trouble = add_rider(name)
             if trouble:
                 return f"❌ couldn't add {name}: {trouble}"
             note = (f" Their site needs \"{name}\" in dwpRiders (nixos-configs "
                     f"hosts/aws1/configuration.nix) and an aws1 switch for {name}.downwind.pro.")
-        else:
-            name, note = words[0], ""
-            if name not in riders:
-                return f"{name} isn't a rider; reply \"new {name}\" to add them."
         try:
             _call("/v1/people", {"person": req["person"], "action": "link", "rider": name})
         except Trouble as e:

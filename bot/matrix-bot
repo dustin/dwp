@@ -226,7 +226,7 @@ HELP_PEOPLE = [
     ("!refuse 2924ab", "turn down the name it claimed"),
     ("!hide 2924ab app review", "leave it out of what everyone else sees (it still sees its own)"),
     ("!unhide 2924ab", "count it again"),
-    ("(a reply to a 📱 request) walter", "link that device to Walter; \"new\" adds them as a new rider; ✅ takes the name asked for; 👎 refuses"),
+    ("(a reply to a 📱 request) walter", "link that device to Walter; \"new <name>\" adds a new rider (after a ✅ on my ➕ question); ✅ takes the name asked for; 👎 refuses"),
 ]
 HELP_ALERTS = [
     ("!alerts runs off", "stop new-run posts from the 16:00, 18:00 and 23:00 syncs in this room"),
@@ -1170,8 +1170,8 @@ class Bot:
         return room == self.rooms[0] and reqs is not None and event_id in reqs.open
 
     def answer_request(self, room, ev):
-        """A reply to a link request: a rider, "new" or "new <name>", from a
-        room admin. Whether ev was one."""
+        """A reply to a link request: a rider, or "new <name>", from a room
+        admin. Whether ev was one."""
         c = ev.get("content", {})
         target = c.get("m.relates_to", {}).get("m.in_reply_to", {}).get("event_id")
         if not target or not self.request_for(room, target):
@@ -1182,15 +1182,25 @@ class Bot:
             return True
         # Drop the quoted original a reply carries ("> ..." lines).
         body = "\n".join(l for l in c.get("body", "").splitlines() if not l.startswith(">")).strip()
+        self.act_on_request(room, target, body.split(), ev["sender"], eid)
+        return True
 
-        self.mx.notice(room, self.requests.answer(target, body.split(), ev["sender"], self.riders(),
-                                                  self.add_rider),
-                       reply_to=eid)
+    def act_on_request(self, room, target, words, sender, reply_to):
+        """Link, or ask before adding a new rider, or say what's wrong."""
+        kind, what = self.requests.plan(target, words, self.riders())
+        if kind == "link":
+            self.mx.notice(room, self.requests.link(target, what, sender), reply_to=reply_to)
+            self.settle_requests()
+        elif kind == "new":
+            self.requests.ask_new(target, what, lambda text: self.mx.notice(room, text, reply_to=target))
+        else:
+            self.mx.notice(room, what, reply_to=reply_to)
+
+    def settle_requests(self):
         try:
             self.link_requests()  # edit the request to say how it ended
         except Exception as e:
             log(f"link requests failed: {e!r}")
-        return True
 
     def add_rider(self, name):
         """A riders row for a new rider; an error string, or None."""
@@ -1199,28 +1209,36 @@ class Bot:
         return None if ok else tail(out)
 
     def deny_request(self, room, ev):
-        """A room admin's ✅ on a link request takes the name it asked for
-        (a new rider if there's none by that name); 👎 refuses it."""
+        """Reactions on link requests and their new-rider questions: a room
+        admin's ✅ on a request takes the name it asked for (asking first if
+        that's a new rider), 👎 refuses it; ✅ on the question adds the
+        rider and links, 👎 drops the question. Whether ev was one."""
         rel = ev.get("content", {}).get("m.relates_to", {})
         target = rel.get("event_id")
-        if not target or not self.request_for(room, target):
+        reqs = getattr(self, "requests", None)
+        confirm = reqs and room == self.rooms[0] and reqs.confirms.get(target)
+        if not confirm and (not target or not self.request_for(room, target)):
             return False
         key = (rel.get("key") or "").replace("\ufe0f", "")
         if (key not in app_people.DENY and not approves(key)) or not self.room_admin(room, ev["sender"]):
             return True
-        if approves(key):  # take the name they asked for: link it, or add it as a new rider
-            riders = self.riders()
-            claim = self.requests.open[target]["claim"]
-            self.mx.notice(room, self.requests.answer(target, [claim] if claim in riders else ["new"],
-                                                      ev["sender"], riders, self.add_rider), reply_to=target)
+        if confirm:
+            del reqs.confirms[target]
+            reqs.save()
+            if approves(key) and confirm["req"] in reqs.open:
+                self.mx.notice(room, reqs.link(confirm["req"], confirm["name"], ev["sender"], self.add_rider),
+                               reply_to=target)
+                self.settle_requests()
+            elif not approves(key):
+                self.mx.notice(room, f"OK, not adding {confirm['name']}.", reply_to=target)
+            return True
+        if approves(key):
+            self.act_on_request(room, target, [reqs.open[target]["claim"]], ev["sender"], target)
         else:
-            trouble = self.requests.deny(target, ev["sender"])
+            trouble = reqs.deny(target, ev["sender"])
             if trouble:
                 self.mx.notice(room, trouble, reply_to=target)
-        try:
-            self.link_requests()
-        except Exception as e:
-            log(f"link requests failed: {e!r}")
+            self.settle_requests()
         return True
 
     def phone_uploads(self):
