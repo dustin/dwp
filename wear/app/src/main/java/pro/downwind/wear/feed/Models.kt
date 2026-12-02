@@ -48,6 +48,8 @@ data class SpotFeed(
     val buoys: List<Buoy>? = null,
     /** Kīhei: the Wailea cam's water motion and vision read. */
     val water: Water? = null,
+    /** Who's going, went and how it was, for today's runs (Runs.kt). */
+    val people: People? = null,
 ) {
     /** The station that leads the page (Kīhei; Hoʻokipa), when it's reporting. */
     val lead: Station? get() = stations.firstOrNull()

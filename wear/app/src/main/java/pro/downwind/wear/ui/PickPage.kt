@@ -20,7 +20,9 @@ import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.ForecastHour
 import pro.downwind.wear.feed.Pick
 import pro.downwind.wear.feed.PickOption
+import pro.downwind.wear.feed.People
 import pro.downwind.wear.feed.kn
+import java.time.Instant
 
 /**
  * Today's pick, as the hub's card shows it: the spot, its rideable window,
@@ -28,7 +30,7 @@ import pro.downwind.wear.feed.kn
  * The app opens on it. Mirrors watch/Shared/PickView.swift.
  */
 @Composable
-fun PickPage(pick: Pick?, hours: List<ForecastHour>, status: FetchStatus) {
+fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Instant, status: FetchStatus) {
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = rememberScalingLazyListState(),
@@ -68,6 +70,11 @@ fun PickPage(pick: Pick?, hours: List<ForecastHour>, status: FetchStatus) {
                     else -> Text("No forecast for today yet", color = Secondary, fontSize = 12.sp)
                 }
             }
+        }
+        val spot = pick?.spot
+        val w = pick?.window
+        if (spot != null && w != null) {
+            item { RunCard(spot, people, FeedTime.clock(w.from), now) }
         }
     }
 }

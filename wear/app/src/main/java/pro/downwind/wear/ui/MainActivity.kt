@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import pro.downwind.wear.Pages
+import pro.downwind.wear.Runs
 import pro.downwind.wear.Updates
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.Pick
@@ -69,6 +70,7 @@ class MainActivity : ComponentActivity() {
                 }
                 while (isActive) {
                     store.refresh()
+                    Runs.get(this@MainActivity).flush() // anything still in the run outbox
                     delay(30_000)
                 }
             }
@@ -187,7 +189,13 @@ fun App(store: Store) {
             ) { i ->
                 if (i == 0) {
                     val pick = ui.pick
-                    PickPage(pick, pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList(), ui.status)
+                    PickPage(
+                        pick,
+                        pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList(),
+                        pick?.spot?.let { ui.feeds[it]?.people },
+                        ui.now,
+                        ui.status,
+                    )
                 } else {
                     val spot = order[i - 1]
                     SpotPage(spot, ui.feeds[spot], ui.now, ui.status)

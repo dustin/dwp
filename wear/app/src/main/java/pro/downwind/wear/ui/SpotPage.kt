@@ -120,6 +120,8 @@ fun SpotPage(spot: Spot, feed: SpotFeed?, now: Instant, status: FetchStatus) {
             // Off screen for a while: dim until the refresh lands.
             val dim = if (status.behind && status.loading) 0.4f else 1f
             item { Box(Modifier.alpha(dim)) { NowSection(feed, now) } }
+            item { Divider() }
+            item { RunCard(spot, feed.people, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
             feed.water?.let { w -> item { Divider() }; item { WaterSection(w, now) } }
             feed.tide?.let { t -> item { Divider() }; item { TideSection(t, now) } }
             feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, now) } }

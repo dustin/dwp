@@ -20,6 +20,12 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
 - The app opens on Today's pick (from `summary.json`), then the spots, the
   pick's first. There's a Today's pick tile and complication too; both go
   blank at HST midnight until the next day's pick arrives.
+- Runs today (going / went / ratings) is on each spot page and under
+  Today's pick. `feed/Runs.kt` holds the state and outbox logic (tested);
+  `Runs.kt` signs batches with the watch's own Ed25519 key (Tink), kept
+  with its seq counter encrypted under an Android Keystore key, and posts
+  them to `api.downwind.pro/v1/events` after each tap, while the app is
+  open and on daytime complication updates.
 - `tile/` holds a tile per spot (Kīhei wind, Maliko wind). Its timeline has
   an entry for every 5 minutes, so the age counts up and the reading greys
   at 15 minutes even between refreshes; the system asks again every 15.
