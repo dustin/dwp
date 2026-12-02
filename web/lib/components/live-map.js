@@ -123,6 +123,10 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   });
   map.addControl(new mapboxgl.AttributionControl({ compact: true }), 'top-left');
   map.addControl(new mapboxgl.NavigationControl({ showZoom: true, visualizePitch: false }), 'top-right');
+  // The map is made before the page puts it on screen, so it starts at the
+  // canvas's default size: follow the container's real size from then on.
+  const sizer = new ResizeObserver(() => map.resize());
+  sizer.observe(mapEl);
 
   const state = new Map(); // rider -> {session, spot, started, ended, points: Map(t -> point), marker}
   let me = null, meMarker = null, watchId = null;
@@ -270,6 +274,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   root.stop = () => {
     clearInterval(timer);
     clearInterval(ticker);
+    sizer.disconnect();
     if (watchId != null) navigator.geolocation.clearWatch(watchId);
     map.remove();
   };
