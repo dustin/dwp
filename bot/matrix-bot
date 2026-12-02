@@ -226,6 +226,7 @@ HELP_PEOPLE = [
     ("!refuse 2924ab", "turn down the name it claimed"),
     ("!hide 2924ab app review", "leave it out of what everyone else sees (it still sees its own)"),
     ("!unhide 2924ab", "count it again"),
+    ("(a reply to a 📱 request) walter", "link that device to Walter; \"new\" adds them as a new rider; 👎 refuses"),
 ]
 HELP_ALERTS = [
     ("!alerts runs off", "stop new-run posts from the 16:00, 18:00 and 23:00 syncs in this room"),
@@ -1153,6 +1154,67 @@ class Bot:
             if self.on(room, key):
                 self.mx.send(room, content)
 
+    def link_requests(self):
+        """Post each name an app claims to the main room, and settle the
+        ones that were answered or expired (app_people.Requests)."""
+        if not app_people.enabled():
+            return
+        if not hasattr(self, "requests"):
+            self.requests = app_people.Requests(os.path.join(self.args.state_dir, "link-requests.json"))
+        room = self.rooms[0]
+        self.requests.check(lambda text: self.mx.notice(room, text),
+                            lambda mid, text: self.mx.edit(room, mid, text))
+
+    def request_for(self, room, event_id):
+        reqs = getattr(self, "requests", None)
+        return room == self.rooms[0] and reqs is not None and event_id in reqs.open
+
+    def answer_request(self, room, ev):
+        """A reply to a link request: a rider, "new" or "new <name>", from a
+        room admin. Whether ev was one."""
+        c = ev.get("content", {})
+        target = c.get("m.relates_to", {}).get("m.in_reply_to", {}).get("event_id")
+        if not target or not self.request_for(room, target):
+            return False
+        eid = ev["event_id"]
+        if not self.room_admin(room, ev["sender"]):
+            self.mx.notice(room, "Only room admins can link devices.", reply_to=eid)
+            return True
+        # Drop the quoted original a reply carries ("> ..." lines).
+        body = "\n".join(l for l in c.get("body", "").splitlines() if not l.startswith(">")).strip()
+
+        def add_rider(name):
+            ok, out = run(["duckdb", "--init", "quack-init.sql", "-c",
+                           f"use dwp; insert into riders(rider) values ({sql_str(name)});"], cwd=DWP_DB_DIR)
+            return None if ok else tail(out)
+
+        self.mx.notice(room, self.requests.answer(target, body.split(), ev["sender"], self.riders(), add_rider),
+                       reply_to=eid)
+        try:
+            self.link_requests()  # edit the request to say how it ended
+        except Exception as e:
+            log(f"link requests failed: {e!r}")
+        return True
+
+    def deny_request(self, room, ev):
+        """A room admin's 👎 on a link request refuses it."""
+        rel = ev.get("content", {}).get("m.relates_to", {})
+        target = rel.get("event_id")
+        if not target or not self.request_for(room, target):
+            return False
+        if (rel.get("key") or "").replace("\ufe0f", "") not in app_people.DENY:
+            return True
+        if not self.room_admin(room, ev["sender"]):
+            return True
+        trouble = self.requests.deny(target, ev["sender"])
+        if trouble:
+            self.mx.notice(room, trouble, reply_to=target)
+        try:
+            self.link_requests()
+        except Exception as e:
+            log(f"link requests failed: {e!r}")
+        return True
+
     def phone_uploads(self):
         """Import GPX files shared to the phone app (phone_uploads.py), in
         the background, looking at most every UPLOAD_EVERY seconds."""
@@ -1301,13 +1363,16 @@ class Bot:
                                  "unencrypted rooms.")
             return
         if ev.get("type") == "m.reaction":
-            if not self.accept(room, ev) and not self.approve_delete(room, ev):
+            if not self.deny_request(room, ev) and not self.accept(room, ev) \
+                    and not self.approve_delete(room, ev):
                 self.approve(room, ev)
             return
         if ev.get("type") != "m.room.message" or "m.relates_to" in c and \
                 c["m.relates_to"].get("rel_type") == "m.replace":
             return
         eid, sender = ev["event_id"], ev["sender"]
+        if self.answer_request(room, ev):
+            return
         rider = self.args.users.get(sender)
         text = unalias(c.get("body", "").strip()) if c.get("msgtype") == "m.text" else ""
         hits = ambiguous(text)
@@ -1921,6 +1986,10 @@ def main(argv=None):
             bot.scheduled_sync()
         except Exception as e:
             log(f"scheduled sync failed: {e!r}")
+        try:
+            bot.link_requests()
+        except Exception as e:
+            log(f"link requests failed: {e!r}")
         try:
             bot.phone_uploads()
         except Exception as e:

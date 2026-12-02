@@ -170,6 +170,7 @@ def handler(db_path, token, limiter, reads_only=False):
                 except ValueError:
                     return self.reply(400, {"error": "days is a number"})
                 since = (datetime.now(run_events.HST) - timedelta(days=days)).isoformat(timespec="seconds")
+                run_events.expire(db())
                 return self.reply(200, {"people": run_events.people(db(), None if days <= 0 else since)})
             try:
                 last = int(q.get("after", ["0"])[0])

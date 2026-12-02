@@ -36,6 +36,9 @@ final class RunLogTests: XCTestCase {
         XCTAssertEqual(log.shownAccount?.why, "that name is reserved")
         log.heard(nil) // an older server says nothing: keep what we had
         XCTAssertEqual(log.account?.status, "refused")
+        log.heard(Account(name: "walter", status: "expired", why: "nobody answered; ask again"))
+        log.claimName("walter") // an expired ask can be made again
+        XCTAssertEqual(log.claim, "walter")
         let old = try! JSONDecoder().decode(RunLog.self, from: Data(#"{"pending":[],"mine":{}}"#.utf8))
         XCTAssertNil(old.account)
     }

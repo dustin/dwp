@@ -80,7 +80,8 @@ public struct RunBatch: Codable, Sendable {
 }
 
 /// Where this device's name stands, from every ack: pending until a room
-/// admin links it to that rider, then linked (or refused, with why).
+/// admin links it to that rider, then linked (or refused, with why, or
+/// expired after 24 h unanswered: ask again).
 public struct Account: Codable, Sendable, Equatable {
     public var name: String?
     public var status: String?
@@ -203,7 +204,7 @@ public struct RunLog: Codable, Sendable {
     /// Ask to be known as `name`: it goes with the next send, events or not.
     public mutating func claimName(_ name: String) {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !n.isEmpty, n != account?.name || account?.status == "refused" else { return }
+        guard !n.isEmpty, n != account?.name || account?.status == "refused" || account?.status == "expired" else { return }
         claim = n
     }
 

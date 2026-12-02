@@ -44,6 +44,7 @@ struct AccountView: View {
         case "linked": return "You're \(name)."
         case "pending": return "Asked to be \(name); waiting for approval."
         case "refused": return "\(name): \(a.why ?? "not approved")."
+        case "expired": return "Nobody answered about \(name). Save to ask again."
         default: return "Asking to be \(name)…"
         }
     }

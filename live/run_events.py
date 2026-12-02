@@ -68,7 +68,9 @@ CREATE TABLE IF NOT EXISTS people(       -- what we know about a person (the bot
   rider TEXT,                            -- the dwp rider this device is linked to
   claim TEXT,                            -- the name the app asked for, until linked or refused
   refused TEXT,                          -- a claim that was turned down
-  vouched_by TEXT                        -- the phone that said this is its watch; links follow it
+  vouched_by TEXT,                       -- the phone that said this is its watch; links follow it
+  claimed TEXT,                          -- when the claim came in; it expires after CLAIM_TTL
+  why TEXT                               -- why refused: "not approved", "expired"
 );
 CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_uploads.py)
   id TEXT PRIMARY KEY,                   -- the app's UUID, so a resend finds the first
@@ -86,7 +88,8 @@ CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_up
 );
 CREATE INDEX IF NOT EXISTS uploads_state ON uploads(state);
 """
-PEOPLE_COLUMNS = ("rider", "claim", "refused", "vouched_by")  # added after people first shipped
+PEOPLE_COLUMNS = ("rider", "claim", "refused", "vouched_by", "claimed", "why")
+CLAIM_TTL = timedelta(hours=24)  # a claim nobody answers expires; the app can ask again  # added after people first shipped
 
 # Names that can't be claimed: they're (or may become) downwind.pro hosts.
 RESERVED = {"api", "www", "hub", "admin", "root", "mail", "live", "cams", "cam", "db", "cdn", "static",
@@ -196,6 +199,7 @@ def accept(db, body, sig_b64, now=None):
             _claim(db, person, claim.strip().lower(), received)
         for d in devices:
             _vouch(db, person, d, received)
+    expire(db, now)
     acked = db.execute("SELECT max(seq) FROM events WHERE person = ?", (person,)).fetchone()[0]
     return {"acked": acked or 0, "account": account(db, person)}
 
@@ -212,16 +216,28 @@ def name_problem(name):
 def _claim(db, person, name, when):
     # A bad name is answered in the ack, never by refusing the batch, so a
     # claim can't cost the events that came with it.
-    p = db.execute("SELECT rider, claim, refused FROM people WHERE person = ?", (person,)).fetchone()
+    p = db.execute("SELECT rider, claim, refused, why FROM people WHERE person = ?", (person,)).fetchone()
     if p and name == p["rider"]:  # back to the name it has: drop any other ask
-        db.execute("UPDATE people SET claim = NULL, refused = NULL, changed = ? WHERE person = ?", (when, person))
+        db.execute("UPDATE people SET claim = NULL, refused = NULL, why = NULL, changed = ? WHERE person = ?",
+                   (when, person))
         return
-    if p and (name == p["claim"] or (name == p["refused"] and not p["claim"])):
-        return
-    db.execute("INSERT INTO people(person, claim, refused, changed) VALUES (?, ?, ?, ?)"
-               " ON CONFLICT(person) DO UPDATE SET claim = excluded.claim, refused = excluded.refused,"
-               " changed = excluded.changed",
-               (person, None if name_problem(name) else name, name if name_problem(name) else None, when))
+    if p and (name == p["claim"] or (name == p["refused"] and not p["claim"] and p["why"] != "expired")):
+        return  # already asked, or already turned down (an expired one can ask again)
+    bad = name_problem(name)
+    db.execute("INSERT INTO people(person, claim, claimed, refused, why, changed) VALUES (?, ?, ?, ?, ?, ?)"
+               " ON CONFLICT(person) DO UPDATE SET claim = excluded.claim, claimed = excluded.claimed,"
+               " refused = excluded.refused, why = excluded.why, changed = excluded.changed",
+               (person, None if bad else name, None if bad else when, name if bad else None, bad, when))
+
+
+def expire(db, now=None):
+    """Turn claims nobody answered within CLAIM_TTL into expired ones."""
+    now = now or datetime.now(timezone.utc)
+    cutoff = (now - CLAIM_TTL).astimezone(HST).isoformat(timespec="seconds")
+    when = now.astimezone(HST).isoformat(timespec="seconds")
+    with db:
+        db.execute("UPDATE people SET refused = claim, why = 'expired', claim = NULL, changed = ?"
+                   " WHERE claim IS NOT NULL AND claimed < ?", (when, cutoff))
 
 
 def _vouch(db, phone, device, when):
@@ -244,14 +260,16 @@ def _vouch(db, phone, device, when):
 def account(db, person):
     """Where this device stands: {name, status} with status linked,
     pending or refused (and why), or {} if it never claimed a name."""
-    p = db.execute("SELECT rider, claim, refused FROM people WHERE person = ?", (person,)).fetchone()
+    p = db.execute("SELECT rider, claim, refused, why FROM people WHERE person = ?", (person,)).fetchone()
     if not p:
         return {}
     if p["claim"]:
         return {"name": p["claim"], "status": "pending"}
     if p["refused"]:
+        if p["why"] == "expired":
+            return {"name": p["refused"], "status": "expired", "why": "nobody answered; ask again"}
         return {"name": p["refused"], "status": "refused",
-                "why": name_problem(p["refused"]) or "not approved"}
+                "why": p["why"] or name_problem(p["refused"]) or "not approved"}
     if p["rider"]:
         return {"name": p["rider"], "status": "linked"}
     return {}
@@ -344,9 +362,9 @@ def change(db, person, action, rider=None, note=None, now=None):
     person = find_person(db, person)
     when = (now or datetime.now(timezone.utc)).astimezone(HST).isoformat(timespec="seconds")
     sets = {"hide": "hidden = 1", "unhide": "hidden = 0",
-            "link": "rider = :rider, claim = NULL, refused = NULL",
+            "link": "rider = :rider, claim = NULL, refused = NULL, why = NULL",
             "unlink": "rider = NULL",
-            "refuse": "refused = coalesce(claim, refused), claim = NULL"}[action]
+            "refuse": "refused = coalesce(claim, refused), claim = NULL, why = 'not approved'"}[action]
     with db:
         db.execute("BEGIN IMMEDIATE")
         db.execute("INSERT OR IGNORE INTO people(person, changed) VALUES (:person, :when)",
@@ -369,7 +387,8 @@ def people(db, since=None):
         " group_concat(DISTINCT run) AS runs FROM events GROUP BY person),"
         " everyone AS (SELECT person FROM ev UNION SELECT person FROM people)"
         " SELECT x.person, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,"
-        " coalesce(p.hidden, 0) AS hidden, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.changed"
+        " coalesce(p.hidden, 0) AS hidden, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.claimed, p.why,"
+        " p.changed"
         " FROM everyone x LEFT JOIN ev USING (person) LEFT JOIN people p USING (person)"
         " ORDER BY coalesce(ev.last, p.changed) DESC")
     out = [dict(r) for r in rows]

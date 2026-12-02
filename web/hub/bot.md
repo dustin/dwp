@@ -165,6 +165,13 @@ own plans but nobody else counts it.
 | `!hide 2924ab app review` | Leave it out of what everyone else sees |
 | `!unhide 2924ab` | Count it again |
 
+When an app asks for a name, the bot posts it in the main room as its own
+📱 request. Reply to it with a rider's name to link that device, `new` to add
+them as a new rider under the name they asked for (`new <name>` for another),
+or react 👎 to refuse. A request nobody answers expires after 24 hours and
+the app can ask again; the bot edits the request to say how it ended. A new
+rider's own site (`<name>.downwind.pro`) still needs adding on the server.
+
 A device is any 4 or more characters of its hash from `!people`. An iPhone
 vouches for its paired Apple Watch, so linking the phone links the watch too.
 

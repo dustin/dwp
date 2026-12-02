@@ -137,6 +137,19 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(self.send(a, claim="dustin2")["account"]["status"], "refused")  # no re-ask
         self.assertEqual(self.send(a, claim="dustin")["account"], {"name": "dustin", "status": "linked"})
 
+    def test_claims_expire(self):
+        a = Device()
+        self.send(a, claim="walter")
+        rv.expire(self.db, NOW + timedelta(hours=23))
+        self.assertEqual(rv.account(self.db, rv.person_of(a.key)[0])["status"], "pending")
+        rv.expire(self.db, NOW + timedelta(hours=25))
+        self.assertEqual(rv.account(self.db, rv.person_of(a.key)[0]),
+                         {"name": "walter", "status": "expired", "why": "nobody answered; ask again"})
+        self.assertEqual(self.send(a, claim="walter")["account"]["status"], "pending")  # asks again
+        listed = rv.people(self.db)[0]
+        self.assertEqual((listed["claim"], listed["why"]), ("walter", None))
+        self.assertTrue(listed["claimed"])
+
     def test_bad_claims_keep_the_events(self):
         a = Device()
         for name, why in (("api", "that name is reserved"), ("x", "2-20 letters, digits or -, starting with a letter")):
