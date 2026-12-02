@@ -7,7 +7,9 @@ import android.util.Base64
 import com.google.crypto.tink.subtle.Ed25519Sign
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -17,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import pro.downwind.wear.feed.Ack
+import pro.downwind.wear.feed.FeedClient
 import pro.downwind.wear.feed.MyRun
 import pro.downwind.wear.feed.RunBatch
 import pro.downwind.wear.feed.RunClock
@@ -94,6 +97,24 @@ class Runs private constructor(context: Context) {
         if (send) flush()
     }
 
+    /**
+     * Send what's waiting in the background; the caller never waits on the
+     * network. A failure tries again in a minute while there's anything left.
+     */
+    fun kick() {
+        scope.launch { flush() }
+    }
+
+    private var retry: Job? = null
+
+    private fun retryLater() {
+        if (retry?.isActive == true) return
+        retry = scope.launch {
+            delay(60_000)
+            flush()
+        }
+    }
+
     /** Send what's waiting, a batch at a time. Failures keep it for later. */
     suspend fun flush() {
         if (!sendLock.tryLock()) return
@@ -108,7 +129,7 @@ class Runs private constructor(context: Context) {
                 if (batch.isEmpty()) return
                 val body = runJson.encodeToString(RunBatch.serializer(), RunBatch(id.publicKey, batch)).toByteArray()
                 val sig = Base64.encodeToString(Ed25519Sign(id.privateKey).sign(body), Base64.NO_WRAP)
-                val (status, text) = post(body, sig) ?: return
+                val (status, text) = post(body, sig) ?: return retryLater()
                 lock.withLock {
                     when (status) {
                         200 -> {
@@ -120,7 +141,7 @@ class Runs private constructor(context: Context) {
                             if (issued != cur.seq) identity.save(cur.copy(seq = issued))
                         }
                         400, 413 -> state.value = state.value.refused(batch) // wrong in itself: resending won't help
-                        else -> return // 429, 5xx, nginx down: later
+                        else -> return retryLater() // 429, 5xx, nginx down: later
                     }
                     save()
                 }
@@ -136,8 +157,8 @@ class Runs private constructor(context: Context) {
             try {
                 conn.requestMethod = "POST"
                 conn.doOutput = true
-                conn.connectTimeout = 20_000
-                conn.readTimeout = 20_000
+                conn.connectTimeout = FeedClient.TIMEOUT_MS
+                conn.readTimeout = FeedClient.TIMEOUT_MS
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("X-Signature", sig)
                 conn.outputStream.use { it.write(body) }

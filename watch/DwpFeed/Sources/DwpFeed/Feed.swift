@@ -3,16 +3,29 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Fetches the watch files from the CDN in front of the bucket.
+/// Fetches the watch files from the CDN in front of the bucket, and keeps
+/// the last good copy of each on disk so a fresh start (app or complication)
+/// has something to show at once, with its age, while it fetches.
 public struct FeedClient: Sendable {
     public static let defaultBase = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/live/watch/")!
+    /// Short, so a server that's down costs a few seconds, not a stuck screen.
+    public static let timeout: TimeInterval = 4
 
     public var base: URL
     public var session: URLSession
+    /// Where the last good files go; nil keeps nothing.
+    public var cacheDir: URL?
 
-    public init(base: URL = FeedClient.defaultBase, session: URLSession = .shared) {
+    public static var defaultCacheDir: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("feed", isDirectory: true)
+    }
+
+    public init(base: URL = FeedClient.defaultBase, session: URLSession = .shared,
+                cacheDir: URL? = FeedClient.defaultCacheDir) {
         self.base = base
         self.session = session
+        self.cacheDir = cacheDir
     }
 
     public func spot(_ spot: Spot) async throws -> SpotFeed {
@@ -23,15 +36,30 @@ public struct FeedClient: Sendable {
         try await get("summary.json")
     }
 
+    /// The last good copy on disk, however old (the views show its age).
+    public func cachedSpot(_ spot: Spot) -> SpotFeed? { cached("\(spot.rawValue).json") }
+
+    public func cachedSummary() -> Summary? { cached("summary.json") }
+
     func get<T: Decodable>(_ name: String) async throws -> T {
         var req = URLRequest(url: base.appendingPathComponent(name))
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        req.timeoutInterval = 20
+        req.timeoutInterval = Self.timeout
         let (data, resp) = try await session.data(for: req)
         if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
             throw FeedError.status(http.statusCode)
         }
-        return try JSONDecoder().decode(T.self, from: data)
+        let value = try JSONDecoder().decode(T.self, from: data)
+        if let dir = cacheDir {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? data.write(to: dir.appendingPathComponent(name), options: .atomic)
+        }
+        return value
+    }
+
+    func cached<T: Decodable>(_ name: String) -> T? {
+        guard let dir = cacheDir, let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: data)
     }
 }
 

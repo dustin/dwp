@@ -28,13 +28,21 @@ struct WindEntry: TimelineEntry {
 struct Provider: TimelineProvider {
     let spot: Spot
 
+    /// Fresh if the CDN answers within its short timeout, else the last good
+    /// copy on disk (the complication shows its age).
+    static func feed(_ spot: Spot) async -> SpotFeed? {
+        let client = FeedClient()
+        if let f = try? await client.spot(spot) { return f }
+        return client.cachedSpot(spot)
+    }
+
     func placeholder(in context: Context) -> WindEntry {
         WindEntry(date: Date(), spot: spot, feed: nil, preview: true)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (WindEntry) -> Void) {
         Task {
-            let feed = try? await FeedClient().spot(spot)
+            let feed = await Self.feed(spot)
             completion(WindEntry(date: Date(), spot: spot, feed: feed, preview: context.isPreview))
         }
     }
@@ -42,7 +50,7 @@ struct Provider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<WindEntry>) -> Void) {
         Task {
             let now = Date()
-            let feed = try? await FeedClient().spot(spot)
+            let feed = await Self.feed(spot)
             // Extra entries redraw the staleness (dimmed past 15 min, hidden
             // past an hour) even if the next reload is late.
             let entries = [0, 10, 15, 20, 30, 45, 60].map {
@@ -200,16 +208,22 @@ struct PickEntry: TimelineEntry {
 }
 
 struct PickProvider: TimelineProvider {
+    static func pick() async -> Pick? {
+        let client = FeedClient()
+        if let s = try? await client.summary() { return s.pick }
+        return client.cachedSummary()?.pick
+    }
+
     func placeholder(in context: Context) -> PickEntry { PickEntry(date: Date(), pick: nil) }
 
     func getSnapshot(in context: Context, completion: @escaping (PickEntry) -> Void) {
-        Task { completion(PickEntry(date: Date(), pick: try? await FeedClient().summary().pick)) }
+        Task { completion(PickEntry(date: Date(), pick: await PickProvider.pick())) }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<PickEntry>) -> Void) {
         Task {
             let now = Date()
-            let pick = try? await FeedClient().summary().pick
+            let pick = await PickProvider.pick()
             // Hourly entries so a window that's passed, or a new day, redraws.
             let entries = (0...3).map { PickEntry(date: now.addingTimeInterval(Double($0) * 3600), pick: pick) }
             completion(Timeline(entries: entries, policy: .after(FeedTime.nextFetch(after: now, every: 30 * 60))))

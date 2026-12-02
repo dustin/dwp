@@ -37,7 +37,7 @@ export function ratingCard(r, side) {
   </div>`;
 }
 
-// Today's runs from the watch and phone apps (fetchRunCounts): per start
+// Today's runs from the watch and phone apps (runCountsFeed): per start
 // hour, the going times (×n when several), how many went and their
 // average rating out of 10.
 export function runsCard(runs) {

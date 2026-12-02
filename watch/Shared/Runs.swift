@@ -48,7 +48,25 @@ final class Runs: ObservableObject {
         guard id.save() else { return }
         log.record(cmd, run: run, at: at, score: score, seq: id.seq, now: now)
         save()
+        kick()
+    }
+
+    /// Send what's waiting without anyone waiting on it.
+    func kick() {
         Task { await flush() }
+    }
+
+    private var retry: Task<Void, Never>?
+
+    /// A failed send tries again in a minute (while the app runs) until the
+    /// outbox is empty; app returns and background refreshes also send.
+    private func retryLater() {
+        guard retry == nil else { return }
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            self?.retry = nil
+            await self?.flush()
+        }
     }
 
     /// Send what's waiting, a batch at a time. Failures keep it for later.
@@ -65,11 +83,11 @@ final class Runs: ObservableObject {
             var req = URLRequest(url: Self.api)
             req.httpMethod = "POST"
             req.httpBody = body
-            req.timeoutInterval = 20
+            req.timeoutInterval = FeedClient.timeout
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
             guard let got = try? await URLSession.shared.data(for: req),
-                  let status = (got.1 as? HTTPURLResponse)?.statusCode else { return }
+                  let status = (got.1 as? HTTPURLResponse)?.statusCode else { return retryLater() }
             let data = got.0
             switch status {
             case 200:
@@ -82,7 +100,7 @@ final class Runs: ObservableObject {
             case 400, 413:
                 log.refused(batch) // wrong in itself: resending won't help
             default:
-                return // 429, 5xx, nginx down: later
+                return retryLater() // 429, 5xx, nginx down: later
             }
             save()
         }

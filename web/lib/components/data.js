@@ -469,17 +469,35 @@ export async function fetchLiveWind() {
 // Today's runs at a watch spot (kihei, maliko) from the watch feed: who
 // said they're going (start times), who went, and their ratings, as
 // [{run, hour, going: [{at, n}], went, didntGo, rated: {n, avg} | null}]
-// by start hour. Only today's (HST) runs, so a stale feed shows none.
-// null if the feed is missing or unreadable.
-export async function fetchRunCounts(spot) {
+// by start hour (runCountsFeed below). Only today's (HST) runs.
+const todaysRuns = runs => {
+  const today = new Date(Date.now() - 10 * 3600e3).toISOString().slice(0, 10);
+  return runs.filter(d => d.run.startsWith(`${today}/`));
+};
+
+// All the runs in the feed's people, or null when it can't be had within a
+// few seconds: a slow or down server must never hold up the page.
+async function fetchPeopleRuns(spot) {
   try {
-    const r = await fetch(`https://${DATAHOST}/live/watch/${spot}.json`, {cache: 'no-cache'});
+    const r = await fetch(`https://${DATAHOST}/live/watch/${spot}.json`, {cache: 'no-cache', signal: AbortSignal.timeout(4000)});
     if (!r.ok) return null;
     const {people} = await r.json();
-    const today = new Date(Date.now() - 10 * 3600e3).toISOString().slice(0, 10);
-    return (people?.runs ?? []).filter(d => d.run.startsWith(`${today}/`));
+    return people?.runs ?? [];
   } catch {
     return null;
+  }
+}
+
+// Today's run counts every minute (while the page is visible), on their own
+// so they never hold up the wind cards; a failed fetch keeps the last good
+// counts (null only if there never were any).
+export async function* runCountsFeed(spot, every = 60e3) {
+  let last = null;
+  while (true) {
+    last = (await fetchPeopleRuns(spot)) ?? last;
+    yield last && todaysRuns(last);
+    do await new Promise(resolve => setTimeout(resolve, every));
+    while (document.hidden);
   }
 }
 

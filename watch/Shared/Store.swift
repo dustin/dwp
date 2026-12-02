@@ -19,6 +19,15 @@ final class Store: ObservableObject {
     private let client = FeedClient()
     private var ticker: Task<Void, Never>?
 
+    /// Start from the last good files on disk, so there's something (with
+    /// its age) on screen before the first fetch comes back or times out.
+    init() {
+        for spot in Spot.allCases {
+            if let f = client.cachedSpot(spot) { feeds[spot] = f }
+        }
+        summary = client.cachedSummary()
+    }
+
     /// Today's pick, when it's for today.
     func pick(now: Date) -> Pick? {
         guard let p = summary?.pick, p.isToday(now) else { return nil }
@@ -64,11 +73,13 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Refresh now and every 30 s until stop().
+    /// Refresh now and every 30 s until stop(). Each tick also nudges the
+    /// run outbox, in the background.
     func start() {
         guard ticker == nil else { return }
         ticker = Task { [weak self] in
             while !Task.isCancelled {
+                Runs.shared.kick()
                 await self?.refresh()
                 try? await Task.sleep(for: .seconds(30))
             }

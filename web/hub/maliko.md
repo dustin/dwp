@@ -49,7 +49,7 @@ display(surfAlertBanner(await fetchSurfAlerts("maliko")));
 
 ```js
 import * as fmt from "./components/formatters.js";
-import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, fetchRunCounts, fetchCamReadings, fetchWindForecast, fetchSwellPartitionWindow, fetchSwellSpectrumWindow, fetchBuoySnapshot, runBuoySnapshots} from "./components/data.js";
+import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, runCountsFeed, fetchCamReadings, fetchWindForecast, fetchSwellPartitionWindow, fetchSwellSpectrumWindow, fetchBuoySnapshot, runBuoySnapshots} from "./components/data.js";
 import {forecastCard, finishCard} from "./components/forecast.js";
 import {ratingCard, runsCard, stationCard, similarRuns, similarRunsCard, similarBuoyRuns, BUOY_LIMITS, camCard} from "./components/conditions.js";
 import {tideCardData, tideCard} from "./components/tides.js";
@@ -71,15 +71,16 @@ const HOURS = 6;
 const BUOY_LOOKBACK_DAYS = 7;
 
 async function loadWind() {
-  const [live, runs] = await Promise.all([fetchLiveWind(), fetchRunCounts("maliko")]);
+  const live = await fetchLiveWind();
   const since = Date.now() - HOURS * 3600e3;
   const stations = await Promise.all(STATIONS.map(async s => {
     const rows = live?.stations[s.site]?.filter(d => d.ts >= since) ?? [];
     if (rows.length && Date.now() - rows.at(-1).ts < LIVE_STALE) return {...s, rows, live: true};
     return fetchRecentWind(s.site, HOURS).then(rows => ({...s, rows})).catch(() => ({...s, rows: []}));
   }));
-  return {stations, runs, rating: live?.rating ?? null};
+  return {stations, rating: live?.rating ?? null};
 }
+const runsNow = runCountsFeed("maliko");
 const windNow = (async function* () {
   while (true) {
     yield await loadWind();
@@ -133,7 +134,7 @@ const waimeaSnap = waimeaReadings.length ? await fetchBuoySnapshot(waimeaReading
 ```
 
 ```js
-const {stations, runs, rating} = windNow;
+const {stations, rating} = windNow;
 const station = stations[0];
 const top = station.rows.at(-1);
 ```
@@ -175,7 +176,7 @@ function buoyCard(readings, {snap = null, site = "pauwela", name = "Pauwela buoy
 
 <div class="grid grid-cols-1 spot-col">${ratingCard(rating, "ns")}</div>
 
-<div class="grid grid-cols-1 spot-col">${runsCard(runs)}</div>
+<div class="grid grid-cols-1 spot-col">${runsCard(runsNow)}</div>
 
 <div class="grid grid-cols-1 spot-col">${(() => {
   // Same scales, one above the other, as on the Kīhei page.

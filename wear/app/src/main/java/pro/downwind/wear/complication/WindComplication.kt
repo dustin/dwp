@@ -49,8 +49,9 @@ abstract class WindComplication(private val spot: Spot) : SuspendingTimelineComp
         val now = Instant.now()
         // Overnight, no fetch: only what the app or a tile last got.
         val lead = FeedCache.recent(spot, fetch = Daylight.on(now))?.lead
-        // Daytime updates also send any run events still waiting.
-        if (Daylight.on(now)) Runs.get(this).flush()
+        // Daytime updates also send any run events still waiting, without
+        // holding up the complication.
+        if (Daylight.on(now)) Runs.get(this).kick()
         return Complications.timeline(spot, lead, request.complicationType, now, Pages.tap(this, spot.file))
     }
 

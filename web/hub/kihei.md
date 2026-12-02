@@ -46,7 +46,7 @@ display(surfAlertBanner(await fetchSurfAlerts()));
 
 ```js
 import * as fmt from "./components/formatters.js";
-import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, fetchRunCounts, fetchCamReadings, fetchCamImages, fetchWindForecast} from "./components/data.js";
+import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, runCountsFeed, fetchCamReadings, fetchCamImages, fetchWindForecast} from "./components/data.js";
 import {forecastCard, finishCard} from "./components/forecast.js";
 import {ratingCard, runsCard, stationCard, similarRuns, similarRunsCard, camCard, panoCard} from "./components/conditions.js";
 import {tideCardData, tideCard} from "./components/tides.js";
@@ -75,15 +75,16 @@ const LIVE_STALE = 15 * 60e3;
 const HOURS = 6;
 
 async function loadWind() {
-  const [live, runs] = await Promise.all([fetchLiveWind(), fetchRunCounts("kihei")]);
+  const live = await fetchLiveWind();
   const since = Date.now() - HOURS * 3600e3;
   const stations = await Promise.all(STATIONS.map(async s => {
     const rows = live?.stations[s.site]?.filter(d => d.ts >= since) ?? [];
     if (rows.length && Date.now() - rows.at(-1).ts < LIVE_STALE) return {...s, rows, live: true};
     return fetchRecentWind(s.site, HOURS).then(rows => ({...s, rows})).catch(() => ({...s, rows: []}));
   }));
-  return {stations, runs, rating: live?.rating ?? null, vision: live?.cams ?? {}};
+  return {stations, rating: live?.rating ?? null, vision: live?.cams ?? {}};
 }
+const runsNow = runCountsFeed("kihei");
 const windNow = (async function* () {
   while (true) {
     yield await loadWind();
@@ -115,7 +116,7 @@ const allRuns = (await Promise.all(RIDER_NAMES.map(async ([slug, name]) =>
 ```
 
 ```js
-const {stations, runs, rating, vision} = windNow;
+const {stations, rating, vision} = windNow;
 const top = stations[0].rows.at(-1);
 ```
 
@@ -127,7 +128,7 @@ const top = stations[0].rows.at(-1);
 
 <div class="grid grid-cols-1 kihei-col">${ratingCard(rating, "kihei")}</div>
 
-<div class="grid grid-cols-1 kihei-col">${runsCard(runs)}</div>
+<div class="grid grid-cols-1 kihei-col">${runsCard(runsNow)}</div>
 
 <div class="grid grid-cols-1 kihei-col">${(() => {
   // Same scales, one above the other, so the drop from top to bottom reads

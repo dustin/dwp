@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
                 }
                 while (isActive) {
                     store.refresh()
-                    Runs.get(this@MainActivity).flush() // anything still in the run outbox
+                    Runs.get(this@MainActivity).kick() // anything still in the run outbox, in the background
                     delay(30_000)
                 }
             }
