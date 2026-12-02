@@ -1,0 +1,277 @@
+// Live tracking: everyone recording a run with the Downwind Pro watch app,
+// on one map (hub live.html). The watch posts its points to dwp-api every
+// 10 s (live/app_live.py); this polls GET /v1/live, which is public.
+//
+// Many riders at once, each in their own color: by their place in the
+// riders list (oldest first, so Dustin blue and Walter orange as on
+// versus.html), so a rider keeps their color across reloads. The viewer's own position can be
+// shown too, from the browser, with the distance and bearing to each rider;
+// it never leaves the browser.
+
+import { html } from 'npm:htl';
+import * as hst from './hst.js';
+import { mapboxgl, mapStyle, setAccessToken, whenStyleReady } from './gl-map.js';
+
+export const LIVE_API = 'https://api.downwind.pro/v1/live';
+const POLL_MS = 10e3;
+const FULL_EVERY = 12; // every 2 min, reload whole trails to fill in catch-up batches
+const GAP_S = 60; // a longer gap in a trail is left as a gap
+const QUIET_S = 60; // no point for this long: "no signal"
+const COLORS = ['#3b82f6', '#e8743b', '#22c55e', '#a855f7', '#eab308', '#ec4899', '#14b8a6', '#f43f5e'];
+const ME_COLOR = '#0ea5e9';
+
+export function riderColor(rider, order = []) {
+  const i = order.indexOf(rider);
+  if (i >= 0) return COLORS[i % COLORS.length];
+  let h = 0;
+  for (const c of rider) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return COLORS[h % COLORS.length];
+}
+
+const R = 6371e3;
+const rad = d => (d * Math.PI) / 180;
+
+// Metres between two {lat, lon}.
+export function distance(a, b) {
+  const dφ = rad(b.lat - a.lat), dλ = rad(b.lon - a.lon);
+  const h = Math.sin(dφ / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dλ / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+// Degrees from a to b, 0 = north.
+export function bearing(a, b) {
+  const y = Math.sin(rad(b.lon - a.lon)) * Math.cos(rad(b.lat));
+  const x = Math.cos(rad(a.lat)) * Math.sin(rad(b.lat)) - Math.sin(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.cos(rad(b.lon - a.lon));
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+}
+
+const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+const compass = deg => COMPASS[Math.round(deg / 22.5) % 16];
+const clock = hst.timeFormat('%H:%M');
+
+// "12 s", "3 min", "1 h 5 min"
+export function ago(s) {
+  if (s < 60) return `${Math.max(0, Math.round(s))} s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
+}
+
+// Points from the API ([t, lat, lon, spd m/s, hr]) as objects.
+const asPoint = ([t, lat, lon, spd, hr]) => ({ t, lat, lon, spd, hr });
+
+// What a rider's card shows, from their points (oldest first).
+export function stats(points, now) {
+  const last = points.at(-1);
+  let dist = 0;
+  for (let i = 1; i < points.length; i++) dist += distance(points[i - 1], points[i]);
+  const recent = points.filter(p => p.t >= last.t - 300 && p.spd != null);
+  const hr = [...points].reverse().find(p => p.hr != null && p.t >= last.t - 30)?.hr ?? null;
+  return {
+    last,
+    age: now - last.t,
+    kmh: last.spd != null ? last.spd * 3.6 : null,
+    max5: recent.length ? Math.max(...recent.map(p => p.spd)) * 3.6 : null,
+    hr,
+    km: dist / 1000,
+    secs: last.t - points[0].t,
+  };
+}
+
+// The trail as line pieces, broken where the watch had no fix for GAP_S.
+export function trailLines(points) {
+  const lines = [];
+  let cur = [];
+  for (const p of points) {
+    if (cur.length && p.t - cur.at(-1).t > GAP_S) {
+      if (cur.length > 1) lines.push(cur.map(q => [q.lon, q.lat]));
+      cur = [];
+    }
+    cur.push(p);
+  }
+  if (cur.length > 1) lines.push(cur.map(q => [q.lon, q.lat]));
+  return lines;
+}
+
+export function liveMap({ riders: only = null, names = new Map(), fetchLive = null } = {}) {
+  setAccessToken();
+  const order = [...names.keys()];
+  const colorOf = rider => riderColor(rider, order);
+  const get = fetchLive ?? (async after => {
+    const q = new URLSearchParams({ after: String(after) });
+    if (only?.length) q.set('riders', only.join(','));
+    const r = await fetch(`${LIVE_API}?${q}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(`live: ${r.status}`);
+    return r.json();
+  });
+
+  const mapEl = html`<div class="live-map"></div>`;
+  const list = html`<div class="live-list"></div>`;
+  const status = html`<div class="live-status muted"></div>`;
+  const meBtn = html`<button class="live-me">Show where I am</button>`;
+  const root = html`<div class="live-app">${mapEl}<div class="live-panel">
+    <div class="live-head"><b>Live</b>${status}${meBtn}</div>${list}</div></div>`;
+
+  const map = new mapboxgl.Map({
+    container: mapEl,
+    style: mapStyle(),
+    center: [-156.45, 20.85],
+    zoom: 9.5,
+    attributionControl: false,
+    pitchWithRotate: false,
+    // The panel has the bottom of a phone's screen.
+    logoPosition: innerWidth >= 720 ? 'bottom-left' : 'top-left',
+  });
+  map.addControl(new mapboxgl.AttributionControl({ compact: true }), 'top-left');
+  map.addControl(new mapboxgl.NavigationControl({ showZoom: true, visualizePitch: false }), 'top-right');
+
+  const state = new Map(); // rider -> {session, spot, started, ended, points: Map(t -> point), marker}
+  let me = null, meMarker = null, watchId = null;
+  let after = 0, polls = 0, fitted = false, failed = false, serverNow = Date.now() / 1000;
+  let styled = false;
+  whenStyleReady(map, () => {
+    map.addSource('trails', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({ id: 'trails-casing', type: 'line', source: 'trails',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#000', 'line-opacity': 0.35, 'line-width': 6 } });
+    map.addLayer({ id: 'trails', type: 'line', source: 'trails',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': ['get', 'color'], 'line-width': 3.5 } });
+    styled = true;
+    draw();
+  });
+
+  function head(rider) {
+    const el = html`<div class="live-head-dot" style="--c:${colorOf(rider)}"><span>${names.get(rider) ?? rider}</span></div>`;
+    return new mapboxgl.Marker({ element: el, anchor: 'center' });
+  }
+
+  function merge(data) {
+    serverNow = data.now;
+    const seen = new Set();
+    for (const r of data.riders) {
+      seen.add(r.rider);
+      let s = state.get(r.rider);
+      if (!s || s.session !== r.session) {
+        s?.marker.remove();
+        s = { session: r.session, points: new Map(), marker: head(r.rider) };
+        state.set(r.rider, s);
+      }
+      Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended });
+      for (const p of r.points) s.points.set(p[0], asPoint(p));
+      for (const p of r.points) after = Math.max(after, p[0]);
+    }
+    if (polls % FULL_EVERY === 0) {
+      for (const [rider, s] of state) if (!seen.has(rider)) { s.marker.remove(); state.delete(rider); }
+    }
+  }
+
+  function sorted(s) {
+    return [...s.points.values()].sort((a, b) => a.t - b.t);
+  }
+
+  function draw() {
+    const features = [];
+    const cards = [];
+    for (const [rider, s] of [...state].sort(([a], [b]) => a.localeCompare(b))) {
+      const pts = sorted(s);
+      if (!pts.length) continue;
+      const color = colorOf(rider);
+      for (const line of trailLines(pts)) {
+        features.push({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: line } });
+      }
+      const st = stats(pts, serverNow);
+      s.marker.setLngLat([st.last.lon, st.last.lat]).addTo(map);
+      s.marker.getElement().classList.toggle('quiet', !s.ended && st.age > QUIET_S);
+      cards.push(card(rider, s, st, color));
+    }
+    if (styled) map.getSource('trails')?.setData({ type: 'FeatureCollection', features });
+    list.replaceChildren(...(cards.length ? cards : [html`<p class="muted">Nobody's live right now. This page fills in
+      when someone starts a run with the Downwind Pro watch app.</p>`]));
+    status.textContent = failed ? "Can't reach the live feed, retrying" : `${cards.length || 'none'} live · ${clock(new Date())}`;
+    // Fit once the page is on screen (the padding depends on the panel).
+    if (!fitted && features.length && root.isConnected && root.clientWidth) {
+      map.resize();
+      const b = new mapboxgl.LngLatBounds();
+      for (const f of features) for (const c of f.geometry.coordinates) b.extend(c);
+      if (me) b.extend([me.lon, me.lat]);
+      // Clear of the panel: on the left on a wide screen, along the bottom on a phone.
+      const wide = root.clientWidth >= 720;
+      const pad = wide ? { top: 60, bottom: 60, left: 380, right: 60 } : { top: 60, bottom: list.parentElement.offsetHeight + 30, left: 40, right: 50 };
+      map.fitBounds(b, { padding: pad, maxZoom: 14, duration: 0 });
+      fitted = true;
+    }
+  }
+
+  function card(rider, s, st, color) {
+    const where = me ? `${(distance(me, st.last) / 1000).toFixed(1)} km ${compass(bearing(me, st.last))} (${Math.round(bearing(me, st.last))}°) of you` : null;
+    const when = s.ended ? `ended ${clock(new Date(s.ended * 1000))}`
+      : st.age > QUIET_S ? `no signal for ${ago(st.age)}` : `${ago(st.age)} ago`;
+    const el = html`<div class="live-card" style="--c:${color}">
+      <div class="live-name"><i></i><b>${names.get(rider) ?? rider}</b>
+        <span class="muted">${s.spot ? ({ kihei: 'Kīhei', maliko: 'Maliko' })[s.spot] : ''} · ${when}</span></div>
+      <div class="live-nums">
+        <span><b>${st.kmh != null ? st.kmh.toFixed(1) : '–'}</b> km/h</span>
+        <span><b>${st.max5 != null ? st.max5.toFixed(1) : '–'}</b> max 5 min</span>
+        <span><b>${st.hr ?? '–'}</b> bpm</span>
+        <span><b>${st.km.toFixed(1)}</b> km</span>
+        <span><b>${ago(st.secs)}</b></span>
+      </div>
+      ${where ? html`<div class="muted">${where}</div>` : ''}
+    </div>`;
+    el.onclick = () => map.flyTo({ center: [st.last.lon, st.last.lat], zoom: Math.max(map.getZoom(), 13) });
+    return el;
+  }
+
+  async function poll() {
+    try {
+      const full = polls % FULL_EVERY === 0;
+      merge(await get(full ? 0 : after));
+      failed = false;
+    } catch (e) {
+      console.warn(e);
+      failed = true;
+    }
+    polls++;
+    draw();
+  }
+
+  meBtn.onclick = () => {
+    if (watchId != null) {
+      navigator.geolocation.clearWatch(watchId);
+      watchId = null;
+      me = null;
+      meMarker?.remove();
+      meBtn.textContent = 'Show where I am';
+      draw();
+      return;
+    }
+    if (!navigator.geolocation) {
+      meBtn.textContent = 'No location here';
+      return;
+    }
+    meBtn.textContent = 'Finding you…';
+    watchId = navigator.geolocation.watchPosition(pos => {
+      me = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+      meMarker ??= new mapboxgl.Marker({ element: html`<div class="live-me-dot" style="--c:${ME_COLOR}"></div>` });
+      meMarker.setLngLat([me.lon, me.lat]).addTo(map);
+      if (meBtn.textContent !== 'Hide me') fitted = false; // first fix: fit you in too
+      meBtn.textContent = 'Hide me';
+      draw();
+    }, err => {
+      meBtn.textContent = err.code === 1 ? 'Location not allowed' : "Can't find you";
+      watchId = null;
+    }, { enableHighAccuracy: true, maximumAge: 10e3 });
+  };
+
+  poll();
+  const timer = setInterval(poll, POLL_MS);
+  // Ages count up between polls.
+  const ticker = setInterval(() => { serverNow += 1; draw(); }, 1000);
+  root.stop = () => {
+    clearInterval(timer);
+    clearInterval(ticker);
+    if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    map.remove();
+  };
+  return root;
+}
