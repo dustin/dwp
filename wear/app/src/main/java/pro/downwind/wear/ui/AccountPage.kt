@@ -37,10 +37,11 @@ import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.Text
 import pro.downwind.wear.Runs
+import pro.downwind.wear.record.RunUploads
 import pro.downwind.wear.feed.Account
 
 /**
- * The name this watch goes by, on the last page. Saving asks for it with the
+ * The name this watch goes by, on the last page, and the runs recorded here. Saving asks for it with the
  * next send; a room admin links it to that rider (the bot's !link), and
  * until then the status says it's waiting. The device id is what the bot's
  * !people shows. Nothing here waits on the network. Mirrors
@@ -55,6 +56,9 @@ fun AccountPage() {
     LaunchedEffect(Unit) { name = runs.log.value.shownAccount?.name ?: "" }
     val deviceId by produceState<String?>(null) { value = runs.deviceId() }
     val save = { if (name.isNotBlank()) runs.claim(name) }
+    val uploads by RunUploads.log.collectAsState()
+    val notLinked by RunUploads.notLinkedUntil.collectAsState()
+    LaunchedEffect(Unit) { RunUploads.kick() }
 
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -105,6 +109,7 @@ fun AccountPage() {
         deviceId?.let { id ->
             item { Text("Device ${id.take(8)}", fontSize = 11.sp, color = Secondary, fontFamily = FontFamily.Monospace) }
         }
+        item { RecentRuns(uploads.uploads, notLinked > System.currentTimeMillis()) }
     }
 }
 

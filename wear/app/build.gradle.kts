@@ -43,6 +43,10 @@ android {
         // The Apple Watch package's sample feed files, so both apps test
         // against the same JSON.
         getByName("test").resources.srcDir("../../watch/DwpFeed/Tests/DwpFeedTests/Fixtures")
+        // Place names for Who's out: the Apple Watch package's beaches.json
+        // (watch/beaches-json makes it from db/beaches.kml).
+        getByName("main").assets.srcDir("../../watch/DwpFeed/Sources/DwpFeed/Resources")
+        getByName("test").resources.srcDir("../../watch/DwpFeed/Sources/DwpFeed/Resources")
     }
 }
 

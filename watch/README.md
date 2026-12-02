@@ -85,67 +85,92 @@ written down: when a feature changes in one app, change it in the other
   sign-in, each install signs with its own Ed25519 key. Logic and tests in
   `DwpFeed/Runs.swift`, sending in `Shared/Runs.swift`.
 
-### Apple Watch only: recording runs
+### Recording runs (Apple Watch and Wear OS)
 
 Plan: the project's "Run recording and live tracking plan" doc. Logic and
-tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`.
+tests in `DwpFeed/Recording.swift` and `DwpFeed/RunScreen.swift`; Wear OS
+mirrors them in `wear/.../feed/Recording.kt` and `RunScreen.kt` with the
+same tests, and the same journal lines.
 
-- Start run: opened over the conditions pages by the Action button
+- Start run: the Start run button at the bottom of Today's pick; it's not
+  one of the swipe pages. Apple Watch also: the Action button
   (Settings → Action Button → Workout → Downwind Pro,
-  `App/StartRunIntent.swift`), the Start run button at the bottom of
-  Today's pick, or `downwindpro://run`; it's not one of the
-  swipe pages. There's no spot to pick: it comes from GPS (Kīhei or Maliko within
-  15 km, else none). Foil and board
-  rows show only once the phone has sent the rider's gear, defaulting to
-  the last used there; Live on or off. Nothing records until Start.
-- Start turns Water Lock on at once. Recording is a HealthKit workout
-  session (paddle sports, outdoor) with GPS at 1 Hz and heart rate; every
-  fix and sample is appended to the run's journal (JSON lines in
-  Application Support/journals/) and forced to storage every 5 s.
-- The run pages are set up on the phone (You → Run screen):
-  up to 5 pages, each a layout (one big, two, one big + two, four) with a
+  `App/StartRunIntent.swift`) or `downwindpro://run`. There's no spot to
+  pick: it comes from GPS (Kīhei or Maliko within 15 km, else none). Foil
+  and board rows show only once the rider's gear is known (Apple Watch:
+  sent by the phone; Wear OS: the linked rider's runs.csv, fetched by the
+  watch), defaulting to the last used there; Live on or off. Nothing
+  records until Start. Wear OS asks for location, sensors and
+  notifications on the first Start.
+- Recording keeps GPS at 1 Hz and heart rate going with the screen off,
+  and every fix and sample is appended to the run's journal (JSON lines)
+  and forced to storage every 5 s. Apple Watch: a HealthKit workout
+  session (paddle sports, outdoor); Start turns Water Lock on.
+  Wear OS: a foreground service with the watch's GPS, the heart rate
+  sensor and a wake lock (`wear/.../record/Recorder.kt`); Wear OS has no
+  app-controlled water lock, so use the watch's touch lock.
+- Every 10 s a watchdog restarts GPS after 30 s without a fix (Apple
+  Watch: and starts a new workout session if the system ended it).
+  Journal write failures (storage full) show on screen; points stay in
+  memory for live and the upload.
+- The run pages: each a layout (one big, two, one big + two, four) with a
   field and units per slot. Fields: duration, clock, heart rate, 3 s
   speed, max 3 s speed over 5 min, top speed, distance, wind now (spot's
   lead station), live, GPS. km/h by default. Speeds skip poor-accuracy
-  fixes and impossible jumps. Optional tap on each new 5-minute max.
-- Stop: turn the crown to clear Water Lock (it blocks touches, so no
-  swiping while locked), swipe right to the Stop page left of the run
-  pages, and hold the ring 2 s. Unlocking alone changes nothing. Letting go early keeps recording; "Lock again" relocks.
-  A run left 30 min without moving stops itself, ending at the last
-  movement, and every run is trimmed to its last movement plus 30 s.
-- Crash: watchOS relaunches the app with the workout and the same journal
-  carries on. If the workout is gone too (reboot, dead battery), the next
-  launch saves the journal as the run.
+  fixes and impossible jumps. Apple Watch: set up on the phone (You → Run
+  screen, up to 5 pages, optional tap on each new 5-minute
+  max). Wear OS: the standard two pages (duration, heart rate, speed,
+  max 5′; distance, wind, live). The top line is only for problems (no
+  GPS, live failing).
+- Stop: swipe right to the Stop page left of the run pages and hold the
+  ring 2 s (Apple Watch: turn the crown to clear Water Lock first).
+  Letting go early keeps recording. A run left 30 min without moving
+  stops itself, ending at the last movement, and every run is trimmed to
+  its last movement plus 30 s. During a run the conditions refresh only
+  every 5 min and run events wait: the radio is for the live track.
+- Crash: Apple Watch: watchOS relaunches the app with the workout and the
+  same journal carries on. Wear OS: the service restarts (or opening the
+  app resumes the run) on the same journal. If that doesn't happen (reboot,
+  dead battery), the next launch saves the journal as the run once it's
+  10 min old.
 - Live: every 10 s the points since the server's `last` go to
   `POST /v1/live` (signed, ≤900 points a batch, GPS speed in m/s, heart
-  rate), oldest first after a gap; the last batch says `ended`.
-  `App/LiveSender.swift`.
-- At Stop the run is saved to Health with its route, and becomes a GPX
-  (heart rate as Garmin TrackPointExtension) uploaded with
-  `source: watch/<version>` and `trial: true` (kept on the server for
-  comparison, not imported) until the side-by-side runs pass. It goes
-  straight from the watch (background URL session) and to the phone,
-  which lists it with its uploads, saves it to iCloud Drive/Downwind
-  Pro/Runs/ and sends it too if the server doesn't have it; same id, one
-  upload. Journal and GPX stay on the watch 7 days after the server has
-  the run. `App/RunUploads.swift`, `Phone/Uploads.swift`.
+  rate), oldest first after a gap; at Stop the last batch says `ended`
+  at once. `Shared/LiveSender.swift`, `wear/.../record/LiveSender.kt`.
+- At Stop the run becomes a GPX (heart rate as Garmin
+  TrackPointExtension) uploaded with `source: watch/<version>` (Wear OS:
+  `wear/<version>`) and `trial: true` (kept on the server for comparison,
+  not imported) until the side-by-side runs pass. It goes straight from
+  the watch; a summary shows distance, time, top speed, average heart
+  rate and where the upload stands. The name page lists the last 10 runs
+  recorded on the watch with their state. Journal and GPX stay on the
+  watch 7 days after the server has the run. Apple Watch also: saved to
+  Health with its route, and sent to the phone, which lists it with its
+  uploads, saves it to iCloud Drive/Downwind Pro/Runs/ and sends it too if
+  the server doesn't have it (same id, one upload). Wear OS has no phone
+  app: a watch whose name isn't linked yet keeps the run and tries again
+  hourly. `App/RunUploads.swift`, `Phone/Uploads.swift`,
+  `wear/.../record/RunUploads.kt`.
 
-### Apple Watch only: who's out
+### Who's out (Apple Watch and Wear OS)
 
-- The page after Today's pick (`downwindpro://out`): everyone recording
-  live now, like Find My's people list. Nearest first. Each row has an
-  arrow pointing at them from here, turned with the watch's compass
-  (north-up with an N when there's none), the distance, and where they
-  are with their speed, e.g. "passing Ka'a · 24 km/h". A run that ended in
-  the last 30 min stays, dimmed. Your own rider is left out. Tap a rider
-  for a big arrow and distance, "passing Ka'a, toward Kahului Harbor",
-  speed, heart rate, minutes out and the last point's age.
+- The page after Today's pick (`downwindpro://out` on Apple Watch):
+  everyone recording live now, like Find My's people list. Nearest first.
+  Each row has an arrow pointing at them from here, turned with the
+  watch's compass (north-up with an N when there's none), the distance,
+  and where they are with their speed, e.g. "passing Ka'a · 24 km/h". A
+  run that ended in the last 30 min stays, dimmed. Your own rider is left
+  out. Tap a rider for a big arrow and distance, "passing Ka'a, toward
+  Kahului Harbor", speed, heart rate, minutes out and the last point's age.
 - Data: dwp-api `GET /v1/live?after=T` every 10 s while the page is on
   screen (everything first, then only newer points), last poll cached.
   Place names are the beaches in `db/beaches.kml`; after changing the KML,
-  run `watch/beaches-json` to refresh `DwpFeed/.../Resources/beaches.json`.
-  Logic and tests in `DwpFeed/WhosOut.swift`, polling in `Shared/WhosOut.swift`,
-  the watch page in `App/WhosOutPage.swift`, the phone's in `Phone/RunScreens.swift`.
+  run `watch/beaches-json` to refresh `DwpFeed/.../Resources/beaches.json`
+  (the Wear OS app ships the same file). Logic and tests in
+  `DwpFeed/WhosOut.swift` (Wear OS: `feed/WhosOut.kt`), polling in
+  `Shared/WhosOut.swift` (Wear OS: `record/OutNow.kt`), the watch page in
+  `App/WhosOutPage.swift` (Wear OS: `ui/WhosOutPage.kt`), the phone's in
+  `Phone/RunScreens.swift`.
 
 ### iPhone only
 

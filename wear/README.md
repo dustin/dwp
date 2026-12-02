@@ -17,8 +17,8 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
   forecast. It refreshes on every return to the screen and every 30 s
   while there, and after each fetch asks the tiles and complications to
   redraw.
-- The app opens on Today's pick (from `summary.json`), then the spots, the
-  pick's first. There's a Today's pick tile and complication too; both go
+- The app opens on Today's pick (from `summary.json`), then Who's out,
+  then the spots, the pick's first. There's a Today's pick tile and complication too; both go
   blank at HST midnight until the next day's pick arrives.
 - Runs today (going / went / ratings) is on each spot page and under
   Today's pick. `feed/Runs.kt` holds the state and outbox logic (tested);
@@ -30,6 +30,26 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
   next send, or one eventless send) to know this watch by that name, and
   shows whether it's waiting, linked or refused, plus the device id the
   bot's !people lists. Saving is local; sending is in the background.
+- Recording runs (`record/`): Start run at the bottom of Today's pick
+  (foil and board from the linked rider's runs.csv, Live on or off), then
+  a foreground service records the watch's GPS at 1 Hz and the heart rate
+  sensor into an append-only journal (`feed/Recording.kt`, tested), keeps
+  a wake lock, restarts GPS after 30 s without a fix, stops itself after
+  30 min without moving, and survives the app dying (the service
+  restarts, or opening the app resumes the run; a journal left unfinished
+  for 10 minutes is saved as the run). The run pages are
+  `feed/RunScreen.kt`'s standard screen; swipe right to Stop and hold 2 s.
+  Live points go to `api.downwind.pro/v1/live` every 10 s
+  (`LiveSender.kt`); at Stop the GPX with heart rate goes to
+  `/v1/uploads` as a trial upload (`RunUploads.kt`), and the name page
+  lists the last 10 runs with their state. Use the watch's touch lock
+  against splashes.
+- Who's out is the page after Today's pick: riders live now from
+  `GET /v1/live`, nearest first, with an arrow from here (turned by the
+  compass) and place names from the Apple Watch package's `beaches.json`
+  (`feed/WhosOut.kt`, tested; `record/OutNow.kt`, `ui/WhosOutPage.kt`).
+- The whole feature list, kept in step with the Apple Watch app, is in
+  `watch/README.md` ("Features").
 - `tile/` holds a tile per spot (Kīhei wind, Maliko wind). Its timeline has
   an entry for every 5 minutes, so the age counts up and the reading greys
   at 15 minutes even between refreshes; the system asks again every 15.

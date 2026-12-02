@@ -88,6 +88,14 @@ class Runs private constructor(context: Context) {
         }
     }
 
+    /**
+     * This watch's key for other signed requests (live points, uploads):
+     * the public key to put in the body, and a signer for the body.
+     */
+    suspend fun signer(): Signer? = withContext(Dispatchers.IO) {
+        lock.withLock { identity.load() }?.let { Signer(it.publicKey, it.privateKey) }
+    }
+
     /** Going at `at` today. Moving to another hour moves the run, so the old one gets a not-going. */
     fun going(spot: Spot, at: String, from: MyRun?, now: Instant = Instant.now()) {
         val run = RunClock.run(RunClock.day(now), spot, at)
@@ -204,6 +212,11 @@ class Runs private constructor(context: Context) {
             tmp.renameTo(file)
         }
     }
+}
+
+/** Signs request bodies with this watch's key, as the X-Signature header takes it. */
+class Signer(val publicKey: String, private val privateKey: ByteArray) {
+    fun sign(body: ByteArray): String = Base64.encodeToString(Ed25519Sign(privateKey).sign(body), Base64.NO_WRAP)
 }
 
 /** The watch's signing key and seq counter. */

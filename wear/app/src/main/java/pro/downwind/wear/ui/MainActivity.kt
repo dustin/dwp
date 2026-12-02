@@ -20,9 +20,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
+import androidx.wear.compose.material.ChipDefaults
+import androidx.wear.compose.material.CompactChip
+import androidx.wear.compose.material.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
@@ -47,11 +57,15 @@ import pro.downwind.wear.feed.Pick
 import pro.downwind.wear.feed.Summary
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
+import pro.downwind.wear.record.Recorder
+import pro.downwind.wear.record.RunPrefs
+import pro.downwind.wear.record.RunUploads
 import java.time.Duration
 import java.time.Instant
 
 /**
- * Today's pick first, then one page per spot (the pick's first); swipe sideways between them and scroll
+ * Today's pick first (with Start run), then Who's out, then one page per spot (the pick's first),
+ * then your name and runs. While a run records, the run screen replaces them. Swipe sideways and scroll
  * (or turn the crown) for the rest. Refreshes on every return to the screen
  * and every 30 s while there; ages tick every 10 s.
  */
@@ -68,9 +82,27 @@ class MainActivity : ComponentActivity() {
                         delay(10_000)
                     }
                 }
+                Recorder.resumeIfNeeded() // a run whose service didn't come back
+                RunUploads.kick()
+                var refreshed = 0L
                 while (isActive) {
-                    store.refresh()
-                    Runs.get(this@MainActivity).kick() // anything still in the run outbox, in the background
+                    val runs = Runs.get(this@MainActivity)
+                    if (Recorder.ui.value.running) {
+                        // During a run only the wind field reads this: every 5 min is
+                        // plenty, and the radio is for the live track.
+                        if (System.currentTimeMillis() - refreshed > 300_000) {
+                            store.refresh()
+                            refreshed = System.currentTimeMillis()
+                        }
+                    } else {
+                        store.refresh()
+                        refreshed = System.currentTimeMillis()
+                        runs.kick() // anything still in the run outbox, in the background
+                        runs.log.value.account?.takeIf { it.status == "linked" }?.name?.let { rider ->
+                            RunPrefs.refresh(rider) // the start screen's foils and boards
+                            RunUploads.linked()
+                        }
+                    }
                     delay(30_000)
                 }
             }
@@ -170,24 +202,56 @@ class Store(app: Application) : AndroidViewModel(app) {
 @Composable
 fun App(store: Store) {
     val ui by store.ui.collectAsState()
+    val rec by Recorder.ui.collectAsState()
+    var starting by remember { mutableStateOf(false) }
     MaterialTheme {
-        val order = ui.order
-        // Page 0 is Today's pick, then the spots, then your name last.
-        val pager = rememberPagerState { order.size + 2 }
-        val requested by store.requestedPage.collectAsState()
-        LaunchedEffect(requested, order) {
-            val page = requested ?: return@LaunchedEffect
-            val i = if (page == Pages.PICK) 0 else order.indexOfFirst { it.file == page } + 1
-            if (i >= 0) pager.scrollToPage(i)
-            store.requestedPage.value = null
+        when {
+            rec.running -> RunView(rec, ui.feeds)
+            rec.phase == Recorder.Phase.DONE -> SummaryScreen(rec)
+            starting -> Box(Modifier.fillMaxSize().background(Color.Black)) {
+                StartScreen { starting = false }
+                CompactChip(
+                    onClick = { starting = false },
+                    label = { Text("Cancel", fontSize = 11.sp, textAlign = TextAlign.Center) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+                )
+            }
+            else -> Browse(store, ui) { starting = true }
         }
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
-            HorizontalPager(
-                state = pager,
-                modifier = Modifier.fillMaxSize(),
-                key = { if (it == 0) "pick" else order.getOrNull(it - 1)?.file ?: "you" },
-            ) { i ->
-                if (i == 0) {
+    }
+}
+
+@Composable
+private fun Browse(store: Store, ui: UiState, onStart: () -> Unit) {
+    val order = ui.order
+    val runs = Runs.get(LocalContext.current)
+    val log by runs.log.collectAsState()
+    val me = log.account?.takeIf { it.status == "linked" }?.name
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val life by lifecycle.currentStateFlow.collectAsState()
+    // Page 0 is Today's pick, then Who's out, the spots, and your name last.
+    val count = order.size + 3
+    val pager = rememberPagerState { count }
+    val requested by store.requestedPage.collectAsState()
+    LaunchedEffect(requested, order) {
+        val page = requested ?: return@LaunchedEffect
+        val i = when (page) {
+            Pages.PICK -> 0
+            Pages.OUT -> 1
+            else -> order.indexOfFirst { it.file == page }.let { if (it < 0) -1 else it + 2 }
+        }
+        if (i >= 0) pager.scrollToPage(i)
+        store.requestedPage.value = null
+    }
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        HorizontalPager(
+            state = pager,
+            modifier = Modifier.fillMaxSize(),
+            key = { if (it == 0) "pick" else if (it == 1) "out" else order.getOrNull(it - 2)?.file ?: "you" },
+        ) { i ->
+            when {
+                i == 0 -> {
                     val pick = ui.pick
                     PickPage(
                         pick,
@@ -195,27 +259,29 @@ fun App(store: Store) {
                         pick?.spot?.let { ui.feeds[it]?.people },
                         ui.now,
                         ui.status,
+                        onStart,
                     )
-                } else if (i <= order.size) {
-                    val spot = order[i - 1]
+                }
+                i == 1 -> WhosOutPage(me, visible = pager.currentPage == 1 && life.isAtLeast(Lifecycle.State.RESUMED))
+                i < count - 1 -> {
+                    val spot = order[i - 2]
                     SpotPage(spot, ui.feeds[spot], ui.now, ui.status)
-                } else {
-                    AccountPage()
                 }
+                else -> AccountPage()
             }
-            // Which page, as dots along the bottom.
-            Row(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                (0..order.size + 1).forEach { i ->
-                    Box(
-                        Modifier.size(5.dp).background(
-                            if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f),
-                            CircleShape,
-                        ),
-                    )
-                }
+        }
+        // Which page, as dots along the bottom.
+        Row(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            (0 until count).forEach { i ->
+                Box(
+                    Modifier.size(5.dp).background(
+                        if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f),
+                        CircleShape,
+                    ),
+                )
             }
         }
     }

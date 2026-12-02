@@ -1,0 +1,173 @@
+package pro.downwind.wear.feed
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.time.Instant
+import java.time.ZoneId
+import java.util.Locale
+import kotlin.math.roundToInt
+
+// The run screen works like watch faces and complications: each page is a
+// layout with slots, and each slot shows a field from the catalog. Mirrors
+// watch/DwpFeed/Sources/DwpFeed/RunScreen.swift (the iPhone edits it for the
+// Apple Watch; on Wear OS it's the standard screen for now).
+
+@Serializable
+enum class Field(val label: String, val short: String) {
+    @SerialName("duration") DURATION("Duration", "TIME"),
+    @SerialName("clock") CLOCK("Time", "CLOCK"),
+    @SerialName("heartRate") HEART_RATE("Heart rate", "HR"),
+    @SerialName("speed") SPEED("Speed", "SPEED"),
+    @SerialName("maxSpeed5") MAX_SPEED5("Max speed, 5 min", "MAX 5′"),
+    @SerialName("bestSpeed") BEST_SPEED("Top speed", "TOP"),
+    @SerialName("distance") DISTANCE("Distance", "DIST"),
+    @SerialName("wind") WIND("Wind now", "WIND"),
+    @SerialName("live") LIVE("Live", "LIVE"),
+    @SerialName("gps") GPS("GPS", "GPS");
+
+    val isSpeed: Boolean get() = this == SPEED || this == MAX_SPEED5 || this == BEST_SPEED
+}
+
+@Serializable
+enum class SpeedUnit(val label: String, private val perMs: Double) {
+    @SerialName("kmh") KMH("km/h", 3.6),
+    @SerialName("knots") KNOTS("kn", 3600 / 1852.0),
+    @SerialName("mph") MPH("mph", 3600 / 1609.344),
+    @SerialName("ms") MS("m/s", 1.0);
+
+    fun fromMs(v: Double): Double = v * perMs
+}
+
+@Serializable
+enum class DistanceUnit(val label: String, private val meters: Double) {
+    @SerialName("km") KM("km", 1000.0),
+    @SerialName("nm") NM("nm", 1852.0),
+    @SerialName("mi") MI("mi", 1609.344);
+
+    fun fromM(m: Double): Double = m / meters
+}
+
+@Serializable
+data class Slot(val field: Field, val speed: SpeedUnit? = null, val distance: DistanceUnit? = null)
+
+@Serializable
+enum class PageLayout(val slots: Int) {
+    /** One big number; two stacked; one big over two; a 2×2 grid. */
+    @SerialName("one") ONE(1),
+    @SerialName("two") TWO(2),
+    @SerialName("three") THREE(3),
+    @SerialName("four") FOUR(4),
+}
+
+@Serializable
+data class RunPage(val layout: PageLayout, val slots: List<Slot>) {
+    /** Exactly as many slots as the layout has (new ones show duration). */
+    fun fit(): RunPage = copy(slots = slots.take(layout.slots) + List(maxOf(0, layout.slots - slots.size)) { Slot(Field.DURATION) })
+
+    companion object {
+        fun of(layout: PageLayout, vararg fields: Field) = RunPage(layout, fields.map { Slot(it) }).fit()
+    }
+}
+
+@Serializable
+data class RunScreen(val pages: List<RunPage>, val maxHaptic: Boolean = false) {
+    companion object {
+        val standard = RunScreen(
+            listOf(
+                RunPage.of(PageLayout.FOUR, Field.DURATION, Field.HEART_RATE, Field.SPEED, Field.MAX_SPEED5),
+                RunPage.of(PageLayout.THREE, Field.DISTANCE, Field.WIND, Field.LIVE),
+            ),
+        )
+    }
+}
+
+/** Everything a field can show, read at one moment. Times are epoch seconds. */
+data class RunNow(
+    val now: Double,
+    val started: Double,
+    val heartRate: Double? = null,
+    val heartRateAt: Double? = null,
+    val speed: Double? = null,     // m/s
+    val max5: Double? = null,
+    val best: Double? = null,
+    val meters: Double = 0.0,
+    val windAvg: Double? = null,   // kn
+    val windDir: Int? = null,
+    val windAge: Double? = null,   // s
+    val sharing: Boolean = true,
+    val liveSentAt: Double? = null,
+    val lastFixAt: Double? = null,
+    val accuracy: Double? = null,
+    val zone: ZoneId = ZoneId.systemDefault(),
+)
+
+/** A field ready to draw: the number, its unit, and whether it's stale or a warning. */
+data class FieldShown(val value: String, val unit: String = "", val dim: Boolean = false, val warn: Boolean = false)
+
+fun Slot.shown(n: RunNow): FieldShown {
+    val su = speed ?: SpeedUnit.KMH
+    val du = distance ?: DistanceUnit.KM
+    fun spd(v: Double?): FieldShown =
+        if (v == null) FieldShown("--", su.label, dim = true) else FieldShown(String.format(Locale.US, "%.1f", su.fromMs(v)), su.label)
+    return when (field) {
+        Field.DURATION -> FieldShown(RunText.clock(n.now - n.started))
+        Field.CLOCK -> Instant.ofEpochSecond(n.now.toLong()).atZone(n.zone).let {
+            FieldShown(String.format(Locale.US, "%02d:%02d", it.hour, it.minute))
+        }
+        Field.HEART_RATE -> {
+            val hr = n.heartRate
+            val at = n.heartRateAt
+            if (hr == null || at == null) FieldShown("--", "bpm", dim = true)
+            else FieldShown("${hr.roundToInt()}", "bpm", dim = n.now - at > 15)
+        }
+        Field.SPEED -> spd(n.speed)
+        Field.MAX_SPEED5 -> spd(n.max5)
+        Field.BEST_SPEED -> spd(n.best)
+        Field.DISTANCE -> FieldShown(
+            String.format(Locale.US, if (du == DistanceUnit.KM && n.meters < 10_000) "%.2f" else "%.1f", du.fromM(n.meters)),
+            du.label,
+        )
+        Field.WIND -> {
+            val avg = n.windAvg
+            if (avg == null || (n.windAge ?: 0.0) >= 3600) FieldShown("--", "kn", dim = true)
+            else FieldShown("${avg.roundToInt()}", "kn" + (n.windDir?.let { " $it°" } ?: ""), dim = (n.windAge ?: 0.0) > 900)
+        }
+        Field.LIVE -> {
+            val at = n.liveSentAt
+            when {
+                !n.sharing -> FieldShown("Off")
+                at == null -> FieldShown("…", "not yet", dim = true)
+                else -> {
+                    val age = n.now - at
+                    FieldShown(RunText.age(age), "ago", dim = age > 30, warn = age > 120)
+                }
+            }
+        }
+        Field.GPS -> {
+            val at = n.lastFixAt
+            if (at == null) FieldShown("No fix", warn = true)
+            else {
+                val age = n.now - at
+                if (age > 5) FieldShown("Lost", RunText.age(age), warn = true)
+                else {
+                    val acc = n.accuracy ?: 0.0
+                    FieldShown("±${acc.roundToInt()}", "m", warn = acc > RunStats.GOOD_ACCURACY)
+                }
+            }
+        }
+    }
+}
+
+object RunText {
+    /** 1:02:03, or 12:03 under an hour. */
+    fun clock(s: Double): String {
+        val t = maxOf(0, s.toInt())
+        return if (t >= 3600) String.format(Locale.US, "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60)
+        else String.format(Locale.US, "%d:%02d", t / 60, t % 60)
+    }
+
+    fun age(s: Double): String {
+        val t = maxOf(0, s.toInt())
+        return if (t < 60) "${t}s" else if (t < 3600) "${t / 60}m" else "${t / 3600}h"
+    }
+}

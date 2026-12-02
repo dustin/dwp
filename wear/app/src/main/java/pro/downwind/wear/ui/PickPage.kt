@@ -15,6 +15,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.compose.ui.graphics.Color
+import androidx.wear.compose.material.Chip
+import androidx.wear.compose.material.ChipDefaults
 import androidx.wear.compose.material.Text
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.ForecastHour
@@ -27,10 +30,10 @@ import java.time.Instant
 /**
  * Today's pick, as the hub's card shows it: the spot, its rideable window,
  * the peak, a strip of the hours left today, and the other spot's window.
- * The app opens on it. Mirrors watch/Shared/PickView.swift.
+ * The app opens on it; Start run is at the bottom. Mirrors watch/Shared/PickView.swift.
  */
 @Composable
-fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Instant, status: FetchStatus) {
+fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Instant, status: FetchStatus, onStart: () -> Unit) {
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = rememberScalingLazyListState(),
@@ -75,6 +78,13 @@ fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Insta
         val w = pick?.window
         if (spot != null && w != null) {
             item { RunCard(spot, people, FeedTime.clock(w.from), now) }
+        }
+        item {
+            Chip(
+                onClick = onStart,
+                label = { Text("Start run", fontWeight = FontWeight.SemiBold) },
+                colors = ChipDefaults.primaryChipColors(backgroundColor = Color(0xFF2EA043), contentColor = Color.Black),
+            )
         }
     }
 }

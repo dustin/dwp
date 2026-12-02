@@ -1,0 +1,144 @@
+package pro.downwind.wear.record
+
+import android.annotation.SuppressLint
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.serialization.Serializable
+import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.Live
+import pro.downwind.wear.feed.LiveBody
+import pro.downwind.wear.feed.recJson
+
+/**
+ * Live position for followers: every 10 s while a run records, the points
+ * since the server's `last` go to POST /v1/live (live/app_live.py), signed
+ * like run events. Anything that doesn't get through stays in the journal
+ * and goes with the next batch, oldest first, so the trail fills in. The
+ * last batch says `ended`. Nothing on screen waits on it. Mirrors
+ * watch/App/LiveSender.swift.
+ */
+@SuppressLint("StaticFieldLeak") // the application context only
+object LiveSender {
+    const val API = "https://api.downwind.pro/v1/live"
+    const val TIMEOUT_MS = 8_000
+
+    data class State(
+        /** When a batch last got through (epoch seconds). */
+        val sentAt: Double? = null,
+        /** Why live is off for this run (the server refused it). */
+        val refused: String? = null,
+        /** Why the last try didn't get through (it keeps trying). */
+        val failing: String? = null,
+    )
+
+    private lateinit var ctx: Context
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val state = MutableStateFlow(State())
+    val ui: StateFlow<State> = state.asStateFlow()
+
+    private var last = 0L
+    private var limit = Live.MAX_POINTS
+    private var session: String? = null
+    private var loop: Job? = null
+    private val sending = Mutex()
+
+    fun init(context: Context) {
+        ctx = context.applicationContext
+    }
+
+    /** A run started (or came back after a crash: the server's `last` says where to pick up). */
+    @Synchronized
+    fun begin(id: String) {
+        if (id != session) {
+            session = id
+            last = 0
+            limit = Live.MAX_POINTS
+            state.value = State()
+        }
+        loop?.cancel()
+        loop = scope.launch {
+            while (isActive) {
+                send(ended = false)
+                delay(10_000)
+            }
+        }
+    }
+
+    /**
+     * The run stopped: send what's left with `ended` now (followers see the
+     * run end at once), then retry for a while if that didn't get through.
+     * The upload carries the whole track anyway.
+     */
+    suspend fun finish() {
+        synchronized(this) {
+            loop?.cancel()
+            loop = null
+        }
+        if (send(ended = true)) return
+        synchronized(this) {
+            loop = scope.launch {
+                for (i in 0 until 40) {
+                    delay(if (i == 0) 3_000 else 30_000)
+                    if (send(ended = true)) return@launch
+                }
+            }
+        }
+    }
+
+    @Serializable
+    private data class Reply(val last: Double? = null)
+
+    @Serializable
+    private data class Problem(val error: String? = null)
+
+    /** true: nothing more to send. */
+    private suspend fun send(ended: Boolean): Boolean {
+        if (!sending.tryLock()) return false
+        try {
+            while (true) {
+                if (state.value.refused != null) return true
+                val (h, points) = Recorder.live(last, limit) ?: return true
+                if (h.session != session || !h.live) return true
+                val more = points.size == limit
+                if (points.isEmpty() && !ended) return true
+                val signer = Runs.get(ctx).signer() ?: return false // no key yet: later
+                val body = recJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more))
+                    .toByteArray()
+                val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS)
+                if (r == null) {
+                    state.update { it.copy(failing = "no connection") }
+                    return false
+                }
+                state.update { it.copy(failing = if (r.status == 200) null else "HTTP ${r.status}") }
+                when (r.status) {
+                    200 -> {
+                        val got = runCatching { recJson.decodeFromString(Reply.serializer(), r.body).last }.getOrNull()
+                        last = maxOf(last, got?.toLong() ?: points.lastOrNull()?.t ?: last)
+                        state.update { it.copy(sentAt = System.currentTimeMillis() / 1000.0) }
+                        if (!more) return true
+                    }
+                    413 -> limit = maxOf(60, limit / 2) // smaller batches
+                    400, 401, 403 -> {
+                        val why = runCatching { recJson.decodeFromString(Problem.serializer(), r.body).error }.getOrNull()
+                        state.update { it.copy(refused = why ?: "refused (${r.status})") }
+                        return true
+                    }
+                    else -> return false // 429, 5xx: next tick
+                }
+            }
+        } finally {
+            sending.unlock()
+        }
+    }
+}

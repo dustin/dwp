@@ -13,6 +13,7 @@ import pro.downwind.wear.ui.MainActivity
 object Pages {
     const val EXTRA = "page"
     const val PICK = "pick"
+    const val OUT = "out"
 
     fun intent(context: Context, page: String): Intent =
         Intent(context, MainActivity::class.java)

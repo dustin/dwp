@@ -25,6 +25,7 @@ import androidx.wear.watchface.complications.datasource.TimeInterval
 import androidx.wear.watchface.complications.datasource.TimelineEntry
 import pro.downwind.wear.Pages
 import pro.downwind.wear.Runs
+import pro.downwind.wear.record.RunUploads
 import pro.downwind.wear.feed.Compass
 import pro.downwind.wear.feed.Daylight
 import pro.downwind.wear.feed.FeedCache
@@ -51,7 +52,10 @@ abstract class WindComplication(private val spot: Spot) : SuspendingTimelineComp
         val lead = FeedCache.recent(spot, fetch = Daylight.on(now))?.lead
         // Daytime updates also send any run events still waiting, without
         // holding up the complication.
-        if (Daylight.on(now)) Runs.get(this).kick()
+        if (Daylight.on(now)) {
+            Runs.get(this).kick()
+            RunUploads.kick() // a recorded run still on its way
+        }
         return Complications.timeline(spot, lead, request.complicationType, now, Pages.tap(this, spot.file))
     }
 
