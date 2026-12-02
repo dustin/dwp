@@ -30,7 +30,27 @@ data class PeopleRun(
     val went: Int = 0,
     val didntGo: Int = 0,
     val rated: Rated? = null,
+    /** The same counts for devices nobody has linked to a rider yet; the top level is known riders. */
+    val unknown: Tally? = null,
 )
+
+@Serializable
+data class Tally(
+    val going: List<GoingAt> = emptyList(),
+    val went: Int = 0,
+    val didntGo: Int = 0,
+    val rated: Rated? = null,
+) {
+    /** "going 10:30 ×2, 11:00 · went 1 · 7.5/10 (2)", or "" when there's nothing. */
+    val summary: String
+        get() {
+            val parts = mutableListOf<String>()
+            if (going.isNotEmpty()) parts += "going " + going.joinToString(", ") { if (it.n > 1) "${it.at} ×${it.n}" else it.at }
+            if (went > 0) parts += "went $went"
+            rated?.let { parts += String.format(Locale.US, "%.1f/10 (%d)", it.avg, it.n) }
+            return parts.joinToString(" · ")
+        }
+}
 
 @Serializable
 data class GoingAt(val at: String, val n: Int)
@@ -251,9 +271,8 @@ data class RunLog(
 
 /** "10:00 · going 10:30 ×2, 11:00 · went 1 · 7.5/10 (2)" */
 fun PeopleRun.line(): String {
-    val parts = mutableListOf(String.format(Locale.US, "%02d:00", hour))
-    if (going.isNotEmpty()) parts += "going " + going.joinToString(", ") { if (it.n > 1) "${it.at} ×${it.n}" else it.at }
-    if (went > 0) parts += "went $went"
-    rated?.let { parts += String.format(Locale.US, "%.1f/10 (%d)", it.avg, it.n) }
-    return parts.joinToString(" · ")
+    val known = Tally(going, went, didntGo, rated).summary
+    val unknown = this.unknown?.summary ?: ""
+    return (listOf(String.format(Locale.US, "%02d:00", hour)) + listOf(known).filter { it.isNotEmpty() } +
+        (if (unknown.isEmpty()) emptyList() else listOf("unknown: $unknown"))).joinToString(" · ")
 }

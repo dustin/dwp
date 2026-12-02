@@ -102,6 +102,17 @@ class RunLogTest {
     }
 
     @Test
+    fun peopleRunUnknown() {
+        val json = """{"run":"2026-12-01/kihei/10","hour":10,"going":[{"at":"10:30","n":2}],"went":1,"didntGo":0,"rated":null,""" +
+            """"unknown":{"going":[{"at":"10:45","n":1}],"went":0,"didntGo":0,"rated":null}}"""
+        val r = runJson.decodeFromString(PeopleRun.serializer(), json)
+        assertEquals("going 10:45", r.unknown?.summary)
+        assertEquals("10:00 · going 10:30 ×2 · went 1 · unknown: going 10:45", r.line())
+        val old = """{"run":"2026-12-01/kihei/10","hour":10,"going":[],"went":0,"didntGo":0,"rated":null}"""
+        assertNull(runJson.decodeFromString(PeopleRun.serializer(), old).unknown)
+    }
+
+    @Test
     fun peopleLine() {
         val r = PeopleRun(run, 10, listOf(GoingAt("10:30", 2), GoingAt("11:00", 1)), went = 1, rated = Rated(2, 7.5))
         assertEquals("10:00 · going 10:30 ×2, 11:00 · went 1 · 7.5/10 (2)", r.line())
