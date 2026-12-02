@@ -9,6 +9,10 @@ and is known by a hash of its public key. One state per (person, run, kind),
 the one with the highest seq that person sent, so late, repeated or
 out-of-order deliveries all settle the same way.
 
+A hidden person (people.hidden, set with dwp-people) is still stored and
+synced, and their own app still shows what they said, but they're left out
+of the counts everyone else sees.
+
 A run is "YYYY-MM-DD/<spot>/HH": the HST day, the spot (kihei, maliko) and
 the hour the run starts, so a second run that day is its own run.
 
@@ -51,6 +55,12 @@ CREATE TABLE IF NOT EXISTS events(
   UNIQUE(person, seq)
 );
 CREATE INDEX IF NOT EXISTS events_run ON events(run);
+CREATE TABLE IF NOT EXISTS people(       -- what we know about a person (dwp-people)
+  person TEXT PRIMARY KEY,
+  hidden INTEGER NOT NULL DEFAULT 0,     -- 1: left out of the public counts
+  note TEXT,
+  changed TEXT
+);
 """
 
 
@@ -148,12 +158,20 @@ def after(db, last_id, limit=1000):
         "SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?", (last_id, limit))]
 
 
-def current(db, runs_like):
+def _has_people(db):
+    # a read-only connection to a log made before the people table existed
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'people'").fetchone()
+
+
+def current(db, runs_like, public=False):
     """Each person's latest state per (run, kind) for runs matching a LIKE
-    pattern: [{person, run, kind, cmd, at, score}]."""
+    pattern: [{person, run, kind, cmd, at, score}]. public leaves out
+    hidden people."""
+    q = "SELECT person, seq, cmd, run, at, score FROM events WHERE run LIKE ?"
+    if public and _has_people(db):
+        q += " AND person NOT IN (SELECT person FROM people WHERE hidden)"
     out = {}
-    for r in db.execute("SELECT person, seq, cmd, run, at, score FROM events WHERE run LIKE ? ORDER BY seq",
-                        (runs_like,)):
+    for r in db.execute(q + " ORDER BY seq", (runs_like,)):
         out[(r["person"], r["run"], KIND[r["cmd"]])] = dict(r)
     return list(out.values())
 
@@ -183,3 +201,33 @@ def counts(states, spot):
         r["rated"] = {"n": len(scores), "avg": round(sum(scores) / len(scores), 1)} if scores else None
         runs.append(r)
     return {"runs": runs}
+
+
+def find_person(db, prefix):
+    """The one person whose hash starts with prefix. Raises Refused."""
+    if len(prefix) < 4:
+        raise Refused("give at least 4 characters of the person")
+    found = [r[0] for r in db.execute("SELECT DISTINCT person FROM events WHERE person LIKE ? || '%'",
+                                      (prefix,))]
+    if len(found) != 1:
+        raise Refused(f"{len(found)} people match {prefix!r}")
+    return found[0]
+
+
+def set_hidden(db, person, hidden, note=None, now=None):
+    changed = (now or datetime.now(timezone.utc)).astimezone(HST).isoformat(timespec="seconds")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("INSERT INTO people(person, hidden, note, changed) VALUES (?, ?, ?, ?)"
+                   " ON CONFLICT(person) DO UPDATE SET hidden = excluded.hidden,"
+                   " note = coalesce(excluded.note, note), changed = excluded.changed",
+                   (person, int(hidden), note, changed))
+
+
+def people(db, since):
+    """Everyone who sent events received since an ISO time, latest first:
+    [{person, first, last, n, runs, hidden, note}]."""
+    return [dict(r) for r in db.execute(
+        "SELECT person, min(received) AS first, max(received) AS last, count(*) AS n,"
+        " group_concat(DISTINCT run) AS runs, coalesce(p.hidden, 0) AS hidden, p.note"
+        " FROM events LEFT JOIN people p USING (person) GROUP BY person HAVING max(received) >= ? ORDER BY last DESC", (since,))]

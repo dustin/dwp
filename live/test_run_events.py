@@ -93,6 +93,34 @@ class EventsTest(unittest.TestCase):
         rv.accept(self.db, *a.batch(*[a.ev("went", f"2026-12-01/kihei/{h:02}") for h in range(8, 12)]), now=NOW)
         self.assertEqual([e["id"] for e in rv.after(self.db, 2)], [3, 4])
 
+    def test_hidden(self):
+        a, b = Device(), Device()
+        rv.accept(self.db, *a.batch(a.ev("going", "2026-12-01/kihei/10", at="10:30")), now=NOW)
+        rv.accept(self.db, *b.batch(b.ev("going", "2026-12-01/kihei/10", at="10:30")), now=NOW)
+        pb = rv.find_person(self.db, rv.person_of(b.key)[0][:6])
+        rv.set_hidden(self.db, pb, True, "app review", now=NOW)
+        public = rv.counts(rv.current(self.db, "2026-12-01/%", public=True), "kihei")["runs"]
+        self.assertEqual(public[0]["going"], [{"at": "10:30", "n": 1}])
+        everyone = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"]
+        self.assertEqual(everyone[0]["going"], [{"at": "10:30", "n": 2}])
+        listed = {p["person"]: p for p in rv.people(self.db, "2026-11-30")}
+        self.assertEqual((listed[pb]["hidden"], listed[pb]["note"]), (1, "app review"))
+        rv.set_hidden(self.db, pb, False, now=NOW)  # keeps the note
+        listed = {p["person"]: p for p in rv.people(self.db, "2026-11-30")}
+        self.assertEqual((listed[pb]["hidden"], listed[pb]["note"]), (0, "app review"))
+        self.assertEqual(len(rv.current(self.db, "2026-12-01/%", public=True)), 2)
+        with self.assertRaises(rv.Refused):
+            rv.find_person(self.db, "")  # too short
+
+    def test_public_without_people_table(self):
+        path = os.path.join(self.dir.name, "old.sqlite")
+        old = rv.sqlite3.connect(path)
+        old.executescript(rv.SCHEMA.split("CREATE TABLE IF NOT EXISTS people")[0])
+        old.close()
+        ro = rv.connect(path, readonly=True)
+        self.assertEqual(rv.current(ro, "2026-12-01/%", public=True), [])
+        ro.close()
+
 
 class ServerTest(unittest.TestCase):
     def test_http(self):

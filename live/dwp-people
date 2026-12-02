@@ -1,0 +1,59 @@
+#!/usr/bin/env python3
+"""dwp-people: see who's sending run events from the apps and hide someone
+from the public counts (live/watch/*.json, the web Runs today card). A
+hidden person's events are still kept and synced, and their own app still
+shows what they said; nobody else counts them.
+
+    dwp-people --db events.sqlite list [--days 7]
+    dwp-people --db events.sqlite hide PERSON [NOTE]
+    dwp-people --db events.sqlite unhide PERSON
+
+PERSON is the hash `list` shows, or any unique start of it.
+"""
+
+import argparse
+import os
+import sys
+from datetime import datetime, timedelta
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import run_events  # noqa: E402
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--db", required=True, help="dwp-api's SQLite log")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    ls = sub.add_parser("list", help="people with events in the last few days")
+    ls.add_argument("--days", type=int, default=7)
+    hide = sub.add_parser("hide", help="leave a person out of the public counts")
+    hide.add_argument("person")
+    hide.add_argument("note", nargs="?")
+    unhide = sub.add_parser("unhide", help="count a hidden person again")
+    unhide.add_argument("person")
+    args = ap.parse_args(argv)
+
+    db = run_events.connect(args.db)
+    try:
+        if args.cmd == "list":
+            since = (datetime.now(run_events.HST) - timedelta(days=args.days)).isoformat(timespec="seconds")
+            for p in run_events.people(db, since):
+                flag = "HIDDEN " if p["hidden"] else ""
+                note = f"  ({p['note']})" if p["note"] else ""
+                print(f"{p['person']}  {flag}{p['n']} events  {p['first'][:16]} .. {p['last'][:16]}{note}")
+                print(f"    {p['runs']}")
+            return 0
+        person = run_events.find_person(db, args.person)
+        run_events.set_hidden(db, person, args.cmd == "hide", getattr(args, "note", None))
+        print(f"{person} {'hidden' if args.cmd == 'hide' else 'counted again'}; "
+              "the watch files catch up within a minute")
+        return 0
+    except run_events.Refused as e:
+        print(f"dwp-people: {e}", file=sys.stderr)
+        return 1
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

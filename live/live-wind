@@ -222,7 +222,7 @@ def _people(path, now):
     day = time.strftime("%Y-%m-%d", time.gmtime(now - 10 * 3600))
     db = run_events.connect(path, readonly=True)
     try:
-        states = run_events.current(db, f"{day}/%")
+        states = run_events.current(db, f"{day}/%", public=True)
     finally:
         db.close()
     return {spot: run_events.counts(states, spot) for spot in run_events.SPOTS}
