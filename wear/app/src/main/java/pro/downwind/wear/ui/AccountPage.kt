@@ -112,5 +112,6 @@ private fun status(name: String, a: Account): String = when (a.status) {
     "linked" -> "You're $name."
     "pending" -> "Asked to be $name; waiting for approval."
     "refused" -> "$name: ${a.why ?: "not approved"}."
+    "expired" -> "Nobody answered about $name. Save to ask again."
     else -> "Asking to be $name…"
 }

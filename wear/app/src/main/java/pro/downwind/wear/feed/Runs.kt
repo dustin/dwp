@@ -187,7 +187,8 @@ data class RunLog(
     /** Ask to be known as `name`: it goes with the next send, events or not. */
     fun claimName(name: String): RunLog {
         val n = name.trim().lowercase()
-        if (n.isEmpty() || (n == account?.name && account?.status != "refused")) return this
+        // The same name again only when it was refused or nobody answered (expired).
+        if (n.isEmpty() || (n == account?.name && account?.status != "refused" && account?.status != "expired")) return this
         return copy(claim = n)
     }
 

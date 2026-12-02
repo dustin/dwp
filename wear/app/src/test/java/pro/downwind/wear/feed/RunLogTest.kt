@@ -46,6 +46,9 @@ class RunLogTest {
         assertEquals("that name is reserved", log.shownAccount?.why)
         log = log.heard(null) // an older server says nothing: keep what we had
         assertEquals("refused", log.account?.status)
+        log = log.heard(Account("walter", "expired", "nobody answered; ask again"))
+        log = log.claimName("walter") // expired: the same name may be asked again
+        assertEquals("walter", log.claim)
         log = log.heard(Account()) // never claimed: {}
         assertNull(log.account)
         val old = runJson.decodeFromString(RunLog.serializer(), """{"pending":[],"mine":{}}""")
