@@ -61,12 +61,22 @@ data class RunEvent(
     val score: Int? = null,
 )
 
-/** What dwp-api takes: the device's public key and its events, signed whole. */
+/**
+ * What dwp-api takes: the device's public key and its events, signed whole,
+ * and a name to be known by while one is waiting to be heard.
+ */
 @Serializable
-data class RunBatch(val key: String, val events: List<RunEvent>)
+data class RunBatch(val key: String, val events: List<RunEvent>, val claim: String? = null)
+
+/**
+ * Where this device's name stands, from every ack: pending until a room
+ * admin links it to that rider, then linked (or refused, with why).
+ */
+@Serializable
+data class Account(val name: String? = null, val status: String? = null, val why: String? = null)
 
 @Serializable
-data class Ack(val acked: Int)
+data class Ack(val acked: Int, val account: Account? = null)
 
 /** No nulls on the wire (the server checks at and score by cmd). */
 val runJson = Json {
@@ -136,6 +146,10 @@ data class MyRun(
 data class RunLog(
     val pending: List<RunEvent> = emptyList(),
     val mine: Map<String, MyRun> = emptyMap(),
+    /** A name I asked for that the server hasn't answered yet. */
+    val claim: String? = null,
+    /** The server's last word on my name. */
+    val account: Account? = null,
 ) {
     companion object {
         const val MAX_BATCH = 100
@@ -161,7 +175,7 @@ data class RunLog(
             RunCmd.WENT, RunCmd.DIDNT_GO -> m0.copy(outcome = cmd)
             RunCmd.RATE -> m0.copy(score = score)
         }
-        return RunLog(
+        return copy(
             pending = pending.filterNot { it.run == run && it.cmd.kind == cmd.kind } + e,
             mine = if (m.empty) mine - run else mine + (run to m),
         )
@@ -169,6 +183,32 @@ data class RunLog(
 
     /** The next batch to send. */
     val batch: List<RunEvent> get() = pending.take(MAX_BATCH)
+
+    /** Ask to be known as `name`: it goes with the next send, events or not. */
+    fun claimName(name: String): RunLog {
+        val n = name.trim().lowercase()
+        if (n.isEmpty() || (n == account?.name && account?.status != "refused")) return this
+        return copy(claim = n)
+    }
+
+    /** The name I'm known as or waiting on, and where it stands. */
+    val shownAccount: Account?
+        get() = if (claim != null && claim != account?.name) Account(claim, "sending") else account
+
+    /** Whether a send is worth making with no events: a claim to deliver, or a pending one to hear back about. */
+    val wantsWord: Boolean get() = claim != null || account?.status == "pending"
+
+    /**
+     * What the server said about my name with an ack (nothing from an older
+     * server). Once it names my claim, the claim has been heard.
+     */
+    fun heard(a: Account?): RunLog {
+        if (a == null) return this
+        return copy(
+            account = if (a.name == null) null else a,
+            claim = if (claim != null && a.name == claim) null else claim,
+        )
+    }
 
     /**
      * The server holds everything up to `acked` for this key. `issued` is the
@@ -194,7 +234,7 @@ data class RunLog(
     /** Drop events too old to be taken and runs from before yesterday. */
     fun prune(now: Instant): RunLog {
         val keep = setOf(RunClock.day(now), RunClock.day(now.minus(Duration.ofDays(1))))
-        return RunLog(
+        return copy(
             pending = pending.filter { e ->
                 val t = FeedTime.instant(e.ts) ?: return@filter false
                 Duration.between(t, now) <= MAX_AGE

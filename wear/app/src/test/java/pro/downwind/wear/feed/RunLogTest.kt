@@ -27,6 +27,37 @@ class RunLogTest {
     }
 
     @Test
+    fun claim() {
+        var log = RunLog()
+        assertFalse(log.wantsWord)
+        log = log.claimName(" Dustin ")
+        assertEquals("dustin", log.claim)
+        assertEquals(Account("dustin", "sending"), log.shownAccount)
+        assertTrue(log.wantsWord)
+        log = log.heard(Account("dustin", "pending"))
+        assertNull(log.claim)
+        assertTrue(log.wantsWord) // keep asking until it's decided
+        log = log.heard(Account("dustin", "linked"))
+        assertFalse(log.wantsWord)
+        log = log.claimName("dustin") // already mine: nothing to send
+        assertNull(log.claim)
+        log = log.claimName("api")
+        log = log.heard(Account("api", "refused", "that name is reserved"))
+        assertEquals("that name is reserved", log.shownAccount?.why)
+        log = log.heard(null) // an older server says nothing: keep what we had
+        assertEquals("refused", log.account?.status)
+        log = log.heard(Account()) // never claimed: {}
+        assertNull(log.account)
+        val old = runJson.decodeFromString(RunLog.serializer(), """{"pending":[],"mine":{}}""")
+        assertNull(old.account)
+        // Claim and account survive recording an event.
+        val kept = RunLog().claimName("walter").record(RunCmd.WENT, run, seq = 1, now = now).prune(now)
+        assertEquals("walter", kept.claim)
+        val ack = runJson.decodeFromString(Ack.serializer(), """{"acked":3,"account":{"name":"walter","status":"pending"}}""")
+        assertEquals("pending", ack.account?.status)
+    }
+
+    @Test
     fun ackAndLostCounter() {
         var log = RunLog()
         log = log.record(RunCmd.GOING, run, at = "10:30", seq = 1, now = now)

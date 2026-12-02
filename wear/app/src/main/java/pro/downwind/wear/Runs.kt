@@ -31,6 +31,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.time.Instant
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -67,6 +68,25 @@ class Runs private constructor(context: Context) {
     val log: StateFlow<RunLog> = state.asStateFlow()
 
     fun mine(spot: Spot, now: Instant): List<MyRun> = state.value.mine(spot, RunClock.day(now))
+
+    /** Ask to be known as `name` (a room admin links it to that rider). Saved here; sent in the background. */
+    fun claim(name: String) {
+        scope.launch {
+            lock.withLock {
+                state.value = state.value.claimName(name)
+                save()
+            }
+            flush()
+        }
+    }
+
+    /** This watch's id as the bot's !people shows it: sha256 of the public key, hex, first 32. */
+    suspend fun deviceId(): String? = withContext(Dispatchers.IO) {
+        lock.withLock { identity.load() }?.let { id ->
+            MessageDigest.getInstance("SHA-256").digest(id.publicKeyRaw)
+                .joinToString("") { "%02x".format(it) }.take(32)
+        }
+    }
 
     /** Going at `at` today. Moving to another hour moves the run, so the old one gets a not-going. */
     fun going(spot: Spot, at: String, from: MyRun?, now: Instant = Instant.now()) {
@@ -123,11 +143,14 @@ class Runs private constructor(context: Context) {
                 state.value = state.value.prune(Instant.now())
                 save()
             }
+            var asked = false // one eventless send per flush, for the name
             while (true) {
                 val id = identity.load() ?: return
                 val batch = state.value.batch
-                if (batch.isEmpty()) return
-                val body = runJson.encodeToString(RunBatch.serializer(), RunBatch(id.publicKey, batch)).toByteArray()
+                if (batch.isEmpty() && (asked || !state.value.wantsWord)) return
+                asked = true
+                val batchBody = RunBatch(id.publicKey, batch, state.value.claim)
+                val body = runJson.encodeToString(RunBatch.serializer(), batchBody).toByteArray()
                 val sig = Base64.encodeToString(Ed25519Sign(id.privateKey).sign(body), Base64.NO_WRAP)
                 val (status, text) = post(body, sig) ?: return retryLater()
                 lock.withLock {
@@ -136,7 +159,7 @@ class Runs private constructor(context: Context) {
                             val ack = runCatching { runJson.decodeFromString(Ack.serializer(), text) }.getOrNull()
                                 ?: return
                             val cur = identity.load() ?: return
-                            val (log, issued) = state.value.acked(ack.acked, cur.seq)
+                            val (log, issued) = state.value.heard(ack.account).acked(ack.acked, cur.seq)
                             state.value = log
                             if (issued != cur.seq) identity.save(cur.copy(seq = issued))
                         }

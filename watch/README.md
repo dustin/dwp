@@ -105,6 +105,12 @@ under "Downwind Pro".
 
 ## Notes
 
+- Your name (Apple Watch and Wear OS: the last page; phone: a toolbar
+  sheet): type a rider name and Save. It's saved at once and goes to
+  dwp-api as `claim` with the next send (or one eventless send); the status
+  reads "Asking to be …", "waiting for approval" (pending), "You're …"
+  (linked, a room admin's !link) or the refusal's why. Shows the device id
+  (first 8 of sha256 of the public key) that the bot's !people lists.
 - The app and the widget extension each fetch for themselves. There is no
   App Group, so there's nothing extra to provision.
 - Staleness follows the hub's rule. Readings under 15 min old are live,

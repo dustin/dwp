@@ -172,8 +172,8 @@ fun App(store: Store) {
     val ui by store.ui.collectAsState()
     MaterialTheme {
         val order = ui.order
-        // Page 0 is Today's pick, then the spots.
-        val pager = rememberPagerState { order.size + 1 }
+        // Page 0 is Today's pick, then the spots, then your name last.
+        val pager = rememberPagerState { order.size + 2 }
         val requested by store.requestedPage.collectAsState()
         LaunchedEffect(requested, order) {
             val page = requested ?: return@LaunchedEffect
@@ -185,7 +185,7 @@ fun App(store: Store) {
             HorizontalPager(
                 state = pager,
                 modifier = Modifier.fillMaxSize(),
-                key = { if (it == 0) "pick" else order[it - 1].file },
+                key = { if (it == 0) "pick" else order.getOrNull(it - 1)?.file ?: "you" },
             ) { i ->
                 if (i == 0) {
                     val pick = ui.pick
@@ -196,9 +196,11 @@ fun App(store: Store) {
                         ui.now,
                         ui.status,
                     )
-                } else {
+                } else if (i <= order.size) {
                     val spot = order[i - 1]
                     SpotPage(spot, ui.feeds[spot], ui.now, ui.status)
+                } else {
+                    AccountPage()
                 }
             }
             // Which page, as dots along the bottom.
@@ -206,7 +208,7 @@ fun App(store: Store) {
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                (0..order.size).forEach { i ->
+                (0..order.size + 1).forEach { i ->
                     Box(
                         Modifier.size(5.dp).background(
                             if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f),

@@ -26,6 +26,10 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
   with its seq counter encrypted under an Android Keystore key, and posts
   them to `api.downwind.pro/v1/events` after each tap, while the app is
   open and on daytime complication updates.
+- The last page is your name: saving it asks dwp-api (as `claim` with the
+  next send, or one eventless send) to know this watch by that name, and
+  shows whether it's waiting, linked or refused, plus the device id the
+  bot's !people lists. Saving is local; sending is in the background.
 - `tile/` holds a tile per spot (Kīhei wind, Maliko wind). Its timeline has
   an entry for every 5 minutes, so the age counts up and the reading greys
   at 15 minutes even between refreshes; the system asks again every 15.
