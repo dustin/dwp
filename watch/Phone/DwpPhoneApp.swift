@@ -106,6 +106,9 @@ struct PhoneView: View {
                         .padding(12)
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
                         .padding(.horizontal)
+                    AlertLines(alerts: pick?.spot.flatMap { store.feeds[$0]?.alerts(now: tl.date) } ?? [], now: tl.date)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
                     Picker("Spot", selection: Binding(get: { spot }, set: { picked = $0 })) {
                         ForEach(order) { s in
                             Text(s.label).tag(s)

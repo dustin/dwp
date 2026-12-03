@@ -56,9 +56,42 @@ public struct SpotFeed: Codable, Sendable {
     public var water: Water?
     /// Who's going, went and how it was, for today's runs (Runs.swift).
     public var people: People?
+    /// NWS surf alerts in force for this spot (none in older feeds).
+    public var alerts: [SurfAlert]?
 
     /// The station that leads the page (Kīhei; Hoʻokipa), when it's reporting.
     public var lead: Station? { stations.first }
+
+    /// Alerts not yet over at `now`.
+    public func alerts(now: Date) -> [SurfAlert] {
+        (alerts ?? []).filter { a in a.ends.flatMap(FeedTime.date).map { $0 > now } ?? true }
+    }
+}
+
+/// A National Weather Service surf alert (High Surf Advisory / Warning).
+public struct SurfAlert: Codable, Sendable, Hashable, Identifiable {
+    public var event: String
+    public var warning: Bool?
+    public var headline: String?
+    public var what: String?
+    public var shores: [String]?
+    /// HST ISO, or nil when open-ended.
+    public var ends: String?
+    public var url: String?
+
+    public var id: String { event + (ends ?? "") }
+
+    /// "⚠ High Surf Advisory · north facing shores · until 18:00" (the
+    /// date too when it ends another day: "until 12-04 06:00").
+    public func line(now: Date = Date()) -> String {
+        var parts = ["⚠ " + event]
+        if let s = shores, !s.isEmpty { parts.append(s.joined(separator: ", ")) }
+        if let e = ends, let d = FeedTime.date(e) {
+            let day = RunClock.day(d)
+            parts.append("until " + (day == RunClock.day(now) ? "" : String(day.dropFirst(5)) + " ") + FeedTime.clock(e))
+        }
+        return parts.joined(separator: " · ")
+    }
 }
 
 public struct Station: Codable, Sendable, Identifiable {

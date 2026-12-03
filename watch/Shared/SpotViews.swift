@@ -35,6 +35,26 @@ struct StatusLine: View {
     }
 }
 
+/// Surf alerts in force, one line each: red for a warning, orange for an
+/// advisory.
+struct AlertLines: View {
+    let alerts: [SurfAlert]
+    let now: Date
+
+    var body: some View {
+        if !alerts.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(alerts) { a in
+                    Text(a.line(now: now))
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(a.warning == true ? .red : .orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+}
+
 struct SpotPage: View {
     #if os(watchOS)
     static let inset: CGFloat = 8
@@ -52,6 +72,7 @@ struct SpotPage: View {
             VStack(alignment: .leading, spacing: 8) {
                 StatusLine(status: status)
                 if let feed {
+                    AlertLines(alerts: feed.alerts(now: now), now: now)
                     NowSection(feed: feed, now: now)
                         // Off screen for a while: dim until the refresh lands.
                         .opacity(status.behind && status.loading ? 0.4 : 1)

@@ -26,6 +26,15 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(f.rating?.score, 7)
     }
 
+    func testSurfAlertLine() throws {
+        let json = #"{"event": "High Surf Advisory", "warning": false, "shores": ["north facing shores"], "ends": "2026-12-03T18:00:00-10:00"}"#
+        let a = try JSONDecoder().decode(SurfAlert.self, from: Data(json.utf8))
+        let morning = FeedTime.date("2026-12-03T08:00:00-10:00")!
+        XCTAssertEqual(a.line(now: morning), "⚠ High Surf Advisory · north facing shores · until 18:00")
+        let dayBefore = FeedTime.date("2026-12-02T19:00:00-10:00")!
+        XCTAssertEqual(a.line(now: dayBefore), "⚠ High Surf Advisory · north facing shores · until 12-03 18:00")
+    }
+
     func testMaliko() throws {
         let f = try JSONDecoder().decode(SpotFeed.self, from: fixture("maliko"))
         XCTAssertEqual(f.lead?.site, "hookipa")
