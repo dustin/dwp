@@ -21,11 +21,22 @@ final class Store: ObservableObject {
 
     /// Start from the last good files on disk, so there's something (with
     /// its age) on screen before the first fetch comes back or times out.
+    /// Read and decoded off the main thread, so the first frame never waits on
+    /// the disk; a fetch that lands first wins.
     init() {
-        for spot in Spot.allCases {
-            if let f = client.cachedSpot(spot) { feeds[spot] = f }
+        let client = client
+        Task.detached(priority: .userInitiated) { [weak self] in
+            var cached: [Spot: SpotFeed] = [:]
+            for spot in Spot.allCases {
+                if let f = client.cachedSpot(spot) { cached[spot] = f }
+            }
+            let summary = client.cachedSummary()
+            await MainActor.run {
+                guard let self else { return }
+                for (spot, f) in cached where self.feeds[spot] == nil { self.feeds[spot] = f }
+                if self.summary == nil { self.summary = summary }
+            }
         }
-        summary = client.cachedSummary()
     }
 
     /// Today's pick, when it's for today.

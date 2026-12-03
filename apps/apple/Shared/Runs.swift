@@ -181,12 +181,17 @@ struct Identity {
         var q = query
         q[kSecReturnData as String] = true
         var out: AnyObject?
-        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+        let status = SecItemCopyMatching(q as CFDictionary, &out)
+        if status == errSecSuccess,
            let data = out as? Data,
            let s = try? JSONDecoder().decode(Stored.self, from: data),
            let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: s.key) {
             return Identity(key: key, seq: s.seq)
         }
+        // Only a key that isn't there gets made. Any other failure (the
+        // keychain not readable yet, say in a background launch) must not
+        // replace this device's key with a new one: try again later.
+        guard status == errSecItemNotFound else { return nil }
         let id = Identity(key: Curve25519.Signing.PrivateKey(), seq: 0)
         return id.save() ? id : nil
     }

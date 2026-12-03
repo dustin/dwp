@@ -223,11 +223,13 @@ Data Layer instead of WatchConnectivity.
 ## Tests
 
 - `swift test` in `DwpFeed/` (any Mac or Linux with Swift).
+- `apps/apple/test` on the Mac (or ⌘U on the DwpPhone scheme): the same
+  package and smoke tests locally.
 - The "iPhone app" GitHub workflow (`.github/workflows/apple.yml`), on
   demand from Actions → Run workflow: package tests, a simulator build, a
   hang probe (screenshot and thread sample 12 s after launch, artifact
   `hang-probe`) and the smoke test (`PhoneUITests/`): main screen within
-  5 s, spot pages switch, Record / Live map / You open and close, each
+  2 s, spot pages switch, Record / Live map / You open and close, each
   step within 3 s.
 
 ## Build and install

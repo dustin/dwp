@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The iPhone app's checks on the Mac, from anywhere:  apps/apple/test
+# DwpFeed's tests, then the smoke test (PhoneUITests/) in a simulator:
+# main screen up fast, pages switch, every toolbar screen opens and closes.
+# Same as the "iPhone app" GitHub workflow. In Xcode: DwpPhone scheme, ⌘U.
+set -euo pipefail
+cd "$(dirname "$0")"
+(cd DwpFeed && swift test)
+./gen
+sim="${DWP_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *\(iPhone [^(]*\) (.*/\1/p' | head -1 | sed 's/ *$//')}"
+echo "test: simulator $sim"
+xcodebuild test -project DwpWatch.xcodeproj -scheme DwpPhone \
+  -destination "platform=iOS Simulator,name=$sim" CODE_SIGNING_ALLOWED=NO -quiet

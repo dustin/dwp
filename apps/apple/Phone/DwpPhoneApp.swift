@@ -20,7 +20,9 @@ struct DwpPhoneApp: App {
     init() {
         UNUserNotificationCenter.current().delegate = NotificationRelay.shared
         Pairing.shared.start() // hear the paired watch's id and vouch for it
-        Recorder.shared.resume() // a run the app was ended in the middle of carries on
+        // A run the app was ended in the middle of carries on; after the first
+        // frame, not before it.
+        Task { @MainActor in Recorder.shared.resume() }
     }
 
     var body: some Scene {

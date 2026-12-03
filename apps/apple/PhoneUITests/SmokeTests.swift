@@ -5,8 +5,9 @@ import XCTest
 /// short time limit, so a hang fails the test instead of passing slowly.
 /// Run by the "iPhone app" workflow (.github/workflows/apple.yml) on demand.
 final class SmokeTests: XCTestCase {
-    /// The main screen must be up and answering this soon after launch.
-    static let launchLimit: TimeInterval = 5
+    /// The main screen must be up and answering this soon after launch (cold,
+    /// in a simulator: the test launch itself takes part of it).
+    static let launchLimit: TimeInterval = 2
     /// Each tap must be answered this soon.
     static let stepLimit: TimeInterval = 3
 

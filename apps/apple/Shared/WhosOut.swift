@@ -69,19 +69,31 @@ final class WhosOut: NSObject, ObservableObject {
     override init() {
         file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("whos-out.json")
-        board = (try? JSONDecoder().decode(OutBoard.self, from: Data(contentsOf: file))) ?? OutBoard()
+        board = OutBoard()
         super.init()
         location.delegate = self
         location.desiredAccuracy = kCLLocationAccuracyBest
         location.distanceFilter = 5
         location.headingFilter = 5  // the arrows don't need finer; each update redraws the page
+        // The last poll (and on the phone the last map) from disk, off the
+        // main thread: polls fill in from there. Never in the way of a frame.
+        let file = file
         #if os(iOS)
-        // The last map, at once: polls fill it in from there.
-        if let t = try? JSONDecoder().decode(LiveTrails.self, from: Data(contentsOf: trailsFile)),
-           Date().timeIntervalSince1970 - (t.asOf ?? 0) < 1800 {
-            trails = t
-        }
+        let trailsFile = trailsFile
         #endif
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let b = try? JSONDecoder().decode(OutBoard.self, from: Data(contentsOf: file))
+            #if os(iOS)
+            let t = try? JSONDecoder().decode(LiveTrails.self, from: Data(contentsOf: trailsFile))
+            #endif
+            await MainActor.run {
+                guard let self else { return }
+                if let b, self.board.asOf == nil { self.board = b }
+                #if os(iOS)
+                if let t, self.trails.asOf == nil, Date().timeIntervalSince1970 - (t.asOf ?? 0) < 1800 { self.trails = t }
+                #endif
+            }
+        }
     }
 
     /// The page came on screen.
