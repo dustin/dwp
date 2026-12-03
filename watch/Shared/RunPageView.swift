@@ -9,12 +9,17 @@ struct PageView: View {
     let page: RunPage
     let now: RunNow
 
-    var body: some View {
-        // Always as many slots as the layout draws, even mid-edit: a short
-        // page must never index past its end (it crashed the phone's editor).
+    /// Always as many slots as the layout draws, even mid-edit: a short
+    /// page must never index past its end (it crashed the phone's editor).
+    /// (Outside body: a mutating statement there is a ViewBuilder error.)
+    private var slots: [Slot] {
         var fitted = page
         fitted.fit()
-        let s = fitted.slots
+        return fitted.slots
+    }
+
+    var body: some View {
+        let s = slots
         switch page.layout {
         case .one:
             Cell(slot: s[0], now: now, size: 64)
