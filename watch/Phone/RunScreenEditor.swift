@@ -29,6 +29,7 @@ struct RunScreenEditor: View {
         Form {
             ForEach($store.screen.pages) { $page in
                 Section {
+                    WatchPreview(page: page)
                     Picker("Layout", selection: $page.layout) {
                         ForEach(PageLayout.allCases) { Text($0.label).tag($0) }
                     }
@@ -83,5 +84,30 @@ private struct SlotRow: View {
                 .pickerStyle(.segmented)
             }
         }
+    }
+}
+
+/// The page as the watch draws it, with made-up values (RunNow.sample), in
+/// a 49 mm watch's screen (205 × 251 pt; the top strip is watchOS's time).
+private struct WatchPreview: View {
+    let page: RunPage
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Text(Date(), format: .dateTime.hour(.twoDigits(amPM: .omitted)).minute())
+                .font(.system(size: 15, weight: .semibold).monospacedDigit())
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .frame(height: 30)
+            PageView(page: page, now: .sample())
+        }
+        .padding(.horizontal, 6)
+        .padding(.bottom, 8)
+        .frame(width: 205, height: 251)
+        .foregroundStyle(.white)
+        .background(RoundedRectangle(cornerRadius: 42, style: .continuous).fill(.black))
+        .environment(\.colorScheme, .dark)
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .accessibilityLabel("Preview of this page with example values")
     }
 }
