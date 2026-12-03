@@ -39,12 +39,13 @@ final class UploadTests: XCTestCase {
     }
 
     func testGearMostRecentFirst() {
-        let csv = """
+        // Raw (#"""): the quoted board's "" would end a plain """ literal.
+        let csv = #"""
         ts,name,board,foil,id,distance_km,distance_on_foil
         100,"Maliko, again",Gator,F4 Orca 685,a,10.5,9000
         1796174308,x,"Kalama Gator LP 8'8""",F4 Hammerhead 585,b,12,11500
         200,y,Gator,unknown,c,1.5,
-        """
+        """#
         let g = Gear.from(csv: csv, now: Date(timeIntervalSince1970: 1_796_148_000))
         XCTAssertEqual(g.foils, ["F4 Hammerhead 585", "F4 Orca 685"])
         XCTAssertEqual(g.boards, ["Kalama Gator LP 8'8\"", "Gator"])
