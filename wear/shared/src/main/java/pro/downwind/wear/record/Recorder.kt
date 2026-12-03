@@ -220,6 +220,7 @@ object Recorder {
         beats.addAll(bt)
         stats = RunStats(h.started)
         for (f in fixes) stats.add(f)
+        maxTold = fixes.lastOrNull()?.let { stats.max5(it.t) } ?: 0.0 // no taps for what was told before a restart
         warnedBattery = false
         lastKick = 0.0
         state.value = State(phase = Phase.RUNNING, header = h, beats = beats.size, beatSum = beats.sumOf { it.bpm })
@@ -368,6 +369,7 @@ object Recorder {
         note { journal?.append(f) }
         fixes += f
         stats.add(f)
+        maxTap(f.t)
         val h = header
         if (h != null && h.spot == null) {
             spotNear(f.lat, f.lon)?.let { s ->
@@ -509,6 +511,20 @@ object Recorder {
     private fun releaseWake() {
         wake?.let { if (it.isHeld) it.release() }
         wake = null
+    }
+
+    /** The 5-minute max told so far; a tap for each new one, if the run screen asks (as the Apple Watch does). */
+    private var maxTold = 0.0
+
+    private fun maxTap(t: Double) {
+        if (!RunPrefs.screen.value.maxHaptic) return
+        val m = stats.max5(t) ?: return
+        if (m > maxTold + 0.2 && stats.speed(t) == m) {
+            buzz(longArrayOf(0, 60))
+            maxTold = m
+        } else if (m < maxTold) {
+            maxTold = m
+        }
     }
 
     private fun buzz(pattern: LongArray) {

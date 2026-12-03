@@ -467,7 +467,7 @@ fun RunScreenEditor() {
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Tap on each new 5-minute max (Apple Watch)", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text("Tap on each new 5-minute max", fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Switch(checked = screen.maxHaptic, onCheckedChange = { set(screen.copy(maxHaptic = it)) })
             }
         }
