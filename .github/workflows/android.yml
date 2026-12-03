@@ -1,7 +1,7 @@
 name: Android phone
 on:
   push:
-    branches: ['main', 'android-phone']
+    branches: ['main']
     paths: ['android/**', 'wear/shared/**', 'wear/app/debug.keystore', 'watch/DwpFeed/Tests/DwpFeedTests/Fixtures/**', 'watch/DwpFeed/Sources/DwpFeed/Resources/**', '.github/workflows/android.yml']
   pull_request:
     paths: ['android/**', 'wear/shared/**', 'wear/app/debug.keystore', 'watch/DwpFeed/Tests/DwpFeedTests/Fixtures/**', 'watch/DwpFeed/Sources/DwpFeed/Resources/**', '.github/workflows/android.yml']
