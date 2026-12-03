@@ -303,7 +303,7 @@ struct OutNowView: View {
                                 }
                             }
                         }
-                        .opacity(r.ended ? 0.5 : 1)
+                        .opacity(r.ended || r.replayOf != nil ? 0.5 : 1)
                     }
                 }
             }

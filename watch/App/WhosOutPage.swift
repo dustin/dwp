@@ -74,7 +74,7 @@ private struct OutRowView: View {
         }
         .padding(7)
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
-        .opacity(row.ended ? 0.5 : 1)
+        .opacity(row.ended || row.replayOf != nil ? 0.5 : 1)
     }
 }
 

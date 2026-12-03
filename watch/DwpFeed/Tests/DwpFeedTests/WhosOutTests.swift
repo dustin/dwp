@@ -56,6 +56,22 @@ final class WhosOutTests: XCTestCase {
         XCTAssertTrue(b.rows(from: nil, now: 1010, me: nil, beaches: beaches)[0].ended)
     }
 
+    func testReplaysAreMarkedAndListedLast() throws {
+        let feed = """
+        {"now": 1000, "riders": [
+          {"rider": "dustin", "session": "R1", "started": 900, "last": 990, "ended": null,
+           "replay": {"of": "S0", "started": 500}, "points": [[990, 20.9, -156.45, 5.0, null]]},
+          {"rider": "walter", "session": "S1", "started": 900, "last": 990, "ended": null,
+           "points": [[990, 20.95, -156.5, 5.0, null]]}]}
+        """
+        var b = OutBoard()
+        b.take(try JSONDecoder().decode(LiveFeed.self, from: Data(feed.utf8)))
+        let rows = b.rows(from: (20.9, -156.45), now: 1000, me: nil, beaches: [])
+        XCTAssertEqual(rows.map(\.rider), ["walter", "dustin"])  // dustin is nearer, but a replay
+        XCTAssertNil(rows[0].replayOf)
+        XCTAssertEqual(rows[1].replayOf, 500)
+    }
+
     func testDistanceText() {
         XCTAssertTrue(Geo.distance(642) == ("640", "m"))
         XCTAssertTrue(Geo.distance(1834) == ("1.8", "km"))

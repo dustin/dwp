@@ -160,8 +160,23 @@ enum OutText {
     /// "passing Ka'a, toward Kahului Harbor", or "ended, at Kanaha".
     static func place(_ r: OutRow) -> String {
         let here = r.ended ? "ended, \(r.place)" : r.place
-        guard let t = r.toward, !r.ended else { return here }
-        return "\(here), toward \(t)"
+        guard let t = r.toward, !r.ended else { return replayed(r, here) }
+        return replayed(r, "\(here), toward \(t)")
+    }
+
+    /// "Replay of 2026-12-02 14:05" (the original run's start, local time),
+    /// or nil for a real run.
+    static func replay(_ r: OutRow) -> String? {
+        guard let t = r.replayOf else { return nil }
+        guard t > 0 else { return "Replay" }
+        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute],
+                                                from: Date(timeIntervalSince1970: t))
+        return String(format: "Replay of %04d-%02d-%02d %02d:%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0,
+                      c.hour ?? 0, c.minute ?? 0)
+    }
+
+    private static func replayed(_ r: OutRow, _ s: String) -> String {
+        replay(r).map { "\($0) · \(s)" } ?? s
     }
 
     static func age(_ s: Double) -> String {
@@ -171,8 +186,8 @@ enum OutText {
 
     /// "passing Ka'a · 24 km/h", or "ended at Kanaha · 6 min ago".
     static func line(_ r: OutRow) -> String {
-        if r.ended { return "ended, \(r.place) · \(age(r.age)) ago" }
-        var parts = [r.place]
+        if r.ended { return replayed(r, "ended, \(r.place) · \(age(r.age)) ago") }
+        var parts = [replay(r), r.place].compactMap { $0 }
         if let s = r.speed { parts.append(String(format: "%.0f km/h", s * 3.6)) }
         if r.age > 60 { parts.append("\(age(r.age)) ago") }
         return parts.joined(separator: " · ")

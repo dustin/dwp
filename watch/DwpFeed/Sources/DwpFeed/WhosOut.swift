@@ -7,7 +7,9 @@ import Foundation
 // (App/WhosOut.swift); this part is the data and the geometry.
 
 /// GET /v1/live: {now, riders: [{rider, session, spot, started, last, ended,
-/// points: [[t, lat, lon, spd, hr], ...]}]}.
+/// points: [[t, lat, lon, spd, hr], ...], replay}]}. `replay` is null for a
+/// real run, else {of, started}: a run played again (dwp-live-replay), with
+/// the original's start.
 public struct LiveFeed: Codable, Sendable {
     public var now: Double
     public var riders: [Session]
@@ -20,6 +22,12 @@ public struct LiveFeed: Codable, Sendable {
         public var last: Double?
         public var ended: Double?
         public var points: [[Double?]]
+        public var replay: Replay?
+    }
+
+    public struct Replay: Codable, Sendable, Equatable {
+        public var of: String?
+        public var started: Double?
     }
 }
 
@@ -29,10 +37,13 @@ public struct OutRider: Codable, Sendable, Identifiable, Equatable {
     public var session: String
     public var started: Double?
     public var ended: Double?
+    /// A replay of a run that started then (nil: a real run).
+    public var replayOf: Double?
     /// The last minute or so of points, oldest first: t, lat, lon, spd, hr.
     public var recent: [Pt]
 
     public var id: String { rider }
+    public var isReplay: Bool { replayOf != nil }
 
     public struct Pt: Codable, Sendable, Equatable {
         public var t: Double
@@ -81,6 +92,7 @@ public struct OutBoard: Codable, Sendable {
             var r = riders.first { $0.rider == s.rider && $0.session == s.session }
                 ?? OutRider(rider: s.rider, session: s.session, started: s.started, ended: s.ended, recent: [])
             r.ended = s.ended
+            r.replayOf = s.replay.map { $0.started ?? 0 }
             r.started = s.started ?? r.started
             for p in s.points where p.count >= 3 {
                 guard let t = p[0], let lat = p[1], let lon = p[2], t > (r.recent.last?.t ?? 0) else { continue }
@@ -109,13 +121,15 @@ public struct OutRow: Sendable, Identifiable, Equatable {
     public var age: Double
     public var ended: Bool
     public var minutesOut: Int?
+    /// A replay of a run that started then (epoch seconds; 0 if unknown).
+    public var replayOf: Double?
 
     public var id: String { rider }
 }
 
 extension OutBoard {
     /// Rows for the list: everyone but `me` (rider name), live ones nearest
-    /// first, then the ones that ended.
+    /// first, then the ones that ended, then replays (nobody's out there).
     public func rows(from here: (lat: Double, lon: Double)?, now: Double, me: String?,
                      beaches: [Beach] = Beach.all) -> [OutRow] {
         riders.filter { $0.rider != me }.compactMap { r -> OutRow? in
@@ -128,9 +142,10 @@ extension OutBoard {
                           bearing: here.map { Geo.bearing($0.lat, $0.lon, p.lat, p.lon) },
                           place: place.here, toward: place.toward, speed: r.speed, hr: p.hr,
                           age: max(0, now - p.t), ended: r.ended != nil,
-                          minutesOut: r.started.map { Int((p.t - $0) / 60) })
+                          minutesOut: r.started.map { Int((p.t - $0) / 60) }, replayOf: r.replayOf)
         }
         .sorted { a, b in
+            if (a.replayOf != nil) != (b.replayOf != nil) { return a.replayOf == nil }
             if a.ended != b.ended { return !a.ended }
             return (a.meters ?? .infinity, a.rider) < (b.meters ?? .infinity, b.rider)
         }
