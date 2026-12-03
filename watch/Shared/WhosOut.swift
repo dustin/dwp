@@ -75,6 +75,7 @@ final class WhosOut: NSObject, ObservableObject {
         location.delegate = self
         location.desiredAccuracy = kCLLocationAccuracyBest
         location.distanceFilter = 5
+        location.headingFilter = 5  // the arrows don't need finer; each update redraws the page
         #if os(iOS)
         // The last map, at once: polls fill it in from there.
         if let t = try? JSONDecoder().decode(LiveTrails.self, from: Data(contentsOf: trailsFile)),
@@ -168,7 +169,9 @@ extension WhosOut: CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading h: CLHeading) {
         MainActor.assumeIsolated {
             guard h.headingAccuracy >= 0 else { return }
-            heading = h.trueHeading >= 0 ? h.trueHeading : h.magneticHeading
+            let new = h.trueHeading >= 0 ? h.trueHeading : h.magneticHeading
+            if let old = heading, abs((new - old + 540).truncatingRemainder(dividingBy: 360) - 180) < 5 { return }
+            heading = new
         }
     }
 

@@ -48,7 +48,7 @@ struct ContentView: View {
                     .padding(.horizontal, 4)
                 }
                 .tag("pick")
-                WhosOutPage()
+                WhosOutPage(active: page == "out")
                     .tag("out")
                 ForEach(store.order(now: tl.date)) { spot in
                     SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,

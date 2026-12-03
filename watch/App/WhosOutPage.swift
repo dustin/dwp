@@ -7,7 +7,11 @@ import SwiftUI
 struct WhosOutPage: View {
     @ObservedObject private var out = WhosOut.shared
     @Environment(\.scenePhase) private var phase
-    @State private var visible = false
+    /// This page is the one on screen. Not onAppear: the paged TabView
+    /// builds its neighbors too, which started GPS, compass and polling
+    /// from the page next door.
+    let active: Bool
+    @State private var starting: Task<Void, Never>?
 
     var body: some View {
         NavigationStack {
@@ -37,17 +41,30 @@ struct WhosOutPage: View {
             }
             .navigationDestination(for: String.self) { RiderView(rider: $0) }
         }
-        .onAppear {
-            visible = true
-            out.start()
-        }
-        .onDisappear {
-            visible = false
-            out.stop()
-        }
+        .onAppear { if active { begin() } }
+        .onDisappear { end() }
+        .onChange(of: active) { _, a in a ? begin() : end() }
         .onChange(of: phase) { _, p in
-            if p == .active, visible { out.start() }
+            if p == .active, active { begin() }
         }
+    }
+}
+
+extension WhosOutPage {
+    /// Once the swipe has settled: starting GPS and the compass mid-swipe
+    /// made the page stutter (it showed the cached list meanwhile).
+    private func begin() {
+        starting?.cancel()
+        starting = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { out.start() }
+        }
+    }
+
+    private func end() {
+        starting?.cancel()
+        starting = nil
+        out.stop()
     }
 }
 
