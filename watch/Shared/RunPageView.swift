@@ -10,7 +10,11 @@ struct PageView: View {
     let now: RunNow
 
     var body: some View {
-        let s = page.slots
+        // Always as many slots as the layout draws, even mid-edit: a short
+        // page must never index past its end (it crashed the phone's editor).
+        var fitted = page
+        fitted.fit()
+        let s = fitted.slots
         switch page.layout {
         case .one:
             Cell(slot: s[0], now: now, size: 64)

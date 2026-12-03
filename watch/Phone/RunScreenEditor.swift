@@ -30,10 +30,16 @@ struct RunScreenEditor: View {
             ForEach($store.screen.pages) { $page in
                 Section {
                     WatchPreview(page: page)
-                    Picker("Layout", selection: $page.layout) {
+                    // Layout and slots change in one go, so nothing ever draws
+                    // a layout with too few slots.
+                    Picker("Layout", selection: Binding(get: { page.layout }, set: { l in
+                        var p = page
+                        p.layout = l
+                        p.fit()
+                        page = p
+                    })) {
                         ForEach(PageLayout.allCases) { Text($0.label).tag($0) }
                     }
-                    .onChange(of: page.layout) { _, _ in $page.wrappedValue.fit() }
                     ForEach($page.slots) { $slot in
                         SlotRow(slot: $slot, big: page.layout == .one || (page.layout == .three && slot.id == page.slots.first?.id))
                     }

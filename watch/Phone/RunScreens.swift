@@ -148,7 +148,9 @@ private struct PhonePage: View {
     let now: RunNow
 
     var body: some View {
-        let s = page.slots
+        var fitted = page
+        fitted.fit()  // never index past a short page
+        let s = fitted.slots
         switch page.layout {
         case .one:
             PhoneCell(slot: s[0], now: now, size: 120)
