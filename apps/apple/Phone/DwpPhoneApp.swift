@@ -92,11 +92,17 @@ struct PhoneView: View {
 
 
     @ObservedObject private var alerts = LiveAlerts.shared
+    /// The live map on an iPad: full screen, not a sheet in the middle.
+    @State private var cover: PhoneSheet?
+
+    private func live(_ s: PhoneSheet) {
+        if UIDevice.current.userInterfaceIdiom == .pad { cover = s } else { sheet = s }
+    }
 
     /// The live map on the rider a live run notification was tapped for.
     private func follow(_ rider: String?) {
         guard let rider else { return }
-        sheet = .follow(rider)
+        live(.follow(rider))
         alerts.opened = nil
     }
 
@@ -138,11 +144,14 @@ struct PhoneView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                LiveButton { sheet = .out }
+                LiveButton { live(.out) }
                 Button { sheet = .start } label: { Image(systemName: "record.circle") }
                     .accessibilityLabel("Record a run")
                 Button { sheet = .you(nil) } label: { Image(systemName: "person.crop.circle") }
                     .accessibilityLabel("You and your uploads")
+            }
+            .fullScreenCover(item: $cover) { s in
+                if case .follow(let rider) = s { LiveSheet(rider: rider) } else { LiveSheet() }
             }
             .sheet(item: $sheet) { s in
                 switch s {

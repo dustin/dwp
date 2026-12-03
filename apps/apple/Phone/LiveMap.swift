@@ -252,3 +252,17 @@ struct LiveSheet: View {
             .onChange(of: phase) { _, p in if p == .active { out.start() } else { out.stop() } }
     }
 }
+
+extension View {
+    /// The live map over this view: a sheet on an iPhone, full screen on an
+    /// iPad (a sheet there is a small window in the middle).
+    func liveSheet(isPresented: Binding<Bool>) -> some View {
+        Group {
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                fullScreenCover(isPresented: isPresented) { LiveSheet() }
+            } else {
+                sheet(isPresented: isPresented) { LiveSheet() }
+            }
+        }
+    }
+}
