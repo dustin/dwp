@@ -412,11 +412,19 @@ private fun sample(): RunNow {
     )
 }
 
+/** Where slot j sits on the round watch page. */
+private fun slotName(layout: PageLayout, j: Int): String = when (layout) {
+    PageLayout.ONE -> "Big slot"
+    PageLayout.TWO -> listOf("Top", "Bottom")[j]
+    PageLayout.THREE -> listOf("Middle (big)", "Top", "Bottom")[j]
+    PageLayout.FOUR -> listOf("Top", "Left", "Right", "Bottom")[j]
+}
+
 private fun PageLayout.label(): String = when (this) {
     PageLayout.ONE -> "One big"
     PageLayout.TWO -> "Two"
     PageLayout.THREE -> "One big + two"
-    PageLayout.FOUR -> "Four"
+    PageLayout.FOUR -> "Four, diamond"
 }
 
 /**
@@ -446,8 +454,7 @@ fun RunScreenEditor() {
                     // Layout and slots change in one go, so nothing ever draws a layout with too few slots.
                     Choice("Layout", PageLayout.entries, page.layout, { it.label() }) { setPage(i, page.copy(layout = it).fit()) }
                     page.slots.forEachIndexed { j, slot ->
-                        val big = page.layout == PageLayout.ONE || (page.layout == PageLayout.THREE && j == 0)
-                        SlotRow(slot, if (big) "Big slot" else "Slot ${j + 1}") { s ->
+                        SlotRow(slot, slotName(page.layout, j)) { s ->
                             setPage(i, page.copy(slots = page.slots.toMutableList().also { it[j] = s }))
                         }
                     }
@@ -519,7 +526,8 @@ private fun WatchPreview(page: RunPage) {
     val s = page.slots
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.size(210.dp).clip(CircleShape).background(Color.Black).padding(horizontal = 30.dp, vertical = 34.dp),
+            Modifier.size(210.dp).clip(CircleShape).background(Color.Black)
+                .padding(horizontal = 30.dp, vertical = if (page.layout == PageLayout.THREE || page.layout == PageLayout.FOUR) 18.dp else 34.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             when (page.layout) {
@@ -529,24 +537,45 @@ private fun WatchPreview(page: RunPage) {
                     MiniCell(s[1], n, 32.sp, Modifier.weight(1f).fillMaxWidth())
                 }
                 PageLayout.THREE -> {
-                    MiniCell(s[0], n, 36.sp, Modifier.weight(1.3f).fillMaxWidth())
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MiniHalf(s[1], n, 18.sp)
-                        MiniHalf(s[2], n, 18.sp)
-                    }
+                    MiniSmall(s[1], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = false)
+                    MiniCell(s[0], n, 38.sp, Modifier.weight(1.6f).fillMaxWidth())
+                    MiniSmall(s[2], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = true)
                 }
                 PageLayout.FOUR -> {
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MiniHalf(s[0], n, 20.sp)
-                        MiniHalf(s[1], n, 20.sp)
+                    MiniSmall(s[0], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = false)
+                    Row(Modifier.weight(1.5f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        MiniHalf(s[1], n, 22.sp)
+                        MiniHalf(s[2], n, 22.sp)
                     }
-                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MiniHalf(s[2], n, 20.sp)
-                        MiniHalf(s[3], n, 20.sp)
-                    }
+                    MiniSmall(s[3], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = true)
                 }
             }
         }
+    }
+}
+
+/** The watch's top or bottom slot: value and unit on one line, the label toward the edge. */
+@Composable
+private fun MiniSmall(slot: Slot, n: RunNow, modifier: Modifier, labelBelow: Boolean) {
+    val f = slot.shown(n)
+    val color = when {
+        f.warn -> OldColor
+        slot.field.isSpeed -> LiveColor
+        slot.field == Field.HEART_RATE -> BadColor
+        else -> Color.White
+    }
+    Column(
+        modifier.background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp)).padding(2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        val label = @Composable { Text(slot.field.short, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f)) }
+        if (!labelBelow) label()
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(f.value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+            if (f.unit.isNotEmpty()) Text(" " + f.unit, fontSize = 8.sp, color = Secondary, maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
+        }
+        if (labelBelow) label()
     }
 }
 

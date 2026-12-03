@@ -69,6 +69,7 @@ import pro.downwind.wear.feed.RunPage
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.RunText
 import pro.downwind.wear.feed.Slot
+import pro.downwind.wear.feed.FieldShown
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Upload
@@ -249,14 +250,21 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>) {
     }
 }
 
-/** One page: its layout's slots, inside the round screen. */
+/**
+ * One page: its layout's slots, inside the round screen. Three is small,
+ * big, small stacked (the first slot is the big one); four is a diamond:
+ * top, two across the middle, bottom. Nothing sits in the curve.
+ */
 @Composable
 private fun PageView(page: RunPage, n: RunNow) {
     val s = page.fit().slots // never index past a short page from the phone
+    val round = page.layout == PageLayout.THREE || page.layout == PageLayout.FOUR
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 26.dp),
+        Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = if (round) 16.dp else 26.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        // The top and bottom of the circle are narrow.
+        val edge = Modifier.fillMaxWidth().padding(horizontal = 26.dp)
         when (page.layout) {
             PageLayout.ONE -> Cell(s[0], n, 60.sp, Modifier.weight(1f).fillMaxWidth())
             PageLayout.TWO -> {
@@ -264,23 +272,46 @@ private fun PageView(page: RunPage, n: RunNow) {
                 Cell(s[1], n, 38.sp, Modifier.weight(1f).fillMaxWidth())
             }
             PageLayout.THREE -> {
-                Cell(s[0], n, 44.sp, Modifier.weight(1.3f).fillMaxWidth())
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    HalfCell(s[1], n, 22.sp)
-                    HalfCell(s[2], n, 22.sp)
-                }
+                SmallCell(s[1], n, 20.sp, edge.weight(1f), labelBelow = false)
+                Cell(s[0], n, 48.sp, Modifier.weight(1.6f).fillMaxWidth())
+                SmallCell(s[2], n, 20.sp, edge.weight(1f), labelBelow = true)
             }
             PageLayout.FOUR -> {
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    HalfCell(s[0], n, 26.sp)
-                    HalfCell(s[1], n, 26.sp)
+                SmallCell(s[0], n, 20.sp, edge.weight(1f), labelBelow = false)
+                Row(Modifier.weight(1.5f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    HalfCell(s[1], n, 28.sp)
+                    HalfCell(s[2], n, 28.sp)
                 }
-                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    HalfCell(s[2], n, 26.sp)
-                    HalfCell(s[3], n, 26.sp)
-                }
+                SmallCell(s[3], n, 20.sp, edge.weight(1f), labelBelow = true)
             }
         }
+    }
+}
+
+private fun fieldColor(slot: Slot, f: FieldShown): Color = when {
+    f.warn -> OldColor
+    slot.field.isSpeed -> LiveColor
+    slot.field == Field.HEART_RATE -> BadColor
+    else -> Color.White
+}
+
+/** A slot at the top or bottom of the circle: value and unit on one line, the label toward the edge. */
+@Composable
+private fun SmallCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, labelBelow: Boolean) {
+    val f = slot.shown(n)
+    val color = fieldColor(slot, f)
+    Column(
+        modifier.background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp)).padding(3.dp).alpha(if (f.dim) 0.45f else 1f),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        val label = @Composable { Text(slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f)) }
+        if (!labelBelow) label()
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+            if (f.unit.isNotEmpty()) Text(" " + f.unit, fontSize = 9.sp, color = Secondary, maxLines = 1, modifier = Modifier.padding(bottom = 3.dp))
+        }
+        if (labelBelow) label()
     }
 }
 
@@ -291,12 +322,7 @@ private fun RowScope.HalfCell(slot: Slot, n: RunNow, size: TextUnit) =
 @Composable
 private fun Cell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier) {
     val f = slot.shown(n)
-    val color = when {
-        f.warn -> OldColor
-        slot.field.isSpeed -> LiveColor
-        slot.field == Field.HEART_RATE -> BadColor
-        else -> Color.White
-    }
+    val color = fieldColor(slot, f)
     Column(
         modifier.background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(10.dp)).padding(5.dp).alpha(if (f.dim) 0.45f else 1f),
         horizontalAlignment = Alignment.CenterHorizontally,
