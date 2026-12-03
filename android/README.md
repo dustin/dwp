@@ -49,7 +49,7 @@ Compose (Material 3), dark like the watches. It needs Android 11 or later.
 
 ## Try it in an emulator
 
-`android/flake.nix` brings up an Android 14 Pixel emulator with Google Play
+`android/flake.nix` brings up an Android 14 Pixel-sized emulator with Google Play
 services; no Android Studio or Homebrew needed. The first run downloads the
 SDK and system image (a few GB).
 

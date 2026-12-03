@@ -22,7 +22,8 @@
           abiVersion = if arm then "arm64-v8a" else "x86_64";
           systemImageType = "google_apis_playstore";
           avdHomeDir = "$HOME/.android-phone-dwp";
-          androidAvdFlags = "-d pixel_7";
+          # "pixel" is in every avdmanager device list (pixel_7 is not).
+          androidAvdFlags = "-d pixel";
           configOptions = {
             "hw.keyboard" = "yes";
             "hw.gpu.enabled" = "yes";
@@ -67,7 +68,15 @@
               if ! s=$(${phone}); then
                 echo "Starting the emulator (log: $dir/emulator.log)…"
                 nohup ${emulator}/bin/run-test-emulator >"$dir/emulator.log" 2>&1 &
-                until s=$(${phone}); do sleep 2; done
+                pid=$!
+                until s=$(${phone}); do
+                  if ! kill -0 "$pid" 2>/dev/null; then
+                    echo "The emulator stopped:" >&2
+                    tail -5 "$dir/emulator.log" >&2
+                    exit 1
+                  fi
+                  sleep 2
+                done
               fi
               until [ "$(${adb} -s "$s" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
               ${adb} -s "$s" install -r "$dir/$run.apk"
