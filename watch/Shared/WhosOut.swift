@@ -2,8 +2,8 @@ import CoreLocation
 import DwpFeed
 import SwiftUI
 
-/// Who's out (mockup: "Who's out on the watch" artifact; the phone's page is
-/// Phone/RunScreens.swift): polls GET /v1/live
+/// Who's out (mockup: "Who's out on the watch" artifact; the phone's is the
+/// live map, Phone/LiveMap.swift): polls GET /v1/live
 /// every 10 s while its page is on screen, keeps where this device is and
 /// which way it faces, and draws each rider's distance, direction and place.
 /// The last poll is kept on disk, so the page opens with something (and its
@@ -19,6 +19,17 @@ final class WhosOut: NSObject, ObservableObject {
     @Published private(set) var heading: Double?
     @Published private(set) var failing = false
     @Published private(set) var polledAt: Date?
+    #if os(iOS)
+    /// Whole trails for the phone's live map (Phone/LiveMap.swift). Not on
+    /// the watch: it only needs the last minute.
+    @Published private(set) var trails = LiveTrails()
+    private var polls = 0
+    /// Every 2 min the whole trails again, to fill in batches that arrived late.
+    static let fullEvery = 12
+    private var trailsFile: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("live-trails.json")
+    }
+    #endif
 
     private let location = CLLocationManager()
     private var loop: Task<Void, Never>?
@@ -32,6 +43,13 @@ final class WhosOut: NSObject, ObservableObject {
         location.delegate = self
         location.desiredAccuracy = kCLLocationAccuracyBest
         location.distanceFilter = 5
+        #if os(iOS)
+        // The last map, at once: polls fill it in from there.
+        if let t = try? JSONDecoder().decode(LiveTrails.self, from: Data(contentsOf: trailsFile)),
+           Date().timeIntervalSince1970 - (t.asOf ?? 0) < 1800 {
+            trails = t
+        }
+        #endif
     }
 
     /// The page came on screen.
@@ -42,6 +60,10 @@ final class WhosOut: NSObject, ObservableObject {
         if CLLocationManager.headingAvailable() { location.startUpdatingHeading() }
         // A cached board older than 30 min is stale; start over.
         if let t = board.asOf, Date().timeIntervalSince1970 - t > 1800 { board = OutBoard() }
+        #if os(iOS)
+        if Date().timeIntervalSince1970 - (trails.asOf ?? 0) > 1800 { trails = LiveTrails() }
+        polls = 0  // the first poll back is a full one
+        #endif
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.poll()
@@ -56,11 +78,20 @@ final class WhosOut: NSObject, ObservableObject {
         loop = nil
         location.stopUpdatingLocation()
         location.stopUpdatingHeading()
+        #if os(iOS)
+        try? JSONEncoder().encode(trails).write(to: trailsFile, options: .atomic)
+        #endif
     }
 
     private func poll() async {
+        var after = board.after
+        #if os(iOS)
+        let full = polls % Self.fullEvery == 0
+        polls += 1
+        if full { after = 0 }
+        #endif
         var comps = URLComponents(url: Self.api, resolvingAgainstBaseURL: false)!
-        comps.queryItems = [URLQueryItem(name: "after", value: String(Int(board.after)))]
+        comps.queryItems = [URLQueryItem(name: "after", value: String(Int(after)))]
         var req = URLRequest(url: comps.url!)
         req.timeoutInterval = FeedClient.timeout
         req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -73,6 +104,9 @@ final class WhosOut: NSObject, ObservableObject {
         failing = false
         polledAt = Date()
         board.take(feed)
+        #if os(iOS)
+        trails.take(feed, full: full)
+        #endif
         try? JSONEncoder().encode(board).write(to: file, options: .atomic)
     }
 

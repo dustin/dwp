@@ -3,7 +3,8 @@ import SwiftUI
 
 // Recording on the phone and who's out (mockup: "Phone recording and Out
 // now" artifact): Start, the run pages (the same setup as the watch's,
-// RunScreenStore), the summary, and the Out now list.
+// RunScreenStore), the summary, and the big arrow to one rider. The live
+// map (Out now) is LiveMap.swift.
 
 /// Foil, board and Live, then Start. The spot comes from where the phone is.
 struct StartRunSheet: View {
@@ -104,7 +105,7 @@ struct PhoneRunView: View {
             .padding(.vertical, 12)
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $outNow) { NavigationStack { OutNowView() } }
+        .sheet(isPresented: $outNow) { NavigationStack { LiveMapView() } }
     }
 
     private func liveText(_ date: Date) -> String {
@@ -290,70 +291,8 @@ struct PhoneRunSummary: View {
     }
 }
 
-/// Everyone out, nearest first; tap one for the big arrow.
-struct OutNowView: View {
-    @ObservedObject private var out = WhosOut.shared
-    @Environment(\.scenePhase) private var phase
-    @State private var visible = false
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { tl in
-            let rows = out.rows(now: tl.date)
-            List {
-                if rows.isEmpty {
-                    Text(out.polledAt == nil && out.board.asOf == nil ? "Updating…" : "Nobody's out.")
-                        .foregroundStyle(.secondary)
-                }
-                if out.position == nil && !rows.isEmpty {
-                    Text("Finding where you are…").foregroundStyle(.secondary)
-                }
-                ForEach(rows) { r in
-                    NavigationLink(value: r.rider) {
-                        HStack(spacing: 12) {
-                            Pointer(bearing: r.bearing, heading: out.heading, color: RiderColor.of(r.rider))
-                                .frame(width: 44, height: 44)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(r.rider.capitalized).font(.headline)
-                                Text(OutText.line(r)).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-                            }
-                            Spacer(minLength: 4)
-                            if let m = r.meters {
-                                let d = Geo.distance(m)
-                                VStack(alignment: .trailing, spacing: 0) {
-                                    Text(d.0).font(.title3.bold().monospacedDigit())
-                                    Text(d.1).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .opacity(r.ended || r.replayOf != nil ? 0.5 : 1)
-                    }
-                }
-            }
-            .navigationTitle("Out now")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Text(out.failing ? "Can't update" : out.polledAt.map { "updated \(OutText.age(tl.date.timeIntervalSince($0))) ago" } ?? "")
-                        .font(.caption).foregroundStyle(out.failing ? .orange : .secondary)
-                }
-            }
-        }
-        .navigationDestination(for: String.self) { PhoneRiderView(rider: $0) }
-        .onAppear {
-            visible = true
-            out.start()
-        }
-        .onDisappear {
-            visible = false
-            out.stop()
-        }
-        .onChange(of: phase) { _, p in
-            if p == .active, visible { out.start() } else if p != .active { out.stop() }
-        }
-    }
-}
-
 /// One rider, big: which way and how far, where, how fast.
-private struct PhoneRiderView: View {
+struct PhoneRiderView: View {
     @ObservedObject private var out = WhosOut.shared
     let rider: String
 

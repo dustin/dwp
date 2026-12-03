@@ -199,8 +199,13 @@ same tests, and the same journal lines.
   for the watch's run, which goes instead (the phone's is kept as a backup
   and in iCloud Drive as "… phone.gpx"). If no watch run comes within 3 h,
   the phone's goes.
-- Out now (toolbar people button, and on the run screen): the watch's list,
-  arrows turned by the phone's compass.
+- Live map (toolbar people button, and Out now on the run screen), like
+  downwind.pro/live.html: every rider's whole trail on a satellite map,
+  name dots, a card each (speed, max 5 min, HR, km, time out, how far and
+  which way from you; tap to go there, arrow for the big arrow page).
+  Trails merged in `DwpFeed/LiveTrails.swift` (keep in step with
+  `web/lib/components/live-map.js`), polled by `Shared/WhosOut.swift`,
+  drawn in `Phone/LiveMap.swift`.
 
 ## Build and install
 

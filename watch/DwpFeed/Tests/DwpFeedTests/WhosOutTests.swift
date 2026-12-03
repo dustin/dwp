@@ -78,3 +78,32 @@ final class WhosOutTests: XCTestCase {
         XCTAssertEqual(Geo.bearing(20, -156, 21, -156), 0, accuracy: 0.01)
     }
 }
+
+final class LiveTrailsTests: XCTestCase {
+    func feed(_ json: String) throws -> LiveFeed { try JSONDecoder().decode(LiveFeed.self, from: Data(json.utf8)) }
+
+    func testMergesBreaksAtGapsAndDrops() throws {
+        var t = LiveTrails()
+        t.take(try feed("""
+        {"now": 1000, "riders": [{"rider": "walter", "session": "S1", "spot": "maliko", "started": 400,
+          "points": [[900, 20.90, -156.40, 5.0, 140], [901, 20.90, -156.4001, 6.0, 141], [902, 20.90, -156.4002, 5.0, null]]}]}
+        """), full: true)
+        XCTAssertEqual(t.after, 902)
+        // A resend of 902 and a point after a long gap.
+        t.take(try feed("""
+        {"now": 1100, "riders": [{"rider": "walter", "session": "S1", "spot": "maliko", "started": 400,
+          "points": [[902, 20.90, -156.4002, 5.0, null], [990, 20.91, -156.41, 7.0, 150], [991, 20.91, -156.4101, 7.5, 151]]}]}
+        """), full: false)
+        let w = try XCTUnwrap(t.riders["walter"])
+        XCTAssertEqual(w.points.map(\.t), [900, 901, 902, 990, 991])
+        XCTAssertEqual(w.lines.map(\.count), [3, 2])
+        let st = try XCTUnwrap(w.stats(now: 1000))
+        XCTAssertEqual(st.speed, 7.5)
+        XCTAssertEqual(st.max5, 7.5)
+        XCTAssertEqual(st.hr, 151)
+        XCTAssertEqual(st.seconds, 91)
+        // A full poll without walter: gone.
+        t.take(try feed(#"{"now": 1200, "riders": []}"#), full: true)
+        XCTAssertTrue(t.shown.isEmpty)
+    }
+}

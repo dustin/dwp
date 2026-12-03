@@ -211,6 +211,12 @@ public enum Geo {
     }
 
     /// 1.8 km, or 640 m under a kilometer.
+    /// "NNE" for 22.5°.
+    public static func compass(_ deg: Double) -> String {
+        let names = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+        return names[Int((deg / 22.5).rounded()) % 16]
+    }
+
     public static func distance(_ m: Double) -> (String, String) {
         m < 1000 ? ("\(Int((m / 10).rounded()) * 10)", "m") : (String(format: m < 10_000 ? "%.1f" : "%.0f", m / 1000), "km")
     }

@@ -121,7 +121,7 @@ struct PhoneView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 Button { sheet = .out } label: { Image(systemName: "person.2.wave.2") }
-                    .accessibilityLabel("Out now")
+                    .accessibilityLabel("Live map")
                 Button { sheet = .start } label: { Image(systemName: "record.circle") }
                     .accessibilityLabel("Record a run")
                 Button { sheet = .you(nil) } label: { Image(systemName: "person.crop.circle") }
@@ -136,7 +136,7 @@ struct PhoneView: View {
                 case .start:
                     StartRunSheet().environmentObject(recorder)
                 case .out:
-                    NavigationStack { OutNowView() }
+                    NavigationStack { LiveMapView() }
                 }
             }
             .onOpenURL { url in

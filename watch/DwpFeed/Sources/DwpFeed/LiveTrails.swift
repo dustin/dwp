@@ -1,0 +1,134 @@
+import Foundation
+
+// The phone's live map (Phone/LiveMap.swift), like downwind.pro/live.html
+// (web/lib/components/live-map.js): every rider live now with their whole
+// trail, kept up to date from GET /v1/live polls. This part is the data:
+// merging polls, the trail's line pieces and a rider's numbers. Keep it in
+// step with live-map.js.
+
+public struct LiveTrails: Codable, Sendable {
+    public var riders: [String: Trail] = [:]
+    /// The newest point seen: the next small poll's `after`.
+    public var after: Double = 0
+    /// Server time of the last poll.
+    public var asOf: Double?
+
+    /// A longer gap in a trail is left as a gap.
+    public static let gap = 60.0
+    /// No point for this long: "no signal".
+    public static let quiet = 60.0
+
+    public init() {}
+
+    public struct Trail: Codable, Sendable, Identifiable {
+        public var rider: String
+        public var session: String
+        public var spot: String?
+        public var started: Double?
+        public var ended: Double?
+        /// A replay of a run that started then (nil: a real run).
+        public var replayOf: Double?
+        public var isReplay: Bool
+        /// Oldest first, one per t.
+        public var points: [OutRider.Pt] = []
+
+        public var id: String { rider }
+
+        /// The trail as line pieces (each at least two points), broken where
+        /// the device had no fix for `LiveTrails.gap`.
+        public var lines: [[OutRider.Pt]] {
+            var out: [[OutRider.Pt]] = []
+            var cur: [OutRider.Pt] = []
+            for p in points {
+                if let l = cur.last, p.t - l.t > LiveTrails.gap {
+                    if cur.count > 1 { out.append(cur) }
+                    cur = []
+                }
+                cur.append(p)
+            }
+            if cur.count > 1 { out.append(cur) }
+            return out
+        }
+
+        /// A point's speed (m/s): the GPS speed it came with, else from
+        /// positions over the ~3 s before it.
+        func speed(at i: Int) -> Double? {
+            if let s = points[i].spd { return s }
+            var j = i
+            while j > 0 && points[i].t - points[j].t < 3 { j -= 1 }
+            let dt = points[i].t - points[j].t
+            guard dt >= 2, dt <= 15 else { return nil }
+            var d = 0.0
+            for k in (j + 1)...i { d += Geo.meters(points[k - 1].lat, points[k - 1].lon, points[k].lat, points[k].lon) }
+            return d / dt
+        }
+
+        public func stats(now: Double) -> Stats? {
+            guard let last = points.last, let first = points.first else { return nil }
+            var meters = 0.0
+            for i in points.indices.dropFirst() {
+                meters += Geo.meters(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon)
+            }
+            var speed: Double?
+            var i = points.count - 1
+            while i >= 0 && points[i].t >= last.t - 10 {
+                if let v = self.speed(at: i) { speed = v; break }
+                i -= 1
+            }
+            var max5: Double?
+            i = points.count - 1
+            while i >= 0 && points[i].t >= last.t - 300 {
+                // Over 60 m/s is a GPS jump, not a rider.
+                if let v = self.speed(at: i), v <= 60 { max5 = max(max5 ?? 0, v) }
+                i -= 1
+            }
+            let hr = points.last { $0.hr != nil && $0.t >= last.t - 30 }?.hr
+            return Stats(last: last, age: now - last.t, speed: speed, max5: max5, hr: hr, meters: meters,
+                         seconds: last.t - first.t)
+        }
+    }
+
+    /// m/s for speeds.
+    public struct Stats: Sendable, Equatable {
+        public var last: OutRider.Pt
+        public var age: Double
+        public var speed: Double?
+        public var max5: Double?
+        public var hr: Int?
+        public var meters: Double
+        public var seconds: Double
+    }
+
+    /// Merge a poll. A full poll (after=0) also drops riders no longer in
+    /// it; a rider's new session starts a new trail.
+    public mutating func take(_ feed: LiveFeed, full: Bool) {
+        asOf = feed.now
+        var seen = Set<String>()
+        for s in feed.riders {
+            seen.insert(s.rider)
+            var t = riders[s.rider]
+            if t?.session != s.session {
+                t = Trail(rider: s.rider, session: s.session, isReplay: false)
+            }
+            guard var t else { continue }
+            t.spot = s.spot
+            t.started = s.started ?? t.started
+            t.ended = s.ended
+            t.isReplay = s.replay != nil
+            t.replayOf = s.replay?.started
+            var byT = Dictionary(t.points.map { ($0.t, $0) }, uniquingKeysWith: { a, _ in a })
+            for p in s.points where p.count >= 3 {
+                guard let pt = p[0], let lat = p[1], let lon = p[2] else { continue }
+                byT[pt] = .init(t: pt, lat: lat, lon: lon, spd: p.count > 3 ? p[3] : nil,
+                                hr: p.count > 4 ? p[4].map { Int($0) } : nil)
+                after = max(after, pt)
+            }
+            t.points = byT.values.sorted { $0.t < $1.t }
+            riders[s.rider] = t
+        }
+        if full { riders = riders.filter { seen.contains($0.key) } }
+    }
+
+    /// Riders with points, by name.
+    public var shown: [Trail] { riders.values.filter { !$0.points.isEmpty }.sorted { $0.rider < $1.rider } }
+}
