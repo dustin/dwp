@@ -7,7 +7,9 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
         Task { @MainActor in LiveAlerts.shared.got(token: deviceToken) }
     }
 
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        Task { @MainActor in LiveAlerts.shared.noToken(error) }
+    }
 }
 
 /// "Notify me" on the You page.
@@ -26,6 +28,7 @@ struct LiveAlertsView: View {
                                : alerts.prefs.riders.map(\.capitalized).joined(separator: ", "))
             }
             Toggle("Replays too", isOn: $alerts.prefs.replays)
+            Text("This phone: \(alerts.status)").font(.footnote).foregroundStyle(.secondary)
         }
         if alerts.denied && alerts.prefs.on {
             Button("Notifications are off for Downwind Pro. Turn them on in Settings.") {

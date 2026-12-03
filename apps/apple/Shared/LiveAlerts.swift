@@ -57,6 +57,9 @@ final class LiveAlerts: ObservableObject {
     @Published var prefs: Prefs { didSet { if prefs != oldValue { changed() } } }
     /// Notifications are turned off for the app in Settings.
     @Published private(set) var denied = false
+    /// Where registering stands, shown on the You pages: says why a device
+    /// isn't getting alerts.
+    @Published private(set) var status = "off"
     /// Riders to pick from (runs/riders.csv), cached.
     @Published private(set) var riders: [String]
     /// The rider a tapped notification is about: the live map opens on them.
@@ -110,6 +113,7 @@ final class LiveAlerts: ObservableObject {
             Task {
                 let s = await UNUserNotificationCenter.current().notificationSettings()
                 denied = s.authorizationStatus == .denied
+                if denied { status = "notifications not allowed" }
                 if s.authorizationStatus == .authorized || s.authorizationStatus == .provisional {
                     registerForRemote()
                 } else if s.authorizationStatus == .notDetermined {
@@ -124,6 +128,7 @@ final class LiveAlerts: ObservableObject {
         Task {
             let ok = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
             denied = !ok
+            status = ok ? (token == nil ? "waiting for a push token" : status) : "notifications not allowed"
             if ok { registerForRemote() }
             kick()
         }
@@ -133,7 +138,13 @@ final class LiveAlerts: ObservableObject {
     func got(token data: Data) {
         let hex = data.map { String(format: "%02x", $0) }.joined()
         if hex != token { token = hex }
+        if status != "on" { status = "registering" }
         kick()
+    }
+
+    /// From the app delegate: no token (no push entitlement, no network).
+    func noToken(_ error: Error) {
+        status = "no push token: \(error.localizedDescription)"
     }
 
     func loadRiders() {
@@ -172,7 +183,10 @@ final class LiveAlerts: ObservableObject {
         sending = true
         defer { sending = false }
         let want = Sent(prefs: prefs, token: prefs.on ? token : nil)
-        guard want != sent else { return }
+        guard want != sent else {
+            if sent?.token != nil { status = "on" } else if !prefs.on { status = "off" }
+            return
+        }
         if want.token == nil && sent?.token == nil {
             return  // nothing registered, nothing to take back; a token will come
         }
@@ -192,12 +206,20 @@ final class LiveAlerts: ObservableObject {
         r.timeoutInterval = FeedClient.timeout
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
-        guard let (_, resp) = try? await URLSession.shared.data(for: r),
-              let status = (resp as? HTTPURLResponse)?.statusCode else { return retryLater() }
-        switch status {
-        case 200, 400:
-            sent = want  // 400: wrong in itself, resending won't help
+        guard let (data, resp) = try? await URLSession.shared.data(for: r),
+              let code = (resp as? HTTPURLResponse)?.statusCode else {
+            status = "can't reach the server, retrying"
+            return retryLater()
+        }
+        switch code {
+        case 200:
+            sent = want
+            status = want.token == nil ? "off" : "on"
+        case 400:
+            sent = want  // wrong in itself, resending won't help
+            status = "refused: " + (String(data: data, encoding: .utf8) ?? "400")
         default:
+            status = "server said \(code), retrying"
             retryLater()
         }
     }

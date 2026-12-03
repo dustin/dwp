@@ -65,7 +65,9 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
         Task { @MainActor in LiveAlerts.shared.got(token: deviceToken) }
     }
 
-    func didFailToRegisterForRemoteNotificationsWithError(_ error: Error) {}
+    func didFailToRegisterForRemoteNotificationsWithError(_ error: Error) {
+        Task { @MainActor in LiveAlerts.shared.noToken(error) }
+    }
 
     /// The app died mid-run and watchOS relaunched it: take the workout back.
     func handleActiveWorkoutRecovery() {

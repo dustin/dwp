@@ -42,6 +42,7 @@ struct ContentView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
                     AccountView()
+                    RunAlertsStatus()
                     RecentRuns()
                 }
                 .padding(.horizontal, 4)
@@ -103,6 +104,18 @@ struct ContentView: View {
                 .tint(.green)
             }
             .padding(.horizontal, 4)
+        }
+    }
+}
+
+/// Whether this watch gets live run alerts on its own (the phone's Notify
+/// me settings), and if not, why.
+private struct RunAlertsStatus: View {
+    @ObservedObject private var alerts = LiveAlerts.shared
+
+    var body: some View {
+        if alerts.prefs.on || alerts.status != "off" {
+            Text("Run alerts: \(alerts.status)").font(.caption2).foregroundStyle(.secondary)
         }
     }
 }
