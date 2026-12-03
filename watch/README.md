@@ -148,10 +148,12 @@ same tests, and the same journal lines.
   watch 7 days after the server has the run. Apple Watch also: saved to
   Health with its route, and sent to the phone, which lists it with its
   uploads, saves it to iCloud Drive/Downwind Pro/Runs/ and sends it too if
-  the server doesn't have it (same id, one upload). Wear OS has no phone
-  app: a watch whose name isn't linked yet keeps the run and tries again
-  hourly. `App/RunUploads.swift`, `Phone/Uploads.swift`,
-  `wear/.../record/RunUploads.kt`.
+  the server doesn't have it (same id, one upload). Wear OS: a watch whose
+  name isn't linked yet keeps the run and tries again hourly; with the
+  Android phone app (`android/`) it also hands each run to the phone
+  (same id, Downloads/Downwind Pro/Runs/) and takes the phone's gear and
+  run screen. `App/RunUploads.swift`, `Phone/Uploads.swift`,
+  `wear/.../record/RunUploads.kt`, `android/.../Uploads.kt`.
 
 ### Who's out (Apple Watch and Wear OS)
 
@@ -173,7 +175,12 @@ same tests, and the same journal lines.
   `App/WhosOutPage.swift` (Wear OS: `ui/WhosOutPage.kt`), the phone's in
   `Phone/RunScreens.swift`.
 
-### iPhone only
+### iPhone only (and the Android phone app)
+
+The Android phone app (`android/`, see its README) does all of this too,
+with the Wear OS watch: recording, the live map, You, GPX upload, the run
+screen editor (sent to the watch) and the watch's runs, over the Wearable
+Data Layer instead of WatchConnectivity.
 
 - The person button opens "You": the device's name and link status, basic
   stats from the rider's runs.csv with a link to their site, then

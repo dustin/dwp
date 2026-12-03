@@ -39,23 +39,15 @@ android {
     buildFeatures {
         compose = true
     }
-    sourceSets {
-        // The Apple Watch package's sample feed files, so both apps test
-        // against the same JSON.
-        getByName("test").resources.srcDir("../../watch/DwpFeed/Tests/DwpFeedTests/Fixtures")
-        // Place names for Who's out: the Apple Watch package's beaches.json
-        // (watch/beaches-json makes it from db/beaches.kml).
-        getByName("main").assets.srcDir("../../watch/DwpFeed/Sources/DwpFeed/Resources")
-        getByName("test").resources.srcDir("../../watch/DwpFeed/Sources/DwpFeed/Resources")
-    }
 }
 
 dependencies {
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Feed, run events, recording, live and Who's out, shared with the phone app (android/).
+    implementation(project(":shared"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.9.0")
-    // Ed25519 signing for run events.
-    implementation("com.google.crypto.tink:tink-android:1.15.0")
+    // Talking to the phone app (Pairing.kt).
+    implementation("com.google.android.gms:play-services-wearable:18.2.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")

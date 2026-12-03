@@ -7,11 +7,18 @@ under "Features" in [`watch/README.md`](../watch/README.md). Keep the two
 apps and that list in step.
 
 Kotlin, Compose for Wear OS, Tiles and the complications data source API.
-It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
+It runs on the watch alone and needs Wear OS 3 or later. The Android phone
+app (`android/`) is optional: with it, the watch follows the phone's link,
+takes its gear and run screen, and hands it each recorded run
+(`app/.../Pairing.kt`, Wearable Data Layer).
 
-- `app/src/main/java/pro/downwind/wear/feed/` holds the feed models,
-  client, a small shared cache, and the time, staleness and compass helpers.
-  They mirror `watch/DwpFeed/Sources/DwpFeed/`.
+- `shared/` is a Gradle module the phone app uses too (it includes
+  `../wear/shared`). It holds `feed/` (the feed models, client, a small
+  shared cache, the time, staleness and compass helpers, recording, uploads,
+  Who's out and the live map's trails; they mirror
+  `watch/DwpFeed/Sources/DwpFeed/`, with the tests), `Runs.kt` (run events
+  and the signing key) and `record/` (the recorder, live sending, Who's out,
+  gear and run screen prefs). Packages stay `pro.downwind.wear.*`.
 - `ui/` is the app: Today's pick, then one page per spot. Swipe sideways
   between them; scroll or turn the crown for water, tide, swell and the
   forecast. It refreshes on every return to the screen and every 30 s
@@ -30,7 +37,7 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
   next send, or one eventless send) to know this watch by that name, and
   shows whether it's waiting, linked or refused, plus the device id the
   bot's !people lists. Saving is local; sending is in the background.
-- Recording runs (`record/`): Start run at the bottom of Today's pick
+- Recording runs (`shared/.../record/`, uploads in `app/.../record/RunUploads.kt`): Start run at the bottom of Today's pick
   (foil and board from the linked rider's runs.csv, Live on or off), then
   a foreground service records the watch's GPS at 1 Hz and the heart rate
   sensor into an append-only journal (`feed/Recording.kt`, tested), keeps
@@ -42,7 +49,9 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
   Live points go to `api.downwind.pro/v1/live` every 10 s
   (`LiveSender.kt`); at Stop the GPX with heart rate goes to
   `/v1/uploads` and is imported (`RunUploads.kt`; `TRIAL` would keep it
-  for comparison only), and the name page
+  for comparison only), a copy goes to the phone app if there is one, and
+  the run pages are the phone's run screen setup once it has sent one
+  (else the standard two). The name page
   lists the last 10 runs with their state. Use the watch's touch lock
   against splashes.
 - Who's out is the page after Today's pick: riders live now from
@@ -68,7 +77,8 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
 ## Build
 
 GitHub Actions (`.github/workflows/wear.yml`) runs the tests and builds the
-APK on every push to main that touches `wear/`. The APK is the
+APK on every push to main that touches `wear/`. Changes to `wear/shared`
+also build the phone app (`.github/workflows/android.yml`). The APK is the
 `downwind-pro-wear` artifact on the run's page.
 
 Locally, with the Android SDK (Android Studio, or `ANDROID_HOME` set):

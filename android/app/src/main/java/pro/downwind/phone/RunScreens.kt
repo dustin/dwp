@@ -1,0 +1,578 @@
+package pro.downwind.phone
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.DistanceUnit
+import pro.downwind.wear.feed.FeedTime
+import pro.downwind.wear.feed.Field
+import pro.downwind.wear.feed.Geo
+import pro.downwind.wear.feed.OutText
+import pro.downwind.wear.feed.PageLayout
+import pro.downwind.wear.feed.RunNow
+import pro.downwind.wear.feed.RunPage
+import pro.downwind.wear.feed.RunScreen
+import pro.downwind.wear.feed.RunText
+import pro.downwind.wear.feed.Slot
+import pro.downwind.wear.feed.SpeedUnit
+import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.SpotFeed
+import pro.downwind.wear.feed.shown
+import pro.downwind.wear.record.LiveSender
+import pro.downwind.wear.record.OutNow
+import pro.downwind.wear.record.Recorder
+import pro.downwind.wear.record.RunPrefs
+import java.util.Locale
+
+// Recording on the phone, like the iPhone app (watch/Phone/RunScreens.swift):
+// Start, the run pages (the same setup as the watch's, RunPrefs.screen), Hold
+// to stop, the summary; the run screen editor (sent to the watch); and the
+// big arrow to one rider.
+
+private fun nowS() = System.currentTimeMillis() / 1000.0
+
+/** Foil, board and Live, then Start. The spot comes from where the phone is. */
+@Composable
+fun StartRunScreen(onDone: () -> Unit) {
+    val context = LocalContext.current
+    val gear by RunPrefs.gear.collectAsState()
+    val rec by Recorder.ui.collectAsState()
+    val watch by Pairing.watch.collectAsState()
+    val spot = remember { Recorder.nearSpot() }
+    var foil by remember { mutableStateOf(RunPrefs.foil(spot) ?: "") }
+    var board by remember { mutableStateOf(RunPrefs.board(spot) ?: "") }
+    var live by remember { mutableStateOf(RunPrefs.live) }
+    var denied by remember { mutableStateOf(false) }
+    val rider = linkedRider(Runs.get(context).log.collectAsState().value.account)
+    LaunchedEffect(rider) { rider?.let { RunPrefs.refresh(it) } }
+    LaunchedEffect(gear) {
+        if (gear.foils.isNotEmpty() && foil !in gear.foils) foil = gear.foils.first()
+        if (board.isNotEmpty() && board !in gear.boards) board = gear.boards.firstOrNull() ?: ""
+    }
+
+    val start = {
+        val f = foil.takeIf { it.isNotEmpty() }
+        val b = board.takeIf { it.isNotEmpty() }
+        RunPrefs.used(spot, f, b)
+        RunPrefs.live = live
+        Recorder.start(f, b, live)
+        onDone()
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
+        val fine = got[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (fine) start() else denied = true
+    }
+    val needed = buildList {
+        add(Manifest.permission.ACCESS_FINE_LOCATION)
+        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+    }.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item { Text("New run", fontSize = 24.sp, fontWeight = FontWeight.Bold) }
+        item {
+            Text("Spot: " + (spot?.let { "${it.label} (you're there)" } ?: "from where you start"), fontSize = 15.sp, color = Secondary)
+        }
+        if (gear.foils.isNotEmpty()) {
+            item {
+                GearPicker("Foil", gear.foils, foil, { foil = it }, newLabel = null)
+            }
+        }
+        if (gear.boards.isNotEmpty()) {
+            item { GearPicker("Board", gear.boards, board, { board = it }, newLabel = null, noneLabel = "None") }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Share live", fontSize = 17.sp)
+                    Text("Followers see where you are", fontSize = 13.sp, color = Secondary)
+                }
+                Switch(checked = live, onCheckedChange = { live = it })
+            }
+        }
+        if (watch.recording != null && Pairing.watchRecordingNow) {
+            item {
+                Text(
+                    "Your watch is recording this run too. The phone keeps its copy as a backup, and the watch's (with heart rate) is the one that uploads.",
+                    fontSize = 13.sp, color = Secondary,
+                )
+            }
+        }
+        val problem = if (denied) "Recording needs location: allow it for Downwind Pro in Settings." else rec.problem
+        problem?.let { item { Text(it, fontSize = 14.sp, color = OldColor) } }
+        item {
+            Button(
+                onClick = { if (needed.isEmpty()) start() else ask.launch(needed.toTypedArray()) },
+                colors = ButtonDefaults.buttonColors(containerColor = StartGreen, contentColor = Color.Black),
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) { Text("Start", fontSize = 22.sp, fontWeight = FontWeight.Bold) }
+        }
+        item { Text("Recording carries on with the screen off or the phone in a bag.", fontSize = 13.sp, color = Secondary) }
+    }
+}
+
+/** What a run's fields show right now. */
+private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot, SpotFeed>, now: Double): RunNow {
+    val h = rec.header
+    val lead = h?.spot?.let { feeds[it]?.lead }
+    return RunNow(
+        now = now, started = h?.started ?: now,
+        speed = rec.speed?.takeIf { rec.speedAt?.let { at -> now - at <= 5 } == true },
+        max5 = rec.max5, best = rec.best, meters = rec.meters,
+        windAvg = lead?.avg, windDir = lead?.dir,
+        windAge = lead?.let { FeedTime.instant(it.stamp)?.let { t -> now - t.epochSecond } },
+        sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
+        lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
+    )
+}
+
+/** While recording, full screen: status, the pages, Out now and Stop. */
+@Composable
+fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> Unit) {
+    val live by LiveSender.ui.collectAsState()
+    val screen by RunPrefs.screen.collectAsState()
+    var now by remember { mutableDoubleStateOf(nowS()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = nowS()
+            delay(1_000)
+        }
+    }
+    val n = runNow(rec, live, feeds, now)
+    val h = rec.header
+    val pager = rememberPagerState { screen.pages.size }
+    Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("● Recording" + (h?.spot?.let { " · ${it.label}" } ?: ""), color = BadColor, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            val (text, color) = liveLine(h?.live ?: false, live, now)
+            Text(text, color = color, fontSize = 15.sp)
+        }
+        val f = rec.lastFix
+        val warning = rec.problem ?: when {
+            f == null -> "No GPS yet"
+            // The phone's GPS rests when it sits still, so only say so once it's long.
+            now - f.t > 30 && (rec.speedAt?.let { now - it < 60 } ?: false) -> "GPS lost ${(now - f.t).toInt()}s"
+            else -> null
+        }
+        warning?.let { Text(it, color = OldColor, fontSize = 13.sp) }
+        HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), pageSpacing = 12.dp) { i ->
+            screen.pages.getOrNull(i)?.let { PhonePage(it, n) }
+        }
+        if (screen.pages.size > 1) {
+            Row(Modifier.align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                repeat(screen.pages.size) { i ->
+                    Box(Modifier.size(7.dp).background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f), CircleShape))
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            FilledTonalButton(onClick = outNow, modifier = Modifier.weight(1f).height(56.dp)) { Text("Out now", fontSize = 17.sp) }
+            HoldToStop(Modifier.weight(1f)) { Recorder.stop() }
+        }
+    }
+}
+
+private fun liveLine(on: Boolean, live: LiveSender.State, now: Double): Pair<String, Color> {
+    if (!on) return "Live off" to Secondary
+    if (Pairing.watchLive) return "Live from your watch" to LiveColor
+    live.refused?.let { return "Live off: $it" to Secondary }
+    val s = live.sentAt ?: return (live.failing?.let { "Live: $it" } ?: "Live: starting") to OldColor
+    return "● Live, ${OutText.age(now - s)} ago" to if (now - s < 60) LiveColor else OldColor
+}
+
+/** One page of the run screen, sized for the phone. */
+@Composable
+private fun PhonePage(page: RunPage, n: RunNow) {
+    val s = page.fit().slots
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        when (page.layout) {
+            PageLayout.ONE -> PhoneCell(s[0], n, 200.sp, Modifier.weight(1f))
+            PageLayout.TWO -> {
+                PhoneCell(s[0], n, 140.sp, Modifier.weight(1f))
+                PhoneCell(s[1], n, 140.sp, Modifier.weight(1f))
+            }
+            PageLayout.THREE -> {
+                PhoneCell(s[0], n, 170.sp, Modifier.weight(1.5f))
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PhoneCell(s[1], n, 72.sp, Modifier.weight(1f))
+                    PhoneCell(s[2], n, 72.sp, Modifier.weight(1f))
+                }
+            }
+            PageLayout.FOUR -> {
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PhoneCell(s[0], n, 90.sp, Modifier.weight(1f))
+                    PhoneCell(s[1], n, 90.sp, Modifier.weight(1f))
+                }
+                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PhoneCell(s[2], n, 90.sp, Modifier.weight(1f))
+                    PhoneCell(s[3], n, 90.sp, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/** The label small in the corner, the value as big as the cell allows, centered. */
+@Composable
+private fun PhoneCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier) {
+    val f = slot.shown(n)
+    val color = when {
+        f.warn -> OldColor
+        slot.field.isSpeed -> LiveColor
+        else -> Color.White
+    }
+    BoxWithConstraints(
+        modifier.fillMaxWidth().fillMaxHeight().background(Card, RoundedCornerShape(14.dp)).padding(14.dp).alpha(if (f.dim) 0.45f else 1f),
+    ) {
+        val density = LocalDensity.current
+        // As tall as the cell allows (less the label), and narrow enough for the digits.
+        val byHeight = with(density) { ((maxHeight - 28.dp) * 0.8f).toSp() }
+        val chars = maxOf(2, f.value.length)
+        val byWidth = with(density) { (maxWidth / (chars * 0.62f + if (f.unit.isEmpty()) 0f else 1.2f)).toSp() }
+        val size = minOf(max.value, byHeight.value, byWidth.value).coerceAtLeast(18f).sp
+        Text(
+            if (slot.field == Field.HEART_RATE) "HR (watch)" else slot.field.short,
+            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.align(Alignment.TopStart),
+        )
+        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.Bottom) {
+            Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+            if (f.unit.isNotEmpty()) {
+                Text(" " + f.unit, fontSize = maxOf(15f, size.value * 0.2f).sp, color = Secondary, maxLines = 1,
+                    modifier = Modifier.padding(bottom = (size.value * 0.12f).dp))
+            }
+        }
+    }
+}
+
+/** Hold 2 s to stop; letting go early keeps recording. */
+@Composable
+private fun HoldToStop(modifier: Modifier, action: () -> Unit) {
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    BoxWithConstraints(
+        modifier.height(56.dp).clip(RoundedCornerShape(28.dp)).background(BadColor.copy(alpha = 0.35f)).pointerInput(Unit) {
+            detectTapGestures(onPress = {
+                val job = scope.launch {
+                    progress.animateTo(1f, tween(2_000, easing = LinearEasing))
+                    action()
+                }
+                tryAwaitRelease()
+                if (progress.value < 1f) {
+                    job.cancel()
+                    scope.launch { progress.animateTo(0f, tween(200)) }
+                }
+            })
+        },
+    ) {
+        Box(Modifier.fillMaxHeight().width(maxWidth * progress.value).background(BadColor))
+        Text("Hold to stop", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.Center))
+    }
+}
+
+/** After Stop: the run in a few numbers and where its upload stands. */
+@Composable
+fun PhoneRunSummary(rec: Recorder.State) {
+    val uploads by Uploads.log.collectAsState()
+    val live by LiveSender.ui.collectAsState()
+    val u = rec.doneId?.let { uploads[it] }
+    Column(Modifier.fillMaxSize().background(Color.Black).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Run saved", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        Text(String.format(Locale.US, "%.1f km", (u?.summary?.meters ?: rec.meters) / 1000), fontSize = 48.sp, fontWeight = FontWeight.Bold)
+        val facts = buildList {
+            val s = rec.header?.started
+            val e = rec.ended
+            if (s != null && e != null) add(RunText.clock(e - s))
+            rec.best?.let { add(String.format(Locale.US, "top %.1f km/h", it * 3.6)) }
+        }
+        Text(facts.joinToString(" · "), color = Secondary, fontSize = 16.sp)
+        Text(u?.let { Uploads.line(it) } ?: "⏳ Saving", fontSize = 16.sp)
+        rec.problem?.let { Text(it, color = OldColor, fontSize = 14.sp) }
+        live.refused?.let { Text("Live was off: $it", color = OldColor, fontSize = 14.sp) }
+        Spacer(Modifier.weight(1f))
+        Button(onClick = { Recorder.dismiss() }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Done", fontSize = 17.sp) }
+    }
+}
+
+/** One rider, big: which way and how far, where, how fast. */
+@Composable
+fun RiderScreen(rider: String) {
+    val out by OutNow.ui.collectAsState()
+    var now by remember { mutableDoubleStateOf(nowS()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = nowS()
+            delay(1_000)
+        }
+    }
+    val r = remember(out, now) { OutNow.rows(now, null).firstOrNull { it.rider == rider } }
+    Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(rider.replaceFirstChar { it.uppercase() }, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        if (r == null) {
+            Text("${rider.replaceFirstChar { it.uppercase() }} isn't out any more.", color = Secondary)
+            return@Column
+        }
+        Pointer(r.bearing, out.heading, RiderColor.of(rider), Modifier.size(200.dp))
+        val m = r.meters
+        if (m != null) {
+            val (v, unit) = Geo.distance(m)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(v, fontSize = 56.sp, fontWeight = FontWeight.Bold)
+                Text(" $unit", fontSize = 20.sp, color = Secondary, modifier = Modifier.padding(bottom = 8.dp))
+            }
+        } else {
+            Text("Finding where you are…", color = Secondary)
+        }
+        Text(placeOf(r.ended, r.place, r.toward), fontSize = 20.sp, textAlign = TextAlign.Center)
+        val facts = buildList {
+            r.speed?.takeIf { !r.ended }?.let { add(String.format(Locale.US, "%.0f km/h", it * 3.6)) }
+            r.hr?.let { add("HR $it") }
+            r.minutesOut?.let { add("$it min out") }
+        }
+        Text(facts.joinToString(" · "), color = Secondary, fontSize = 16.sp)
+        Text(OutText.age(r.age) + " ago", color = if (r.age > 60) OldColor else Secondary, fontSize = 14.sp)
+    }
+}
+
+private fun placeOf(ended: Boolean, place: String, toward: String?): String {
+    val here = if (ended) "ended, $place" else place
+    return if (toward != null && !ended) "$here, toward $toward" else here
+}
+
+// The run screen editor
+
+/** Made-up values for the editor's preview. */
+private fun sample(): RunNow {
+    val now = nowS()
+    return RunNow(
+        now = now, started = now - 47 * 60 - 12, heartRate = 142.0, heartRateAt = now, speed = 6.4, max5 = 8.1, best = 9.3,
+        meters = 12_400.0, windAvg = 21.0, windDir = 75, windAge = 120.0, sharing = true, liveSentAt = now - 4, lastFixAt = now,
+        accuracy = 4.0,
+    )
+}
+
+private fun PageLayout.label(): String = when (this) {
+    PageLayout.ONE -> "One big"
+    PageLayout.TWO -> "Two"
+    PageLayout.THREE -> "One big + two"
+    PageLayout.FOUR -> "Four"
+}
+
+/**
+ * Pages, each a layout with a field (and units) per slot, like a watch
+ * face's complications. The phone's run pages use it, and it goes to the
+ * Wear OS watch whenever it changes (Pairing).
+ */
+@Composable
+fun RunScreenEditor() {
+    val screen by RunPrefs.screen.collectAsState()
+    fun set(s: RunScreen) = RunPrefs.setScreen(s)
+    fun setPage(i: Int, p: RunPage) = set(screen.copy(pages = screen.pages.toMutableList().also { it[i] = p }))
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        screen.pages.forEachIndexed { i, page0 ->
+            val page = page0.fit()
+            item(key = "page-$i") {
+                Column(
+                    Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("Page ${i + 1}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    WatchPreview(page)
+                    // Layout and slots change in one go, so nothing ever draws a layout with too few slots.
+                    Choice("Layout", PageLayout.entries, page.layout, { it.label() }) { setPage(i, page.copy(layout = it).fit()) }
+                    page.slots.forEachIndexed { j, slot ->
+                        val big = page.layout == PageLayout.ONE || (page.layout == PageLayout.THREE && j == 0)
+                        SlotRow(slot, if (big) "Big slot" else "Slot ${j + 1}") { s ->
+                            setPage(i, page.copy(slots = page.slots.toMutableList().also { it[j] = s }))
+                        }
+                    }
+                    if (screen.pages.size > 1) {
+                        TextButton(onClick = { set(screen.copy(pages = screen.pages.filterIndexed { k, _ -> k != i })) }) {
+                            Text("Remove this page", color = BadColor)
+                        }
+                    }
+                }
+            }
+        }
+        item {
+            FilledTonalButton(
+                onClick = { set(screen.copy(pages = screen.pages + RunPage.of(PageLayout.ONE, Field.SPEED))) },
+                enabled = screen.pages.size < 5,
+            ) { Text("Add a page") }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Tap on each new 5-minute max (Apple Watch)", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Switch(checked = screen.maxHaptic, onCheckedChange = { set(screen.copy(maxHaptic = it)) })
+            }
+        }
+        item { TextButton(onClick = { set(RunScreen.standard) }) { Text("Back to the standard pages") } }
+        item {
+            Text(
+                "Swipe between pages on the watch and here while recording. Changes go to the watch the next time it's in range.",
+                fontSize = 13.sp, color = Secondary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SlotRow(slot: Slot, label: String, set: (Slot) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Choice(label, Field.entries, slot.field, { it.label }) { set(slot.copy(field = it)) }
+        if (slot.field.isSpeed) {
+            Segmented(SpeedUnit.entries, slot.speed ?: SpeedUnit.KMH, { it.label }) { set(slot.copy(speed = it)) }
+        } else if (slot.field == Field.DISTANCE) {
+            Segmented(DistanceUnit.entries, slot.distance ?: DistanceUnit.KM, { it.label }) { set(slot.copy(distance = it)) }
+        }
+    }
+}
+
+/** A dropdown of named choices. */
+@Composable
+private fun <T> Choice(label: String, options: List<T>, value: T, name: (T) -> String, set: (T) -> Unit) {
+    GearPicker(label, options.map(name), name(value), { n -> options.firstOrNull { name(it) == n }?.let(set) }, newLabel = null)
+}
+
+@Composable
+private fun <T> Segmented(options: List<T>, value: T, name: (T) -> String, set: (T) -> Unit) {
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+        options.forEachIndexed { i, o ->
+            SegmentedButton(
+                selected = o == value,
+                onClick = { set(o) },
+                shape = SegmentedButtonDefaults.itemShape(i, options.size),
+            ) { Text(name(o), maxLines = 1, overflow = TextOverflow.Clip) }
+        }
+    }
+}
+
+/** The page as a watch draws it, with made-up values, in a watch-sized round screen. */
+@Composable
+private fun WatchPreview(page: RunPage) {
+    val n = remember { sample() }
+    val s = page.slots
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.size(210.dp).clip(CircleShape).background(Color.Black).padding(horizontal = 30.dp, vertical = 34.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            when (page.layout) {
+                PageLayout.ONE -> MiniCell(s[0], n, 52.sp, Modifier.weight(1f).fillMaxWidth())
+                PageLayout.TWO -> {
+                    MiniCell(s[0], n, 32.sp, Modifier.weight(1f).fillMaxWidth())
+                    MiniCell(s[1], n, 32.sp, Modifier.weight(1f).fillMaxWidth())
+                }
+                PageLayout.THREE -> {
+                    MiniCell(s[0], n, 36.sp, Modifier.weight(1.3f).fillMaxWidth())
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        MiniHalf(s[1], n, 18.sp)
+                        MiniHalf(s[2], n, 18.sp)
+                    }
+                }
+                PageLayout.FOUR -> {
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        MiniHalf(s[0], n, 20.sp)
+                        MiniHalf(s[1], n, 20.sp)
+                    }
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        MiniHalf(s[2], n, 20.sp)
+                        MiniHalf(s[3], n, 20.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.MiniHalf(slot: Slot, n: RunNow, size: TextUnit) = MiniCell(slot, n, size, Modifier.weight(1f).fillMaxHeight())
+
+@Composable
+private fun MiniCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier) {
+    val f = slot.shown(n)
+    val color = when {
+        f.warn -> OldColor
+        slot.field.isSpeed -> LiveColor
+        slot.field == Field.HEART_RATE -> BadColor
+        else -> Color.White
+    }
+    Column(
+        modifier.background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp)).padding(3.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(slot.field.short, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f))
+        Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        if (f.unit.isNotEmpty()) Text(f.unit, fontSize = 8.sp, color = Secondary, maxLines = 1)
+    }
+}

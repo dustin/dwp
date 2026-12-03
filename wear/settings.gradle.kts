@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "dwp-wear"
-include(":app")
+include(":app", ":shared")

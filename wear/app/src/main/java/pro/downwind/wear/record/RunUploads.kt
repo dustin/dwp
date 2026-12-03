@@ -15,12 +15,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
+import pro.downwind.wear.Pairing
 import pro.downwind.wear.Runs
-import pro.downwind.wear.feed.Gear
 import pro.downwind.wear.feed.RunRecord
-import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.UploadLog
 import pro.downwind.wear.feed.UploadState
@@ -32,14 +29,15 @@ import java.io.File
 /**
  * Recorded runs on their way to downwind.pro (feed/Uploads.kt has the
  * states). At Stop the run's GPX is saved on the watch, then goes straight
- * to POST /v1/uploads (there's no phone app on Android to relay it). Every
+ * to POST /v1/uploads, and a copy goes to the phone app when there is one
+ * (Pairing.sendRun: same id, so the server keeps one). Every
  * step is saved first and retried in the background: after Stop, when the
  * app opens, and on daytime complication updates. The GPX and journal stay
  * on the watch until the server has the run, plus 7 days. Mirrors
  * watch/App/RunUploads.swift.
  */
 @SuppressLint("StaticFieldLeak") // the application context only
-object RunUploads {
+object RunUploads : RunSink {
     const val API = "https://api.downwind.pro/v1/uploads"
 
     /** Recorded runs are imported for real (Dustin, 2026-12-03); true would keep them on the server for comparison only. */
@@ -67,13 +65,13 @@ object RunUploads {
 
     fun gpx(id: String) = File(dir, "$id.gpx")
 
-    fun has(id: String) = state.value[id] != null
+    override fun has(id: String) = state.value[id] != null
 
     /** Pruned from the log long ago: its journal is only waiting to go. */
-    fun forgotten(id: String) = prefs.getStringSet("forgotten", emptySet())?.contains(id) == true
+    override fun forgotten(id: String) = prefs.getStringSet("forgotten", emptySet())?.contains(id) == true
 
     /** Save the finished run as an upload; returns its id (the session's). */
-    fun accept(rec: RunRecord): String {
+    override fun accept(rec: RunRecord): String {
         val id = rec.header.session
         runCatching {
             dir.mkdirs()
@@ -88,6 +86,7 @@ object RunUploads {
         state.update { it.accept(u) }
         save()
         kick()
+        Pairing.sendRun(u, gpx(id)) // the phone app lists it too, and sends it if this watch can't
         return id
     }
 
@@ -213,67 +212,5 @@ object RunUploads {
             tmp.writeText(recJson.encodeToString(UploadLog.serializer(), state.value))
             tmp.renameTo(file)
         }
-    }
-}
-
-/**
- * The rider's foils and boards, from their runs.csv on the site, and the
- * picks last used at each spot. Kept on the watch, so a run starts with
- * nothing to wait for. (The Apple Watch gets these from its phone.)
- */
-@SuppressLint("StaticFieldLeak")
-object RunPrefs {
-    const val BASE = "https://d2qwe1xndvncw9.cloudfront.net/runs/"
-
-    private lateinit var ctx: Context
-    private val prefs by lazy { ctx.getSharedPreferences("run-prefs", Context.MODE_PRIVATE) }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val state = MutableStateFlow(Gear())
-    val gear: StateFlow<Gear> = state.asStateFlow()
-    private var fetched = 0L
-
-    fun init(context: Context) {
-        ctx = context.applicationContext
-        state.value = Gear(list("foils"), list("boards"))
-    }
-
-    private fun list(key: String): List<String> =
-        prefs.getString(key, null)?.let { runCatching { recJson.decodeFromString(ListSerializer(String.serializer()), it) }.getOrNull() }
-            ?: emptyList()
-
-    /** A fresh gear list for `rider` in the background, at most hourly. */
-    fun refresh(rider: String) {
-        val now = System.currentTimeMillis()
-        if (now - fetched < 3_600_000) return
-        fetched = now
-        scope.launch {
-            val r = Net.get("${BASE}rider=$rider/runs.csv", 10_000) ?: return@launch
-            if (r.status != 200) return@launch
-            val g = Gear.fromCsv(r.body)
-            if (g.foils.isEmpty() && g.boards.isEmpty()) return@launch
-            state.value = g
-            prefs.edit()
-                .putString("foils", recJson.encodeToString(ListSerializer(String.serializer()), g.foils))
-                .putString("boards", recJson.encodeToString(ListSerializer(String.serializer()), g.boards))
-                .apply()
-        }
-    }
-
-    /** Last used at this spot, else the most recently used overall. */
-    fun foil(spot: Spot?): String? = prefs.getString("foil-${spot?.file ?: "other"}", null) ?: state.value.foils.firstOrNull()
-    fun board(spot: Spot?): String? = prefs.getString("board-${spot?.file ?: "other"}", null) ?: state.value.boards.firstOrNull()
-
-    var live: Boolean
-        get() = prefs.getBoolean("live", true)
-        set(v) {
-            prefs.edit().putBoolean("live", v).apply()
-        }
-
-    fun used(spot: Spot?, foil: String?, board: String?) {
-        val key = spot?.file ?: "other"
-        prefs.edit().apply {
-            if (foil != null) putString("foil-$key", foil)
-            if (board != null) putString("board-$key", board) else remove("board-$key")
-        }.apply()
     }
 }

@@ -208,14 +208,14 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>) {
             delay(1_000)
         }
     }
-    val screen = RunScreen.standard
+    val screen by RunPrefs.screen.collectAsState() // the phone app sets it; the standard pages until then
     val pager = rememberPagerState(initialPage = 1) { screen.pages.size + 1 }
     val h = rec.header
     val lead = h?.spot?.let { feeds[it]?.lead }
     val n = RunNow(
         now = now, started = h?.started ?: now,
         heartRate = rec.heartRate?.bpm, heartRateAt = rec.heartRate?.t,
-        speed = rec.speed?.takeIf { rec.speedAt != null && now - rec.speedAt <= 5 },
+        speed = rec.speed?.takeIf { rec.speedAt?.let { at -> now - at <= 5 } == true },
         max5 = rec.max5, best = rec.best, meters = rec.meters,
         windAvg = lead?.avg, windDir = lead?.dir,
         windAge = lead?.let { FeedTime.instant(it.stamp)?.let { t -> now - t.epochSecond } },
@@ -252,7 +252,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>) {
 /** One page: its layout's slots, inside the round screen. */
 @Composable
 private fun PageView(page: RunPage, n: RunNow) {
-    val s = page.slots
+    val s = page.fit().slots // never index past a short page from the phone
     Column(
         Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 26.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),

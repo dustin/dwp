@@ -7,11 +7,12 @@ import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.Recorder
 import pro.downwind.wear.record.RunPrefs
 import pro.downwind.wear.record.RunUploads
+import pro.downwind.wear.ui.MainActivity
 
 /**
  * Before any screen, tile or complication: the last good feeds from disk,
  * and the recorder's pieces (a run cut short by a crash or a dead battery
- * is picked up or saved here).
+ * is picked up or saved here), and a word to the phone app if there is one.
  */
 class DwpApp : Application() {
     override fun onCreate() {
@@ -21,6 +22,14 @@ class DwpApp : Application() {
         RunPrefs.init(this)
         LiveSender.init(this)
         OutNow.init(this)
-        Recorder.init(this)
+        Recorder.init(
+            this,
+            Recorder.Config(
+                app = "wear", device = "watch", activity = MainActivity::class.java, icon = R.drawable.ic_wind,
+                heartRate = true, sink = RunUploads,
+                onChange = { Pairing.tellPhone(this) },
+            ),
+        )
+        Pairing.tellPhone(this)
     }
 }

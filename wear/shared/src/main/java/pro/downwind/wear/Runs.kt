@@ -1,0 +1,329 @@
+package pro.downwind.wear
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.google.crypto.tink.subtle.Ed25519Sign
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import pro.downwind.wear.feed.Ack
+import pro.downwind.wear.feed.FeedClient
+import pro.downwind.wear.feed.MyRun
+import pro.downwind.wear.feed.RunBatch
+import pro.downwind.wear.feed.RunClock
+import pro.downwind.wear.feed.RunCmd
+import pro.downwind.wear.feed.RunLog
+import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.runJson
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.time.Instant
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/**
+ * Going / went / ratings (feed/Runs.kt): taps change local state at once and
+ * go out later. The outbox is a file, sent after each change, when the app
+ * comes to the screen and on daytime complication updates; an event leaves
+ * it only once dwp-api says it's stored. Mirrors watch/Shared/Runs.swift.
+ *
+ * No sign-in: the watch makes an Ed25519 key on first use and keeps it, with
+ * its seq counter, encrypted under an Android Keystore key; dwp-api knows it
+ * by a hash of the public key.
+ */
+class Runs private constructor(context: Context) {
+    companion object {
+        const val API = "https://api.downwind.pro/v1/events"
+
+        /**
+         * Undo sends clear-outcome / clear-rate, which dwp-api refuses (the
+         * whole batch) until d4e9fa1 is deployed on aws1. Off until then.
+         */
+        const val UNDO = false
+
+        @Volatile private var instance: Runs? = null
+
+        fun get(context: Context): Runs =
+            instance ?: synchronized(this) { instance ?: Runs(context.applicationContext).also { instance = it } }
+    }
+
+    private val file = File(context.filesDir, "runs.json")
+    private val identity = IdentityStore(File(context.noBackupFilesDir, "runs-identity.bin"))
+    private val state = MutableStateFlow(load())
+    private val lock = Mutex()
+    private val sendLock = Mutex()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    val log: StateFlow<RunLog> = state.asStateFlow()
+
+    fun mine(spot: Spot, now: Instant): List<MyRun> = state.value.mine(spot, RunClock.day(now))
+
+    /** Ask to be known as `name` (a room admin links it to that rider). Saved here; sent in the background. */
+    fun claim(name: String) {
+        scope.launch {
+            lock.withLock {
+                state.value = state.value.claimName(name)
+                save()
+            }
+            flush()
+        }
+    }
+
+    /**
+     * The paired watch's id (the phone app's Pairing): vouch for it with the
+     * next send, so the watch follows this phone's link.
+     */
+    fun vouch(device: String) {
+        scope.launch {
+            val mine = deviceId()
+            lock.withLock {
+                if (device == mine || device == state.value.vouch || device in vouched()) return@withLock
+                state.value = state.value.copy(vouch = device)
+                save()
+            }
+            flush()
+        }
+    }
+
+    private val prefs = context.getSharedPreferences("runs", Context.MODE_PRIVATE)
+
+    /** Watches already vouched for, so a repeat doesn't resend. */
+    private fun vouched(): Set<String> = prefs.getStringSet("vouched", emptySet()) ?: emptySet()
+
+    /** This watch's id as the bot's !people shows it: sha256 of the public key, hex, first 32. */
+    suspend fun deviceId(): String? = withContext(Dispatchers.IO) {
+        lock.withLock { identity.load() }?.let { id ->
+            MessageDigest.getInstance("SHA-256").digest(id.publicKeyRaw)
+                .joinToString("") { "%02x".format(it) }.take(32)
+        }
+    }
+
+    /**
+     * This watch's key for other signed requests (live points, uploads):
+     * the public key to put in the body, and a signer for the body.
+     */
+    suspend fun signer(): Signer? = withContext(Dispatchers.IO) {
+        lock.withLock { identity.load() }?.let { Signer(it.publicKey, it.privateKey) }
+    }
+
+    /** Going at `at` today. Moving to another hour moves the run, so the old one gets a not-going. */
+    fun going(spot: Spot, at: String, from: MyRun?, now: Instant = Instant.now()) {
+        val run = RunClock.run(RunClock.day(now), spot, at)
+        scope.launch {
+            if (from != null && from.run != run && from.at != null) record(RunCmd.NOT_GOING, from.run, now = now, send = false)
+            record(RunCmd.GOING, run, at = at, now = now)
+        }
+    }
+
+    /** Went, on a run that may not have been announced. */
+    fun went(spot: Spot, at: String, now: Instant = Instant.now()) {
+        scope.launch { record(RunCmd.WENT, RunClock.run(RunClock.day(now), spot, at), now = now) }
+    }
+
+    /** Take back went / didn't (and the rating with it): a mis-tap. */
+    fun undo(m: MyRun) {
+        val now = Instant.now()
+        scope.launch {
+            if (m.score != null) record(RunCmd.CLEAR_RATE, m.run, now = now, send = false)
+            record(RunCmd.CLEAR_OUTCOME, m.run, now = now)
+        }
+    }
+
+    fun say(cmd: RunCmd, run: String, score: Int? = null) {
+        scope.launch { record(cmd, run, score = score, now = Instant.now()) }
+    }
+
+    private suspend fun record(cmd: RunCmd, run: String, at: String? = null, score: Int? = null, now: Instant, send: Boolean = true) {
+        lock.withLock {
+            val id = identity.load() ?: return
+            val next = id.copy(seq = id.seq + 1)
+            if (!identity.save(next)) return
+            state.value = state.value.record(cmd, run, at, score, next.seq, now)
+            save()
+        }
+        if (send) flush()
+    }
+
+    /**
+     * Send what's waiting in the background; the caller never waits on the
+     * network. A failure tries again in a minute while there's anything left.
+     */
+    fun kick() {
+        scope.launch { flush() }
+    }
+
+    private var retry: Job? = null
+
+    private fun retryLater() {
+        if (retry?.isActive == true) return
+        retry = scope.launch {
+            delay(60_000)
+            flush()
+        }
+    }
+
+    /** Send what's waiting, a batch at a time. Failures keep it for later. */
+    suspend fun flush() {
+        if (!sendLock.tryLock()) return
+        try {
+            lock.withLock {
+                state.value = state.value.prune(Instant.now())
+                save()
+            }
+            var asked = false // one eventless send per flush, for the name
+            while (true) {
+                val id = identity.load() ?: return
+                val batch = state.value.batch
+                if (batch.isEmpty() && (asked || !state.value.wantsWord)) return
+                asked = true
+                val vouching = state.value.vouch
+                val batchBody = RunBatch(id.publicKey, batch, state.value.claim, state.value.devices)
+                val body = runJson.encodeToString(RunBatch.serializer(), batchBody).toByteArray()
+                val sig = Base64.encodeToString(Ed25519Sign(id.privateKey).sign(body), Base64.NO_WRAP)
+                val (status, text) = post(body, sig) ?: return retryLater()
+                lock.withLock {
+                    when (status) {
+                        200 -> {
+                            val ack = runCatching { runJson.decodeFromString(Ack.serializer(), text) }.getOrNull()
+                                ?: return
+                            val cur = identity.load() ?: return
+                            val (log, issued) = state.value.heard(ack.account).acked(ack.acked, cur.seq)
+                            state.value = log.vouched(vouching)
+                            if (vouching != null) prefs.edit().putStringSet("vouched", vouched() + vouching).apply()
+                            if (issued != cur.seq) identity.save(cur.copy(seq = issued))
+                        }
+                        400, 413 -> state.value = state.value.refused(batch) // wrong in itself: resending won't help
+                        else -> return retryLater() // 429, 5xx, nginx down: later
+                    }
+                    save()
+                }
+            }
+        } finally {
+            sendLock.unlock()
+        }
+    }
+
+    private suspend fun post(body: ByteArray, sig: String): Pair<Int, String>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = URL(API).openConnection() as HttpURLConnection
+            try {
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.connectTimeout = FeedClient.TIMEOUT_MS
+                conn.readTimeout = FeedClient.TIMEOUT_MS
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.setRequestProperty("X-Signature", sig)
+                conn.outputStream.use { it.write(body) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                code to (stream?.bufferedReader()?.use { it.readText() } ?: "")
+            } finally {
+                conn.disconnect()
+            }
+        }.getOrNull()
+    }
+
+    private fun load(): RunLog =
+        runCatching { runJson.decodeFromString(RunLog.serializer(), file.readText()) }.getOrNull() ?: RunLog()
+
+    private fun save() {
+        runCatching {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            tmp.writeText(runJson.encodeToString(RunLog.serializer(), state.value))
+            tmp.renameTo(file)
+        }
+    }
+}
+
+/** Signs request bodies with this watch's key, as the X-Signature header takes it. */
+class Signer(val publicKey: String, private val privateKey: ByteArray) {
+    fun sign(body: ByteArray): String = Base64.encodeToString(Ed25519Sign(privateKey).sign(body), Base64.NO_WRAP)
+}
+
+/** The watch's signing key and seq counter. */
+data class Identity(val privateKey: ByteArray, val publicKeyRaw: ByteArray, val seq: Int) {
+    val publicKey: String get() = Base64.encodeToString(publicKeyRaw, Base64.NO_WRAP)
+}
+
+/**
+ * One file, encrypted with an AES key that lives in the Android Keystore
+ * (never leaves this watch, so a restored backup can't use it; the file is
+ * in the no-backup directory anyway). A missing or unreadable file means a
+ * new identity.
+ */
+private class IdentityStore(private val file: File) {
+    @Serializable
+    private data class Stored(val key: String, val pub: String, val seq: Int)
+
+    private val alias = "dwp-runs-identity"
+
+    fun load(): Identity? {
+        if (file.exists()) {
+            val id = runCatching {
+                val s = runJson.decodeFromString(Stored.serializer(), String(decrypt(file.readBytes())))
+                Identity(Base64.decode(s.key, Base64.NO_WRAP), Base64.decode(s.pub, Base64.NO_WRAP), s.seq)
+            }.getOrNull()
+            if (id != null) return id
+        }
+        val pair = Ed25519Sign.KeyPair.newKeyPair()
+        val id = Identity(pair.privateKey, pair.publicKey, 0)
+        return if (save(id)) id else null
+    }
+
+    fun save(id: Identity): Boolean = runCatching {
+        val s = Stored(
+            Base64.encodeToString(id.privateKey, Base64.NO_WRAP),
+            Base64.encodeToString(id.publicKeyRaw, Base64.NO_WRAP),
+            id.seq,
+        )
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeBytes(encrypt(runJson.encodeToString(Stored.serializer(), s).toByteArray()))
+        tmp.renameTo(file)
+    }.getOrDefault(false)
+
+    private fun secret(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(alias, null) as? SecretKey)?.let { return it }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    /** IV length, IV, then the ciphertext. */
+    private fun encrypt(plain: ByteArray): ByteArray {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, secret())
+        val iv = c.iv
+        return byteArrayOf(iv.size.toByte()) + iv + c.doFinal(plain)
+    }
+
+    private fun decrypt(blob: ByteArray): ByteArray {
+        val n = blob[0].toInt()
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, secret(), GCMParameterSpec(128, blob, 1, n))
+        return c.doFinal(blob, 1 + n, blob.size - 1 - n)
+    }
+}

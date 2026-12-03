@@ -25,7 +25,7 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault">
 
-        <!-- Works without a phone app. -->
+        <!-- Works without a phone app (android/ is the optional one). -->
         <meta-data
             android:name="com.google.android.wearable.standalone"
             android:value="true" />
@@ -41,8 +41,18 @@
             </intent-filter>
         </activity>
 
+        <!-- The phone app's gear and run screen (Pairing.kt). -->
         <service
-            android:name=".record.RecorderService"
+            android:name=".PairingService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/dwp/phone" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name="pro.downwind.wear.record.RecorderService"
             android:exported="false"
             android:foregroundServiceType="location|health" />
 

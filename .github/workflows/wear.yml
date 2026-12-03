@@ -1,7 +1,7 @@
 name: Wear OS
 on:
   push:
-    branches: ['main']
+    branches: ['main', 'android-phone']
     paths: ['wear/**', 'watch/DwpFeed/Tests/DwpFeedTests/Fixtures/**', 'watch/DwpFeed/Sources/DwpFeed/Resources/**', '.github/workflows/wear.yml']
   pull_request:
     paths: ['wear/**', 'watch/DwpFeed/Tests/DwpFeedTests/Fixtures/**', 'watch/DwpFeed/Sources/DwpFeed/Resources/**', '.github/workflows/wear.yml']
