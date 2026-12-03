@@ -62,10 +62,16 @@ extension WhosOutPage {
         }
     }
 
+    /// 20 s later: paging past Out now on the way to another page
+    /// restarted GPS, compass and polling each time (the profile showed it
+    /// on every pass). Going to the background stops it at once
+    /// (DwpWatchApp).
     private func end() {
         starting?.cancel()
-        starting = nil
-        out.stop()
+        starting = Task {
+            try? await Task.sleep(for: .seconds(20))
+            if !Task.isCancelled { out.stop() }
+        }
     }
 }
 

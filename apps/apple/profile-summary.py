@@ -98,12 +98,12 @@ def time_profile(root):
     per_s, conf_s = collections.Counter(), collections.Counter()
     t0 = min((t for t, _ in samples if t is not None), default=None)
     for t, names in samples:
+        names = [named.get(nm, (nm, b)) if ADDR.match(nm) else (nm, b) for nm, b in names]
         if t is not None:
             sec = int((t - t0) / 1e9)
             per_s[sec] += 1
             if names and "conformsToProtocol" in names[0][0]:
                 conf_s[sec] += 1
-        names = [named.get(nm, (nm, b)) if ADDR.match(nm) else (nm, b) for nm, b in names]
         if names:
             leaf[names[0][0]] += 1
         mine = next((nm for nm, b in names if OURS.search(b or "") or OURS.search(nm)), None)
