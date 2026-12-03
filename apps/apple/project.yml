@@ -172,6 +172,8 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
+        # Live run notifications straight to the watch (Shared/LiveAlerts.swift).
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch

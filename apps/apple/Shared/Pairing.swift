@@ -8,8 +8,9 @@ import WatchConnectivity
 /// - The watch tells the phone its device id (application context); the
 ///   phone vouches for it with its next send to dwp-api, and from then on
 ///   the watch follows the phone's link.
-/// - The phone tells the watch the rider's gear and the run screen setup
-///   (application context the other way).
+/// - The phone tells the watch the rider's gear, the run screen setup and
+///   the live run notification settings (application context the other
+///   way); the watch registers its own push token with those.
 /// - The watch sends each recorded run's GPX to the phone (a file
 ///   transfer); the phone adds it to its uploads and the iCloud Drive copy.
 /// - The watch tells the phone while it records (application context
@@ -133,6 +134,7 @@ final class Pairing: NSObject, WCSessionDelegate {
             ctx["boards"] = g.boards
         }
         if let screen = try? JSONEncoder().encode(RunScreenStore.shared.screen) { ctx["screen"] = screen }
+        if let alerts = try? JSONEncoder().encode(LiveAlerts.shared.prefs) { ctx["liveAlerts"] = alerts }
         try? s.updateApplicationContext(ctx)
     }
     #endif

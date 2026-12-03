@@ -1,7 +1,11 @@
 import DwpFeed
 import SwiftUI
-import UIKit
 import UserNotifications
+#if os(iOS)
+import UIKit
+#else
+import WatchKit
+#endif
 
 /// Live run notifications (dwp #41, #46): when someone starts or finishes a
 /// live run, dwp-api (live/app_push.py) sends an APNs alert to the devices
@@ -10,6 +14,11 @@ import UserNotifications
 /// background and retried, never in anyone's way. Permission is asked only
 /// when a switch is turned on. Tapping a notification opens the live map
 /// on that rider (`opened`).
+///
+/// The watch (dwp #47) registers its own token with the same settings,
+/// which the phone sends it (Pairing): a cellular watch out without the
+/// phone still hears. Both get each alert; the system shows it once, on
+/// whichever is in use.
 @MainActor
 final class LiveAlerts: ObservableObject {
     static let shared = LiveAlerts()
@@ -71,7 +80,26 @@ final class LiveAlerts: ObservableObject {
 
     private func changed() {
         UserDefaults.standard.set(try? JSONEncoder().encode(prefs), forKey: "liveAlerts")
+        #if os(iOS)
+        Pairing.shared.sendToWatch()  // the watch registers with the same settings
+        #endif
         if prefs.on { ask() } else { kick() }
+    }
+
+    #if os(watchOS)
+    /// The phone's settings (Pairing's application context).
+    func mirror(_ data: Data) {
+        guard let p = try? JSONDecoder().decode(Prefs.self, from: data), p != prefs else { return }
+        prefs = p
+    }
+    #endif
+
+    private func registerForRemote() {
+        #if os(iOS)
+        UIApplication.shared.registerForRemoteNotifications()
+        #else
+        WKApplication.shared().registerForRemoteNotifications()
+        #endif
     }
 
     /// The app came to the screen: a token can change, and an earlier send
@@ -83,7 +111,9 @@ final class LiveAlerts: ObservableObject {
                 let s = await UNUserNotificationCenter.current().notificationSettings()
                 denied = s.authorizationStatus == .denied
                 if s.authorizationStatus == .authorized || s.authorizationStatus == .provisional {
-                    UIApplication.shared.registerForRemoteNotifications()
+                    registerForRemote()
+                } else if s.authorizationStatus == .notDetermined {
+                    ask()  // the watch, with settings from the phone it never asked about
                 }
             }
         }
@@ -94,7 +124,7 @@ final class LiveAlerts: ObservableObject {
         Task {
             let ok = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
             denied = !ok
-            if ok { UIApplication.shared.registerForRemoteNotifications() }
+            if ok { registerForRemote() }
             kick()
         }
     }
@@ -197,69 +227,4 @@ private struct PushRegistration: Encodable {
     }
 
     enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, replays }
-}
-
-/// For the APNs token, which only an app delegate hears.
-final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
-        Task { @MainActor in LiveAlerts.shared.got(token: deviceToken) }
-    }
-
-    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
-}
-
-/// "Notify me" on the You page.
-struct LiveAlertsView: View {
-    @ObservedObject private var alerts = LiveAlerts.shared
-
-    var body: some View {
-        Toggle("When someone starts a run", isOn: $alerts.prefs.started)
-        Toggle("When they finish", isOn: $alerts.prefs.ended)
-        if alerts.prefs.on {
-            NavigationLink {
-                LiveAlertRiders()
-            } label: {
-                LabeledContent("Riders", value: alerts.prefs.everyone ? "Everyone"
-                               : alerts.prefs.riders.isEmpty ? "Nobody"
-                               : alerts.prefs.riders.map(\.capitalized).joined(separator: ", "))
-            }
-            Toggle("Replays too", isOn: $alerts.prefs.replays)
-        }
-        if alerts.denied && alerts.prefs.on {
-            Button("Notifications are off for Downwind Pro. Turn them on in Settings.") {
-                if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                    UIApplication.shared.open(url)
-                }
-            }
-            .font(.footnote)
-        }
-    }
-}
-
-private struct LiveAlertRiders: View {
-    @ObservedObject private var alerts = LiveAlerts.shared
-
-    var body: some View {
-        List {
-            Toggle("Everyone", isOn: $alerts.prefs.everyone)
-            if !alerts.prefs.everyone {
-                Section {
-                    ForEach(choices, id: \.self) { r in
-                        Toggle(r.capitalized, isOn: Binding(
-                            get: { alerts.prefs.riders.contains(r) },
-                            set: { on in
-                                var rs = Set(alerts.prefs.riders)
-                                if on { rs.insert(r) } else { rs.remove(r) }
-                                alerts.prefs.riders = rs.sorted()
-                            }))
-                    }
-                }
-            }
-        }
-        .navigationTitle("Riders")
-        .onAppear { alerts.loadRiders() }
-    }
-
-    /// The published riders, plus any picked before (so one can be unpicked).
-    private var choices: [String] { Array(Set(alerts.riders + alerts.prefs.riders)).sorted() }
 }

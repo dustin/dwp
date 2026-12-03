@@ -34,6 +34,7 @@ final class WatchPrefs: ObservableObject {
             screen = s
             d.set(data, forKey: "run-screen")
         }
+        if let data = ctx["liveAlerts"] as? Data { LiveAlerts.shared.mirror(data) }
     }
 
     /// Last used at this spot, else the most recently used overall.

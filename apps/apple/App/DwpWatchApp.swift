@@ -30,6 +30,7 @@ struct DwpWatchApp: App {
                     if p == .active {
                         Task { await runs.flush() }
                         uploads.kick()
+                        LiveAlerts.shared.refresh()  // its own push token, for runs without the phone
                     }
                 }
         }
@@ -58,6 +59,13 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
             _ = WhosOut.shared
         }
     }
+
+    /// This watch's push token, for live run notifications without the phone.
+    func didRegisterForRemoteNotifications(withDeviceToken deviceToken: Data) {
+        Task { @MainActor in LiveAlerts.shared.got(token: deviceToken) }
+    }
+
+    func didFailToRegisterForRemoteNotificationsWithError(_ error: Error) {}
 
     /// The app died mid-run and watchOS relaunched it: take the workout back.
     func handleActiveWorkoutRecovery() {
