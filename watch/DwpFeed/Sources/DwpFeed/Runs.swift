@@ -69,14 +69,16 @@ public struct Rated: Codable, Sendable {
 
 public enum RunCmd: String, Codable, Sendable {
     case going, notGoing = "not-going", went, didntGo = "didnt-go", rate
+    /// Undo: as if I'd never said went / didn't, or never rated.
+    case clearOutcome = "clear-outcome", clearRate = "clear-rate"
 
     public enum Kind: Sendable { case plan, outcome, rate }
 
     public var kind: Kind {
         switch self {
         case .going, .notGoing: return .plan
-        case .went, .didntGo: return .outcome
-        case .rate: return .rate
+        case .went, .didntGo, .clearOutcome: return .outcome
+        case .rate, .clearRate: return .rate
         }
     }
 }
@@ -222,6 +224,8 @@ public struct RunLog: Codable, Sendable {
         case .notGoing: m.at = nil
         case .went, .didntGo: m.outcome = cmd
         case .rate: m.score = score
+        case .clearOutcome: m.outcome = nil
+        case .clearRate: m.score = nil
         }
         mine[run] = m.empty ? nil : m
     }

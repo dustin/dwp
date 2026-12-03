@@ -109,9 +109,13 @@ struct MyRunRow: View {
                     Text("How was it?").font(.footnote.weight(.semibold))
                     Button("Rate it") { sheet = .rate(run) }
                 }
+                Button("Undo \"went\"") { runs.undo(run) }
             default:
                 Text(String(format: "You didn't go at %02d", run.hour)).font(.footnote)
-                Button("Went after all") { runs.record(.went, run: run.run) }
+                HStack {
+                    Button("Went after all") { runs.record(.went, run: run.run) }
+                    Button("Undo") { runs.undo(run) }
+                }
             }
         }
         .font(.footnote)

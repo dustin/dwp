@@ -66,6 +66,12 @@ final class Runs: ObservableObject {
         record(.went, run: RunClock.run(day: RunClock.day(now), spot: spot, at: at), now: now)
     }
 
+    /// Take back went / didn't (and the rating with it): a mis-tap.
+    func undo(_ m: MyRun, now: Date = Date()) {
+        if m.score != nil { record(.clearRate, run: m.run, now: now) }
+        record(.clearOutcome, run: m.run, now: now)
+    }
+
     func record(_ cmd: RunCmd, run: String, at: String? = nil, score: Int? = nil, now: Date = Date()) {
         guard var id = Identity.load() else { return }
         id.seq += 1

@@ -17,6 +17,16 @@ final class RunLogTests: XCTestCase {
         XCTAssertNil(log.mine[run]?.at)
     }
 
+    func testUndoWent() {
+        var log = RunLog()
+        log.record(.went, run: run, seq: 1, now: now)
+        log.record(.rate, run: run, score: 3, seq: 2, now: now)
+        log.record(.clearRate, run: run, seq: 3, now: now)
+        log.record(.clearOutcome, run: run, seq: 4, now: now)
+        XCTAssertNil(log.mine[run])  // nothing said any more
+        XCTAssertEqual(log.pending.map(\.cmd), [.clearRate, .clearOutcome])  // they replace the went and the rate
+    }
+
     func testClaim() {
         var log = RunLog()
         XCTAssertFalse(log.wantsWord)
