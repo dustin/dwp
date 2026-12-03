@@ -1,0 +1,60 @@
+"""Tests for live_runs.py:  cd bot && python3 -m unittest test_live_runs.py"""
+
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import live_runs  # noqa: E402
+
+T0 = 1_780_000_000.0
+
+
+class StartsTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "live-starts.json")
+        self.sessions = []
+        self.posts = []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def check(self, now):
+        starts = live_runs.Starts(self.path)  # a fresh one each time: state survives restarts
+        starts.since = min(starts.since, T0 - 60)
+        with mock.patch.object(live_runs, "_call", lambda path: {"started": self.sessions}):
+            starts.check(lambda c: self.posts.append(c["body"]), now=now)
+
+    def test_start_then_end(self):
+        s = {"rider": "dustin", "session": "A", "spot": "maliko", "started": T0, "last": T0 + 10, "ended": None, "km": 0.1}
+        self.sessions = [s]
+        self.check(T0 + 20)
+        self.check(T0 + 30)
+        self.assertEqual(len(self.posts), 1)
+        self.assertIn("🟢 Dustin started a run at Maliko", self.posts[0])
+        s.update(last=T0 + 4500, ended=T0 + 4510, km=12.34)
+        self.check(T0 + 4520)
+        self.check(T0 + 4530)
+        self.assertEqual(self.posts[1:], ["🏁 Dustin finished a run at Maliko (1 h 15 min, 12.3 km)."])
+
+    def test_quiet_ends_it(self):
+        self.sessions = [{"rider": "walter", "session": "B", "spot": None, "started": T0, "last": T0 + 600,
+                          "ended": None, "km": 4.0}]
+        self.check(T0 + 610)
+        self.check(T0 + 600 + live_runs.QUIET - 1)
+        self.assertEqual(len(self.posts), 1)
+        self.check(T0 + 600 + live_runs.QUIET)
+        self.assertEqual(self.posts[1], "🏁 Walter's run went quiet, no signal for 15 min (10 min, 4.0 km).")
+
+    def test_old_ended_run_not_announced(self):
+        self.sessions = [{"rider": "dustin", "session": "C", "spot": None, "started": T0, "last": T0 + 60,
+                          "ended": T0 + 60, "km": 1.0}]
+        self.check(T0 + 120)
+        self.assertEqual(self.posts, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

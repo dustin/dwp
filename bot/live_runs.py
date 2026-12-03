@@ -1,6 +1,7 @@
 """Tells the rooms when someone starts a run with live tracking on (the
 watch app, live/app_live.py), with a link to follow them on
-downwind.pro/live.html. Rooms with "live" on get it.
+downwind.pro/live.html, and again when it ends: the watch said so, or
+nothing came for QUIET. Rooms with "live" on get both.
 
 Needs DWP_API_TOKEN_FILE, like app_people.py.
 """
@@ -15,6 +16,7 @@ from common import escape, log
 FOLLOW = "https://downwind.pro/live.html"
 SPOTS = {"kihei": "Kīhei", "maliko": "Maliko"}
 FIRST_LOOK = 15 * 60  # on a fresh start, runs that started this recently
+QUIET = 15 * 60       # nothing for this long: the run is over (app_live.ACTIVE)
 
 
 class Starts:
@@ -30,27 +32,43 @@ class Starts:
             s = {}
         self.since = s.get("since", time.time() - FIRST_LOOK)
         self.seen = set(s.get("seen", []))
+        self.open = s.get("open", {})  # announced, not yet ended: session -> started
 
     def save(self):
         with open(self.path + ".tmp", "w") as f:
-            json.dump({"since": self.since, "seen": sorted(self.seen)[-200:]}, f)
+            json.dump({"since": self.since, "seen": sorted(self.seen)[-200:], "open": self.open}, f)
         os.replace(self.path + ".tmp", self.path)
 
-    def check(self, broadcast):
-        """Announce runs started since the last look; broadcast(content)."""
+    def check(self, broadcast, now=None):
+        """Announce runs started and ended since the last look;
+        broadcast(content)."""
+        now = now if now is not None else time.time()
+        since = min([self.since, *self.open.values()]) - 600
         try:
-            started = _call(f"/v1/live/started?since={self.since - 600:.0f}")["started"]
+            sessions = _call(f"/v1/live/started?since={since:.0f}")["started"]
         except Trouble as e:
             log(f"live runs: {e}")
             return
         changed = False
-        for s in started:
-            if s["session"] in self.seen:
+        heard = set()
+        for s in sessions:
+            sid = s["session"]
+            heard.add(sid)
+            if sid not in self.seen:
+                self.seen.add(sid)
+                self.since = max(self.since, s["started"])
+                changed = True
+                if s.get("ended") is None and now - (s.get("last") or s["started"]) < QUIET:
+                    self.open[sid] = s["started"]
+                    broadcast(message(s))
                 continue
-            self.seen.add(s["session"])
-            self.since = max(self.since, s["started"])
+            if sid in self.open and (s.get("ended") is not None or now - (s.get("last") or s["started"]) >= QUIET):
+                del self.open[sid]
+                changed = True
+                broadcast(ended(s))
+        for sid in [k for k, t in self.open.items() if k not in heard and now - t > 86400]:
+            del self.open[sid]  # gone from the server
             changed = True
-            broadcast(message(s))
         if changed:
             self.save()
 
@@ -62,3 +80,18 @@ def message(s):
     return {"msgtype": "m.notice", "body": f"🟢 {who} started a run{where}. Follow live: {url}",
             "format": "org.matrix.custom.html",
             "formatted_body": f"🟢 {escape(who)} started a run{escape(where)}. <a href=\"{escape(url)}\">Follow live</a>"}
+
+
+def ended(s):
+    """The end of a run: the watch stopped it, or its signal went quiet."""
+    who = s["rider"].title()
+    where = f" at {SPOTS[s['spot']]}" if s.get("spot") in SPOTS else ""
+    end = s.get("ended") or s.get("last") or s["started"]
+    mins = max(0, round((min(end, s.get("last") or end) - s["started"]) / 60))
+    took = f"{mins // 60} h {mins % 60:02d} min" if mins >= 60 else f"{mins} min"
+    km = f", {s['km']:.1f} km" if s.get("km") else ""
+    if s.get("ended") is not None:
+        body = f"🏁 {who} finished a run{where} ({took}{km})."
+    else:
+        body = f"🏁 {who}'s run{where} went quiet, no signal for 15 min ({took}{km})."
+    return {"msgtype": "m.notice", "body": body, "format": "org.matrix.custom.html", "formatted_body": escape(body)}

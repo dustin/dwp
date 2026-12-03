@@ -46,6 +46,10 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(lv.live(self.db, riders={"walter"}, now=T0 + 31)["riders"], [])
         self.assertEqual(lv.live(self.db, now=T0 + 30 + lv.ACTIVE + 1)["riders"], [])  # gone quiet
         self.assertEqual([s["rider"] for s in lv.started(self.db, T0 - 1)], ["dustin"])
+        # Started before `since` but heard from after it: still listed, for the end post.
+        (s,) = lv.started(self.db, T0 + 20)
+        self.assertEqual((s["last"], s["ended"], round(s["km"], 1)), (T0 + 29, None, 0.3))
+        self.assertEqual(lv.started(self.db, T0 + 30), [])
 
     def test_two_riders_ended_and_thinned(self):
         b = Device()

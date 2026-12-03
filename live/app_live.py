@@ -155,7 +155,18 @@ def live(db, riders=None, after=0.0, now=None):
 
 
 def started(db, since):
-    """Sessions that started after `since` (epoch s), for the bot's
-    "started a run" post: [{rider, session, spot, started}]."""
-    return [dict(r) for r in db.execute(
-        "SELECT rider, id AS session, spot, started FROM live_sessions WHERE started > ? ORDER BY started", (since,))]
+    """Sessions that started, or were last heard from, after `since` (epoch
+    s), for the bot's "started a run" and "finished" posts: [{rider,
+    session, spot, started, last, ended, km}]."""
+    out = []
+    for r in db.execute("SELECT rider, id AS session, spot, started, last, ended FROM live_sessions"
+                        " WHERE started > ? OR coalesce(ended, last) > ? ORDER BY started", (since, since)):
+        pts = db.execute("SELECT lat, lon FROM live_points WHERE session = ? ORDER BY t", (r["session"],)).fetchall()
+        out.append({**dict(r), "km": round(sum(_metres(a, b) for a, b in zip(pts, pts[1:])) / 1000, 2)})
+    return out
+
+
+def _metres(a, b):
+    la1, la2 = math.radians(a["lat"]), math.radians(b["lat"])
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin(math.radians(b["lon"] - a["lon"]) / 2) ** 2
+    return 2 * 6371e3 * math.asin(math.sqrt(h))

@@ -231,7 +231,7 @@ HELP_PEOPLE = [
 ]
 HELP_ALERTS = [
     ("!alerts runs off", "stop new-run posts from the 16:00, 18:00 and 23:00 syncs in this room"),
-    ("!alerts live off", "stop posts when someone starts a run with live tracking"),
+    ("!alerts live off", "stop posts when someone starts or ends a run with live tracking"),
     ("!alerts sources off", "stop data source alerts (a feed going offline and coming back)"),
     ("!alerts ratings off", "stop run alerts (worth considering, good, really good, and the drop-off)"),
     ("!alerts pinned off", "stop the pinned conditions message (and unpin it)"),
@@ -248,7 +248,7 @@ HELP_ROOMS = [
 COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "glitch", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import"]
 ROOM_SETTINGS = {"alerts": "run alerts", "sources": "data source alerts",
                  "runs": "new runs from scheduled syncs", "pinned": "pinned conditions",
-                 "live": "riders starting a run with live tracking"}
+                 "live": "riders starting and ending a run with live tracking"}
 # What !alerts and !room call each setting: "ratings" for run alerts, since
 # "!alerts alerts off" reads badly; "alerts" still works.
 SETTING_WORDS = {"ratings": "alerts", **{k: k for k in ROOM_SETTINGS}}

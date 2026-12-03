@@ -50,7 +50,9 @@ by what the stations are reading right now.
   rider's shared Drive folder and posts them.
 - **Live runs.** When someone starts a run with live tracking in the
   Downwind Pro watch app, the room hears 🟢 with a link to follow them on
-  [downwind.pro/live.html](https://downwind.pro/live.html).
+  [downwind.pro/live.html](https://downwind.pro/live.html), and 🏁 with
+  the time and distance when the run ends (or its signal goes quiet for
+  15 minutes).
 - **Data sources.** If a wind station, buoy, cam or the run rating goes quiet
   during its usual hours, the room hears ⚠️ once (pinned until it's back) and ✅
   once it's back.
