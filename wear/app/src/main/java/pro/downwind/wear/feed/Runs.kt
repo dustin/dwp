@@ -66,7 +66,11 @@ enum class RunCmd(val kind: Kind) {
     @SerialName("not-going") NOT_GOING(Kind.PLAN),
     @SerialName("went") WENT(Kind.OUTCOME),
     @SerialName("didnt-go") DIDNT_GO(Kind.OUTCOME),
-    @SerialName("rate") RATE(Kind.RATE);
+    @SerialName("rate") RATE(Kind.RATE),
+    /** Take back went / didn't (a mis-tap). */
+    @SerialName("clear-outcome") CLEAR_OUTCOME(Kind.OUTCOME),
+    /** Take back a rating. */
+    @SerialName("clear-rate") CLEAR_RATE(Kind.RATE);
 
     enum class Kind { PLAN, OUTCOME, RATE }
 }
@@ -194,6 +198,8 @@ data class RunLog(
             RunCmd.NOT_GOING -> m0.copy(at = null)
             RunCmd.WENT, RunCmd.DIDNT_GO -> m0.copy(outcome = cmd)
             RunCmd.RATE -> m0.copy(score = score)
+            RunCmd.CLEAR_OUTCOME -> m0.copy(outcome = null)
+            RunCmd.CLEAR_RATE -> m0.copy(score = null)
         }
         return copy(
             pending = pending.filterNot { it.run == run && it.cmd.kind == cmd.kind } + e,

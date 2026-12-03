@@ -52,6 +52,12 @@ class Runs private constructor(context: Context) {
     companion object {
         const val API = "https://api.downwind.pro/v1/events"
 
+        /**
+         * Undo sends clear-outcome / clear-rate, which dwp-api refuses (the
+         * whole batch) until d4e9fa1 is deployed on aws1. Off until then.
+         */
+        const val UNDO = false
+
         @Volatile private var instance: Runs? = null
 
         fun get(context: Context): Runs =
@@ -108,6 +114,15 @@ class Runs private constructor(context: Context) {
     /** Went, on a run that may not have been announced. */
     fun went(spot: Spot, at: String, now: Instant = Instant.now()) {
         scope.launch { record(RunCmd.WENT, RunClock.run(RunClock.day(now), spot, at), now = now) }
+    }
+
+    /** Take back went / didn't (and the rating with it): a mis-tap. */
+    fun undo(m: MyRun) {
+        val now = Instant.now()
+        scope.launch {
+            if (m.score != null) record(RunCmd.CLEAR_RATE, m.run, now = now, send = false)
+            record(RunCmd.CLEAR_OUTCOME, m.run, now = now)
+        }
     }
 
     fun say(cmd: RunCmd, run: String, score: Int? = null) {

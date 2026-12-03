@@ -14,6 +14,20 @@ class RunLogTest {
     private val run = "2026-12-01/maliko/10"
 
     @Test
+    fun undoWent() {
+        var log = RunLog()
+        log = log.record(RunCmd.WENT, run, seq = 1, now = now)
+        log = log.record(RunCmd.RATE, run, score = 3, seq = 2, now = now)
+        log = log.record(RunCmd.CLEAR_RATE, run, seq = 3, now = now)
+        log = log.record(RunCmd.CLEAR_OUTCOME, run, seq = 4, now = now)
+        assertNull(log.mine[run]) // nothing said any more
+        assertEquals(listOf(RunCmd.CLEAR_RATE, RunCmd.CLEAR_OUTCOME), log.pending.map { it.cmd }) // they replace the went and the rate
+        assertEquals("clear-outcome", runJson.parseToJsonElement(runJson.encodeToString(RunEvent.serializer(), log.pending[1])).let {
+            (it as kotlinx.serialization.json.JsonObject)["cmd"].toString().trim('"')
+        })
+    }
+
+    @Test
     fun latestPerKindWaits() {
         var log = RunLog()
         log = log.record(RunCmd.GOING, run, at = "10:30", seq = 1, now = now)

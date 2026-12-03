@@ -135,10 +135,14 @@ private fun MyRunRow(run: MyRun, now: Instant, runs: Runs, open: (Sheet) -> Unit
                     Bold("How was it?")
                     Button("Rate it") { open(Sheet.Rate(run)) }
                 }
+                if (Runs.UNDO) Button("Undo \"went\"") { runs.undo(run) }
             }
             else -> {
                 Text("You didn't go at $hour", fontSize = 12.sp)
-                Button("Went after all") { runs.say(RunCmd.WENT, run.run) }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Button("Went after all") { runs.say(RunCmd.WENT, run.run) }
+                    if (Runs.UNDO) Button("Undo") { runs.undo(run) }
+                }
             }
         }
     }
