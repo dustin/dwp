@@ -42,7 +42,7 @@ if [ -z "$pid" ]; then
   exit 1
 fi
 echo "profile: recording pid $pid until the test ends"
-xcrun xctrace record --template "${DWP_TEMPLATE:-SwiftUI}" --device "$sim" --attach "$pid" --output build/swipe.trace \
+xcrun xctrace record --template "${DWP_TEMPLATE:-SwiftUI}" --device "$sim" --attach DwpWatch --output build/swipe.trace \
   --time-limit 90s --no-prompt > build/swipe-record.log 2>&1 &
 rec_pid=$!
 status=0
