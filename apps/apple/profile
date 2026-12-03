@@ -21,10 +21,13 @@ echo "profile: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 
 xcrun simctl bootstatus "$sim" -b
 mkdir -p build
 rm -rf build/swipe.trace build/swipe.xcresult build/swipe-export
-# Our own build folder, with dSYMs, so the trace can be symbolicated after.
+# Release, like TestFlight (Debug's timings mislead), into our own build
+# folder with dSYMs, so the trace can be symbolicated after. No debug dylib:
+# with it, Debug's code sits in DwpWatch.debug.dylib and the dSYMs don't match.
 dd=build/dd
 xcodebuild build-for-testing -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
-  -derivedDataPath "$dd" DEBUG_INFORMATION_FORMAT=dwarf-with-dsym CODE_SIGNING_ALLOWED=NO -quiet
+  -configuration Release -derivedDataPath "$dd" DEBUG_INFORMATION_FORMAT=dwarf-with-dsym ENABLE_DEBUG_DYLIB=NO \
+  CODE_SIGNING_ALLOWED=NO -quiet
 # The test waits 8 s after launch for the recorder to attach, swipes (up to
 # 12 s a round), then holds the app open 40 s more: the recording ends on its
 # own time limit while the app is still up. One killed under it, or a
@@ -33,7 +36,7 @@ rounds="${DWP_SWIPE_ROUNDS:-3}"
 record=$((10 + rounds * 12 + 10))
 TEST_RUNNER_DWP_PROFILE_WAIT=8 TEST_RUNNER_DWP_SWIPE_ROUNDS="$rounds" TEST_RUNNER_DWP_PROFILE_HOLD=40 \
   xcodebuild test-without-building -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
-  -derivedDataPath "$dd" \
+  -configuration Release -derivedDataPath "$dd" \
   -only-testing:DwpWatchUITests/SwipeTests/testSwipeThroughPages -resultBundlePath build/swipe.xcresult \
   > build/swipe-test.log 2>&1 &
 test_pid=$!
