@@ -1,0 +1,157 @@
+package pro.downwind.wear.feed
+
+import kotlinx.serialization.Serializable
+
+// The phone app's live map, like downwind.pro/live.html
+// (web/lib/components/live-map.js): every rider live now with their whole
+// trail, kept up to date from GET /v1/live polls. This part is the data:
+// merging polls, the trail's line pieces and a rider's numbers. Mirrors
+// apps/apple/DwpFeed/Sources/DwpFeed/LiveTrails.swift; keep it in step with
+// live-map.js.
+
+@Serializable
+data class LiveTrails(
+    val riders: Map<String, Trail> = emptyMap(),
+    /** The newest point seen: the next small poll's `after`. */
+    val after: Double = 0.0,
+    /** Server time of the last poll. */
+    val asOf: Double? = null,
+) {
+    companion object {
+        /** A longer gap in a trail is left as a gap. */
+        const val GAP = 60.0
+
+        /** No point for this long: "no signal". */
+        const val QUIET = 60.0
+    }
+
+    @Serializable
+    data class Trail(
+        val rider: String,
+        val session: String,
+        val spot: String? = null,
+        val started: Double? = null,
+        val ended: Double? = null,
+        /** A replay of a run that started then (0 if unknown; null: a real run). */
+        val replayOf: Double? = null,
+        val isReplay: Boolean = false,
+        /** Oldest first, one per t. */
+        val points: List<OutRider.Pt> = emptyList(),
+    ) {
+        /** The trail as line pieces (each at least two points), broken where the device had no fix for GAP. */
+        val lines: List<List<OutRider.Pt>>
+            get() {
+                val out = ArrayList<List<OutRider.Pt>>()
+                var cur = ArrayList<OutRider.Pt>()
+                for (p in points) {
+                    val l = cur.lastOrNull()
+                    if (l != null && p.t - l.t > GAP) {
+                        if (cur.size > 1) out += cur
+                        cur = ArrayList()
+                    }
+                    cur += p
+                }
+                if (cur.size > 1) out += cur
+                return out
+            }
+
+        /** A point's speed (m/s): the GPS speed it came with, else from positions over the ~3 s before it. */
+        fun speedAt(i: Int): Double? {
+            points[i].spd?.let { return it }
+            var j = i
+            while (j > 0 && points[i].t - points[j].t < 3) j--
+            val dt = points[i].t - points[j].t
+            if (dt < 2 || dt > 15) return null
+            var d = 0.0
+            for (k in j + 1..i) d += Geo.meters(points[k - 1].lat, points[k - 1].lon, points[k].lat, points[k].lon)
+            return d / dt
+        }
+
+        /** Where along the coast: "passing Ka'a, toward Kanaha", "ended, at Kanaha". */
+        fun place(speed: Double?, beaches: List<Beach>): String? {
+            val b = points.lastOrNull() ?: return null
+            val moving = ended == null && (speed ?: 0.0) >= 1
+            var course: Double? = null
+            if (moving) {
+                val a = points.lastOrNull { b.t - it.t >= 8 } ?: points.first()
+                if (Geo.meters(a.lat, a.lon, b.lat, b.lon) > 15) course = Geo.bearing(a.lat, a.lon, b.lat, b.lon)
+            }
+            val (here, toward) = Beach.describe(b.lat, b.lon, course, moving, beaches)
+            if (here.isEmpty()) return null
+            return (listOf(if (ended != null) "ended, $here" else here) + listOfNotNull(toward?.let { "toward $it" }))
+                .joinToString(", ")
+        }
+
+        fun stats(now: Double): Stats? {
+            val last = points.lastOrNull() ?: return null
+            val first = points.first()
+            var meters = 0.0
+            for (i in 1 until points.size) meters += Geo.meters(points[i - 1].lat, points[i - 1].lon, points[i].lat, points[i].lon)
+            var speed: Double? = null
+            var i = points.size - 1
+            while (i >= 0 && points[i].t >= last.t - 10) {
+                val v = speedAt(i)
+                if (v != null) {
+                    speed = v
+                    break
+                }
+                i--
+            }
+            var max5: Double? = null
+            i = points.size - 1
+            while (i >= 0 && points[i].t >= last.t - 300) {
+                // Over 60 m/s is a GPS jump, not a rider.
+                val v = speedAt(i)
+                if (v != null && v <= 60) max5 = maxOf(max5 ?: 0.0, v)
+                i--
+            }
+            val hr = points.lastOrNull { it.hr != null && it.t >= last.t - 30 }?.hr
+            return Stats(last, now - last.t, speed, max5, hr, meters, last.t - first.t)
+        }
+    }
+
+    /** m/s for speeds. */
+    data class Stats(
+        val last: OutRider.Pt,
+        val age: Double,
+        val speed: Double?,
+        val max5: Double?,
+        val hr: Int?,
+        val meters: Double,
+        val seconds: Double,
+    )
+
+    /** Merge a poll. A full poll (after=0) also drops riders no longer in it; a rider's new session starts a new trail. */
+    fun take(feed: LiveFeed, full: Boolean): LiveTrails {
+        var after = this.after
+        val next = HashMap(riders)
+        val seen = HashSet<String>()
+        for (s in feed.riders) {
+            seen += s.rider
+            var t = next[s.rider]
+            if (t == null || t.session != s.session) t = Trail(s.rider, s.session)
+            val byT = LinkedHashMap<Double, OutRider.Pt>()
+            for (p in t.points) byT[p.t] = p
+            for (p in s.points) {
+                if (p.size < 3) continue
+                val pt = p[0] ?: continue
+                val lat = p[1] ?: continue
+                val lon = p[2] ?: continue
+                byT[pt] = OutRider.Pt(pt, lat, lon, p.getOrNull(3), p.getOrNull(4)?.toInt())
+                after = maxOf(after, pt)
+            }
+            next[s.rider] = t.copy(
+                spot = s.spot,
+                started = s.started ?: t.started,
+                ended = s.ended,
+                isReplay = s.replay != null,
+                replayOf = s.replay?.let { it.started ?: 0.0 },
+                points = byT.values.sortedBy { it.t },
+            )
+        }
+        return LiveTrails(if (full) next.filterKeys { it in seen } else next, after, feed.now)
+    }
+
+    /** Riders with points, by name. */
+    val shown: List<Trail> get() = riders.values.filter { it.points.isNotEmpty() }.sortedBy { it.rider }
+}

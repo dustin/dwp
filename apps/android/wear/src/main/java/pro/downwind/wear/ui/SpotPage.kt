@@ -1,0 +1,434 @@
+package pro.downwind.wear.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
+import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
+import androidx.wear.compose.material.CircularProgressIndicator
+import androidx.wear.compose.material.Text
+import pro.downwind.wear.feed.Buoy
+import pro.downwind.wear.feed.Compass
+import pro.downwind.wear.feed.FeedTime
+import pro.downwind.wear.feed.Forecast
+import pro.downwind.wear.feed.ForecastDay
+import pro.downwind.wear.feed.ForecastHour
+import pro.downwind.wear.feed.Freshness
+import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.SurfAlert
+import pro.downwind.wear.feed.SpotFeed
+import pro.downwind.wear.feed.Station
+import pro.downwind.wear.feed.TideInfo
+import pro.downwind.wear.feed.Water
+import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.one
+import pro.downwind.wear.feed.oneAbs
+import java.time.Duration
+import java.time.Instant
+
+// A spot's page: the lead station, rating, second station, Wailea water,
+// tide, swell and forecast. Every number shows its age. Mirrors
+// apps/apple/Shared/SpotViews.swift.
+
+private val Small = 12.sp
+private val Tiny = 10.sp
+private val Body = 14.sp
+private val Head = 16.sp
+
+@Composable
+private fun T(
+    text: String,
+    size: TextUnit = Body,
+    color: Color = Color.White,
+    bold: Boolean = false,
+    modifier: Modifier = Modifier,
+    align: TextAlign? = null,
+) = Text(
+    text,
+    modifier = modifier,
+    fontSize = size,
+    color = color,
+    fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+    textAlign = align ?: TextAlign.Center,
+)
+
+@Composable
+private fun Heading(text: String) = T(text, Head, bold = true)
+
+@Composable
+private fun Divider() = Box(
+    Modifier.fillMaxWidth().padding(vertical = 2.dp).height(1.dp).background(Secondary.copy(alpha = 0.3f)),
+)
+
+@Composable
+private fun Section(content: @Composable () -> Unit) = Column(
+    Modifier.fillMaxWidth(),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(2.dp),
+) { content() }
+
+@Composable
+fun StatusLine(status: FetchStatus) {
+    when {
+        status.loading -> T("Updating…", Small, Secondary)
+        status.failedAt != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            T("Can't update", Small, OldColor)
+            status.error?.let { T(it, 9.sp, Secondary) }
+        }
+    }
+}
+
+/** Surf alerts in force, one line each: red for a warning, orange for an advisory. */
+@Composable
+fun AlertLines(alerts: List<SurfAlert>, now: Instant) {
+    if (alerts.isEmpty()) return
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        alerts.forEach { a ->
+            Text(
+                a.line(now), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                color = if (a.warning == true) BadColor else Color(0xFFF59E0B),
+            )
+        }
+    }
+}
+
+@Composable
+fun SpotPage(spot: Spot, feed: SpotFeed?, now: Instant, status: FetchStatus) {
+    val listState = rememberScalingLazyListState()
+    ScalingLazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        state = listState,
+        // Centered, so nothing sits under the round edge.
+        horizontalAlignment = Alignment.CenterHorizontally,
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 28.dp, bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        item { StatusLine(status) }
+        if (feed == null) {
+            item { Heading(spot.label) }
+            item { CircularProgressIndicator(Modifier.size(24.dp)) }
+        } else {
+            // Off screen for a while: dim until the refresh lands.
+            val dim = if (status.behind && status.loading) 0.4f else 1f
+            val alerts = feed.alerts(now)
+            if (alerts.isNotEmpty()) item { AlertLines(alerts, now) }
+            item { Box(Modifier.alpha(dim)) { NowSection(feed, now) } }
+            item { Divider() }
+            item { RunCard(spot, feed.people, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
+            feed.water?.let { w -> item { Divider() }; item { WaterSection(w, now) } }
+            feed.tide?.let { t -> item { Divider() }; item { TideSection(t, now) } }
+            feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, now) } }
+            feed.forecast?.let { f -> item { Divider() }; forecastItems(f, now) }
+        }
+    }
+}
+
+// Now
+
+@Composable
+fun NowSection(feed: SpotFeed, now: Instant) = Section {
+    val lead = feed.lead
+    if (lead != null) {
+        val fresh = Freshness.of(lead.stamp, now)
+        Heading(feed.label)
+        AgeLabel(lead.stamp, now)
+        if (fresh == Freshness.GONE) {
+            T("No reading in the last hour", Small, Secondary)
+        } else {
+            if (fresh == Freshness.STALE) T("Old reading", Tiny, OldColor, bold = true)
+            Row(
+                Modifier.alpha(if (fresh == Freshness.STALE) 0.5f else 1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        T(kn(lead.avg), 40.sp, bold = true)
+                        T(" kn", Body, Secondary, modifier = Modifier.padding(bottom = 6.dp))
+                    }
+                    T(gustLine(lead), Small)
+                }
+                WindDial(lead.dir, classColor(lead.windClass), Modifier.size(44.dp))
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                lead.dir?.let { T("$it° ${Compass.name(it)}", Small) }
+                ClassBadge(lead.windClass)
+            }
+            Sparkline(lead.trend, classColor(lead.windClass), Modifier.fillMaxWidth().height(22.dp))
+        }
+    } else {
+        Heading(feed.label)
+        T("No station reading", Small, Secondary)
+    }
+    feed.rating?.takeIf { Freshness.of(it.stamp, now) != Freshness.GONE }?.let { r ->
+        T(
+            if (r.dark) "Dark: no run rating" else "Run ${r.score}/10${if (r.best) " · best bet" else ""}",
+            Small, bold = true,
+        )
+    }
+    feed.stations.drop(1).forEach { s ->
+        if (Freshness.of(s.stamp, now) != Freshness.GONE) {
+            T("${s.label} ${kn(s.avg)} kn${s.dir?.let { " $it°" } ?: ""} · ${Freshness.ago(s.stamp, now)}", Small, Secondary)
+        }
+    }
+}
+
+private fun gustLine(s: Station): String =
+    listOfNotNull(s.gust?.let { "gust ${kn(it)}" }, s.lull?.let { "lull ${kn(it)}" }).joinToString(" · ")
+
+@Composable
+fun AgeLabel(stamp: String, now: Instant) {
+    val fresh = Freshness.of(stamp, now)
+    T(Freshness.agoAndClock(stamp, now), Tiny, if (fresh == Freshness.LIVE) LiveColor else OldColor)
+}
+
+// Forecast
+
+/** Today's hours as their own rows (so the list scales nicely), then the coming days. */
+private fun ScalingLazyListScope.forecastItems(forecast: Forecast, now: Instant) {
+    item {
+        Section {
+            Heading("Forecast")
+            T("Today to sunset ${FeedTime.clock(forecast.sunset)}", Small, bold = true)
+            if (forecast.hours.isEmpty()) T("Dark, or nothing left for today", Small, Secondary)
+        }
+    }
+    val top = maxOf(25.0, forecast.hours.maxOfOrNull { it.avg } ?: 0.0)
+    forecast.hours.forEach { h -> item { HourRow(h, top) } }
+    item {
+        Section {
+            val w = forecast.window
+            if (w != null) {
+                val d = forecast.hours.firstOrNull { it.ts == w.peakAt }?.dir
+                T("Rideable ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, peak ~${kn(w.peak)} kn${d?.let { " $it°" } ?: ""}", Small, bold = true)
+            } else if (forecast.hours.isNotEmpty()) {
+                T("Not rideable for the rest of today", Small)
+            }
+        }
+    }
+    val days = forecast.days
+    if (!days.isNullOrEmpty()) {
+        days.forEach { d -> item { DaySection(d, now) } }
+    } else {
+        forecast.afternoons.forEach { a ->
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    T("${FeedTime.weekday(a.day, now)}  ${kn(a.avg)} kn ${a.dir}° ", Small)
+                    ClassBadge(a.windClass)
+                }
+            }
+        }
+    }
+    item { T("Typically within ${kn(forecast.typicalError)} kn of the forecast", Tiny, Secondary) }
+}
+
+@Composable
+private fun HourRow(h: ForecastHour, top: Double) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        T(FeedTime.clock(h.ts), Tiny, Secondary, modifier = Modifier.width(34.dp))
+        Box(Modifier.weight(1f).height(10.dp)) {
+            Box(
+                Modifier
+                    .fillMaxWidth((h.avg / top).toFloat().coerceIn(0.02f, 1f))
+                    .height(10.dp)
+                    .background(classColor(h.windClass).copy(alpha = 0.6f), RoundedCornerShape(2.dp)),
+            )
+        }
+        T(kn(h.avg), Tiny, modifier = Modifier.width(20.dp), align = TextAlign.End)
+        T("${h.dir}°", Tiny, Secondary, modifier = Modifier.width(32.dp), align = TextAlign.End)
+    }
+}
+
+/** A coming day: its afternoon, a strip of each daylight hour's class, and the rideable window. */
+@Composable
+fun DaySection(day: ForecastDay, now: Instant) = Section {
+    T(FeedTime.weekday(day.day, now), Small, bold = true, modifier = Modifier.padding(top = 4.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        day.afternoon?.let { a ->
+            T("${kn(a.avg)} kn ${a.dir}° ", Small)
+            ClassBadge(a.windClass)
+        }
+    }
+    ClassStrip(day.hours)
+    val w = day.window
+    if (w != null) {
+        val d = day.hours.firstOrNull { it.ts == w.peakAt }?.dir
+        T("${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, peak ~${kn(w.peak)} kn${d?.let { " $it°" } ?: ""}", Tiny)
+    } else {
+        T("Not rideable", Tiny, Secondary)
+    }
+}
+
+/** One cell per daylight hour in its class color, with the first hour's time and the last's under it. */
+@Composable
+fun ClassStrip(hours: List<ForecastHour>) {
+    if (hours.isEmpty()) return
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(1.dp)) {
+            hours.forEach { h ->
+                Box(
+                    Modifier.weight(1f).height(8.dp)
+                        .background(classColor(h.windClass).copy(alpha = if (h.windClass?.rideable == true) 1f else 0.45f)),
+                )
+            }
+        }
+        // First and last hour at the ends, noon under its own cell (unless
+        // it's within two cells of an end).
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth()) {
+                T(FeedTime.clock(hours.first().ts), 9.sp, Secondary, modifier = Modifier.weight(1f), align = TextAlign.Start)
+                T(FeedTime.clock(hours.last().ts), 9.sp, Secondary)
+            }
+            val i = hours.indexOfFirst { FeedTime.clock(it.ts) == "12:00" }
+            if (i > 1 && i < hours.size - 2) {
+                val cell = (maxWidth - (hours.size - 1).dp) / hours.size
+                val center = cell * i + i.dp + cell / 2
+                T(
+                    "12:00", 9.sp, Secondary,
+                    modifier = Modifier.layout { m, c ->
+                        val p = m.measure(c.copy(minWidth = 0))
+                        layout(p.width, p.height) { p.place(center.roundToPx() - p.width / 2, 0) }
+                    },
+                )
+            }
+        }
+    }
+}
+
+// Tide
+
+/**
+ * The height now (worked out from the turns, so it stays right however old
+ * the file is), rising or falling, the next turns, and for Kaipukaihina
+ * whether there's enough water.
+ */
+@Composable
+fun TideSection(tide: TideInfo, now: Instant) = Section {
+    val h = tide.height(now)
+    Heading("Tide")
+    if (h != null) {
+        T("${one(h.ft)} ft ${if (h.rising) "↑ rising" else "↓ falling"}", Small)
+    } else {
+        T("No prediction", Small, Secondary)
+    }
+    T(tide.spot, Tiny, Secondary)
+    val enough = tide.enough
+    if (enough != null && h != null) {
+        T(enoughLine(tide, enough, h.ft, now), Small, if (h.ft >= enough) LiveColor else OldColor, bold = true)
+    }
+    tide.upcoming(now).take(2).forEach { t ->
+        T("${if (t.high) "High" else "Low"} ${FeedTime.clock(t.ts)} · ${one(t.ft)} ft", Small)
+    }
+}
+
+/** "Enough water (1.5 ft) until 16:20" / "Under 1.5 ft until 23:29". */
+private fun enoughLine(tide: TideInfo, enough: Double, height: Double, now: Instant): String {
+    val change = tide.enoughChange?.takeIf { c -> (FeedTime.instant(c) ?: Instant.MIN) > now }
+    val level = "${one(enough)} ft"
+    return if (height >= enough) {
+        change?.let { "Enough water ($level) until ${FeedTime.clock(it)}" } ?: "Enough water ($level)"
+    } else {
+        change?.let { "Under $level until ${FeedTime.clock(it)}" } ?: "Under $level"
+    }
+}
+
+// Water
+
+private fun within3h(stamp: String, now: Instant): Boolean =
+    FeedTime.instant(stamp)?.let { Duration.between(it, now) < Duration.ofHours(3) } ?: false
+
+/**
+ * The Wailea cam: which way the water is moving and how hard, and the latest
+ * vision read, each with its age. Over 3 hours old isn't shown.
+ */
+@Composable
+fun WaterSection(water: Water, now: Instant) = Section {
+    Heading("Wailea water")
+    val m = water.motion
+    if (m != null && within3h(m.stamp, now)) {
+        val dx = m.dx
+        val toward = m.toward
+        if (dx != null && toward != null) {
+            val color = when {
+                m.opposed == true -> BadColor
+                m.carries == true -> LiveColor
+                else -> Color.White
+            }
+            T("${oneAbs(dx)} px/s toward $toward", Small, color, bold = true)
+            T(motionNote(m), Tiny, Secondary)
+        } else {
+            T("Not measured${m.skipped?.let { " ($it)" } ?: ""}", Small, Secondary)
+        }
+        T(Freshness.agoAndClock(m.stamp, now), Tiny, if (Freshness.of(m.stamp, now) == Freshness.LIVE) Secondary else OldColor)
+    }
+    val r = water.read
+    if (r != null && within3h(r.stamp, now) && r.daylight) {
+        val what = listOfNotNull(r.sea, r.shorebreak?.let { "shorebreak $it" }).joinToString(", ")
+        if (what.isNotEmpty()) T(what.replaceFirstChar { it.uppercase() }, Small)
+        r.description?.let { T(it, Tiny, Secondary) }
+        T("Cam read ${Freshness.agoAndClock(r.stamp, now)}", Tiny, Secondary)
+    }
+    if (water.motion == null && water.read == null) T("No cam reading", Small, Secondary)
+}
+
+private fun motionNote(m: Water.Motion): String = buildList {
+    m.share?.let { add("$it% of the moving water") }
+    m.whitecaps?.let { add("$it whitecap${if (it == 1) "" else "s"}") }
+    if (m.opposed == true) add("against the run") else if (m.carries == true) add("finish carries")
+}.joinToString(" · ")
+
+// Swell
+
+/** Each buoy's latest report and top swells; an offline buoy says so. */
+@Composable
+fun SwellSection(buoys: List<Buoy>, now: Instant) = Section {
+    Heading("Swell")
+    buoys.forEach { b ->
+        val stamp = b.stamp
+        if (stamp != null && !offline(b, stamp, now)) {
+            T(b.label, Small, bold = true, modifier = Modifier.padding(top = 2.dp))
+            T(swellLine(b.heightFt, b.period, b.dir), Small)
+            T(Freshness.agoAndClock(stamp, now), Tiny, Secondary)
+            (b.swells ?: emptyList()).drop(1).forEach { s ->
+                T(swellLine(s.heightFt, s.period, s.dir), Tiny, Secondary)
+            }
+        } else {
+            T(b.label, Small, bold = true, modifier = Modifier.padding(top = 2.dp))
+            T(stamp?.let { "offline since ${Freshness.ago(it, now)}" } ?: "offline", Small, BadColor)
+        }
+    }
+}
+
+/** Over 3 hours since its last report, whatever the file said then. */
+private fun offline(b: Buoy, stamp: String, now: Instant): Boolean = b.offline || !within3h(stamp, now)
+
+/** "7.9 ft 11 s N" */
+private fun swellLine(h: Double?, p: Double?, d: Int?): String = listOfNotNull(
+    h?.let { "${one(it)} ft" },
+    p?.let { "${Math.round(it)} s" },
+    d?.let { Compass.name(it) },
+).joinToString(" ")

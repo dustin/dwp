@@ -1,0 +1,306 @@
+package pro.downwind.phone
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.Upload
+import pro.downwind.wear.record.Recorder
+import pro.downwind.wear.record.RunPrefs
+
+/** Where the app is, on top of the conditions. */
+sealed interface Screen {
+    data object You : Screen
+    data class Detail(val id: String) : Screen
+    data class Share(val file: SharedFile, val preset: Upload? = null) : Screen
+    data object Name : Screen
+    data object Start : Screen
+    data object Live : Screen
+    data class Rider(val rider: String) : Screen
+    data object Editor : Screen
+}
+
+/**
+ * Today's pick on top, then a picker for the spot (the pick's first) over
+ * that spot's page; buttons for the live map, recording and You. While a
+ * run records, the run screen covers everything. Refreshes on every return
+ * to the screen and every 30 s while there; ages tick every 10 s. GPX files
+ * shared or opened here go to the upload form; a tapped upload
+ * notification opens that upload. Mirrors apps/apple/Phone/DwpPhoneApp.swift.
+ */
+class MainActivity : ComponentActivity() {
+    /** Something an intent asked for, until the screen takes it. */
+    private val incoming = MutableStateFlow<Screen?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                launch {
+                    while (isActive) {
+                        Store.tick()
+                        delay(10_000)
+                    }
+                }
+                Recorder.resumeIfNeeded() // a run whose service didn't come back
+                Uploads.kick()
+                var refreshed = 0L
+                while (isActive) {
+                    val runs = Runs.get(this@MainActivity)
+                    if (Recorder.ui.value.running) {
+                        // During a run only the wind field reads this: every 5 min is
+                        // plenty, and the radio is for the live track.
+                        if (System.currentTimeMillis() - refreshed > 300_000) {
+                            Store.refresh()
+                            refreshed = System.currentTimeMillis()
+                        }
+                    } else {
+                        Store.refresh()
+                        refreshed = System.currentTimeMillis()
+                        runs.kick() // anything still in the run outbox, in the background
+                        linkedRider(runs.log.value.account)?.let { rider ->
+                            RunPrefs.refresh(rider) // gear and stats, for uploads, Start and the watch
+                            Uploads.linked()
+                        }
+                    }
+                    delay(30_000)
+                }
+            }
+        }
+        if (savedInstanceState == null) take(intent)
+        setContent { DwpTheme { App(incoming) } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        take(intent)
+    }
+
+    /** A shared or opened GPX, or a tapped upload notification. */
+    private fun take(intent: Intent?) {
+        intent ?: return
+        intent.getStringExtra(Uploads.EXTRA_UPLOAD)?.let {
+            incoming.value = Screen.Detail(it)
+            return
+        }
+        val uri: Uri? = when (intent.action) {
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            Intent.ACTION_VIEW -> intent.data
+            else -> null
+        }
+        uri ?: return
+        lifecycleScope.launch {
+            val file = withContext(Dispatchers.IO) { read(uri) } ?: return@launch
+            incoming.value = Screen.Share(file)
+        }
+    }
+
+    private fun read(uri: Uri): SharedFile? = runCatching {
+        val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        } ?: uri.lastPathSegment ?: "run.gpx"
+        val data = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: return null
+        SharedFile(data, name)
+    }.getOrNull()
+}
+
+@Composable
+private fun App(incoming: MutableStateFlow<Screen?>) {
+    val ui by Store.ui.collectAsState()
+    val rec by Recorder.ui.collectAsState()
+    val stack = remember { mutableStateListOf<Screen>() }
+    var outNow by remember { mutableStateOf<Screen?>(null) } // the live map over the run screen
+    val asked by incoming.collectAsState()
+    LaunchedEffect(asked) {
+        asked?.let {
+            stack.clear()
+            if (it is Screen.Detail) stack.add(Screen.You)
+            stack.add(it)
+            incoming.value = null
+        }
+    }
+    val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val top = stack.lastOrNull()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(top) {
+        // Uploads end with a notification: ask once there's one to say.
+        if (top is Screen.Share && Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+        when {
+            rec.running -> {
+                val o = outNow
+                if (o == null) {
+                    PhoneRunView(rec, ui.feeds) { outNow = Screen.Live }
+                } else {
+                    BackHandler { outNow = if (o is Screen.Rider) Screen.Live else null }
+                    Framed(if (o is Screen.Rider) o.rider.replaceFirstChar { it.uppercase() } else "Out now", { outNow = if (o is Screen.Rider) Screen.Live else null }) {
+                        if (o is Screen.Rider) RiderScreen(o.rider) else LiveMapScreen { outNow = Screen.Rider(it) }
+                    }
+                }
+            }
+            rec.phase == Recorder.Phase.DONE -> PhoneRunSummary(rec)
+            top == null -> Home(ui, open = { stack.add(it) })
+            else -> {
+                BackHandler { stack.removeAt(stack.lastIndex) }
+                val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+                when (top) {
+                    Screen.You -> Framed("You", back) { YouScreen(open = { stack.add(Screen.Detail(it)) }, editScreen = { stack.add(Screen.Editor) }) }
+                    is Screen.Detail -> Framed("Upload", back) {
+                        UploadDetail(top.id) { file, u -> stack.add(Screen.Share(file, u)) }
+                    }
+                    is Screen.Share -> Framed("Upload run", back) {
+                        UploadForm(top.file, top.preset, editName = { stack.add(Screen.Name) }) { id ->
+                            // The form becomes how the upload stands.
+                            stack.removeAt(stack.lastIndex)
+                            stack.add(Screen.Detail(id))
+                        }
+                    }
+                    Screen.Name -> Framed("Your name", back) {
+                        Column(Modifier.padding(16.dp)) { AccountCard() }
+                    }
+                    Screen.Start -> Framed("Record a run", back) { StartRunScreen { stack.clear() } }
+                    Screen.Live -> Framed("Live", back) { LiveMapScreen { stack.add(Screen.Rider(it)) } }
+                    is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider) }
+                    Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
+                }
+            }
+        }
+    }
+}
+
+/** A screen with a back arrow and a title. */
+@Composable
+private fun Framed(title: String, back: () -> Unit, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+    }
+}
+
+/** The conditions: Today's pick, the spot picker and that spot's page. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun Home(ui: UiState, open: (Screen) -> Unit) {
+    var picked by remember { mutableStateOf<Spot?>(null) }
+    val order = ui.order
+    val spot = picked ?: order[0]
+    val pick = ui.pick
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Downwind Pro", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            IconButton(onClick = { open(Screen.Live) }) { Icon(Icons.Filled.Place, contentDescription = "Live map") }
+            IconButton(onClick = { open(Screen.Start) }) {
+                Box(Modifier.size(22.dp).background(BadColor, CircleShape))
+            }
+            IconButton(onClick = { open(Screen.You) }) { Icon(Icons.Filled.AccountCircle, contentDescription = "You and your uploads") }
+        }
+        PullToRefreshBox(
+            isRefreshing = ui.loading,
+            onRefresh = { scope.launch { Store.refresh() } },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) {
+            LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                item { StatusLine(ui.status) }
+                item {
+                    Box(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp))) {
+                        PickCard(pick, pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList(), pick?.spot?.let { ui.feeds[it]?.alerts(ui.now) } ?: emptyList(), ui.now)
+                    }
+                }
+                item {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        order.forEachIndexed { i, s ->
+                            SegmentedButton(
+                                selected = s == spot,
+                                onClick = { picked = s },
+                                shape = SegmentedButtonDefaults.itemShape(i, order.size),
+                            ) { Text(s.label) }
+                        }
+                    }
+                }
+                spotItems(spot, ui.feeds[spot], ui.now, ui.status)
+            }
+        }
+    }
+}

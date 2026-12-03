@@ -1,0 +1,377 @@
+package pro.downwind.wear.feed
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+// Runs recorded on the watch go to dwp-api's /v1/uploads (live/app_uploads.py)
+// and the Matrix bot imports them. Mirrors the state machine in
+// apps/apple/DwpFeed/Sources/DwpFeed/Uploads.swift:
+//
+//   accepted   saved on the watch; not sent yet
+//   queued     dwp-api has it, waiting for the bot
+//   importing  the bot is on it
+//   done       imported; the report is the bot's summary
+//   failed     the report says why
+//   trial      kept on the server for comparison, never imported (runs
+//              recorded by the app while it's on trial)
+//   held       (phone app) recorded on the phone while the watch recorded
+//              too: kept until the watch's run arrives (it has heart rate),
+//              or sent after UploadLog.HOLD_FOR if it never does
+//   backup     (phone app) recorded on the phone, the watch's run went
+//              instead: kept on the phone, never sent
+//
+// The Android phone app uses the same log for GPX files shared to it, its
+// own recorded runs and the runs its watch hands it (same id as the
+// watch's: dwp-api takes a resend of an id from any device of the same
+// rider as the same upload).
+
+@Serializable
+enum class UploadState(val rank: Int) {
+    @SerialName("accepted") ACCEPTED(0),
+    @SerialName("queued") QUEUED(1),
+    @SerialName("importing") IMPORTING(2),
+    @SerialName("done") DONE(3),
+    @SerialName("failed") FAILED(3),
+    @SerialName("trial") TRIAL(3),
+    @SerialName("held") HELD(0),
+    @SerialName("backup") BACKUP(3);
+
+    /** Finished one way or the other: nothing more to send or ask. */
+    val settled: Boolean get() = rank == 3
+}
+
+/** What the bot said: a summary like its Matrix reply, or why it failed. */
+@Serializable
+data class UploadReport(
+    val text: String? = null,
+    val url: String? = null,
+    val run: String? = null,
+    val why: String? = null,
+    val published: Boolean? = null,
+    val publishError: String? = null,
+)
+
+/** When a track starts and ends (epoch seconds) and how far it goes. */
+@Serializable
+data class GPXSummary(val start: Double? = null, val end: Double? = null, val meters: Double = 0.0, val points: Int = 0) {
+    val duration: Double? get() = if (start != null && end != null) end - start else null
+
+    companion object {
+        /** null if it isn't a GPX track at all (a file shared to the phone app). */
+        fun read(data: ByteArray): GPXSummary? = runCatching {
+            val f = javax.xml.parsers.SAXParserFactory.newInstance()
+            f.isNamespaceAware = false
+            val h = GpxReader()
+            f.newSAXParser().parse(java.io.ByteArrayInputStream(data), h)
+            if (h.sawGpx) GPXSummary(h.start, h.end, h.meters, h.points) else null
+        }.getOrNull()
+    }
+}
+
+private class GpxReader : org.xml.sax.helpers.DefaultHandler() {
+    var sawGpx = false
+    var start: Double? = null
+    var end: Double? = null
+    var meters = 0.0
+    var points = 0
+    private var last: Pair<Double, Double>? = null
+    private var inPoint = false
+    private var inTime = false
+    private val text = StringBuilder()
+
+    private fun local(q: String) = q.substringAfterLast(':')
+
+    override fun startElement(uri: String?, localName: String?, qName: String, a: org.xml.sax.Attributes) {
+        when (local(qName)) {
+            "gpx" -> sawGpx = true
+            "trkpt" -> {
+                inPoint = true
+                val lat = a.getValue("lat")?.toDoubleOrNull()
+                val lon = a.getValue("lon")?.toDoubleOrNull()
+                if (lat != null && lon != null) {
+                    last?.let { meters += RunStats.meters(it.first, it.second, lat, lon) }
+                    last = lat to lon
+                    points++
+                }
+            }
+            "time" -> if (inPoint) {
+                inTime = true
+                text.setLength(0)
+            }
+        }
+    }
+
+    override fun characters(ch: CharArray, startAt: Int, length: Int) {
+        if (inTime) text.append(ch, startAt, length)
+    }
+
+    override fun endElement(uri: String?, localName: String?, qName: String) {
+        when (local(qName)) {
+            "time" -> if (inTime) {
+                inTime = false
+                val t = runCatching { java.time.OffsetDateTime.parse(text.toString().trim()).toInstant() }.getOrNull()
+                if (t != null) {
+                    val s = t.toEpochMilli() / 1000.0
+                    if (start == null) start = s
+                    end = s
+                }
+            }
+            "trkpt" -> inPoint = false
+        }
+    }
+}
+
+@Serializable
+data class Upload(
+    /** The run's session UUID: a resend finds the one already sent. */
+    val id: String,
+    val fileName: String,
+    /** A known name, or "unknown". */
+    val foil: String,
+    val board: String? = null,
+    val summary: GPXSummary? = null,
+    /** Epoch seconds: when the run started. */
+    val created: Double,
+    val state: UploadState = UploadState.ACCEPTED,
+    val report: UploadReport? = null,
+    val finished: Double? = null,
+    /** "wear/<version>". */
+    val source: String? = null,
+    /** Kept for comparison on the server, never imported. */
+    val trial: Boolean? = null,
+    /** The notification about how it ended has gone out (phone app). */
+    val told: Boolean = false,
+) {
+    /** Recorded by a watch (Wear OS "wear/", Apple Watch "watch/"). */
+    val fromWatch: Boolean get() = source?.startsWith("wear/") == true || source?.startsWith("watch/") == true
+
+    /** Recorded by a phone app. */
+    val fromPhone: Boolean get() = source?.startsWith("phone/") == true
+
+    /** The two runs' times cross: the same run recorded twice. */
+    fun overlaps(o: Upload): Boolean {
+        val a = summary?.start ?: return false
+        val b = summary?.end ?: return false
+        val c = o.summary?.start ?: return false
+        val d = o.summary?.end ?: return false
+        return a < d && c < b
+    }
+}
+
+/** The server's word on an upload (the reply to the upload and to /v1/uploads/status). */
+@Serializable
+data class UploadStatus(val id: String, val state: UploadState, val report: UploadReport? = null)
+
+@Serializable
+data class UploadStatuses(val uploads: List<UploadStatus> = emptyList())
+
+/** All of this watch's runs, newest first, saved as one file. */
+@Serializable
+data class UploadLog(val uploads: List<Upload> = emptyList()) {
+    companion object {
+        /** How many settled uploads are kept, so their reports can be read. */
+        const val KEEP = 10
+
+        /** How long a phone run waits for the watch's copy of the same run (seconds). */
+        const val HOLD_FOR = 3 * 3600.0
+    }
+
+    operator fun get(id: String): Upload? = uploads.firstOrNull { it.id == id }
+
+    fun accept(u: Upload): UploadLog = if (get(u.id) != null) this else copy(uploads = listOf(u) + uploads)
+
+    /** Not on the server yet. */
+    val unsent: List<Upload> get() = uploads.filter { it.state == UploadState.ACCEPTED }
+
+    /** On the server, not finished. */
+    val waiting: List<Upload> get() = uploads.filter { it.state == UploadState.QUEUED || it.state == UploadState.IMPORTING }
+
+    /** Finished, and nobody's been told (phone app notifications). */
+    val untold: List<Upload> get() = uploads.filter { it.state.settled && !it.told }
+
+    /** Phone runs waiting to hear about the watch's. */
+    val held: List<Upload> get() = uploads.filter { it.state == UploadState.HELD }
+
+    /** Kept for comparison: still asked about now and then, since the server may import one later. */
+    val trials: List<Upload> get() = uploads.filter { it.state == UploadState.TRIAL }
+
+    /**
+     * What the server said. A state never goes backwards (a late reply to an
+     * earlier ask can't undo a later one), except that a trial the server
+     * imports after all moves on (and is told about again). The iPhone
+     * takes a "queued" for that too; here only importing or later counts,
+     * so a late reply from before the trial can't undo it.
+     */
+    fun heard(s: UploadStatus, now: Double): UploadLog = copy(
+        uploads = uploads.map { u ->
+            // Importing or finished, not a late "queued" from before it became a trial.
+            val promoted = u.state == UploadState.TRIAL && s.state != UploadState.TRIAL && s.state.rank >= 2
+            if (u.id != s.id || !(promoted || s.state.rank > u.state.rank)) u
+            else u.copy(
+                state = s.state,
+                report = s.report ?: u.report,
+                finished = if (s.state.settled) now else if (promoted) null else u.finished,
+                told = if (promoted) false else u.told,
+            )
+        },
+    )
+
+    fun told(id: String): UploadLog = copy(uploads = uploads.map { if (it.id == id) it.copy(told = true) else it })
+
+    /** A watch run arrived: unsent phone runs of the same time become backups. Returns the new log and their ids. */
+    fun supersede(watch: Upload, now: Double): Pair<UploadLog, List<String>> {
+        val ids = ArrayList<String>()
+        val next = uploads.map { u ->
+            if (u.fromPhone && (u.state == UploadState.HELD || u.state == UploadState.ACCEPTED) && u.overlaps(watch)) {
+                ids += u.id
+                // Nothing to tell: the watch's run is the news.
+                u.copy(state = UploadState.BACKUP, finished = now, told = true)
+            } else {
+                u
+            }
+        }
+        return copy(uploads = next) to ids
+    }
+
+    /** Held runs whose watch copy never came: send them after all. */
+    fun release(now: Double): UploadLog = copy(
+        uploads = uploads.map { u ->
+            if (u.state == UploadState.HELD && now - (u.summary?.end ?: u.created) > HOLD_FOR) u.copy(state = UploadState.ACCEPTED) else u
+        },
+    )
+
+    /** The server refused it outright (not a GPX, too old): failed here. */
+    fun refused(id: String, why: String, now: Double): UploadLog =
+        heard(UploadStatus(id, UploadState.FAILED, UploadReport(why = why)), now)
+
+    /** Keep the newest KEEP settled uploads (and every unsettled one); returns the ids dropped too. */
+    fun prune(): Pair<UploadLog, List<String>> {
+        val old = uploads.filter { it.state.settled }.drop(KEEP).map { it.id }.toSet()
+        return copy(uploads = uploads.filterNot { it.id in old }) to old.toList()
+    }
+}
+
+/** "⏳ Sending to downwind.pro" and so on, for the run lists. */
+fun Upload.stateLine(notLinked: Boolean): String = when (state) {
+    UploadState.ACCEPTED -> if (notLinked) "⏳ Waiting for your name to be linked" else "⏳ Sending to downwind.pro"
+    UploadState.QUEUED -> "⏳ Waiting to import"
+    UploadState.IMPORTING -> "⏳ Importing"
+    UploadState.DONE -> "✅ " + (report?.text?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Imported")
+    UploadState.TRIAL -> "🧪 Kept for comparison"
+    UploadState.FAILED -> "❌ " + (report?.why ?: "Failed")
+    UploadState.HELD -> "⌚ Waiting for your watch's copy of this run"
+    UploadState.BACKUP -> "📱 Kept on the phone: your watch's run went instead"
+}
+
+// The rider's gear, from their published runs.csv
+
+/** The foils and boards a rider has used, most recent first: the first of each is the default. */
+@Serializable
+data class Gear(
+    val foils: List<String> = emptyList(),
+    val boards: List<String> = emptyList(),
+    /** When the newest run in it started (epoch seconds). */
+    val latest: Double? = null,
+    /** Basic stats for the phone's You page: all runs, and this (Hawaii) year's. */
+    val stats: RiderStats? = null,
+) {
+    companion object {
+        /**
+         * From runs.csv (db/export-lists.sql: ts as epoch seconds, foil,
+         * board, distance_km, distance_on_foil in meters). `now` picks this year.
+         */
+        fun fromCsv(csv: String, now: java.time.Instant = java.time.Instant.now()): Gear {
+            val rows = Csv.parse(csv)
+            val head = rows.firstOrNull() ?: return Gear()
+            val ts = head.indexOf("ts")
+            val foil = head.indexOf("foil")
+            val board = head.indexOf("board")
+            if (ts < 0 || foil < 0 || board < 0) return Gear()
+            val lastFoil = HashMap<String, Double>()
+            val lastBoard = HashMap<String, Double>()
+            val km = head.indexOf("distance_km")
+            val onFoil = head.indexOf("distance_on_foil")
+            val year = now.atZone(FeedTime.hawaii).year
+            var all = RiderStats.Tally()
+            var thisYear = RiderStats.Tally()
+            var newest: Double? = null
+            fun num(row: List<String>, i: Int): Double = if (i in row.indices) row[i].toDoubleOrNull() ?: 0.0 else 0.0
+            fun use(raw: String, t: Double, d: HashMap<String, Double>) {
+                val name = raw.trim()
+                if (name.isEmpty() || name.lowercase() == "unknown") return
+                d[name] = maxOf(d[name] ?: t, t)
+            }
+            for (row in rows.drop(1)) {
+                if (row.size <= maxOf(ts, foil, board)) continue
+                val t = row[ts].toDoubleOrNull() ?: continue
+                use(row[foil], t, lastFoil)
+                use(row[board], t, lastBoard)
+                newest = maxOf(newest ?: t, t)
+                val k = num(row, km)
+                val f = num(row, onFoil) / 1000
+                all = all.add(k, f)
+                if (java.time.Instant.ofEpochSecond(t.toLong()).atZone(FeedTime.hawaii).year == year) thisYear = thisYear.add(k, f)
+            }
+            fun order(d: Map<String, Double>) =
+                d.entries.sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key }).map { it.key }
+            return Gear(
+                order(lastFoil), order(lastBoard), newest,
+                if (all.runs == 0) null else RiderStats(all, year, thisYear),
+            )
+        }
+    }
+}
+
+@Serializable
+data class RiderStats(val all: Tally, val year: Int, val thisYear: Tally) {
+    @Serializable
+    data class Tally(val runs: Int = 0, val km: Double = 0.0, val foilKm: Double = 0.0) {
+        fun add(km: Double, foilKm: Double) = Tally(runs + 1, this.km + km, this.foilKm + foilKm)
+    }
+}
+
+/** Just enough RFC 4180 CSV: quoted fields with commas, quotes and newlines. */
+object Csv {
+    fun parse(text: String): List<List<String>> {
+        val rows = ArrayList<List<String>>()
+        var row = ArrayList<String>()
+        val field = StringBuilder()
+        var quoted = false
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (quoted) {
+                if (c == '"') {
+                    if (i + 1 < text.length && text[i + 1] == '"') {
+                        field.append('"')
+                        i++
+                    } else {
+                        quoted = false
+                    }
+                } else {
+                    field.append(c)
+                }
+            } else when (c) {
+                '"' -> quoted = true
+                ',' -> {
+                    row += field.toString()
+                    field.clear()
+                }
+                '\r' -> {}
+                '\n' -> {
+                    row += field.toString()
+                    field.clear()
+                    rows += row
+                    row = ArrayList()
+                }
+                else -> field.append(c)
+            }
+            i++
+        }
+        if (field.isNotEmpty() || row.isNotEmpty()) {
+            row += field.toString()
+            rows += row
+        }
+        return rows
+    }
+}

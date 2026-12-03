@@ -1,0 +1,138 @@
+{
+  description = "Downwind Pro for Wear OS and Android phones: emulators to try it in";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    flake-utils.url = "github:numtide/flake-utils";
+  };
+  outputs = { self, nixpkgs, flake-utils }:
+    flake-utils.lib.eachDefaultSystem (system:
+      let
+        pkgs = import nixpkgs {
+          inherit system;
+          # The Android SDK is unfree and has its own license.
+          config = { allowUnfree = true; android_sdk.accept_license = true; };
+        };
+        arm = pkgs.stdenv.hostPlatform.isAarch64;
+        adb = "${pkgs.android-tools}/bin/adb";
+        gh = "${pkgs.gh}/bin/gh";
+        abiVersion = if arm then "arm64-v8a" else "x86_64";
+        configOptions = {
+          "hw.keyboard" = "yes";
+          "hw.gpu.enabled" = "yes";
+          "hw.gpu.mode" = "auto";
+          "showDeviceFrame" = "yes";
+        };
+        # A Wear OS 5 (API 34) watch. The AVD lives in ~/.android-wear-dwp.
+        wearEmulator = pkgs.androidenv.emulateApp {
+          name = "dwp-wear-emulator";
+          platformVersion = "34";
+          inherit abiVersion configOptions;
+          systemImageType = "android-wear";
+          avdHomeDir = "$HOME/.android-wear-dwp";
+          # A round Wear OS hardware profile: crown, side buttons and the
+          # watch frame, which the emulator's default device lacks.
+          androidAvdFlags = "-d wearos_large_round";
+        };
+        # An Android 14 (API 34) Pixel with Google Play services, which the
+        # watch link needs. The AVD lives in ~/.android-phone-dwp.
+        phoneEmulator = pkgs.androidenv.emulateApp {
+          name = "dwp-phone-emulator";
+          platformVersion = "34";
+          inherit abiVersion configOptions;
+          systemImageType = "google_apis_playstore";
+          avdHomeDir = "$HOME/.android-phone-dwp";
+          # "pixel" is in every avdmanager device list (pixel_7 is not).
+          androidAvdFlags = "-d pixel";
+        };
+        # The serial of a connected watch (want = watch) or phone (want =
+        # phone), if any, so both emulators can run at once.
+        serial = pkgs.writeShellScript "dwp-serial" ''
+          for s in $(${adb} devices | awk 'NR > 1 && $2 == "device" { print $1 }'); do
+            case "$(${adb} -s "$s" shell getprop ro.build.characteristics 2>/dev/null)" in
+              *watch*) [ "$1" = watch ] && { echo "$s"; exit 0; } ;;
+              *) [ "$1" = phone ] && { echo "$s"; exit 0; } ;;
+            esac
+          done
+          exit 1
+        '';
+        # The newest successful CI run's id.
+        lastRun = ''$(${gh} run list -R dustin/dwp -w Android -s success -L 1 --json databaseId -q '.[0].databaseId')'';
+        # nix run .#apk-<kind>: that CI build's <kind>-debug.apk, here.
+        apk = kind: {
+          type = "app";
+          program = "${pkgs.writeShellScript "dwp-${kind}-apk" ''
+            set -euo pipefail
+            run=${lastRun}
+            rm -f ${kind}-debug.apk
+            ${gh} run download "$run" -R dustin/dwp -n downwind-pro-${kind}
+            echo "${kind}-debug.apk from run $run"
+          ''}";
+        };
+        # nix run .#try-<kind>: the newest CI build, on a device, open.
+        # Starts the emulator if no such device is connected (it keeps running).
+        try = kind: device: emulator: activity: {
+          type = "app";
+          program = "${pkgs.writeShellScript "dwp-${kind}-try" ''
+            set -euo pipefail
+            dir=''${XDG_CACHE_HOME:-$HOME/.cache}/dwp-${kind}
+            mkdir -p "$dir"
+            run=${lastRun}
+            if [ ! -f "$dir/$run.apk" ]; then
+              tmp=$(mktemp -d)
+              ${gh} run download "$run" -R dustin/dwp -n downwind-pro-${kind} -D "$tmp"
+              mv "$tmp/${kind}-debug.apk" "$dir/$run.apk"
+              rm -rf "$tmp"
+            fi
+            echo "${kind}-debug.apk from run $run"
+            ${adb} start-server >/dev/null 2>&1
+            if ! s=$(${serial} ${device}); then
+              echo "Starting the emulator (log: $dir/emulator.log)…"
+              nohup ${emulator}/bin/run-test-emulator >"$dir/emulator.log" 2>&1 &
+              pid=$!
+              until s=$(${serial} ${device}); do
+                if ! kill -0 "$pid" 2>/dev/null; then
+                  echo "The emulator stopped:" >&2
+                  tail -5 "$dir/emulator.log" >&2
+                  exit 1
+                fi
+                sleep 2
+              done
+            fi
+            until [ "$(${adb} -s "$s" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+            ${adb} -s "$s" install -r "$dir/$run.apk"
+            ${adb} -s "$s" shell am start -n pro.downwind.app/${activity}
+          ''}";
+        };
+      in
+      {
+        apps = {
+          try-wear = try "wear" "watch" wearEmulator "pro.downwind.wear.ui.MainActivity";
+          try-phone = try "phone" "phone" phoneEmulator "pro.downwind.phone.MainActivity";
+          apk-wear = apk "wear";
+          apk-phone = apk "phone";
+          emulator-wear = { type = "app"; program = "${wearEmulator}/bin/run-test-emulator"; };
+          emulator-phone = { type = "app"; program = "${phoneEmulator}/bin/run-test-emulator"; };
+          # nix run .#screenshot [out.png]: the watch screen, round, with
+          # clear corners.
+          screenshot = {
+            type = "app";
+            program = "${pkgs.writeShellScript "dwp-wear-screenshot" ''
+              set -euo pipefail
+              out=''${1:-wear-$(date +%Y%m%d-%H%M%S).png}
+              tmp=$(mktemp -t wear-shot.XXXXXX)
+              trap 'rm -f "$tmp"' EXIT
+              s=$(${serial} watch) || { echo "No watch connected" >&2; exit 1; }
+              ${adb} -s "$s" exec-out screencap -p > "$tmp"
+              read -r w h < <(${pkgs.imagemagick}/bin/magick identify -format '%w %h\n' "$tmp")
+              ${pkgs.imagemagick}/bin/magick "$tmp" \
+                \( -size "''${w}x''${h}" xc:black -fill white \
+                   -draw "circle $((w / 2)),$((h / 2)) $((w / 2)),0" \) \
+                -alpha off -compose CopyOpacity -composite "$out"
+              echo "$out"
+            ''}";
+          };
+          # nix run .#adb -- devices
+          adb = { type = "app"; program = adb; };
+        };
+      });
+}
