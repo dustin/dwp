@@ -152,7 +152,8 @@ final class WhosOut: NSObject, ObservableObject {
         trails.take(feed, full: full)
         counted(feed)
         #endif
-        try? JSONEncoder().encode(board).write(to: file, options: .atomic)
+        let board = board, file = file  // written off the main thread
+        Task.detached(priority: .utility) { try? JSONEncoder().encode(board).write(to: file, options: .atomic) }
     }
 
     /// Where this watch is: its own fix, or the recorder's during a run.

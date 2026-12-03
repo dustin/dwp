@@ -36,7 +36,7 @@ TEST_RUNNER_DWP_PROFILE_WAIT=8 TEST_RUNNER_DWP_SWIPE_ROUNDS="$rounds" TEST_RUNNE
 test_pid=$!
 pid=""
 for _ in $(seq 120); do
-  pid="$(pgrep -n -f 'DwpWatch.app/DwpWatch$' || true)"
+  pid="$(pgrep -n -x DwpWatch || true)"
   [ -n "$pid" ] && break
   kill -0 "$test_pid" 2>/dev/null || break
   sleep 0.5
@@ -47,11 +47,16 @@ if [ -z "$pid" ]; then
   exit 1
 fi
 echo "profile: recording pid $pid until the test ends"
-xcrun xctrace record --template "${DWP_TEMPLATE:-SwiftUI}" --device "$sim" --attach DwpWatch --output build/swipe.trace \
+# Time Profiler plus the SwiftUI instrument: the SwiftUI template's Hitches
+# instrument isn't supported on watchOS and fails the whole recording. By pid:
+# by name, "DwpWatch" also matches the test runner, DwpWatchUITests-Runner.
+xcrun xctrace record --template "${DWP_TEMPLATE:-Time Profiler}" --instrument "${DWP_INSTRUMENT:-SwiftUI}" \
+  --device "$sim" --attach "$pid" --output build/swipe.trace \
   --time-limit "${record}s" --no-prompt > build/swipe-record.log 2>&1 &
 rec_pid=$!
 echo "profile: recording ${record} s"
 wait "$rec_pid" || true
+grep -E "Attaching|Error|error|failed" build/swipe-record.log || true
 status=0
 wait "$test_pid" || status=$?
 grep -E "swipes:|swipe .*: [0-9.]+ s|kept the app busy|error|failed" build/swipe-test.log | grep -v "^\s*$" | tail -40 || true
