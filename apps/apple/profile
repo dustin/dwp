@@ -21,8 +21,10 @@ echo "profile: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 
 xcrun simctl bootstatus "$sim" -b
 mkdir -p build
 rm -rf build/swipe.trace build/swipe.xcresult build/swipe-export
+# Our own build folder, with dSYMs, so the trace can be symbolicated after.
+dd=build/dd
 xcodebuild build-for-testing -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
-  CODE_SIGNING_ALLOWED=NO -quiet
+  -derivedDataPath "$dd" DEBUG_INFORMATION_FORMAT=dwarf-with-dsym CODE_SIGNING_ALLOWED=NO -quiet
 # The test waits 8 s after launch for the recorder to attach, swipes (up to
 # 12 s a round), then holds the app open 40 s more: the recording ends on its
 # own time limit while the app is still up. One killed under it, or a
@@ -31,6 +33,7 @@ rounds="${DWP_SWIPE_ROUNDS:-3}"
 record=$((10 + rounds * 12 + 10))
 TEST_RUNNER_DWP_PROFILE_WAIT=8 TEST_RUNNER_DWP_SWIPE_ROUNDS="$rounds" TEST_RUNNER_DWP_PROFILE_HOLD=40 \
   xcodebuild test-without-building -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
+  -derivedDataPath "$dd" \
   -only-testing:DwpWatchUITests/SwipeTests/testSwipeThroughPages -resultBundlePath build/swipe.xcresult \
   > build/swipe-test.log 2>&1 &
 test_pid=$!
@@ -62,6 +65,11 @@ wait "$test_pid" || status=$?
 grep -E "swipes:|swipe .*: [0-9.]+ s|kept the app busy|error|failed" build/swipe-test.log | grep -v "^\s*$" | tail -40 || true
 [ "$status" -eq 0 ] || echo "profile: the swipe test failed (build/swipe-test.log, build/swipe.xcresult)"
 [ -d build/swipe.trace ] || { echo "profile: no trace; Instruments said:" >&2; cat build/swipe-record.log >&2; exit 1; }
+# Function names for our code: the recording only has addresses.
+xcrun xctrace symbolicate --input build/swipe.trace --dsym "$dd/Build/Products" \
+  --output build/swipe-sym.trace > build/swipe-sym.log 2>&1 \
+  && rm -rf build/swipe.trace && mv build/swipe-sym.trace build/swipe.trace \
+  || echo "profile: couldn't symbolicate (build/swipe-sym.log); addresses only"
 mkdir -p build/swipe-export
 xcrun xctrace export --input build/swipe.trace --toc > build/swipe-export/toc.xml
 python3 profile-summary.py build/swipe.trace build/swipe-export

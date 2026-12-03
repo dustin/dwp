@@ -55,7 +55,7 @@ def nanos(e):
 
 
 def time_profile(root):
-    ours, leaf = collections.Counter(), collections.Counter()
+    ours, leaf, incl = collections.Counter(), collections.Counter(), collections.Counter()
     n = 0
     for r, ids in rows(root):
         bt = next((v for k, v in r.items() if v is not None and v.tag in ("backtrace", "tagged-backtrace")), None)
@@ -73,9 +73,14 @@ def time_profile(root):
         mine = next((nm for nm, b in names if OURS.search(b or "") or OURS.search(nm)), None)
         if mine:
             ours[mine] += 1
+        for nm in {nm for nm, b in names if OURS.search(b or "")}:
+            incl[nm] += 1
     print(f"\n== Time profile: {n} samples")
     print("-- our code on the stack (innermost frame of ours):")
     for nm, c in ours.most_common(15):
+        print(f"{c:7d}  {nm[:110]}")
+    print("-- our functions anywhere on the stack (time in them and what they call):")
+    for nm, c in incl.most_common(25):
         print(f"{c:7d}  {nm[:110]}")
     print("-- where the CPU was (innermost frame):")
     for nm, c in leaf.most_common(10):
