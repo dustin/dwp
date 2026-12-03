@@ -69,7 +69,7 @@ grep -E "swipes:|swipe .*: [0-9.]+ s|kept the app busy|error|failed" build/swipe
 [ "$status" -eq 0 ] || echo "profile: the swipe test failed (build/swipe-test.log, build/swipe.xcresult)"
 [ -d build/swipe.trace ] || { echo "profile: no trace; Instruments said:" >&2; cat build/swipe-record.log >&2; exit 1; }
 # Function names for our code: the recording only has addresses.
-xcrun xctrace symbolicate --input build/swipe.trace --dsym "$dd/Build/Products" \
+xcrun xctrace symbolicate --input build/swipe.trace --dsym "$dd/Build/Products/Release-watchsimulator/DwpWatch.app.dSYM" \
   --output build/swipe-sym.trace > build/swipe-sym.log 2>&1 \
   && rm -rf build/swipe.trace && mv build/swipe-sym.trace build/swipe.trace \
   || { echo "profile: couldn't symbolicate, addresses only:"; tail -5 build/swipe-sym.log; }
