@@ -1,6 +1,7 @@
 import DwpFeed
 import HealthKit
 import SwiftUI
+import UserNotifications
 import WatchKit
 import WidgetKit
 
@@ -40,6 +41,7 @@ struct DwpWatchApp: App {
 /// Nothing overnight.
 final class AppDelegate: NSObject, WKApplicationDelegate {
     func applicationDidFinishLaunching() {
+        UNUserNotificationCenter.current().delegate = WatchNotifications.shared
         schedule()
         Pairing.shared.start() // tell the phone this watch's id
         // A run whose app and workout both died (reboot, dead battery) is
@@ -95,4 +97,32 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
 
     /// 15 minutes on between 05:30 and 19:30 Hawaii time, else 05:30 next.
     static func next(after now: Date) -> Date { FeedTime.nextFetch(after: now, every: 15 * 60) }
+}
+
+/// A tapped notification: the phone's live run alerts show on the watch
+/// too, and tapping one opens Out now.
+final class WatchNotifications: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = WatchNotifications()
+
+    /// The page a tapped notification asks for ("out"); ContentView goes there.
+    @MainActor static let opened = OpenedPage()
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        DispatchQueue.main.async { completionHandler([.banner, .sound]) }
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        let live = response.notification.request.content.userInfo["kind"] != nil
+        DispatchQueue.main.async {
+            if live { MainActor.assumeIsolated { WatchNotifications.opened.page = "out" } }
+            completionHandler()
+        }
+    }
+}
+
+@MainActor
+final class OpenedPage: ObservableObject {
+    @Published var page: String?
 }

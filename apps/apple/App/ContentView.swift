@@ -54,6 +54,11 @@ struct ContentView: View {
             NavigationStack { StartRunView().navigationTitle("Start run") }
         }
         .task { await autoSwipe() }
+        .onReceive(WatchNotifications.opened.$page) { p in
+            guard let p else { return }
+            page = p
+            WatchNotifications.opened.page = nil
+        }
         .onOpenURL { url in
             if url.host == "run" { recorder.wantsStart = true }
             if let host = url.host, host == "pick" || host == "out" || Spot(rawValue: host) != nil { page = host }
