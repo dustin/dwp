@@ -53,9 +53,26 @@ struct ContentView: View {
         .sheet(isPresented: $recorder.wantsStart) {
             NavigationStack { StartRunView().navigationTitle("Start run") }
         }
+        .task { await autoSwipe() }
         .onOpenURL { url in
             if url.host == "run" { recorder.wantsStart = true }
             if let host = url.host, host == "pick" || host == "out" || Spot(rawValue: host) != nil { page = host }
+        }
+    }
+
+    /// For apps/apple/profile: DWP_AUTOSWIPE=<rounds> in the environment pages
+    /// across every page and back, animated like a swipe, once a second.
+    /// Instruments launches the app and records it doing that, no test runner
+    /// needed (attaching to a test-launched app gave no symbols).
+    private func autoSwipe() async {
+        guard let rounds = ProcessInfo.processInfo.environment["DWP_AUTOSWIPE"].flatMap(Int.init) else { return }
+        try? await Task.sleep(for: .seconds(4))
+        let order = ["pick", "out"] + store.order(now: Date()).map(\.rawValue) + ["you"]
+        for _ in 0..<rounds {
+            for p in order.dropFirst() + order.reversed().dropFirst() {
+                withAnimation { page = p }
+                try? await Task.sleep(for: .seconds(1))
+            }
         }
     }
 

@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Profile the watch app while the UI test swipes through its pages, in a
-# watch simulator:  apps/apple/profile
-# Records with Instruments (the SwiftUI template: view body updates, time
-# profile, hitches) into build/swipe.trace, then prints what each swipe cost:
-# the most-updated views, the hottest functions of ours, and the hitches.
-# Open the trace in Instruments for the whole picture. The simulator runs on
-# the Mac's CPU, so times aren't the watch's; counts and hot spots carry over.
-# DWP_WATCH_SIM: a watch simulator name or id. DWP_TEMPLATE: another
-# Instruments template. DWP_SWIPE_ROUNDS: times across and back (default 3).
+# Profile the watch app paging through all its pages, in a watch simulator:
+#   apps/apple/profile
+# Instruments launches a Release build and records Time Profiler plus the
+# SwiftUI instrument into build/swipe.trace while the app pages itself
+# (DWP_AUTOSWIPE), then this prints our hottest functions and the SwiftUI
+# updates. Open the trace in Instruments for the whole picture. The simulator
+# runs on the Mac's CPU, so times aren't the watch's; counts and hot spots
+# carry over. Swipe timings with real gestures: apps/apple/test.
+# DWP_WATCH_SIM: a watch simulator name or id. DWP_TEMPLATE / DWP_INSTRUMENT:
+# other Instruments choices. DWP_SWIPE_ROUNDS: times across and back (default 3).
 set -euo pipefail
 cd "$(dirname "$0")"
 ./gen
@@ -20,56 +21,32 @@ esac
 echo "profile: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
 xcrun simctl bootstatus "$sim" -b
 mkdir -p build
-rm -rf build/swipe.trace build/swipe.xcresult build/swipe-export
+rm -rf build/swipe.trace build/swipe-export
 # Release, like TestFlight (Debug's timings mislead), into our own build
-# folder with dSYMs, so the trace can be symbolicated after. No debug dylib:
-# with it, Debug's code sits in DwpWatch.debug.dylib and the dSYMs don't match.
+# folder with dSYMs. No debug dylib: with it, Debug's code sits in
+# DwpWatch.debug.dylib and the dSYMs don't match.
 dd=build/dd
-xcodebuild build-for-testing -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
+xcodebuild build -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
   -configuration Release -derivedDataPath "$dd" DEBUG_INFORMATION_FORMAT=dwarf-with-dsym ENABLE_DEBUG_DYLIB=NO \
   CODE_SIGNING_ALLOWED=NO -quiet
-# The test waits 8 s after launch for the recorder to attach, swipes (up to
-# 12 s a round), then holds the app open 40 s more: the recording ends on its
-# own time limit while the app is still up. One killed under it, or a
-# recorder stopped by a signal, leaves an unreadable trace.
+app="$dd/Build/Products/Release-watchsimulator/DwpWatch.app"
+xcrun simctl terminate "$sim" pro.downwind.app.watch 2>/dev/null || true
+xcrun simctl install "$sim" "$app"
+# Instruments launches the app itself (attaching to one the test runner
+# launched gave neither symbols nor SwiftUI data). DWP_AUTOSWIPE makes the
+# app page across and back once a second (ContentView.autoSwipe), starting
+# 4 s in; the recording ends on its time limit with the app still up.
 rounds="${DWP_SWIPE_ROUNDS:-3}"
-record=$((10 + rounds * 12 + 10))
-TEST_RUNNER_DWP_PROFILE_WAIT=8 TEST_RUNNER_DWP_SWIPE_ROUNDS="$rounds" TEST_RUNNER_DWP_PROFILE_HOLD=40 \
-  xcodebuild test-without-building -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
-  -configuration Release -derivedDataPath "$dd" \
-  -only-testing:DwpWatchUITests/SwipeTests/testSwipeThroughPages -resultBundlePath build/swipe.xcresult \
-  > build/swipe-test.log 2>&1 &
-test_pid=$!
-pid=""
-for _ in $(seq 120); do
-  pid="$(pgrep -n -x DwpWatch || true)"
-  [ -n "$pid" ] && break
-  kill -0 "$test_pid" 2>/dev/null || break
-  sleep 0.5
-done
-if [ -z "$pid" ]; then
-  echo "profile: the app never started; see build/swipe-test.log" >&2
-  wait "$test_pid" || true
-  exit 1
-fi
-echo "profile: recording pid $pid until the test ends"
-# Time Profiler plus the SwiftUI instrument: the SwiftUI template's Hitches
-# instrument isn't supported on watchOS and fails the whole recording. By pid:
-# by name, "DwpWatch" also matches the test runner, DwpWatchUITests-Runner.
+record=$((4 + rounds * 8 + 6))
+echo "profile: recording ${record} s, ${rounds} rounds across the pages and back"
 xcrun xctrace record --template "${DWP_TEMPLATE:-Time Profiler}" --instrument "${DWP_INSTRUMENT:-SwiftUI}" \
-  --device "$sim" --attach "$pid" --output build/swipe.trace \
-  --time-limit "${record}s" --no-prompt > build/swipe-record.log 2>&1 &
-rec_pid=$!
-echo "profile: recording ${record} s"
-wait "$rec_pid" || true
-grep -E "Attaching|Error|error|failed" build/swipe-record.log || true
-status=0
-wait "$test_pid" || status=$?
-grep -E "swipes:|swipe .*: [0-9.]+ s|kept the app busy|error|failed" build/swipe-test.log | grep -v "^\s*$" | tail -40 || true
-[ "$status" -eq 0 ] || echo "profile: the swipe test failed (build/swipe-test.log, build/swipe.xcresult)"
+  --device "$sim" --env DWP_AUTOSWIPE="$rounds" --output build/swipe.trace --time-limit "${record}s" \
+  --no-prompt --launch -- "$app" > build/swipe-record.log 2>&1 || true
+grep -E "Launching|Error|error|failed" build/swipe-record.log || true
+xcrun simctl terminate "$sim" pro.downwind.app.watch 2>/dev/null || true
 [ -d build/swipe.trace ] || { echo "profile: no trace; Instruments said:" >&2; cat build/swipe-record.log >&2; exit 1; }
 # Function names for our code: the recording only has addresses.
-xcrun xctrace symbolicate --input build/swipe.trace --dsym "$dd/Build/Products/Release-watchsimulator/DwpWatch.app.dSYM" \
+xcrun xctrace symbolicate --input build/swipe.trace --dsym "$app.dSYM" \
   --output build/swipe-sym.trace > build/swipe-sym.log 2>&1 \
   && rm -rf build/swipe.trace && mv build/swipe-sym.trace build/swipe.trace \
   || { echo "profile: couldn't symbolicate, addresses only:"; tail -5 build/swipe-sym.log; }
@@ -77,4 +54,3 @@ mkdir -p build/swipe-export
 xcrun xctrace export --input build/swipe.trace --toc > build/swipe-export/toc.xml
 python3 profile-summary.py build/swipe.trace build/swipe-export
 echo "trace: open $(pwd)/build/swipe.trace"
-exit "$status"
