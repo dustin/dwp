@@ -30,7 +30,8 @@ pager: false
   .live-name i { display: none; }
   .live-nums { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; margin-top: 3px; font-variant-numeric: tabular-nums; }
   .live-nums b { font-size: 17px; }
-  .live-head-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 0 0 1px #0006; position: relative; }
+  .live-head-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 0 0 1px #0006; }
+  /* No position here: Mapbox places markers with position: absolute, which also anchors the label. */
   .live-head-dot.quiet { opacity: 0.55; }
   .live-head-dot span { position: absolute; left: 18px; top: -4px; white-space: nowrap; font: 600 12px/1.2 var(--sans-serif);
     color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
