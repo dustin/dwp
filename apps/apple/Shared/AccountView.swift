@@ -8,25 +8,47 @@ import SwiftUI
 struct AccountView: View {
     @EnvironmentObject var runs: Runs
     @State private var name = ""
+    /// Asking for another name once linked: two deliberate taps, so it
+    /// can't happen by accident (Dustin, 2026-12-03).
+    @State private var changing = false
+    @State private var confirming = false
 
     var body: some View {
         let account = runs.log.shownAccount
         VStack(alignment: .leading, spacing: 6) {
-            Text("Your name").font(.headline)
-            TextField("rider name", text: $name)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                .textFieldStyle(.roundedBorder)
-                #endif
-                .onSubmit(save)
-            Button("Save", action: save)
-                .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
-            if let account, let shown = account.name {
-                Text(Self.status(shown, account)).font(.footnote)
+            if let account, account.status == "linked", let rider = account.name, !changing {
+                Text("You're \(rider.capitalized)").font(.headline)
+                Button("Not \(rider.capitalized)?") { confirming = true }
+                    .font(.footnote)
+                    .buttonStyle(.borderless)
+                    .confirmationDialog("Ask for a different name?", isPresented: $confirming, titleVisibility: .visible) {
+                        Button("Ask for a different name") { name = ""; changing = true }
+                        Button("Cancel", role: .cancel) {}
+                    } message: {
+                        Text("You stay \(rider.capitalized) until a different name is approved.")
+                    }
             } else {
-                Text("Until a name is linked, your plans count anonymously.")
-                    .font(.footnote).foregroundStyle(.secondary)
+                Text("Your name").font(.headline)
+                TextField("rider name", text: $name)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textInputAutocapitalization(.never)
+                    .textFieldStyle(.roundedBorder)
+                    #endif
+                    .onSubmit(save)
+                HStack {
+                    Button("Save", action: save)
+                        .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if changing {
+                        Button("Cancel") { changing = false }
+                    }
+                }
+                if let account, let shown = account.name {
+                    Text(Self.status(shown, account)).font(.footnote)
+                } else {
+                    Text("Until a name is linked, your plans count anonymously.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if let id = runs.deviceId {
                 Text("Device \(id.prefix(8))").font(.caption.monospaced()).foregroundStyle(.secondary)
@@ -37,6 +59,7 @@ struct AccountView: View {
 
     private func save() {
         runs.claim(name)
+        changing = false
     }
 
     static func status(_ name: String, _ a: Account) -> String {

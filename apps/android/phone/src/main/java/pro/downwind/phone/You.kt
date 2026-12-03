@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -91,21 +92,38 @@ fun AccountCard() {
     var name by rememberSaveable { mutableStateOf(account?.name ?: "") }
     var device by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { device = runs.deviceId() }
+    // Asking for another name once linked takes two deliberate taps (Dustin, 2026-12-03).
+    var changing by rememberSaveable { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
+    val linked = account?.takeIf { it.status == "linked" }?.name?.replaceFirstChar { it.uppercase() }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Your name", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                value = name, onValueChange = { name = it }, singleLine = true, placeholder = { Text("rider name") },
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
-                modifier = Modifier.weight(1f),
+        if (linked != null && !changing) {
+            Text("You're $linked", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            TextButton(onClick = { confirming = true }) { Text("Not $linked?", fontSize = 14.sp) }
+            if (confirming) AlertDialog(
+                onDismissRequest = { confirming = false },
+                title = { Text("Ask for a different name?") },
+                text = { Text("You stay $linked until a different name is approved.") },
+                confirmButton = { TextButton(onClick = { confirming = false; name = ""; changing = true }) { Text("Ask for a different name") } },
+                dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } },
             )
-            Button(onClick = { runs.claim(name) }, enabled = name.isNotBlank(), modifier = Modifier.padding(top = 8.dp)) { Text("Save") }
-        }
-        val shown = account?.name
-        if (account != null && shown != null) {
-            Text(status(shown, account), fontSize = 14.sp)
         } else {
-            Text("Until a name is linked, your plans count anonymously.", fontSize = 14.sp, color = Secondary)
+            Text("Your name", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = name, onValueChange = { name = it }, singleLine = true, placeholder = { Text("rider name") },
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
+                    modifier = Modifier.weight(1f),
+                )
+                Button(onClick = { runs.claim(name); changing = false }, enabled = name.isNotBlank(), modifier = Modifier.padding(top = 8.dp)) { Text("Save") }
+            }
+            if (changing) TextButton(onClick = { changing = false }) { Text("Cancel") }
+            val shown = account?.name
+            if (account != null && shown != null) {
+                Text(status(shown, account), fontSize = 14.sp)
+            } else {
+                Text("Until a name is linked, your plans count anonymously.", fontSize = 14.sp, color = Secondary)
+            }
         }
         device?.let { Text("Device ${it.take(8)}", fontSize = 12.sp, color = Secondary, fontFamily = FontFamily.Monospace) }
     }

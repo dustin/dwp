@@ -55,7 +55,11 @@ fun AccountPage() {
     var name by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { name = runs.log.value.shownAccount?.name ?: "" }
     val deviceId by produceState<String?>(null) { value = runs.deviceId() }
-    val save = { if (name.isNotBlank()) runs.claim(name) }
+    // Asking for another name once linked takes two deliberate taps (Dustin, 2026-12-03).
+    var changing by remember { mutableStateOf(false) }
+    var confirming by remember { mutableStateOf(false) }
+    val linked = account?.takeIf { it.status == "linked" }?.name?.replaceFirstChar { it.uppercase() }
+    val save = { if (name.isNotBlank()) { runs.claim(name); changing = false } }
     val uploads by RunUploads.log.collectAsState()
     val notLinked by RunUploads.notLinkedUntil.collectAsState()
     LaunchedEffect(Unit) { RunUploads.kick() }
@@ -67,43 +71,60 @@ fun AccountPage() {
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 28.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        item { Text("Your name", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
-        item {
-            BasicTextField(
-                value = name,
-                onValueChange = { name = it },
-                singleLine = true,
-                textStyle = TextStyle(color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center),
-                cursorBrush = SolidColor(Color.White),
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
-                    autoCorrectEnabled = false,
-                    imeAction = ImeAction.Done,
-                ),
-                keyboardActions = KeyboardActions(onDone = { save() }),
-                modifier = Modifier.fillMaxWidth()
-                    .background(Color(0xFF222222), RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                decorationBox = { inner ->
-                    if (name.isEmpty()) Text("rider name", fontSize = 16.sp, color = Secondary)
-                    inner()
-                },
-            )
-        }
-        item {
-            CompactChip(
-                onClick = { save() },
-                enabled = name.isNotBlank(),
-                label = { Text("Save", fontSize = 12.sp) },
-                colors = ChipDefaults.secondaryChipColors(),
-            )
-        }
-        item {
-            val shown = account?.name
-            if (account != null && shown != null) {
-                Text(status(shown, account), fontSize = 12.sp, textAlign = TextAlign.Center)
-            } else {
-                Text("Until a name is linked, your plans count anonymously.", fontSize = 12.sp, color = Secondary, textAlign = TextAlign.Center)
+        if (linked != null && !changing) {
+            item { Text("You're $linked", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
+            item {
+                CompactChip(
+                    onClick = { if (confirming) { confirming = false; name = ""; changing = true } else confirming = true },
+                    label = { Text(if (confirming) "Ask for a new name" else "Not $linked?", fontSize = 12.sp) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                )
+            }
+            if (confirming) item {
+                Text("You stay $linked until a new name is approved.", fontSize = 11.sp, color = Secondary, textAlign = TextAlign.Center)
+            }
+        } else {
+            item { Text("Your name", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+            item {
+                BasicTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.None,
+                        autoCorrectEnabled = false,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { save() }),
+                    modifier = Modifier.fillMaxWidth()
+                        .background(Color(0xFF222222), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    decorationBox = { inner ->
+                        if (name.isEmpty()) Text("rider name", fontSize = 16.sp, color = Secondary)
+                        inner()
+                    },
+                )
+            }
+            item {
+                CompactChip(
+                    onClick = { save() },
+                    enabled = name.isNotBlank(),
+                    label = { Text("Save", fontSize = 12.sp) },
+                    colors = ChipDefaults.secondaryChipColors(),
+                )
+            }
+            item {
+                val shown = account?.name
+                if (account != null && shown != null) {
+                    Text(status(shown, account), fontSize = 12.sp, textAlign = TextAlign.Center)
+                } else {
+                    Text("Until a name is linked, your plans count anonymously.", fontSize = 12.sp, color = Secondary, textAlign = TextAlign.Center)
+                }
+            }
+            if (changing) item {
+                CompactChip(onClick = { changing = false }, label = { Text("Cancel", fontSize = 12.sp) }, colors = ChipDefaults.secondaryChipColors())
             }
         }
         deviceId?.let { id ->
