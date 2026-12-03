@@ -20,58 +20,63 @@ struct ContentView: View {
     }
 
     /// Conditions, then you. Start run comes up over them (Action button, or the button under Today's pick).
+    /// Each page keeps its own 10 s clock (ages count up while the screen is
+    /// on): one clock around the whole TabView rebuilt every page each tick,
+    /// mid-swipe too.
     private var pages: some View {
-        // Ticks every 10 s so ages count up while the screen is on.
-        TimelineView(.periodic(from: .now, by: 10)) { tl in
-            TabView(selection: $page) {
-                let pick = store.pick(now: tl.date)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
-                        StatusLine(status: FetchStatus(store: store, now: tl.date))
-                        PickView(pick: pick, hours: pick?.spot.flatMap { store.feeds[$0]?.forecast?.hours } ?? [],
-                                 now: tl.date)
-                        AlertLines(alerts: pick?.spot.flatMap { store.feeds[$0]?.alerts(now: tl.date) } ?? [],
-                                   now: tl.date)
-                        if let spot = pick?.spot, pick?.window != nil {
-                            Divider()
-                            RunCard(spot: spot, people: store.feeds[spot]?.people,
-                                    suggest: pick?.window.map { FeedTime.clock($0.from) }, now: tl.date)
-                        }
-                        Divider()
-                        Button {
-                            recorder.wantsStart = true // same sheet as the Action button
-                        } label: {
-                            Label("Start run", systemImage: "figure.surfing")
-                        }
-                        .tint(.green)
-                    }
-                    .padding(.horizontal, 4)
-                }
+        TabView(selection: $page) {
+            TimelineView(.periodic(from: .now, by: 10)) { tl in pickPage(tl.date) }
                 .tag("pick")
-                WhosOutPage(active: page == "out")
-                    .tag("out")
-                ForEach(store.order(now: tl.date)) { spot in
+            WhosOutPage(page: $page)  // a binding: reading `page` here would redraw every page on each swipe
+                .tag("out")
+            ForEach(store.order(now: Date())) { spot in
+                TimelineView(.periodic(from: .now, by: 10)) { tl in
                     SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,
                              status: FetchStatus(store: store, now: tl.date))
-                        .tag(spot.rawValue)
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        AccountView()
-                        RecentRuns()
-                    }
-                    .padding(.horizontal, 4)
-                }
-                    .tag("you")
+                .tag(spot.rawValue)
             }
-            .tabViewStyle(.page)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    AccountView()
+                    RecentRuns()
+                }
+                .padding(.horizontal, 4)
+            }
+            .tag("you")
         }
+        .tabViewStyle(.page)
         .sheet(isPresented: $recorder.wantsStart) {
             NavigationStack { StartRunView().navigationTitle("Start run") }
         }
         .onOpenURL { url in
             if url.host == "run" { recorder.wantsStart = true }
             if let host = url.host, host == "pick" || host == "out" || Spot(rawValue: host) != nil { page = host }
+        }
+    }
+
+    @ViewBuilder
+    private func pickPage(_ now: Date) -> some View {
+        let pick = store.pick(now: now)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                StatusLine(status: FetchStatus(store: store, now: now))
+                PickView(pick: pick, hours: pick?.spot.flatMap { store.feeds[$0]?.forecast?.hours } ?? [], now: now)
+                AlertLines(alerts: pick?.spot.flatMap { store.feeds[$0]?.alerts(now: now) } ?? [], now: now)
+                if let spot = pick?.spot, pick?.window != nil {
+                    Divider()
+                    RunCard(spot: spot, people: store.feeds[spot]?.people,
+                            suggest: pick?.window.map { FeedTime.clock($0.from) }, now: now)
+                }
+                Divider()
+                Button {
+                    recorder.wantsStart = true // same sheet as the Action button
+                } label: {
+                    Label("Start run", systemImage: "figure.surfing")
+                }
+                .tint(.green)
+            }
+            .padding(.horizontal, 4)
         }
     }
 }

@@ -94,9 +94,12 @@ final class Store: ObservableObject {
                     return (spot, try? await client.spot(spot))
                 }
             }
+            // One change for all of them: each assignment redraws every page.
+            var got = feeds
             for await (spot, feed) in group {
-                if let feed { feeds[spot] = feed } else { ok = false }
+                if let feed { got[spot] = feed } else { ok = false }
             }
+            feeds = got
         }
         if let s = try? await client.summary() {
             summary = s

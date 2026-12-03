@@ -7,10 +7,11 @@ import SwiftUI
 struct WhosOutPage: View {
     @ObservedObject private var out = WhosOut.shared
     @Environment(\.scenePhase) private var phase
-    /// This page is the one on screen. Not onAppear: the paged TabView
-    /// builds its neighbors too, which started GPS, compass and polling
-    /// from the page next door.
-    let active: Bool
+    /// The page on screen. Not onAppear: the paged TabView builds its
+    /// neighbors too, which started GPS, compass and polling from the page
+    /// next door.
+    @Binding var page: String
+    private var active: Bool { page == "out" }
     @State private var starting: Task<Void, Never>?
 
     var body: some View {

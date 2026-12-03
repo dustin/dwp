@@ -78,15 +78,77 @@ public enum FeedTime {
 
     public static let hawaii = TimeZone(identifier: "Pacific/Honolulu")!
 
-    /// A feed stamp ("2026-11-30T09:50:37-10:00") as a Date.
-    public static func date(_ s: String) -> Date? { iso().date(from: s) }
+    static let hawaiiCalendar: Calendar = {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = hawaii
+        return c
+    }()
 
-    /// "14:00", Hawaii time, 24-hour.
+    /// A feed stamp ("2026-11-30T09:50:37-10:00") as a Date. Parsed by hand:
+    /// views read hundreds of stamps per draw, and a formatter per call made
+    /// swiping between pages stutter on the watch.
+    public static func date(_ s: String) -> Date? {
+        fast(s) ?? iso().date(from: s)
+    }
+
+    /// YYYY-MM-DDTHH:MM:SS, optional .fraction, then Z or ±HH:MM.
+    static func fast(_ s: String) -> Date? {
+        let b = Array(s.utf8)
+        guard b.count >= 20, b[4] == 45, b[7] == 45, b[10] == 84 || b[10] == 32, b[13] == 58, b[16] == 58 else {
+            return nil
+        }
+        func num(_ i: Int, _ n: Int) -> Int? {
+            var v = 0
+            for k in i..<(i + n) {
+                let c = b[k]
+                guard c >= 48, c <= 57 else { return nil }
+                v = v * 10 + Int(c - 48)
+            }
+            return v
+        }
+        guard let y = num(0, 4), let mo = num(5, 2), let d = num(8, 2), let h = num(11, 2), let mi = num(14, 2),
+              let se = num(17, 2), (1...12).contains(mo), (1...31).contains(d), h < 24, mi < 60, se < 61 else { return nil }
+        var i = 19
+        var frac = 0.0
+        if i < b.count, b[i] == 46 {
+            i += 1
+            var scale = 0.1
+            while i < b.count, b[i] >= 48, b[i] <= 57 {
+                frac += Double(b[i] - 48) * scale
+                scale /= 10
+                i += 1
+            }
+        }
+        guard i < b.count else { return nil }
+        var offset = 0
+        if b[i] == 90 {  // Z
+            guard i + 1 == b.count else { return nil }
+        } else if b[i] == 43 || b[i] == 45, i + 6 == b.count, b[i + 3] == 58,
+                  let oh = num(i + 1, 2), let om = num(i + 4, 2) {
+            offset = (oh * 60 + om) * 60 * (b[i] == 45 ? -1 : 1)
+        } else {
+            return nil
+        }
+        // Days from 1970-01-01 (Howard Hinnant's days_from_civil).
+        let yy = mo <= 2 ? y - 1 : y
+        let era = (yy >= 0 ? yy : yy - 399) / 400
+        let yoe = yy - era * 400
+        let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146_097 + doe - 719_468
+        let t = Double(days * 86_400 + h * 3600 + mi * 60 + se - offset) + frac
+        return Date(timeIntervalSince1970: t)
+    }
+
+    /// "14:00", Hawaii time, 24-hour. A stamp already in Hawaii time is
+    /// read straight off the string.
     public static func clock(_ s: String) -> String {
+        if s.hasSuffix("-10:00"), s.utf8.count >= 16, fast(s) != nil {
+            let u = Array(s.utf8)
+            return String(decoding: u[11..<16], as: UTF8.self)
+        }
         guard let d = date(s) else { return "" }
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = hawaii
-        let c = cal.dateComponents([.hour, .minute], from: d)
+        let c = hawaiiCalendar.dateComponents([.hour, .minute], from: d)
         return String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
     }
 

@@ -28,6 +28,21 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(f.rating?.score, 7)
     }
 
+    func testFastStampsMatchTheFormatter() {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        for s in ["2026-11-30T09:50:37-10:00", "2024-02-29T23:59:59Z", "1999-12-31T00:00:00+05:30",
+                  "2026-01-01T00:00:00-10:00", "2027-03-01T12:00:00-10:00"] {
+            XCTAssertEqual(FeedTime.fast(s), f.date(from: s), s)
+        }
+        XCTAssertEqual(FeedTime.fast("2026-11-30T09:50:37.5-10:00")?.timeIntervalSince1970,
+                       f.date(from: "2026-11-30T09:50:37-10:00")!.timeIntervalSince1970 + 0.5)
+        XCTAssertNil(FeedTime.fast("2026-11-30"))
+        XCTAssertNil(FeedTime.fast("2026-11-30T09:50:37"))
+        XCTAssertEqual(FeedTime.clock("2026-11-30T09:50:37-10:00"), "09:50")
+        XCTAssertEqual(FeedTime.clock("2026-11-30T19:50:37Z"), "09:50")
+    }
+
     func testSurfAlertLine() throws {
         let json = #"{"event": "High Surf Advisory", "warning": false, "shores": ["north facing shores"], "ends": "2026-12-03T18:00:00-10:00"}"#
         let a = try JSONDecoder().decode(SurfAlert.self, from: Data(json.utf8))
