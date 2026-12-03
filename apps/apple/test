@@ -7,7 +7,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 (cd DwpFeed && swift test)
 ./gen
-sim="${DWP_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *\(iPhone [^(]*\) (.*/\1/p' | head -1 | sed 's/ *$//')}"
-echo "test: simulator $sim"
+# By id, not name: a name like "iPhone 17 Pro Max" may only exist on an older
+# runtime, and xcodebuild then looks for it on the latest one and fails.
+# DWP_SIM can be a simulator name or id.
+sim="${DWP_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *iPhone .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
+case "$sim" in
+  *-*-*-*-*) dest="id=$sim" ;;
+  *) dest="platform=iOS Simulator,name=$sim" ;;
+esac
+echo "test: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
 xcodebuild test -project DwpWatch.xcodeproj -scheme DwpPhone \
-  -destination "platform=iOS Simulator,name=$sim" CODE_SIGNING_ALLOWED=NO -quiet
+  -destination "$dest" CODE_SIGNING_ALLOWED=NO -quiet
