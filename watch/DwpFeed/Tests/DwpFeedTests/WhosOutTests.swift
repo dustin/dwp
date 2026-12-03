@@ -107,3 +107,16 @@ final class LiveTrailsTests: XCTestCase {
         XCTAssertTrue(t.shown.isEmpty)
     }
 }
+
+extension LiveTrailsTests {
+    func testPlaceAlongTheCoast() {
+        let kaa = Beach(name: "Ka'a", region: "Maui North Shore", lat: 20.89891, lon: -156.44946)
+        let harbor = Beach(name: "Kahului Harbor", region: "Maui North Shore", lat: 20.89897, lon: -156.47459)
+        var t = LiveTrails.Trail(rider: "walter", session: "S", isReplay: false)
+        t.points = [.init(t: 0, lat: 20.9005, lon: -156.4490, spd: 6, hr: nil),
+                    .init(t: 10, lat: 20.9005, lon: -156.4500, spd: 6, hr: nil)]  // heading west, off Ka'a
+        XCTAssertEqual(t.place(speed: 6, beaches: [kaa, harbor]), "passing Ka'a, toward Kahului Harbor")
+        t.ended = 20
+        XCTAssertEqual(t.place(speed: 6, beaches: [kaa, harbor]), "ended, at Ka'a")
+    }
+}

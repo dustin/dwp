@@ -63,6 +63,22 @@ public struct LiveTrails: Codable, Sendable {
             return d / dt
         }
 
+        /// Where along the coast: "passing Ka'a, toward Kanaha", "ended, at
+        /// Kanaha" (Beach.describe, like the Out now list).
+        public func place(speed: Double?, beaches: [Beach] = Beach.all) -> String? {
+            guard let b = points.last else { return nil }
+            let moving = ended == nil && (speed ?? 0) >= 1
+            var course: Double?
+            if moving, let a = points.last(where: { b.t - $0.t >= 8 }) ?? points.first,
+               Geo.meters(a.lat, a.lon, b.lat, b.lon) > 15 {
+                course = Geo.bearing(a.lat, a.lon, b.lat, b.lon)
+            }
+            let p = Beach.describe(lat: b.lat, lon: b.lon, course: course, moving: moving, beaches: beaches)
+            guard !p.here.isEmpty else { return nil }
+            return ([ended != nil ? "ended, \(p.here)" : p.here] + [p.toward.map { "toward \($0)" }].compactMap { $0 })
+                .joined(separator: ", ")
+        }
+
         public func stats(now: Double) -> Stats? {
             guard let last = points.last, let first = points.first else { return nil }
             var meters = 0.0

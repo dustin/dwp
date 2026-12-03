@@ -115,6 +115,9 @@ struct LiveMapView: View {
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if let place = t.place(speed: st.speed) {
+                    Text(place).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                }
                 // Five equal columns, each a number over its unit: never wrapped.
                 HStack(spacing: 6) {
                     num(st.speed.map { String(format: "%.1f", $0 * 3.6) }, "km/h")
