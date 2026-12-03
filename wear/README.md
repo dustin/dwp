@@ -86,6 +86,16 @@ build installs over the old one.
 `wear/flake.nix` brings up a Wear OS 5 emulator; no Android Studio or
 Homebrew needed. The first run downloads the SDK and system image (a few GB).
 
+One command does it all: downloads the newest CI build (cached in
+`~/.cache/dwp-wear/`), starts the emulator if no watch is connected (it
+keeps running), installs and opens the app. Run it again for a newer build.
+
+```sh
+nix run ./wear#try
+```
+
+Or step by step:
+
 ```sh
 nix run ./wear#apk                   # the newest CI build's app-debug.apk
 nix run ./wear#emulator              # leave it running

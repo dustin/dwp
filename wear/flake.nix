@@ -65,6 +65,34 @@
               echo "$out"
             ''}";
           };
+          # nix run ./wear#try: the newest CI build, on the emulator, open.
+          # Starts the emulator if no watch is connected (it keeps running).
+          try = {
+            type = "app";
+            program = "${pkgs.writeShellScript "dwp-wear-try" ''
+              set -euo pipefail
+              gh=${pkgs.gh}/bin/gh
+              adb=${pkgs.android-tools}/bin/adb
+              dir=''${XDG_CACHE_HOME:-$HOME/.cache}/dwp-wear
+              mkdir -p "$dir"
+              run=$($gh run list -R dustin/dwp -w "Wear OS" -s success -L 1 --json databaseId -q '.[0].databaseId')
+              if [ ! -f "$dir/$run.apk" ]; then
+                tmp=$(mktemp -d)
+                $gh run download "$run" -R dustin/dwp -n downwind-pro-wear -D "$tmp"
+                mv "$tmp/app-debug.apk" "$dir/$run.apk"
+                rm -rf "$tmp"
+              fi
+              echo "app-debug.apk from run $run"
+              if ! $adb get-state >/dev/null 2>&1; then
+                echo "Starting the emulator (log: $dir/emulator.log)…"
+                nohup ${emulator}/bin/run-test-emulator >"$dir/emulator.log" 2>&1 &
+                $adb wait-for-device
+              fi
+              until [ "$($adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; do sleep 2; done
+              $adb install -r "$dir/$run.apk"
+              $adb shell am start -n pro.downwind.app/pro.downwind.wear.ui.MainActivity
+            ''}";
+          };
           # nix run ./wear#adb -- install -r app-debug.apk
           adb = { type = "app"; program = "${pkgs.android-tools}/bin/adb"; };
         };
