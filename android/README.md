@@ -47,6 +47,23 @@ Compose (Material 3), dark like the watches. It needs Android 11 or later.
 - Both apps are `pro.downwind.app`, signed with `wear/app/debug.keystore`:
   the Data Layer only pairs apps with the same id and key.
 
+## Try it in an emulator
+
+`android/flake.nix` brings up an Android 14 Pixel emulator with Google Play
+services; no Android Studio or Homebrew needed. The first run downloads the
+SDK and system image (a few GB).
+
+```sh
+nix run ./android#try
+```
+
+downloads the newest CI build (cached in `~/.cache/dwp-phone/`), starts the
+emulator if no phone is connected (it keeps running), installs and opens the
+app. Run it again for a newer build. It skips watches, so the Wear OS
+emulator (`nix run ./wear#try`) can run alongside. `nix run ./android#adb`
+is adb. The AVD is made once; after changing `flake.nix`,
+`rm -rf ~/.android-phone-dwp` so it's made again.
+
 ## Build
 
 GitHub Actions (`.github/workflows/android.yml`) builds the APK on every
