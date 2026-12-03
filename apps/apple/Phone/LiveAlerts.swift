@@ -21,8 +21,22 @@ final class LiveAlerts: ObservableObject {
         var ended = false
         var everyone = true
         var riders: [String] = []
+        /// Replays (dwp-live-replay) notify too: off unless asked for.
+        var replays = false
 
         var on: Bool { started || ended }
+
+        init() {}
+
+        // Settings saved before a field existed keep the rest.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            started = try c.decodeIfPresent(Bool.self, forKey: .started) ?? false
+            ended = try c.decodeIfPresent(Bool.self, forKey: .ended) ?? false
+            everyone = try c.decodeIfPresent(Bool.self, forKey: .everyone) ?? true
+            riders = try c.decodeIfPresent([String].self, forKey: .riders) ?? []
+            replays = try c.decodeIfPresent(Bool.self, forKey: .replays) ?? false
+        }
     }
 
     /// What dwp-api last took: resend only when it changes.
@@ -140,7 +154,7 @@ final class LiveAlerts: ObservableObject {
         #endif
         let req = PushRegistration(key: id.publicKey, platform: platform, app: Bundle.main.bundleIdentifier ?? "",
                                    token: want.token, riders: prefs.everyone ? nil : prefs.riders,
-                                   started: prefs.started, ended: prefs.ended)
+                                   started: prefs.started, ended: prefs.ended, replays: prefs.replays)
         guard let body = try? JSONEncoder().encode(req), let sig = try? id.key.signature(for: body) else { return }
         var r = URLRequest(url: Self.api)
         r.httpMethod = "POST"
@@ -168,6 +182,7 @@ private struct PushRegistration: Encodable {
     var riders: [String]?
     var started: Bool
     var ended: Bool
+    var replays: Bool
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -178,9 +193,10 @@ private struct PushRegistration: Encodable {
         if let riders { try c.encode(riders, forKey: .riders) } else { try c.encode("all", forKey: .riders) }
         try c.encode(started, forKey: .started)
         try c.encode(ended, forKey: .ended)
+        try c.encode(replays, forKey: .replays)
     }
 
-    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended }
+    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, replays }
 }
 
 /// For the APNs token, which only an app delegate hears.
@@ -207,6 +223,7 @@ struct LiveAlertsView: View {
                                : alerts.prefs.riders.isEmpty ? "Nobody"
                                : alerts.prefs.riders.map(\.capitalized).joined(separator: ", "))
             }
+            Toggle("Replays too", isOn: $alerts.prefs.replays)
         }
         if alerts.denied && alerts.prefs.on {
             Button("Notifications are off for Downwind Pro. Turn them on in Settings.") {

@@ -27,7 +27,7 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
     GET  /v1/live/started?since=T  sessions started since T (token), for
                              the bot's "started a run" post
     POST /v1/push            {key, platform, app, token, riders, started,
-                             ended}, signed: live run notifications for this
+                             ended, replays}, signed: live run notifications for this
                              device (app_push.py); with --apns-key-file a
                              thread sends them
     GET  /v1/health          ok

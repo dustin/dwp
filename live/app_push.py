@@ -2,13 +2,14 @@
 token and say whose runs they want to hear about, and dwp-api tells them
 when a live session (app_live.py) starts or ends.
 
-    POST /v1/push  {key, platform, app, token, riders, started, ended}
-                   -> {ok, riders, started, ended}
+    POST /v1/push  {key, platform, app, token, riders, started, ended,
+                   replays} -> {ok, riders, started, ended, replays}
 
 Signed with the device's key like the run events. platform is "apns" or
 "apns-sandbox" (a debug build), app the bundle id the token belongs to
 (the iPhone or the watch app), riders "all" or a list of rider names,
-started / ended whether to notify on each. token null (or both switches
+started / ended whether to notify on each, replays whether replays
+(live/dwp-live-replay) count too (off unless asked for). token null (or both switches
 off) unregisters the device. Any device can register; it needn't be
 linked to a rider.
 
@@ -48,6 +49,9 @@ TICK = 15
 SPOTS = {"kihei": "Kīhei", "maliko": "Maliko"}
 FOLLOW = "https://downwind.pro/live.html"
 
+# Added after push_devices first shipped (run_events.connect).
+PUSH_COLUMNS = {"replays": "INTEGER NOT NULL DEFAULT 0"}
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (app_push.py)
   person TEXT PRIMARY KEY,                 -- the device (hash of its key)
@@ -57,7 +61,8 @@ CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (
   riders TEXT,                             -- JSON list of riders; null: everyone
   started INTEGER NOT NULL,
   ended INTEGER NOT NULL,
-  updated REAL NOT NULL
+  updated REAL NOT NULL,
+  replays INTEGER NOT NULL DEFAULT 0       -- 1: replays notify too
 );
 CREATE TABLE IF NOT EXISTS push_sent(      -- each (session, kind) is handled once
   session TEXT NOT NULL,
@@ -83,7 +88,7 @@ def register(db, body, sig_b64, now=None):
     token, started, ended = req.get("token"), req.get("started") is True, req.get("ended") is True
     if token is None or not (started or ended):
         db.execute("DELETE FROM push_devices WHERE person = ?", (person,))
-        return {"ok": True, "riders": None, "started": False, "ended": False}
+        return {"ok": True, "riders": None, "started": False, "ended": False, "replays": False}
     if not isinstance(token, str) or not 8 <= len(token) <= 400 or not token.isalnum():
         raise Refused("token is the push token as hex")
     platform, app = req.get("platform"), req.get("app")
@@ -97,13 +102,15 @@ def register(db, body, sig_b64, now=None):
                 not all(isinstance(r, str) and 0 < len(r) <= 20 for r in riders):
             raise Refused(f'riders is "all" or a list of at most {MAX_RIDERS} names')
         riders = sorted({r.lower() for r in riders})
-    db.execute("INSERT INTO push_devices(person, platform, app, token, riders, started, ended, updated)"
-               " VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(person) DO UPDATE SET platform = excluded.platform,"
+    replays = req.get("replays") is True
+    db.execute("INSERT INTO push_devices(person, platform, app, token, riders, started, ended, updated, replays)"
+               " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(person) DO UPDATE SET platform = excluded.platform,"
                " app = excluded.app, token = excluded.token, riders = excluded.riders,"
-               " started = excluded.started, ended = excluded.ended, updated = excluded.updated",
+               " started = excluded.started, ended = excluded.ended, updated = excluded.updated,"
+               " replays = excluded.replays",
                (person, platform, app, token.lower(), None if riders == "all" else json.dumps(riders),
-                int(started), int(ended), now))
-    return {"ok": True, "riders": riders, "started": started, "ended": ended}
+                int(started), int(ended), now, int(replays)))
+    return {"ok": True, "riders": riders, "started": started, "ended": ended, "replays": replays}
 
 
 def _chain_start(db, s):
@@ -185,6 +192,8 @@ def recipients(db, n):
     for d in db.execute(f"SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN people p USING (person)"
                         f" WHERE d.{kind} = 1"):
         if d["own"] == s["rider"]:
+            continue
+        if s["replay_of"] is not None and not d["replays"]:
             continue
         if d["riders"] is not None and s["rider"] not in json.loads(d["riders"]):
             continue

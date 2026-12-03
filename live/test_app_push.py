@@ -49,7 +49,7 @@ class PushTest(unittest.TestCase):
 
     def test_register_and_unregister(self):
         self.assertEqual(self.register(self.fan, riders=["Walter"]),
-                         {"ok": True, "riders": ["walter"], "started": True, "ended": True})
+                         {"ok": True, "riders": ["walter"], "started": True, "ended": True, "replays": False})
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 1)
         self.register(self.fan, token=None)
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
@@ -131,15 +131,22 @@ class PushTest(unittest.TestCase):
         ap.tick(self.db, lambda d, m: "gone", now=T0 + 20)
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
 
-    def test_replay_says_so(self):
+    def test_replays_only_when_asked(self):
         self.register(self.fan)
+        self.live(self.walter, range(0, 10))
+        self.db.execute("UPDATE live_sessions SET replay_of = 'gpx:run.gpx'")
+        self.tick(T0 + 20)
+        self.assertEqual(self.sent, [])
+
+    def test_replay_says_so(self):
+        self.register(self.fan, replays=True)
         self.live(self.walter, range(0, 10))
         self.db.execute("UPDATE live_sessions SET replay_of = 'gpx:run.gpx'")
         self.tick(T0 + 20)
         self.assertEqual([t for _, t in self.sent], ["Replay: Walter's run at Maliko"])
 
     def test_replays_skip_the_restart_rule(self):
-        self.register(self.fan)
+        self.register(self.fan, replays=True)
         self.live(self.walter, range(0, 10), ended=True)
         self.db.execute("UPDATE live_sessions SET replay_of = 'gpx:run.gpx'")
         self.tick(T0 + 20)
