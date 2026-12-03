@@ -18,9 +18,24 @@
     "playwright": "^1.56.1"
   },
   "devDependencies": {
-    "rimraf": "^5.0.5"
+    "rimraf": "^6.1.4"
   },
   "engines": {
     "node": ">=22"
+  },
+  "overrides": {
+    "@observablehq/framework": {
+      "tar": "^8.0.2",
+      "glob": "^14.0.6",
+      "esbuild": "^0.28.1",
+      "ws": "^8.23.0",
+      "cross-spawn": "^7.1.0",
+      "@rollup/plugin-commonjs": {
+        "glob": "^8.1.0"
+      },
+      "tsx": {
+        "esbuild": "~0.25.0"
+      }
+    }
   }
 }
