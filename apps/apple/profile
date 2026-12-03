@@ -29,20 +29,24 @@ dd=build/dd
 xcodebuild build -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
   -configuration Release -derivedDataPath "$dd" DEBUG_INFORMATION_FORMAT=dwarf-with-dsym ENABLE_DEBUG_DYLIB=NO \
   CODE_SIGNING_ALLOWED=NO -quiet
-app="$(pwd)/$dd/Build/Products/Release-watchsimulator/DwpWatch.app"  # absolute: xctrace launches from elsewhere
+app="$dd/Build/Products/Release-watchsimulator/DwpWatch.app"
 xcrun simctl terminate "$sim" pro.downwind.app.watch 2>/dev/null || true
 xcrun simctl install "$sim" "$app"
-# Instruments launches the app itself (attaching to one the test runner
-# launched gave neither symbols nor SwiftUI data). DWP_AUTOSWIPE makes the
-# app page across and back once a second (ContentView.autoSwipe), starting
-# 4 s in; the recording ends on its time limit with the app still up.
+# The simulator launches the app (a watch app started by path, not through
+# the simulator, aborts: "Unexpected app type"), with DWP_AUTOSWIPE so it
+# pages across and back once a second (ContentView.autoSwipe) from 4 s in.
+# Instruments attaches to it at once and stops on its time limit with the
+# app still up. Attaching to the app the UI test launched gave no symbols,
+# probably because that was a Debug build with its code in a debug dylib.
 rounds="${DWP_SWIPE_ROUNDS:-3}"
 record=$((4 + rounds * 8 + 6))
-echo "profile: recording ${record} s, ${rounds} rounds across the pages and back"
+pid="$(SIMCTL_CHILD_DWP_AUTOSWIPE="$rounds" xcrun simctl launch "$sim" pro.downwind.app.watch | sed -n 's/.*: *\([0-9][0-9]*\)$/\1/p')"
+[ -n "$pid" ] || { echo "profile: the simulator didn't launch the app" >&2; exit 1; }
+echo "profile: recording pid $pid for ${record} s, ${rounds} rounds across the pages and back"
 xcrun xctrace record --template "${DWP_TEMPLATE:-Time Profiler}" --instrument "${DWP_INSTRUMENT:-SwiftUI}" \
-  --device "$sim" --env DWP_AUTOSWIPE="$rounds" --output build/swipe.trace --time-limit "${record}s" \
-  --no-prompt --launch -- "$app" > build/swipe-record.log 2>&1 || true
-grep -E "Launching|Error|error|failed" build/swipe-record.log || true
+  --device "$sim" --attach "$pid" --output build/swipe.trace --time-limit "${record}s" \
+  --no-prompt > build/swipe-record.log 2>&1 || true
+grep -E "Attaching|Error|error|failed" build/swipe-record.log || true
 xcrun simctl terminate "$sim" pro.downwind.app.watch 2>/dev/null || true
 [ -d build/swipe.trace ] || { echo "profile: no trace; Instruments said:" >&2; cat build/swipe-record.log >&2; exit 1; }
 # Function names for our code: the recording only has addresses.
