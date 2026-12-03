@@ -22,6 +22,9 @@ schemes:
         DwpPhone: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets: [DwpPhoneUITests]
   DwpWatch:
     build:
       targets:
@@ -96,6 +99,19 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1"  # iPhone only: no iPad layout rules to meet
+  # Launch and basic-use checks in the simulator (PhoneUITests/), run on
+  # demand by .github/workflows/apple.yml.
+  DwpPhoneUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [PhoneUITests]
+    dependencies:
+      - target: DwpPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.uitests
+        TEST_TARGET_NAME: DwpPhone
+        GENERATE_INFOPLIST_FILE: YES
   DwpWatch:
     type: application
     platform: watchOS

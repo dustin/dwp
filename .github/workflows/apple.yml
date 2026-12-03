@@ -1,0 +1,72 @@
+name: iPhone app
+# On demand only (Dustin, 2026-12-03): Actions → "iPhone app" → Run workflow.
+# Builds the iPhone app (with the watch app), runs the DwpFeed tests, then in
+# the simulator: the smoke test (opens fast, pages switch, every toolbar
+# screen opens and closes, each with a time limit) and a hang probe that
+# launches the app, waits, and saves a screenshot and a sample of what its
+# threads are doing (the "hang-probe" artifact).
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: ./apps/apple
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package tests
+        working-directory: ./apps/apple/DwpFeed
+        run: swift test
+      - name: Project
+        run: |
+          brew install xcodegen
+          DWP_TEAM="" xcodegen
+      - name: Simulator
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          ios = sorted((k for k in d if "iOS" in k), reverse=True)
+          print(next(x["udid"] for k in ios for x in d[k] if x["name"].startswith("iPhone")))')
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          # No permission dialogs in the way.
+          xcrun simctl privacy "$udid" grant location pro.downwind.app || true
+          xcrun simctl privacy "$udid" grant notifications pro.downwind.app || true
+      - name: Build
+        run: |
+          xcodebuild build-for-testing -project DwpWatch.xcodeproj -scheme DwpPhone \
+            -destination "id=$UDID" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO | tail -40
+          test "${PIPESTATUS[0]}" -eq 0
+      - name: Hang probe
+        if: always()
+        run: |
+          mkdir -p build/probe
+          xcrun simctl install "$UDID" build/dd/Build/Products/Debug-iphonesimulator/DwpPhone.app
+          xcrun simctl launch "$UDID" pro.downwind.app
+          sleep 12
+          xcrun simctl io "$UDID" screenshot build/probe/after-12s.png || true
+          pid=$(pgrep -f 'DwpPhone.app/DwpPhone' | head -1)
+          echo "pid $pid"
+          ps -o pid,%cpu,time,command -p "$pid" || true
+          sample "$pid" 5 -file build/probe/sample.txt || true
+          xcrun simctl terminate "$UDID" pro.downwind.app || true
+      - name: Smoke test
+        run: |
+          xcodebuild test-without-building -project DwpWatch.xcodeproj -scheme DwpPhone \
+            -destination "id=$UDID" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO \
+            -resultBundlePath build/smoke.xcresult | tail -60
+          test "${PIPESTATUS[0]}" -eq 0
+      - name: Save results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hang-probe
+          path: |
+            apps/apple/build/probe
+            apps/apple/build/smoke.xcresult
+          if-no-files-found: ignore

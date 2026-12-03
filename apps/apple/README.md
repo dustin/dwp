@@ -220,6 +220,16 @@ Data Layer instead of WatchConnectivity.
   `web/lib/components/live-map.js`), polled by `Shared/WhosOut.swift`,
   drawn in `Phone/LiveMap.swift`.
 
+## Tests
+
+- `swift test` in `DwpFeed/` (any Mac or Linux with Swift).
+- The "iPhone app" GitHub workflow (`.github/workflows/apple.yml`), on
+  demand from Actions → Run workflow: package tests, a simulator build, a
+  hang probe (screenshot and thread sample 12 s after launch, artifact
+  `hang-probe`) and the smoke test (`PhoneUITests/`): main screen within
+  5 s, spot pages switch, Record / Live map / You open and close, each
+  step within 3 s.
+
 ## Build and install
 
 The usual way onto the watch is TestFlight (below): run `apps/apple/release`.
