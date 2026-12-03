@@ -22,9 +22,10 @@ final class RunUploads: NSObject, ObservableObject {
     static let shared = RunUploads()
     static let api = URL(string: "https://api.downwind.pro/v1/uploads")!
     static let sessionId = "pro.downwind.app.watch.uploads"
-    /// Runs recorded by the app are kept for comparison, not imported,
-    /// until it has passed the side-by-side runs.
-    static let trial = true
+    /// Off since 2026-12-02 (Dustin): recorded runs import like any other
+    /// upload (and replace a run already there). true keeps them on the
+    /// server for comparison only, never imported.
+    static let trial = false
     static let keepDays = 7.0
 
     @Published private(set) var log: UploadLog

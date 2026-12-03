@@ -139,9 +139,9 @@ same tests, and the same journal lines.
   at once. `Shared/LiveSender.swift`, `wear/.../record/LiveSender.kt`.
 - At Stop the run becomes a GPX (heart rate as Garmin
   TrackPointExtension) uploaded with `source: watch/<version>` (Wear OS:
-  `wear/<version>`). Apple Watch sends `trial: true` (kept on the server
-  for comparison, not imported) until the side-by-side runs pass; Wear OS
-  sends `trial: false`, so its runs are imported like any upload. It goes straight from
+  `wear/<version>`) and imported like any other upload, replacing a run
+  already there (the `trial` flag that kept them for comparison only is
+  off since 2026-12-02: `RunUploads.trial`). It goes straight from
   the watch; a summary shows distance, time, top speed, average heart
   rate and where the upload stands. The name page lists the last 10 runs
   recorded on the watch with their state. Journal and GPX stay on the
@@ -191,7 +191,7 @@ same tests, and the same journal lines.
   going with the screen locked (`CLLocationUpdate.liveUpdates` under a
   background activity session); the same journal, live sending
   (`Shared/LiveSender.swift`) and upload path as the watch, source
-  `phone/<version>`, trial for now. No heart rate. Run pages are the same
+  `phone/<version>`, imported like the watch's (`RecordedRuns.trial` off). No heart rate. Run pages are the same
   setup as the watch's, bigger; Hold to stop. `Phone/Recorder.swift`,
   `Phone/RunScreens.swift`.
 - Recording on both: while the watch records it tells the phone (Pairing).
