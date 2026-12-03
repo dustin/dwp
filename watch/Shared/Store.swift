@@ -46,20 +46,52 @@ final class Store: ObservableObject {
         return now.timeIntervalSince(f) > 60
     }
 
+    /// "Can't update" only once what's shown is really behind: a fetch
+    /// failed and the last good one is over 3 minutes old. One slow file
+    /// with a fresh screen is not worth a word.
+    func cantUpdate(now: Date) -> Bool {
+        guard failedAt != nil else { return false }
+        return fetchedAt.map { now.timeIntervalSince($0) > 180 } ?? true
+    }
+
+    private var running: Task<Void, Never>?
+
+    /// Fetch everything now. A pull while the ticker is mid-refresh joins
+    /// that refresh rather than doing nothing.
     func refresh() async {
-        guard !loading else { return }
+        if let running {
+            await running.value
+            return
+        }
+        let t = Task { await fetch() }
+        running = t
+        await t.value
+        running = nil
+    }
+
+    /// Each file gets a second try a second later (a watch on Bluetooth
+    /// often misses one). The spots decide ok; the summary is only the pick.
+    private func fetch() async {
         loading = true
         defer { loading = false }
         var ok = true
         await withTaskGroup(of: (Spot, SpotFeed?).self) { group in
             for spot in Spot.allCases {
-                group.addTask { [client] in (spot, try? await client.spot(spot)) }
+                group.addTask { [client] in
+                    if let f = try? await client.spot(spot) { return (spot, f) }
+                    try? await Task.sleep(for: .seconds(1))
+                    return (spot, try? await client.spot(spot))
+                }
             }
             for await (spot, feed) in group {
                 if let feed { feeds[spot] = feed } else { ok = false }
             }
         }
-        if let s = try? await client.summary() { summary = s } else { ok = false }
+        if let s = try? await client.summary() {
+            summary = s
+        } else if let s = try? await client.summary() {
+            summary = s
+        }
         if ok {
             fetchedAt = Date()
             failedAt = nil

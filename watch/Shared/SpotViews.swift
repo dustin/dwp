@@ -16,7 +16,7 @@ struct FetchStatus {
     @MainActor init(store: Store, now: Date) {
         loading = store.loading
         behind = store.behind(now: now)
-        failedAt = store.failedAt
+        failedAt = store.cantUpdate(now: now) ? store.failedAt : nil
         fetchedAt = store.fetchedAt
     }
 }
