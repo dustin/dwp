@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Profile the watch app while the UI test swipes through its pages, in a
+# watch simulator:  apps/apple/profile
+# Records with Instruments (the SwiftUI template: view body updates, time
+# profile, hitches) into build/swipe.trace, then prints what each swipe cost:
+# the most-updated views, the hottest functions of ours, and the hitches.
+# Open the trace in Instruments for the whole picture. The simulator runs on
+# the Mac's CPU, so times aren't the watch's; counts and hot spots carry over.
+# DWP_WATCH_SIM: a watch simulator name or id. DWP_TEMPLATE: another
+# Instruments template. DWP_SWIPE_ROUNDS: times across and back (default 3).
+set -euo pipefail
+cd "$(dirname "$0")"
+./gen
+sim="${DWP_WATCH_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *Apple Watch .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
+case "$sim" in
+  *-*-*-*-*) dest="id=$sim" ;;
+  *) dest="platform=watchOS Simulator,name=$sim"
+     sim="$(xcrun simctl list devices available | grep -m1 -- "$sim" | sed -n 's/.*(\([0-9A-F-]\{36\}\)).*/\1/p')" ;;
+esac
+echo "profile: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
+xcrun simctl bootstatus "$sim" -b
+mkdir -p build
+rm -rf build/swipe.trace build/swipe.xcresult build/swipe-export
+xcodebuild build-for-testing -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
+  CODE_SIGNING_ALLOWED=NO -quiet
+# The test waits 8 s after launch for the recorder to attach, then swipes.
+TEST_RUNNER_DWP_PROFILE_WAIT=8 TEST_RUNNER_DWP_SWIPE_ROUNDS="${DWP_SWIPE_ROUNDS:-3}" \
+  xcodebuild test-without-building -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
+  -only-testing:DwpWatchUITests/SwipeTests/testSwipeThroughPages -resultBundlePath build/swipe.xcresult \
+  > build/swipe-test.log 2>&1 &
+test_pid=$!
+pid=""
+for _ in $(seq 120); do
+  pid="$(pgrep -n -f 'DwpWatch.app/DwpWatch$' || true)"
+  [ -n "$pid" ] && break
+  kill -0 "$test_pid" 2>/dev/null || break
+  sleep 0.5
+done
+if [ -z "$pid" ]; then
+  echo "profile: the app never started; see build/swipe-test.log" >&2
+  wait "$test_pid" || true
+  exit 1
+fi
+echo "profile: recording pid $pid until the test ends"
+xcrun xctrace record --template "${DWP_TEMPLATE:-SwiftUI}" --attach "$pid" --output build/swipe.trace \
+  --time-limit 90s --no-prompt > build/swipe-record.log 2>&1 &
+rec_pid=$!
+status=0
+wait "$test_pid" || status=$?
+kill -INT "$rec_pid" 2>/dev/null || true
+wait "$rec_pid" || true
+grep -E "swipes:|error|failed" build/swipe-test.log | grep -v "^\s*$" | tail -5 || true
+[ "$status" -eq 0 ] || echo "profile: the swipe test failed (build/swipe-test.log, build/swipe.xcresult)"
+[ -d build/swipe.trace ] || { echo "profile: no trace (build/swipe-record.log)" >&2; exit 1; }
+mkdir -p build/swipe-export
+xcrun xctrace export --input build/swipe.trace --toc > build/swipe-export/toc.xml
+python3 profile-summary.py build/swipe.trace build/swipe-export
+echo "trace: open $(pwd)/build/swipe.trace"
+exit "$status"

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# The iPhone app's checks on the Mac, from anywhere:  apps/apple/test
+# The apps' checks on the Mac, from anywhere:  apps/apple/test
 # DwpFeed's tests, then the smoke test (PhoneUITests/) in a simulator:
-# main screen up fast, pages switch, every toolbar screen opens and closes.
+# main screen up fast, pages switch, every toolbar screen opens and closes;
+# then the watch's swipe test (WatchUITests/): every page lands within a
+# time limit. apps/apple/profile records the swipe test under Instruments.
 # Same as the "iPhone app" GitHub workflow. In Xcode: DwpPhone scheme, ⌘U.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -30,5 +32,20 @@ if ! xcodebuild test -project DwpWatch.xcodeproj -scheme DwpPhone \
 for f in json.load(sys.stdin).get("testFailures", []):
     print("FAILED", f.get("testName"), "-", f.get("failureText"))' || true
   echo "details: open $(pwd)/build/smoke.xcresult"
+  exit 1
+fi
+
+# The watch: swipe through the pages and back, each within a time limit.
+wsim="${DWP_WATCH_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *Apple Watch .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
+echo "test: watch simulator $(xcrun simctl list devices | grep -m1 -- "$wsim" | sed 's/^ *//')"
+xcrun simctl bootstatus "$wsim" -b
+rm -rf build/watch.xcresult
+if ! xcodebuild test -project DwpWatch.xcodeproj -scheme DwpWatch \
+  -destination "id=$wsim" CODE_SIGNING_ALLOWED=NO -quiet -resultBundlePath build/watch.xcresult; then
+  xcrun xcresulttool get test-results summary --path build/watch.xcresult \
+    | python3 -c 'import json,sys
+for f in json.load(sys.stdin).get("testFailures", []):
+    print("FAILED", f.get("testName"), "-", f.get("failureText"))' || true
+  echo "details: open $(pwd)/build/watch.xcresult"
   exit 1
 fi

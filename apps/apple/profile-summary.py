@@ -1,0 +1,126 @@
+"""Summarize an Instruments trace (apps/apple/profile): for each table of
+interest in its table of contents, export it and print the top rows.
+
+- time-profile: samples by function, ours first (DwpWatch, DwpFeed), then all.
+- SwiftUI tables (view body updates and the like): rows counted by the
+  first text column that names a view, with total duration when there is one.
+- hitches / hangs: how many, and the longest.
+
+Instruments' export is XML where a value seen before is written once with an
+id and later as ref="id"; this resolves those.
+"""
+
+import collections
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+trace, out = sys.argv[1], sys.argv[2]
+toc = ET.parse(f"{out}/toc.xml").getroot()
+OURS = re.compile(r"DwpWatch|DwpFeed|DwpUI")
+
+
+def export(schema):
+    path = f"{out}/{schema}.xml"
+    xp = f'/trace-toc/run[@number="1"]/data/table[@schema="{schema}"]'
+    subprocess.run(["xcrun", "xctrace", "export", "--input", trace, "--xpath", xp, "--output", path],
+                   check=True, capture_output=True)
+    return ET.parse(path).getroot()
+
+
+def rows(root):
+    """Each row as {column mnemonic: element}, with refs resolved."""
+    ids = {}
+    for e in root.iter():
+        if "id" in e.attrib:
+            ids[e.attrib["id"]] = e
+    cols = [c.findtext("mnemonic") for c in root.iter("col")]
+    for row in root.iter("row"):
+        vals = {}
+        for name, e in zip(cols, list(row)):
+            vals[name] = ids.get(e.attrib.get("ref"), e)
+        yield vals, ids
+
+
+def text(e):
+    return (e.attrib.get("fmt") or e.text or "").strip() if e is not None else ""
+
+
+def nanos(e):
+    try:
+        return int(e.text)
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def time_profile(root):
+    ours, leaf = collections.Counter(), collections.Counter()
+    n = 0
+    for r, ids in rows(root):
+        bt = next((v for k, v in r.items() if v is not None and v.tag in ("backtrace", "tagged-backtrace")), None)
+        if bt is None:
+            continue
+        n += 1
+        frames = [ids.get(f.attrib.get("ref"), f) for f in bt.iter("frame")]
+        names = []
+        for f in frames:
+            b = f.find("binary")
+            b = ids.get(b.attrib.get("ref"), b) if b is not None else None
+            names.append((f.attrib.get("name", "?"), b.attrib.get("name", "") if b is not None else ""))
+        if names:
+            leaf[names[0][0]] += 1
+        mine = next((nm for nm, b in names if OURS.search(b or "") or OURS.search(nm)), None)
+        if mine:
+            ours[mine] += 1
+    print(f"\n== Time profile: {n} samples")
+    print("-- our code on the stack (innermost frame of ours):")
+    for nm, c in ours.most_common(15):
+        print(f"{c:7d}  {nm[:110]}")
+    print("-- where the CPU was (innermost frame):")
+    for nm, c in leaf.most_common(10):
+        print(f"{c:7d}  {nm[:110]}")
+
+
+def grouped(root, title):
+    count, dur = collections.Counter(), collections.Counter()
+    key = None
+    for r, _ in rows(root):
+        if key is None:
+            # The first column with view-like text names the row.
+            key = next((k for k, v in r.items() if k and re.search(r"view|name|description|type|label", k, re.I)),
+                       next(iter(r), None))
+        name = text(r.get(key)) or "?"
+        count[name] += 1
+        d = next((nanos(v) for k, v in r.items() if k and re.search(r"duration", k, re.I)), None)
+        if d:
+            dur[name] += d
+    total = sum(count.values())
+    print(f"\n== {title}: {total} rows (by {key})")
+    for nm, c in count.most_common(15):
+        extra = f"  {dur[nm] / 1e6:9.1f} ms" if dur[nm] else ""
+        print(f"{c:7d}{extra}  {nm[:100]}")
+
+
+def hitches(root, title):
+    ds = []
+    for r, _ in rows(root):
+        d = next((nanos(v) for k, v in r.items() if k and re.search(r"duration", k, re.I)), None)
+        if d:
+            ds.append(d)
+    ds.sort(reverse=True)
+    print(f"\n== {title}: {len(ds)}" + (", longest " + ", ".join(f"{d / 1e6:.0f} ms" for d in ds[:5]) if ds else ""))
+
+
+schemas = sorted({t.attrib["schema"] for t in toc.iter("table") if "schema" in t.attrib})
+print("tables:", ", ".join(schemas))
+for s in schemas:
+    try:
+        if s == "time-profile":
+            time_profile(export(s))
+        elif re.search(r"hitch|hang", s):
+            hitches(export(s), s)
+        elif re.search(r"swiftui", s):
+            grouped(export(s), s)
+    except Exception as e:  # one odd table shouldn't hide the rest
+        print(f"\n== {s}: couldn't read ({e})")

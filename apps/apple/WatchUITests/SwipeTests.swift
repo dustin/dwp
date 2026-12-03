@@ -1,0 +1,64 @@
+import XCTest
+
+/// Swipes through the watch app's pages and back, a few rounds: each page
+/// must come up within a time limit, so a page that stalls a swipe fails the
+/// test instead of passing slowly. apps/apple/test runs it;
+/// apps/apple/profile runs it under Instruments to show what each swipe costs.
+///
+/// From the environment (xcodebuild passes TEST_RUNNER_<name> as <name>):
+/// DWP_PROFILE_WAIT, seconds to wait after launch so the recorder can attach;
+/// DWP_SWIPE_ROUNDS, how many times across and back (default 2).
+final class SwipeTests: XCTestCase {
+    static let launchLimit: TimeInterval = 5
+    /// A swipe must land on the next page this soon (simulator, generous).
+    static let stepLimit: TimeInterval = 2
+    static let pages = ["page-pick", "page-out", "page-kihei", "page-maliko", "page-you"]
+
+    let app = XCUIApplication()
+
+    override func setUp() {
+        continueAfterFailure = false
+    }
+
+    func testSwipeThroughPages() throws {
+        let env = ProcessInfo.processInfo.environment
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["page-pick"].waitForExistence(timeout: Self.launchLimit),
+                      "pick page not up within \(Self.launchLimit) s")
+        if let wait = env["DWP_PROFILE_WAIT"].flatMap(Double.init) { Thread.sleep(forTimeInterval: wait) }
+        let rounds = env["DWP_SWIPE_ROUNDS"].flatMap(Int.init) ?? 2
+        var times: [Double] = []
+        for _ in 0..<rounds {
+            for left in [true, false] {
+                for _ in 0..<(Self.pages.count - 1) {
+                    let from = try XCTUnwrap(shown(), "no page on screen")
+                    let start = Date()
+                    left ? app.swipeLeft() : app.swipeRight()
+                    XCTAssertTrue(wait { self.shown().map { $0 != from } ?? false },
+                                  "swipe \(left ? "left" : "right") from \(from) didn't land within \(Self.stepLimit) s")
+                    times.append(Date().timeIntervalSince(start))
+                }
+            }
+        }
+        let sorted = times.sorted()
+        print(String(format: "swipes: %d, median %.2f s, slowest %.2f s", times.count,
+                     sorted[sorted.count / 2], sorted.last ?? 0))
+    }
+
+    /// The page on screen: the one whose element can be hit.
+    private func shown() -> String? {
+        Self.pages.first { id in
+            let e = app.descendants(matching: .any)[id].firstMatch
+            return e.exists && e.isHittable
+        }
+    }
+
+    private func wait(_ cond: @escaping () -> Bool) -> Bool {
+        let end = Date().addingTimeInterval(Self.stepLimit)
+        while Date() < end {
+            if cond() { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return cond()
+    }
+}

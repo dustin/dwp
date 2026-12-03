@@ -31,6 +31,9 @@ schemes:
         DwpWatch: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets: [DwpWatchUITests]
   # Runs the complications on their own, so Xcode shows why they fail to load.
   DwpWidgets:
     build:
@@ -111,6 +114,19 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.uitests
         TEST_TARGET_NAME: DwpPhone
+        GENERATE_INFOPLIST_FILE: YES
+  # Swipes through the watch app's pages with a time limit per page
+  # (WatchUITests/); apps/apple/test runs it, apps/apple/profile records it.
+  DwpWatchUITests:
+    type: bundle.ui-testing
+    platform: watchOS
+    sources: [WatchUITests]
+    dependencies:
+      - target: DwpWatch
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch.uitests
+        TEST_TARGET_NAME: DwpWatch
         GENERATE_INFOPLIST_FILE: YES
   DwpWatch:
     type: application

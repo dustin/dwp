@@ -27,14 +27,17 @@ struct ContentView: View {
         TabView(selection: $page) {
             TimelineView(.periodic(from: .now, by: 10)) { tl in pickPage(tl.date) }
                 .tag("pick")
+                .accessibilityElement(children: .contain).accessibilityIdentifier("page-pick")
             WhosOutPage(page: $page)  // a binding: reading `page` here would redraw every page on each swipe
                 .tag("out")
+                .accessibilityElement(children: .contain).accessibilityIdentifier("page-out")
             ForEach(store.order(now: Date())) { spot in
                 TimelineView(.periodic(from: .now, by: 10)) { tl in
                     SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,
                              status: FetchStatus(store: store, now: tl.date))
                 }
                 .tag(spot.rawValue)
+                .accessibilityElement(children: .contain).accessibilityIdentifier("page-\(spot.rawValue)")
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
@@ -44,6 +47,7 @@ struct ContentView: View {
                 .padding(.horizontal, 4)
             }
             .tag("you")
+            .accessibilityElement(children: .contain).accessibilityIdentifier("page-you")
         }
         .tabViewStyle(.page)
         .sheet(isPresented: $recorder.wantsStart) {
