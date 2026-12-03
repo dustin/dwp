@@ -42,8 +42,8 @@ import java.io.File
 object RunUploads {
     const val API = "https://api.downwind.pro/v1/uploads"
 
-    /** Runs recorded by the app are kept for comparison, not imported, until it has passed the side-by-side runs. */
-    const val TRIAL = true
+    /** Recorded runs are imported for real (Dustin, 2026-12-03); true would keep them on the server for comparison only. */
+    const val TRIAL = false
     const val KEEP_DAYS = 7.0
 
     private lateinit var ctx: Context

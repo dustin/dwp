@@ -41,7 +41,8 @@ It runs on the watch alone (no phone app) and needs Wear OS 3 or later.
   `feed/RunScreen.kt`'s standard screen; swipe right to Stop and hold 2 s.
   Live points go to `api.downwind.pro/v1/live` every 10 s
   (`LiveSender.kt`); at Stop the GPX with heart rate goes to
-  `/v1/uploads` as a trial upload (`RunUploads.kt`), and the name page
+  `/v1/uploads` and is imported (`RunUploads.kt`; `TRIAL` would keep it
+  for comparison only), and the name page
   lists the last 10 runs with their state. Use the watch's touch lock
   against splashes.
 - Who's out is the page after Today's pick: riders live now from

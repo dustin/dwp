@@ -139,8 +139,9 @@ same tests, and the same journal lines.
   at once. `Shared/LiveSender.swift`, `wear/.../record/LiveSender.kt`.
 - At Stop the run becomes a GPX (heart rate as Garmin
   TrackPointExtension) uploaded with `source: watch/<version>` (Wear OS:
-  `wear/<version>`) and `trial: true` (kept on the server for comparison,
-  not imported) until the side-by-side runs pass. It goes straight from
+  `wear/<version>`). Apple Watch sends `trial: true` (kept on the server
+  for comparison, not imported) until the side-by-side runs pass; Wear OS
+  sends `trial: false`, so its runs are imported like any upload. It goes straight from
   the watch; a summary shows distance, time, top speed, average heart
   rate and where the upload stands. The name page lists the last 10 runs
   recorded on the watch with their state. Journal and GPX stay on the
