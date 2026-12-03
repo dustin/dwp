@@ -369,7 +369,7 @@ CREATE TABLE run_events(
   seq BIGINT,      -- the device's own counter; the highest wins
   ts TIMESTAMP WITH TIME ZONE,        -- when the device made it
   received TIMESTAMP WITH TIME ZONE,  -- when the server stored it
-  cmd VARCHAR,     -- going, not-going, went, didnt-go, rate
+  cmd VARCHAR,     -- going, not-going, went, didnt-go, rate; clear-outcome, clear-rate (undo)
   run VARCHAR,
   day DATE,
   spot VARCHAR,
@@ -395,14 +395,15 @@ CREATE TABLE rider_devices(
 );
 
 -- Each person's latest state per run: plan (going/not-going), outcome
--- (went/didnt-go) and rating, as the apps' counts see them.
+-- (went/didnt-go) and rating, as the apps' counts see them. A latest
+-- clear-outcome / clear-rate means they took it back: nothing of that kind.
 CREATE VIEW run_event_state AS (
   SELECT * EXCLUDE (rn) FROM (
     SELECT *, CASE WHEN cmd IN ('going', 'not-going') THEN 'plan'
-                   WHEN cmd IN ('went', 'didnt-go') THEN 'outcome' ELSE 'rate' END AS kind,
+                   WHEN cmd IN ('went', 'didnt-go', 'clear-outcome') THEN 'outcome' ELSE 'rate' END AS kind,
            row_number() OVER (PARTITION BY person, run,
              CASE WHEN cmd IN ('going', 'not-going') THEN 'plan'
-                  WHEN cmd IN ('went', 'didnt-go') THEN 'outcome' ELSE 'rate' END
+                  WHEN cmd IN ('went', 'didnt-go', 'clear-outcome') THEN 'outcome' ELSE 'rate' END
              ORDER BY seq DESC) AS rn
     FROM run_events)
   WHERE rn = 1

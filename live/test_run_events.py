@@ -76,6 +76,17 @@ class EventsTest(unittest.TestCase):
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"][0]["unknown"]
         self.assertEqual((c["going"], c["didntGo"], c["went"]), ([{"at": "13:00", "n": 1}], 1, 0))
 
+    def test_undo(self):
+        a = Device()
+        run = "2026-12-01/kihei/13"
+        rv.accept(self.db, *a.batch(a.ev("went", run), a.ev("rate", run, score=7), a.ev("clear-outcome", run),
+                                    a.ev("clear-rate", run)), now=NOW)
+        c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"][0]["unknown"]
+        self.assertEqual((c["went"], c["didntGo"], c["rated"]), (0, 0, None))
+        rv.accept(self.db, *a.batch(a.ev("didnt-go", run)), now=NOW)  # and say something again
+        c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"][0]["unknown"]
+        self.assertEqual(c["didntGo"], 1)
+
     def test_refusals(self):
         a, b = Device(), Device()
         run = "2026-12-01/maliko/10"

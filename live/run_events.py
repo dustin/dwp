@@ -37,7 +37,10 @@ from datetime import datetime, timedelta, timezone
 
 HST = timezone(timedelta(hours=-10))
 SPOTS = ("kihei", "maliko")
-KIND = {"going": "plan", "not-going": "plan", "went": "outcome", "didnt-go": "outcome", "rate": "rate"}
+# clear-outcome and clear-rate take back a went / didn't-go or a rating
+# (the apps' Undo): the person said nothing of that kind, so no count has it.
+KIND = {"going": "plan", "not-going": "plan", "went": "outcome", "didnt-go": "outcome", "rate": "rate",
+        "clear-outcome": "outcome", "clear-rate": "rate"}
 RUN = re.compile(r"^(\d{4}-\d{2}-\d{2})/(" + "|".join(SPOTS) + r")/(\d{2})$")
 CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MAX_AGE = timedelta(days=2)  # older signed events are refused
