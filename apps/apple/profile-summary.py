@@ -17,6 +17,27 @@ import sys
 import xml.etree.ElementTree as ET
 
 trace, out = sys.argv[1], sys.argv[2]
+# The app's pid, still running: addresses the trace couldn't name are named
+# by atos from the live process (a trace attached to a simulator app comes
+# without symbols, and symbolicate won't take our dSYM for it).
+PID = sys.argv[3] if len(sys.argv) > 3 else None
+ADDR = re.compile(r"^0x[0-9a-f]+$")
+
+
+def atos(addrs):
+    """{address: (name, image)} for the addresses atos can name."""
+    if not PID or not addrs:
+        return {}
+    addrs = sorted(addrs)
+    got = {}
+    for i in range(0, len(addrs), 500):
+        chunk = addrs[i:i + 500]
+        r = subprocess.run(["xcrun", "atos", "-p", PID, *chunk], capture_output=True, text=True)
+        for a, line in zip(chunk, r.stdout.splitlines()):
+            m = re.match(r"^(.*?) \(in ([^)]+)\)", line)
+            if m:
+                got[a] = (m.group(1), m.group(2))
+    return got
 toc = ET.parse(f"{out}/toc.xml").getroot()
 OURS = re.compile(r"DwpWatch|DwpFeed|DwpUI")
 
@@ -57,6 +78,7 @@ def nanos(e):
 def time_profile(root):
     ours, leaf, incl = collections.Counter(), collections.Counter(), collections.Counter()
     n = 0
+    samples = []
     for r, ids in rows(root):
         bt = next((v for k, v in r.items() if v is not None and v.tag in ("backtrace", "tagged-backtrace")), None)
         if bt is None:
@@ -68,6 +90,12 @@ def time_profile(root):
             b = f.find("binary")
             b = ids.get(b.attrib.get("ref"), b) if b is not None else None
             names.append((f.attrib.get("name", "?"), b.attrib.get("name", "") if b is not None else ""))
+        samples.append(names)
+    named = atos({nm for names in samples for nm, _ in names if ADDR.match(nm)})
+    if named:
+        print(f"(atos named {len(named)} addresses)")
+    for names in samples:
+        names = [named.get(nm, (nm, b)) if ADDR.match(nm) else (nm, b) for nm, b in names]
         if names:
             leaf[names[0][0]] += 1
         mine = next((nm for nm, b in names if OURS.search(b or "") or OURS.search(nm)), None)

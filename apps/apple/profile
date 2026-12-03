@@ -51,14 +51,12 @@ xcrun xctrace record --template "${DWP_TEMPLATE:-Time Profiler}" --instrument "$
   --device "$sim" --attach "$pid" --output build/swipe.trace --time-limit "${record}s" \
   --no-prompt > build/swipe-record.log 2>&1 || true
 plain < build/swipe-record.log | grep -E "Attaching|Error|error|failed" || true
-xcrun simctl terminate "$sim" pro.downwind.app.watch 2>/dev/null || true
 [ -d build/swipe.trace ] || { echo "profile: no trace; Instruments said:" >&2; plain < build/swipe-record.log >&2; exit 1; }
-# Function names for our code: the recording only has addresses.
-xcrun xctrace symbolicate --input build/swipe.trace --dsym "$app.dSYM" \
-  --output build/swipe-sym.trace > build/swipe-sym.log 2>&1 \
-  && rm -rf build/swipe.trace && mv build/swipe-sym.trace build/swipe.trace \
-  || { echo "profile: couldn't symbolicate, addresses only:"; plain < build/swipe-sym.log | tail -5; }
+# A trace attached to a simulator app has no symbols (and symbolicate won't
+# take our dSYM for it): the summary names addresses with atos from the
+# still-running app, so it's closed only after.
 mkdir -p build/swipe-export
 xcrun xctrace export --input build/swipe.trace --toc > build/swipe-export/toc.xml
-python3 profile-summary.py build/swipe.trace build/swipe-export
+python3 profile-summary.py build/swipe.trace build/swipe-export "$pid"
+xcrun simctl terminate "$sim" pro.downwind.app.watch 2>/dev/null || true
 echo "trace: open $(pwd)/build/swipe.trace"
