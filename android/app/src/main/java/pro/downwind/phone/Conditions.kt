@@ -136,7 +136,7 @@ object Store {
  * Mirrors watch/Shared/PickView.swift.
  */
 @Composable
-fun PickCard(pick: Pick?, hours: List<ForecastHour>) {
+fun PickCard(pick: Pick?, hours: List<ForecastHour>, alerts: List<pro.downwind.wear.feed.SurfAlert>, now: Instant) {
     Column(
         Modifier.fillMaxWidth().padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -170,6 +170,7 @@ fun PickCard(pick: Pick?, hours: List<ForecastHour>) {
             }
             else -> Text("No forecast for today yet", color = Secondary, fontSize = 14.sp)
         }
+        AlertLines(alerts, now)
     }
 }
 

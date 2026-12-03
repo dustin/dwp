@@ -285,7 +285,7 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
                 item { StatusLine(ui.status) }
                 item {
                     Box(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp))) {
-                        PickCard(pick, pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList())
+                        PickCard(pick, pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList(), pick?.spot?.let { ui.feeds[it]?.alerts(ui.now) } ?: emptyList(), ui.now)
                     }
                 }
                 item {

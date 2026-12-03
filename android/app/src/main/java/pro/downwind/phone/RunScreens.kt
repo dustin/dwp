@@ -388,7 +388,7 @@ fun RiderScreen(rider: String) {
         } else {
             Text("Finding where you are…", color = Secondary)
         }
-        Text(placeOf(r.ended, r.place, r.toward), fontSize = 20.sp, textAlign = TextAlign.Center)
+        Text(r.placeLine, fontSize = 20.sp, textAlign = TextAlign.Center)
         val facts = buildList {
             r.speed?.takeIf { !r.ended }?.let { add(String.format(Locale.US, "%.0f km/h", it * 3.6)) }
             r.hr?.let { add("HR $it") }
@@ -399,10 +399,6 @@ fun RiderScreen(rider: String) {
     }
 }
 
-private fun placeOf(ended: Boolean, place: String, toward: String?): String {
-    val here = if (ended) "ended, $place" else place
-    return if (toward != null && !ended) "$here, toward $toward" else here
-}
 
 // The run screen editor
 
