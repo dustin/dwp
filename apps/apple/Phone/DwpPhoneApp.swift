@@ -153,9 +153,9 @@ struct PhoneView: View {
                 case .start:
                     StartRunSheet().environmentObject(recorder)
                 case .out:
-                    NavigationStack { LiveMapView() }
+                    LiveSheet()
                 case .follow(let rider):
-                    FollowSheet(rider: rider)
+                    LiveSheet(rider: rider)
                 }
             }
             .onOpenURL { url in
@@ -196,17 +196,5 @@ private struct LiveButton: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
-    }
-}
-
-/// The live map with the rider a notification was about already open; back
-/// goes to the whole map.
-private struct FollowSheet: View {
-    @State private var path: [String]
-
-    init(rider: String) { _path = State(initialValue: [rider]) }
-
-    var body: some View {
-        NavigationStack(path: $path) { LiveMapView() }
     }
 }

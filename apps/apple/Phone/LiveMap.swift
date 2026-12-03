@@ -1,5 +1,6 @@
 import DwpFeed
 import MapKit
+import UIKit
 import SwiftUI
 
 /// Everyone live on one map, like downwind.pro/live.html
@@ -10,21 +11,28 @@ import SwiftUI
 /// and which way they are from you. Tap a card to go to the rider; the
 /// arrow opens the big arrow page. Your own position comes from the phone
 /// and never leaves it. Polling and the trails are WhosOut's.
+///
+/// Hold a card to watch that rider: the map then shows only the riders
+/// being watched (several can be) and frames them; the cards stay, the
+/// watched ones first. Kept between visits; riders who aren't out don't
+/// count, so a stale pick never empties the map.
 struct LiveMapView: View {
     @ObservedObject private var out = WhosOut.shared
-    @Environment(\.scenePhase) private var phase
     @Environment(\.dismiss) private var dismiss
     @State private var camera: MapCameraPosition = .automatic
-    @State private var visible = false
+    @State private var watching = Set(UserDefaults.standard.stringArray(forKey: "liveWatching") ?? [])
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
             // The server's clock, counted up since the last poll (as the web page does).
             let now = (out.trails.asOf ?? tl.date.timeIntervalSince1970)
                 + (out.polledAt.map { tl.date.timeIntervalSince($0) } ?? 0)
-            let trails = out.trails.shown
+            let all = out.trails.shown
+            let watched = all.filter { watching.contains($0.rider) }
+            let trails = watched + all.filter { !watching.contains($0.rider) }
+            let onMap = watched.isEmpty ? all : watched
             Map(position: $camera) {
-                ForEach(trails) { t in
+                ForEach(onMap) { t in
                     let color = RiderColor.of(t.rider)
                     ForEach(Array(t.lines.enumerated()), id: \.offset) { _, line in
                         let coords = line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
@@ -50,7 +58,7 @@ struct LiveMapView: View {
                 MapScaleView()
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                panel(trails, now: now)
+                panel(trails, watched: watched.count, now: now)
             }
         }
         .navigationTitle("Live")
@@ -59,20 +67,38 @@ struct LiveMapView: View {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
         .navigationDestination(for: String.self) { PhoneRiderView(rider: $0) }
-        .onAppear {
-            visible = true
-            out.start()
-        }
-        .onDisappear {
-            visible = false
-            out.stop()
-        }
-        .onChange(of: phase) { _, p in
-            if p == .active, visible { out.start() } else if p != .active { out.stop() }
+    }
+
+    /// Hold a card: watch that rider, or stop watching them.
+    private func toggle(_ rider: String) {
+        if watching.contains(rider) { watching.remove(rider) } else { watching.insert(rider) }
+        UserDefaults.standard.set(Array(watching), forKey: "liveWatching")
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        frame()
+    }
+
+    /// Fit the map to the riders it shows.
+    private func frame() {
+        let all = out.trails.shown
+        let watched = all.filter { watching.contains($0.rider) }
+        let heads = (watched.isEmpty ? all : watched).compactMap(\.points.last)
+        guard !heads.isEmpty else { return }
+        withAnimation {
+            if heads.count == 1, let p = heads.first {
+                camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon),
+                                           distance: 4000))
+            } else {
+                let pts = heads.map { MKMapPoint(CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon)) }
+                let rect = pts.dropFirst().reduce(MKMapRect(origin: pts[0], size: MKMapSize(width: 0, height: 0))) {
+                    $0.union(MKMapRect(origin: $1, size: MKMapSize(width: 0, height: 0)))
+                }
+                let pad = max(rect.width, rect.height) * 0.3 + 2000
+                camera = .rect(rect.insetBy(dx: -pad, dy: -pad))
+            }
         }
     }
 
-    private func panel(_ trails: [LiveTrails.Trail], now: Double) -> some View {
+    private func panel(_ trails: [LiveTrails.Trail], watched: Int, now: Double) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 Text("Live").font(.headline)
@@ -81,6 +107,16 @@ struct LiveMapView: View {
                         + (out.polledAt.map { " · updated \(OutText.age(Date().timeIntervalSince($0))) ago" } ?? ""))
                     .font(.caption).foregroundStyle(out.failing ? .orange : .secondary)
                 Spacer()
+                if watched > 0 {
+                    Button("Show everyone") {
+                        watching = []
+                        UserDefaults.standard.set([String](), forKey: "liveWatching")
+                        frame()
+                    }
+                    .font(.caption)
+                } else if !trails.isEmpty {
+                    Text("Hold a rider to watch").font(.caption2).foregroundStyle(.secondary)
+                }
             }
             ScrollView {
                 VStack(spacing: 6) {
@@ -90,7 +126,7 @@ struct LiveMapView: View {
                             .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                     }
                     ForEach(trails) { t in
-                        if let st = t.stats(now: now) { card(t, st) }
+                        if let st = t.stats(now: now) { card(t, st, watched: watching.contains(t.rider)) }
                     }
                 }
             }
@@ -102,7 +138,7 @@ struct LiveMapView: View {
         .background(.ultraThinMaterial)
     }
 
-    private func card(_ t: LiveTrails.Trail, _ st: LiveTrails.Stats) -> some View {
+    private func card(_ t: LiveTrails.Trail, _ st: LiveTrails.Stats, watched: Bool) -> some View {
         let color = RiderColor.of(t.rider)
         let me = out.position
         let bearing = me.map { Geo.bearing($0.lat, $0.lon, st.last.lat, st.last.lon) }
@@ -111,6 +147,10 @@ struct LiveMapView: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(t.rider.capitalized).font(.headline)
+                    if watched {
+                        Image(systemName: "eye.fill").font(.caption).foregroundStyle(color)
+                            .accessibilityLabel("Watching")
+                    }
                     Text(([t.spot.flatMap { Spot(rawValue: $0)?.label }, Self.when(t, st)] as [String?])
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
@@ -144,7 +184,9 @@ struct LiveMapView: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemBackground)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(color, lineWidth: watched ? 2 : 0))
         .contentShape(Rectangle())
+        .onLongPressGesture { toggle(t.rider) }
         .onTapGesture {
             withAnimation {
                 camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: st.last.lat, longitude: st.last.lon),
@@ -176,5 +218,23 @@ struct LiveMapView: View {
         f.timeZone = TimeZone(identifier: "Pacific/Honolulu")
         f.dateFormat = format
         return f
+    }
+}
+
+/// The live map as a sheet, optionally already on one rider (a tapped
+/// notification). The poller runs while the sheet is up, whichever page of
+/// it shows: the rider page needs it as much as the map.
+struct LiveSheet: View {
+    @ObservedObject private var out = WhosOut.shared
+    @Environment(\.scenePhase) private var phase
+    @State private var path: [String]
+
+    init(rider: String? = nil) { _path = State(initialValue: rider.map { [$0] } ?? []) }
+
+    var body: some View {
+        NavigationStack(path: $path) { LiveMapView() }
+            .onAppear { out.start() }
+            .onDisappear { out.stop() }
+            .onChange(of: phase) { _, p in if p == .active { out.start() } else { out.stop() } }
     }
 }

@@ -105,7 +105,7 @@ struct PhoneRunView: View {
             .padding(.vertical, 12)
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $outNow) { NavigationStack { LiveMapView() } }
+        .sheet(isPresented: $outNow) { LiveSheet() }
     }
 
     private func liveText(_ date: Date) -> String {
