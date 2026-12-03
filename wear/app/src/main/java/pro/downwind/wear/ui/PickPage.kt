@@ -24,6 +24,7 @@ import pro.downwind.wear.feed.ForecastHour
 import pro.downwind.wear.feed.Pick
 import pro.downwind.wear.feed.PickOption
 import pro.downwind.wear.feed.People
+import pro.downwind.wear.feed.SurfAlert
 import pro.downwind.wear.feed.kn
 import java.time.Instant
 
@@ -33,7 +34,7 @@ import java.time.Instant
  * The app opens on it; Start run is at the bottom. Mirrors watch/Shared/PickView.swift.
  */
 @Composable
-fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Instant, status: FetchStatus, onStart: () -> Unit) {
+fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Instant, status: FetchStatus, alerts: List<SurfAlert>, onStart: () -> Unit) {
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = rememberScalingLazyListState(),
@@ -74,6 +75,7 @@ fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Insta
                 }
             }
         }
+        if (alerts.isNotEmpty()) item { AlertLines(alerts, now) }
         val spot = pick?.spot
         val w = pick?.window
         if (spot != null && w != null) {

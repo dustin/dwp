@@ -102,7 +102,7 @@ fun WhosOutPage(me: String?, visible: Boolean) {
 @Composable
 private fun OutRowView(r: OutRow, heading: Double?, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().alpha(if (r.ended) 0.5f else 1f)
+        Modifier.fillMaxWidth().alpha(if (r.faded) 0.5f else 1f)
             .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             .clickable(onClick = onClick).padding(6.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -150,7 +150,7 @@ private fun RiderView(rider: String, r: OutRow?, heading: Double?, back: () -> U
             Text("Finding where you are…", fontSize = 11.sp, color = Secondary)
         }
         Text(
-            listOfNotNull(if (r.ended) "ended, ${r.place}" else r.place, r.toward?.let { "toward $it" }).joinToString(", "),
+            r.placeLine,
             fontSize = 11.sp, textAlign = TextAlign.Center,
         )
         if (r.facts.isNotEmpty()) Text(r.facts, fontSize = 10.sp, color = Secondary, textAlign = TextAlign.Center)

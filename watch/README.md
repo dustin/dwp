@@ -44,6 +44,10 @@ written down: when a feature changes in one app, change it in the other
 - The app refreshes on every return to the screen and every 30 s while
   there, says "Updating…" or "Can't update", and dims a page that's
   catching up after being off screen.
+- Surf alerts (NWS High Surf Advisory / Warning, the feed's `alerts`) in
+  force for the spot, one line each at the top of its page and under
+  Today's pick for the pick's spot: "⚠ High Surf Advisory · north facing
+  shores · until 18:00", red for a warning, orange for an advisory.
 - Run rating out of 10 and "best bet", or "Dark: no run rating".
 - The second station (Wailea; Kanaha) on one line with its age.
 - Kīhei: Wailea water from the cam (drift speed and direction, share of the
@@ -165,6 +169,8 @@ same tests, and the same journal lines.
   run that ended in the last 30 min stays, dimmed. Your own rider is left
   out. Tap a rider for a big arrow and distance, "passing Ka'a, toward
   Kahului Harbor", speed, heart rate, minutes out and the last point's age.
+  A replay (dwp-live-replay) says "Replay of 2026-12-02 14:05", dimmed,
+  after the real riders.
 - Data: dwp-api `GET /v1/live?after=T` every 10 s while the page is on
   screen (everything first, then only newer points), last poll cached.
   Place names are the beaches in `db/beaches.kml`; after changing the KML,

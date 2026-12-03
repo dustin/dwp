@@ -62,6 +62,24 @@ class WhosOutTest {
     }
 
     @Test
+    fun replaysAreMarkedAndListedLast() {
+        val feed = """
+        {"now": 1000, "riders": [
+          {"rider": "dustin", "session": "R1", "started": 900, "last": 990, "ended": null,
+           "replay": {"of": "S0", "started": 500}, "points": [[990, 20.9, -156.45, 5.0, null]]},
+          {"rider": "walter", "session": "S1", "started": 900, "last": 990, "ended": null,
+           "points": [[990, 20.95, -156.5, 5.0, null]]}]}
+        """
+        val b = OutBoard().take(recJson.decodeFromString(LiveFeed.serializer(), feed))
+        val rows = b.rows(20.9 to -156.45, 1000.0, null, emptyList())
+        assertEquals(listOf("walter", "dustin"), rows.map { it.rider }) // dustin is nearer, but a replay
+        assertEquals(null, rows[0].replayOf)
+        assertEquals(500.0, rows[1].replayOf!!, 0.0)
+        assertTrue(rows[1].faded)
+        assertEquals("Replay of 1970-01-01 00:08", rows[1].replay(java.time.ZoneOffset.UTC))
+    }
+
+    @Test
     fun distanceText() {
         assertEquals("640" to "m", Geo.distance(642.0))
         assertEquals("1.8" to "km", Geo.distance(1834.0))

@@ -50,9 +50,44 @@ data class SpotFeed(
     val water: Water? = null,
     /** Who's going, went and how it was, for today's runs (Runs.kt). */
     val people: People? = null,
+    /** NWS surf alerts in force for this spot (none in older feeds). */
+    val alerts: List<SurfAlert>? = null,
 ) {
     /** The station that leads the page (Kīhei; Hoʻokipa), when it's reporting. */
     val lead: Station? get() = stations.firstOrNull()
+
+    /** Alerts not yet over at `now`. */
+    fun alerts(now: Instant): List<SurfAlert> =
+        (alerts ?: emptyList()).filter { a -> a.ends?.let { FeedTime.instant(it) }?.isAfter(now) ?: true }
+}
+
+/** A National Weather Service surf alert (High Surf Advisory / Warning). */
+@Serializable
+data class SurfAlert(
+    val event: String,
+    val warning: Boolean? = null,
+    val headline: String? = null,
+    val what: String? = null,
+    val shores: List<String>? = null,
+    /** HST ISO, or null when open-ended. */
+    val ends: String? = null,
+    val url: String? = null,
+) {
+    /**
+     * "⚠ High Surf Advisory · north facing shores · until 18:00" (the date
+     * too when it ends another day: "until 12-04 06:00").
+     */
+    fun line(now: Instant): String {
+        val parts = mutableListOf("⚠ $event")
+        shores?.takeIf { it.isNotEmpty() }?.let { parts += it.joinToString(", ") }
+        val e = ends
+        val d = e?.let { FeedTime.instant(it) }
+        if (e != null && d != null) {
+            val day = RunClock.day(d)
+            parts += "until " + (if (day == RunClock.day(now)) "" else day.drop(5) + " ") + FeedTime.clock(e)
+        }
+        return parts.joinToString(" · ")
+    }
 }
 
 @Serializable

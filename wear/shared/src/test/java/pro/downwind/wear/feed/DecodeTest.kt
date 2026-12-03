@@ -29,6 +29,21 @@ class DecodeTest {
     }
 
     @Test
+    fun surfAlertLine() {
+        val a = FeedClient.json.decodeFromString(
+            SurfAlert.serializer(),
+            """{"event": "High Surf Advisory", "warning": false, "shores": ["north facing shores"], "ends": "2026-12-03T18:00:00-10:00"}""",
+        )
+        val morning = FeedTime.instant("2026-12-03T08:00:00-10:00")!!
+        assertEquals("⚠ High Surf Advisory · north facing shores · until 18:00", a.line(morning))
+        val dayBefore = FeedTime.instant("2026-12-02T19:00:00-10:00")!!
+        assertEquals("⚠ High Surf Advisory · north facing shores · until 12-03 18:00", a.line(dayBefore))
+        val f = SpotFeed(Spot.MALIKO, "Maliko", "2026-12-03T08:00:00-10:00", emptyList(), alerts = listOf(a))
+        assertEquals(1, f.alerts(morning).size)
+        assertEquals(0, f.alerts(FeedTime.instant("2026-12-03T19:00:00-10:00")!!).size)
+    }
+
+    @Test
     fun maliko() {
         val f = fixture("maliko")
         assertEquals("hookipa", f.lead?.site)

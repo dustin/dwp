@@ -259,6 +259,7 @@ private fun Browse(store: Store, ui: UiState, onStart: () -> Unit) {
                         pick?.spot?.let { ui.feeds[it]?.people },
                         ui.now,
                         ui.status,
+                        pick?.spot?.let { ui.feeds[it]?.alerts(ui.now) } ?: emptyList(),
                         onStart,
                     )
                 }

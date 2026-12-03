@@ -45,6 +45,8 @@ data class OutRider(
     val ended: Double? = null,
     /** The last minute or so of points, oldest first. */
     val recent: List<Pt> = emptyList(),
+    /** A replay of a run that started then (epoch seconds; 0 if unknown); null for a real run. */
+    val replayOf: Double? = null,
 ) {
     @Serializable
     data class Pt(val t: Double, val lat: Double, val lon: Double, val spd: Double? = null, val hr: Int? = null)
@@ -103,7 +105,10 @@ data class OutBoard(
             }
             val last = pts.lastOrNull()
             if (last != null) pts.removeAll { last.t - it.t > KEEP }
-            val r = r0.copy(ended = s.ended, started = s.started ?: r0.started, recent = pts)
+            val r = r0.copy(
+                ended = s.ended, started = s.started ?: r0.started, recent = pts,
+                replayOf = s.replay?.let { it.started ?: 0.0 },
+            )
             after = maxOf(after, r.latest?.t ?: 0.0)
             if (r.latest != null) r else null
         }
@@ -112,7 +117,7 @@ data class OutBoard(
 
     /**
      * Rows for the list: everyone but `me` (rider name), live ones nearest
-     * first, then the ones that ended.
+     * first, then the ones that ended, then replays (nobody's out there).
      */
     fun rows(here: Pair<Double, Double>?, now: Double, me: String?, beaches: List<Beach>): List<OutRow> =
         riders.filter { it.rider != me }.mapNotNull { r ->
@@ -126,8 +131,9 @@ data class OutBoard(
                 place = place.first, toward = place.second, speed = r.speed, hr = p.hr,
                 age = maxOf(0.0, now - p.t), ended = r.ended != null,
                 minutesOut = r.started?.let { ((p.t - it) / 60).toInt() },
+                replayOf = r.replayOf,
             )
-        }.sortedWith(compareBy<OutRow> { it.ended }.thenBy { it.meters ?: Double.POSITIVE_INFINITY }.thenBy { it.rider })
+        }.sortedWith(compareBy<OutRow> { it.replayOf != null }.thenBy { it.ended }.thenBy { it.meters ?: Double.POSITIVE_INFINITY }.thenBy { it.rider })
 }
 
 /** A rider as the watch shows them from here. */
@@ -143,12 +149,31 @@ data class OutRow(
     val age: Double,
     val ended: Boolean,
     val minutesOut: Int?,
+    /** A replay of a run that started then (epoch seconds; 0 if unknown); null for a real run. */
+    val replayOf: Double? = null,
 ) {
+    /** Dimmed in the list: ended, or a replay. */
+    val faded: Boolean get() = ended || replayOf != null
+
+    /** "Replay of 2026-12-02 14:05" (the original run's start, local time), or null for a real run. */
+    fun replay(zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): String? {
+        val t = replayOf ?: return null
+        if (t <= 0) return "Replay"
+        return "Replay of " + java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+            .format(java.time.Instant.ofEpochSecond(t.toLong()).atZone(zone))
+    }
+
+    private fun replayed(s: String) = replay()?.let { "$it · $s" } ?: s
+
+    /** "passing Ka'a, toward Kanaha", or "ended, at Kanaha"; replays say so first. */
+    val placeLine: String
+        get() = replayed(listOfNotNull(if (ended) "ended, $place" else place, toward?.takeIf { !ended }?.let { "toward $it" }).joinToString(", "))
+
     /** "passing Ka'a · 24 km/h", or "ended, at Kanaha · 6 min ago". */
     val line: String
         get() {
-            if (ended) return "ended, $place · ${OutText.age(age)} ago"
-            val parts = mutableListOf(place)
+            if (ended) return replayed("ended, $place · ${OutText.age(age)} ago")
+            val parts = listOfNotNull(replay(), place).toMutableList()
             speed?.let { parts += String.format(Locale.US, "%.0f km/h", it * 3.6) }
             if (age > 60) parts += "${OutText.age(age)} ago"
             return parts.joinToString(" · ")

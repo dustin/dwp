@@ -39,6 +39,7 @@ import pro.downwind.wear.feed.ForecastDay
 import pro.downwind.wear.feed.ForecastHour
 import pro.downwind.wear.feed.Freshness
 import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.SurfAlert
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Station
 import pro.downwind.wear.feed.TideInfo
@@ -101,6 +102,20 @@ fun StatusLine(status: FetchStatus) {
     }
 }
 
+/** Surf alerts in force, one line each: red for a warning, orange for an advisory. */
+@Composable
+fun AlertLines(alerts: List<SurfAlert>, now: Instant) {
+    if (alerts.isEmpty()) return
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        alerts.forEach { a ->
+            Text(
+                a.line(now), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+                color = if (a.warning == true) BadColor else Color(0xFFF59E0B),
+            )
+        }
+    }
+}
+
 @Composable
 fun SpotPage(spot: Spot, feed: SpotFeed?, now: Instant, status: FetchStatus) {
     val listState = rememberScalingLazyListState()
@@ -119,6 +134,8 @@ fun SpotPage(spot: Spot, feed: SpotFeed?, now: Instant, status: FetchStatus) {
         } else {
             // Off screen for a while: dim until the refresh lands.
             val dim = if (status.behind && status.loading) 0.4f else 1f
+            val alerts = feed.alerts(now)
+            if (alerts.isNotEmpty()) item { AlertLines(alerts, now) }
             item { Box(Modifier.alpha(dim)) { NowSection(feed, now) } }
             item { Divider() }
             item { RunCard(spot, feed.people, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
