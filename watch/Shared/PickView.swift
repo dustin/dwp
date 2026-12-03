@@ -21,6 +21,10 @@ struct PickView: View {
             if let p = pick, let label = p.label, let w = p.window {
                 Text(label).font(.system(size: 28, weight: .semibold, design: .rounded))
                 Text("\(FeedTime.clock(w.from))–\(FeedTime.clock(w.to))").font(.headline)
+                if let s = p.surf, !s.isEmpty {
+                    Text("⚠ " + s.joined(separator: ", ") + " here too").font(.footnote.weight(.semibold))
+                        .foregroundStyle(.orange)
+                }
                 HStack(spacing: 4) {
                     Text("~\(kn(w.peak)) kn\(p.peakDir.map { " \($0)°" } ?? "")")
                     ClassBadge(p.peakClass)
@@ -42,6 +46,14 @@ struct OtherLine: View {
     let option: PickOption
 
     var body: some View {
+        line
+        if let s = option.surf, !s.isEmpty {
+            Text("⚠ \(option.label) has a " + s.joined(separator: ", ")).font(.footnote.weight(.semibold))
+                .foregroundStyle(.orange)
+        }
+    }
+
+    @ViewBuilder private var line: some View {
         if let w = option.window {
             Text("\(option.label) \(FeedTime.clock(w.from))–\(FeedTime.clock(w.to)), ~\(kn(w.peak)) kn")
                 .font(.footnote).foregroundStyle(.secondary)

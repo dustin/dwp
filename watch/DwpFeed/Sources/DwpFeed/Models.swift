@@ -288,6 +288,8 @@ public struct Pick: Codable, Sendable {
     public var peakClass: WindClass?
     /// The other spots, each with its own window (nil when not rideable).
     public var others: [PickOption]
+    /// Surf alerts on this spot's shores it was picked despite (none in older feeds).
+    public var surf: [String]?
 
     /// Whether it's for the Hawaii day `now` is in.
     public func isToday(_ now: Date) -> Bool {
@@ -304,6 +306,8 @@ public struct PickOption: Codable, Sendable, Identifiable {
     public var window: RideWindow?
     public var peakDir: Int?
     public var peakClass: WindClass?
+    /// Surf alerts on its shores: often why it was passed over.
+    public var surf: [String]?
 
     public var id: String { spot.rawValue }
 }
