@@ -225,6 +225,6 @@ public enum Geo {
 
     public static func distance(_ m: Double) -> (String, String) {
         guard m.isFinite, m >= 0 else { return ("--", "") }
-        m < 1000 ? ("\(Int((m / 10).rounded()) * 10)", "m") : (String(format: m < 10_000 ? "%.1f" : "%.0f", m / 1000), "km")
+        return m < 1000 ? ("\(Int((m / 10).rounded()) * 10)", "m") : (String(format: m < 10_000 ? "%.1f" : "%.0f", m / 1000), "km")
     }
 }
