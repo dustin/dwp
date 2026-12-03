@@ -46,6 +46,7 @@ LIVE_HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
                 "Cache-Control: public, max-age=30"]
 WATCH_EVERY = 60
 FORECAST_EVERY = 1800
+ALERTS_EVERY = 300  # live/surf-alerts polls the NWS every 10 minutes
 BUOY_EVERY = 600
 # The watch and phone apps' run event log (dwp-api), for who's going.
 EVENTS_DB = os.environ.get("DWP_EVENTS_DB")
@@ -205,6 +206,25 @@ class Tides(Every):
             return None
 
 
+class Alerts(Every):
+    """Maui's surf alerts, live/alerts.json as live/surf-alerts keeps it
+    (over the CDN). Read as {"alerts": [...]}, so an empty list still
+    replaces the last read; a failed read keeps it."""
+
+    every = ALERTS_EVERY
+
+    def keys(self):
+        return {"maui"}
+
+    def read(self, key, now):
+        body = fetch(f"{FORECAST_BASE}live/alerts.json", timeout=30)
+        try:
+            return body and {"alerts": json.loads(body)["alerts"]}
+        except (ValueError, KeyError, TypeError) as e:
+            log(f"alerts: {e!r}")
+            return None
+
+
 def people(path, now):
     """{spot: run_events.counts} for today's (HST) runs from the apps' event
     log, or {} without one."""
@@ -231,7 +251,7 @@ def _people(path, now):
 def write_watch(weather, sources, dry_run=False):
     """The watch files, from what live/wind.json has plus the forecast,
     buoys and tides."""
-    forecasts, buoys, tides = sources
+    forecasts, buoys, tides, alerts = sources
     with weather.lock:
         extra = {k: dict(v) for k, v in weather.extra.items()}
         rating = weather.rating and dict(weather.rating)
@@ -239,7 +259,8 @@ def write_watch(weather, sources, dry_run=False):
         cams = {k: dict(v) for k, v in weather.cams.items()}
     files = watch_feed.build(weather.recent(), extra, rating, forecasts.get(), time.time(),
                              buoys=buoys.get(), tides=tides.get(),
-                             motion=motion, cams=cams, people=people(EVENTS_DB, time.time()))
+                             motion=motion, cams=cams, people=people(EVENTS_DB, time.time()),
+                             alerts=(alerts.get().get("maui") or {}).get("alerts"))
     for key, obj in files.items():
         upload(key, obj, dry_run)
 
@@ -247,7 +268,7 @@ def write_watch(weather, sources, dry_run=False):
 def write_live(weather, dry_run=False):
     """Replace LIVE_KEY with weather's last 24 hours within LIVE_EVERY
     seconds of each new reading, and the watch files every WATCH_EVERY."""
-    sources, watched = (Forecasts(), Buoys(), Tides()), 0
+    sources, watched = (Forecasts(), Buoys(), Tides(), Alerts()), 0
     while True:
         weather.changed.wait()
         weather.changed.clear()

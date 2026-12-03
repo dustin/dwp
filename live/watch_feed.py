@@ -2,7 +2,7 @@
 
 live-wind writes, at most every WATCH_EVERY seconds:
 
-    live/watch/kihei.json    Kīhei station (+ Wailea), rating, forecast, tide
+    live/watch/kihei.json    Kīhei station (+ Wailea), rating, forecast, tide, surf alerts
     live/watch/maliko.json   Hoʻokipa (+ Kanaha), rating, forecast, tide, buoys
     live/watch/summary.json  each spot's lead reading and the rating, for a
                              best-bet complication
@@ -404,12 +404,31 @@ def pick(forecasts, now):
     return obj
 
 
-def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None, people=None):
+def surf_alerts(alerts, spot, now):
+    """The NWS High Surf Advisories / Warnings in force for a spot, from
+    live/alerts.json (live/surf-alerts): [{event, warning, headline, what,
+    shores, ends, url}], ends as an HST time or null."""
+    out = []
+    for a in alerts or []:
+        try:
+            ends = datetime.fromisoformat(a["ends"]).timestamp() if a.get("ends") else None
+        except ValueError:
+            ends = None
+        if spot not in (a.get("spots") or []) or (ends is not None and ends <= now):
+            continue
+        out.append({"event": a.get("event"), "warning": "warning" in (a.get("event") or "").lower(),
+                    "headline": a.get("headline"), "what": a.get("what"), "shores": a.get("shores") or [],
+                    "ends": hst(ends) if ends is not None else None, "url": a.get("url")})
+    return out
+
+
+def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None, people=None,
+          alerts=None):
     """{key: object} for every watch file. recent is Weather.recent(),
     extra Weather.extra, rating Weather.rating, forecasts {site: rows},
     buoys {site: (swell rows, partition rows)}, tides {station: extremes},
     motion and cams Weather.motion and Weather.cams, people {spot:
-    run_events.counts} for today's runs."""
+    run_events.counts} for today's runs, alerts live/alerts.json's alerts."""
     buoys, tides, motion, cams, people = buoys or {}, tides or {}, motion or {}, cams or {}, people or {}
     files, summary = {}, {"updated": hst(now), "spots": {}}
     for spot, s in SPOTS.items():
@@ -427,12 +446,14 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
         if s.get("water"):
             obj["water"] = water(s["water"], motion.get(s["water"]), cams.get(s["water"]))
         obj["people"] = people.get(spot) or {"runs": []}
+        obj["alerts"] = surf_alerts(alerts, spot, now)
         files[f"live/watch/{spot}.json"] = obj
         first = stations[0] if stations and stations[0]["site"] == s["stations"][0] else None
         summary["spots"][spot] = {
             "label": s["label"],
             "now": first and {k: first[k] for k in ("stamp", "avg", "gust", "dir", "class")},
             "rating": obj["rating"],
+            "alerts": [a["event"] for a in obj["alerts"]],
         }
     summary["pick"] = pick({spot: files[f"live/watch/{spot}.json"]["forecast"] for spot in SPOTS}, now)
     summary["best"] = next((k for k, v in summary["spots"].items() if v["rating"] and v["rating"]["best"]), None)
