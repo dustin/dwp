@@ -11,6 +11,10 @@
 # other Instruments choices. DWP_SWIPE_ROUNDS: times across and back (default 3).
 set -euo pipefail
 cd "$(dirname "$0")"
+# xctrace colors its logs (dark grey) and doesn't always reset: strip colors
+# from what's shown, and reset the terminal when done.
+plain() { sed $'s/\x1b\\[[0-9;]*m//g'; }
+trap 'printf "\033[0m"' EXIT
 ./gen
 sim="${DWP_WATCH_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *Apple Watch .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
 case "$sim" in
@@ -46,14 +50,14 @@ echo "profile: recording pid $pid for ${record} s, ${rounds} rounds across the p
 xcrun xctrace record --template "${DWP_TEMPLATE:-Time Profiler}" --instrument "${DWP_INSTRUMENT:-SwiftUI}" \
   --device "$sim" --attach "$pid" --output build/swipe.trace --time-limit "${record}s" \
   --no-prompt > build/swipe-record.log 2>&1 || true
-grep -E "Attaching|Error|error|failed" build/swipe-record.log || true
+plain < build/swipe-record.log | grep -E "Attaching|Error|error|failed" || true
 xcrun simctl terminate "$sim" pro.downwind.app.watch 2>/dev/null || true
-[ -d build/swipe.trace ] || { echo "profile: no trace; Instruments said:" >&2; cat build/swipe-record.log >&2; exit 1; }
+[ -d build/swipe.trace ] || { echo "profile: no trace; Instruments said:" >&2; plain < build/swipe-record.log >&2; exit 1; }
 # Function names for our code: the recording only has addresses.
 xcrun xctrace symbolicate --input build/swipe.trace --dsym "$app.dSYM" \
   --output build/swipe-sym.trace > build/swipe-sym.log 2>&1 \
   && rm -rf build/swipe.trace && mv build/swipe-sym.trace build/swipe.trace \
-  || { echo "profile: couldn't symbolicate, addresses only:"; tail -5 build/swipe-sym.log; }
+  || { echo "profile: couldn't symbolicate, addresses only:"; plain < build/swipe-sym.log | tail -5; }
 mkdir -p build/swipe-export
 xcrun xctrace export --input build/swipe.trace --toc > build/swipe-export/toc.xml
 python3 profile-summary.py build/swipe.trace build/swipe-export
