@@ -138,6 +138,19 @@ class PushTest(unittest.TestCase):
         self.tick(T0 + 20)
         self.assertEqual([t for _, t in self.sent], ["Replay: Walter's run at Maliko"])
 
+    def test_replays_skip_the_restart_rule(self):
+        self.register(self.fan)
+        self.live(self.walter, range(0, 10), ended=True)
+        self.db.execute("UPDATE live_sessions SET replay_of = 'gpx:run.gpx'")
+        self.tick(T0 + 20)
+        self.assertEqual([t for _, t in self.sent], ["Replay: Walter's run at Maliko",
+                                                     "Replay of Walter's run at Maliko ended"])
+        # played again a minute later: notifies again
+        lv.accept(self.db, *batch(self.walter, range(60, 70), sid=S2, ended=True), now=T0 + 71)
+        self.db.execute("UPDATE live_sessions SET replay_of = 'gpx:run.gpx', started = ? WHERE id = ?", (T0 + 60, S2))
+        self.tick(T0 + 80)
+        self.assertEqual(len(self.sent), 2)
+
 
 class JwtTest(unittest.TestCase):
     def test_es256_token_verifies(self):

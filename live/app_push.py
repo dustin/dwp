@@ -21,7 +21,9 @@ What gets sent, checked every TICK seconds by the sender thread in dwp-api:
   the same rule as the bot's 🏁 posts), and no new session from that rider
   started within RESTART: the run, counted from the first session of the
   chain, is over.
-- never to the rider's own devices; replays say they're replays.
+- never to the rider's own devices. Replays say they're replays, and the
+  restart rule leaves them out (Dustin, for testing): each replay's start and
+  end notify at once, and real runs and replays never carry each other on.
 - each (session, kind) once (push_sent), whatever happens to the sends; an
   event older than LATE is marked sent without sending, so a sender that
   was off never floods anyone with old news.
@@ -108,8 +110,10 @@ def _chain_start(db, s):
     """When the run that session s carries on began: walk back through the
     rider's sessions that each started within RESTART of the last ending."""
     start, seen = s["started"], {s["id"]}
+    if s["replay_of"] is not None:
+        return start
     while True:
-        prev = db.execute("SELECT id, started FROM live_sessions WHERE rider = ? AND id NOT IN (%s)"
+        prev = db.execute("SELECT id, started FROM live_sessions WHERE rider = ? AND replay_of IS NULL AND id NOT IN (%s)"
                           " AND started < ? AND coalesce(ended, last, started) >= ? ORDER BY started DESC LIMIT 1"
                           % ",".join("?" * len(seen)), (s["rider"], *seen, start, start - RESTART)).fetchone()
         if not prev:
@@ -130,19 +134,21 @@ def due(db, now=None):
                       " ORDER BY s.started").fetchall()
     for s in rows:
         handled = {r[0] for r in db.execute("SELECT kind FROM push_sent WHERE session = ?", (s["id"],))}
+        replay = s["replay_of"] is not None
         if "started" not in handled:
-            carries_on = db.execute(
-                "SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND started < ?"
+            carries_on = not replay and db.execute(
+                "SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND replay_of IS NULL AND started < ?"
                 " AND coalesce(ended, last, started) >= ?",
                 (s["rider"], s["id"], s["started"], s["started"] - RESTART)).fetchone()
             at = s["started"]
             out.append({"kind": "started", "s": s, "at": at, "skip": bool(carries_on) or at < now - LATE})
         if "ended" not in handled:
             end = s["ended"] if s["ended"] is not None else (s["last"] if s["last"] < now - ACTIVE else None)
-            if end is None or now < end + RESTART:
+            if end is None or now < end + (0 if replay else RESTART):
                 continue  # still going, or wait to see whether it carries on
-            later = db.execute("SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND started > ?"
-                               " AND started <= ?", (s["rider"], s["id"], s["started"], end + RESTART)).fetchone()
+            later = not replay and db.execute(
+                "SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND replay_of IS NULL AND started > ?"
+                " AND started <= ?", (s["rider"], s["id"], s["started"], end + RESTART)).fetchone()
             out.append({"kind": "ended", "s": s, "at": end, "skip": bool(later) or end < now - LATE})
     return out
 
