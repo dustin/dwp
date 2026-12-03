@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "pro.downwind.phone"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         // The same id and key as the Wear OS app: the Wearable Data Layer
