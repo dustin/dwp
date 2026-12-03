@@ -159,6 +159,61 @@ class PushTest(unittest.TestCase):
         self.assertEqual(len(self.sent), 2)
 
 
+class FcmTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.db = rv.connect(os.path.join(self.dir.name, "events.sqlite"))
+        self.fan = Device()
+
+    def tearDown(self):
+        self.db.close()
+        self.dir.cleanup()
+
+    def test_fcm_token_kept_as_is(self):
+        tok = "dQw4w9WgXcQ:APA91bH-Ab_Cd" + "x" * 140
+        body = {"platform": "fcm", "app": "pro.downwind.app", "token": tok, "riders": "all",
+                "started": True, "ended": False}
+        ap.register(self.db, *signed(self.fan, body), now=T0)
+        self.assertEqual(self.db.execute("SELECT token, platform FROM push_devices").fetchone()[:], (tok, "fcm"))
+        with self.assertRaises(rv.Refused):
+            ap.register(self.db, *signed(self.fan, {**body, "token": "bad token!"}), now=T0)
+
+    def test_senders_route_by_platform(self):
+        got = []
+        s = ap.Senders(apns=lambda d, m: got.append(("apns", d["platform"])) or "ok",
+                       fcm=lambda d, m: got.append(("fcm", d["platform"])) or "ok")
+        for p in ("apns", "apns-sandbox", "fcm"):
+            self.assertEqual(s({"platform": p}, {}), "ok")
+        self.assertEqual(got, [("apns", "apns"), ("apns", "apns-sandbox"), ("fcm", "fcm")])
+        self.assertEqual(ap.Senders(apns=lambda d, m: "ok")({"platform": "fcm"}, {}), "failed")
+        self.assertFalse(ap.Senders())
+
+    def test_fcm_body_is_data_only_strings(self):
+        msg = {"title": "Walter started a run", "body": "Tap to follow live.",
+               "data": {"kind": "started", "rider": "walter", "session": S1, "replay": False, "url": "u"}}
+        b = ap.FCM.body({"token": "t"}, msg)["message"]
+        self.assertNotIn("notification", b)
+        self.assertEqual(b["data"]["replay"], "0")
+        self.assertTrue(all(isinstance(v, str) for v in b["data"].values()))
+        self.assertEqual(b["android"]["priority"], "high")
+
+    def test_rs256_assertion_verifies(self):
+        import base64
+        import json
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding, rsa
+        f = ap.FCM.__new__(ap.FCM)
+        f.key, f.email, f.token_uri = rsa.generate_private_key(public_exponent=65537, key_size=2048), \
+            "sender@p.iam.gserviceaccount.com", "https://oauth2.googleapis.com/token"
+        head, claims, sig = f.assertion(T0).split(".")
+
+        def unb64(s):
+            return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+        c = json.loads(unb64(claims))
+        self.assertEqual((c["iss"], c["aud"], c["exp"] - c["iat"]), (f.email, f.token_uri, 3600))
+        f.key.public_key().verify(unb64(sig), f"{head}.{claims}".encode(), padding.PKCS1v15(), hashes.SHA256())
+
+
 class JwtTest(unittest.TestCase):
     def test_es256_token_verifies(self):
         import base64

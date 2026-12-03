@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    // google-services.json (Firebase project downwindpro-947d7): FCM for live run alerts.
+    id("com.google.gms.google-services")
 }
 
 android {
@@ -63,6 +65,9 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
     // Runs saved to Health Connect, as the Apple Watch saves them to Apple Health.
     implementation("androidx.health.connect:connect-client:1.1.0")
+    // Live run alerts (LiveAlerts.kt).
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
     // The live map: satellite raster tiles, no key.
     implementation("org.maplibre.gl:android-sdk:11.8.0")
 

@@ -5,9 +5,10 @@ when a live session (app_live.py) starts or ends.
     POST /v1/push  {key, platform, app, token, riders, started, ended,
                    replays} -> {ok, riders, started, ended, replays}
 
-Signed with the device's key like the run events. platform is "apns" or
-"apns-sandbox" (a debug build), app the bundle id the token belongs to
-(the iPhone or the watch app), riders "all" or a list of rider names,
+Signed with the device's key like the run events. platform is "apns",
+"apns-sandbox" (a debug build) or "fcm" (Android, dwp #48), app the bundle
+id the token belongs to (the iPhone or the watch app; pro.downwind.app on
+Android), riders "all" or a list of rider names,
 started / ended whether to notify on each, replays whether replays
 (live/dwp-live-replay) count too (off unless asked for). token null (or both switches
 off) unregisters the device. Any device can register; it needn't be
@@ -29,8 +30,12 @@ What gets sent, checked every TICK seconds by the sender thread in dwp-api:
   event older than LATE is marked sent without sending, so a sender that
   was off never floods anyone with old news.
 
-APNs answers 410 or BadDeviceToken for a token that's gone: that device is
-dropped.
+APNs answers 410 or BadDeviceToken, FCM UNREGISTERED, for a token that's
+gone: that device is dropped.
+
+FCM messages are data only (no "notification"): the Android app always
+builds the alert itself, so a tap opens the live map on the rider and the
+app decides whether the watch shows it (apps/android/phone LiveAlerts.kt).
 """
 
 import json
@@ -41,7 +46,7 @@ from run_events import Refused, person_of, verify
 
 MAX_BODY = 8 * 1024
 MAX_RIDERS = 50
-PLATFORMS = ("apns", "apns-sandbox")
+PLATFORMS = ("apns", "apns-sandbox", "fcm")
 APPS = ("pro.downwind.app", "pro.downwind.app.watch")
 RESTART = 5 * 60   # a new session this soon after the last one carries the run on
 LATE = 30 * 60     # older news than this is never sent
@@ -55,7 +60,7 @@ PUSH_COLUMNS = {"replays": "INTEGER NOT NULL DEFAULT 0"}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (app_push.py)
   person TEXT PRIMARY KEY,                 -- the device (hash of its key)
-  platform TEXT NOT NULL,                  -- apns, apns-sandbox
+  platform TEXT NOT NULL,                  -- apns, apns-sandbox, fcm
   app TEXT NOT NULL,                       -- bundle id: the APNs topic
   token TEXT NOT NULL,
   riders TEXT,                             -- JSON list of riders; null: everyone
@@ -89,11 +94,17 @@ def register(db, body, sig_b64, now=None):
     if token is None or not (started or ended):
         db.execute("DELETE FROM push_devices WHERE person = ?", (person,))
         return {"ok": True, "riders": None, "started": False, "ended": False, "replays": False}
-    if not isinstance(token, str) or not 8 <= len(token) <= 400 or not token.isalnum():
-        raise Refused("token is the push token as hex")
     platform, app = req.get("platform"), req.get("app")
     if platform not in PLATFORMS:
         raise Refused(f"platform is one of {', '.join(PLATFORMS)}")
+    if platform == "fcm":  # FCM registration tokens: case matters, and they have : - _
+        if not isinstance(token, str) or not 8 <= len(token) <= 400 or \
+                not all(c.isascii() and (c.isalnum() or c in ":-_") for c in token):
+            raise Refused("token is the FCM registration token")
+    else:
+        if not isinstance(token, str) or not 8 <= len(token) <= 400 or not token.isalnum():
+            raise Refused("token is the push token as hex")
+        token = token.lower()
     if app not in APPS:
         raise Refused(f"app is one of {', '.join(APPS)}")
     riders = req.get("riders", "all")
@@ -108,7 +119,7 @@ def register(db, body, sig_b64, now=None):
                " app = excluded.app, token = excluded.token, riders = excluded.riders,"
                " started = excluded.started, ended = excluded.ended, updated = excluded.updated,"
                " replays = excluded.replays",
-               (person, platform, app, token.lower(), None if riders == "all" else json.dumps(riders),
+               (person, platform, app, token, None if riders == "all" else json.dumps(riders),
                 int(started), int(ended), now, int(replays)))
     return {"ok": True, "riders": riders, "started": started, "ended": ended, "replays": replays}
 
@@ -281,8 +292,100 @@ class APNs:
         return "failed"
 
 
+class FCM:
+    """Sends to Android over FCM HTTP v1 with a Firebase service account key
+    (the JSON file): an OAuth token from Google, kept until near its end."""
+
+    SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
+
+    def __init__(self, key_file, log=print):
+        from cryptography.hazmat.primitives.serialization import load_pem_private_key
+        import httpx
+        with open(key_file) as f:
+            sa = json.load(f)
+        self.email, self.project = sa["client_email"], sa["project_id"]
+        self.token_uri = sa.get("token_uri", "https://oauth2.googleapis.com/token")
+        self.key = load_pem_private_key(sa["private_key"].encode(), password=None)
+        self.log = log
+        self.client = httpx.Client(timeout=10)
+        self.access, self.access_until = None, 0
+
+    def assertion(self, now):
+        """The signed JWT (RS256) traded for an access token."""
+        import base64
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import padding
+
+        def b64(b):
+            return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+        head = b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+        claims = b64(json.dumps({"iss": self.email, "scope": self.SCOPE, "aud": self.token_uri,
+                                 "iat": int(now), "exp": int(now) + 3600}).encode())
+        sig = self.key.sign(f"{head}.{claims}".encode(), padding.PKCS1v15(), hashes.SHA256())
+        return f"{head}.{claims}.{b64(sig)}"
+
+    def token(self):
+        now = time.time()
+        if self.access and now < self.access_until:
+            return self.access
+        r = self.client.post(self.token_uri, data={
+            "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": self.assertion(now)})
+        r.raise_for_status()
+        j = r.json()
+        self.access, self.access_until = j["access_token"], now + int(j.get("expires_in", 3600)) - 300
+        return self.access
+
+    @staticmethod
+    def body(device, msg):
+        """The v1 message: data only (strings), high priority, gone once it's old news."""
+        d = msg["data"]
+        data = {"title": msg["title"], "body": msg["body"],
+                **{k: (("1" if v else "0") if isinstance(v, bool) else str(v)) for k, v in d.items()}}
+        return {"message": {"token": device["token"], "data": data, "android": {
+            "priority": "high", "ttl": f"{LATE}s", "collapse_key": f"{d['session'][:40]}-{d['kind']}"}}}
+
+    def __call__(self, device, msg):
+        try:
+            r = self.client.post(f"https://fcm.googleapis.com/v1/projects/{self.project}/messages:send",
+                                 json=self.body(device, msg), headers={"authorization": f"Bearer {self.token()}"})
+        except Exception as e:  # network trouble (or the token): this one is lost, the next tick goes on
+            self.log(f"push to {device['person'][:8]} failed: {e}")
+            return "failed"
+        if r.status_code == 200:
+            return "ok"
+        if r.status_code == 401:
+            self.access = None  # take a new access token next time
+        why, text = "", ""
+        try:
+            err = r.json().get("error", {})
+            text = err.get("message", "")
+            why = next((x.get("errorCode", "") for x in err.get("details", []) if "errorCode" in x), err.get("status", ""))
+        except (ValueError, AttributeError):
+            pass
+        self.log(f"push to {device['person'][:8]}: {r.status_code} {why} {text}".rstrip())
+        if why in ("UNREGISTERED", "SENDER_ID_MISMATCH") or \
+                (why == "INVALID_ARGUMENT" and "registration token" in text.lower()):
+            return "gone"
+        return "failed"
+
+
+class Senders:
+    """Sends each device's alert with its platform's sender; a platform with
+    no sender set up fails (the device stays registered)."""
+
+    def __init__(self, apns=None, fcm=None):
+        self.by = {k: v for k, v in (("apns", apns), ("apns-sandbox", apns), ("fcm", fcm)) if v}
+
+    def __bool__(self):
+        return bool(self.by)
+
+    def __call__(self, device, msg):
+        send = self.by.get(device["platform"])
+        return send(device, msg) if send else "failed"
+
+
 def run(db_path, send, log=print):
-    """The sender loop dwp-api runs in a thread when it has an APNs key."""
+    """The sender loop dwp-api runs in a thread when it has an APNs or FCM key."""
     import run_events
     db = run_events.connect(db_path)
     while True:

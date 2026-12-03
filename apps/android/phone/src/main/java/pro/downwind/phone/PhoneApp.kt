@@ -36,6 +36,7 @@ class PhoneApp : Application() {
                 liveElsewhere = { Pairing.watchLive },
             ),
         )
+        LiveAlerts.init(this)
         Pairing.start(this)
         UploadWorker.schedule(this)
     }

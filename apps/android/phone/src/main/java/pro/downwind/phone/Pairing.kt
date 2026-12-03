@@ -36,7 +36,8 @@ import pro.downwind.wear.record.RunPrefs
  *   watch's run arrives (Uploads.accept).
  * - Each run the watch records: into the uploads list (same id).
  * - The gear and the run screen, from here to the watch, whenever either
- *   changes (the latest wins).
+ *   changes (the latest wins), and whether live run alerts are on.
+ * - Live run alerts, as messages to a watch that shows them (LiveAlerts).
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object Pairing {
@@ -127,6 +128,8 @@ object Pairing {
                     req.dataMap.putString("gear", recJson.encodeToString(Gear.serializer(), Gear(g.foils, g.boards)))
                 }
                 req.dataMap.putString("screen", recJson.encodeToString(RunScreen.serializer(), RunPrefs.screen.value))
+                // Live run alerts are on: the watch asks to show notifications (LiveAlerts).
+                req.dataMap.putBoolean("liveAlerts", LiveAlerts.prefs.value.on)
                 Wearable.getDataClient(c).putDataItem(req.asPutDataRequest().setUrgent()).await()
             }
         }

@@ -1,6 +1,10 @@
 package pro.downwind.wear.ui
 
+import android.Manifest
 import android.app.Application
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -72,6 +76,11 @@ import java.time.Instant
 class MainActivity : ComponentActivity() {
     private val store: Store by viewModels()
 
+    /** Live run alerts are on in the phone app: may this watch show them? The answer goes to the phone. */
+    private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+        pro.downwind.wear.Pairing.tellPhone(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch {
@@ -108,6 +117,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (savedInstanceState == null) store.open(intent)
+        if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 && pro.downwind.wear.LiveAlert.wanted(this) &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         setContent { App(store) }
     }
 

@@ -9,7 +9,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <!-- "Run imported" / "Upload failed". -->
+    <!-- "Run imported" / "Upload failed", and live run alerts. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- Runs saved to Health Connect (Health.kt). -->
@@ -87,6 +87,15 @@
             android:name="pro.downwind.wear.record.RecorderService"
             android:exported="false"
             android:foregroundServiceType="location" />
+
+        <!-- Live run alerts and FCM tokens (LiveAlerts.kt). -->
+        <service
+            android:name=".LiveAlertService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
 
         <!-- The watch's id, recording state and recorded runs (Pairing.kt). -->
         <service

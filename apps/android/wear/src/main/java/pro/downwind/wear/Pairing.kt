@@ -6,6 +6,7 @@ import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataItem
 import com.google.android.gms.wearable.DataMapItem
+import com.google.android.gms.wearable.MessageEvent
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
 import com.google.android.gms.wearable.WearableListenerService
@@ -31,7 +32,9 @@ import java.io.File
  *   for it and the watch follows the phone's link; and whether it's
  *   recording (session, live, since), so the phone recording the same run
  *   leaves live to the watch and holds its own copy back.
- * - /dwp/phone (phone → watch): the rider's gear and the run screen setup.
+ * - /dwp/phone (phone → watch): the rider's gear and the run screen setup,
+ *   and whether live run alerts are on (LiveAlert).
+ * - /dwp/alert (phone → watch, a message): one live run alert to show.
  * - /dwp/run/<id> (watch → phone): each recorded run's GPX. The phone lists
  *   it with its uploads and sends it too if the server doesn't have it
  *   (same id, one upload); the watch still sends it itself. The phone
@@ -55,6 +58,7 @@ object Pairing {
             runCatching {
                 val req = PutDataMapRequest.create(WATCH)
                 Runs.get(ctx).deviceId()?.let { req.dataMap.putString("device", it) }
+                req.dataMap.putBoolean("alerts", LiveAlert.canShow(ctx)) // the phone sends live run alerts here
                 val rec = Recorder.ui.value
                 val h = rec.header
                 if (rec.phase == Recorder.Phase.RUNNING && h != null) {
@@ -97,6 +101,7 @@ object Pairing {
     internal fun take(item: DataItem?) {
         if (item == null || item.uri.path != PHONE) return
         val m = DataMapItem.fromDataItem(item).dataMap
+        if (::ctx.isInitialized) LiveAlert.setWanted(ctx, m.getBoolean("liveAlerts", false))
         m.getString("gear")?.let { j -> runCatching { recJson.decodeFromString(Gear.serializer(), j) }.getOrNull() }
             ?.takeIf { it.foils.isNotEmpty() || it.boards.isNotEmpty() }
             ?.let { RunPrefs.take(it) }
@@ -106,8 +111,12 @@ object Pairing {
     }
 }
 
-/** Wakes the watch app when the phone's data item changes. */
+/** Wakes the watch app when the phone's data item changes, or it sends a live run alert. */
 class PairingService : WearableListenerService() {
+    override fun onMessageReceived(e: MessageEvent) {
+        if (e.path == LiveAlert.ALERT) LiveAlert.show(this, e.data)
+    }
+
     override fun onDataChanged(events: DataEventBuffer) {
         events.forEach { e ->
             if (e.type == DataEvent.TYPE_CHANGED) Pairing.take(e.dataItem)

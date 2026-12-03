@@ -32,7 +32,8 @@ let
         --listen ${lib.escapeShellArg cfg.listen} \
         ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} \
         ${lib.optionalString (cfg.readsListen != null) "--reads-listen ${lib.escapeShellArg cfg.readsListen}"} \
-        ${lib.optionalString (cfg.apns.keyFile != null) "--apns-key-file ${lib.escapeShellArg cfg.apns.keyFile} --apns-key-id ${lib.escapeShellArg cfg.apns.keyId} --apns-team-id ${lib.escapeShellArg cfg.apns.teamId}"} "$@"
+        ${lib.optionalString (cfg.apns.keyFile != null) "--apns-key-file ${lib.escapeShellArg cfg.apns.keyFile} --apns-key-id ${lib.escapeShellArg cfg.apns.keyId} --apns-team-id ${lib.escapeShellArg cfg.apns.teamId}"} \
+        ${lib.optionalString (cfg.fcm.keyFile != null) "--fcm-key-file ${lib.escapeShellArg cfg.fcm.keyFile}"} "$@"
     '';
   };
   # Plays a recent live session or a GPX again as a marked replay.
@@ -95,6 +96,11 @@ in
         default = lib.removeSuffix "\n" (builtins.readFile ../apps/apple/TEAM);
         description = "The Apple developer Team ID (apps/apple/TEAM).";
       };
+    };
+    fcm.keyFile = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = "Firebase service account key (JSON) for live run notifications on Android (app_push.py FCM). Null: Android devices can still register, nothing is sent to them.";
     };
     rcloneConfig = mkOption {
       type = types.nullOr types.str;

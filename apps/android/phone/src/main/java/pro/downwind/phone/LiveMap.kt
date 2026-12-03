@@ -169,7 +169,7 @@ private fun geojson(trails: List<LiveTrails.Trail>, now: Double, me: Pair<Double
 }
 
 @Composable
-fun LiveMapScreen(openRider: (String) -> Unit) {
+fun LiveMapScreen(focus: String? = null, openRider: (String) -> Unit) {
     val context = LocalContext.current
     val out by OutNow.ui.collectAsState()
     var tick by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1000.0) }
@@ -216,7 +216,12 @@ fun LiveMapScreen(openRider: (String) -> Unit) {
                 val (lines, points) = geojson(trails, now, me)
                 (style.getSource("trails") as? GeoJsonSource)?.setGeoJson(lines)
                 (style.getSource("heads") as? GeoJsonSource)?.setGeoJson(points)
-                if (!fitted && trails.isNotEmpty()) {
+                val on = focus?.let { f -> trails.firstOrNull { it.rider.equals(f, ignoreCase = true) } }?.points?.lastOrNull()
+                if (!fitted && on != null) {
+                    // A tapped alert: centred on that rider.
+                    fitted = true
+                    runCatching { m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(on.lat, on.lon), 14.0)) }
+                } else if (!fitted && trails.isNotEmpty()) {
                     fitted = true
                     val all = trails.flatMap { it.points }
                     if (all.size > 1) {

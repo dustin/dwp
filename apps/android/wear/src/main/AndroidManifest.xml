@@ -41,13 +41,18 @@
             </intent-filter>
         </activity>
 
-        <!-- The phone app's gear and run screen (Pairing.kt). -->
+        <!-- The phone app's gear, run screen and live run alerts (Pairing.kt). -->
         <service
             android:name=".PairingService"
             android:exported="true">
             <intent-filter>
                 <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
                 <data android:scheme="wear" android:host="*" android:pathPrefix="/dwp/phone" />
+            </intent-filter>
+            <!-- Live run alerts the phone passes on (LiveAlert.kt). -->
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:scheme="wear" android:host="*" android:pathPrefix="/dwp/alert" />
             </intent-filter>
         </service>
 

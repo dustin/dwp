@@ -78,6 +78,8 @@ sealed interface Screen {
     data object Name : Screen
     data object Start : Screen
     data object Live : Screen
+    /** The live map on one rider: a tapped live run alert. */
+    data class LiveOn(val rider: String) : Screen
     data class Rider(val rider: String) : Screen
     data object Editor : Screen
 }
@@ -107,6 +109,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Recorder.resumeIfNeeded() // a run whose service didn't come back
                 Uploads.kick()
+                LiveAlerts.refresh() // a token can change; an earlier send may be waiting
                 var refreshed = 0L
                 while (isActive) {
                     val runs = Runs.get(this@MainActivity)
@@ -139,9 +142,13 @@ class MainActivity : ComponentActivity() {
         take(intent)
     }
 
-    /** A shared or opened GPX, or a tapped upload notification. */
+    /** A shared or opened GPX, or a tapped upload or live run notification. */
     private fun take(intent: Intent?) {
         intent ?: return
+        intent.getStringExtra(LiveAlerts.EXTRA_RIDER)?.let {
+            incoming.value = Screen.LiveOn(it)
+            return
+        }
         intent.getStringExtra(Uploads.EXTRA_UPLOAD)?.let {
             incoming.value = Screen.Detail(it)
             return
@@ -234,6 +241,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     }
                     Screen.Start -> Framed("Record a run", back) { StartRunScreen { stack.clear() } }
                     Screen.Live -> Framed("Live", back) { LiveMapScreen { stack.add(Screen.Rider(it)) } }
+                    is Screen.LiveOn -> Framed("Live", back) { LiveMapScreen(focus = top.rider) { stack.add(Screen.Rider(it)) } }
                     is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider) }
                     Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
                 }

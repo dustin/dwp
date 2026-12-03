@@ -205,6 +205,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit) {
                 )
             }
         }
+        item { Panel { LiveAlertsCard() } }
         item { Panel { HealthCard() } }
         item { Heading("UPLOADS") }
         if (uploads.uploads.isEmpty()) {
