@@ -42,7 +42,9 @@ public struct OutRider: Codable, Sendable, Identifiable, Equatable {
     /// The last minute or so of points, oldest first: t, lat, lon, spd, hr.
     public var recent: [Pt]
 
-    public var id: String { rider }
+    /// Rider and session: a rider can show twice (a replay beside a real
+    /// run), and a list with two of one id is undefined in SwiftUI.
+    public var id: String { "\(rider)/\(session)" }
     public var isReplay: Bool { replayOf != nil }
 
     public struct Pt: Codable, Sendable, Equatable {
@@ -111,6 +113,7 @@ public struct OutBoard: Codable, Sendable {
 /// A rider as the watch shows them from here.
 public struct OutRow: Sendable, Identifiable, Equatable {
     public var rider: String
+    public var session: String = ""
     public var meters: Double?
     /// From here to them, degrees from north.
     public var bearing: Double?
@@ -124,7 +127,8 @@ public struct OutRow: Sendable, Identifiable, Equatable {
     /// A replay of a run that started then (epoch seconds; 0 if unknown).
     public var replayOf: Double?
 
-    public var id: String { rider }
+    /// Unique even with a replay of the same rider beside the real run.
+    public var id: String { "\(rider)/\(session)" }
 }
 
 extension OutBoard {
@@ -137,7 +141,7 @@ extension OutBoard {
             let moving = (r.speed ?? 0) >= 1
             let place = Beach.describe(lat: p.lat, lon: p.lon, course: moving ? r.course : nil, moving: moving,
                                        beaches: beaches)
-            return OutRow(rider: r.rider,
+            return OutRow(rider: r.rider, session: r.session,
                           meters: here.map { Geo.meters($0.lat, $0.lon, p.lat, p.lon) },
                           bearing: here.map { Geo.bearing($0.lat, $0.lon, p.lat, p.lon) },
                           place: place.here, toward: place.toward, speed: r.speed, hr: p.hr,
@@ -214,10 +218,13 @@ public enum Geo {
     /// "NNE" for 22.5°.
     public static func compass(_ deg: Double) -> String {
         let names = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
-        return names[Int((deg / 22.5).rounded()) % 16]
+        guard deg.isFinite else { return "" }
+        let i = Int((deg / 22.5).rounded()) % 16
+        return names[(i + 16) % 16]
     }
 
     public static func distance(_ m: Double) -> (String, String) {
+        guard m.isFinite, m >= 0 else { return ("--", "") }
         m < 1000 ? ("\(Int((m / 10).rounded()) * 10)", "m") : (String(format: m < 10_000 ? "%.1f" : "%.0f", m / 1000), "km")
     }
 }

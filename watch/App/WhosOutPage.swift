@@ -32,14 +32,14 @@ struct WhosOutPage: View {
                             Text("Finding where you are…").font(.caption2).foregroundStyle(.secondary)
                         }
                         ForEach(rows) { r in
-                            NavigationLink(value: r.rider) { OutRowView(row: r, heading: out.heading) }
+                            NavigationLink(value: r.id) { OutRowView(row: r, heading: out.heading) }
                                 .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 4)
                 }
             }
-            .navigationDestination(for: String.self) { RiderView(rider: $0) }
+            .navigationDestination(for: String.self) { RiderView(id: $0) }
         }
         .onAppear { if active { begin() } }
         .onDisappear { end() }
@@ -98,11 +98,13 @@ private struct OutRowView: View {
 /// One rider, big: which way and how far, where, how fast.
 struct RiderView: View {
     @ObservedObject private var out = WhosOut.shared
-    let rider: String
+    /// The row's id: rider/session.
+    let id: String
+    private var rider: String { String(id.split(separator: "/").first ?? "") }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
-            if let r = out.rows(now: tl.date).first(where: { $0.rider == rider }) {
+            if let r = out.rows(now: tl.date).first(where: { $0.id == id }) {
                 ScrollView {
                     VStack(spacing: 4) {
                         HStack {
