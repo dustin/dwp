@@ -150,5 +150,14 @@ final class RecordingTests: XCTestCase {
         XCTAssertTrue(log.uploads[0].fromWatch)
         log.heard(UploadStatus(id: "A", state: .trial))
         XCTAssertTrue(log.uploads[0].state.settled)
+        XCTAssertEqual(log.trials.map(\.id), ["A"])
+        log.told("A")
+        // Imported later on the server: it moves on, and gets told again.
+        log.heard(UploadStatus(id: "A", state: .queued))
+        XCTAssertEqual(log.uploads[0].state, .queued)
+        log.heard(UploadStatus(id: "A", state: .done, report: UploadReport(text: "ok")))
+        XCTAssertEqual(log.uploads[0].state, .done)
+        XCTAssertEqual(log.untold.map(\.id), ["A"])
+        XCTAssertTrue(log.trials.isEmpty)
     }
 }

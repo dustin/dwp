@@ -114,7 +114,8 @@ final class Uploads: ObservableObject {
         for u in log.unsent {
             if !(await send(u)) { failed = true }
         }
-        if !log.waiting.isEmpty, !(await ask(log.waiting.map(\.id))) {
+        if !log.waiting.isEmpty || !log.trials.isEmpty,
+           !(await ask((log.waiting + log.trials).map(\.id))) {
             failed = true
         }
         tell()

@@ -94,7 +94,7 @@ final class RunUploads: NSObject, ObservableObject {
         if (notLinkedUntil ?? .distantPast) < Date() {
             for u in log.unsent where !running.contains(u.id) { send(u) }
         }
-        if !log.waiting.isEmpty || !log.unsent.isEmpty { await ask() }
+        if !log.waiting.isEmpty || !log.unsent.isEmpty || !log.trials.isEmpty { await ask() }
         prune()
         save()
     }
@@ -179,7 +179,7 @@ final class RunUploads: NSObject, ObservableObject {
         guard !asking, let id = Identity.load() else { return }
         asking = true
         defer { asking = false }
-        let ids = (log.unsent + log.waiting).map(\.id)
+        let ids = (log.unsent + log.waiting + log.trials).map(\.id)
         guard !ids.isEmpty, let body = try? JSONEncoder().encode(StatusAsk(key: id.publicKey, ids: ids)),
               let sig = try? id.key.signature(for: body) else { return }
         var req = URLRequest(url: Self.api.appendingPathComponent("status"))

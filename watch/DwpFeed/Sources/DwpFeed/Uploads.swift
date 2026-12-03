@@ -143,6 +143,9 @@ public struct UploadLog: Codable, Sendable {
     public var untold: [Upload] { uploads.filter { $0.state.settled && !$0.told } }
     /// Phone runs waiting to hear about the watch's.
     public var held: [Upload] { uploads.filter { $0.state == .held } }
+    /// Kept for comparison: still asked about now and then, since the
+    /// server may import one later (then it moves on like any other).
+    public var trials: [Upload] { uploads.filter { $0.state == .trial } }
 
     /// How long a phone run waits for the watch's copy of the same run.
     public static let holdFor: TimeInterval = 3 * 3600
@@ -174,9 +177,11 @@ public struct UploadLog: Codable, Sendable {
     /// an earlier ask can't undo a later one).
     public mutating func heard(_ s: UploadStatus, now: Date = Date()) {
         guard let i = uploads.firstIndex(where: { $0.id == s.id }) else { return }
-        guard Self.rank(s.state) > Self.rank(uploads[i].state) else { return }
+        let promoted = uploads[i].state == .trial && s.state != .trial && Self.rank(s.state) > 0
+        guard promoted || Self.rank(s.state) > Self.rank(uploads[i].state) else { return }
         uploads[i].state = s.state
         uploads[i].report = s.report ?? uploads[i].report
+        if promoted { uploads[i].told = false; uploads[i].finished = nil }  // tell again how it ended
         if s.state.settled { uploads[i].finished = now }
     }
 
