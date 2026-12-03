@@ -189,6 +189,7 @@ object Uploads : RunSink {
     private fun update(f: (UploadLog) -> UploadLog) {
         state.update(f)
         save()
+        Health.sync() // a new run, or a held one let go
     }
 
     // Sending and asking

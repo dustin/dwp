@@ -22,6 +22,7 @@ class PhoneApp : Application() {
         super.onCreate()
         FeedCache.attach(cacheDir)
         Uploads.init(this)
+        Health.init(this)
         RunPrefs.init(this)
         RunPrefs.onChange = { Pairing.sendToWatch(this) }
         LiveSender.init(this)

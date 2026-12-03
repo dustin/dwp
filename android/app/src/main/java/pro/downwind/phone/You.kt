@@ -187,6 +187,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit) {
                 )
             }
         }
+        item { Panel { HealthCard() } }
         item { Heading("UPLOADS") }
         if (uploads.uploads.isEmpty()) {
             item {
@@ -206,6 +207,37 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit) {
                 Text(Uploads.line(u), fontSize = 13.sp)
             }
         }
+    }
+}
+
+/** Saving runs to Health Connect: allow it, or say it's on. */
+@Composable
+private fun HealthCard() {
+    val context = LocalContext.current
+    val status by Health.status.collectAsState()
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.health.connect.client.PermissionController.createRequestPermissionResultContract(),
+    ) { Health.refresh() }
+    LaunchedEffect(Unit) { Health.refresh() }
+    Heading("HEALTH CONNECT")
+    when (status) {
+        Health.Status.ON -> Text("Runs recorded here or on the watch are saved to Health Connect, with their route and heart rate.", fontSize = 14.sp)
+        Health.Status.OFF -> {
+            Text("Save runs recorded here or on the watch to Health Connect, with their route and heart rate.", fontSize = 14.sp, color = Secondary)
+            Button(onClick = { ask.launch(Health.PERMISSIONS) }) { Text("Allow") }
+        }
+        Health.Status.NEEDS_INSTALL -> {
+            Text("Health Connect needs installing or updating to save runs to it.", fontSize = 14.sp, color = Secondary)
+            Button(onClick = {
+                runCatching {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=com.google.android.apps.healthdata&url=healthconnect%3A%2F%2Fonboarding"))
+                            .setPackage("com.android.vending"),
+                    )
+                }
+            }) { Text("Get Health Connect") }
+        }
+        Health.Status.UNAVAILABLE -> Text("Health Connect isn't available on this phone.", fontSize = 14.sp, color = Secondary)
     }
 }
 

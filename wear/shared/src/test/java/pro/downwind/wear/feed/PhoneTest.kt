@@ -72,6 +72,21 @@ class PhoneTest {
     }
 
     @Test
+    fun gpxTrack() {
+        val gpx = """<?xml version="1.0"?><gpx xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"><trk><trkseg>
+            <trkpt lat="20.9" lon="-156.4"><ele>1.5</ele><time>2026-12-02T20:00:00Z</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>131</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+            <trkpt lat="20.91" lon="-156.4"><time>2026-12-02T20:00:01.500Z</time></trkpt>
+            <trkpt lat="20.92" lon="-156.4"></trkpt>
+            </trkseg></trk></gpx>""".toByteArray()
+        val pts = GPXTrack.read(gpx)
+        assertEquals(2, pts.size)
+        assertEquals(GPXTrack.Pt(Instant.parse("2026-12-02T20:00:00Z").epochSecond.toDouble(), 20.9, -156.4, 1.5, 131), pts[0])
+        assertEquals(null, pts[1].hr)
+        assertEquals(1.5, pts[1].t - pts[0].t, 0.001)
+        assertTrue(GPXTrack.read("not xml".toByteArray()).isEmpty())
+    }
+
+    @Test
     fun gearStats() {
         // 2026-06-01 and 2025-06-01 (HST), newest first in the lists.
         val csv = "ts,foil,board,distance_km,distance_on_foil\n" +

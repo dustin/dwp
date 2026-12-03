@@ -61,6 +61,8 @@ dependencies {
     // The watch (Pairing.kt).
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    // Runs saved to Health Connect, as the Apple Watch saves them to Apple Health.
+    implementation("androidx.health.connect:connect-client:1.1.0")
     // The live map: satellite raster tiles, no key.
     implementation("org.maplibre.gl:android-sdk:11.8.0")
 
