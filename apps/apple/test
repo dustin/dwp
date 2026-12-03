@@ -18,6 +18,9 @@ esac
 echo "test: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
 # Results in build/smoke.xcresult (open it in Xcode for screenshots); on a
 # failure, say which step failed and why.
+# Wait for a full boot: a half-booted simulator refuses the test runner
+# ("Busy … failed preflight checks").
+xcrun simctl bootstatus "$sim" -b
 rm -rf build/smoke.xcresult
 mkdir -p build
 if ! xcodebuild test -project DwpWatch.xcodeproj -scheme DwpPhone \
