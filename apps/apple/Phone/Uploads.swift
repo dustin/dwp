@@ -252,19 +252,29 @@ final class Uploads: ObservableObject {
 final class NotificationRelay: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationRelay()
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification)
-        async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+    // The completion-handler forms, called back on the main thread: the
+    // async forms' completion ran off it, and tapping a notification
+    // crashed ("Call must be made on main thread").
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        DispatchQueue.main.async { completionHandler([.banner, .sound]) }
     }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        if info["kind"] != nil, let rider = info["rider"] as? String {  // a live run (LiveAlerts)
-            await MainActor.run { LiveAlerts.shared.opened = rider }
-            return
+        let rider = info["kind"] != nil ? info["rider"] as? String : nil  // a live run (LiveAlerts)
+        let upload = info["upload"] as? String
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                if let rider {
+                    LiveAlerts.shared.opened = rider
+                } else if let upload {
+                    Uploads.shared.opened = upload
+                }
+            }
+            completionHandler()
         }
-        guard let id = info["upload"] as? String else { return }
-        await MainActor.run { Uploads.shared.opened = id }
     }
 }
 
