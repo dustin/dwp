@@ -13,6 +13,37 @@ display(surfAlertLines(await fetchSurfAlerts()));
 ```
 
 ```js
+// Anyone recording with live tracking on right now, linking to the follow
+// page. Checked every minute while the page is visible; says nothing when
+// nobody's out or the live feed can't be reached.
+const LIVE_API = "https://api.downwind.pro/v1/live";
+const liveNow = (async function* () {
+  while (true) {
+    const data = await fetch(LIVE_API, {signal: AbortSignal.timeout(4000)}).then(r => r.ok ? r.json() : null).catch(() => null);
+    yield (data?.riders ?? []).filter(r => r.ended == null && r.points.length);
+    do await new Promise(resolve => setTimeout(resolve, 60e3));
+    while (document.hidden);
+  }
+})();
+```
+
+```js
+const LIVE_SPOTS = {kihei: "Kīhei", maliko: "Maliko"};
+const liveNames = new Map(RIDER_NAMES);
+function liveBanner(riders) {
+  if (!riders.length) return "";
+  const href = `live.html?riders=${riders.map(r => r.rider).join(",")}`;
+  const who = riders.map(r => htl.html`<span class="live-who">${r.replay ? "▶ Replay: " : ""}<b>${liveNames.get(r.rider) ?? r.rider}</b>${
+    r.spot in LIVE_SPOTS ? ` at ${LIVE_SPOTS[r.spot]}` : ""} <span class="nav-muted">${Math.round((r.last - r.started) / 60)} min</span></span>`);
+  return htl.html`<a class="card nav-card live-banner" href=${href}>
+    <span><span class="live-dot"></span><b>Live now</b></span>
+    <span class="live-whos">${who}</span>
+    <span class="nav-card-arrow">Follow →</span></a>`;
+}
+display(liveBanner(liveNow));
+```
+
+```js
 import * as fmt from "./components/formatters.js";
 import * as hst from "./components/hst.js";
 import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, fetchBuoySnapshot, fetchSwellPartitionWindow} from "./components/data.js";
@@ -314,6 +345,9 @@ const runLink = d => `https://${d.riderSlug}.downwind.pro/run.html?id=${d.id}`;
   .live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 5px; vertical-align: 1px;
     background: var(--theme-green, #3ca951); animation: live-pulse 2s ease-in-out infinite; }
   @keyframes live-pulse { 50% { opacity: 0.35; } }
+  a.nav-card.live-banner { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 0.4rem 1rem; padding: 0.6rem 1rem; margin: 0.5rem 0 1rem; }
+  .live-whos { flex: 1; display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; }
+  .live-who { white-space: nowrap; }
   .wind-foot { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
   .run-hint { white-space: nowrap; }
   .wq-badge { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.45rem; border-radius: 999px; vertical-align: 0.2rem;
