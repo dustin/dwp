@@ -16,5 +16,16 @@ case "$sim" in
   *) dest="platform=iOS Simulator,name=$sim" ;;
 esac
 echo "test: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
-xcodebuild test -project DwpWatch.xcodeproj -scheme DwpPhone \
-  -destination "$dest" CODE_SIGNING_ALLOWED=NO -quiet
+# Results in build/smoke.xcresult (open it in Xcode for screenshots); on a
+# failure, say which step failed and why.
+rm -rf build/smoke.xcresult
+mkdir -p build
+if ! xcodebuild test -project DwpWatch.xcodeproj -scheme DwpPhone \
+  -destination "$dest" CODE_SIGNING_ALLOWED=NO -quiet -resultBundlePath build/smoke.xcresult; then
+  xcrun xcresulttool get test-results summary --path build/smoke.xcresult \
+    | python3 -c 'import json,sys
+for f in json.load(sys.stdin).get("testFailures", []):
+    print("FAILED", f.get("testName"), "-", f.get("failureText"))' || true
+  echo "details: open $(pwd)/build/smoke.xcresult"
+  exit 1
+fi
