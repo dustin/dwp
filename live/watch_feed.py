@@ -372,33 +372,52 @@ def _rating(rating, side):
             "dark": bool(rating.get("dark")), "rec": rating["rec"]}
 
 
-def pick(forecasts, now):
+# The shores whose surf a spot's run starts or ends on: a surf alert for
+# them takes the spot out of Today's pick (web/hub/index.md pickCard too).
+EXPOSED = {"maliko": {"north", "east"}, "kihei": {"south"}}
+
+
+def surfed_out(spot, alerts):
+    """The surf alert events that keep `spot` out of the pick: those for
+    its exposed shores (or for no shore in particular)."""
+    return [a["event"] for a in alerts or []
+            if not a.get("shores") or EXPOSED[spot] & set(a["shores"])]
+
+
+def pick(forecasts, now, alerts=None):
     """Today's pick, as the hub's Today's pick card makes it: the spot with
-    the most rideable hours left today, each weighted by its class rank.
-    {stamp, dark, spot (None when nothing's rideable), label, from, to, peak,
-    peakDir, peakClass, others: [{spot, label, window or None}]}."""
+    the most rideable hours left today, each weighted by its class rank,
+    passing over a spot with a surf alert on its shores (alerts {spot:
+    surf_alerts}) unless every spot has one. {stamp, dark, spot (None when
+    nothing's rideable), label, from, to, peak, peakDir, peakClass, surf
+    (the alerts it was picked despite, or []), others: [{spot, label,
+    window or None, surf}]}."""
     rank = {k: v["rank"] for k, v in QUALITY["classes"].items()}
+    alerts = alerts or {}
     opts = []
     for spot, fc in forecasts.items():
         hours = (fc or {}).get("hours") or []
         ok = [h for h in hours if h["class"] in RIDEABLE]
         opts.append((sum(rank[h["class"]] for h in ok), spot, fc, ok))
-    opts.sort(key=lambda o: -o[0])
+    # Spots clear of surf alerts first, then by rideable hours.
+    opts.sort(key=lambda o: (bool(surfed_out(o[1], alerts.get(o[1]))), -o[0]))
     sunset = [datetime.fromisoformat(fc["sunset"]).timestamp() for _, _, fc, _ in opts if fc]
     obj = {"stamp": hst(now), "dark": bool(sunset) and all(now > t for t in sunset), "spot": None,
            "others": []}
 
     def window(spot, fc, ok):
+        surf = surfed_out(spot, alerts.get(spot))
         if not ok:
-            return {"spot": spot, "label": SPOTS[spot]["label"], "window": None}
+            return {"spot": spot, "label": SPOTS[spot]["label"], "window": None, "surf": surf}
         peak = max(ok, key=lambda h: h["avg"])
         return {"spot": spot, "label": SPOTS[spot]["label"],
                 "window": {"from": ok[0]["ts"], "to": ok[-1]["ts"], "peak": peak["avg"], "peakAt": peak["ts"]},
-                "peakDir": peak["dir"], "peakClass": peak["class"]}
+                "peakDir": peak["dir"], "peakClass": peak["class"], "surf": surf}
 
-    if opts and opts[0][0] > 0:
-        obj.update(window(*opts[0][1:]))
-        obj["others"] = [window(*o[1:]) for o in opts[1:]]
+    best = next((o for o in opts if o[0] > 0), None)
+    if best:
+        obj.update(window(*best[1:]))
+        obj["others"] = [window(*o[1:]) for o in opts if o is not best]
     else:
         obj["others"] = [window(*o[1:]) for o in opts]
     return obj
@@ -455,7 +474,8 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
             "rating": obj["rating"],
             "alerts": [a["event"] for a in obj["alerts"]],
         }
-    summary["pick"] = pick({spot: files[f"live/watch/{spot}.json"]["forecast"] for spot in SPOTS}, now)
+    summary["pick"] = pick({spot: files[f"live/watch/{spot}.json"]["forecast"] for spot in SPOTS}, now,
+                           {spot: files[f"live/watch/{spot}.json"]["alerts"] for spot in SPOTS})
     summary["best"] = next((k for k, v in summary["spots"].items() if v["rating"] and v["rating"]["best"]), None)
     files["live/watch/summary.json"] = summary
     return files

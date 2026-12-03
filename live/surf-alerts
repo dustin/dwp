@@ -75,6 +75,17 @@ def maui_shores(where):
     return [] if "maui" in where.lower() else None
 
 
+def what_shores(what):
+    """The shores a WHAT line gives surf for ("For north facing shores,
+    surf 10 to 15 feet. For west facing shores, ..."), in order."""
+    found = []
+    for m in re.finditer(rf"({DIR_LIST})\s+facing\s+shores", what, re.I):
+        for d in re.findall(r"north|south|east|west", m.group(1).lower()):
+            if d not in found:
+                found.append(d)
+    return found
+
+
 def maui_alerts(collection, now):
     """The surf alerts in an api.weather.gov alerts collection that cover
     Maui and haven't ended, soonest ending first."""
@@ -91,6 +102,10 @@ def maui_alerts(collection, now):
         shores = maui_shores(where)
         if shores is None and "maui" not in (p.get("areaDesc") or "").lower():
             continue
+        if not shores:
+            # WHERE only names the islands ("Portions of Kauai, Maui, ..."):
+            # take the shores from WHAT ("For north facing shores, surf ...").
+            shores = what_shores(s.get("what") or "")
         spots = sorted({SPOT_FOR[d] for d in shores or []}) or ["kihei", "maliko"]
         out.append({
             "id": p.get("id"),

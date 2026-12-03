@@ -9,7 +9,8 @@ toc: false
 ```js
 // Any Maui High Surf Advisory or Warning, linking to its spot's page.
 import {fetchSurfAlerts, surfAlertLines} from "./components/surf-alerts.js";
-display(surfAlertLines(await fetchSurfAlerts()));
+const surfNow = await fetchSurfAlerts();
+display(surfAlertLines(surfNow));
 ```
 
 ```js
@@ -207,14 +208,22 @@ const RUN_REGION = {kihei: "Kihei", hookipa: "Maui North Shore"};
 // What the pick calls each side: the run, not the station.
 const RUN_NAME = {kihei: "Kīhei", hookipa: "Maliko"};
 const dAngle = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
-function pickCard(wind, forecasts, riders) {
+// The shores whose surf a run starts or ends on: a surf alert for them
+// takes the side out of the pick unless both have one (as the apps' pick,
+// live/watch_feed.py EXPOSED).
+const EXPOSED = {kihei: ["south"], hookipa: ["north", "east"]};
+const ALERT_SPOT = {kihei: "kihei", hookipa: "maliko"};
+const surfedOut = (site, alerts) => alerts.filter(a => a.spots.includes(ALERT_SPOT[site])
+  && (!a.shores.length || a.shores.some(s => EXPOSED[site].includes(s))));
+function pickCard(wind, forecasts, riders, alerts = []) {
   const now = new Date();
   const runs = riders.flatMap(r => r.runs);
   const opts = wind.map(({site, name, rows}) => {
     const w = todayWindow(site, forecasts[site] ?? [], rows, now);
-    return {site, name: RUN_NAME[site] ?? name, w, score: d3.sum(w.ok, h => CLASSES[h.cls].rank)};
-  }).sort((a, b) => b.score - a.score);
-  const best = opts[0];
+    return {site, name: RUN_NAME[site] ?? name, w, score: d3.sum(w.ok, h => CLASSES[h.cls].rank),
+      surf: surfedOut(site, alerts)};
+  }).sort((a, b) => (a.surf.length > 0) - (b.surf.length > 0) || b.score - a.score);
+  const best = opts.find(o => o.score) ?? opts[0];
   if (!best?.score) {
     const dark = opts.every(o => now > o.w.set);
     return htl.html`<div class="card"><h2>Today's pick</h2>
@@ -225,18 +234,19 @@ function pickCard(wind, forecasts, riders) {
     && Math.abs(d.avg_wavg - w.peak.wavg) <= 3 && dAngle(d.avg_wdir, w.peak.wdir) <= 20);
   const routes = d3.rollups(like, v => v.length, route).sort((a, b) => b[1] - a[1]).slice(0, 2);
   const hl = h => `${String(new Date(+h.ts - 36e6).getUTCHours()).padStart(2, "0")}:00`;
-  const other = opts[1];
+  const other = opts.find(o => o !== best);
   return htl.html`<div class="card pick-card">
     <h2>Today's pick</h2>
+    ${best.surf.length ? htl.html`<div class="pick-surf">⚠ ${best.surf[0].event} on its shores</div>` : ""}
     <div class="nav-lead">${best.name} <span class="unit">${hl(w.ok[0])}–${hl(w.ok.at(-1))}, ~${Math.round(w.peak.wavg)} kn ${Math.round(w.peak.wdir)}°</span></div>
     ${routes.length ? htl.html`<div class="nav-muted">In wind like that: ${routes.map(([r, n], i) => htl.html`${i ? " or " : ""}<b class="pick-route">${r}</b> (${n})`)} of ${like.length} runs</div>` : htl.html`<div class="nav-muted">No past runs in wind quite like that</div>`}
-    ${other ? htl.html`<div class="nav-muted">${other.name}: ${other.score ? `${hl(other.w.ok[0])}–${hl(other.w.ok.at(-1))}, ~${Math.round(other.w.peak.wavg)} kn` : "not rideable"}</div>` : ""}
+    ${other ? htl.html`<div class="nav-muted">${other.name}: ${other.surf.length ? `${other.surf[0].event}` : other.score ? `${hl(other.w.ok[0])}–${hl(other.w.ok.at(-1))}, ~${Math.round(other.w.peak.wavg)} kn` : "not rideable"}</div>` : ""}
   </div>`;
 }
 ```
 
 <div class="grid grid-cols-4">
-  ${pickCard(windNow, forecasts, riders)}
+  ${pickCard(windNow, forecasts, riders, surfNow)}
   ${windNow.map(({site, name, rows}) => forecastMini(site, forecasts[site] ?? [], rows, {name, href: WIND_PAGES[site] && `${WIND_PAGES[site]}#forecast`}))}
 </div>
 
@@ -348,6 +358,7 @@ const runLink = d => `https://${d.riderSlug}.downwind.pro/run.html?id=${d.id}`;
   a.nav-card.live-banner { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 0.4rem 1rem; padding: 0.6rem 1rem; margin: 0.5rem 0 1rem; }
   .live-whos { flex: 1; display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; }
   .live-who { white-space: nowrap; }
+  .pick-surf { color: #e8743b; font-size: 0.85rem; font-weight: 600; }
   .wind-foot { display: flex; justify-content: space-between; gap: 0.5rem; flex-wrap: wrap; }
   .run-hint { white-space: nowrap; }
   .wq-badge { display: inline-block; font-size: 0.75rem; font-weight: 600; padding: 0.05rem 0.45rem; border-radius: 999px; vertical-align: 0.2rem;
