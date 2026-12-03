@@ -17,7 +17,9 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(f.lead?.windClass, .magic)
         XCTAssertEqual(f.stations.count, 2)
         XCTAssertNil(f.stations[1].gust) // Wailea sends no gust at times
-        XCTAssertNotNil(f.forecast?.hours.first)
+        // The fixture was made after sunset: today has no hours left, the days do.
+        XCTAssertEqual(f.forecast?.hours.count, 0)
+        XCTAssertNotNil(f.forecast?.days?.first?.hours.first)
         XCTAssertEqual(f.tide?.enough, 1.5)
         XCTAssertEqual(f.tide?.next.count, 4)
         XCTAssertEqual(f.forecast?.days?.count, 3)
