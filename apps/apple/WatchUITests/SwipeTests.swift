@@ -12,6 +12,9 @@ final class SwipeTests: XCTestCase {
     static let launchLimit: TimeInterval = 5
     /// A swipe must land on the next page this soon (simulator, generous).
     static let stepLimit: TimeInterval = 2
+    /// From the swipe to the app idle again (XCTest waits for that before
+    /// each step): longer means the page did slow work after it came up.
+    static let busyLimit: TimeInterval = 2.5
     static let pages = ["page-pick", "page-out", "page-kihei", "page-maliko", "page-you"]
 
     let app = XCUIApplication()
@@ -27,7 +30,7 @@ final class SwipeTests: XCTestCase {
                       "pick page not up within \(Self.launchLimit) s")
         if let wait = env["DWP_PROFILE_WAIT"].flatMap(Double.init) { Thread.sleep(forTimeInterval: wait) }
         let rounds = env["DWP_SWIPE_ROUNDS"].flatMap(Int.init) ?? 2
-        var times: [Double] = []
+        var times: [(String, Double)] = []
         for _ in 0..<rounds {
             for left in [true, false] {
                 for _ in 0..<(Self.pages.count - 1) {
@@ -36,13 +39,20 @@ final class SwipeTests: XCTestCase {
                     left ? app.swipeLeft() : app.swipeRight()
                     XCTAssertTrue(wait { self.shown().map { $0 != from } ?? false },
                                   "swipe \(left ? "left" : "right") from \(from) didn't land within \(Self.stepLimit) s")
-                    times.append(Date().timeIntervalSince(start))
+                    let took = Date().timeIntervalSince(start)
+                    let to = shown() ?? "?"
+                    let step = "\(from) → \(to)"
+                    print(String(format: "swipe %@: %.2f s", step, took))
+                    times.append((step, took))
                 }
             }
         }
-        let sorted = times.sorted()
-        print(String(format: "swipes: %d, median %.2f s, slowest %.2f s", times.count,
-                     sorted[sorted.count / 2], sorted.last ?? 0))
+        let sorted = times.sorted { $0.1 < $1.1 }
+        print(String(format: "swipes: %d, median %.2f s, slowest %.2f s (%@)", times.count,
+                     sorted[sorted.count / 2].1, sorted.last?.1 ?? 0, sorted.last?.0 ?? ""))
+        for (step, took) in times where took > Self.busyLimit {
+            XCTFail(String(format: "swipe %@ kept the app busy %.2f s (limit %.1f s)", step, took, Self.busyLimit))
+        }
     }
 
     /// The page on screen: the one whose element can be hit.
