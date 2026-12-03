@@ -29,7 +29,7 @@ dd=build/dd
 xcodebuild build -project DwpWatch.xcodeproj -scheme DwpWatch -destination "$dest" \
   -configuration Release -derivedDataPath "$dd" DEBUG_INFORMATION_FORMAT=dwarf-with-dsym ENABLE_DEBUG_DYLIB=NO \
   CODE_SIGNING_ALLOWED=NO -quiet
-app="$dd/Build/Products/Release-watchsimulator/DwpWatch.app"
+app="$(pwd)/$dd/Build/Products/Release-watchsimulator/DwpWatch.app"  # absolute: xctrace launches from elsewhere
 xcrun simctl terminate "$sim" pro.downwind.app.watch 2>/dev/null || true
 xcrun simctl install "$sim" "$app"
 # Instruments launches the app itself (attaching to one the test runner
