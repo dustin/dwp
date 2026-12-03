@@ -9,10 +9,12 @@ Needs DWP_API_TOKEN_FILE, like app_people.py.
 import json
 import os
 import time
+from datetime import datetime, timedelta, timezone
 
 from app_people import Trouble, _call
 from common import escape, log
 
+HST = timezone(timedelta(hours=-10))
 FOLLOW = "https://downwind.pro/live.html"
 SPOTS = {"kihei": "Kīhei", "maliko": "Maliko"}
 FIRST_LOOK = 15 * 60  # on a fresh start, runs that started this recently
@@ -73,13 +75,25 @@ class Starts:
             self.save()
 
 
+def replayed(s):
+    """For a replay, " from 2026-12-02 14:05": when the run it plays was."""
+    r = s.get("replay") or {}
+    when = r.get("started")
+    return f" from {datetime.fromtimestamp(when, HST):%Y-%m-%d %H:%M}" if when else ""
+
+
 def message(s):
     who = s["rider"].title()
     where = f" at {SPOTS[s['spot']]}" if s.get("spot") in SPOTS else ""
     url = f"{FOLLOW}?riders={s['rider']}"
-    return {"msgtype": "m.notice", "body": f"🟢 {who} started a run{where}. Follow live: {url}",
+    if s.get("replay"):
+        text = f"▶️ Replay: {who}'s run{where}{replayed(s)} is playing again."
+        link = "Watch the replay"
+    else:
+        text, link = f"🟢 {who} started a run{where}.", "Follow live"
+    return {"msgtype": "m.notice", "body": f"{text} {link}: {url}",
             "format": "org.matrix.custom.html",
-            "formatted_body": f"🟢 {escape(who)} started a run{escape(where)}. <a href=\"{escape(url)}\">Follow live</a>"}
+            "formatted_body": f"{escape(text)} <a href=\"{escape(url)}\">{escape(link)}</a>"}
 
 
 def ended(s):
@@ -90,7 +104,9 @@ def ended(s):
     mins = max(0, round((min(end, s.get("last") or end) - s["started"]) / 60))
     took = f"{mins // 60} h {mins % 60:02d} min" if mins >= 60 else f"{mins} min"
     km = f", {s['km']:.1f} km" if s.get("km") else ""
-    if s.get("ended") is not None:
+    if s.get("replay"):
+        body = f"⏹️ Replay of {who}'s run{where}{replayed(s)} ended ({took}{km})."
+    elif s.get("ended") is not None:
         body = f"🏁 {who} finished a run{where} ({took}{km})."
     else:
         body = f"🏁 {who}'s run{where} went quiet, no signal for 15 min ({took}{km})."

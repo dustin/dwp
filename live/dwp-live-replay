@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Play a run again through live tracking, as a replay: a recent live
+session from dwp-api's log, or any GPX file. It shows on the follow page
+(downwind.pro/live.html), in the apps and in the bot's posts like a live
+run, marked as a replay everywhere (app_live.py, `replay`).
+
+    dwp-live-replay list                  recent live sessions (they're kept 2 days)
+    dwp-live-replay play SESSION          a session again, by id (a prefix is enough)
+    dwp-live-replay play run.gpx --rider dustin
+        --speed 4     four times as fast (positions only: speeds and heart
+                      rate are the run's own)
+        --skip 10     start 10 minutes into the run
+        --spot maliko where it is (kihei, maliko); a GPX's is guessed from
+                      where it starts
+
+It writes straight into the log (--db, by default dwp-api's on aws1), at the
+run's own pace. Ctrl-C ends the replay there.
+"""
+
+import argparse
+import math
+import os
+import sys
+import time
+import uuid
+import xml.etree.ElementTree as ET
+from datetime import datetime
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import app_live  # noqa: E402
+import run_events  # noqa: E402
+
+DB = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "dwp-api", "events.sqlite")
+REPLAYER = "replay"  # the person on a replay's session; no device has it
+TICK = 1.0
+
+
+def hst(t):
+    return datetime.fromtimestamp(t, run_events.HST).strftime("%Y-%m-%d %H:%M")
+
+
+def list_sessions(db):
+    rows = db.execute("SELECT s.*, count(p.t) AS n FROM live_sessions s LEFT JOIN live_points p ON p.session = s.id"
+                      " GROUP BY s.id ORDER BY s.started DESC").fetchall()
+    if not rows:
+        print("No live sessions in the last two days.")
+    for s in rows:
+        mins = ((s["last"] or s["started"]) - s["started"]) / 60
+        what = f"  replay of {s['replay_of']}" if s["replay_of"] else ""
+        state = "ended" if s["ended"] else "open"
+        print(f"{s['id']}  {hst(s['started'])}  {s['rider']:<10} {s['spot'] or '-':<7} {mins:5.0f} min"
+              f" {app_live.km(db, s['id']):6.1f} km {s['n']:6d} pts  {state}{what}")
+
+
+def from_session(db, ref):
+    found = db.execute("SELECT * FROM live_sessions WHERE id LIKE ? || '%'", (ref,)).fetchall()
+    if len(found) != 1:
+        sys.exit(f"dwp-live-replay: {'no' if not found else 'more than one'} session starting {ref}")
+    s = found[0]
+    pts = [tuple(r) for r in db.execute("SELECT t, lat, lon, spd, hr FROM live_points WHERE session = ? ORDER BY t",
+                                        (s["id"],))]
+    # A replay of a replay plays the original again.
+    return s["rider"], s["spot"], s["replay_of"] or s["id"], s["replay_started"] or s["started"], pts
+
+
+def local(tag):
+    return tag.rsplit("}", 1)[-1]
+
+
+def from_gpx(path):
+    """[(t, lat, lon, spd, hr)] from a GPX's track points with times."""
+    pts = []
+    for el in ET.parse(path).iter():
+        if local(el.tag) != "trkpt":
+            continue
+        t = spd = hr = None
+        for c in el.iter():
+            name = local(c.tag)
+            try:
+                if name == "time":
+                    t = datetime.fromisoformat(c.text.strip().replace("Z", "+00:00")).timestamp()
+                elif name == "hr":
+                    hr = int(float(c.text))
+                elif name == "speed":
+                    spd = float(c.text)
+            except (TypeError, ValueError):
+                pass
+        if t is not None:
+            pts.append((t, float(el.get("lat")), float(el.get("lon")), spd if spd is not None and 0 <= spd <= 60 else None,
+                        hr if hr is not None and 20 <= hr <= 250 else None))
+    pts.sort()
+    return [p for i, p in enumerate(pts) if not i or p[0] > pts[i - 1][0]]  # one point a time
+
+
+def guess_spot(pts):
+    lat, lon = pts[0][1], pts[0][2]
+    if not (20.5 < lat < 21.05 and -156.7 < lon < -155.95):
+        return None
+    return "maliko" if lat > 20.85 else "kihei"
+
+
+def play(db, rider, spot, of, orig_started, pts, speed=1.0, skip=0.0):
+    t0 = pts[0][0] + skip
+    pts = [p for p in pts if p[0] >= t0]
+    if not pts:
+        sys.exit("dwp-live-replay: nothing left after --skip")
+    sid = str(uuid.uuid4()).upper()
+    now0 = time.time()
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("INSERT INTO live_sessions(id, person, rider, spot, started, replay_of, replay_started)"
+                   " VALUES (?, ?, ?, ?, ?, ?, ?)", (sid, REPLAYER, rider, spot, now0, of, orig_started))
+    mins = (pts[-1][0] - t0) / 60 / speed
+    print(f"Replaying {of} ({rider}, {hst(orig_started)}) as {sid}: {len(pts)} points over {mins:.0f} min."
+          f" Follow: https://downwind.pro/live.html?riders={rider}", flush=True)
+    i = 0
+    try:
+        while i < len(pts):
+            due = t0 + (time.time() - now0) * speed
+            batch = []
+            while i < len(pts) and pts[i][0] <= due:
+                t, lat, lon, spd, hr = pts[i]
+                batch.append((sid, now0 + (t - t0) / speed, lat, lon, spd, hr))
+                i += 1
+            if batch:
+                with db:
+                    db.execute("BEGIN IMMEDIATE")
+                    db.executemany("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr)"
+                                   " VALUES (?, ?, ?, ?, ?, ?)", batch)
+                    db.execute("UPDATE live_sessions SET last = ? WHERE id = ?", (batch[-1][1], sid))
+            if i < len(pts):
+                time.sleep(TICK)
+    except KeyboardInterrupt:
+        print("\nStopped early.")
+    finally:
+        with db:
+            db.execute("UPDATE live_sessions SET ended = ? WHERE id = ?", (time.time(), sid))
+    print(f"Replay {sid} ended.")
+    return sid
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--db", default=DB)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list")
+    pl = sub.add_parser("play")
+    pl.add_argument("what", help="a session id (or the start of one), or a GPX file")
+    pl.add_argument("--rider", help="whose run it shows as (needed for a GPX)")
+    pl.add_argument("--spot", choices=app_live.SPOTS)
+    pl.add_argument("--speed", type=float, default=1.0)
+    pl.add_argument("--skip", type=float, default=0.0, help="minutes into the run to start")
+    a = ap.parse_args(argv)
+    db = run_events.connect(a.db)
+    if a.cmd == "list":
+        return list_sessions(db)
+    if not a.speed > 0:
+        sys.exit("dwp-live-replay: --speed is more than 0")
+    if os.path.exists(a.what):
+        if not a.rider:
+            sys.exit("dwp-live-replay: say whose run a GPX is with --rider")
+        pts = from_gpx(a.what)
+        if len(pts) < 2:
+            sys.exit(f"dwp-live-replay: no timed track points in {a.what}")
+        rider, spot, of, orig = a.rider, guess_spot(pts), f"gpx:{os.path.basename(a.what)}"[:200], pts[0][0]
+    else:
+        rider, spot, of, orig, pts = from_session(db, a.what)
+        if not pts:
+            sys.exit("dwp-live-replay: that session has no points")
+    play(db, (a.rider or rider).lower(), a.spot or spot, of, orig, pts, a.speed, a.skip * 60)
+
+
+if __name__ == "__main__":
+    main()

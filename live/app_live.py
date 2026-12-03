@@ -17,6 +17,11 @@ up. Only a device linked to a rider can send, as that rider.
 Public, for the follow page: each rider's latest session that is still
 live (a point within ACTIVE, or ended within ENDED_SHOWN), with its points
 after T (T=0: the whole trail, thinned to at most TRAIL points).
+
+A replay (live/dwp-live-replay) is a session of its own, playing again a
+recent session or any GPX file; every listing carries `replay` {of,
+started: when the original run started}, null for a real run, so the
+page, the apps and the bot can say it's a replay.
 """
 
 import json
@@ -36,6 +41,10 @@ ENDED_SHOWN = 30 * 60     # an ended run stays on the page this long
 LIVE_KEEP = 2 * 86400     # then its points are dropped
 MAX_AHEAD = 120           # device clocks run a little fast
 TRAIL = 1500              # points in a first load
+# Added after live_sessions first shipped (run_events.connect): what a
+# replay plays again (a session id, or "gpx:<file name>") and when that
+# run first started.
+LIVE_COLUMNS = {"replay_of": "TEXT", "replay_started": "REAL"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_sessions(  -- a run the watch is recording (app_live.py)
@@ -150,20 +159,29 @@ def live(db, riders=None, after=0.0, now=None):
             step = math.ceil(len(pts) / TRAIL)
             pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
         out.append({"rider": s["rider"], "session": s["id"], "spot": s["spot"],
-                    "started": s["started"], "last": s["last"], "ended": s["ended"], "points": pts})
+                    "started": s["started"], "last": s["last"], "ended": s["ended"],
+                    "replay": replay(s), "points": pts})
     return {"now": now, "riders": out}
+
+
+def replay(s):
+    """{of, started} when session row s replays another, else None."""
+    return {"of": s["replay_of"], "started": s["replay_started"]} if s["replay_of"] else None
+
+
+def km(db, sid):
+    pts = db.execute("SELECT lat, lon FROM live_points WHERE session = ? ORDER BY t", (sid,)).fetchall()
+    return round(sum(_metres(a, b) for a, b in zip(pts, pts[1:])) / 1000, 2)
 
 
 def started(db, since):
     """Sessions that started, or were last heard from, after `since` (epoch
     s), for the bot's "started a run" and "finished" posts: [{rider,
-    session, spot, started, last, ended, km}]."""
-    out = []
-    for r in db.execute("SELECT rider, id AS session, spot, started, last, ended FROM live_sessions"
-                        " WHERE started > ? OR coalesce(ended, last) > ? ORDER BY started", (since, since)):
-        pts = db.execute("SELECT lat, lon FROM live_points WHERE session = ? ORDER BY t", (r["session"],)).fetchall()
-        out.append({**dict(r), "km": round(sum(_metres(a, b) for a, b in zip(pts, pts[1:])) / 1000, 2)})
-    return out
+    session, spot, started, last, ended, km, replay}]."""
+    return [{"rider": r["rider"], "session": r["id"], "spot": r["spot"], "started": r["started"],
+             "last": r["last"], "ended": r["ended"], "km": km(db, r["id"]), "replay": replay(r)}
+            for r in db.execute("SELECT * FROM live_sessions WHERE started > ? OR coalesce(ended, last) > ?"
+                                " ORDER BY started", (since, since))]
 
 
 def _metres(a, b):

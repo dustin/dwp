@@ -1,0 +1,65 @@
+"""Tests for dwp-live-replay:  python3 -m unittest live/test_live_replay.py"""
+
+import importlib.machinery
+import importlib.util
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+loader = importlib.machinery.SourceFileLoader("replay", os.path.join(HERE, "dwp-live-replay"))
+spec = importlib.util.spec_from_loader("replay", loader)
+rp = importlib.util.module_from_spec(spec)
+loader.exec_module(rp)
+import app_live as lv  # noqa: E402
+import run_events as rv  # noqa: E402
+
+GPX = """<?xml version="1.0"?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
+<trk><trkseg>
+""" + "".join(f"""<trkpt lat="{20.93 + i * 1e-4}" lon="-156.33"><time>2026-12-01T22:00:{i:02d}Z</time>
+<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>{120 + i}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>
+""" for i in range(10)) + "</trkseg></trk></gpx>"
+
+
+class ReplayTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "events.sqlite")
+        self.gpx = os.path.join(self.dir.name, "run.gpx")
+        with open(self.gpx, "w") as f:
+            f.write(GPX)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def run_tool(self, *args):
+        with mock.patch.object(rp.time, "sleep", lambda s: None), mock.patch("builtins.print"):
+            # Each tick moves the clock on 1 s per call, so the loop finishes without waiting.
+            clock = iter(range(10**6))
+            with mock.patch.object(rp.time, "time", lambda: 1_800_000_000 + next(clock)):
+                rp.main(["--db", self.path, *args])
+
+    def test_gpx_then_its_replay(self):
+        self.run_tool("play", self.gpx, "--rider", "Dustin", "--speed", "2")
+        db = rv.connect(self.path)
+        (s,) = lv.started(db, 0)
+        self.assertEqual((s["rider"], s["spot"]), ("dustin", "maliko"))
+        self.assertEqual(s["replay"]["of"], "gpx:run.gpx")
+        self.assertIsNotNone(s["ended"])
+        pts = db.execute("SELECT t, hr FROM live_points ORDER BY t").fetchall()
+        self.assertEqual(len(pts), 10)
+        self.assertEqual(pts[1]["t"] - pts[0]["t"], 0.5)  # twice as fast
+        self.assertEqual(pts[-1]["hr"], 129)
+        orig = s["replay"]["started"]
+        # A replay of that replay plays the GPX again, with the same original time.
+        self.run_tool("play", s["session"][:8])
+        again = [x for x in lv.started(db, 0) if x["session"] != s["session"]][0]
+        self.assertEqual(again["replay"], {"of": "gpx:run.gpx", "started": orig})
+        live = lv.live(db, now=again["last"] + 1)["riders"][0]
+        self.assertEqual(live["replay"]["of"], "gpx:run.gpx")
+
+
+if __name__ == "__main__":
+    unittest.main()

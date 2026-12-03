@@ -48,6 +48,9 @@ export function bearing(a, b) {
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 const compass = deg => COMPASS[Math.round(deg / 22.5) % 16];
 const clock = hst.timeFormat('%H:%M');
+const dayClock = hst.timeFormat('%Y-%m-%d %H:%M');
+// A replay (dwp-live-replay) says so, with when the run it plays was.
+const replayNote = r => r ? `Replay of ${r.started ? dayClock(new Date(r.started * 1000)) : 'an earlier run'}` : null;
 
 // "12 s", "3 min", "1 h 5 min"
 export function ago(s) {
@@ -162,8 +165,8 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     draw();
   });
 
-  function head(rider) {
-    const el = html`<div class="live-head-dot" style="--c:${colorOf(rider)}"><span>${names.get(rider) ?? rider}</span></div>`;
+  function head(rider, replay) {
+    const el = html`<div class="live-head-dot" style="--c:${colorOf(rider)}"><span>${names.get(rider) ?? rider}${replay ? ' (replay)' : ''}</span></div>`;
     return new mapboxgl.Marker({ element: el, anchor: 'center' });
   }
 
@@ -175,10 +178,10 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       let s = state.get(r.rider);
       if (!s || s.session !== r.session) {
         s?.marker.remove();
-        s = { session: r.session, points: new Map(), marker: head(r.rider) };
+        s = { session: r.session, points: new Map(), marker: head(r.rider, r.replay) };
         state.set(r.rider, s);
       }
-      Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended });
+      Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null });
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
     }
@@ -239,6 +242,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
         <span><b>${ago(st.secs)}</b></span>
       </div>
       ${where ? html`<div class="muted">${where}</div>` : ''}
+      ${s.replay ? html`<div class="live-replay">▶ ${replayNote(s.replay)}</div>` : ''}
     </div>`;
     el.onclick = () => map.flyTo({ center: [st.last.lon, st.last.lat], zoom: Math.max(map.getZoom(), 13) });
     return el;

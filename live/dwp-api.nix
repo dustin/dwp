@@ -19,7 +19,7 @@ let
   cfg = config.services.dwp-api;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./dwp-api ./run_events.py ./app_uploads.py ./app_live.py ];
+    fileset = lib.fileset.unions [ ./dwp-api ./dwp-live-replay ./run_events.py ./app_uploads.py ./app_live.py ];
   };
   python = pkgs.python3.withPackages (ps: [ ps.cryptography ]);
   db = "${cfg.stateDir}/events.sqlite";
@@ -32,6 +32,14 @@ let
         --listen ${lib.escapeShellArg cfg.listen} \
         ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} \
         ${lib.optionalString (cfg.readsListen != null) "--reads-listen ${lib.escapeShellArg cfg.readsListen}"} "$@"
+    '';
+  };
+  # Plays a recent live session or a GPX again as a marked replay.
+  replay = pkgs.writeShellApplication {
+    name = "dwp-live-replay";
+    runtimeInputs = [ python ];
+    text = ''
+      exec python3 ${src}/dwp-live-replay --db ${lib.escapeShellArg db} "$@"
     '';
   };
   backup = pkgs.writeShellApplication {
@@ -83,6 +91,8 @@ in
   };
 
   config = lib.mkIf (cfg.enable && pkgs.stdenv.hostPlatform.isLinux) {
+    home.packages = [ replay ];
+
     systemd.user.services.dwp-api = {
       Unit = {
         Description = "downwind.pro run events API";

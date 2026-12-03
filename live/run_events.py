@@ -117,6 +117,10 @@ def connect(path, readonly=False):
         for col in UPLOAD_COLUMNS:
             if col not in have:
                 db.execute(f"ALTER TABLE uploads ADD COLUMN {col} TEXT")
+        have = {r[1] for r in db.execute("PRAGMA table_info(live_sessions)")}
+        for col, kind in app_live.LIVE_COLUMNS.items():
+            if col not in have:
+                db.execute(f"ALTER TABLE live_sessions ADD COLUMN {col} {kind}")
         have = {r[1] for r in db.execute("PRAGMA table_info(people)")}
         for col in PEOPLE_COLUMNS:
             if col not in have:

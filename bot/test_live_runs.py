@@ -49,6 +49,16 @@ class StartsTest(unittest.TestCase):
         self.check(T0 + 600 + live_runs.QUIET)
         self.assertEqual(self.posts[1], "🏁 Walter's run went quiet, no signal for 15 min (10 min, 4.0 km).")
 
+    def test_replay_says_so(self):
+        s = {"rider": "dustin", "session": "D", "spot": "kihei", "started": T0, "last": T0 + 10, "ended": None,
+             "km": 2.0, "replay": {"of": "gpx:run.gpx", "started": 1_764_712_800.0}}
+        self.sessions = [s]
+        self.check(T0 + 20)
+        s.update(ended=T0 + 600, last=T0 + 600)
+        self.check(T0 + 610)
+        self.assertTrue(self.posts[0].startswith("▶️ Replay: Dustin's run at Kīhei from 2025-12-02 12:00 is playing again."))
+        self.assertEqual(self.posts[1], "⏹️ Replay of Dustin's run at Kīhei from 2025-12-02 12:00 ended (10 min, 2.0 km).")
+
     def test_old_ended_run_not_announced(self):
         self.sessions = [{"rider": "dustin", "session": "C", "spot": None, "started": T0, "last": T0 + 60,
                           "ended": T0 + 60, "km": 1.0}]

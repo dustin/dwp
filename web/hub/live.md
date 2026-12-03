@@ -34,6 +34,7 @@ pager: false
   .live-head-dot.quiet { opacity: 0.55; }
   .live-head-dot span { position: absolute; left: 18px; top: -4px; white-space: nowrap; font: 600 12px/1.2 var(--sans-serif);
     color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+  .live-replay { margin-top: 4px; font-size: 12px; font-weight: 600; color: #fbbf24; }
   .live-me-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 30%, transparent); }
 </style>
 
