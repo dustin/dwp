@@ -55,12 +55,6 @@ final class AppDelegate: NSObject, WKApplicationDelegate {
             try? await Task.sleep(for: .seconds(2))
             _ = WhosOut.shared
         }
-        // Out now's first start cost a 3 s stall mid-swipe (its location
-        // manager, its cached list): get them ready while nothing's moving.
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            WhosOut.shared.warm()
-        }
     }
 
     /// The app died mid-run and watchOS relaunched it: take the workout back.
