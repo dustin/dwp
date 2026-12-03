@@ -26,6 +26,10 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              public, any origin
     GET  /v1/live/started?since=T  sessions started since T (token), for
                              the bot's "started a run" post
+    POST /v1/push            {key, platform, app, token, riders, started,
+                             ended}, signed: live run notifications for this
+                             device (app_push.py); with --apns-key-file a
+                             thread sends them
     GET  /v1/health          ok
 
 Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
@@ -49,6 +53,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import app_live  # noqa: E402
+import app_push  # noqa: E402
 import app_uploads  # noqa: E402
 import run_events  # noqa: E402
 
@@ -202,6 +207,8 @@ def handler(db_path, token, limiter, reads_only=False):
                 return self.uploads_post(path)
             if path == "/v1/live":
                 return self.live_post()
+            if path == "/v1/push":
+                return self.push_post()
             if reads_only:
                 return self.reply(405, {"error": "reads only"})
             if path != "/v1/events":
@@ -249,6 +256,19 @@ def handler(db_path, token, limiter, reads_only=False):
             except run_events.Refused as e:
                 self.reply(400, {"error": str(e)})
 
+        def push_post(self):
+            if reads_only:
+                return self.reply(405, {"error": "reads only"})
+            if not limiter.ok(self.client()):
+                return self.reply(429, {"error": "slow down"})
+            body = self.body(app_push.MAX_BODY)
+            if body is None:
+                return
+            try:
+                self.reply(200, app_push.register(db(), body, self.headers.get("X-Signature")))
+            except run_events.Refused as e:
+                self.reply(400, {"error": str(e)})
+
         def people(self):
             if not self.authorized():
                 return self.reply(401, {"error": "token"})
@@ -275,6 +295,9 @@ def main(argv=None):
     ap.add_argument("--token-file", help="bearer token for GET /v1/events and /v1/people, and POST /v1/people (the bot)")
     ap.add_argument("--reads-listen", metavar="HOST:PORT",
                     help="also serve the GETs here with no token (tailnet only)")
+    ap.add_argument("--apns-key-file", help="APNs auth key (.p8): send live run notifications")
+    ap.add_argument("--apns-key-id", help="the key's 10-character id")
+    ap.add_argument("--apns-team-id", help="the Apple developer team id")
     args = ap.parse_args(argv)
     token = open(args.token_file).read().strip() if args.token_file else None
     run_events.connect(args.db).close()  # create the schema up front
@@ -283,6 +306,12 @@ def main(argv=None):
         reads = ThreadingHTTPServer((rhost, int(rport)), handler(args.db, token, None, reads_only=True))
         threading.Thread(target=reads.serve_forever, daemon=True).start()
         log(f"dwp-api reads on {args.reads_listen}")
+    if args.apns_key_file:
+        if not (args.apns_key_id and args.apns_team_id):
+            ap.error("--apns-key-file needs --apns-key-id and --apns-team-id")
+        send = app_push.APNs(args.apns_key_file, args.apns_key_id, args.apns_team_id, log=log)
+        threading.Thread(target=app_push.run, args=(args.db, send, log), daemon=True).start()
+        log("dwp-api sends live run notifications")
     host, port = args.listen.rsplit(":", 1)
     server = ThreadingHTTPServer((host, int(port)), handler(args.db, token, Limiter()))
     log(f"dwp-api on {args.listen}, log {args.db}")

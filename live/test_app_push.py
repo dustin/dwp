@@ -1,0 +1,166 @@
+"""Tests for app_push.py:  python3 -m unittest live/test_app_push.py"""
+
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import app_live as lv  # noqa: E402
+import app_push as ap  # noqa: E402
+import run_events as rv  # noqa: E402
+from test_app_live import T0, batch  # noqa: E402
+from test_app_uploads import link, signed  # noqa: E402
+from test_run_events import Device  # noqa: E402
+
+TOKEN = "ab" * 32
+S1 = "6B1D2C3E-1111-4222-8333-000000000001"
+S2 = "6B1D2C3E-1111-4222-8333-000000000002"
+
+
+class PushTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.db = rv.connect(os.path.join(self.dir.name, "events.sqlite"))
+        self.walter, self.dustin, self.fan = Device(), Device(), Device()
+        link(self.db, self.walter, "walter")
+        link(self.db, self.dustin, "dustin")
+        self.sent = []
+
+    def tearDown(self):
+        self.db.close()
+        self.dir.cleanup()
+
+    def register(self, dev, **kw):
+        body = {"platform": "apns", "app": "pro.downwind.app", "token": TOKEN,
+                "riders": "all", "started": True, "ended": True, **kw}
+        return ap.register(self.db, *signed(dev, body), now=T0)
+
+    def send(self, device, msg):
+        self.sent.append((device["person"], msg["title"]))
+        return "ok"
+
+    def live(self, dev, pts, sid=S1, **kw):
+        lv.accept(self.db, *batch(dev, pts, sid=sid, **kw), now=T0 + max(pts) + 1)
+
+    def tick(self, now):
+        self.sent = []
+        return ap.tick(self.db, self.send, now=now)
+
+    def test_register_and_unregister(self):
+        self.assertEqual(self.register(self.fan, riders=["Walter"]),
+                         {"ok": True, "riders": ["walter"], "started": True, "ended": True})
+        self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 1)
+        self.register(self.fan, token=None)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
+        self.register(self.fan, started=False, ended=False)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
+
+    def test_register_refuses(self):
+        for bad in ({"platform": "fax"}, {"app": "com.example"}, {"token": "not hex!"}, {"riders": "some"}):
+            with self.assertRaises(rv.Refused):
+                self.register(self.fan, **bad)
+        body, sig = signed(self.fan, {"platform": "apns", "app": "pro.downwind.app", "token": TOKEN,
+                                      "started": True})
+        with self.assertRaises(rv.Refused):
+            ap.register(self.db, body, sig[:-4] + "AAA=")
+
+    def test_started_and_finished_not_to_the_rider(self):
+        self.register(self.fan)
+        self.register(self.walter)  # his own run: never told
+        self.live(self.walter, range(0, 10))
+        self.tick(T0 + 20)
+        self.assertEqual(self.sent, [(rv.person_of(self.fan.key)[0], "Walter started a run at Maliko")])
+        self.tick(T0 + 30)
+        self.assertEqual(self.sent, [])  # once
+        self.live(self.walter, range(10, 20), ended=True)
+        self.tick(T0 + 30)
+        self.assertEqual(self.sent, [])  # waits to see whether he carries on
+        self.tick(T0 + 30 + ap.RESTART)
+        self.assertEqual([t for _, t in self.sent], ["Walter finished a run at Maliko"])
+
+    def test_quiet_run_ends(self):
+        self.register(self.fan)
+        self.live(self.walter, range(0, 10))
+        self.tick(T0 + 20)
+        self.tick(T0 + 9 + lv.ACTIVE - 1)
+        self.assertEqual(self.sent, [])
+        self.tick(T0 + 9 + lv.ACTIVE + ap.RESTART + 1)
+        self.assertEqual([t for _, t in self.sent], ["Walter's run at Maliko went quiet"])
+
+    def test_restart_carries_the_run_on(self):
+        self.register(self.fan)
+        self.live(self.walter, range(0, 10))
+        self.tick(T0 + 20)
+        self.live(self.walter, range(10, 20), ended=True)
+        # the watch restarts recording two minutes later: a new session
+        body = batch(self.walter, range(140, 150), sid=S2)
+        lv.accept(self.db, *body, now=T0 + 150)
+        self.db.execute("UPDATE live_sessions SET started = ? WHERE id = ?", (T0 + 140, S2))
+        self.tick(T0 + 160)
+        self.tick(T0 + 160 + ap.RESTART)
+        self.assertEqual(self.sent, [])  # no second start, and the first part didn't "finish"
+        self.live(self.walter, range(150, 160), sid=S2, ended=True)
+        self.tick(T0 + 200 + ap.RESTART)
+        self.assertEqual([t for _, t in self.sent], ["Walter finished a run at Maliko"])
+        msg = ap.message(self.db, {"kind": "ended", "s": self.db.execute(
+            "SELECT * FROM live_sessions WHERE id = ?", (S2,)).fetchone()})
+        self.assertTrue(msg["body"].startswith("3 min"), msg)  # counted from the first session
+
+    def test_follows_chosen_riders_and_switches(self):
+        self.register(self.fan, riders=["dustin"])
+        self.register(self.dustin, ended=False)
+        self.live(self.walter, range(0, 10))
+        self.tick(T0 + 20)
+        self.assertEqual(self.sent, [(rv.person_of(self.dustin.key)[0], "Walter started a run at Maliko")])
+        self.live(self.walter, range(10, 20), ended=True)
+        self.tick(T0 + 30 + ap.RESTART)
+        self.assertEqual(self.sent, [])
+
+    def test_old_news_is_never_sent(self):
+        self.register(self.fan)
+        self.live(self.walter, range(0, 10), ended=True)
+        done = self.tick(T0 + ap.LATE + 60)
+        self.assertEqual(self.sent, [])
+        self.assertEqual(sorted(k for _, k, _ in done), ["ended", "started"])
+        self.assertEqual(self.tick(T0 + ap.LATE + 120), [])
+
+    def test_gone_token_is_dropped(self):
+        self.register(self.fan)
+        self.live(self.walter, range(0, 10))
+        ap.tick(self.db, lambda d, m: "gone", now=T0 + 20)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
+
+    def test_replay_says_so(self):
+        self.register(self.fan)
+        self.live(self.walter, range(0, 10))
+        self.db.execute("UPDATE live_sessions SET replay_of = 'gpx:run.gpx'")
+        self.tick(T0 + 20)
+        self.assertEqual([t for _, t in self.sent], ["Replay: Walter's run at Maliko"])
+
+
+class JwtTest(unittest.TestCase):
+    def test_es256_token_verifies(self):
+        import base64
+        import json
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
+        apns = ap.APNs.__new__(ap.APNs)  # no HTTP client needed
+        apns.key, apns.key_id, apns.team_id, apns.jwt, apns.jwt_at = \
+            ec.generate_private_key(ec.SECP256R1()), "ABC123DEFG", "N6X26WACUN", None, 0
+        tok = apns.token()
+        self.assertIs(apns.token(), tok)  # reused until it's old
+
+        def unb64(s):
+            return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+        head, claims, sig = tok.split(".")
+        self.assertEqual(json.loads(unb64(head)), {"alg": "ES256", "kid": "ABC123DEFG"})
+        self.assertEqual(json.loads(unb64(claims))["iss"], "N6X26WACUN")
+        raw = unb64(sig)
+        der = encode_dss_signature(int.from_bytes(raw[:32], "big"), int.from_bytes(raw[32:], "big"))
+        apns.key.public_key().verify(der, f"{head}.{claims}".encode(), ec.ECDSA(hashes.SHA256()))
+
+
+if __name__ == "__main__":
+    unittest.main()

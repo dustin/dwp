@@ -115,7 +115,9 @@ def connect(path, readonly=False):
         db = sqlite3.connect(path, timeout=10, isolation_level=None)
         db.executescript(SCHEMA)
         import app_live
+        import app_push
         db.executescript(app_live.SCHEMA)
+        db.executescript(app_push.SCHEMA)
         have = {r[1] for r in db.execute("PRAGMA table_info(uploads)")}
         for col in UPLOAD_COLUMNS:
             if col not in have:
