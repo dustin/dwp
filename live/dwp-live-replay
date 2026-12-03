@@ -7,7 +7,9 @@ run, marked as a replay everywhere (app_live.py, `replay`).
     dwp-live-replay list                  recent live sessions (they're kept 2 days)
     dwp-live-replay play SESSION          a session again, by id (a prefix is enough)
     dwp-live-replay play run.gpx --rider dustin
-    dwp-live-replay play dustin=a.gpx walter=b.gpx 3F2A...
+    dwp-live-replay https://dustin.downwind.pro/run.html?id=... https://walter.downwind.pro/run.html?id=...
+                      runs already on downwind.pro, from their run pages
+    dwp-live-replay play dustin=a.gpx walter=b.gpx 6B1D...
                       several runs together, on one clock: the earliest
                       start is now and each keeps its time against the
                       others, so runs ridden together look as they did live
@@ -22,7 +24,12 @@ run's own pace. Ctrl-C ends the replay there.
 """
 
 import argparse
+import csv
+import gzip
 import math
+import re
+import urllib.parse
+import urllib.request
 import os
 import sys
 import time
@@ -38,6 +45,9 @@ import run_events  # noqa: E402
 DB = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "dwp-api", "events.sqlite")
 REPLAYER = "replay"  # the person on a replay's session; no device has it
 TICK = 1.0
+# Runs on downwind.pro: a rider's run page, and where its track is published (db/publish).
+RUN_PAGE = re.compile(r"^https?://(?:([a-z][a-z0-9-]*)\.)?downwind\.pro/run(?:\.html)?\?(.*)$")
+TRACKS = "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3D{rider}/dwid%3D{id}/data.csv"
 
 
 def hst(t):
@@ -95,6 +105,42 @@ def from_gpx(path):
                         hr if hr is not None and 20 <= hr <= 250 else None))
     pts.sort()
     return [p for i, p in enumerate(pts) if not i or p[0] > pts[i - 1][0]]  # one point a time
+
+
+def from_site(url):
+    """(rider, run id, points) for a downwind.pro run page link, read from
+    the run's published track (speed there is km/h)."""
+    m = RUN_PAGE.match(url)
+    q = urllib.parse.parse_qs(m.group(2))
+    rider = (q.get("rider") or [m.group(1) or "dustin"])[0]
+    rid = (q.get("id") or [""])[0]
+    if not re.fullmatch(r"[0-9a-f-]{8,64}", rid) or not re.fullmatch(r"[a-z][a-z0-9-]*", rider):
+        sys.exit(f"dwp-live-replay: no run id in {url}")
+    try:
+        with urllib.request.urlopen(TRACKS.format(rider=rider, id=rid), timeout=30) as r:
+            data = r.read()
+        if data[:2] == b"\x1f\x8b":  # stored gzipped on the CDN
+            data = gzip.decompress(data)
+        rows = list(csv.DictReader(data.decode().splitlines()))
+    except OSError as e:
+        sys.exit(f"dwp-live-replay: can't get the track for {url}: {e}")
+
+    def num(v):
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+    pts = []
+    for row in rows:
+        t, lat, lon = num(row.get("tsi")), num(row.get("lat")), num(row.get("lon"))
+        if None in (t, lat, lon):
+            continue
+        spd, hr = num(row.get("speed")), num(row.get("hr"))
+        spd = spd / 3.6 if spd is not None and row.get("synthetic") != "true" else None
+        pts.append((t, lat, lon, spd if spd is not None and 0 <= spd <= 60 else None,
+                    int(hr) if hr is not None and 20 <= hr <= 250 else None))
+    pts.sort()
+    return rider, rid, [p for i, p in enumerate(pts) if not i or p[0] > pts[i - 1][0]]
 
 
 def guess_spot(pts):
@@ -167,11 +213,17 @@ def main(argv=None):
     sub.add_parser("list")
     pl = sub.add_parser("play")
     pl.add_argument("what", nargs="+",
-                    help="session ids (or their starts), or GPX files as rider=file.gpx (or file.gpx with --rider)")
+                    help="downwind.pro run page links, session ids (or their starts), or GPX files as"
+                         " rider=file.gpx (or file.gpx with --rider)")
     pl.add_argument("--rider", help="whose run a GPX without rider= is")
     pl.add_argument("--spot", choices=app_live.SPOTS)
     pl.add_argument("--speed", type=float, default=1.0)
     pl.add_argument("--skip", type=float, default=0.0, help="minutes into the replay to start")
+    argv = sys.argv[1:] if argv is None else argv
+    if not {"list", "play"} & set(argv):
+        first = next((i for i, x in enumerate(argv) if RUN_PAGE.match(x)), None)
+        if first is not None:  # dwp-live-replay <run links>: play them
+            argv = [*argv[:first], "play", *argv[first:]]
     a = ap.parse_args(argv)
     db = run_events.connect(a.db)
     if a.cmd == "list":
@@ -180,6 +232,12 @@ def main(argv=None):
         sys.exit("dwp-live-replay: --speed is more than 0")
     tracks = []
     for what in a.what:
+        if RUN_PAGE.match(what):
+            rider, rid, pts = from_site(what)
+            if len(pts) < 2:
+                sys.exit(f"dwp-live-replay: no track for {what}")
+            tracks.append((rider, a.spot or guess_spot(pts), f"run:{rider}/{rid}", pts[0][0], pts))
+            continue
         rider, _, path = what.rpartition("=") if "=" in what else (None, "", what)
         if os.path.exists(path):
             rider = rider or a.rider

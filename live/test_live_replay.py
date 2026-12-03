@@ -1,5 +1,6 @@
 """Tests for dwp-live-replay:  python3 -m unittest live/test_live_replay.py"""
 
+import gzip
 import importlib.machinery
 import importlib.util
 import os
@@ -74,6 +75,29 @@ class ReplayTest(unittest.TestCase):
         self.assertLess(got["dustin"]["ended"], got["walter"]["ended"])  # each ends when its run does
         with self.assertRaises(SystemExit):
             self.run_tool("play", f"dustin={self.gpx}", f"dustin={later}")
+
+    def test_run_page_links(self):
+        rows = "tsi,lat,lon,speed,hr,synthetic\n" + "".join(
+            f"{1796081481 + i},{20.93 + i * 1e-4},-156.33,{18.0 if i else ''},{130 if i else ''},{'true' if not i else 'false'}\n"
+            for i in range(10))
+
+        class Body:
+            def __init__(self, data): self.data = data
+            def read(self): return self.data
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+        asked = []
+        def urlopen(url, timeout):
+            asked.append(url)
+            return Body(gzip.compress(rows.encode()))
+        with mock.patch.object(rp.urllib.request, "urlopen", urlopen):
+            self.run_tool("https://walter.downwind.pro/run.html?id=f3ebd33b-0010-4d7c-83f2-6d4ceb528b60")
+        self.assertEqual(asked, [rp.TRACKS.format(rider="walter", id="f3ebd33b-0010-4d7c-83f2-6d4ceb528b60")])
+        db = rv.connect(self.path)
+        (s,) = lv.started(db, 0)
+        self.assertEqual((s["rider"], s["spot"], s["replay"]["of"]), ("walter", "maliko", "run:walter/f3ebd33b-0010-4d7c-83f2-6d4ceb528b60"))
+        pts = db.execute("SELECT spd, hr FROM live_points ORDER BY t").fetchall()
+        self.assertEqual([tuple(p) for p in pts[:2]], [(None, None), (5.0, 130)])  # km/h to m/s
 
 
 if __name__ == "__main__":
