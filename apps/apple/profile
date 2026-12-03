@@ -69,7 +69,7 @@ grep -E "swipes:|swipe .*: [0-9.]+ s|kept the app busy|error|failed" build/swipe
 xcrun xctrace symbolicate --input build/swipe.trace --dsym "$dd/Build/Products" \
   --output build/swipe-sym.trace > build/swipe-sym.log 2>&1 \
   && rm -rf build/swipe.trace && mv build/swipe-sym.trace build/swipe.trace \
-  || echo "profile: couldn't symbolicate (build/swipe-sym.log); addresses only"
+  || { echo "profile: couldn't symbolicate, addresses only:"; tail -5 build/swipe-sym.log; }
 mkdir -p build/swipe-export
 xcrun xctrace export --input build/swipe.trace --toc > build/swipe-export/toc.xml
 python3 profile-summary.py build/swipe.trace build/swipe-export
