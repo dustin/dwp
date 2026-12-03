@@ -157,6 +157,13 @@ enum RiderColor {
 }
 
 enum OutText {
+    /// "passing Ka'a, toward Kahului Harbor", or "ended, at Kanaha".
+    static func place(_ r: OutRow) -> String {
+        let here = r.ended ? "ended, \(r.place)" : r.place
+        guard let t = r.toward, !r.ended else { return here }
+        return "\(here), toward \(t)"
+    }
+
     static func age(_ s: Double) -> String {
         let t = Int(s)
         return t < 60 ? "\(t)s" : t < 3600 ? "\(t / 60) min" : "\(t / 3600) h"

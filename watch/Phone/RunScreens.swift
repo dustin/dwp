@@ -350,8 +350,7 @@ private struct PhoneRiderView: View {
                     } else {
                         Text("Finding where you are…").foregroundStyle(.secondary)
                     }
-                    Text(((([r.ended ? "ended, \(r.place)" : r.place] as [String?]) + [r.toward.map { "toward \($0)" }])
-                        .compactMap { $0 }.joined(separator: ", "))
+                    Text(OutText.place(r))
                         .font(.title3).multilineTextAlignment(.center)
                     Text(OutText.facts(r)).foregroundStyle(.secondary)
                     Text(OutText.age(r.age) + " ago").font(.footnote).foregroundStyle(r.age > 60 ? .orange : .secondary)

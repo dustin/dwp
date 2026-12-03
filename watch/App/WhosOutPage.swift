@@ -105,8 +105,7 @@ struct RiderView: View {
                         } else {
                             Text("Finding where you are…").font(.footnote).foregroundStyle(.secondary)
                         }
-                        Text((([r.ended ? "ended, \(r.place)" : r.place] as [String?]) + [r.toward.map { "toward \($0)" }])
-                            .compactMap { $0 }.joined(separator: ", "))
+                        Text(OutText.place(r))
                             .font(.footnote).multilineTextAlignment(.center)
                         Text(OutText.facts(r)).font(.caption2).foregroundStyle(.secondary)
                     }
