@@ -103,6 +103,9 @@ targets:
         com.apple.developer.icloud-container-identifiers: [iCloud.pro.downwind.app]
         com.apple.developer.ubiquity-container-identifiers: [iCloud.pro.downwind.app]
         com.apple.developer.icloud-services: [CloudDocuments]
+        # Live run notifications (Phone/LiveAlerts.swift). Exporting for
+        # TestFlight turns this into production.
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app

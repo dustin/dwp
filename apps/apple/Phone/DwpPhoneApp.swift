@@ -15,6 +15,7 @@ struct DwpPhoneApp: App {
     @StateObject private var uploads = Uploads.shared
     @StateObject private var recorder = Recorder.shared
     @StateObject private var live = LiveSender.shared
+    @UIApplicationDelegateAdaptor(PhoneAppDelegate.self) private var delegate
     @Environment(\.scenePhase) private var phase
 
     init() {
@@ -49,6 +50,7 @@ struct DwpPhoneApp: App {
                     if p == .active {
                         Task { await runs.flush() }
                         uploads.kick()
+                        LiveAlerts.shared.refresh()  // a new push token, or a send still waiting
                         // Fresh gear for the watch's start screen (Pairing.sendToWatch).
                         if let a = runs.log.account, a.status == "linked", let rider = a.name {
                             GearStore.shared.load(rider: rider)
@@ -75,7 +77,7 @@ struct PhoneView: View {
     @State private var sheet: PhoneSheet?
 
     enum PhoneSheet: Identifiable {
-        case you(String?), share(SharedFile), start, out
+        case you(String?), share(SharedFile), start, out, follow(String)
 
         var id: String {
             switch self {
@@ -83,10 +85,20 @@ struct PhoneView: View {
             case .share(let f): return "share-\(f.id)"
             case .start: return "start"
             case .out: return "out"
+            case .follow(let rider): return "follow-\(rider)"
             }
         }
     }
 
+
+    @ObservedObject private var alerts = LiveAlerts.shared
+
+    /// The live map on the rider a live run notification was tapped for.
+    private func follow(_ rider: String?) {
+        guard let rider else { return }
+        sheet = .follow(rider)
+        alerts.opened = nil
+    }
 
     /// Show an upload a notification was tapped for.
     private func open(_ id: String?) {
@@ -142,6 +154,8 @@ struct PhoneView: View {
                     StartRunSheet().environmentObject(recorder)
                 case .out:
                     NavigationStack { LiveMapView() }
+                case .follow(let rider):
+                    FollowSheet(rider: rider)
                 }
             }
             .onOpenURL { url in
@@ -149,6 +163,8 @@ struct PhoneView: View {
             }
             .onChange(of: uploads.opened) { _, id in open(id) }
             .onAppear { open(uploads.opened) }  // launched by tapping a notification
+            .onChange(of: alerts.opened) { _, r in follow(r) }
+            .onAppear { follow(alerts.opened) }
         }
     }
 }
@@ -180,5 +196,17 @@ private struct LiveButton: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
+    }
+}
+
+/// The live map with the rider a notification was about already open; back
+/// goes to the whole map.
+private struct FollowSheet: View {
+    @State private var path: [String]
+
+    init(rider: String) { _path = State(initialValue: [rider]) }
+
+    var body: some View {
+        NavigationStack(path: $path) { LiveMapView() }
     }
 }

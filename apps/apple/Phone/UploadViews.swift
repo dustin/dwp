@@ -288,6 +288,7 @@ struct YouView: View {
                 Section {
                     NavigationLink("Run screen") { RunScreenEditor() }
                 }
+                Section("Notify me") { LiveAlertsView() }
                 if let rider = linkedRider {
                     Section("Your runs") {
                         if let st = gearStore.gear?.stats {

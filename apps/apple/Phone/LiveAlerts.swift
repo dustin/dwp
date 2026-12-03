@@ -1,0 +1,248 @@
+import DwpFeed
+import SwiftUI
+import UIKit
+import UserNotifications
+
+/// Live run notifications (dwp #41, #46): when someone starts or finishes a
+/// live run, dwp-api (live/app_push.py) sends an APNs alert to the devices
+/// that asked for it. The settings live here and on the You page; they go
+/// to POST /v1/push signed with the device's key (Runs' Identity), in the
+/// background and retried, never in anyone's way. Permission is asked only
+/// when a switch is turned on. Tapping a notification opens the live map
+/// on that rider (`opened`).
+@MainActor
+final class LiveAlerts: ObservableObject {
+    static let shared = LiveAlerts()
+    static let api = URL(string: "https://api.downwind.pro/v1/push")!
+    static let ridersURL = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/runs/riders.csv")!
+
+    struct Prefs: Codable, Equatable {
+        var started = false
+        var ended = false
+        var everyone = true
+        var riders: [String] = []
+
+        var on: Bool { started || ended }
+    }
+
+    /// What dwp-api last took: resend only when it changes.
+    private struct Sent: Codable, Equatable {
+        var prefs: Prefs
+        var token: String?
+    }
+
+    @Published var prefs: Prefs { didSet { if prefs != oldValue { changed() } } }
+    /// Notifications are turned off for the app in Settings.
+    @Published private(set) var denied = false
+    /// Riders to pick from (runs/riders.csv), cached.
+    @Published private(set) var riders: [String]
+    /// The rider a tapped notification is about: the live map opens on them.
+    @Published var opened: String?
+
+    private var token: String? { didSet { UserDefaults.standard.set(token, forKey: "pushToken") } }
+    private var sending = false
+    private var retry: Task<Void, Never>?
+
+    private init() {
+        let d = UserDefaults.standard
+        prefs = (d.data(forKey: "liveAlerts").flatMap { try? JSONDecoder().decode(Prefs.self, from: $0) }) ?? Prefs()
+        riders = d.stringArray(forKey: "riders") ?? []
+        token = d.string(forKey: "pushToken")
+    }
+
+    private var sent: Sent? {
+        get { UserDefaults.standard.data(forKey: "pushSent").flatMap { try? JSONDecoder().decode(Sent.self, from: $0) } }
+        set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: "pushSent") }
+    }
+
+    private func changed() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(prefs), forKey: "liveAlerts")
+        if prefs.on { ask() } else { kick() }
+    }
+
+    /// The app came to the screen: a token can change, and an earlier send
+    /// may still be waiting. Asks nothing of the person.
+    func refresh() {
+        guard prefs.on || sent?.token != nil else { return }
+        if prefs.on {
+            Task {
+                let s = await UNUserNotificationCenter.current().notificationSettings()
+                denied = s.authorizationStatus == .denied
+                if s.authorizationStatus == .authorized || s.authorizationStatus == .provisional {
+                    UIApplication.shared.registerForRemoteNotifications()
+                }
+            }
+        }
+        kick()
+    }
+
+    private func ask() {
+        Task {
+            let ok = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+            denied = !ok
+            if ok { UIApplication.shared.registerForRemoteNotifications() }
+            kick()
+        }
+    }
+
+    /// From the app delegate.
+    func got(token data: Data) {
+        let hex = data.map { String(format: "%02x", $0) }.joined()
+        if hex != token { token = hex }
+        kick()
+    }
+
+    func loadRiders() {
+        Task {
+            var req = URLRequest(url: Self.ridersURL)
+            req.timeoutInterval = FeedClient.timeout
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200,
+                  let text = String(data: data, encoding: .utf8) else { return }
+            let names = text.split(whereSeparator: \.isNewline).dropFirst()
+                .compactMap { $0.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) }
+                .filter { !$0.isEmpty }
+            guard !names.isEmpty else { return }
+            riders = names.sorted()
+            UserDefaults.standard.set(riders, forKey: "riders")
+        }
+    }
+
+    func kick() {
+        Task { await flush() }
+    }
+
+    private func retryLater() {
+        guard retry == nil else { return }
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            self?.retry = nil
+            await self?.flush()
+        }
+    }
+
+    /// Tell dwp-api what this device wants, if that changed since it last
+    /// heard. Off (or no token yet) is sent as token null, once.
+    private func flush() async {
+        guard !sending else { return }
+        sending = true
+        defer { sending = false }
+        let want = Sent(prefs: prefs, token: prefs.on ? token : nil)
+        guard want != sent else { return }
+        if want.token == nil && sent?.token == nil {
+            return  // nothing registered, nothing to take back; a token will come
+        }
+        guard let id = Identity.load() else { return }
+        #if DEBUG
+        let platform = "apns-sandbox"  // a build from Xcode gets sandbox tokens
+        #else
+        let platform = "apns"
+        #endif
+        let req = PushRegistration(key: id.publicKey, platform: platform, app: Bundle.main.bundleIdentifier ?? "",
+                                   token: want.token, riders: prefs.everyone ? nil : prefs.riders,
+                                   started: prefs.started, ended: prefs.ended)
+        guard let body = try? JSONEncoder().encode(req), let sig = try? id.key.signature(for: body) else { return }
+        var r = URLRequest(url: Self.api)
+        r.httpMethod = "POST"
+        r.httpBody = body
+        r.timeoutInterval = FeedClient.timeout
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        guard let (_, resp) = try? await URLSession.shared.data(for: r),
+              let status = (resp as? HTTPURLResponse)?.statusCode else { return retryLater() }
+        switch status {
+        case 200, 400:
+            sent = want  // 400: wrong in itself, resending won't help
+        default:
+            retryLater()
+        }
+    }
+}
+
+/// POST /v1/push. riders null: everyone.
+private struct PushRegistration: Encodable {
+    var key: String
+    var platform: String
+    var app: String
+    var token: String?
+    var riders: [String]?
+    var started: Bool
+    var ended: Bool
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(key, forKey: .key)
+        try c.encode(platform, forKey: .platform)
+        try c.encode(app, forKey: .app)
+        try c.encode(token, forKey: .token)  // null unregisters
+        if let riders { try c.encode(riders, forKey: .riders) } else { try c.encode("all", forKey: .riders) }
+        try c.encode(started, forKey: .started)
+        try c.encode(ended, forKey: .ended)
+    }
+
+    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended }
+}
+
+/// For the APNs token, which only an app delegate hears.
+final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        Task { @MainActor in LiveAlerts.shared.got(token: deviceToken) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {}
+}
+
+/// "Notify me" on the You page.
+struct LiveAlertsView: View {
+    @ObservedObject private var alerts = LiveAlerts.shared
+
+    var body: some View {
+        Toggle("When someone starts a run", isOn: $alerts.prefs.started)
+        Toggle("When they finish", isOn: $alerts.prefs.ended)
+        if alerts.prefs.on {
+            NavigationLink {
+                LiveAlertRiders()
+            } label: {
+                LabeledContent("Riders", value: alerts.prefs.everyone ? "Everyone"
+                               : alerts.prefs.riders.isEmpty ? "Nobody"
+                               : alerts.prefs.riders.map(\.capitalized).joined(separator: ", "))
+            }
+        }
+        if alerts.denied && alerts.prefs.on {
+            Button("Notifications are off for Downwind Pro. Turn them on in Settings.") {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+            .font(.footnote)
+        }
+    }
+}
+
+private struct LiveAlertRiders: View {
+    @ObservedObject private var alerts = LiveAlerts.shared
+
+    var body: some View {
+        List {
+            Toggle("Everyone", isOn: $alerts.prefs.everyone)
+            if !alerts.prefs.everyone {
+                Section {
+                    ForEach(choices, id: \.self) { r in
+                        Toggle(r.capitalized, isOn: Binding(
+                            get: { alerts.prefs.riders.contains(r) },
+                            set: { on in
+                                var rs = Set(alerts.prefs.riders)
+                                if on { rs.insert(r) } else { rs.remove(r) }
+                                alerts.prefs.riders = rs.sorted()
+                            }))
+                    }
+                }
+            }
+        }
+        .navigationTitle("Riders")
+        .onAppear { alerts.loadRiders() }
+    }
+
+    /// The published riders, plus any picked before (so one can be unpicked).
+    private var choices: [String] { Array(Set(alerts.riders + alerts.prefs.riders)).sorted() }
+}

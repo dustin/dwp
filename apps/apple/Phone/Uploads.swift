@@ -258,7 +258,12 @@ final class NotificationRelay: NSObject, UNUserNotificationCenterDelegate {
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let id = response.notification.request.content.userInfo["upload"] as? String else { return }
+        let info = response.notification.request.content.userInfo
+        if info["kind"] != nil, let rider = info["rider"] as? String {  // a live run (LiveAlerts)
+            await MainActor.run { LiveAlerts.shared.opened = rider }
+            return
+        }
+        guard let id = info["upload"] as? String else { return }
         await MainActor.run { Uploads.shared.opened = id }
     }
 }
