@@ -49,6 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WQ_URL = "https://raw.githubusercontent.com/dustin/dwp/main/web/lib/data/wind-quality.json"
 WQ_FILE = os.path.join(HERE, "..", "web", "lib", "data", "wind-quality.json")
 LIVE_URL = "https://db.downwind.pro/live/wind.json"
+ALERTS_URL = "https://d2qwe1xndvncw9.cloudfront.net/live/alerts.json"  # live/surf-alerts
 TOPICS = ("weather/+", "weather/conditions/wailea_motion")
 SITES = ("kihei", "wailea", "hookipa")
 
@@ -113,6 +114,50 @@ class WindQuality:
             except (OSError, ValueError) as e:
                 log(f"wind quality table: {e}; keeping the last one")
         return self.table["stations"]
+
+
+class SurfAlerts:
+    """Maui's surf alerts (live/alerts.json), re-read at most every 5
+    minutes; the last good read after a bad one."""
+
+    def __init__(self, url=ALERTS_URL, every=300):
+        self.url, self.every, self.at, self.alerts = url, every, 0, []
+
+    def now(self, now):
+        if self.url and time.time() - self.at > self.every:
+            self.at = time.time()
+            try:
+                with urllib.request.urlopen(self.url, timeout=30) as r:
+                    body = r.read()
+                if body[:2] == b"\x1f\x8b":
+                    import gzip
+                    body = gzip.decompress(body)
+                self.alerts = json.loads(body)["alerts"]
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                log(f"surf alerts: {e!r}; keeping the last read")
+        out = []
+        for a in self.alerts:
+            try:
+                if a.get("ends") and datetime.fromisoformat(a["ends"]).timestamp() <= now:
+                    continue
+            except ValueError:
+                pass
+            out.append(a)
+        return out
+
+
+# The shores whose surf each side's run starts or ends on (watch_feed.EXPOSED).
+EXPOSED = {"kihei": {"south"}, "ns": {"north", "east"}}
+# A High Surf Advisory there takes this much off the side's 0-4 score: still
+# rideable for some, not for most (Dustin, 2026-12-03). A Warning holds it to
+# WARNING_CAP, under GO.
+SURF_DROP = 1.0
+WARNING_CAP = 0.5
+
+
+def surf_on(side, alerts):
+    """The surf alerts covering a side's shores (or no shore in particular)."""
+    return [a for a in alerts if not a.get("shores") or EXPOSED[side] & set(a["shores"])]
 
 
 # ---- features (Node-RED's "Features")
@@ -411,15 +456,25 @@ def rec(k, n):
     return "Kīhei" if k > n else "north shore"
 
 
-def rate(scores, caps, mins, model, now):
+def rate(scores, caps, mins, model, now, alerts=()):
+    surf = {side: surf_on(side, alerts) for side in ("kihei", "ns")}
+
     def score(side):
         v = scores.get(side) if scores else None
         if v is None:  # no model: the middle of what Features allows
             v = (mins[side] + caps[side]) / 2
-        return min(max(v, mins[side]), caps[side])
+        v = min(max(v, mins[side]), caps[side])
+        if any("warning" in (a.get("event") or "").lower() for a in surf[side]):
+            v = min(v, WARNING_CAP)
+        elif surf[side]:
+            v = max(0, v - SURF_DROP)
+        return v
 
     k, n = score("kihei"), score("ns")
-    return {"stamp": stamp(now), "rec": rec(k, n), "kihei": r1(k), "ns": r1(n), "model": model if scores else None}
+    out = {"stamp": stamp(now), "rec": rec(k, n), "kihei": r1(k), "ns": r1(n), "model": model if scores else None}
+    if any(surf.values()):
+        out["surf"] = {side: [a.get("event") for a in v] for side, v in surf.items() if v}
+    return out
 
 
 # ---- MQTT out
@@ -461,7 +516,7 @@ def in_window(window, now):
     return lo <= hm < hi
 
 
-def round_once(args, weather, wq):
+def round_once(args, weather, wq, surf=None):
     now = time.time()
     stations = wq.stations()
     recent = {site: [r for r in q if now - r["t"] < 90 * 60] for site, q in weather.recent().items()}
@@ -473,7 +528,7 @@ def round_once(args, weather, wq):
         _, state, caps, mins = out
         scores, model = ask(args.jev, args.model, state, questions(
             {"kihei": stations["kihei"]["floor"], "hookipa": stations["hookipa"]["floor"]})) if args.jev else (None, None)
-        payload = rate(scores, caps, mins, model, now)
+        payload = rate(scores, caps, mins, model, now, surf.now(now) if surf else ())
         state += f"\n(caps {caps}, mins {mins})"
     if args.dry_run:
         print((state + "\n" if state else "") + json.dumps(payload, ensure_ascii=False), flush=True)
@@ -500,14 +555,14 @@ def main(argv=None):
     weather = Weather(host, int(port or 1883), topics=TOPICS)
     seed(weather)
     weather.start()
-    wq = WindQuality()
+    wq, surf = WindQuality(), SurfAlerts()
     log(f"rating {args.window} HST every {args.every}s to {args.topic} on {args.mqtt}"
         + (f", asking {args.model} at {args.jev}" if args.jev else ", without a model"))
     time.sleep(args.warmup)
     while True:
         if args.once or in_window(args.window, time.time()):
             try:
-                round_once(args, weather, wq)
+                round_once(args, weather, wq, surf)
             except Exception as e:  # keep rating; the next round may work
                 log(f"round failed: {e!r}")
         if args.once:

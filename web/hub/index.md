@@ -208,13 +208,15 @@ const RUN_REGION = {kihei: "Kihei", hookipa: "Maui North Shore"};
 // What the pick calls each side: the run, not the station.
 const RUN_NAME = {kihei: "Kīhei", hookipa: "Maliko"};
 const dAngle = (a, b) => Math.abs(((a - b + 540) % 360) - 180);
-// The shores whose surf a run starts or ends on: a surf alert for them
-// takes the side out of the pick unless both have one (as the apps' pick,
-// live/watch_feed.py EXPOSED).
+// The shores whose surf a run starts or ends on: an advisory for them
+// halves a side's weight in the pick, a warning puts it last (as the apps'
+// pick, live/watch_feed.py EXPOSED).
 const EXPOSED = {kihei: ["south"], hookipa: ["north", "east"]};
 const ALERT_SPOT = {kihei: "kihei", hookipa: "maliko"};
 const surfedOut = (site, alerts) => alerts.filter(a => a.spots.includes(ALERT_SPOT[site])
   && (!a.shores.length || a.shores.some(s => EXPOSED[site].includes(s))));
+const warned = o => o.surf.some(a => /warning/i.test(a.event)) ? 1 : 0;
+const weight = o => o.score * (o.surf.length ? 0.5 : 1);
 function pickCard(wind, forecasts, riders, alerts = []) {
   const now = new Date();
   const runs = riders.flatMap(r => r.runs);
@@ -222,7 +224,7 @@ function pickCard(wind, forecasts, riders, alerts = []) {
     const w = todayWindow(site, forecasts[site] ?? [], rows, now);
     return {site, name: RUN_NAME[site] ?? name, w, score: d3.sum(w.ok, h => CLASSES[h.cls].rank),
       surf: surfedOut(site, alerts)};
-  }).sort((a, b) => (a.surf.length > 0) - (b.surf.length > 0) || b.score - a.score);
+  }).sort((a, b) => warned(a) - warned(b) || weight(b) - weight(a));
   const best = opts.find(o => o.score) ?? opts[0];
   if (!best?.score) {
     const dark = opts.every(o => now > o.w.set);

@@ -373,8 +373,10 @@ def _rating(rating, side):
 
 
 # The shores whose surf a spot's run starts or ends on: a surf alert for
-# them takes the spot out of Today's pick (web/hub/index.md pickCard too).
+# them counts against the spot in Today's pick (web/hub/index.md pickCard
+# too; live/rating lowers the run rating the same way).
 EXPOSED = {"maliko": {"north", "east"}, "kihei": {"south"}}
+SURF_ADVISORY = 0.5  # what an advisory leaves of a spot's weight in the pick
 
 
 def surfed_out(spot, alerts):
@@ -387,8 +389,8 @@ def surfed_out(spot, alerts):
 def pick(forecasts, now, alerts=None):
     """Today's pick, as the hub's Today's pick card makes it: the spot with
     the most rideable hours left today, each weighted by its class rank,
-    passing over a spot with a surf alert on its shores (alerts {spot:
-    surf_alerts}) unless every spot has one. {stamp, dark, spot (None when
+    halved for a surf advisory on its shores and last for a warning
+    (alerts {spot: surf_alerts}). {stamp, dark, spot (None when
     nothing's rideable), label, from, to, peak, peakDir, peakClass, surf
     (the alerts it was picked despite, or []), others: [{spot, label,
     window or None, surf}]}."""
@@ -399,8 +401,13 @@ def pick(forecasts, now, alerts=None):
         hours = (fc or {}).get("hours") or []
         ok = [h for h in hours if h["class"] in RIDEABLE]
         opts.append((sum(rank[h["class"]] for h in ok), spot, fc, ok))
-    # Spots clear of surf alerts first, then by rideable hours.
-    opts.sort(key=lambda o: (bool(surfed_out(o[1], alerts.get(o[1]))), -o[0]))
+    # A surf advisory on a spot's shores halves its weight (still rideable
+    # for some, not most); a warning puts it after every other spot.
+    def weight(o):
+        surf = surfed_out(o[1], alerts.get(o[1]))
+        warned = any("warning" in (e or "").lower() for e in surf)
+        return (warned, -o[0] * (SURF_ADVISORY if surf else 1))
+    opts.sort(key=weight)
     sunset = [datetime.fromisoformat(fc["sunset"]).timestamp() for _, _, fc, _ in opts if fc]
     obj = {"stamp": hst(now), "dark": bool(sunset) and all(now > t for t in sunset), "spot": None,
            "others": []}
