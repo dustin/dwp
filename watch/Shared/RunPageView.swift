@@ -22,57 +22,72 @@ struct PageView: View {
         let s = slots
         switch page.layout {
         case .one:
-            Cell(slot: s[0], now: now, size: 64)
+            Cell(slot: s[0], now: now, size: 110)
         case .two:
             VStack(spacing: 4) {
-                Cell(slot: s[0], now: now, size: 40)
-                Cell(slot: s[1], now: now, size: 40)
+                Cell(slot: s[0], now: now, size: 72)
+                Cell(slot: s[1], now: now, size: 72)
             }
         case .three:
-            VStack(spacing: 4) {
-                Cell(slot: s[0], now: now, size: 48).layoutPriority(1)
-                HStack(spacing: 4) {
-                    Cell(slot: s[1], now: now, size: 24)
-                    Cell(slot: s[2], now: now, size: 24)
+            // Cells take whatever they're offered, so the split is set: 60/40.
+            GeometryReader { g in
+                VStack(spacing: 4) {
+                    Cell(slot: s[0], now: now, size: 80).frame(height: (g.size.height - 4) * 0.6)
+                    HStack(spacing: 4) {
+                        Cell(slot: s[1], now: now, size: 40)
+                        Cell(slot: s[2], now: now, size: 40)
+                    }
                 }
             }
         case .four:
             Grid(horizontalSpacing: 4, verticalSpacing: 4) {
                 GridRow {
-                    Cell(slot: s[0], now: now, size: 28)
-                    Cell(slot: s[1], now: now, size: 28)
+                    Cell(slot: s[0], now: now, size: 48)
+                    Cell(slot: s[1], now: now, size: 48)
                 }
                 GridRow {
-                    Cell(slot: s[2], now: now, size: 28)
-                    Cell(slot: s[3], now: now, size: 28)
+                    Cell(slot: s[2], now: now, size: 48)
+                    Cell(slot: s[3], now: now, size: 48)
                 }
             }
         }
     }
 }
 
+/// The label small in the corner, the value as big as the cell allows,
+/// centered.
 private struct Cell: View {
     let slot: Slot
     let now: RunNow
+    /// The largest the value gets; smaller when the cell is.
     let size: CGFloat
 
     var body: some View {
         let f = slot.shown(now)
         let color: Color = f.warn ? .yellow
             : slot.field.isSpeed ? .green : slot.field == .heartRate ? .red : .white
-        VStack(alignment: .leading, spacing: 0) {
-            Text(slot.field.short).font(.system(size: 10, weight: .semibold)).foregroundStyle(color.opacity(0.8))
-            Spacer(minLength: 0)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(f.value).font(.system(size: size, weight: .bold).monospacedDigit())
-                    .minimumScaleFactor(0.5).lineLimit(1)
-                Text(f.unit).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+        GeometryReader { g in
+            let fs = max(14, min(size, (g.size.height - 24) * 0.95))
+            VStack(spacing: 0) {
+                Text(slot.field.short).font(.system(size: 10, weight: .semibold)).foregroundStyle(color.opacity(0.8))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    Text(f.value).font(.system(size: fs, weight: .bold).monospacedDigit())
+                        .minimumScaleFactor(0.25).lineLimit(1)
+                    if !f.unit.isEmpty {
+                        Text(f.unit).font(.system(size: max(10, fs * 0.2))).foregroundStyle(.secondary)
+                            .lineLimit(1).fixedSize()
+                    }
+                }
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(color)
+            .padding(6)
         }
         .opacity(f.dim ? 0.45 : 1)
-        .padding(6)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
     }
 }

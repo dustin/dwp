@@ -159,57 +159,71 @@ private struct PhonePage: View {
         let s = slots
         switch page.layout {
         case .one:
-            PhoneCell(slot: s[0], now: now, size: 120)
+            PhoneCell(slot: s[0], now: now, size: 200)
         case .two:
             VStack(spacing: 10) {
-                PhoneCell(slot: s[0], now: now, size: 80)
-                PhoneCell(slot: s[1], now: now, size: 80)
+                PhoneCell(slot: s[0], now: now, size: 140)
+                PhoneCell(slot: s[1], now: now, size: 140)
             }
         case .three:
-            VStack(spacing: 10) {
-                PhoneCell(slot: s[0], now: now, size: 110).layoutPriority(1)
-                HStack(spacing: 10) {
-                    PhoneCell(slot: s[1], now: now, size: 44)
-                    PhoneCell(slot: s[2], now: now, size: 44)
+            GeometryReader { g in
+                VStack(spacing: 10) {
+                    PhoneCell(slot: s[0], now: now, size: 170).frame(height: (g.size.height - 10) * 0.6)
+                    HStack(spacing: 10) {
+                        PhoneCell(slot: s[1], now: now, size: 72)
+                        PhoneCell(slot: s[2], now: now, size: 72)
+                    }
                 }
             }
         case .four:
             Grid(horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
-                    PhoneCell(slot: s[0], now: now, size: 52)
-                    PhoneCell(slot: s[1], now: now, size: 52)
+                    PhoneCell(slot: s[0], now: now, size: 90)
+                    PhoneCell(slot: s[1], now: now, size: 90)
                 }
                 GridRow {
-                    PhoneCell(slot: s[2], now: now, size: 52)
-                    PhoneCell(slot: s[3], now: now, size: 52)
+                    PhoneCell(slot: s[2], now: now, size: 90)
+                    PhoneCell(slot: s[3], now: now, size: 90)
                 }
             }
         }
     }
 }
 
+/// The label small in the corner, the value as big as the cell allows,
+/// centered.
 private struct PhoneCell: View {
     let slot: Slot
     let now: RunNow
+    /// The largest the value gets; smaller when the cell is.
     let size: CGFloat
 
     var body: some View {
         let f = slot.shown(now)
         let color: Color = f.warn ? .orange : slot.field.isSpeed ? .green : .white
-        VStack(alignment: .leading, spacing: 0) {
-            Text(slot.field == .heartRate ? "HR (watch)" : slot.field.short)
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(f.value).font(.system(size: size, weight: .bold).monospacedDigit())
-                    .minimumScaleFactor(0.4).lineLimit(1)
-                Text(f.unit).font(.system(size: 17)).foregroundStyle(.secondary).lineLimit(1)
+        GeometryReader { g in
+            let fs = max(20, min(size, (g.size.height - 50) * 0.95))
+            VStack(spacing: 0) {
+                Text(slot.field == .heartRate ? "HR (watch)" : slot.field.short)
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Spacer(minLength: 0)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(f.value).font(.system(size: fs, weight: .bold).monospacedDigit())
+                        .minimumScaleFactor(0.25).lineLimit(1)
+                    if !f.unit.isEmpty {
+                        Text(f.unit).font(.system(size: max(15, fs * 0.2))).foregroundStyle(.secondary)
+                            .lineLimit(1).fixedSize()
+                    }
+                }
+                .foregroundStyle(color)
+                .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
             }
-            .foregroundStyle(color)
+            .padding(14)
         }
         .opacity(f.dim ? 0.45 : 1)
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color(.systemGray6)))
     }
 }

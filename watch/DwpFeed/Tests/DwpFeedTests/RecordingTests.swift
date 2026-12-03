@@ -138,6 +138,10 @@ final class RecordingTests: XCTestCase {
     func testRunScreenCodable() throws {
         let data = try JSONEncoder().encode(RunScreen.standard)
         XCTAssertEqual(try JSONDecoder().decode(RunScreen.self, from: data), RunScreen.standard)
+        // A page saved with too few slots for its layout comes back filled.
+        let short = #"{"layout": "three", "slots": [{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "field": "heartRate"}]}"#
+        let p = try JSONDecoder().decode(RunPage.self, from: Data(short.utf8))
+        XCTAssertEqual(p.slots.map(\.field), [.heartRate, .duration, .duration])
     }
 
     func testWatchUploadsDedupeAndTrialSettles() {

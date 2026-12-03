@@ -132,6 +132,18 @@ public struct RunPage: Codable, Sendable, Equatable, Identifiable {
         fit()
     }
 
+    enum CodingKeys: String, CodingKey { case id, layout, slots }
+
+    /// A saved page always comes back with as many slots as its layout
+    /// (one saved mid-change may not have them).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        layout = try c.decode(PageLayout.self, forKey: .layout)
+        slots = try c.decode([Slot].self, forKey: .slots)
+        fit()
+    }
+
     /// Exactly as many slots as the layout has (new ones show duration).
     public mutating func fit() {
         if slots.count > layout.slots { slots = Array(slots.prefix(layout.slots)) }
