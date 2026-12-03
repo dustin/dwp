@@ -193,7 +193,10 @@ object LiveAlerts {
             }.toString().toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT)
             when (r?.status) {
-                200, 400 -> sent = want // 400: wrong in itself, resending won't help
+                200 -> sent = want
+                // Refused (an older dwp-api without FCM, say): not kept as sent, so
+                // the next time the app opens it asks again; no retry loop.
+                400 -> {}
                 else -> retryLater()
             }
         } finally {
