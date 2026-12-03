@@ -21,6 +21,9 @@ struct LiveMapView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var camera: MapCameraPosition = .automatic
     @State private var watching = Set(UserDefaults.standard.stringArray(forKey: "liveWatching") ?? [])
+    /// A rider to center on once their trail is in (a tapped notification).
+    var focus: String? = nil
+    @State private var focused = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
@@ -67,6 +70,19 @@ struct LiveMapView: View {
             ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
         .navigationDestination(for: String.self) { PhoneRiderView(rider: $0) }
+        .onAppear(perform: center)
+        .onChange(of: out.trails.asOf) { _, _ in center() }
+    }
+
+    /// The map on `focus` as soon as there's a point of theirs, once.
+    private func center() {
+        guard let focus, !focused,
+              let p = out.trails.shown.first(where: { $0.rider == focus })?.points.last else { return }
+        focused = true
+        withAnimation {
+            camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon),
+                                       distance: 4000))
+        }
     }
 
     /// Hold a card: watch that rider, or stop watching them.
@@ -221,18 +237,16 @@ struct LiveMapView: View {
     }
 }
 
-/// The live map as a sheet, optionally already on one rider (a tapped
+/// The live map as a sheet, optionally centered on one rider (a tapped
 /// notification). The poller runs while the sheet is up, whichever page of
 /// it shows: the rider page needs it as much as the map.
 struct LiveSheet: View {
     @ObservedObject private var out = WhosOut.shared
     @Environment(\.scenePhase) private var phase
-    @State private var path: [String]
-
-    init(rider: String? = nil) { _path = State(initialValue: rider.map { [$0] } ?? []) }
+    var rider: String? = nil
 
     var body: some View {
-        NavigationStack(path: $path) { LiveMapView() }
+        NavigationStack { LiveMapView(focus: rider) }
             .onAppear { out.start() }
             .onDisappear { out.stop() }
             .onChange(of: phase) { _, p in if p == .active { out.start() } else { out.stop() } }
