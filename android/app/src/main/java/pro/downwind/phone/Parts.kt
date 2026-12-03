@@ -45,9 +45,14 @@ fun DwpTheme(content: @Composable () -> Unit) = MaterialTheme(
         surfaceContainer = Card,
         surfaceContainerHigh = CardHigh,
         primary = Color(0xFF64B5F6),
+        onBackground = Color.White,
+        onSurface = Color.White,
     ),
-    content = content,
-)
+) {
+    // Text and icons outside a Card or Surface take LocalContentColor, which
+    // is black unless something sets it: white on black, everywhere.
+    androidx.compose.material3.Surface(color = Color.Black, contentColor = Color.White, content = content)
+}
 
 /** An arrow pointing up in a w×h box centred on c; rotate it to its heading. */
 fun arrowPath(c: Offset, w: Float, h: Float): Path {
