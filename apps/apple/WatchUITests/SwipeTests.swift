@@ -7,7 +7,10 @@ import XCTest
 ///
 /// From the environment (xcodebuild passes TEST_RUNNER_<name> as <name>):
 /// DWP_PROFILE_WAIT, seconds to wait after launch so the recorder can attach;
-/// DWP_SWIPE_ROUNDS, how many times across and back (default 2).
+/// DWP_SWIPE_ROUNDS, how many times across and back (default 2);
+/// DWP_PROFILE_HOLD, seconds to keep the app open after the swipes, so the
+/// recorder stops on its own time limit with the app still alive (a trace
+/// whose app was killed under it comes out unreadable).
 final class SwipeTests: XCTestCase {
     static let launchLimit: TimeInterval = 5
     /// A swipe must land on the next page this soon (simulator, generous).
@@ -47,6 +50,7 @@ final class SwipeTests: XCTestCase {
                 }
             }
         }
+        if let hold = env["DWP_PROFILE_HOLD"].flatMap(Double.init) { Thread.sleep(forTimeInterval: hold) }
         let sorted = times.sorted { $0.1 < $1.1 }
         print(String(format: "swipes: %d, median %.2f s, slowest %.2f s (%@)", times.count,
                      sorted[sorted.count / 2].1, sorted.last?.1 ?? 0, sorted.last?.0 ?? ""))
