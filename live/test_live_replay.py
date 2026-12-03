@@ -56,9 +56,24 @@ class ReplayTest(unittest.TestCase):
         # A replay of that replay plays the GPX again, with the same original time.
         self.run_tool("play", s["session"][:8])
         again = [x for x in lv.started(db, 0) if x["session"] != s["session"]][0]
+        self.assertEqual(again["rider"], "dustin")
         self.assertEqual(again["replay"], {"of": "gpx:run.gpx", "started": orig})
         live = lv.live(db, now=again["last"] + 1)["riders"][0]
         self.assertEqual(live["replay"]["of"], "gpx:run.gpx")
+
+    def test_together_on_one_clock(self):
+        later = os.path.join(self.dir.name, "later.gpx")
+        with open(later, "w") as f:
+            f.write(GPX.replace("22:00:", "22:01:"))  # a minute after the first
+        self.run_tool("play", f"dustin={self.gpx}", f"walter={later}")
+        db = rv.connect(self.path)
+        got = {s["rider"]: s for s in lv.started(db, 0)}
+        self.assertEqual(got["walter"]["started"] - got["dustin"]["started"], 60)
+        self.assertEqual(got["walter"]["replay"]["started"] - got["dustin"]["replay"]["started"], 60)
+        self.assertIsNotNone(got["dustin"]["ended"])
+        self.assertLess(got["dustin"]["ended"], got["walter"]["ended"])  # each ends when its run does
+        with self.assertRaises(SystemExit):
+            self.run_tool("play", f"dustin={self.gpx}", f"dustin={later}")
 
 
 if __name__ == "__main__":

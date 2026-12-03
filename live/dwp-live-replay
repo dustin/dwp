@@ -7,9 +7,13 @@ run, marked as a replay everywhere (app_live.py, `replay`).
     dwp-live-replay list                  recent live sessions (they're kept 2 days)
     dwp-live-replay play SESSION          a session again, by id (a prefix is enough)
     dwp-live-replay play run.gpx --rider dustin
+    dwp-live-replay play dustin=a.gpx walter=b.gpx 3F2A...
+                      several runs together, on one clock: the earliest
+                      start is now and each keeps its time against the
+                      others, so runs ridden together look as they did live
         --speed 4     four times as fast (positions only: speeds and heart
                       rate are the run's own)
-        --skip 10     start 10 minutes into the run
+        --skip 10     start 10 minutes in
         --spot maliko where it is (kihei, maliko); a GPX's is guessed from
                       where it starts
 
@@ -100,44 +104,60 @@ def guess_spot(pts):
     return "maliko" if lat > 20.85 else "kihei"
 
 
-def play(db, rider, spot, of, orig_started, pts, speed=1.0, skip=0.0):
-    t0 = pts[0][0] + skip
-    pts = [p for p in pts if p[0] >= t0]
-    if not pts:
+def play(db, tracks, speed=1.0, skip=0.0):
+    """Replay tracks [(rider, spot, of, orig_started, pts)] together on one
+    clock: the earliest point is now, and every run keeps its place against
+    the others, so runs ridden together look as they did live. A run that
+    started later shows up later. Returns the new session ids."""
+    t0 = min(pts[0][0] for *_, pts in tracks) + skip
+    tracks = [(r, sp, of, orig, [p for p in pts if p[0] >= t0]) for r, sp, of, orig, pts in tracks]
+    tracks = [t for t in tracks if t[4]]
+    if not tracks:
         sys.exit("dwp-live-replay: nothing left after --skip")
-    sid = str(uuid.uuid4()).upper()
     now0 = time.time()
+    at = lambda t: now0 + (t - t0) / speed  # noqa: E731
+    runs = []
     with db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("INSERT INTO live_sessions(id, person, rider, spot, started, replay_of, replay_started)"
-                   " VALUES (?, ?, ?, ?, ?, ?, ?)", (sid, REPLAYER, rider, spot, now0, of, orig_started))
-    mins = (pts[-1][0] - t0) / 60 / speed
-    print(f"Replaying {of} ({rider}, {hst(orig_started)}) as {sid}: {len(pts)} points over {mins:.0f} min."
-          f" Follow: https://downwind.pro/live.html?riders={rider}", flush=True)
-    i = 0
+        for rider, spot, of, orig, pts in tracks:
+            sid = str(uuid.uuid4()).upper()
+            db.execute("INSERT INTO live_sessions(id, person, rider, spot, started, replay_of, replay_started)"
+                       " VALUES (?, ?, ?, ?, ?, ?, ?)", (sid, REPLAYER, rider, spot, at(pts[0][0]), of, orig))
+            runs.append({"sid": sid, "rider": rider, "pts": pts, "i": 0})
+    end = max(r["pts"][-1][0] for r in runs)
+    riders = ",".join(dict.fromkeys(r["rider"] for r in runs))
+    for (rider, _, of, orig, pts), r in zip(tracks, runs):
+        print(f"  {rider:<10} {of} ({hst(orig)}), {len(pts)} points, starts {(pts[0][0] - t0) / speed / 60:.0f} min in, as {r['sid']}")
+    print(f"Replaying over {(end - t0) / speed / 60:.0f} min. Follow: https://downwind.pro/live.html?riders={riders}", flush=True)
     try:
-        while i < len(pts):
+        while any(r["i"] < len(r["pts"]) for r in runs):
             due = t0 + (time.time() - now0) * speed
-            batch = []
-            while i < len(pts) and pts[i][0] <= due:
-                t, lat, lon, spd, hr = pts[i]
-                batch.append((sid, now0 + (t - t0) / speed, lat, lon, spd, hr))
-                i += 1
-            if batch:
-                with db:
-                    db.execute("BEGIN IMMEDIATE")
-                    db.executemany("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr)"
-                                   " VALUES (?, ?, ?, ?, ?, ?)", batch)
-                    db.execute("UPDATE live_sessions SET last = ? WHERE id = ?", (batch[-1][1], sid))
-            if i < len(pts):
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                for r in runs:
+                    pts, batch = r["pts"], []
+                    while r["i"] < len(pts) and pts[r["i"]][0] <= due:
+                        t, lat, lon, spd, hr = pts[r["i"]]
+                        batch.append((r["sid"], at(t), lat, lon, spd, hr))
+                        r["i"] += 1
+                    if batch:
+                        db.executemany("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr)"
+                                       " VALUES (?, ?, ?, ?, ?, ?)", batch)
+                        db.execute("UPDATE live_sessions SET last = ? WHERE id = ?", (batch[-1][1], r["sid"]))
+                    if r["i"] == len(pts) and not r.get("ended"):
+                        # Each run ends where it ended, not when the last one does.
+                        db.execute("UPDATE live_sessions SET ended = ? WHERE id = ?", (time.time(), r["sid"]))
+                        r["ended"] = True
+            if any(r["i"] < len(r["pts"]) for r in runs):
                 time.sleep(TICK)
     except KeyboardInterrupt:
         print("\nStopped early.")
     finally:
         with db:
-            db.execute("UPDATE live_sessions SET ended = ? WHERE id = ?", (time.time(), sid))
-    print(f"Replay {sid} ended.")
-    return sid
+            for r in runs:
+                db.execute("UPDATE live_sessions SET ended = coalesce(ended, ?) WHERE id = ?", (time.time(), r["sid"]))
+    print("Replay ended.")
+    return [r["sid"] for r in runs]
 
 
 def main(argv=None):
@@ -146,29 +166,38 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     pl = sub.add_parser("play")
-    pl.add_argument("what", help="a session id (or the start of one), or a GPX file")
-    pl.add_argument("--rider", help="whose run it shows as (needed for a GPX)")
+    pl.add_argument("what", nargs="+",
+                    help="session ids (or their starts), or GPX files as rider=file.gpx (or file.gpx with --rider)")
+    pl.add_argument("--rider", help="whose run a GPX without rider= is")
     pl.add_argument("--spot", choices=app_live.SPOTS)
     pl.add_argument("--speed", type=float, default=1.0)
-    pl.add_argument("--skip", type=float, default=0.0, help="minutes into the run to start")
+    pl.add_argument("--skip", type=float, default=0.0, help="minutes into the replay to start")
     a = ap.parse_args(argv)
     db = run_events.connect(a.db)
     if a.cmd == "list":
         return list_sessions(db)
     if not a.speed > 0:
         sys.exit("dwp-live-replay: --speed is more than 0")
-    if os.path.exists(a.what):
-        if not a.rider:
-            sys.exit("dwp-live-replay: say whose run a GPX is with --rider")
-        pts = from_gpx(a.what)
-        if len(pts) < 2:
-            sys.exit(f"dwp-live-replay: no timed track points in {a.what}")
-        rider, spot, of, orig = a.rider, guess_spot(pts), f"gpx:{os.path.basename(a.what)}"[:200], pts[0][0]
-    else:
-        rider, spot, of, orig, pts = from_session(db, a.what)
-        if not pts:
-            sys.exit("dwp-live-replay: that session has no points")
-    play(db, (a.rider or rider).lower(), a.spot or spot, of, orig, pts, a.speed, a.skip * 60)
+    tracks = []
+    for what in a.what:
+        rider, _, path = what.rpartition("=") if "=" in what else (None, "", what)
+        if os.path.exists(path):
+            rider = rider or a.rider
+            if not rider:
+                sys.exit(f"dwp-live-replay: say whose run {path} is, as rider={path} or with --rider")
+            pts = from_gpx(path)
+            if len(pts) < 2:
+                sys.exit(f"dwp-live-replay: no timed track points in {path}")
+            tracks.append((rider.lower(), a.spot or guess_spot(pts), f"gpx:{os.path.basename(path)}"[:200], pts[0][0], pts))
+        else:
+            r, spot, of, orig, pts = from_session(db, path)
+            if not pts:
+                sys.exit(f"dwp-live-replay: session {path} has no points")
+            tracks.append(((rider or r).lower(), a.spot or spot, of, orig, pts))
+    seen = [t[0] for t in tracks]
+    if len(set(seen)) < len(seen):
+        sys.exit("dwp-live-replay: one run per rider (the follow page shows a rider's latest run only)")
+    play(db, tracks, a.speed, a.skip * 60)
 
 
 if __name__ == "__main__":
