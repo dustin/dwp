@@ -27,18 +27,14 @@ final class WhosOut: NSObject, ObservableObject {
     /// Every 2 min the whole trails again, to fill in batches that arrived late.
     static let fullEvery = 12
     /// How many riders are out now (live, not ended), for the live map's
-    /// toolbar button; nil until known, or when the last count is over 5 min
-    /// old (`liveNow`).
+    /// toolbar button; nil until known, or once a count can't be had for
+    /// 5 min. Only published when it changes.
     @Published private(set) var liveCount: Int?
     private var countedAt: Date?
 
-    var liveNow: Int? {
-        guard let c = countedAt, Date().timeIntervalSince(c) < 300 else { return nil }
-        return liveCount
-    }
-
     private func counted(_ feed: LiveFeed) {
-        liveCount = feed.riders.filter { $0.ended == nil && $0.replay == nil }.count
+        let n = feed.riders.filter { $0.ended == nil && $0.replay == nil }.count
+        if n != liveCount { liveCount = n }
         countedAt = Date()
     }
 
@@ -54,7 +50,10 @@ final class WhosOut: NSObject, ObservableObject {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200,
-              let feed = try? JSONDecoder().decode(LiveFeed.self, from: data) else { return }
+              let feed = try? JSONDecoder().decode(LiveFeed.self, from: data) else {
+            if liveCount != nil, Date().timeIntervalSince(countedAt ?? .distantPast) > 300 { liveCount = nil }
+            return
+        }
         counted(feed)
     }
 

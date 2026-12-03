@@ -106,9 +106,7 @@ struct PhoneView: View {
                         .padding(12)
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
                         .padding(.horizontal)
-                    AlertLines(alerts: pick?.spot.flatMap { store.feeds[$0]?.alerts(now: tl.date) } ?? [], now: tl.date)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal)
+                    // Surf alerts: the pick card names them; the spot page below lists its own.
                     Picker("Spot", selection: Binding(get: { spot }, set: { picked = $0 })) {
                         ForEach(order) { s in
                             Text(s.label).tag(s)
@@ -161,21 +159,19 @@ private struct LiveButton: View {
     let open: () -> Void
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 30)) { _ in
-            let n = out.liveNow ?? 0
-            Button(action: open) {
-                Image(systemName: n > 0 ? "person.2.wave.2.fill" : "person.2.wave.2")
-                    .foregroundStyle(n > 0 ? Color.green : Color.accentColor)
-                    .overlay(alignment: .topTrailing) {
-                        if n > 0 {
-                            Text("\(n)").font(.caption2.bold()).foregroundStyle(.white)
-                                .padding(.horizontal, 4).background(Capsule().fill(Color.green))
-                                .offset(x: 8, y: -6)
-                        }
+        let n = out.liveCount ?? 0
+        Button(action: open) {
+            Image(systemName: n > 0 ? "person.2.wave.2.fill" : "person.2.wave.2")
+                .foregroundStyle(n > 0 ? Color.green : Color.accentColor)
+                .overlay(alignment: .topTrailing) {
+                    if n > 0 {
+                        Text("\(n)").font(.caption2.bold()).foregroundStyle(.white)
+                            .padding(.horizontal, 4).background(Capsule().fill(Color.green))
+                            .offset(x: 8, y: -6)
                     }
-            }
-            .accessibilityLabel(n > 0 ? "Live map, \(n) out now" : "Live map")
+                }
         }
+        .accessibilityLabel(n > 0 ? "Live map, \(n) out now" : "Live map")
         .task {
             while !Task.isCancelled {
                 await out.count()
