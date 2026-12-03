@@ -118,7 +118,10 @@ struct PhoneView: View {
                     .padding(.horizontal)
                     SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,
                              status: FetchStatus(store: store, now: tl.date))
-                        .refreshable { await store.refresh() }
+                        // In a Task of its own: refresh() changes the store, the
+                        // view redraws, and SwiftUI cancels .refreshable's own
+                        // task, which cancels the fetches ("Can't update").
+                        .refreshable { await Task { await store.refresh() }.value }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
