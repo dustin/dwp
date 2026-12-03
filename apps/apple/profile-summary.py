@@ -90,11 +90,19 @@ def time_profile(root):
             b = f.find("binary")
             b = ids.get(b.attrib.get("ref"), b) if b is not None else None
             names.append((f.attrib.get("name", "?"), b.attrib.get("name", "") if b is not None else ""))
-        samples.append(names)
-    named = atos({nm for names in samples for nm, _ in names if ADDR.match(nm)})
+        t = next((nanos(v) for k, v in r.items() if k and "time" in k.lower() and nanos(v) is not None), None)
+        samples.append((t, names))
+    named = atos({nm for _, names in samples for nm, _ in names if ADDR.match(nm)})
     if named:
         print(f"(atos named {len(named)} addresses)")
-    for names in samples:
+    per_s, conf_s = collections.Counter(), collections.Counter()
+    t0 = min((t for t, _ in samples if t is not None), default=None)
+    for t, names in samples:
+        if t is not None:
+            sec = int((t - t0) / 1e9)
+            per_s[sec] += 1
+            if names and "conformsToProtocol" in names[0][0]:
+                conf_s[sec] += 1
         names = [named.get(nm, (nm, b)) if ADDR.match(nm) else (nm, b) for nm, b in names]
         if names:
             leaf[names[0][0]] += 1
@@ -113,6 +121,9 @@ def time_profile(root):
     print("-- where the CPU was (innermost frame):")
     for nm, c in leaf.most_common(10):
         print(f"{c:7d}  {nm[:110]}")
+    if per_s:
+        print("-- samples per second of the recording (protocol-conformance lookups in brackets):")
+        print("  " + " ".join(f"{sec}s:{per_s[sec]}[{conf_s[sec]}]" for sec in range(max(per_s) + 1)))
 
 
 def grouped(root, title):
