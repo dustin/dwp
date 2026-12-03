@@ -115,12 +115,13 @@ struct LiveMapView: View {
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                HStack(spacing: 12) {
+                // Five equal columns, each a number over its unit: never wrapped.
+                HStack(spacing: 6) {
                     num(st.speed.map { String(format: "%.1f", $0 * 3.6) }, "km/h")
                     num(st.max5.map { String(format: "%.1f", $0 * 3.6) }, "max 5′")
                     num(st.hr.map(String.init), "bpm")
                     num(String(format: "%.1f", st.meters / 1000), "km")
-                    num(Slot.clockText(st.seconds), "")
+                    num(Slot.clockText(st.seconds), "time")
                 }
                 if let me, let bearing {
                     let km = Geo.meters(me.lat, me.lon, st.last.lat, st.last.lon) / 1000
@@ -150,10 +151,12 @@ struct LiveMapView: View {
     }
 
     private func num(_ v: String?, _ unit: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 2) {
+        VStack(alignment: .leading, spacing: 0) {
             Text(v ?? "–").font(.system(size: 17, weight: .bold).monospacedDigit())
-            Text(unit).font(.caption2).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.6)
+            Text(unit).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     static func when(_ t: LiveTrails.Trail, _ st: LiveTrails.Stats) -> String {
