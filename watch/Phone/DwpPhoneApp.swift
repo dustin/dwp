@@ -126,8 +126,7 @@ struct PhoneView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                Button { sheet = .out } label: { Image(systemName: "person.2.wave.2") }
-                    .accessibilityLabel("Live map")
+                LiveButton { sheet = .out }
                 Button { sheet = .start } label: { Image(systemName: "record.circle") }
                     .accessibilityLabel("Record a run")
                 Button { sheet = .you(nil) } label: { Image(systemName: "person.crop.circle") }
@@ -150,6 +149,38 @@ struct PhoneView: View {
             }
             .onChange(of: uploads.opened) { _, id in open(id) }
             .onAppear { open(uploads.opened) }  // launched by tapping a notification
+        }
+    }
+}
+
+/// The live map's toolbar button: lit, with how many, while riders are out.
+/// Counted every 60 s while the screen is up (WhosOut.count, a tiny request
+/// that never holds anything up); unknown or old: the plain icon.
+private struct LiveButton: View {
+    @ObservedObject private var out = WhosOut.shared
+    let open: () -> Void
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 30)) { _ in
+            let n = out.liveNow ?? 0
+            Button(action: open) {
+                Image(systemName: n > 0 ? "person.2.wave.2.fill" : "person.2.wave.2")
+                    .foregroundStyle(n > 0 ? Color.green : Color.accentColor)
+                    .overlay(alignment: .topTrailing) {
+                        if n > 0 {
+                            Text("\(n)").font(.caption2.bold()).foregroundStyle(.white)
+                                .padding(.horizontal, 4).background(Capsule().fill(Color.green))
+                                .offset(x: 8, y: -6)
+                        }
+                    }
+            }
+            .accessibilityLabel(n > 0 ? "Live map, \(n) out now" : "Live map")
+        }
+        .task {
+            while !Task.isCancelled {
+                await out.count()
+                try? await Task.sleep(for: .seconds(60))
+            }
         }
     }
 }

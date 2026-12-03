@@ -26,6 +26,38 @@ final class WhosOut: NSObject, ObservableObject {
     private var polls = 0
     /// Every 2 min the whole trails again, to fill in batches that arrived late.
     static let fullEvery = 12
+    /// How many riders are out now (live, not ended), for the live map's
+    /// toolbar button; nil until known, or when the last count is over 5 min
+    /// old (`liveNow`).
+    @Published private(set) var liveCount: Int?
+    private var countedAt: Date?
+
+    var liveNow: Int? {
+        guard let c = countedAt, Date().timeIntervalSince(c) < 300 else { return nil }
+        return liveCount
+    }
+
+    private func counted(_ feed: LiveFeed) {
+        liveCount = feed.riders.filter { $0.ended == nil && $0.replay == nil }.count
+        countedAt = Date()
+    }
+
+    /// Just who's live: GET /v1/live with `after` in the future lists the
+    /// sessions with no points, a few hundred bytes. Short timeout; a
+    /// failure keeps the last count.
+    func count() async {
+        if loop != nil { return }  // the map's polls count already
+        var comps = URLComponents(url: Self.api, resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "after", value: String(Int(Date().timeIntervalSince1970) + 86_400))]
+        var req = URLRequest(url: comps.url!)
+        req.timeoutInterval = FeedClient.timeout
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let feed = try? JSONDecoder().decode(LiveFeed.self, from: data) else { return }
+        counted(feed)
+    }
+
     private var trailsFile: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("live-trails.json")
     }
@@ -106,6 +138,7 @@ final class WhosOut: NSObject, ObservableObject {
         board.take(feed)
         #if os(iOS)
         trails.take(feed, full: full)
+        counted(feed)
         #endif
         try? JSONEncoder().encode(board).write(to: file, options: .atomic)
     }
