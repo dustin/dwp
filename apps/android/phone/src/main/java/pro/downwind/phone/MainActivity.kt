@@ -80,7 +80,8 @@ sealed interface Screen {
     data object Live : Screen
     /** The live map on one rider: a tapped live run alert. */
     data class LiveOn(val rider: String) : Screen
-    data class Rider(val rider: String) : Screen
+    /** session: which of the rider's runs (a replay can be out beside a real one). */
+    data class Rider(val rider: String, val session: String? = null) : Screen
     data object Editor : Screen
 }
 
@@ -219,7 +220,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                 } else {
                     BackHandler { outNow = if (o is Screen.Rider) Screen.Live else null }
                     Framed(if (o is Screen.Rider) o.rider.replaceFirstChar { it.uppercase() } else "Out now", { outNow = if (o is Screen.Rider) Screen.Live else null }) {
-                        if (o is Screen.Rider) RiderScreen(o.rider) else LiveMapScreen { outNow = Screen.Rider(it) }
+                        if (o is Screen.Rider) RiderScreen(o.rider, o.session) else LiveMapScreen { r, s -> outNow = Screen.Rider(r, s) }
                     }
                 }
             }
@@ -244,9 +245,9 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                         Column(Modifier.padding(16.dp)) { AccountCard() }
                     }
                     Screen.Start -> Framed("Record a run", back) { StartRunScreen { stack.clear() } }
-                    Screen.Live -> Framed("Live", back) { LiveMapScreen { stack.add(Screen.Rider(it)) } }
-                    is Screen.LiveOn -> Framed("Live", back) { LiveMapScreen(focus = top.rider) { stack.add(Screen.Rider(it)) } }
-                    is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider) }
+                    Screen.Live -> Framed("Live", back) { LiveMapScreen { r, s -> stack.add(Screen.Rider(r, s)) } }
+                    is Screen.LiveOn -> Framed("Live", back) { LiveMapScreen(focus = top.rider) { r, s -> stack.add(Screen.Rider(r, s)) } }
+                    is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider, top.session) }
                     Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
                 }
             }

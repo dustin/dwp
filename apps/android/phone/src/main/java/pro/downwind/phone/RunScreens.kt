@@ -361,7 +361,7 @@ fun PhoneRunSummary(rec: Recorder.State) {
 
 /** One rider, big: which way and how far, where, how fast. */
 @Composable
-fun RiderScreen(rider: String) {
+fun RiderScreen(rider: String, session: String? = null) {
     val out by OutNow.ui.collectAsState()
     var now by remember { mutableDoubleStateOf(nowS()) }
     LaunchedEffect(Unit) {
@@ -370,7 +370,9 @@ fun RiderScreen(rider: String) {
             delay(1_000)
         }
     }
-    val r = remember(out, now) { OutNow.rows(now, null).firstOrNull { it.rider == rider } }
+    val r = remember(out, now) { OutNow.rows(now, null).let { rows ->
+        rows.firstOrNull { it.rider == rider && it.session == session } ?: rows.firstOrNull { it.rider == rider }
+    } }
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(rider.replaceFirstChar { it.uppercase() }, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         if (r == null) {

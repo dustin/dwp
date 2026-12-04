@@ -169,7 +169,7 @@ private fun geojson(trails: List<LiveTrails.Trail>, now: Double, me: Pair<Double
 }
 
 @Composable
-fun LiveMapScreen(focus: String? = null, openRider: (String) -> Unit) {
+fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: String) -> Unit) {
     val context = LocalContext.current
     val out by OutNow.ui.collectAsState()
     var tick by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1000.0) }
@@ -307,7 +307,7 @@ private fun Panel(
     failing: Boolean,
     polledAt: Long?,
     heading: Double?,
-    openRider: (String) -> Unit,
+    openRider: (rider: String, session: String) -> Unit,
     goTo: (Double, Double) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(Color(0xFF111113)).padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -329,7 +329,7 @@ private fun Panel(
                     )
                 }
             }
-            items(trails, key = { it.rider }) { t ->
+            items(trails, key = { "${it.rider}/${it.session}" }) { t -> // a replay can sit beside the same rider's real run
                 val st = t.stats(now) ?: return@items
                 RiderCard(t, st, me, heading, openRider, goTo)
             }
@@ -343,7 +343,7 @@ private fun RiderCard(
     st: LiveTrails.Stats,
     me: Pair<Double, Double>?,
     heading: Double?,
-    openRider: (String) -> Unit,
+    openRider: (rider: String, session: String) -> Unit,
     goTo: (Double, Double) -> Unit,
 ) {
     val color = RiderColor.of(t.rider)
@@ -385,7 +385,7 @@ private fun RiderCard(
                 )
             }
         }
-        Box(Modifier.size(44.dp).clickable { openRider(t.rider) }) {
+        Box(Modifier.size(44.dp).clickable { openRider(t.rider, t.session) }) {
             Pointer(bearing, heading, color, Modifier.fillMaxSize())
         }
     }
