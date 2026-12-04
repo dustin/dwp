@@ -1,0 +1,349 @@
+#!/usr/bin/env python3
+"""Everything dwp holds about one rider, as a zip they can keep (dwp #42).
+
+    ./export apphia                     # writes ./apphia-export-<date>.zip
+    ./export apphia --out /tmp/a.zip
+
+The zip has:
+
+- <rider>.duckdb: the rider's part of the database: their runs (with the
+  stats dwp computed and the beaches they started and ended at), every
+  trackpoint, trims, made-up points, top-speed exclusions, their riders
+  row, and their plans and ratings from the apps.
+- gpx/<year>/<yyyymmdd>-<hhmm>-<start beach>.gpx: each run's track as
+  recorded (with heart rate), Hawaii time in the name.
+- README.md: what's in it, the columns and their units, and a summary of
+  the rider's runs.
+
+The rider's tables are copied into the new DuckDB file by the database
+server (an ATTACH through quack, like dwp-db-backup), so this runs on the
+database's host. Everything after that reads the new file with a plain
+local duckdb.
+
+Run it from db's nix dev shell (python3, duckdb).
+"""
+
+import argparse
+import io
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import unicodedata
+import zipfile
+from datetime import datetime, timezone
+from xml.sax.saxutils import escape, quoteattr
+from zoneinfo import ZoneInfo
+
+HST = ZoneInfo("Pacific/Honolulu")
+RIDER = re.compile(r"^[a-z][a-z0-9-]{1,19}$")
+DWP_DB = os.environ.get("DWP_DB") or os.path.expanduser("~/.config/duckq/dwp")
+
+
+class ExportError(Exception):
+    pass
+
+
+def sql_str(s):
+    return "'" + s.replace("'", "''") + "'"
+
+
+# The rider's tables, as the server copies them into the new file: (name,
+# what goes in it). {r} is the rider as a SQL string; every table is
+# limited to the rider's own rows.
+TABLES = [
+    ("runs", """
+        select d.*, bs.name as start_beach, be.name as end_beach, bs.region as start_region
+        from dwp.main.dwlist d
+        left join dwp.main.beaches bs on bs.id = d.start_pos
+        left join dwp.main.beaches be on be.id = d.end_pos
+        where d.rider = {r} order by d.ts"""),
+    ("trackpoints", """
+        select p.* from dwp.main.dws p
+        where p.dwid in (select id from dwp.main.dwlist where rider = {r})
+        order by p.dwid, p.ts"""),
+    ("run_trims", """
+        select t.* from dwp.main.run_trims t
+        where t.dwid in (select id from dwp.main.dwlist where rider = {r})"""),
+    ("synth_points", """
+        select s.* from dwp.main.synth_points s
+        where s.dwid in (select id from dwp.main.dwlist where rider = {r}) order by s.dwid, s.ts"""),
+    ("speed_exclusions", """
+        select x.* from dwp.main.speed_exclusions x
+        where x.dwid in (select id from dwp.main.dwlist where rider = {r})"""),
+    ("beaches", """
+        select b.id, b.name, b.region from dwp.main.beaches b
+        where b.id in (select start_pos from dwp.main.dwlist where rider = {r}
+                       union select end_pos from dwp.main.dwlist where rider = {r})"""),
+    ("rider", "select * from dwp.main.riders where rider = {r}"),
+    ("app_devices", "select * from dwp.main.rider_devices where rider = {r}"),
+    ("app_events", """
+        select e.* from dwp.main.run_events e
+        where e.person in (select person from dwp.main.rider_devices where rider = {r})
+        order by e.id"""),
+]
+
+
+def server_copy(rider, path):
+    """Have the database server write the rider's tables into a new DuckDB
+    file at path (an absolute path on the database's host)."""
+    alias = "export_" + secrets.token_hex(4)
+    r = sql_str(rider)
+    script = (f"attach {sql_str(path)} as {alias};\n"
+              + "".join(f"create table {alias}.{name} as {q.format(r=r).strip()};\n" for name, q in TABLES)
+              + f"detach {alias};\n")
+    p = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql"], cwd=DWP_DB, input=script,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if p.returncode != 0:
+        # Don't leave the file attached to the server.
+        subprocess.run(["duckdb", "--init", "quack-init.sql", "-c", f"detach database if exists {alias};"],
+                       cwd=DWP_DB, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        raise ExportError(f"the database couldn't copy {rider}'s tables: {p.stdout.strip()[-300:]}")
+    if not os.path.exists(path):
+        raise ExportError("the database wrote the export somewhere else: run this on the database's host")
+
+
+def local(db, sql):
+    """Rows of sql over the export file, as dicts (a plain duckdb, read only)."""
+    p = subprocess.run(["duckdb", "-readonly", "-init", os.devnull, "-json", db, "-c", sql],
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if p.returncode != 0:
+        raise ExportError(p.stderr.strip()[-300:])
+    out = p.stdout.strip()
+    return json.loads(out) if out else []
+
+
+def slug(name):
+    """A file-name-safe ASCII form of a beach name ("Kanahā" -> "Kanaha")."""
+    s = unicodedata.normalize("NFKD", name or "").encode("ascii", "ignore").decode()
+    s = re.sub(r"[^A-Za-z0-9]+", "-", s).strip("-")
+    return s or "run"
+
+
+def gpx_names(runs):
+    """{run id: gpx/<year>/<yyyymmdd>-<hhmm>-<beach>.gpx}, unique."""
+    names, seen = {}, set()
+    for r in runs:
+        when = datetime.fromtimestamp(r["ts"], HST)
+        base = f"gpx/{when:%Y}/{when:%Y%m%d-%H%M}-{slug(r['start_beach'] or r['start_region'] or 'run')}"
+        name, n = base + ".gpx", 1
+        while name in seen:
+            n += 1
+            name = f"{base}-{n}.gpx"
+        seen.add(name)
+        names[r["id"]] = name
+    return names
+
+
+GPX_HEAD = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<gpx version="1.1" creator="downwind.pro" xmlns="http://www.topografix.com/GPX/1/1"'
+            ' xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">\n')
+
+
+def gpx_start(run):
+    title = f"{run['start_beach'] or 'Unknown'} → {run['end_beach'] or 'Unknown'}"
+    if run.get("name"):
+        title = f"{run['name']} ({title})"
+    when = datetime.fromtimestamp(run["ts"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return (GPX_HEAD + f"  <metadata><name>{escape(title)}</name><time>{when}</time></metadata>\n"
+            f"  <trk><name>{escape(title)}</name><type>{escape(run.get('sport') or 'foil')}</type><trkseg>\n")
+
+
+GPX_END = "  </trkseg></trk>\n</gpx>\n"
+
+
+def trkpt(t, lat, lon, hr):
+    when = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + (
+        f".{round(t % 1 * 1000):03d}Z" if t % 1 else "Z")
+    ext = (f"<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>{hr}</gpxtpx:hr>"
+           "</gpxtpx:TrackPointExtension></extensions>") if hr else ""
+    return f"    <trkpt lat={quoteattr(str(lat))} lon={quoteattr(str(lon))}><time>{when}</time>{ext}</trkpt>\n"
+
+
+def write_gpx(db, runs, zf):
+    """Each run's trackpoints into zf as GPX, streamed from the export file
+    (a rider can have millions of points)."""
+    names = gpx_names(runs)
+    by_id = {r["id"]: r for r in runs}
+    sql = ("select dwid::varchar, epoch(ts), lat, lon, hr from trackpoints"
+           " where lat is not null and lon is not null and ts is not null order by dwid, ts")
+    p = subprocess.Popen(["duckdb", "-readonly", "-init", os.devnull, "-csv", "-noheader", db, "-c", sql],
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    cur, out, written = None, None, 0
+    for line in p.stdout:
+        dwid, t, lat, lon, hr = line.rstrip("\n").split(",")
+        if dwid != cur:
+            if out:
+                out.write(GPX_END)
+                out.close()
+                out = None
+            cur = dwid
+            if dwid in by_id:
+                out = zf.open(names[dwid], "w")
+                out = _text(out)
+                out.write(gpx_start(by_id[dwid]))
+                written += 1
+        if out:
+            out.write(trkpt(float(t), lat, lon, hr))
+    if out:
+        out.write(GPX_END)
+        out.close()
+    if p.wait() != 0:
+        raise ExportError(f"couldn't read the trackpoints: {p.stderr.read().strip()[-300:]}")
+    return written
+
+
+def _text(binary):
+    return io.TextIOWrapper(binary, encoding="utf-8", newline="\n")
+
+
+def summary(db, rider):
+    """The README's numbers."""
+    one = local(db, """
+        select count(*) as runs, min(date)::varchar as first, max(date)::varchar as last,
+               sum(distance_km) as km, sum(distance_on_foil) / 1000 as foil_km,
+               sum(duration_sec) / 3600 as hours, sum(duration_on_foil) / 3600 as foil_hours,
+               max(max_speed_kmh) as top_kmh, max(max_speed_1k) as best_km_kmh,
+               max(longest_segment_distance) / 1000 as longest_flight_km,
+               avg(avg_foiling_hr) as avg_foiling_hr
+        from runs""")[0]
+    one["points"] = local(db, "select count(*) as n from trackpoints")[0]["n"]
+    one["app_events"] = local(db, "select count(*) as n from app_events")[0]["n"]
+    years = local(db, """
+        select year(date) as year, count(*) as runs, sum(distance_km) as km,
+               sum(distance_on_foil) / 1000 as foil_km
+        from runs group by 1 order by 1""")
+    gear = {k: local(db, f"""
+        select coalesce({k}, 'unknown') as name, count(*) as runs, sum(distance_km) as km,
+               min(date)::varchar as first, max(date)::varchar as last
+        from runs group by 1 order by runs desc, name""") for k in ("foil", "board")}
+    ends = local(db, """
+        select coalesce(start_beach, 'Unknown') as start, coalesce(end_beach, 'Unknown') as finish,
+               count(*) as runs, sum(distance_km) as km
+        from runs group by 1, 2 order by runs desc, start, finish limit 25""")
+    return one, years, gear, ends
+
+
+def num(v, fmt="{:,.1f}"):
+    return "–" if v is None else fmt.format(v)
+
+
+def readme(rider, name, one, years, gear, ends, gpx_count, made):
+    t = [f"# {name}'s downwind.pro data",
+         "",
+         f"Everything downwind.pro holds about **{name}** (`{rider}`), exported {made:%Y-%m-%d %H:%M} Hawaii time.",
+         "",
+         "## Summary",
+         "",
+         f"- **{one['runs']:,} runs** from {one['first'] or '–'} to {one['last'] or '–'}",
+         f"- **{num(one['km'])} km** in all, **{num(one['foil_km'])} km on foil**",
+         f"- **{num(one['hours'])} hours** out, **{num(one['foil_hours'])} hours on foil**",
+         f"- Top speed {num(one['top_kmh'])} km/h; best kilometre {num(one['best_km_kmh'])} km/h;"
+         f" longest flight {num(one['longest_flight_km'], '{:,.2f}')} km",
+         f"- Average foiling heart rate {num(one['avg_foiling_hr'], '{:.0f}')} bpm",
+         f"- {one['points']:,} trackpoints, {gpx_count:,} GPX files, {one['app_events']:,} plans and ratings from the apps",
+         "",
+         "### By year",
+         "",
+         "| Year | Runs | km | km on foil |",
+         "|---|---:|---:|---:|"]
+    t += [f"| {y['year']} | {y['runs']} | {num(y['km'])} | {num(y['foil_km'])} |" for y in years]
+    for kind in ("foil", "board"):
+        t += ["", f"### {kind.title()}s", "", f"| {kind.title()} | Runs | km | First | Last |", "|---|---:|---:|---|---|"]
+        t += [f"| {g['name']} | {g['runs']} | {num(g['km'])} | {g['first']} | {g['last']} |" for g in gear[kind]]
+    t += ["", "### Start and finish", "", "Where runs started and ended (the 25 most common).", "",
+          "| Start | Finish | Runs | km |", "|---|---|---:|---:|"]
+    t += [f"| {e['start']} | {e['finish']} | {e['runs']} | {num(e['km'])} |" for e in ends]
+    t += ["", FILES]
+    return "\n".join(t) + "\n"
+
+
+FILES = """## What's in the zip
+
+### gpx/
+
+One GPX 1.1 file per run, `gpx/<year>/<yyyymmdd>-<hhmm>-<start beach>.gpx`
+(Hawaii time). Every trackpoint as recorded, with heart rate where the
+recording had it (Garmin's TrackPointExtension), so any app that takes GPX
+can read them. Trims and made-up points (below) aren't applied.
+
+### <rider>.duckdb
+
+A [DuckDB](https://duckdb.org) database. Open it with `duckdb <file>` and
+try `select * from runs order by date desc limit 10;`. Tables:
+
+- **runs**: one row per run. `id` joins the other tables' `dwid`. Times:
+  `ts` is seconds since 1970 (UTC); `date` and `time` are local. Distances:
+  `distance_km` and `distance_computed` in km as recorded and as computed;
+  `distance_on_foil`, `longest_segment_distance`, `max_distance` (furthest
+  from land) and `distance_to_first_paddle_up` in **metres**. Durations
+  `duration_sec`, `paused_sec`, `duration_on_foil` in seconds. Speeds in km/h
+  (`max_speed_1k`: the fastest kilometre). Heart rates in bpm. `foil`,
+  `board`, `name`, `description` as entered; `start_beach`, `end_beach` and
+  `start_region`: where the run started and ended (empty away from known
+  beaches).
+- **trackpoints**: every recorded point: `ts` (UTC), `lat`, `lon`, `speed`
+  (m/s), `heading`, `hr`, `distance` (metres from the start), plus computed
+  `avg_speed_15s` and `avg_speed_1k` (km/h) and the nearest land point.
+- **run_trims**: where a run's counted part starts and ends, when trimmed.
+- **synth_points**: points made up for a stretch a recording missed (the
+  stats count them; the GPX files don't have them).
+- **speed_exclusions**: readings left out of the top speed as GPS glitches.
+- **beaches**: the named beaches the runs started and ended at.
+- **rider**: the rider's settings on the site.
+- **app_devices**, **app_events**: the phones and watches linked to the
+  rider in the Downwind Pro apps, and their going / went / rating taps.
+
+### README.md
+
+This file.
+"""
+
+
+def export(rider, out, workdir=None):
+    """Write rider's export zip to out. Returns (runs, gpx files, bytes)."""
+    if not RIDER.match(rider):
+        raise ExportError(f"not a rider name: {rider!r}")
+    tmp = tempfile.mkdtemp(prefix=f"dwp-export-{rider}-", dir=workdir)
+    try:
+        db = os.path.join(os.path.abspath(tmp), f"{rider}.duckdb")
+        server_copy(rider, db)
+        runs = local(db, "select id::varchar as id, ts, name, sport, start_beach, end_beach, start_region"
+                         " from runs order by ts")
+        if not runs:
+            raise ExportError(f"{rider} has no runs")
+        names = local(db, "select name from rider")
+        name = (names[0]["name"] if names and names[0]["name"] else rider.capitalize())
+        one, years, gear, ends = summary(db, rider)
+        part = out + ".part"
+        with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+            gpx = write_gpx(db, runs, zf)
+            zf.writestr("README.md", readme(rider, name, one, years, gear, ends, gpx, datetime.now(HST)))
+            zf.write(db, f"{rider}.duckdb")
+        os.replace(part, out)
+        return len(runs), gpx, os.path.getsize(out)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("rider")
+    ap.add_argument("--out", help="the zip to write (default ./<rider>-export-<date>.zip)")
+    args = ap.parse_args(argv)
+    out = args.out or f"{args.rider}-export-{datetime.now(HST):%Y-%m-%d}.zip"
+    try:
+        runs, gpx, size = export(args.rider, out)
+    except ExportError as e:
+        print(f"export: {e}", file=sys.stderr)
+        return 1
+    print(f"export: {out}: {runs} runs, {gpx} GPX files, {size / 1e6:.1f} MB")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

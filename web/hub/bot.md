@@ -124,6 +124,7 @@ site) first to work on another one.
 | `!split 12:45` | Split your latest run in two at 12:45 (or `40m`: 40 minutes in) |
 | `!unsplit <run link>` | Join a split run back up (give the first half) |
 | `!delete <run link>` | Delete that run for good; react 👍 to confirm |
+| `!export` | A zip of all your data: a database file, a GPX per run, and a summary. The link works for 7 days |
 
 ## Ask in plain English
 
@@ -153,6 +154,7 @@ Admins can do everything above for any rider by naming them first:
 | `!trim walter start 20m` | Trim another rider's latest run |
 | `!split walter 12:45` | Split another rider's latest run |
 | `!ask walter ...` | Ask about, or change, another rider's runs |
+| `!export walter` | A zip of another rider's data |
 | `!publish` | Publish whatever changed (`--dry-run` to just look) |
 
 ### The apps' people

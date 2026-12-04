@@ -1,0 +1,45 @@
+"""Tests for export's pure parts:  python3 -m unittest db/test_export.py"""
+
+import importlib.machinery
+import importlib.util
+import os
+import unittest
+import xml.etree.ElementTree as ET
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+_loader = importlib.machinery.SourceFileLoader("export", os.path.join(HERE, "export"))
+_spec = importlib.util.spec_from_loader("export", _loader)
+ex = importlib.util.module_from_spec(_spec)
+_loader.exec_module(ex)
+
+T = 1762128000  # 2025-11-02 14:00 HST
+
+
+class ExportTest(unittest.TestCase):
+    def test_slug(self):
+        self.assertEqual(ex.slug("Kanahā"), "Kanaha")
+        self.assertEqual(ex.slug("Ma'alaea Harbor"), "Ma-alaea-Harbor")
+        self.assertEqual(ex.slug(None), "run")
+
+    def test_gpx_names_by_hst_and_unique(self):
+        runs = [{"id": 1, "ts": T, "start_beach": "Maliko", "start_region": "North"},
+                {"id": 2, "ts": T, "start_beach": "Maliko", "start_region": "North"},
+                {"id": 3, "ts": T, "start_beach": None, "start_region": None}]
+        self.assertEqual(ex.gpx_names(runs), {1: "gpx/2025/20251102-1400-Maliko.gpx",
+                                              2: "gpx/2025/20251102-1400-Maliko-2.gpx",
+                                              3: "gpx/2025/20251102-1400-run.gpx"})
+
+    def test_gpx_is_well_formed(self):
+        run = {"ts": T, "start_beach": "Maliko", "end_beach": "Kanahā & co", "name": None, "sport": None}
+        doc = ex.gpx_start(run) + ex.trkpt(T + 0.25, 20.9, -156.3, 120) + ex.trkpt(T + 1, 20.9, -156.3, None) + ex.GPX_END
+        root = ET.fromstring(doc.encode())
+        ns = {"g": "http://www.topografix.com/GPX/1/1"}
+        pts = root.findall(".//g:trkpt", ns)
+        self.assertEqual(len(pts), 2)
+        self.assertEqual(pts[0].find("g:time", ns).text, "2025-11-03T00:00:00.250Z")
+        self.assertEqual(pts[1].find("g:time", ns).text, "2025-11-03T00:00:01Z")
+        self.assertEqual(root.find(".//g:trk/g:name", ns).text, "Maliko → Kanahā & co")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -121,6 +121,7 @@ import json
 import math
 import os
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -149,7 +150,7 @@ import importing  # noqa: E402
 import app_people  # noqa: E402
 import live_runs  # noqa: E402
 import phone_uploads  # noqa: E402
-from common import HST, DWP_DB_DIR, RUN_ID, escape, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
+from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
 from run_edits import GEAR, TRIM_AT, delete_run, glitch, resolve_gear, set_gear, split, trim, unsplit  # noqa: E402
 from importing import SYNC_LOCK, announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
 
@@ -202,6 +203,7 @@ HELP_RIDER = [
     ("!retry", "import your last GPX again after a failure (\"!retry 585\" with another foil)"),
     ("!ask how many km on Sundays?", "ask about your runs in plain English"),
     ("!ask the 2 runs with an unknown foil were the ART 999", "propose a change; a room admin's ✅ applies it"),
+    ("!export", "a zip of all your data (database, a GPX per run, a summary) to download for 7 days"),
 ]
 HELP_ADMIN = [
     ("📎 a .gpx captioned walter 585", "import it as Walter's run (any rider, before the foil)"),
@@ -214,9 +216,10 @@ HELP_ADMIN = [
     ("!trim walter start 20m", "trim another rider's latest run (or give a run link)"),
     ("!split walter 12:45", "split another rider's latest run (or give a run link)"),
     ("!ask walter ...", "ask about (or change) another rider's runs"),
+    ("!export walter", "a zip of another rider's data"),
 ]
 # Commands only --user riders can run; anyone else gets a 🚫.
-RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!glitch", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish"}
+RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!glitch", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export"}
 # The apps' people (bot/app_people.py), room admins only. Full names only,
 # not in COMMANDS, so short forms like !l (last) and !p (publish) still work.
 PEOPLE_COMMANDS = {"!people", *app_people.ACTIONS}
@@ -245,7 +248,7 @@ HELP_ROOMS = [
 ]
 # Any unambiguous start of a command works, since long commands are a pain
 # to type on a phone: "!c chart" is "!conditions chart", "!l" is "!last".
-COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "glitch", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import"]
+COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "glitch", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export"]
 ROOM_SETTINGS = {"alerts": "run alerts", "sources": "data source alerts",
                  "runs": "new runs from scheduled syncs", "pinned": "pinned conditions",
                  "live": "riders starting and ending a run with live tracking"}
@@ -1649,6 +1652,19 @@ class Bot:
             else:
                 self.mx.notice(room, "!ask takes a question or a change, like "
                                      "!ask when did I last go to Ulua?", reply_to=eid)
+        elif text.startswith("!export"):
+            words = text.split()[1:]
+            whose = words[0].lower() if words else rider
+            if len(words) > 1 or whose not in self.riders():
+                self.mx.notice(room, "!export takes a rider, like !export walter (or nothing for yours)",
+                               reply_to=eid)
+            elif whose != rider and not self.room_admin(room, sender):
+                self.mx.notice(room, "You can only export your own data.", reply_to=eid)
+            elif not (self.args.export_upload and self.args.export_link):
+                self.mx.notice(room, "Exports aren't set up here (no --export-upload).", reply_to=eid)
+            else:
+                threading.Thread(target=self.export_job, args=(room, eid, whose),
+                                 name="export", daemon=True).start()
         elif text.startswith("!publish"):
             words = text.split()[1:]
             if not self.room_admin(room, sender):
@@ -1865,6 +1881,37 @@ class Bot:
         else:
             self.pending[room, sender] = (eid, path, time.time(), foil, rider)
 
+    def export_job(self, room, eid, rider):
+        """!export: db/export the rider's zip, put it on copyparty, link it."""
+        self.mx.react(room, eid, "👀")
+        tmp = tempfile.mkdtemp(dir=self.tmp)
+        try:
+            name = f"{rider}-{datetime.now(HST):%Y-%m-%d}-{secrets.token_urlsafe(9)}.zip"
+            path = os.path.join(tmp, name)
+            t0 = time.time()
+            ok, out = run([os.path.join(DB_DIR, "export"), rider, "--out", path])
+            if not ok:
+                self.mx.notice(room, f"❌ export failed: {last_line(out)}", reply_to=eid)
+                return
+            size = os.path.getsize(path)
+            with open(path, "rb") as fh:
+                req = urllib.request.Request(self.args.export_upload.rstrip("/") + "/" + name, data=fh,
+                                             method="PUT", headers={"Content-Length": str(size)})
+                with urllib.request.urlopen(req, timeout=600) as r:
+                    r.read()
+            link = self.args.export_link.rstrip("/") + "/" + name
+            made = last_line(out).removeprefix("export: ").split(": ", 1)[-1]
+            self.mx.notice(room, f"📦 {rider.capitalize()}'s data: {link}\n{made}, ready in "
+                                 f"{time.time() - t0:.0f} s. The link works for 7 days.",
+                           reply_to=eid,
+                           html=f'📦 <a href="{escape(link)}">{escape(rider.capitalize())}\'s data</a><br>'
+                                f"{escape(made)}. The link works for 7 days.")
+        except Exception as e:  # noqa: BLE001 - say so rather than die quietly
+            log(f"export failed: {e!r}")
+            self.mx.notice(room, f"❌ export failed: {e}", reply_to=eid)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def url_job(self, room, eid, url, foil, rider):
         """!import: download url, then import_zip it."""
         tmp = tempfile.mkdtemp(dir=self.tmp)
@@ -1924,6 +1971,10 @@ def main(argv=None):
                     help="broker with the weather/+ station feed (\"\" for none)")
     ap.add_argument("--no-live", dest="live", action="store_false",
                     help=f"don't write {LIVE_KEY} (live/live-wind does, on aws1)")
+    ap.add_argument("--export-upload", metavar="URL",
+                    help="where !export PUTs its zip, e.g. copyparty's http://bee2.lan:8808/export/")
+    ap.add_argument("--export-link", metavar="URL",
+                    help="the same place as everyone else reaches it, e.g. https://copyparty.sallings.org/export/")
     args = ap.parse_args(argv)
     args.users = {}
     for u in args.user:

@@ -38,6 +38,7 @@ let
   ]
   ++ lib.optional (!cfg.live) "--no-live"
   ++ lib.optionals (cfg.ollama != null) [ "--ollama" cfg.ollama ]
+  ++ lib.optionals (cfg.exportUpload != null) [ "--export-upload" cfg.exportUpload "--export-link" cfg.exportLink ]
   ++ lib.concatMap (room: [ "--room" room ]) (lib.optional (cfg.room != null) cfg.room ++ cfg.rooms)
   ++ lib.concatLists (lib.mapAttrsToList (mxid: rider: [ "--user" "${mxid}=${rider}" ]) cfg.users);
   # The bot's publishes ask publishd on the same broker it reads weather
@@ -103,6 +104,17 @@ in
       default = null;
       example = "http://100.123.110.66:11434";
       description = "Ollama's URL for !ask (null: the bot's default, localhost).";
+    };
+    exportUpload = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "http://bee2.lan:8808/export/";
+      description = "Where !export PUTs its zips (a copyparty volume that forgets them after 7 days); null turns !export off.";
+    };
+    exportLink = mkOption {
+      type = types.str;
+      default = "https://copyparty.sallings.org/export/";
+      description = "The same folder as riders reach it; !export's links start with this.";
     };
     api = mkOption {
       type = types.str;
