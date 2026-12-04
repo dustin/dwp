@@ -190,6 +190,23 @@ public struct UploadLog: Codable, Sendable {
         heard(UploadStatus(id: id, state: .failed, report: UploadReport(why: why)), now: now)
     }
 
+    /// Runs the server turned away only because this device wasn't linked
+    /// to a rider yet (older app versions failed them): once linked, they
+    /// go again. Returns their ids.
+    @discardableResult
+    public mutating func linked() -> [String] {
+        var ids: [String] = []
+        for i in uploads.indices where uploads[i].state == .failed
+            && (uploads[i].report?.why?.contains("isn't linked") ?? false) {
+            uploads[i].state = .accepted
+            uploads[i].report = nil
+            uploads[i].finished = nil
+            uploads[i].told = false
+            ids.append(uploads[i].id)
+        }
+        return ids
+    }
+
     public mutating func told(_ id: String) {
         if let i = uploads.firstIndex(where: { $0.id == id }) { uploads[i].told = true }
     }

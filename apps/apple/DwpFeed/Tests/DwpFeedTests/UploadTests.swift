@@ -27,6 +27,20 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(log["a"]?.report?.why, "this device isn't linked to a rider yet")
     }
 
+    func testLinkedSendsWhatWaitedForTheName() {
+        var log = UploadLog()
+        log.accept(Upload(id: "a", fileName: "a.gpx", foil: "585", board: nil, summary: nil))
+        log.accept(Upload(id: "b", fileName: "b.gpx", foil: "585", board: nil, summary: nil))
+        log.refused("a", why: "This device isn't linked to a rider yet.")
+        log.refused("b", why: "That isn't a GPX file.")
+        XCTAssertEqual(log.linked(), ["a"])
+        XCTAssertEqual(log["a"]?.state, .accepted)
+        XCTAssertNil(log["a"]?.report)
+        XCTAssertEqual(log.unsent.map(\.id), ["a"])
+        XCTAssertEqual(log["b"]?.state, .failed)
+        XCTAssertEqual(log.linked(), [])
+    }
+
     func testKeepsTheLastFewSettled() {
         var log = UploadLog()
         for i in 0..<12 {

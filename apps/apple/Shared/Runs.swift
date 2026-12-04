@@ -15,6 +15,8 @@ import Security
 final class Runs: ObservableObject {
     static let shared = Runs()
     static let api = URL(string: "https://api.downwind.pro/v1/events")!
+    /// Posted when this device's name turns linked: uploads held for it go.
+    static let linked = Notification.Name("pro.downwind.linked")
 
     @Published private(set) var log: RunLog
     private var sending = false
@@ -125,7 +127,11 @@ final class Runs: ObservableObject {
             switch status {
             case 200:
                 guard let ack = try? JSONDecoder().decode(Ack.self, from: data) else { return }
+                let wasLinked = log.account?.status == "linked"
                 log.heard(ack.account)
+                if !wasLinked, log.account?.status == "linked" {
+                    NotificationCenter.default.post(name: Self.linked, object: nil)
+                }
                 if let sent = log.vouch {
                     UserDefaults.standard.set(Array(vouched.union([sent])), forKey: "vouched")
                     log.vouched(sent)

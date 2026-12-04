@@ -20,6 +20,10 @@ final class Uploads: ObservableObject {
     @Published private(set) var log: UploadLog
     /// An upload a notification was tapped for: the app shows it.
     @Published var opened: String?
+    /// The server said this phone isn't linked to a rider yet: runs wait
+    /// (never fail) and go again after this, or as soon as the name is linked.
+    @Published private(set) var notLinkedUntil: Date?
+    var waitingForName: Bool { (notLinkedUntil ?? .distantPast) > Date() }
 
     private let file: URL
     private let dir: URL
@@ -32,6 +36,17 @@ final class Uploads: ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = base.appendingPathComponent("uploads.json")
         log = (try? JSONDecoder().decode(UploadLog.self, from: Data(contentsOf: file))) ?? UploadLog()
+        NotificationCenter.default.addObserver(forName: Runs.linked, object: nil, queue: .main) { _ in
+            Task { @MainActor in Uploads.shared.linked() }
+        }
+    }
+
+    /// The name was just linked: what waited on it goes now.
+    func linked() {
+        notLinkedUntil = nil
+        log.linked()
+        save()
+        kick()
     }
 
     func gpx(_ id: String) -> Data? { try? Data(contentsOf: path(id)) }
@@ -111,7 +126,7 @@ final class Uploads: ObservableObject {
         if !fromWatch.isEmpty, !(await ask(fromWatch)) {
             failed = true
         }
-        for u in log.unsent {
+        for u in log.unsent where !waitingForName {
             if !(await send(u)) { failed = true }
         }
         if !log.waiting.isEmpty || !log.trials.isEmpty,
@@ -123,7 +138,10 @@ final class Uploads: ObservableObject {
             try? FileManager.default.removeItem(at: path(id))
         }
         save()
-        if !log.unsent.isEmpty || !log.waiting.isEmpty {
+        if let until = notLinkedUntil, waitingForName, !log.unsent.isEmpty, log.waiting.isEmpty {
+            again(after: until.timeIntervalSinceNow + 1)
+            scheduleRefresh()
+        } else if !log.unsent.isEmpty || !log.waiting.isEmpty {
             again(after: failed ? 60 : 15)
             scheduleRefresh()
         } else if !log.held.isEmpty {
@@ -180,6 +198,11 @@ final class Uploads: ObservableObject {
             return true
         case 400, 413:
             let why = (try? JSONDecoder().decode(Problem.self, from: reply))?.error ?? "The server refused it."
+            if why.contains("linked") {
+                // Not linked to a rider yet: the run waits for the name.
+                notLinkedUntil = Date().addingTimeInterval(3600)
+                return true
+            }
             log.refused(u.id, why: why.prefix(1).uppercased() + String(why.dropFirst()) + ".")
             return true
         default:

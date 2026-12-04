@@ -47,9 +47,11 @@ enum UploadText {
             .map { $0.replacingOccurrences(of: "new ", with: "") }).joined(separator: " · ")
     }
 
+    @MainActor
     static func state(_ u: Upload) -> String {
         switch u.state {
-        case .accepted: return "⏳ Waiting to send"
+        case .accepted:
+            return Uploads.shared.waitingForName ? "⏳ Waiting for your name to be linked" : "⏳ Waiting to send"
         case .queued: return "⏳ Waiting to import"
         case .importing: return "⏳ Importing"
         case .done: return "✅ Imported"

@@ -57,6 +57,17 @@ final class RunUploads: NSObject, ObservableObject {
         file = base.appendingPathComponent("run-uploads.json")
         log = (try? JSONDecoder().decode(UploadLog.self, from: Data(contentsOf: file))) ?? UploadLog()
         super.init()
+        NotificationCenter.default.addObserver(forName: Runs.linked, object: nil, queue: .main) { _ in
+            Task { @MainActor in RunUploads.shared.linked() }
+        }
+    }
+
+    /// The name was just linked: what waited on it goes now.
+    func linked() {
+        notLinkedUntil = nil
+        log.linked()
+        save()
+        kick()
     }
 
     func gpxURL(_ id: String) -> URL { dir.appendingPathComponent("\(id).gpx") }
