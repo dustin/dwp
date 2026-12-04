@@ -166,7 +166,7 @@
               up="$((w / 2)) $((h * 3 / 4)) $((w / 2)) $((h / 4)) 200"
               down="$((w / 2)) $((h / 4)) $((w / 2)) $((h * 3 / 4)) 200"
               for r in $(seq "$rounds"); do
-                echo "Round $r of $rounds…"
+                echo "Round ''${r} of ''${rounds}…"
                 for p in 1 2 3 4 5; do
                   a shell input swipe $up; sleep 0.6
                   a shell input swipe $down; sleep 0.6
