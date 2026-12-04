@@ -6,6 +6,16 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import java.time.Instant
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -103,4 +113,24 @@ fun ClassBadge(c: WindClass?) {
             .border(1.dp, color, shape)
             .padding(horizontal = 6.dp, vertical = 1.dp),
     )
+}
+
+/**
+ * The time, for ages ("4 min ago"), ticking every [everyMs] while this is
+ * composed and the app is on screen, and read afresh on every return. One per
+ * page, so a tick redraws only that page, not the whole pager.
+ */
+@Composable
+fun rememberNow(everyMs: Long = 10_000): Instant {
+    var now by remember { mutableStateOf(Instant.now()) }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner, everyMs) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                now = Instant.now()
+                delay(everyMs)
+            }
+        }
+    }
+    return now
 }

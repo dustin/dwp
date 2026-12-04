@@ -71,7 +71,8 @@ import java.time.Instant
  * Today's pick first (with Start run), then Who's out, then one page per spot (the pick's first),
  * then your name and runs. While a run records, the run screen replaces them. Swipe sideways and scroll
  * (or turn the crown) for the rest. Refreshes on every return to the screen
- * and every 30 s while there; ages tick every 10 s.
+ * and every 30 s while there. Each page keeps its own 10 s clock for ages
+ * (rememberNow), so a tick redraws only the page on screen.
  */
 class MainActivity : ComponentActivity() {
     private val store: Store by viewModels()
@@ -85,12 +86,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                launch {
-                    while (isActive) {
-                        store.tick()
-                        delay(10_000)
-                    }
-                }
                 Recorder.resumeIfNeeded() // a run whose service didn't come back
                 RunUploads.kick()
                 var refreshed = 0L
@@ -149,6 +144,7 @@ data class UiState(
     val error: String? = null,
     /** When the feeds were last fetched successfully. */
     val fetchedAt: Instant? = null,
+    /** When the feeds were last fetched or tried: the pick and page order go by it. Ages use each page's own clock. */
     val now: Instant = Instant.now(),
 ) {
     /** Today's pick, when it's for today. */
@@ -159,18 +155,16 @@ data class UiState(
         get() = if (pick?.spot == Spot.MALIKO) listOf(Spot.MALIKO, Spot.KIHEI) else listOf(Spot.KIHEI, Spot.MALIKO)
 
     /** Never fetched, or the last fetch is over a minute old (the app was off screen). */
-    val behind: Boolean
-        get() = fetchedAt?.let { Duration.between(it, now) > Duration.ofMinutes(1) } ?: true
+    fun behind(now: Instant): Boolean =
+        fetchedAt?.let { Duration.between(it, now) > Duration.ofMinutes(1) } ?: true
 
-    val status: FetchStatus get() = FetchStatus(loading, behind, failedAt, error)
+    fun status(now: Instant): FetchStatus = FetchStatus(loading, behind(now), failedAt, error)
 }
 
 /** The spots' feeds. A failed fetch keeps the last good one and says so. */
 class Store(app: Application) : AndroidViewModel(app) {
     private val state = MutableStateFlow(UiState(feeds = FeedCache.all(), summary = FeedCache.lastSummary()))
     val ui: StateFlow<UiState> = state.asStateFlow()
-
-    fun tick() = state.update { it.copy(now = Instant.now()) }
 
     /** The page a complication or tile asked for, until the pager has gone there. */
     val requestedPage = MutableStateFlow<String?>(null)
@@ -264,6 +258,8 @@ private fun Browse(store: Store, ui: UiState, onStart: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
             key = { if (it == 0) "pick" else if (it == 1) "out" else order.getOrNull(it - 2)?.file ?: "you" },
         ) { i ->
+            // This page's own clock: ticks only while it is composed (on screen or mid-swipe).
+            val now = rememberNow()
             when {
                 i == 0 -> {
                     val pick = ui.pick
@@ -271,16 +267,20 @@ private fun Browse(store: Store, ui: UiState, onStart: () -> Unit) {
                         pick,
                         pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList(),
                         pick?.spot?.let { ui.feeds[it]?.people },
-                        ui.now,
-                        ui.status,
-                        pick?.spot?.let { ui.feeds[it]?.alerts(ui.now) } ?: emptyList(),
+                        now,
+                        ui.status(now),
+                        pick?.spot?.let { ui.feeds[it]?.alerts(now) } ?: emptyList(),
                         onStart,
                     )
                 }
-                i == 1 -> WhosOutPage(me, visible = pager.currentPage == 1 && life.isAtLeast(Lifecycle.State.RESUMED))
+                // GPS, compass and polling start once the swipe has settled on this page.
+                i == 1 -> WhosOutPage(
+                    me,
+                    visible = pager.currentPage == 1 && !pager.isScrollInProgress && life.isAtLeast(Lifecycle.State.RESUMED),
+                )
                 i < count - 1 -> {
                     val spot = order[i - 2]
-                    SpotPage(spot, ui.feeds[spot], ui.now, ui.status)
+                    SpotPage(spot, ui.feeds[spot], now, ui.status(now))
                 }
                 else -> AccountPage()
             }

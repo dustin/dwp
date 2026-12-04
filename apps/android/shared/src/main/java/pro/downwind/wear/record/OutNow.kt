@@ -151,6 +151,17 @@ object OutNow {
         state.update { it.copy(here = l.latitude to l.longitude) }
     }
 
+    // The magnetic model is too slow to run on every compass reading (~16 a
+    // second): work it out again only after moving about 10 km.
+    private var declinationAt: Triple<Double, Double, Float>? = null
+
+    private fun declination(lat: Double, lon: Double): Float {
+        declinationAt?.let { (a, b, d) -> if (Math.abs(a - lat) < 0.1 && Math.abs(b - lon) < 0.1) return d }
+        val d = GeomagneticField(lat.toFloat(), lon.toFloat(), 0f, System.currentTimeMillis()).declination
+        declinationAt = Triple(lat, lon, d)
+        return d
+    }
+
     private val rotation = FloatArray(9)
     private val orientation = FloatArray(3)
 
@@ -160,13 +171,11 @@ object OutNow {
             SensorManager.getOrientation(rotation, orientation)
             var deg = Math.toDegrees(orientation[0].toDouble())
             // Magnetic to true north, where we are.
-            position()?.let { (lat, lon) ->
-                deg += GeomagneticField(lat.toFloat(), lon.toFloat(), 0f, System.currentTimeMillis()).declination
-            }
+            position()?.let { (lat, lon) -> deg += declination(lat, lon) }
             val h = (deg + 360) % 360
             // Small wobbles don't redraw the page.
             val old = state.value.heading
-            if (old == null || Math.abs(((h - old + 540) % 360) - 180) > 2) state.update { it.copy(heading = h) }
+            if (old == null || Math.abs(((h - old + 540) % 360) - 180) > 5) state.update { it.copy(heading = h) }
         }
 
         override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}

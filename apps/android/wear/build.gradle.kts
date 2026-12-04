@@ -29,6 +29,18 @@ android {
         }
     }
 
+    // What people install (CI's wear-release.apk, nix run .#try-wear): R8-shrunk and
+    // not debuggable, which is what makes Compose smooth. Same key, so it installs
+    // over a debug build.
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

@@ -42,7 +42,9 @@ nix run ./apps/android#try-wear      # newest CI build on the watch emulator (or
 nix run ./apps/android#try-phone     # newest CI build on the phone emulator (or a connected phone)
 ```
 
-Each downloads the newest CI build (cached in `~/.cache/dwp-wear/` and
+The watch gets the release build (R8-shrunk, not debuggable), as people
+would; the debug build is still in CI's `downwind-pro-wear` artifact. Each
+downloads the newest CI build (cached in `~/.cache/dwp-wear/` and
 `~/.cache/dwp-phone/`), starts its emulator if no such device is connected
 (it keeps running), installs and opens the app. Run it again for a newer
 build. They can run side by side.
@@ -50,13 +52,27 @@ build. They can run side by side.
 The rest:
 
 ```sh
-nix run ./apps/android#apk-wear          # the newest CI build's wear-debug.apk, here
+nix run ./apps/android#apk-wear          # the newest CI build's wear-release.apk, here
 nix run ./apps/android#apk-phone         # the same for the phone
 nix run ./apps/android#emulator-wear     # just the watch emulator; leave it running
 nix run ./apps/android#emulator-phone    # just the phone emulator
 nix run ./apps/android#screenshot        # the watch screen as a round PNG, clear corners
 nix run ./apps/android#adb -- devices
 ```
+
+## Smoothness
+
+```sh
+nix run ./apps/android#jank [rounds]     # cold start time, then frame stats for scripted swipes
+```
+
+On the connected watch (a real one over `adb` is the truest), it times a
+cold start, swipes through every page and scrolls each, three rounds by
+default, then prints Android's frame stats: janky frames and the 50th, 90th
+and 99th percentile frame times. Run `try-wear` first so it measures the
+release build. Kept smooth by: one clock per page (a tick redraws only that
+page), feed times read by hand, and Who's out's GPS, compass and polling
+starting only once a swipe settles on it.
 
 The watch emulator's "…" panel has the crown (rotary input) and buttons.
 The AVDs are made once, in `~/.android-wear-dwp` and `~/.android-phone-dwp`;

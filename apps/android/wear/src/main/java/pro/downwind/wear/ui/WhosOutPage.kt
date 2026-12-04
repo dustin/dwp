@@ -58,8 +58,9 @@ fun WhosOutPage(me: String?, visible: Boolean) {
     }
     val out by OutNow.ui.collectAsState()
     var now by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1000.0) }
-    LaunchedEffect(Unit) {
-        while (true) {
+    // Ages tick each second only while the page is up and settled.
+    LaunchedEffect(visible) {
+        while (visible) {
             now = System.currentTimeMillis() / 1000.0
             delay(1_000)
         }

@@ -157,12 +157,50 @@ object FeedTime {
     val hawaii: ZoneId = ZoneId.of("Pacific/Honolulu")
     private val clockFormat: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm").withZone(hawaii)
 
-    /** A feed stamp ("2026-11-30T09:50:37-10:00") as an Instant. */
-    fun instant(s: String?): Instant? =
-        s?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() }
+    /**
+     * A feed stamp ("2026-11-30T09:50:37-10:00") as an Instant. Pages read
+     * these on every draw, so the feed's own shape is read by hand (the
+     * java.time parser is slow on a watch); anything else goes to it.
+     */
+    fun instant(s: String?): Instant? {
+        if (s == null) return null
+        return fast(s) ?: runCatching { OffsetDateTime.parse(s).toInstant() }.getOrNull()
+    }
 
-    /** "14:00", Hawaii time, 24-hour. */
-    fun clock(s: String): String = instant(s)?.let { clockFormat.format(it) } ?: ""
+    /** "2026-11-30T09:50:37-10:00", "…+00:00" or "…Z", else null. */
+    internal fun fast(s: String): Instant? {
+        val zulu = s.length == 20 && s[19] == 'Z'
+        if (s.length != 25 && !zulu) return null
+        if (s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':') return null
+        fun n(from: Int, to: Int): Int {
+            var v = 0
+            for (i in from until to) {
+                val c = s[i]
+                if (c !in '0'..'9') return -1
+                v = v * 10 + (c - '0')
+            }
+            return v
+        }
+        val y = n(0, 4); val mo = n(5, 7); val d = n(8, 10)
+        val h = n(11, 13); val mi = n(14, 16); val sec = n(17, 19)
+        if (y < 0 || mo !in 1..12 || d !in 1..31 || h !in 0..23 || mi !in 0..59 || sec !in 0..59) return null
+        var offset = 0
+        if (!zulu) {
+            val sign = when (s[19]) { '+' -> 1; '-' -> -1; else -> return null }
+            if (s[22] != ':') return null
+            val oh = n(20, 22); val om = n(23, 25)
+            if (oh !in 0..18 || om !in 0..59) return null
+            offset = sign * (oh * 3600 + om * 60)
+        }
+        val day = runCatching { LocalDate.of(y, mo, d) }.getOrNull() ?: return null
+        return Instant.ofEpochSecond(day.toEpochDay() * 86_400 + h * 3600 + mi * 60 + sec - offset)
+    }
+
+    /** "14:00", Hawaii time, 24-hour. A Hawaii stamp's own digits, when it is one. */
+    fun clock(s: String): String {
+        if (s.length == 25 && s.endsWith("-10:00") && s[10] == 'T' && s[13] == ':') return s.substring(11, 16)
+        return instant(s)?.let { clockFormat.format(it) } ?: ""
+    }
 
     /** "Tue" for a "2026-12-01" day, or "Today". */
     fun weekday(day: String, now: Instant = Instant.now()): String {

@@ -57,15 +57,19 @@
         '';
         # The newest successful CI run's id.
         lastRun = ''$(${gh} run list -R dustin/dwp -w Android -s success -L 1 --json databaseId -q '.[0].databaseId')'';
-        # nix run .#apk-<kind>: that CI build's <kind>-debug.apk, here.
+        # The CI artifact and the APK in it: the watch's release build (R8,
+        # not debuggable, as people get it), the phone's debug build.
+        artifact = kind: if kind == "wear" then "downwind-pro-wear-release" else "downwind-pro-${kind}";
+        apkName = kind: if kind == "wear" then "wear-release.apk" else "${kind}-debug.apk";
+        # nix run .#apk-<kind>: that CI build's APK, here.
         apk = kind: {
           type = "app";
           program = "${pkgs.writeShellScript "dwp-${kind}-apk" ''
             set -euo pipefail
             run=${lastRun}
-            rm -f ${kind}-debug.apk
-            ${gh} run download "$run" -R dustin/dwp -n downwind-pro-${kind}
-            echo "${kind}-debug.apk from run $run"
+            rm -f ${apkName kind}
+            ${gh} run download "$run" -R dustin/dwp -n ${artifact kind}
+            echo "${apkName kind} from run $run"
           ''}";
         };
         # nix run .#try-<kind>: the newest CI build, on a device, open.
@@ -79,11 +83,11 @@
             run=${lastRun}
             if [ ! -f "$dir/$run.apk" ]; then
               tmp=$(mktemp -d)
-              ${gh} run download "$run" -R dustin/dwp -n downwind-pro-${kind} -D "$tmp"
-              mv "$tmp/${kind}-debug.apk" "$dir/$run.apk"
+              ${gh} run download "$run" -R dustin/dwp -n ${artifact kind} -D "$tmp"
+              mv "$tmp/${apkName kind}" "$dir/$run.apk"
               rm -rf "$tmp"
             fi
-            echo "${kind}-debug.apk from run $run"
+            echo "${apkName kind} from run $run"
             ${adb} start-server >/dev/null 2>&1
             if ! s=$(${serial} ${device}); then
               echo "Starting the emulator (log: $dir/emulator.log)…"
@@ -129,6 +133,47 @@
                    -draw "circle $((w / 2)),$((h / 2)) $((w / 2)),0" \) \
                 -alpha off -compose CopyOpacity -composite "$out"
               echo "$out"
+            ''}";
+          };
+          # nix run .#jank [rounds]: on the connected watch (real or emulator),
+          # a cold start's time, then scripted swipes through every page and
+          # scrolls down each, and Android's own frame stats for them: janky
+          # frames and the 50th/90th/99th percentile frame times. Run
+          # try-wear first so it measures the release build.
+          jank = {
+            type = "app";
+            program = "${pkgs.writeShellScript "dwp-wear-jank" ''
+              set -euo pipefail
+              rounds=''${1:-3}
+              pkg=pro.downwind.app
+              s=$(${serial} watch) || { echo "No watch connected (nix run .#try-wear starts one)" >&2; exit 1; }
+              a() { ${adb} -s "$s" "$@"; }
+              flags=$(a shell dumpsys package $pkg | grep 'flags=' || true)
+              if [[ "$flags" == *DEBUGGABLE* ]]; then
+                echo "Note: a debug build is installed; nix run .#try-wear installs the release build." >&2
+              fi
+              read -r w h < <(a shell wm size | tail -1 | sed 's/.*: *//; s/x/ /' | tr -d '\r')
+              a shell input keyevent KEYCODE_WAKEUP
+              a shell am force-stop $pkg
+              echo "Cold start:"
+              a shell am start -W -n $pkg/pro.downwind.wear.ui.MainActivity | grep -E 'TotalTime|WaitTime' || true
+              sleep 4 # first fetch
+              a shell dumpsys gfxinfo $pkg reset >/dev/null
+              left="$((w * 4 / 5)) $((h / 2)) $((w / 5)) $((h / 2)) 120"
+              right="$((w / 5)) $((h / 2)) $((w * 4 / 5)) $((h / 2)) 120"
+              up="$((w / 2)) $((h * 3 / 4)) $((w / 2)) $((h / 4)) 200"
+              down="$((w / 2)) $((h / 4)) $((w / 2)) $((h * 3 / 4)) 200"
+              for r in $(seq "$rounds"); do
+                echo "Round $r of $rounds…"
+                for p in 1 2 3 4 5; do
+                  a shell input swipe $up; sleep 0.6
+                  a shell input swipe $down; sleep 0.6
+                  if [ "$p" -lt 5 ]; then a shell input swipe $left; sleep 1; fi
+                done
+                for p in 1 2 3 4; do a shell input swipe $right; sleep 1; done
+              done
+              echo
+              a shell dumpsys gfxinfo $pkg | grep -E '^(Total frames rendered|Janky frames|[0-9]+th percentile|Number [A-Za-z ]+):' | tr -d '\r'
             ''}";
           };
           # nix run .#adb -- devices

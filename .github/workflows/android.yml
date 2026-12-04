@@ -21,14 +21,20 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      # Both apps and the shared module's tests.
+      # Both apps and the shared module's tests, plus the watch's release build
+      # (R8, not debuggable: what people install).
       - name: Test and build
-        run: ./gradlew --no-daemon test assembleDebug
+        run: ./gradlew --no-daemon test assembleDebug :wear:assembleRelease
       - name: Upload Wear OS APK
         uses: actions/upload-artifact@v4
         with:
           name: downwind-pro-wear
           path: apps/android/wear/build/outputs/apk/debug/wear-debug.apk
+      - name: Upload Wear OS release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: downwind-pro-wear-release
+          path: apps/android/wear/build/outputs/apk/release/wear-release.apk
       - name: Upload phone APK
         uses: actions/upload-artifact@v4
         with:
