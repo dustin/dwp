@@ -92,6 +92,7 @@ struct PhoneView: View {
 
 
     @ObservedObject private var alerts = LiveAlerts.shared
+    @ObservedObject private var exporter = DataExport.shared
     /// The live map on an iPad: full screen, not a sheet in the middle.
     @State private var cover: PhoneSheet?
 
@@ -174,6 +175,8 @@ struct PhoneView: View {
             .onAppear { open(uploads.opened) }  // launched by tapping a notification
             .onChange(of: alerts.opened) { _, r in follow(r) }
             .onAppear { follow(alerts.opened) }
+            .onChange(of: exporter.opened) { _, o in if o { sheet = .you(nil); exporter.opened = false } }
+            .onAppear { if exporter.opened { sheet = .you(nil); exporter.opened = false } }
         }
     }
 }

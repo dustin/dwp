@@ -145,6 +145,10 @@ class MainActivity : ComponentActivity() {
     /** A shared or opened GPX, or a tapped upload or live run notification. */
     private fun take(intent: Intent?) {
         intent ?: return
+        if (intent.getBooleanExtra(DataExport.EXTRA_EXPORT, false)) {
+            incoming.value = Screen.You // the link is there
+            return
+        }
         intent.getStringExtra(LiveAlerts.EXTRA_RIDER)?.let {
             incoming.value = Screen.LiveOn(it)
             return

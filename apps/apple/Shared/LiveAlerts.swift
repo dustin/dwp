@@ -138,7 +138,7 @@ final class LiveAlerts: ObservableObject {
     func got(token data: Data) {
         let hex = data.map { String(format: "%02x", $0) }.joined()
         if hex != token { token = hex }
-        if status != "on" { status = "registering" }
+        if prefs.on && status != "on" { status = "registering" }
         kick()
     }
 
@@ -146,6 +146,32 @@ final class LiveAlerts: ObservableObject {
     func noToken(_ error: Error) {
         status = "no push token: \(error.localizedDescription)"
     }
+
+    #if os(iOS)
+    static var platform: String {
+        #if DEBUG
+        "apns-sandbox"  // a build from Xcode gets sandbox tokens
+        #else
+        "apns"
+        #endif
+    }
+
+    /// Where a one-off notification (a data export being ready) can go:
+    /// asks for permission if it never has, and waits a few seconds at
+    /// most for a token. nil: no notification, which is fine.
+    func pushTarget() async -> (platform: String, app: String, token: String)? {
+        let ok = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
+        guard ok else { return nil }
+        if token == nil {
+            registerForRemote()
+            for _ in 0..<20 where token == nil {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        guard let token else { return nil }
+        return (Self.platform, Bundle.main.bundleIdentifier ?? "", token)
+    }
+    #endif
 
     func loadRiders() {
         Task {

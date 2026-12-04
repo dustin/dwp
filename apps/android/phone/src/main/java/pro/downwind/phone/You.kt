@@ -190,6 +190,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit) {
                     )
                 }
             }
+            item { Panel { DataExportCard() } }
         }
         item {
             Panel {

@@ -304,6 +304,7 @@ struct YouView: View {
                             Link("\(rider).downwind.pro", destination: site)
                         }
                     }
+                    Section("Your data") { DataExportView() }
                 }
                 Section("Uploads") {
                     if uploads.log.uploads.isEmpty {

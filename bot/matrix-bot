@@ -121,7 +121,6 @@ import json
 import math
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -150,6 +149,7 @@ import importing  # noqa: E402
 import app_people  # noqa: E402
 import live_runs  # noqa: E402
 import phone_uploads  # noqa: E402
+import app_exports  # noqa: E402
 from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
 from run_edits import GEAR, TRIM_AT, delete_run, glitch, resolve_gear, set_gear, split, trim, unsplit  # noqa: E402
 from importing import SYNC_LOCK, announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
@@ -879,27 +879,6 @@ def caption(c):
 FOIL = re.compile(r"^(-|[\w .'-]{1,60})$")
 
 
-def put(url, path):
-    """PUT a file. A server that refuses mid-upload (copyparty's 403) hangs
-    up on the body; read its answer anyway so the error says why."""
-    import http.client
-    u = urllib.parse.urlsplit(url)
-    conn = (http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection)(
-        u.netloc, timeout=600)
-    try:
-        with open(path, "rb") as fh:
-            try:
-                conn.request("PUT", u.path, body=fh, headers={"Content-Length": str(os.path.getsize(path))})
-            except (BrokenPipeError, ConnectionResetError):
-                pass  # the answer, if any, says why
-        r = conn.getresponse()
-        text = r.read(500).decode("utf-8", "replace").strip()
-        if r.status >= 300:
-            raise RuntimeError(f"upload refused: HTTP {r.status} {r.reason}: {text.splitlines()[0] if text else ''}")
-    finally:
-        conn.close()
-
-
 class Bot:
     def __init__(self, mx, args):
         self.mx, self.args = mx, args
@@ -1292,6 +1271,11 @@ class Bot:
                 phone_uploads.process(lambda content: self.broadcast(content, "runs"))
             except Exception as e:
                 log(f"phone uploads failed: {e!r}")
+            if self.args.export_upload and self.args.export_link:
+                try:
+                    app_exports.process(self.args.export_upload, self.args.export_link, self.tmp)
+                except Exception as e:
+                    log(f"app exports failed: {e!r}")
         self.uploading = threading.Thread(target=work, name="phone-uploads", daemon=True)
         self.uploading.start()
 
@@ -1905,28 +1889,19 @@ class Bot:
     def export_job(self, room, eid, rider):
         """!export: db/export the rider's zip, put it on copyparty, link it."""
         self.mx.react(room, eid, "👀")
-        tmp = tempfile.mkdtemp(dir=self.tmp)
+        t0 = time.time()
         try:
-            name = f"{rider}-{datetime.now(HST):%Y-%m-%d}-{secrets.token_urlsafe(9)}.zip"
-            path = os.path.join(tmp, name)
-            t0 = time.time()
-            ok, out = run([os.path.join(DB_DIR, "export"), rider, "--out", path])
-            if not ok:
-                self.mx.notice(room, f"❌ export failed: {last_line(out)}", reply_to=eid)
-                return
-            put(self.args.export_upload.rstrip("/") + "/" + name, path)
-            link = self.args.export_link.rstrip("/") + "/" + name
-            made = last_line(out).removeprefix("export: ").split(": ", 1)[-1]
-            self.mx.notice(room, f"📦 {rider.capitalize()}'s data: {link}\n{made}, ready in "
-                                 f"{time.time() - t0:.0f} s. The link works for 7 days.",
-                           reply_to=eid,
-                           html=f'📦 <a href="{escape(link)}">{escape(rider.capitalize())}\'s data</a><br>'
-                                f"{escape(made)}. The link works for 7 days.")
+            r = app_exports.build(rider, self.args.export_upload, self.args.export_link, self.tmp)
         except Exception as e:  # noqa: BLE001 - say so rather than die quietly
             log(f"export failed: {e!r}")
             self.mx.notice(room, f"❌ export failed: {e}", reply_to=eid)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
+            return
+        link, made = r["url"], r["made"]
+        self.mx.notice(room, f"📦 {rider.capitalize()}'s data: {link}\n{made}, ready in "
+                             f"{time.time() - t0:.0f} s. The link works for 7 days.",
+                       reply_to=eid,
+                       html=f'📦 <a href="{escape(link)}">{escape(rider.capitalize())}\'s data</a><br>'
+                            f"{escape(made)}. The link works for 7 days.")
 
     def url_job(self, room, eid, url, foil, rider):
         """!import: download url, then import_zip it."""

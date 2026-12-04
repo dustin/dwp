@@ -79,6 +79,24 @@ CREATE TABLE IF NOT EXISTS push_sent(      -- each (session, kind) is handled on
 """
 
 
+def target(req):
+    """(platform, app, token) from a request's push fields. Raises Refused."""
+    platform, app, token = req.get("platform"), req.get("app"), req.get("token")
+    if platform not in PLATFORMS:
+        raise Refused(f"platform is one of {', '.join(PLATFORMS)}")
+    if platform == "fcm":  # FCM registration tokens: case matters, and they have : - _
+        if not isinstance(token, str) or not 8 <= len(token) <= 400 or \
+                not all(c.isascii() and (c.isalnum() or c in ":-_") for c in token):
+            raise Refused("token is the FCM registration token")
+    else:
+        if not isinstance(token, str) or not 8 <= len(token) <= 400 or not token.isalnum():
+            raise Refused("token is the push token as hex")
+        token = token.lower()
+    if app not in APPS:
+        raise Refused(f"app is one of {', '.join(APPS)}")
+    return platform, app, token
+
+
 def register(db, body, sig_b64, now=None):
     """Store (or drop) a device's push registration. Raises Refused."""
     now = now if now is not None else time.time()
@@ -94,19 +112,7 @@ def register(db, body, sig_b64, now=None):
     if token is None or not (started or ended):
         db.execute("DELETE FROM push_devices WHERE person = ?", (person,))
         return {"ok": True, "riders": None, "started": False, "ended": False, "replays": False}
-    platform, app = req.get("platform"), req.get("app")
-    if platform not in PLATFORMS:
-        raise Refused(f"platform is one of {', '.join(PLATFORMS)}")
-    if platform == "fcm":  # FCM registration tokens: case matters, and they have : - _
-        if not isinstance(token, str) or not 8 <= len(token) <= 400 or \
-                not all(c.isascii() and (c.isalnum() or c in ":-_") for c in token):
-            raise Refused("token is the FCM registration token")
-    else:
-        if not isinstance(token, str) or not 8 <= len(token) <= 400 or not token.isalnum():
-            raise Refused("token is the push token as hex")
-        token = token.lower()
-    if app not in APPS:
-        raise Refused(f"app is one of {', '.join(APPS)}")
+    platform, app, token = target(req)
     riders = req.get("riders", "all")
     if riders != "all":
         if not isinstance(riders, list) or len(riders) > MAX_RIDERS or \
@@ -386,6 +392,7 @@ class Senders:
 
 def run(db_path, send, log=print):
     """The sender loop dwp-api runs in a thread when it has an APNs or FCM key."""
+    import app_exports
     import run_events
     db = run_events.connect(db_path)
     while True:
@@ -395,4 +402,9 @@ def run(db_path, send, log=print):
                     log(f"push {kind} {sid[:8]} to {n} devices")
         except Exception as e:  # keep going; a bad tick must not stop notifications for good
             log(f"push tick failed: {e}")
+        try:
+            if app_exports.notify(db, send):
+                log("push export done")
+        except Exception as e:
+            log(f"export push failed: {e}")
         time.sleep(TICK)

@@ -26,6 +26,11 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              public, any origin
     GET  /v1/live/started?since=T  sessions started since T (token), for
                              the bot's "started a run" post
+    POST /v1/exports         {key, platform, app, token}, signed: a data
+                             export for the device's rider (app_exports.py);
+                             POST /v1/exports/status {key} its latest;
+                             GET /v1/exports and POST /v1/exports/<id> for
+                             the bot (token)
     POST /v1/push            {key, platform, app, token, riders, started,
                              ended, replays}, signed: live run notifications for this
                              device (app_push.py); with --apns-key-file
@@ -52,6 +57,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import app_exports  # noqa: E402
 import app_live  # noqa: E402
 import app_push  # noqa: E402
 import app_uploads  # noqa: E402
@@ -179,6 +185,10 @@ def handler(db_path, token, limiter, reads_only=False):
                 return self.uploads_get(url.path)
             if url.path.startswith("/v1/live"):
                 return self.live_get(url)
+            if url.path == "/v1/exports":
+                if not self.authorized():
+                    return self.reply(401, {"error": "token"})
+                return self.reply(200, {"exports": app_exports.waiting(db())})
             if url.path not in ("/v1/events", "/v1/people"):
                 return self.reply(404, {"error": "not found"})
             if not reads_only and not self.authorized():
@@ -209,6 +219,8 @@ def handler(db_path, token, limiter, reads_only=False):
                 return self.live_post()
             if path == "/v1/push":
                 return self.push_post()
+            if path.startswith("/v1/exports"):
+                return self.exports_post(path)
             if reads_only:
                 return self.reply(405, {"error": "reads only"})
             if path != "/v1/events":
@@ -253,6 +265,36 @@ def handler(db_path, token, limiter, reads_only=False):
                 return
             try:
                 self.reply(200, app_live.accept(db(), body, self.headers.get("X-Signature")))
+            except run_events.Refused as e:
+                self.reply(400, {"error": str(e)})
+
+        def exports_post(self, path):
+            if path in ("/v1/exports", "/v1/exports/status"):
+                if reads_only:
+                    return self.reply(405, {"error": "reads only"})
+                if not limiter.ok(self.client()):
+                    return self.reply(429, {"error": "slow down"})
+                body = self.body(app_exports.MAX_BODY)
+                if body is None:
+                    return
+                sig = self.headers.get("X-Signature")
+                try:
+                    return self.reply(200, app_exports.status(db(), body, sig) if path.endswith("/status")
+                                      else app_exports.request(db(), body, sig))
+                except run_events.Refused as e:
+                    return self.reply(400, {"error": str(e)})
+            if reads_only or not self.authorized():
+                return self.reply(401, {"error": "token"})
+            body = self.body(16 * 1024)
+            if body is None:
+                return
+            try:
+                req = json.loads(body)
+                if not isinstance(req, dict):
+                    raise ValueError
+                self.reply(200, app_exports.move(db(), path.removeprefix("/v1/exports/"), req.get("state"), req))
+            except ValueError:
+                self.reply(400, {"error": "body is {state, ...}"})
             except run_events.Refused as e:
                 self.reply(400, {"error": str(e)})
 

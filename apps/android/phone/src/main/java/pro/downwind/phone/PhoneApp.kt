@@ -37,6 +37,7 @@ class PhoneApp : Application() {
             ),
         )
         LiveAlerts.init(this)
+        DataExport.init(this)
         Pairing.start(this)
         UploadWorker.schedule(this)
     }

@@ -252,6 +252,6 @@ class LiveAlertService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        LiveAlerts.show(this, message.data)
+        if (message.data["kind"] == "export") DataExport.show(this, message.data) else LiveAlerts.show(this, message.data)
     }
 }

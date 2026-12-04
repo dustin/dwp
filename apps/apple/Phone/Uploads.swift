@@ -265,9 +265,12 @@ final class NotificationRelay: NSObject, UNUserNotificationCenterDelegate {
         let info = response.notification.request.content.userInfo
         let rider = info["kind"] != nil ? info["rider"] as? String : nil  // a live run (LiveAlerts)
         let upload = info["upload"] as? String
+        let export = info["kind"] as? String == "export"
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
-                if let rider {
+                if export {
+                    DataExport.shared.opened = true  // the link is on the You page
+                } else if let rider {
                     LiveAlerts.shared.opened = rider
                 } else if let upload {
                     Uploads.shared.opened = upload
