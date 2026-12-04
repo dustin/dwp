@@ -12,7 +12,7 @@ The zip has:
   row, and their plans and ratings from the apps.
 - gpx/<year>/<yyyymmdd>-<hhmm>-<start beach>.gpx: each run's track as
   recorded (with heart rate), Hawaii time in the name.
-- README.md: what's in it, the columns and their units, and a summary of
+- README.html: what's in it, the columns and their units, and a summary of
   the rider's runs.
 
 The rider's tables are copied into the new DuckDB file by the database
@@ -232,75 +232,123 @@ def num(v, fmt="{:,.1f}"):
     return "–" if v is None else fmt.format(v)
 
 
+CSS = """
+:root { color-scheme: light dark; --fg: #1d2733; --muted: #5d6b7a; --bg: #fbfcfd; --card: #fff;
+        --line: #dde3ea; --accent: #0a6fa8; }
+@media (prefers-color-scheme: dark) {
+  :root { --fg: #e6ebf0; --muted: #9aa7b4; --bg: #11161c; --card: #19202a; --line: #2c3642; --accent: #5cb6ec; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 32px 16px 64px; background: var(--bg); color: var(--fg);
+       font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+main { max-width: 860px; margin: 0 auto; }
+h1 { font-size: 1.9rem; margin: 0 0 4px; }
+h2 { font-size: 1.3rem; margin: 40px 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+h3 { font-size: 1.05rem; margin: 24px 0 8px; }
+.sub, .note { color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; margin-top: 20px; }
+.tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.tile b { display: block; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+.tile span { color: var(--muted); font-size: .85rem; }
+.wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; background: var(--card); border: 1px solid var(--line);
+        border-radius: 10px; overflow: hidden; font-size: .93rem; }
+th, td { padding: 6px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: 0; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+code { font: .9em ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--card);
+       border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+dt { font-weight: 600; margin-top: 12px; }
+dd { margin: 2px 0 0 0; }
+a { color: var(--accent); }
+"""
+
+
+def table(head, rows, nums=()):
+    """An HTML table; columns whose index is in nums are right-aligned."""
+    def cell(tag, i, v):
+        cls = ' class="n"' if i in nums else ""
+        return f"<{tag}{cls}>{escape(str(v))}</{tag}>"
+    h = "".join(cell("th", i, v) for i, v in enumerate(head))
+    b = "".join("<tr>" + "".join(cell("td", i, v) for i, v in enumerate(r)) + "</tr>" for r in rows)
+    return f'<div class="wrap"><table><thead><tr>{h}</tr></thead><tbody>{b}</tbody></table></div>'
+
+
 def readme(rider, name, one, years, gear, ends, gpx_count, made):
-    t = [f"# {name}'s downwind.pro data",
-         "",
-         f"Everything downwind.pro holds about **{name}** (`{rider}`), exported {made:%Y-%m-%d %H:%M} Hawaii time.",
-         "",
-         "## Summary",
-         "",
-         f"- **{one['runs']:,} runs** from {one['first'] or '–'} to {one['last'] or '–'}",
-         f"- **{num(one['km'])} km** in all, **{num(one['foil_km'])} km on foil**",
-         f"- **{num(one['hours'])} hours** out, **{num(one['foil_hours'])} hours on foil**",
-         f"- Top speed {num(one['top_kmh'])} km/h; best kilometre {num(one['best_km_kmh'])} km/h;"
-         f" longest flight {num(one['longest_flight_km'], '{:,.2f}')} km",
-         f"- Average foiling heart rate {num(one['avg_foiling_hr'], '{:.0f}')} bpm",
-         f"- {one['points']:,} trackpoints, {gpx_count:,} GPX files, {one['app_events']:,} plans and ratings from the apps",
-         "",
-         "### By year",
-         "",
-         "| Year | Runs | km | km on foil |",
-         "|---|---:|---:|---:|"]
-    t += [f"| {y['year']} | {y['runs']} | {num(y['km'])} | {num(y['foil_km'])} |" for y in years]
+    """README.html: a summary of the rider's data and what each file holds."""
+    tiles = [(f"{one['runs']:,}", "runs"),
+             (num(one["km"], "{:,.0f}"), "km in all"),
+             (num(one["foil_km"], "{:,.0f}"), "km on foil"),
+             (num(one["hours"], "{:,.0f}"), "hours out"),
+             (num(one["foil_hours"], "{:,.0f}"), "hours on foil"),
+             (num(one["top_kmh"]), "km/h top speed"),
+             (num(one["best_km_kmh"]), "km/h best kilometre"),
+             (num(one["longest_flight_km"], "{:,.2f}"), "km longest flight"),
+             (num(one["avg_foiling_hr"], "{:.0f}"), "bpm average foiling heart rate")]
+    t = ["<!doctype html>", '<html lang="en"><head><meta charset="utf-8">',
+         '<meta name="viewport" content="width=device-width, initial-scale=1">',
+         f"<title>{escape(name)}'s downwind.pro data</title><style>{CSS}</style></head><body><main>",
+         f"<h1>{escape(name)}'s downwind.pro data</h1>",
+         f'<p class="sub">Everything downwind.pro holds about {escape(name)} (<code>{escape(rider)}</code>), '
+         f"exported {made:%Y-%m-%d %H:%M} Hawaii time. Runs from {one['first'] or '–'} to {one['last'] or '–'}.</p>",
+         '<div class="tiles">' + "".join(f"<div class=\"tile\"><b>{v}</b><span>{escape(k)}</span></div>"
+                                         for v, k in tiles) + "</div>",
+         f'<p class="note">{one["points"]:,} trackpoints, {gpx_count:,} GPX files, and '
+         f'{one["app_events"]:,} plans and ratings from the apps.</p>',
+         "<h2>By year</h2>",
+         table(["Year", "Runs", "km", "km on foil"],
+               [(y["year"], y["runs"], num(y["km"]), num(y["foil_km"])) for y in years], nums={1, 2, 3})]
     for kind in ("foil", "board"):
-        t += ["", f"### {kind.title()}s", "", f"| {kind.title()} | Runs | km | First | Last |", "|---|---:|---:|---|---|"]
-        t += [f"| {g['name']} | {g['runs']} | {num(g['km'])} | {g['first']} | {g['last']} |" for g in gear[kind]]
-    t += ["", "### Start and finish", "", "Where runs started and ended (the 25 most common).", "",
-          "| Start | Finish | Runs | km |", "|---|---|---:|---:|"]
-    t += [f"| {e['start']} | {e['finish']} | {e['runs']} | {num(e['km'])} |" for e in ends]
-    t += ["", FILES]
+        t += [f"<h2>{kind.title()}s</h2>",
+              table([kind.title(), "Runs", "km", "First", "Last"],
+                    [(g["name"], g["runs"], num(g["km"]), g["first"], g["last"]) for g in gear[kind]],
+                    nums={1, 2})]
+    t += ["<h2>Start and finish</h2>", '<p class="note">Where runs started and ended (the 25 most common).</p>',
+          table(["Start", "Finish", "Runs", "km"],
+                [(e["start"], e["finish"], e["runs"], num(e["km"])) for e in ends], nums={2, 3}),
+          FILES.replace("&lt;rider&gt;", escape(rider)), "</main></body></html>"]
     return "\n".join(t) + "\n"
 
 
-FILES = """## What's in the zip
+FILES = """<h2>What's in the zip</h2>
 
-### gpx/
+<h3>gpx/</h3>
+<p>One GPX 1.1 file per run, <code>gpx/&lt;year&gt;/&lt;yyyymmdd&gt;-&lt;hhmm&gt;-&lt;start beach&gt;.gpx</code>
+(Hawaii time). Every trackpoint as recorded, with heart rate where the recording had it (Garmin's
+TrackPointExtension), so any app that takes GPX can read them. Trims and made-up points (below)
+aren't applied.</p>
 
-One GPX 1.1 file per run, `gpx/<year>/<yyyymmdd>-<hhmm>-<start beach>.gpx`
-(Hawaii time). Every trackpoint as recorded, with heart rate where the
-recording had it (Garmin's TrackPointExtension), so any app that takes GPX
-can read them. Trims and made-up points (below) aren't applied.
+<h3>&lt;rider&gt;.duckdb</h3>
+<p>A <a href="https://duckdb.org">DuckDB</a> database. Open it with <code>duckdb &lt;rider&gt;.duckdb</code>
+and try <code>select * from runs order by date desc limit 10;</code></p>
+<dl>
+<dt>runs</dt>
+<dd>One row per run. <code>id</code> joins the other tables' <code>dwid</code>. Times: <code>ts</code> is
+seconds since 1970 (UTC); <code>date</code> and <code>time</code> are local. Distances: <code>distance_km</code>
+and <code>distance_computed</code> in km as recorded and as computed; <code>distance_on_foil</code>,
+<code>longest_segment_distance</code>, <code>max_distance</code> (furthest from land) and
+<code>distance_to_first_paddle_up</code> in <b>metres</b>. Durations <code>duration_sec</code>,
+<code>paused_sec</code>, <code>duration_on_foil</code> in seconds. Speeds in km/h (<code>max_speed_1k</code>:
+the fastest kilometre). Heart rates in bpm. <code>foil</code>, <code>board</code>, <code>name</code>,
+<code>description</code> as entered; <code>start_beach</code>, <code>end_beach</code> and
+<code>start_region</code>: where the run started and ended (empty away from known beaches).</dd>
+<dt>trackpoints</dt>
+<dd>Every recorded point: <code>ts</code> (UTC), <code>lat</code>, <code>lon</code>, <code>speed</code> (m/s),
+<code>heading</code>, <code>hr</code>, <code>distance</code> (metres from the start), plus computed
+<code>avg_speed_15s</code> and <code>avg_speed_1k</code> (km/h) and the nearest land point.</dd>
+<dt>run_trims</dt><dd>Where a run's counted part starts and ends, when trimmed.</dd>
+<dt>synth_points</dt><dd>Points made up for a stretch a recording missed (the stats count them; the GPX
+files don't have them).</dd>
+<dt>speed_exclusions</dt><dd>Readings left out of the top speed as GPS glitches.</dd>
+<dt>beaches</dt><dd>The named beaches the runs started and ended at.</dd>
+<dt>rider</dt><dd>The rider's settings on the site.</dd>
+<dt>app_devices, app_events</dt><dd>The phones and watches linked to the rider in the Downwind Pro apps,
+and their going / went / rating taps.</dd>
+</dl>
 
-### <rider>.duckdb
-
-A [DuckDB](https://duckdb.org) database. Open it with `duckdb <file>` and
-try `select * from runs order by date desc limit 10;`. Tables:
-
-- **runs**: one row per run. `id` joins the other tables' `dwid`. Times:
-  `ts` is seconds since 1970 (UTC); `date` and `time` are local. Distances:
-  `distance_km` and `distance_computed` in km as recorded and as computed;
-  `distance_on_foil`, `longest_segment_distance`, `max_distance` (furthest
-  from land) and `distance_to_first_paddle_up` in **metres**. Durations
-  `duration_sec`, `paused_sec`, `duration_on_foil` in seconds. Speeds in km/h
-  (`max_speed_1k`: the fastest kilometre). Heart rates in bpm. `foil`,
-  `board`, `name`, `description` as entered; `start_beach`, `end_beach` and
-  `start_region`: where the run started and ended (empty away from known
-  beaches).
-- **trackpoints**: every recorded point: `ts` (UTC), `lat`, `lon`, `speed`
-  (m/s), `heading`, `hr`, `distance` (metres from the start), plus computed
-  `avg_speed_15s` and `avg_speed_1k` (km/h) and the nearest land point.
-- **run_trims**: where a run's counted part starts and ends, when trimmed.
-- **synth_points**: points made up for a stretch a recording missed (the
-  stats count them; the GPX files don't have them).
-- **speed_exclusions**: readings left out of the top speed as GPS glitches.
-- **beaches**: the named beaches the runs started and ended at.
-- **rider**: the rider's settings on the site.
-- **app_devices**, **app_events**: the phones and watches linked to the
-  rider in the Downwind Pro apps, and their going / went / rating taps.
-
-### README.md
-
-This file.
+<h3>README.html</h3>
+<p>This file.</p>
 """
 
 
@@ -322,7 +370,7 @@ def export(rider, out, workdir=None):
         part = out + ".part"
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
             gpx = write_gpx(db, runs, zf)
-            zf.writestr("README.md", readme(rider, name, one, years, gear, ends, gpx, datetime.now(HST)))
+            zf.writestr("README.html", readme(rider, name, one, years, gear, ends, gpx, datetime.now(HST)))
             zf.write(db, f"{rider}.duckdb")
         os.replace(part, out)
         return len(runs), gpx, os.path.getsize(out)

@@ -40,6 +40,21 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(pts[1].find("g:time", ns).text, "2025-11-03T00:00:01Z")
         self.assertEqual(root.find(".//g:trk/g:name", ns).text, "Maliko → Kanahā & co")
 
+    def test_readme_is_html(self):
+        from datetime import datetime
+        from html.parser import HTMLParser
+        one = {"runs": 2, "first": "2025-01-01", "last": "2025-11-02", "km": 30.5, "foil_km": 25.0,
+               "hours": 2.0, "foil_hours": 1.5, "top_kmh": 31.2, "best_km_kmh": 24.0,
+               "longest_flight_km": 3.25, "avg_foiling_hr": None, "points": 9000, "app_events": 3}
+        gear = {"foil": [{"name": "ART 999 <v2>", "runs": 2, "km": 30.5, "first": "2025-01-01", "last": "2025-11-02"}],
+                "board": [{"name": "unknown", "runs": 2, "km": 30.5, "first": "2025-01-01", "last": "2025-11-02"}]}
+        doc = ex.readme("apphia", "Apphia", one, [{"year": 2025, "runs": 2, "km": 30.5, "foil_km": 25.0}], gear,
+                        [{"start": "Maliko", "finish": "Kanahā", "runs": 2, "km": 30.5}], 2, datetime(2025, 11, 3, 8, 0))
+        self.assertIn("ART 999 &lt;v2&gt;", doc)
+        self.assertIn("apphia.duckdb", doc)
+        self.assertNotIn("&lt;rider&gt;", doc)
+        HTMLParser().feed(doc)
+
 
 if __name__ == "__main__":
     unittest.main()
