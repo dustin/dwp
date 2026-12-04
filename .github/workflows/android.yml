@@ -26,17 +26,17 @@ jobs:
       - name: Test and build
         run: ./gradlew --no-daemon test assembleDebug :wear:assembleRelease
       - name: Upload Wear OS APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: downwind-pro-wear
           path: apps/android/wear/build/outputs/apk/debug/wear-debug.apk
       - name: Upload Wear OS release APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: downwind-pro-wear-release
           path: apps/android/wear/build/outputs/apk/release/wear-release.apk
       - name: Upload phone APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: downwind-pro-phone
           path: apps/android/phone/build/outputs/apk/debug/phone-debug.apk
