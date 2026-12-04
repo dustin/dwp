@@ -107,10 +107,11 @@
             ${adb} -s "$s" shell am start -n pro.downwind.app/${activity}
           ''}";
         };
+        tryWear = try "wear" "watch" wearEmulator "pro.downwind.wear.ui.MainActivity";
       in
       {
         apps = {
-          try-wear = try "wear" "watch" wearEmulator "pro.downwind.wear.ui.MainActivity";
+          try-wear = tryWear;
           try-phone = try "phone" "phone" phoneEmulator "pro.downwind.phone.MainActivity";
           apk-wear = apk "wear";
           apk-phone = apk "phone";
@@ -138,15 +139,16 @@
           # nix run .#jank [rounds]: on the connected watch (real or emulator),
           # a cold start's time, then scripted swipes through every page and
           # scrolls down each, and Android's own frame stats for them: janky
-          # frames and the 50th/90th/99th percentile frame times. Run
-          # try-wear first so it measures the release build.
+          # frames and the 50th/90th/99th percentile frame times. Runs
+          # try-wear first (emulator if no watch, newest release build).
           jank = {
             type = "app";
             program = "${pkgs.writeShellScript "dwp-wear-jank" ''
               set -euo pipefail
               rounds=''${1:-3}
               pkg=pro.downwind.app
-              s=$(${serial} watch) || { echo "No watch connected (nix run .#try-wear starts one)" >&2; exit 1; }
+              ${tryWear.program}
+              s=$(${serial} watch)
               a() { ${adb} -s "$s" "$@"; }
               flags=$(a shell dumpsys package $pkg | grep 'flags=' || true)
               if [[ "$flags" == *DEBUGGABLE* ]]; then

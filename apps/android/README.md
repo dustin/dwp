@@ -69,8 +69,8 @@ nix run ./apps/android#jank [rounds]     # cold start time, then frame stats for
 On the connected watch (a real one over `adb` is the truest), it times a
 cold start, swipes through every page and scrolls each, three rounds by
 default, then prints Android's frame stats: janky frames and the 50th, 90th
-and 99th percentile frame times. Run `try-wear` first so it measures the
-release build. Kept smooth by: one clock per page (a tick redraws only that
+and 99th percentile frame times, for the release build (it runs `try-wear` first, starting the emulator if no watch
+is connected). Kept smooth by: one clock per page (a tick redraws only that
 page), feed times read by hand, and Who's out's GPS, compass and polling
 starting only once a swipe settles on it.
 
