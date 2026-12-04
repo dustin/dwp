@@ -879,6 +879,27 @@ def caption(c):
 FOIL = re.compile(r"^(-|[\w .'-]{1,60})$")
 
 
+def put(url, path):
+    """PUT a file. A server that refuses mid-upload (copyparty's 403) hangs
+    up on the body; read its answer anyway so the error says why."""
+    import http.client
+    u = urllib.parse.urlsplit(url)
+    conn = (http.client.HTTPSConnection if u.scheme == "https" else http.client.HTTPConnection)(
+        u.netloc, timeout=600)
+    try:
+        with open(path, "rb") as fh:
+            try:
+                conn.request("PUT", u.path, body=fh, headers={"Content-Length": str(os.path.getsize(path))})
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the answer, if any, says why
+        r = conn.getresponse()
+        text = r.read(500).decode("utf-8", "replace").strip()
+        if r.status >= 300:
+            raise RuntimeError(f"upload refused: HTTP {r.status} {r.reason}: {text.splitlines()[0] if text else ''}")
+    finally:
+        conn.close()
+
+
 class Bot:
     def __init__(self, mx, args):
         self.mx, self.args = mx, args
@@ -1893,12 +1914,7 @@ class Bot:
             if not ok:
                 self.mx.notice(room, f"❌ export failed: {last_line(out)}", reply_to=eid)
                 return
-            size = os.path.getsize(path)
-            with open(path, "rb") as fh:
-                req = urllib.request.Request(self.args.export_upload.rstrip("/") + "/" + name, data=fh,
-                                             method="PUT", headers={"Content-Length": str(size)})
-                with urllib.request.urlopen(req, timeout=600) as r:
-                    r.read()
+            put(self.args.export_upload.rstrip("/") + "/" + name, path)
             link = self.args.export_link.rstrip("/") + "/" + name
             made = last_line(out).removeprefix("export: ").split(": ", 1)[-1]
             self.mx.notice(room, f"📦 {rider.capitalize()}'s data: {link}\n{made}, ready in "
