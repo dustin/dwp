@@ -81,7 +81,8 @@ CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_up
   rider TEXT NOT NULL,                   -- the person's rider when it came in
   received TEXT NOT NULL,
   name TEXT NOT NULL,                    -- the file's name
-  foil TEXT NOT NULL,                    -- as picked in the app; "new <name>" for a new one
+  foil TEXT NOT NULL,                    -- as picked in the app; "new <name>" for a new one,
+                                         -- "unspecified" for none; changed by POST /v1/uploads/gear
   board TEXT,
   gpx BLOB,                              -- dropped once imported
   state TEXT NOT NULL,                   -- queued, importing, done, failed, trial
@@ -91,7 +92,11 @@ CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_up
 );
 CREATE INDEX IF NOT EXISTS uploads_state ON uploads(state);
 """
-UPLOAD_COLUMNS = ("source",)  # added after uploads first shipped
+# Added after uploads first shipped. gear_seq counts the app's gear changes;
+# gear_done is the last one the run has (taken with it, or applied after);
+# gear_error says why the latest couldn't be applied.
+UPLOAD_COLUMNS = {"source": "TEXT", "gear_seq": "INTEGER NOT NULL DEFAULT 0",
+                  "gear_done": "INTEGER NOT NULL DEFAULT 0", "gear_error": "TEXT"}
 PEOPLE_COLUMNS = ("rider", "claim", "refused", "vouched_by", "claimed", "why")
 CLAIM_TTL = timedelta(hours=24)  # a claim nobody answers expires; the app can ask again  # added after people first shipped
 
@@ -121,9 +126,9 @@ def connect(path, readonly=False):
         import app_exports
         db.executescript(app_exports.SCHEMA)
         have = {r[1] for r in db.execute("PRAGMA table_info(uploads)")}
-        for col in UPLOAD_COLUMNS:
+        for col, kind in UPLOAD_COLUMNS.items():
             if col not in have:
-                db.execute(f"ALTER TABLE uploads ADD COLUMN {col} TEXT")
+                db.execute(f"ALTER TABLE uploads ADD COLUMN {col} {kind}")
         have = {r[1] for r in db.execute("PRAGMA table_info(live_sessions)")}
         for col, kind in app_live.LIVE_COLUMNS.items():
             if col not in have:

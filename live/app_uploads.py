@@ -17,6 +17,18 @@ run events (run_events.SCHEMA):
 An upload may say where it came from (source, "watch/1.0") and ask to be a
 trial (trial: true).
 
+Foil and board are each a known name (any piece of one, as add-run takes
+it), "new <name>" for one never ridden before, or "unspecified": the run
+is imported without one, to be set later. The app can change them at any
+time with a signed POST /v1/uploads/gear {key, id, foil, board}, the last
+change winning. Before the bot takes an upload that's all there is to it;
+the bot imports with the gear the upload has when it takes it (the reply
+to its move to importing). A change that comes in while it's importing,
+or once it's done, is counted (gear_seq) and waits until the bot has put
+it on the run (gear_done), which the app sees as gearPending; the bot
+finds those in GET /v1/uploads (regear) and reports each back with POST
+/v1/uploads/<id> {gear: seq, why}.
+
 The app makes the id (a UUID), so a resend after a lost reply finds the
 one it already sent instead of a second copy. Only a device linked to a
 rider (the bot's !link) can upload, as that rider. The app asks how its
@@ -68,9 +80,22 @@ def _signed(body, sig_b64, limit):
 
 
 def shown(row):
-    """What the app sees of an upload: {id, state, received, finished, report}."""
+    """What the app sees of an upload: {id, state, received, finished,
+    report, foil, board, gearPending, gearError}."""
     return {"id": row["id"], "state": row["state"], "received": row["received"],
-            "finished": row["finished"], "report": json.loads(row["report"]) if row["report"] else None}
+            "finished": row["finished"], "report": json.loads(row["report"]) if row["report"] else None,
+            "foil": row["foil"], "board": row["board"],
+            "gearPending": row["state"] in ("importing", "done") and row["gear_seq"] > row["gear_done"],
+            "gearError": row["gear_error"]}
+
+
+def _mine(db, person, row):
+    """Whether person may see to upload row: theirs, or their rider's (the
+    watch sends a run itself and through its phone with the same id)."""
+    if row["person"] == person:
+        return True
+    p = db.execute("SELECT rider FROM people WHERE person = ?", (person,)).fetchone()
+    return bool(p and p["rider"] and p["rider"] == row["rider"])
 
 
 def accept(db, body, sig_b64, now=None):
@@ -86,7 +111,7 @@ def accept(db, body, sig_b64, now=None):
     if old:
         # The watch sends a run itself and through its phone with the same
         # id: any device of the same rider finds the one already sent.
-        if old["person"] != person and not (p and p["rider"] and p["rider"] == old["rider"]):
+        if not _mine(db, person, old):
             raise Refused("that id is taken")
         return shown(old)
     if not p or not p["rider"]:
@@ -127,6 +152,58 @@ def status(db, body, sig_b64):
     return {"uploads": [shown(r) for r in rows]}
 
 
+def gear(db, body, sig_b64):
+    """Change an upload's foil and board, from a signed {key, id, foil,
+    board} by a device of its rider. Returns how it stands. Raises Refused."""
+    req, person = _signed(body, sig_b64, MAX_STATUS_BODY)
+    uid = req.get("id")
+    if not isinstance(uid, str) or not ID.match(uid):
+        raise Refused("id is a UUID")
+    foil = _text(req, "foil", 100)
+    board = _text(req, "board", 100, required=False)
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        r = db.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
+        if not r or not _mine(db, person, r):
+            raise Refused("no such upload")
+        # Queued: the bot takes the gear as it is then. Importing or done:
+        # it waits to be put on the run. Failed or trial: nothing to do.
+        done = "gear_done" if r["state"] in ("queued", "importing", "done") else "gear_seq + 1"
+        db.execute(f"UPDATE uploads SET foil = ?, board = ?, gear_seq = gear_seq + 1, gear_done = {done},"
+                   " gear_error = NULL WHERE id = ?", (foil, board, uid))
+    return shown(db.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone())
+
+
+def regear(db):
+    """For the bot: imported uploads whose gear changed since, with the
+    run to change: [{id, rider, foil, board, seq, run}]."""
+    out = []
+    for r in db.execute("SELECT * FROM uploads WHERE state = 'done' AND gear_seq > gear_done ORDER BY received"):
+        run = (json.loads(r["report"]) if r["report"] else {}).get("run")
+        out.append({"id": r["id"], "rider": r["rider"], "foil": r["foil"], "board": r["board"],
+                    "seq": r["gear_seq"], "run": run})
+    return out
+
+
+def geared(db, uid, seq, why=None):
+    """The bot put gear change seq on the run (or couldn't: why). A later
+    change stays pending. Returns how it stands. Raises Refused."""
+    if not isinstance(seq, int) or isinstance(seq, bool):
+        raise Refused("gear is the change's number")
+    if why is not None and not isinstance(why, str):
+        raise Refused("why is text")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        r = db.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone()
+        if not r:
+            raise Refused("no such upload")
+        if not r["gear_done"] < seq <= r["gear_seq"]:
+            return shown(r)  # already applied, or not a change it had
+        db.execute("UPDATE uploads SET gear_done = ?, gear_error = ? WHERE id = ?",
+                   (seq, why if seq == r["gear_seq"] else None, uid))
+    return shown(db.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone())
+
+
 def waiting(db, now=None):
     """For the bot: queued uploads, and imports taken over STALE ago and
     never finished, oldest first, without the GPX."""
@@ -151,7 +228,9 @@ def gpx(db, uid):
 
 def move(db, uid, state, report=None, now=None):
     """The bot moves an upload on: queued -> importing -> done | failed.
-    Returns how it stands. Raises Refused for a move it can't make."""
+    Returns how it stands; moving to importing, with the gear to import
+    with (every change so far counts as done). Raises Refused for a move
+    it can't make."""
     if state not in MOVES:
         raise Refused(f"state is one of {', '.join(MOVES)}")
     if report is not None and not isinstance(report, dict):
@@ -165,7 +244,8 @@ def move(db, uid, state, report=None, now=None):
         if r["state"] not in MOVES[state]:
             raise Refused(f"it's {r['state']}, not {' or '.join(MOVES[state])}")
         if state == "importing":
-            db.execute("UPDATE uploads SET state = 'importing', taken = ? WHERE id = ?", (when, uid))
+            db.execute("UPDATE uploads SET state = 'importing', taken = ?, gear_done = gear_seq WHERE id = ?",
+                       (when, uid))
         else:  # the GPX is in the dwp database now; a failed one stays for a look
             db.execute("UPDATE uploads SET state = ?, finished = ?, report = ?"
                        + (", gpx = NULL" if state == "done" else "") + " WHERE id = ?",

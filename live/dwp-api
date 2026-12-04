@@ -15,9 +15,13 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
     POST /v1/uploads         a GPX from the phone app, signed like the events
                              (app_uploads.py) -> how it stands
     POST /v1/uploads/status  {key, ids}, signed -> {uploads: [...]}
-    GET  /v1/uploads         uploads waiting for the bot (token)
+    POST /v1/uploads/gear    {key, id, foil, board}, signed: change an
+                             upload's gear, whatever state it's in
+    GET  /v1/uploads         uploads waiting for the bot, and gear changes
+                             for runs already imported (regear) (token)
     GET  /v1/uploads/<id>/gpx  the file (token)
-    POST /v1/uploads/<id>    {state, report}: the bot moves it on. Always
+    POST /v1/uploads/<id>    {state, report}: the bot moves it on, or
+                             {gear: seq, why}: it changed the run's gear. Always
                              needs the bearer token, on either listener.
     GET  /v1/uploads?state=trial  the watch's trial runs (token)
     POST /v1/live            live points from the watch, signed (app_live.py)
@@ -137,7 +141,7 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off()):
                 q = parse_qs(urlparse(self.path).query)
                 if q.get("state") == ["trial"]:
                     return self.reply(200, {"uploads": app_uploads.trials(db(), (q.get("rider") or [None])[0])})
-                return self.reply(200, {"uploads": app_uploads.waiting(db())})
+                return self.reply(200, {"uploads": app_uploads.waiting(db()), "regear": app_uploads.regear(db())})
             uid = path.removeprefix("/v1/uploads/").removesuffix("/gpx")
             data = app_uploads.gpx(db(), uid) if path.endswith("/gpx") else None
             if data is None:
@@ -149,19 +153,24 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off()):
             self.wfile.write(data)
 
         def uploads_post(self, path):
-            if path in ("/v1/uploads", "/v1/uploads/status"):
+            if path in ("/v1/uploads", "/v1/uploads/status", "/v1/uploads/gear"):
                 if reads_only:
                     return self.reply(405, {"error": "reads only"})
                 if not limiter.ok(self.client()):
                     return self.reply(429, {"error": "slow down"})
                 status = path.endswith("/status")
-                body = self.body(app_uploads.MAX_STATUS_BODY if status else app_uploads.MAX_BODY)
+                small = status or path.endswith("/gear")
+                body = self.body(app_uploads.MAX_STATUS_BODY if small else app_uploads.MAX_BODY)
                 if body is None:
                     return
                 sig = self.headers.get("X-Signature")
                 try:
                     if status:
                         return self.reply(200, app_uploads.status(db(), body, sig))
+                    if small:
+                        out = app_uploads.gear(db(), body, sig)
+                        self.reply(200, out)
+                        return nudger.nudge("uploads") if out["gearPending"] else None
                     out = app_uploads.accept(db(), body, sig)
                     self.reply(200, out)
                     return nudger.nudge("uploads")
@@ -178,9 +187,11 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off()):
                     raise ValueError
             except ValueError:
                 return self.reply(400, {"error": "body is {state, report}"})
+            uid = path.removeprefix("/v1/uploads/")
             try:
-                self.reply(200, app_uploads.move(db(), path.removeprefix("/v1/uploads/"),
-                                                 req.get("state"), req.get("report")))
+                if "gear" in req:
+                    return self.reply(200, app_uploads.geared(db(), uid, req["gear"], req.get("why")))
+                self.reply(200, app_uploads.move(db(), uid, req.get("state"), req.get("report")))
             except run_events.Refused as e:
                 self.reply(400, {"error": str(e)})
 

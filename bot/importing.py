@@ -29,12 +29,21 @@ def split_caption(text):
     return m.group(1).strip() or "-", m.group(2).strip()
 
 
+def unspecified(gear):
+    """Whether a foil or board is the apps' "unspecified": none yet."""
+    return (gear or "").strip().lower() == "unspecified"
+
+
 def add_run_cmd(path, foil, board, rider, publish=True):
     """./add-run for path with a caption's foil ("-" or "" for the one from
-    that beach, "new <name>" for a new one) and board (None: the latest)."""
-    cmd = ["./add-run", path, "--rider", rider] + (["--board", board] if board else [])
+    that beach, "new <name>" for a new one, "unspecified" for none yet) and
+    board (None: the latest; "unspecified": none yet)."""
+    cmd = ["./add-run", path, "--rider", rider] + (
+        ["--no-board"] if unspecified(board) else ["--board", board] if board else [])
     new_foil = re.match(r"new\s+(.+)", foil, re.I)
-    if new_foil:
+    if unspecified(foil):
+        cmd.append("--no-foil")
+    elif new_foil:
         cmd[2:2] = [new_foil.group(1), "--new-foil"]
     elif foil and foil != "-":
         cmd.insert(2, foil)

@@ -16,19 +16,22 @@ SET VARIABLE rider = CASE
 END;
 SET VARIABLE csv_path = coalesce(nullif(getenv('DWP_CSV'), ''), '/tmp/activity.csv');
 SET VARIABLE tz = 'Pacific/Honolulu';
--- DWP_BOARD if given, else the board on the rider's latest run.
-SET VARIABLE board = coalesce(
+-- DWP_BOARD if given, else the board on the rider's latest run; none
+-- with DWP_NO_BOARD (the app's "unspecified", to be set later).
+SET VARIABLE board = CASE WHEN coalesce(getenv('DWP_NO_BOARD'), '') = '' THEN coalesce(
   nullif(getenv('DWP_BOARD'), ''),
   (SELECT board FROM dwlist
    WHERE rider = getvariable('rider') AND board IS NOT NULL
    ORDER BY ts DESC LIMIT 1),
-  CASE WHEN getvariable('rider') = 'dustin' THEN 'Kalama Gator  95.0 lt' END);
+  CASE WHEN getvariable('rider') = 'dustin' THEN 'Kalama Gator  95.0 lt' END) END;
 
 -- Resolve DWP_FOIL (any case-insensitive piece of a foil name, e.g. 688)
 -- to the one foil in the rider's dwlist rows it names. An exact name always wins. With
 -- DWP_NEW_FOIL set, DWP_FOIL is a foil not used before, taken as is.
 -- Without DWP_FOIL, the foil is left NULL here and filled in once the start
 -- beach is known: the rider's foil on their latest run from that beach.
+-- With DWP_NO_FOIL (the app's "unspecified") the run has none, to be set
+-- later.
 SET VARIABLE foil = (
   WITH known AS (SELECT DISTINCT foil FROM dwlist
                  WHERE foil IS NOT NULL AND rider = getvariable('rider')),
@@ -169,7 +172,8 @@ DROP TABLE run_points_avg;
 CREATE TEMP TABLE restat AS SELECT dwid FROM new_run;
 -- @run-stats.sql
 
--- No DWP_FOIL: the foil from the rider's latest run that started here.
+-- No DWP_FOIL: the foil from the rider's latest run that started here
+-- (unless DWP_NO_FOIL says to leave it unset).
 UPDATE dwlist AS l
 SET    foil = coalesce(
          (SELECT p.foil FROM dwlist p
@@ -180,7 +184,8 @@ SET    foil = coalesce(
                  THEN 'the run doesn''t start near a known beach, so there''s no foil to take from an earlier run there; set DWP_FOIL'
                  ELSE 'no earlier run from beach ' || l.start_pos::VARCHAR
                       || ' to take a foil from; set DWP_FOIL' END))
-WHERE  l.id = (SELECT dwid FROM new_run) AND l.foil IS NULL;
+WHERE  l.id = (SELECT dwid FROM new_run) AND l.foil IS NULL
+  AND  coalesce(getenv('DWP_NO_FOIL'), '') = '';
 
 SELECT foil FROM dwlist WHERE id = (SELECT dwid FROM new_run);
 

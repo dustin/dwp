@@ -13,6 +13,8 @@ one from the rider's latest run that started at the same beach.
 import.sql resolves DWP_FOIL to the one known foil it names (688 means
 F4 Hammerhead 688), and fails the import if it names none or several.
 For a foil you haven't used before, pass --new-foil and its full name.
+--no-foil and --no-board import the run without one (the apps'
+"unspecified"), to be set later (the bot's !foil and !board).
 
 The run is Dustin's unless --rider names someone else (the subdomain
 their runs are served on, e.g. --rider walter). Foils are matched among
@@ -65,6 +67,8 @@ def main(argv=None):
     ap.add_argument("--rider", default="dustin",
                     help="whose run this is (default: dustin)")
     ap.add_argument("--board", help="board to record (default: the rider's latest)")
+    ap.add_argument("--no-foil", action="store_true", help="record no foil, to set later")
+    ap.add_argument("--no-board", action="store_true", help="record no board, to set later")
     ap.add_argument("--no-publish", action="store_true",
                     help="only import; run ./publish yourself afterwards "
                          "(for importing many files)")
@@ -74,6 +78,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.new_foil and not args.foil:
         die("--new-foil needs the foil's name")
+    if args.no_foil and args.foil:
+        die("--no-foil and a foil")
+    if args.no_board and args.board:
+        die("--no-board and --board")
 
     if not os.path.isfile(args.gpx):
         die(f"no such file: {args.gpx}")
@@ -86,7 +94,8 @@ def main(argv=None):
         # import.sql reads these with getenv(); import_sql fills them in.
         env = dict(os.environ, DWP_CSV=csv_path, DWP_FOIL=args.foil,
                    DWP_RIDER=args.rider, DWP_BOARD=args.board or "",
-                   DWP_NEW_FOIL="1" if args.new_foil else "")
+                   DWP_NEW_FOIL="1" if args.new_foil else "",
+                   DWP_NO_FOIL="1" if args.no_foil else "", DWP_NO_BOARD="1" if args.no_board else "")
         sql = dwp_publish.import_sql(env)
         if args.echo:
             sql = sql.replace("use dwp;", ".echo on\nuse dwp;", 1)

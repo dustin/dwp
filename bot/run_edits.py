@@ -19,14 +19,20 @@ GEAR = ("foil", "board")  # dwlist columns !foil and !board set
 NEW_EXAMPLE = {"foil": "Axis Spitfire 1180", "board": "Kalama Gator 95"}
 
 
+UNSPECIFIED = "unspecified"  # the apps' word for none yet: the run gets NULL
+
+
 def resolve_gear(rider, kind, name):
     """(name, None) for the one known foil or board (kind) name names, else
     (None, why).
 
     Matches like import.sql: a case-insensitive piece of the name, an exact
     name always winning; the rider's own first, then everyone's (a rider
-    whose runs say "unknown" may share a foil with someone else)."""
+    whose runs say "unknown" may share a foil with someone else).
+    "unspecified" is (None, None): the run has none, to be set later."""
     assert kind in GEAR
+    if name.strip().lower() == UNSPECIFIED:
+        return None, None
     new = re.match(r"new\s+(.+)", name, re.I)
     if new:
         return new.group(1).strip(), None
@@ -57,7 +63,7 @@ def set_gear(mx, room, event_id, rider, kind, name, dwid=None):
         return
     mx.react(room, event_id, "👀")
     sql = ("use dwp; begin; "
-           f"update dwlist set {kind} = {sql_str(value)} where id = '{r['id']}'; commit;")
+           f"update dwlist set {kind} = {sql_str(value) if value else 'null'} where id = '{r['id']}'; commit;")
     ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
     if ok:
         try:

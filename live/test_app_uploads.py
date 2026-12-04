@@ -112,6 +112,59 @@ class UploadsTest(unittest.TestCase):
         self.assertIsNotNone(up.gpx(self.db, UID))  # kept for a look
 
 
+    def test_gear_before_taken(self):
+        up.accept(self.db, *upload(self.a, foil="unspecified", board="unspecified"), now=NOW)
+        self.assertEqual([(u["foil"], u["board"]) for u in up.waiting(self.db, now=NOW)],
+                         [("unspecified", "unspecified")])
+        got = up.gear(self.db, *signed(self.a, {"id": UID, "foil": "new Axis 1180", "board": "Gator"}))
+        self.assertEqual((got["foil"], got["board"], got["gearPending"]), ("new Axis 1180", "Gator", False))
+        # The bot imports with the gear as it is when it takes it, even if
+        # it listed the upload before the change.
+        took = up.move(self.db, UID, "importing", now=NOW)
+        self.assertEqual((took["foil"], took["board"], took["gearPending"]), ("new Axis 1180", "Gator", False))
+        up.move(self.db, UID, "done", {"run": "r1"}, now=NOW)
+        self.assertEqual(up.regear(self.db), [])
+
+    def test_gear_during_and_after_import(self):
+        up.accept(self.db, *upload(self.a), now=NOW)
+        up.move(self.db, UID, "importing", now=NOW)
+        got = up.gear(self.db, *signed(self.a, {"id": UID, "foil": "unspecified", "board": None}))
+        self.assertTrue(got["gearPending"])
+        self.assertEqual(up.regear(self.db), [])  # not until it's imported
+        up.move(self.db, UID, "done", {"run": "r1"}, now=NOW)
+        self.assertEqual(up.regear(self.db), [{"id": UID, "rider": "dustin", "foil": "unspecified",
+                                               "board": None, "seq": 1, "run": "r1"}])
+        # Another change before the bot gets to the first: the first's
+        # report leaves the second waiting.
+        up.gear(self.db, *signed(self.a, {"id": UID, "foil": "585", "board": "Gator"}))
+        got = up.geared(self.db, UID, 1)
+        self.assertTrue(got["gearPending"])
+        self.assertEqual([(g["seq"], g["foil"]) for g in up.regear(self.db)], [(2, "585")])
+        got = up.geared(self.db, UID, 2, "no foil matches '585'")
+        self.assertEqual((got["gearPending"], got["gearError"]), (False, "no foil matches '585'"))
+        self.assertEqual(up.geared(self.db, UID, 2)["gearError"], "no foil matches '585'")  # a resend
+        self.assertEqual(up.regear(self.db), [])
+        got = up.gear(self.db, *signed(self.a, {"id": UID, "foil": "F4", "board": "Gator"}))
+        self.assertEqual((got["gearPending"], got["gearError"]), (True, None))
+
+    def test_gear_failed_and_who(self):
+        up.accept(self.db, *upload(self.a), now=NOW)
+        up.move(self.db, UID, "failed", {"why": "x"}, now=NOW)
+        got = up.gear(self.db, *signed(self.a, {"id": UID, "foil": "F4", "board": None}))
+        self.assertEqual((got["foil"], got["gearPending"]), ("F4", False))
+        self.assertEqual(up.regear(self.db), [])
+        watch, other = Device(), Device()
+        link(self.db, watch, "dustin")
+        link(self.db, other, "walter")
+        self.assertEqual(up.gear(self.db, *signed(watch, {"id": UID, "foil": "585"}))["foil"], "585")
+        for dev, req in ((other, {"id": UID, "foil": "585"}), (self.a, {"id": "nope-nope-nope", "foil": "585"}),
+                         (self.a, {"id": UID, "foil": ""}), (self.a, {"id": UID})):
+            with self.assertRaises(rv.Refused):
+                up.gear(self.db, *signed(dev, req))
+        with self.assertRaises(rv.Refused):
+            up.geared(self.db, UID, "1")
+
+
 class ServerTest(unittest.TestCase):
     def test_http(self):
         with tempfile.TemporaryDirectory() as d:
@@ -158,6 +211,12 @@ class ServerTest(unittest.TestCase):
                 st, sig = signed(a, {"ids": [UID]})
                 got = post(base + "/uploads/status", st, {"X-Signature": sig})["uploads"]
                 self.assertEqual([(u["state"], u["report"]) for u in got], [("done", {"text": "ok"})])
+                gb, gsig = signed(a, {"id": UID, "foil": "unspecified", "board": None})
+                self.assertTrue(post(base + "/uploads/gear", gb, {"X-Signature": gsig})["gearPending"])
+                listed = json.load(urllib.request.urlopen(reads + "/uploads"))
+                self.assertEqual((listed["uploads"], [g["seq"] for g in listed["regear"]]), ([], [1]))
+                ack = json.dumps({"gear": 1}).encode()
+                self.assertFalse(post(reads + f"/uploads/{UID}", ack, auth)["gearPending"])
                 with self.assertRaises(urllib.error.HTTPError) as e:
                     post(reads + "/uploads", body, {"X-Signature": sig})
                 self.assertEqual(e.exception.code, 405)
