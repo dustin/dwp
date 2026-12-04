@@ -19,6 +19,45 @@ final class UploadTests: XCTestCase {
         XCTAssertTrue(log.untold.isEmpty)
     }
 
+    func testGearChangesInAnyState() {
+        var log = UploadLog()
+        log.accept(Upload(id: "a", fileName: "a.gpx", foil: GearName.unspecified, board: GearName.unspecified,
+                          summary: nil))
+        // Changed while it's being sent with the old gear: it goes again once it's in.
+        log.setGear("a", foil: "new Axis 1180", board: "Gator")
+        XCTAssertEqual(log.gearUnsent.map(\.id), [])  // not on the server yet
+        log.sentWith("a", foil: GearName.unspecified, board: GearName.unspecified)
+        log.heard(UploadStatus(id: "a", state: .queued, foil: GearName.unspecified, board: GearName.unspecified,
+                               gearPending: false))
+        XCTAssertEqual(log["a"]?.foil, "new Axis 1180")  // ours stands until the server has it
+        XCTAssertEqual(log.gearUnsent.map(\.id), ["a"])
+        log.gearSent(UploadStatus(id: "a", state: .queued, foil: "new Axis 1180", board: "Gator", gearPending: false),
+                     foil: "new Axis 1180", board: "Gator")
+        XCTAssertTrue(log.gearUnsent.isEmpty)
+        // Imported, then changed: waiting until the run has it.
+        log.heard(UploadStatus(id: "a", state: .done))
+        log.setGear("a", foil: "585", board: nil)
+        log.gearSent(UploadStatus(id: "a", state: .done, foil: "585", gearPending: true), foil: "585", board: nil)
+        XCTAssertEqual(log.waiting.map(\.id), ["a"])
+        XCTAssertTrue(log["a"]!.gearBusy)
+        log.heard(UploadStatus(id: "a", state: .done, foil: "585", gearPending: false, gearError: "no foil matches '585'"))
+        XCTAssertTrue(log.waiting.isEmpty)
+        XCTAssertEqual(log["a"]?.gearError, "no foil matches '585'")
+        // Held and backup runs never went to the server: nothing to send.
+        var h = Upload(id: "h", fileName: "h.gpx", foil: "585", board: nil, summary: nil)
+        h.state = .held
+        log.accept(h)
+        log.setGear("h", foil: GearName.unspecified, board: nil)
+        XCTAssertNil(log["h"]?.gearChanged)
+    }
+
+    func testGearNames() {
+        XCTAssertEqual(GearName.shown("new Axis 1180"), "Axis 1180")
+        XCTAssertEqual(GearName.shown("Unspecified"), "Unspecified")
+        XCTAssertEqual(GearName.shown(nil), "Unspecified")
+        XCTAssertEqual(GearName.shown("F4 585"), "F4 585")
+    }
+
     func testRefusedFails() {
         var log = UploadLog()
         log.accept(Upload(id: "a", fileName: "run.gpx", foil: "585", board: nil, summary: nil))

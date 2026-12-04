@@ -49,9 +49,10 @@ final class WatchPrefs: ObservableObject {
         }
     }
 
+    /// Unspecified isn't remembered: it's for a one-off (new gear).
     func used(spot: Spot?, foil: String?, board: String?) {
         let key = spot?.rawValue ?? "other"
-        if let foil { d.set(foil, forKey: "foil-\(key)") }
-        if let board { d.set(board, forKey: "board-\(key)") }
+        if let foil, !GearName.isUnspecified(foil) { d.set(foil, forKey: "foil-\(key)") }
+        if let board, !GearName.isUnspecified(board) { d.set(board, forKey: "board-\(key)") }
     }
 }

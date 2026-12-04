@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
 import pro.downwind.wear.Pairing
 import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.RunRecord
 import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.UploadLog
@@ -80,7 +81,7 @@ object RunUploads : RunSink {
             tmp.renameTo(gpx(id))
         }
         val u = Upload(
-            id = id, fileName = rec.fileName, foil = rec.header.foil ?: "unknown", board = rec.header.board,
+            id = id, fileName = rec.fileName, foil = rec.header.foil ?: GearName.UNSPECIFIED, board = rec.header.board,
             summary = rec.summary(), created = rec.header.started, source = rec.header.app, trial = TRIAL,
         )
         state.update { it.accept(u) }

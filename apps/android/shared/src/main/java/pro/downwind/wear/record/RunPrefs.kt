@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import pro.downwind.wear.feed.Gear
+import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.recJson
@@ -94,11 +95,12 @@ object RunPrefs {
             prefs.edit().putBoolean("live", v).apply()
         }
 
+    /** Unspecified isn't remembered: it's for a one-off (new gear). */
     fun used(spot: Spot?, foil: String?, board: String?) {
         val key = spot?.file ?: "other"
         prefs.edit().apply {
-            if (foil != null) putString("foil-$key", foil)
-            if (board != null) putString("board-$key", board) else remove("board-$key")
+            if (foil != null && !GearName.isUnspecified(foil)) putString("foil-$key", foil)
+            if (board == null) remove("board-$key") else if (!GearName.isUnspecified(board)) putString("board-$key", board)
         }.apply()
     }
 }

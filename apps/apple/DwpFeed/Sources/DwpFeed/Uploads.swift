@@ -28,6 +28,29 @@ import FoundationXML
 // Runs recorded on the watch use the same machine, on the watch and (relayed
 // over WatchConnectivity) on the phone, with the same id: dwp-api takes a
 // resend of an id from any device of the same rider as the same upload.
+//
+// The foil and board can be changed at any time, whatever the state, and
+// the last change wins (`UploadLog.setGear`). Before the upload is on the
+// server the change only needs saving here; after, it goes to dwp-api too
+// (POST /v1/uploads/gear), which puts it on the run itself once the run is
+// imported (`gearPending` until then).
+
+/// Foil and board names as the apps send them: a known name, "new <name>"
+/// for one never ridden before, or "unspecified" for none yet (the run is
+/// imported without it, to be set later).
+public enum GearName {
+    public static let unspecified = "unspecified"
+
+    public static func isUnspecified(_ name: String?) -> Bool {
+        (name ?? "").trimmingCharacters(in: .whitespaces).lowercased() == unspecified
+    }
+
+    /// For people: "new X" is X, "unspecified" (or no board) "Unspecified".
+    public static func shown(_ name: String?) -> String {
+        guard let name, !isUnspecified(name) else { return "Unspecified" }
+        return name.hasPrefix("new ") ? String(name.dropFirst(4)) : name
+    }
+}
 
 public enum UploadState: String, Codable, Sendable {
     case accepted, queued, importing, done, failed, trial, held, backup
@@ -56,8 +79,8 @@ public struct UploadReport: Codable, Sendable, Equatable {
 public struct Upload: Codable, Sendable, Identifiable, Equatable {
     public var id: String          // a UUID: a resend finds the one already sent
     public var fileName: String
-    public var foil: String        // a known name, or "new <name>"
-    public var board: String?
+    public var foil: String        // a GearName: known, "new <name>" or "unspecified"
+    public var board: String?      // nil: the latest run's (only before import)
     public var summary: GPXSummary?
     public var created: Date
     public var state: UploadState
@@ -70,6 +93,15 @@ public struct Upload: Codable, Sendable, Identifiable, Equatable {
     public var source: String?
     /// Kept for comparison on the server, never imported.
     public var trial: Bool?
+    /// The foil or board was changed and the server hasn't heard yet.
+    public var gearChanged: Bool?
+    /// The server has the change; the run doesn't yet.
+    public var gearPending: Bool?
+    /// Why the server couldn't put the latest change on the run.
+    public var gearError: String?
+
+    /// A gear change still on its way to the run.
+    public var gearBusy: Bool { gearChanged == true || gearPending == true }
 
     /// Recorded by the watch app (not a file shared to the phone).
     public var fromWatch: Bool { source?.hasPrefix("watch/") ?? false }
@@ -111,11 +143,20 @@ public struct UploadStatus: Codable, Sendable {
     public var id: String
     public var state: UploadState
     public var report: UploadReport?
+    public var foil: String?
+    public var board: String?
+    public var gearPending: Bool?
+    public var gearError: String?
 
-    public init(id: String, state: UploadState, report: UploadReport? = nil) {
+    public init(id: String, state: UploadState, report: UploadReport? = nil, foil: String? = nil,
+                board: String? = nil, gearPending: Bool? = nil, gearError: String? = nil) {
         self.id = id
         self.state = state
         self.report = report
+        self.foil = foil
+        self.board = board
+        self.gearPending = gearPending
+        self.gearError = gearError
     }
 }
 
@@ -137,8 +178,41 @@ public struct UploadLog: Codable, Sendable {
 
     /// Not on the server yet.
     public var unsent: [Upload] { uploads.filter { $0.state == .accepted } }
-    /// On the server, not finished.
-    public var waiting: [Upload] { uploads.filter { $0.state == .queued || $0.state == .importing } }
+    /// On the server, not finished (or a gear change not on the run yet).
+    public var waiting: [Upload] {
+        uploads.filter { $0.state == .queued || $0.state == .importing || ($0.gearPending == true && $0.state != .trial) }
+    }
+    /// Gear changes the server hasn't heard about, for uploads it has.
+    public var gearUnsent: [Upload] { uploads.filter { $0.gearChanged == true && Self.rank($0.state) > 0 } }
+
+    /// Change an upload's foil and board, whatever state it's in. Unless it
+    /// can't have reached the server (held, backup), the change goes there
+    /// too: even an upload being sent right now, with the old gear, gets it
+    /// once it's in.
+    public mutating func setGear(_ id: String, foil: String, board: String?) {
+        guard let i = uploads.firstIndex(where: { $0.id == id }) else { return }
+        uploads[i].foil = foil
+        uploads[i].board = board
+        uploads[i].gearError = nil
+        if uploads[i].state != .held && uploads[i].state != .backup {
+            uploads[i].gearChanged = true
+        }
+    }
+
+    /// The server took a gear change (foil, board as sent): unless it was
+    /// changed again meanwhile, there's nothing more to send.
+    public mutating func gearSent(_ s: UploadStatus, foil: String, board: String?) {
+        guard let i = uploads.firstIndex(where: { $0.id == s.id }) else { return }
+        if uploads[i].foil == foil && uploads[i].board == board { uploads[i].gearChanged = nil }
+        heard(s)
+    }
+
+    /// The upload went to the server with this gear: a change made before
+    /// that needn't go again.
+    public mutating func sentWith(_ id: String, foil: String, board: String?) {
+        guard let i = uploads.firstIndex(where: { $0.id == id }) else { return }
+        if uploads[i].foil == foil && uploads[i].board == board { uploads[i].gearChanged = nil }
+    }
     /// Finished, and nobody's been told.
     public var untold: [Upload] { uploads.filter { $0.state.settled && !$0.told } }
     /// Phone runs waiting to hear about the watch's.
@@ -177,6 +251,14 @@ public struct UploadLog: Codable, Sendable {
     /// an earlier ask can't undo a later one).
     public mutating func heard(_ s: UploadStatus, now: Date = Date()) {
         guard let i = uploads.firstIndex(where: { $0.id == s.id }) else { return }
+        if let p = s.gearPending {
+            uploads[i].gearPending = p
+            uploads[i].gearError = s.gearError
+            if uploads[i].gearChanged != true, let f = s.foil {  // the server's, unless one's on its way
+                uploads[i].foil = f
+                uploads[i].board = s.board
+            }
+        }
         let promoted = uploads[i].state == .trial && s.state != .trial && Self.rank(s.state) > 0
         guard promoted || Self.rank(s.state) > Self.rank(uploads[i].state) else { return }
         uploads[i].state = s.state
@@ -214,7 +296,7 @@ public struct UploadLog: Codable, Sendable {
     /// Keep the newest `keep` settled uploads (and every unsettled one);
     /// returns the ids dropped (the app deletes their files).
     public mutating func prune() -> [String] {
-        let old = uploads.filter(\.state.settled).dropFirst(Self.keep).map(\.id)
+        let old = uploads.filter { $0.state.settled && !$0.gearBusy }.dropFirst(Self.keep).map(\.id)
         uploads.removeAll { old.contains($0.id) }
         return old
     }
@@ -266,7 +348,7 @@ public struct Gear: Codable, Sendable, Equatable {
         func num(_ row: [String], _ i: Int?) -> Double { i.flatMap { $0 < row.count ? Double(row[$0]) : nil } ?? 0 }
         func use(_ raw: String, at t: Double, in d: inout [String: Double]) {
             let name = raw.trimmingCharacters(in: .whitespaces)
-            guard !name.isEmpty, name.lowercased() != "unknown" else { return }
+            guard !name.isEmpty, name.lowercased() != "unknown", !GearName.isUnspecified(name) else { return }
             d[name] = max(d[name] ?? t, t)
         }
         for row in rows.dropFirst() where row.count > max(ts, foil, board) {

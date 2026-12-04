@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.tasks.await
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Gear
+import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.recJson
 import pro.downwind.wear.record.RunPrefs
@@ -102,7 +103,7 @@ object Pairing {
                     WatchRun(
                         id = id,
                         name = m.getString("name") ?: "$id.gpx",
-                        foil = m.getString("foil") ?: "unknown",
+                        foil = m.getString("foil") ?: GearName.UNSPECIFIED,
                         board = m.getString("board"),
                         source = m.getString("source") ?: "wear",
                         trial = m.getBoolean("trial", false),

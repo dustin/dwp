@@ -114,7 +114,7 @@ final class Pairing: NSObject, WCSessionDelegate {
         guard let meta = file.metadata, let id = meta["upload"] as? String,
               let data = try? Data(contentsOf: file.fileURL) else { return }
         let run = WatchRun(id: id, name: meta["name"] as? String ?? "\(id).gpx",
-                           foil: meta["foil"] as? String ?? "unknown", board: meta["board"] as? String,
+                           foil: meta["foil"] as? String ?? GearName.unspecified, board: meta["board"] as? String,
                            source: meta["source"] as? String ?? "watch", trial: meta["trial"] as? Bool ?? false,
                            created: (meta["created"] as? Double).map { Date(timeIntervalSince1970: $0) } ?? Date())
         Task { @MainActor in Uploads.shared.acceptWatchRun(run, gpx: data) }

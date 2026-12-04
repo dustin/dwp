@@ -24,6 +24,30 @@ import kotlinx.serialization.Serializable
 // own recorded runs and the runs its watch hands it (same id as the
 // watch's: dwp-api takes a resend of an id from any device of the same
 // rider as the same upload).
+//
+// The foil and board can be changed at any time, whatever the state, the
+// last change winning (UploadLog.setGear). Before the upload is on the
+// server the change only needs saving; after, it goes to dwp-api too
+// (POST /v1/uploads/gear), which puts it on the run itself once the run is
+// imported (gearPending until then).
+
+/**
+ * Foil and board names as the apps send them: a known name, "new <name>"
+ * for one never ridden before, or "unspecified" for none yet (the run is
+ * imported without it, to be set later).
+ */
+object GearName {
+    const val UNSPECIFIED = "unspecified"
+
+    fun isUnspecified(name: String?): Boolean = name?.trim()?.lowercase() == UNSPECIFIED
+
+    /** For people: "new X" is X, "unspecified" (or none) "Unspecified". */
+    fun shown(name: String?): String = when {
+        name == null || isUnspecified(name) -> "Unspecified"
+        name.startsWith("new ") -> name.removePrefix("new ")
+        else -> name
+    }
+}
 
 @Serializable
 enum class UploadState(val rank: Int) {
@@ -126,8 +150,9 @@ data class Upload(
     /** The run's session UUID: a resend finds the one already sent. */
     val id: String,
     val fileName: String,
-    /** A known name, or "unknown". */
+    /** A GearName: known, "new <name>" or "unspecified". */
     val foil: String,
+    /** null: the latest run's (only before import). */
     val board: String? = null,
     val summary: GPXSummary? = null,
     /** Epoch seconds: when the run started. */
@@ -141,7 +166,16 @@ data class Upload(
     val trial: Boolean? = null,
     /** The notification about how it ended has gone out (phone app). */
     val told: Boolean = false,
+    /** The foil or board was changed and the server hasn't heard yet. */
+    val gearChanged: Boolean = false,
+    /** The server has the change; the run doesn't yet. */
+    val gearPending: Boolean = false,
+    /** Why the server couldn't put the latest change on the run. */
+    val gearError: String? = null,
 ) {
+    /** A gear change still on its way to the run. */
+    val gearBusy: Boolean get() = gearChanged || gearPending
+
     /** Recorded by a watch (Wear OS "wear/", Apple Watch "watch/"). */
     val fromWatch: Boolean get() = source?.startsWith("wear/") == true || source?.startsWith("watch/") == true
 
@@ -160,7 +194,15 @@ data class Upload(
 
 /** The server's word on an upload (the reply to the upload and to /v1/uploads/status). */
 @Serializable
-data class UploadStatus(val id: String, val state: UploadState, val report: UploadReport? = null)
+data class UploadStatus(
+    val id: String,
+    val state: UploadState,
+    val report: UploadReport? = null,
+    val foil: String? = null,
+    val board: String? = null,
+    val gearPending: Boolean? = null,
+    val gearError: String? = null,
+)
 
 @Serializable
 data class UploadStatuses(val uploads: List<UploadStatus> = emptyList())
@@ -183,8 +225,38 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
     /** Not on the server yet. */
     val unsent: List<Upload> get() = uploads.filter { it.state == UploadState.ACCEPTED }
 
-    /** On the server, not finished. */
-    val waiting: List<Upload> get() = uploads.filter { it.state == UploadState.QUEUED || it.state == UploadState.IMPORTING }
+    /** On the server, not finished (or a gear change not on the run yet). */
+    val waiting: List<Upload> get() = uploads.filter {
+        it.state == UploadState.QUEUED || it.state == UploadState.IMPORTING || (it.gearPending && it.state != UploadState.TRIAL)
+    }
+
+    /** Gear changes the server hasn't heard about, for uploads it has. */
+    val gearUnsent: List<Upload> get() = uploads.filter { it.gearChanged && it.state.rank > 0 }
+
+    /**
+     * Change an upload's foil and board, whatever state it's in. Unless it
+     * can't have reached the server (held, backup), the change goes there
+     * too: even an upload being sent right now, with the old gear, gets it
+     * once it's in.
+     */
+    fun setGear(id: String, foil: String, board: String?): UploadLog = copy(
+        uploads = uploads.map {
+            if (it.id != id) it
+            else it.copy(
+                foil = foil, board = board, gearError = null,
+                gearChanged = it.gearChanged || (it.state != UploadState.HELD && it.state != UploadState.BACKUP),
+            )
+        },
+    )
+
+    /** The server took a gear change (foil, board as sent): unless it was changed again meanwhile, nothing more to send. */
+    fun gearSent(s: UploadStatus, foil: String, board: String?, now: Double): UploadLog =
+        sentWith(s.id, foil, board).heard(s, now)
+
+    /** The upload went to the server with this gear: a change made before that needn't go again. */
+    fun sentWith(id: String, foil: String, board: String?): UploadLog = copy(
+        uploads = uploads.map { if (it.id == id && it.foil == foil && it.board == board) it.copy(gearChanged = false) else it },
+    )
 
     /** Finished, and nobody's been told (phone app notifications). */
     val untold: List<Upload> get() = uploads.filter { it.state.settled && !it.told }
@@ -203,7 +275,14 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
      * so a late reply from before the trial can't undo it.
      */
     fun heard(s: UploadStatus, now: Double): UploadLog = copy(
-        uploads = uploads.map { u ->
+        uploads = uploads.map { u0 ->
+            // The server's gear, unless a change of ours is on its way.
+            val u = if (u0.id != s.id || s.gearPending == null) u0
+            else u0.copy(
+                gearPending = s.gearPending, gearError = s.gearError,
+                foil = if (!u0.gearChanged && s.foil != null) s.foil else u0.foil,
+                board = if (!u0.gearChanged && s.foil != null) s.board else u0.board,
+            )
             // Importing or finished, not a late "queued" from before it became a trial.
             val promoted = u.state == UploadState.TRIAL && s.state != UploadState.TRIAL && s.state.rank >= 2
             if (u.id != s.id || !(promoted || s.state.rank > u.state.rank)) u
@@ -246,7 +325,7 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
 
     /** Keep the newest KEEP settled uploads (and every unsettled one); returns the ids dropped too. */
     fun prune(): Pair<UploadLog, List<String>> {
-        val old = uploads.filter { it.state.settled }.drop(KEEP).map { it.id }.toSet()
+        val old = uploads.filter { it.state.settled && !it.gearBusy }.drop(KEEP).map { it.id }.toSet()
         return copy(uploads = uploads.filterNot { it.id in old }) to old.toList()
     }
 }
@@ -298,7 +377,7 @@ data class Gear(
             fun num(row: List<String>, i: Int): Double = if (i in row.indices) row[i].toDoubleOrNull() ?: 0.0 else 0.0
             fun use(raw: String, t: Double, d: HashMap<String, Double>) {
                 val name = raw.trim()
-                if (name.isEmpty() || name.lowercase() == "unknown") return
+                if (name.isEmpty() || name.lowercase() == "unknown" || GearName.isUnspecified(name)) return
                 d[name] = maxOf(d[name] ?: t, t)
             }
             for (row in rows.drop(1)) {

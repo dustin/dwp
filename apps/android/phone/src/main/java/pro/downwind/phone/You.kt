@@ -43,6 +43,8 @@ import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Account
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.GPXSummary
+import pro.downwind.wear.feed.Gear
+import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.UploadState
 import pro.downwind.wear.record.RunPrefs
@@ -71,7 +73,7 @@ object UploadText {
             listOfNotNull(s.duration?.let { "${Math.round(it / 60)} min" })
     }
 
-    fun gear(u: Upload): String = (listOf(u.foil.removePrefix("new ")) + listOfNotNull(u.board?.removePrefix("new "))).joinToString(" · ")
+    fun gear(u: Upload): String = (listOf(GearName.shown(u.foil)) + listOfNotNull(u.board?.let(GearName::shown))).joinToString(" · ")
 
     fun device(u: Upload): String? = if (u.fromWatch) "⌚" else if (u.fromPhone) "📱" else null
 }
@@ -225,6 +227,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit) {
                 Text(UploadText.whenOf(u.summary?.start) ?: u.fileName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 Text((listOf(UploadText.gear(u)) + listOfNotNull(UploadText.device(u))).joinToString(" · "), fontSize = 13.sp, color = Secondary)
                 Text(Uploads.line(u), fontSize = 13.sp)
+                Uploads.gearLine(u)?.let { Text(it, fontSize = 13.sp) }
             }
         }
     }
@@ -290,6 +293,7 @@ fun UploadDetail(id: String, retry: (SharedFile, Upload) -> Unit) {
                 else -> Text(Uploads.line(u), fontSize = 15.sp)
             }
         }
+        if (u.state != UploadState.BACKUP) GearPanel(u)
         val url = u.report?.url
         if (u.state == UploadState.DONE && url != null) {
             OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) {
@@ -303,7 +307,89 @@ fun UploadDetail(id: String, retry: (SharedFile, Upload) -> Unit) {
     }
 }
 
+/**
+ * An upload's foil and board, and changing them whatever state it's in:
+ * before it's sent, while it's importing, or once it's on the site (the run
+ * changes too).
+ */
+@Composable
+private fun GearPanel(u: Upload) {
+    val gear by RunPrefs.gear.collectAsState()
+    var editing by rememberSaveable(u.id) { mutableStateOf(false) }
+    var foil by rememberSaveable(u.id) { mutableStateOf("") }
+    var board by rememberSaveable(u.id) { mutableStateOf("") }
+    var newFoil by rememberSaveable(u.id) { mutableStateOf("") }
+    var newBoard by rememberSaveable(u.id) { mutableStateOf("") }
+    Panel {
+        Heading("EQUIPMENT")
+        if (!editing) {
+            Text("Foil: " + GearName.shown(u.foil), fontSize = 15.sp)
+            Text("Board: " + (u.board?.let(GearName::shown) ?: if (u.state == UploadState.DONE) "As imported" else "Your latest run's"),
+                fontSize = 15.sp)
+            Uploads.gearLine(u)?.let { Text(it, fontSize = 13.sp, color = Secondary) }
+            TextButton(onClick = {
+                selectGear(u.foil, gear.foils).let { foil = it.first; newFoil = it.second }
+                u.board?.let { b -> selectGear(b, gear.boards).let { board = it.first; newBoard = it.second } } ?: run { board = "" }
+                editing = true
+            }) { Text("Change equipment") }
+        } else {
+            GearFields(gear, foil, { foil = it }, board, { board = it }, newFoil, { newFoil = it }, newBoard, { newBoard = it },
+                keepBoard = u.board == null)
+            Text(
+                if (u.state == UploadState.DONE || u.state == UploadState.IMPORTING) "The run on downwind.pro changes too." else "The run goes in with this.",
+                fontSize = 12.sp, color = Secondary,
+            )
+            val f = pickedGear(foil, newFoil)
+            val b = pickedGear(board, newBoard)
+            Row {
+                TextButton(onClick = { editing = false }) { Text("Cancel") }
+                Button(
+                    onClick = { f?.let { Uploads.setGear(u.id, it, b) }; editing = false },
+                    enabled = f != null && !(board == NEW && b == null),
+                ) { Text("Save") }
+            }
+        }
+    }
+}
+
 private const val NEW = "\u0000new"
+
+/** The name to send for a picker's selection and what's typed: null while a new one has no name yet (or "" is picked). */
+fun pickedGear(selection: String, typed: String): String? =
+    if (selection == NEW) typed.trim().takeIf { it.isNotEmpty() }?.let { "new $it" } else selection.takeIf { it.isNotEmpty() }
+
+/** The selection and typed name that show a saved name. */
+fun selectGear(name: String, known: List<String>): Pair<String, String> = when {
+    GearName.isUnspecified(name) -> GearName.UNSPECIFIED to ""
+    name.startsWith("new ") -> NEW to name.removePrefix("new ")
+    name in known -> name to ""
+    else -> NEW to name
+}
+
+/**
+ * The foil and board pickers: the rider's gear, most recently used first,
+ * then a new one (typed in) or Unspecified (the run goes in without one, to
+ * be set later). With keepBoard, a board choice for leaving it as it is.
+ */
+@Composable
+fun GearFields(
+    gear: Gear,
+    foil: String, setFoil: (String) -> Unit,
+    board: String, setBoard: (String) -> Unit,
+    newFoil: String, setNewFoil: (String) -> Unit,
+    newBoard: String, setNewBoard: (String) -> Unit,
+    keepBoard: Boolean = false,
+) {
+    GearPicker("Foil", gear.foils, foil, setFoil, "New foil…", unspecified = true)
+    if (foil == NEW) {
+        OutlinedTextField(newFoil, setNewFoil, singleLine = true, label = { Text("Full name, e.g. Axis Spitfire 1180") },
+            modifier = Modifier.fillMaxWidth())
+    }
+    GearPicker("Board", gear.boards, board, setBoard, "New board…", noneLabel = if (keepBoard) "As it is" else null, unspecified = true)
+    if (board == NEW) {
+        OutlinedTextField(newBoard, setNewBoard, singleLine = true, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth())
+    }
+}
 
 /**
  * Pick the foil and board for a shared GPX, then upload it. The lists are
@@ -327,16 +413,14 @@ fun UploadForm(file: SharedFile, preset: Upload?, editName: () -> Unit, sent: (S
     LaunchedEffect(gear) {
         fun pick(cur: String, newText: String, p: String?, known: List<String>): Pair<String, String> {
             if (cur.isNotEmpty() && !(cur == NEW && newText.isEmpty() && p == null)) return cur to newText
-            if (p != null) {
-                return if (p.startsWith("new ") || p !in known) NEW to p.removePrefix("new ") else p to newText
-            }
+            if (p != null) return selectGear(p, known)
             return (known.firstOrNull() ?: NEW) to newText
         }
         pick(foil, newFoil, preset?.foil, gear.foils).let { foil = it.first; newFoil = it.second }
         pick(board, newBoard, preset?.board, gear.boards).let { board = it.first; newBoard = it.second }
     }
-    val pickedFoil = if (foil == NEW) newFoil.trim().takeIf { it.isNotEmpty() }?.let { "new $it" } else foil.takeIf { it.isNotEmpty() }
-    val pickedBoard = if (board == NEW) newBoard.trim().takeIf { it.isNotEmpty() }?.let { "new $it" } else board.takeIf { it.isNotEmpty() }
+    val pickedFoil = pickedGear(foil, newFoil)
+    val pickedBoard = pickedGear(board, newBoard)
 
     LazyColumn(
         Modifier.fillMaxWidth(),
@@ -364,16 +448,7 @@ fun UploadForm(file: SharedFile, preset: Upload?, editName: () -> Unit, sent: (S
                 item {
                     Panel {
                         Heading("EQUIPMENT")
-                        GearPicker("Foil", gear.foils, foil, { foil = it }, "New foil…")
-                        if (foil == NEW) {
-                            OutlinedTextField(newFoil, { newFoil = it }, singleLine = true, label = { Text("Full name, e.g. Axis Spitfire 1180") },
-                                modifier = Modifier.fillMaxWidth())
-                        }
-                        GearPicker("Board", gear.boards, board, { board = it }, "New board…")
-                        if (board == NEW) {
-                            OutlinedTextField(newBoard, { newBoard = it }, singleLine = true, label = { Text("Full name") },
-                                modifier = Modifier.fillMaxWidth())
-                        }
+                        GearFields(gear, foil, { foil = it }, board, { board = it }, newFoil, { newFoil = it }, newBoard, { newBoard = it })
                         gear.latest?.let { Text("Defaults are from your latest run (${UploadText.day(it)}).", fontSize = 12.sp, color = Secondary) }
                     }
                 }
@@ -389,14 +464,18 @@ fun UploadForm(file: SharedFile, preset: Upload?, editName: () -> Unit, sent: (S
     }
 }
 
-/** A dropdown of the rider's gear plus "New…". */
+/** A dropdown of the rider's gear plus "New…" (and Unspecified, with unspecified). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GearPicker(label: String, names: List<String>, value: String, set: (String) -> Unit, newLabel: String?, noneLabel: String? = null) {
+fun GearPicker(
+    label: String, names: List<String>, value: String, set: (String) -> Unit, newLabel: String?,
+    noneLabel: String? = null, unspecified: Boolean = false,
+) {
     var open by remember { mutableStateOf(false) }
     val shown = when {
         value == NEW -> newLabel ?: ""
         value.isEmpty() -> noneLabel ?: ""
+        GearName.isUnspecified(value) -> "Unspecified"
         else -> value
     }
     ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
@@ -409,6 +488,7 @@ fun GearPicker(label: String, names: List<String>, value: String, set: (String) 
             names.forEach { n -> DropdownMenuItem(text = { Text(n) }, onClick = { set(n); open = false }) }
             if (noneLabel != null) DropdownMenuItem(text = { Text(noneLabel) }, onClick = { set(""); open = false })
             if (newLabel != null) DropdownMenuItem(text = { Text(newLabel) }, onClick = { set(NEW); open = false })
+            if (unspecified) DropdownMenuItem(text = { Text("Unspecified") }, onClick = { set(GearName.UNSPECIFIED); open = false })
         }
     }
 }

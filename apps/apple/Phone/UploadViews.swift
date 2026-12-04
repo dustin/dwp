@@ -43,8 +43,14 @@ enum UploadText {
     }
 
     static func gear(_ u: Upload) -> String {
-        ([u.foil.replacingOccurrences(of: "new ", with: "")] + [u.board].compactMap { $0 }
-            .map { $0.replacingOccurrences(of: "new ", with: "") }).joined(separator: " · ")
+        ([GearName.shown(u.foil)] + [u.board].compactMap { $0 }.map { GearName.shown($0) }).joined(separator: " · ")
+    }
+
+    /// How a gear change stands, if there is one.
+    static func gearState(_ u: Upload) -> String? {
+        if u.gearBusy { return u.state == .done || u.state == .importing ? "⏳ Changing the run's equipment" : nil }
+        if let why = u.gearError { return "❌ Couldn't change the equipment: \(why)" }
+        return nil
     }
 
     @MainActor
@@ -63,6 +69,58 @@ enum UploadText {
     }
 }
 
+/// The foil and board pickers: the rider's gear, most recently used first,
+/// then a new one (typed in) or Unspecified (the run goes in without one,
+/// to be set later). With `keep`, a board row for leaving it as it is.
+struct GearPickers: View {
+    let gear: Gear
+    @Binding var foil: String
+    @Binding var board: String
+    @Binding var newFoil: String
+    @Binding var newBoard: String
+    var keepBoard = false
+
+    /// The picker's tag for a new foil or board.
+    static let new = "\u{0}new"
+
+    var body: some View {
+        Picker("Foil", selection: $foil) {
+            ForEach(gear.foils, id: \.self) { Text($0).tag($0) }
+            Text("New foil…").tag(Self.new)
+            Text("Unspecified").tag(GearName.unspecified)
+        }
+        if foil == Self.new {
+            TextField("Full name, e.g. Axis Spitfire 1180", text: $newFoil)
+        }
+        Picker("Board", selection: $board) {
+            if keepBoard { Text("As it is").tag("") }
+            ForEach(gear.boards, id: \.self) { Text($0).tag($0) }
+            Text("New board…").tag(Self.new)
+            Text("Unspecified").tag(GearName.unspecified)
+        }
+        if board == Self.new {
+            TextField("Full name", text: $newBoard)
+        }
+    }
+
+    /// The name to send for a picker's selection and what's typed: nil
+    /// while a new one has no name yet (or, for "", nothing picked).
+    static func picked(_ selection: String, typed: String) -> String? {
+        if selection == new {
+            let n = typed.trimmingCharacters(in: .whitespaces)
+            return n.isEmpty ? nil : "new \(n)"
+        }
+        return selection.isEmpty ? nil : selection
+    }
+
+    /// The selection and typed name that show a saved name.
+    static func select(_ name: String, known: [String]) -> (selection: String, typed: String) {
+        if GearName.isUnspecified(name) { return (GearName.unspecified, "") }
+        if name.hasPrefix("new ") { return (new, String(name.dropFirst(4))) }
+        return known.contains(name) ? (name, "") : (new, name)
+    }
+}
+
 /// Pick the foil and board for a shared GPX, then upload it. The lists are
 /// the rider's gear, most recently used first, with that as the default.
 struct UploadForm: View {
@@ -74,7 +132,7 @@ struct UploadForm: View {
     @Binding var sent: String?
     @Environment(\.dismiss) private var dismiss
 
-    private static let new = "\u{0}new"
+    private static let new = GearPickers.new
     @State private var foil = ""
     @State private var board = ""
     @State private var newFoil = ""
@@ -107,20 +165,7 @@ struct UploadForm: View {
                 }
             } else {
                 Section {
-                    Picker("Foil", selection: $foil) {
-                        ForEach(gear.foils, id: \.self) { Text($0).tag($0) }
-                        Text("New foil…").tag(Self.new)
-                    }
-                    if foil == Self.new {
-                        TextField("Full name, e.g. Axis Spitfire 1180", text: $newFoil)
-                    }
-                    Picker("Board", selection: $board) {
-                        ForEach(gear.boards, id: \.self) { Text($0).tag($0) }
-                        Text("New board…").tag(Self.new)
-                    }
-                    if board == Self.new {
-                        TextField("Full name", text: $newBoard)
-                    }
+                    GearPickers(gear: gear, foil: $foil, board: $board, newFoil: $newFoil, newBoard: $newBoard)
                 } header: {
                     Text("Equipment")
                 } footer: {
@@ -152,50 +197,85 @@ struct UploadForm: View {
     private func pickDefaults(_ gear: Gear) {
         if foil.isEmpty || (foil == Self.new && newFoil.isEmpty && preset == nil) {
             if let p = preset?.foil {
-                if p.hasPrefix("new ") || !gear.foils.contains(p) {
-                    foil = Self.new
-                    newFoil = p.hasPrefix("new ") ? String(p.dropFirst(4)) : p
-                } else {
-                    foil = p
-                }
+                let s = GearPickers.select(p, known: gear.foils)
+                foil = s.selection
+                newFoil = s.typed
             } else {
                 foil = gear.foils.first ?? Self.new
             }
         }
         if board.isEmpty || (board == Self.new && newBoard.isEmpty && preset == nil) {
             if let p = preset?.board {
-                if p.hasPrefix("new ") || !gear.boards.contains(p) {
-                    board = Self.new
-                    newBoard = p.hasPrefix("new ") ? String(p.dropFirst(4)) : p
-                } else {
-                    board = p
-                }
+                let s = GearPickers.select(p, known: gear.boards)
+                board = s.selection
+                newBoard = s.typed
             } else {
                 board = gear.boards.first ?? Self.new
             }
         }
     }
 
-    private var pickedFoil: String? {
-        if foil == Self.new {
-            let n = newFoil.trimmingCharacters(in: .whitespaces)
-            return n.isEmpty ? nil : "new \(n)"
-        }
-        return foil.isEmpty ? nil : foil
-    }
+    private var pickedFoil: String? { GearPickers.picked(foil, typed: newFoil) }
 
     /// nil: the latest run's board (none known yet, nothing typed).
-    private var pickedBoard: String? {
-        if board == Self.new {
-            let n = newBoard.trimmingCharacters(in: .whitespaces)
-            return n.isEmpty ? nil : "new \(n)"
-        }
-        return board.isEmpty ? nil : board
-    }
+    private var pickedBoard: String? { GearPickers.picked(board, typed: newBoard) }
 
     private func upload() {
         guard let f = pickedFoil else { return }
         sent = uploads.accept(file.data, fileName: file.name, foil: f, board: pickedBoard)
+    }
+}
+
+/// Change an upload's foil and board, whatever state it's in: before it's
+/// sent, while it's importing, or once it's on the site (the run changes).
+struct GearEditor: View {
+    @EnvironmentObject var uploads: Uploads
+    @ObservedObject private var gearStore = GearStore.shared
+    let upload: Upload
+    @State private var foil = ""
+    @State private var board = ""
+    @State private var newFoil = ""
+    @State private var newBoard = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let gear = gearStore.gear ?? Gear()
+        NavigationStack {
+            Form {
+                Section {
+                    GearPickers(gear: gear, foil: $foil, board: $board, newFoil: $newFoil, newBoard: $newBoard,
+                                keepBoard: upload.board == nil)
+                } footer: {
+                    Text(upload.state == .done || upload.state == .importing
+                         ? "The run on downwind.pro changes too."
+                         : "The run goes in with this.")
+                }
+            }
+            .navigationTitle("Equipment")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        guard let f = GearPickers.picked(foil, typed: newFoil) else { return }
+                        uploads.setGear(upload.id, foil: f, board: GearPickers.picked(board, typed: newBoard))
+                        dismiss()
+                    }
+                    .disabled(GearPickers.picked(foil, typed: newFoil) == nil
+                              || (board == GearPickers.new && GearPickers.picked(board, typed: newBoard) == nil))
+                }
+            }
+        }
+        .onAppear {
+            let s = GearPickers.select(upload.foil, known: gear.foils)
+            foil = s.selection
+            newFoil = s.typed
+            if let b = upload.board {
+                let s = GearPickers.select(b, known: gear.boards)
+                board = s.selection
+                newBoard = s.typed
+            }
+        }
     }
 }
 
@@ -221,6 +301,7 @@ struct UploadDetail: View {
     let id: String
     @State private var retry: SharedFile?
     @State private var retried: String?
+    @State private var editGear = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -252,6 +333,15 @@ struct UploadDetail: View {
                             Text(UploadText.state(u))
                         }
                     }
+                    if u.state != .backup {
+                        Section("Equipment") {
+                            LabeledContent("Foil", value: GearName.shown(u.foil))
+                            LabeledContent("Board", value: u.board.map { GearName.shown($0) }
+                                           ?? (u.state == .done ? "As imported" : "Your latest run's"))
+                            if let s = UploadText.gearState(u) { Text(s).font(.footnote) }
+                            Button("Change equipment") { editGear = true }
+                        }
+                    }
                     if u.state == .done, let url = u.report?.url.flatMap(URL.init(string:)) {
                         Section { Link("Open run on downwind.pro", destination: url) }
                     }
@@ -263,6 +353,9 @@ struct UploadDetail: View {
                 }
                 .navigationTitle("Upload run")
                 .navigationBarTitleDisplayMode(.inline)
+                .sheet(isPresented: $editGear) {
+                    GearEditor(upload: u).environmentObject(uploads)
+                }
             } else {
                 Text("That upload is gone.")
             }
@@ -323,6 +416,7 @@ struct YouView: View {
                                      ? (u.report?.text?.components(separatedBy: "\n").first ?? UploadText.state(u))
                                      : UploadText.state(u))
                                     .font(.footnote)
+                                if let g = UploadText.gearState(u) { Text(g).font(.footnote) }
                             }
                         }
                     }

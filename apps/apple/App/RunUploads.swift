@@ -84,7 +84,7 @@ final class RunUploads: NSObject, ObservableObject {
         let id = rec.header.session
         let data = rec.gpx()
         try? data.write(to: gpxURL(id), options: .atomic)
-        let u = Upload(watchRun: id, fileName: rec.fileName, foil: rec.header.foil ?? "unknown",
+        let u = Upload(watchRun: id, fileName: rec.fileName, foil: rec.header.foil ?? GearName.unspecified,
                        board: rec.header.board, summary: GPXSummary.read(data),
                        source: rec.header.app, trial: Self.trial,
                        created: Date(timeIntervalSince1970: rec.header.started))

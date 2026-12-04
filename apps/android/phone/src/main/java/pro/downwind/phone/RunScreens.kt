@@ -67,6 +67,7 @@ import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.DistanceUnit
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Field
+import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.OutText
 import pro.downwind.wear.feed.PageLayout
@@ -102,18 +103,21 @@ fun StartRunScreen(onDone: () -> Unit) {
     val spot = remember { Recorder.nearSpot() }
     var foil by remember { mutableStateOf(RunPrefs.foil(spot) ?: "") }
     var board by remember { mutableStateOf(RunPrefs.board(spot) ?: "") }
+    var newFoil by remember { mutableStateOf("") }
+    var newBoard by remember { mutableStateOf("") }
     var live by remember { mutableStateOf(RunPrefs.live) }
     var denied by remember { mutableStateOf(false) }
     val rider = linkedRider(Runs.get(context).log.collectAsState().value.account)
     LaunchedEffect(rider) { rider?.let { RunPrefs.refresh(it) } }
     LaunchedEffect(gear) {
-        if (gear.foils.isNotEmpty() && foil !in gear.foils) foil = gear.foils.first()
-        if (board.isNotEmpty() && board !in gear.boards) board = gear.boards.firstOrNull() ?: ""
+        if (gear.foils.isNotEmpty() && foil !in gear.foils && !GearName.isUnspecified(foil)) foil = gear.foils.first()
+        if (board !in gear.boards && !GearName.isUnspecified(board)) board = gear.boards.firstOrNull() ?: GearName.UNSPECIFIED
     }
 
     val start = {
-        val f = foil.takeIf { it.isNotEmpty() }
-        val b = board.takeIf { it.isNotEmpty() }
+        // New or Unspecified: the run goes in as typed, or without one, and can be changed on the You page.
+        val f = pickedGear(foil, newFoil) ?: GearName.UNSPECIFIED
+        val b = pickedGear(board, newBoard) ?: GearName.UNSPECIFIED
         RunPrefs.used(spot, f, b)
         RunPrefs.live = live
         Recorder.start(f, b, live)
@@ -141,11 +145,10 @@ fun StartRunScreen(onDone: () -> Unit) {
         }
         if (gear.foils.isNotEmpty()) {
             item {
-                GearPicker("Foil", gear.foils, foil, { foil = it }, newLabel = null)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GearFields(gear, foil, { foil = it }, board, { board = it }, newFoil, { newFoil = it }, newBoard, { newBoard = it })
+                }
             }
-        }
-        if (gear.boards.isNotEmpty()) {
-            item { GearPicker("Board", gear.boards, board, { board = it }, newLabel = null, noneLabel = "None") }
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {

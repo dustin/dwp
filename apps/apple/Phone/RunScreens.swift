@@ -13,6 +13,8 @@ struct StartRunSheet: View {
     @AppStorage("run-foil") private var foil = ""
     @AppStorage("run-board") private var board = ""
     @AppStorage("run-live") private var live = true
+    @State private var newFoil = ""
+    @State private var newBoard = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -21,13 +23,9 @@ struct StartRunSheet: View {
                 Section {
                     LabeledContent("Spot", value: recorder.nearSpot.map { "\($0.label) (you're there)" } ?? "From where you start")
                     if let g = gearStore.gear, !g.foils.isEmpty {
-                        Picker("Foil", selection: $foil) {
-                            ForEach(g.foils, id: \.self) { Text($0).tag($0) }
-                        }
-                        Picker("Board", selection: $board) {
-                            ForEach(g.boards, id: \.self) { Text($0).tag($0) }
-                            Text("None").tag("")
-                        }
+                        // New or Unspecified: the run goes in as typed, or
+                        // without one, and can be changed on the You page.
+                        GearPickers(gear: g, foil: $foil, board: $board, newFoil: $newFoil, newBoard: $newBoard)
                     }
                     Toggle("Share live", isOn: $live)
                 } footer: {
@@ -40,8 +38,12 @@ struct StartRunSheet: View {
                 }
                 Section {
                     Button {
-                        recorder.start(spot: nil, foil: foil.isEmpty ? nil : foil, board: board.isEmpty ? nil : board,
+                        recorder.start(spot: nil, foil: GearPickers.picked(foil, typed: newFoil) ?? GearName.unspecified,
+                                       board: GearPickers.picked(board, typed: newBoard) ?? GearName.unspecified,
                                        live: live)
+                        // A new name is for this run; next time it's on the list.
+                        if foil == GearPickers.new { foil = "" }
+                        if board == GearPickers.new { board = "" }
                         dismiss()
                     } label: {
                         Text("Start").font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 44)
@@ -59,8 +61,9 @@ struct StartRunSheet: View {
         .onAppear {
             recorder.locate()
             if let g = gearStore.gear {
-                if !g.foils.contains(foil) { foil = g.foils.first ?? "" }
-                if !board.isEmpty, !g.boards.contains(board) { board = g.boards.first ?? "" }
+                let keep = [GearPickers.new, GearName.unspecified]
+                if !g.foils.contains(foil), !keep.contains(foil) { foil = g.foils.first ?? GearName.unspecified }
+                if !g.boards.contains(board), !keep.contains(board) { board = g.boards.first ?? GearName.unspecified }
             }
         }
     }

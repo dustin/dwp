@@ -90,7 +90,7 @@ final class Uploads: ObservableObject {
         guard log[id] == nil else { return true }
         let data = rec.gpx()
         ICloudRuns.save(data, name: rec.fileName.replacingOccurrences(of: ".gpx", with: " phone.gpx"))
-        var u = Upload(watchRun: id, fileName: rec.fileName, foil: rec.header.foil ?? "unknown",
+        var u = Upload(watchRun: id, fileName: rec.fileName, foil: rec.header.foil ?? GearName.unspecified,
                        board: rec.header.board, summary: GPXSummary.read(data), source: rec.header.app,
                        trial: RecordedRuns.trial, created: Date(timeIntervalSince1970: rec.header.started))
         if sawWatch { u.state = .held }
@@ -101,6 +101,14 @@ final class Uploads: ObservableObject {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         kick()
         return true
+    }
+
+    /// Change a run's foil and board (the You page), whatever state it's in:
+    /// saved at once, sent on in the background.
+    func setGear(_ id: String, foil: String, board: String?) {
+        log.setGear(id, foil: foil, board: board)
+        save()
+        kick()
     }
 
     func kick() {
@@ -129,6 +137,9 @@ final class Uploads: ObservableObject {
         for u in log.unsent where !waitingForName {
             if !(await send(u)) { failed = true }
         }
+        for u in log.gearUnsent {
+            if !(await sendGear(u)) { failed = true }
+        }
         if !log.waiting.isEmpty || !log.trials.isEmpty,
            !(await ask((log.waiting + log.trials).map(\.id))) {
             failed = true
@@ -141,7 +152,7 @@ final class Uploads: ObservableObject {
         if let until = notLinkedUntil, waitingForName, !log.unsent.isEmpty, log.waiting.isEmpty {
             again(after: until.timeIntervalSinceNow + 1)
             scheduleRefresh()
-        } else if !log.unsent.isEmpty || !log.waiting.isEmpty {
+        } else if !log.unsent.isEmpty || !log.waiting.isEmpty || !log.gearUnsent.isEmpty {
             again(after: failed ? 60 : 15)
             scheduleRefresh()
         } else if !log.held.isEmpty {
@@ -160,7 +171,7 @@ final class Uploads: ObservableObject {
 
     /// Ask iOS to wake the app to carry on while it's in the background.
     func scheduleRefresh() {
-        guard !log.unsent.isEmpty || !log.waiting.isEmpty || !log.held.isEmpty else { return }
+        guard !log.unsent.isEmpty || !log.waiting.isEmpty || !log.held.isEmpty || !log.gearUnsent.isEmpty else { return }
         let req = BGAppRefreshTaskRequest(identifier: Self.refreshTask)
         req.earliestBeginDate = Date(timeIntervalSinceNow: 5 * 60)
         try? BGTaskScheduler.shared.submit(req)
@@ -193,6 +204,7 @@ final class Uploads: ObservableObject {
         guard let (status, reply) = await post(Self.api, body, id, timeout: Self.sendTimeout) else { return false }
         switch status {
         case 200:
+            log.sentWith(u.id, foil: u.foil, board: u.board)
             if let s = try? JSONDecoder().decode(UploadStatus.self, from: reply) { log.heard(s) }
             if log[u.id]?.state == .done { try? FileManager.default.removeItem(at: path(u.id)) }
             return true
@@ -204,6 +216,36 @@ final class Uploads: ObservableObject {
                 return true
             }
             log.refused(u.id, why: why.prefix(1).uppercased() + String(why.dropFirst()) + ".")
+            return true
+        default:
+            return false
+        }
+    }
+
+    private struct GearBody: Encodable {
+        var key: String
+        var id: String
+        var foil: String
+        var board: String?
+    }
+
+    /// false: try again later.
+    private func sendGear(_ u: Upload) async -> Bool {
+        guard let id = Identity.load() else { return false }
+        let body = GearBody(key: id.publicKey, id: u.id, foil: u.foil, board: u.board)
+        guard let (status, reply) = await post(Self.api.appendingPathComponent("gear"), body, id,
+                                                 timeout: FeedClient.timeout) else { return false }
+        switch status {
+        case 200:
+            if let s = try? JSONDecoder().decode(UploadStatus.self, from: reply) {
+                log.gearSent(s, foil: u.foil, board: u.board)
+            }
+            return true
+        case 400:  // the server doesn't know it (an old upload): keep it here
+            let why = (try? JSONDecoder().decode(Problem.self, from: reply))?.error ?? "The server refused it."
+            log.gearSent(UploadStatus(id: u.id, state: u.state, gearPending: false,
+                                      gearError: why.prefix(1).uppercased() + String(why.dropFirst()) + "."),
+                         foil: u.foil, board: u.board)
             return true
         default:
             return false

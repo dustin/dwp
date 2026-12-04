@@ -70,6 +70,7 @@ import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.RunText
 import pro.downwind.wear.feed.Slot
 import pro.downwind.wear.feed.FieldShown
+import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Upload
@@ -123,7 +124,8 @@ fun StartScreen(onDone: () -> Unit) {
 
     val which = choosing
     if (which != null) {
-        val names = if (which == "foil") gear.foils else gear.boards + listOf("None")
+        // Unspecified: new gear, or not sure. It's set later on the phone.
+        val names = (if (which == "foil") gear.foils else gear.boards) + listOf(GearName.UNSPECIFIED)
         ScalingLazyColumn(
             modifier = Modifier.fillMaxSize().background(Color.Black),
             state = rememberScalingLazyListState(),
@@ -134,10 +136,10 @@ fun StartScreen(onDone: () -> Unit) {
             items(names) { n ->
                 Chip(
                     onClick = {
-                        if (which == "foil") foil = n else board = n.takeIf { it != "None" }
+                        if (which == "foil") foil = n else board = n
                         choosing = null
                     },
-                    label = { Text(n, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    label = { Text(GearName.shown(n), maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     colors = ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -155,10 +157,10 @@ fun StartScreen(onDone: () -> Unit) {
     ) {
         item { Text("Start run", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
         if (gear.foils.isNotEmpty()) {
-            item { GearChip("Foil", foil ?: "Pick one") { choosing = "foil" } }
+            item { GearChip("Foil", foil?.let(GearName::shown) ?: "Pick one") { choosing = "foil" } }
         }
         if (gear.boards.isNotEmpty()) {
-            item { GearChip("Board", board ?: "None") { choosing = "board" } }
+            item { GearChip("Board", GearName.shown(board)) { choosing = "board" } }
         }
         item {
             ToggleChip(

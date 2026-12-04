@@ -23,14 +23,16 @@ struct StartRunView: View {
         // only show once the phone has sent a gear list (a rider with runs).
         List {
             if !prefs.foils.isEmpty {
+                // Unspecified: new gear, or not sure. It's set later on the phone.
                 Picker("Foil", selection: $foil) {
                     ForEach(prefs.foils, id: \.self) { Text($0).tag(Optional($0)) }
+                    Text("Unspecified").tag(Optional(GearName.unspecified))
                 }
             }
             if !prefs.boards.isEmpty {
                 Picker("Board", selection: $board) {
                     ForEach(prefs.boards, id: \.self) { Text($0).tag(Optional($0)) }
-                    Text("None").tag(String?.none)
+                    Text("Unspecified").tag(Optional(GearName.unspecified))
                 }
             }
             Toggle("Live", isOn: Binding(get: { prefs.live }, set: { prefs.live = $0 }))

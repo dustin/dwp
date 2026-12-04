@@ -32,6 +32,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.GPXSummary
+import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.RunRecord
 import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.UploadLog
@@ -157,7 +158,7 @@ object Uploads : RunSink {
         saveCopy(data, rec.fileName.replace(".gpx", " phone.gpx"))
         val saw = sawWatch(id)
         val u = Upload(
-            id = id, fileName = rec.fileName, foil = rec.header.foil ?: "unknown", board = rec.header.board,
+            id = id, fileName = rec.fileName, foil = rec.header.foil ?: GearName.UNSPECIFIED, board = rec.header.board,
             summary = GPXSummary.read(data), created = rec.header.started, source = rec.header.app, trial = TRIAL,
             state = if (saw) UploadState.HELD else UploadState.ACCEPTED,
         )
@@ -192,6 +193,12 @@ object Uploads : RunSink {
         Health.sync() // a new run, or a held one let go
     }
 
+    /** Change a run's foil and board (the You page), whatever state it's in: saved at once, sent on in the background. */
+    fun setGear(id: String, foil: String, board: String?) {
+        update { it.setGear(id, foil, board) }
+        kick()
+    }
+
     // Sending and asking
 
     /** One pass in the background. */
@@ -222,12 +229,13 @@ object Uploads : RunSink {
                 if (fromWatch.isNotEmpty() && !ask(fromWatch)) failed = true
                 for (u in state.value.unsent) if (!send(u)) failed = true
             }
+            for (u in state.value.gearUnsent) if (!sendGear(u)) failed = true
             val waiting = (state.value.waiting + state.value.trials).map { it.id }
             if (waiting.isNotEmpty() && !ask(waiting)) failed = true
             tell()
             prune()
             val l = state.value
-            if (l.unsent.isNotEmpty() || l.waiting.isNotEmpty()) again(if (failed) 60_000 else 15_000)
+            if (l.unsent.isNotEmpty() || l.waiting.isNotEmpty() || l.gearUnsent.isNotEmpty()) again(if (failed) 60_000 else 15_000)
             UploadWorker.schedule(ctx)
         } finally {
             stepping.unlock()
@@ -236,7 +244,7 @@ object Uploads : RunSink {
 
     /** Anything left for the background: unsent, waiting on the import, or held for the watch's copy. */
     val unfinished: Boolean
-        get() = state.value.let { it.unsent.isNotEmpty() || it.waiting.isNotEmpty() || it.held.isNotEmpty() }
+        get() = state.value.let { it.unsent.isNotEmpty() || it.waiting.isNotEmpty() || it.held.isNotEmpty() || it.gearUnsent.isNotEmpty() }
 
     @Serializable
     private data class Body(
@@ -268,6 +276,7 @@ object Uploads : RunSink {
         val r = Net.post(API, body, signer.sign(body), SEND_TIMEOUT_MS) ?: return false
         when (r.status) {
             200 -> {
+                update { it.sentWith(u.id, u.foil, u.board) }
                 runCatching { recJson.decodeFromString(UploadStatus.serializer(), r.body) }.getOrNull()
                     ?.let { s -> update { it.heard(s, now()) } }
                 return true
@@ -292,6 +301,31 @@ object Uploads : RunSink {
         if (notLinked.value != 0L) {
             notLinked.value = 0L
             kick()
+        }
+    }
+
+    @Serializable
+    private data class GearBody(val key: String, val id: String, val foil: String, val board: String? = null)
+
+    /** false: try again later. */
+    private suspend fun sendGear(u: Upload): Boolean {
+        val signer = Runs.get(ctx).signer() ?: return false
+        val body = recJson.encodeToString(GearBody.serializer(), GearBody(signer.publicKey, u.id, u.foil, u.board)).toByteArray()
+        val r = Net.post("$API/gear", body, signer.sign(body), 8_000) ?: return false
+        when (r.status) {
+            200 -> {
+                val s = runCatching { recJson.decodeFromString(UploadStatus.serializer(), r.body) }.getOrNull() ?: return false
+                update { it.gearSent(s, u.foil, u.board, now()) }
+                return true
+            }
+            400 -> { // the server doesn't know it (an old upload): keep it here
+                val why = runCatching { recJson.decodeFromString(Problem.serializer(), r.body).error }.getOrNull()
+                    ?.ifEmpty { null } ?: "the server refused it"
+                val s = UploadStatus(u.id, u.state, gearPending = false, gearError = why.replaceFirstChar { c -> c.uppercase() } + ".")
+                update { it.gearSent(s, u.foil, u.board, now()) }
+                return true
+            }
+            else -> return false
         }
     }
 
@@ -390,6 +424,13 @@ object Uploads : RunSink {
             tmp.writeText(recJson.encodeToString(UploadLog.serializer(), state.value))
             tmp.renameTo(file)
         }
+    }
+
+    /** How a gear change stands, if there is one. */
+    fun gearLine(u: Upload): String? = when {
+        u.gearBusy -> if (u.state == UploadState.DONE || u.state == UploadState.IMPORTING) "⏳ Changing the run's equipment" else null
+        u.gearError != null -> "❌ Couldn't change the equipment: ${u.gearError}"
+        else -> null
     }
 
     /** The report's first line, or the state. */
