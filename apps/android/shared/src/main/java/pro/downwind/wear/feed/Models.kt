@@ -284,6 +284,8 @@ data class Pick(
     val peakClass: WindClass? = null,
     /** The other spots, each with its own window (null when not rideable). */
     val others: List<PickOption> = emptyList(),
+    /** Surf alerts on this spot's shores it was picked despite (none in older feeds). */
+    val surf: List<String>? = null,
 ) {
     /** Whether it's for the Hawaii day `now` is in. */
     fun isToday(now: Instant): Boolean {
@@ -299,6 +301,8 @@ data class PickOption(
     val window: RideWindow? = null,
     val peakDir: Int? = null,
     val peakClass: WindClass? = null,
+    /** Surf alerts on its shores: often why it was passed over. */
+    val surf: List<String>? = null,
 )
 
 /** summary.json: the parts the watch uses. */

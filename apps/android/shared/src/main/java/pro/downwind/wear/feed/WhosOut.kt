@@ -126,6 +126,7 @@ data class OutBoard(
             val place = Beach.describe(p.lat, p.lon, if (moving) r.course else null, moving, beaches)
             OutRow(
                 rider = r.rider,
+                session = r.session,
                 meters = here?.let { Geo.meters(it.first, it.second, p.lat, p.lon) },
                 bearing = here?.let { Geo.bearing(it.first, it.second, p.lat, p.lon) },
                 place = place.first, toward = place.second, speed = r.speed, hr = p.hr,
@@ -139,6 +140,8 @@ data class OutBoard(
 /** A rider as the watch shows them from here. */
 data class OutRow(
     val rider: String,
+    /** With the rider, unique: a rider can show twice (a replay beside a real run). */
+    val session: String = "",
     val meters: Double?,
     /** From here to them, degrees from north. */
     val bearing: Double?,
@@ -152,6 +155,9 @@ data class OutRow(
     /** A replay of a run that started then (epoch seconds; 0 if unknown); null for a real run. */
     val replayOf: Double? = null,
 ) {
+    /** Unique per row (list keys must be). */
+    val id: String get() = "$rider/$session"
+
     /** Dimmed in the list: ended, or a replay. */
     val faded: Boolean get() = ended || replayOf != null
 

@@ -67,9 +67,9 @@ fun WhosOutPage(me: String?, visible: Boolean) {
     var open by remember { mutableStateOf<String?>(null) }
     // Reading `out` here redraws on every poll, fix and heading change.
     val rows = out.let { OutNow.rows(now, me) }
-    val shown = open?.let { r -> rows.firstOrNull { it.rider == r } }
+    val shown = open?.let { id -> rows.firstOrNull { it.id == id } }
     if (open != null) {
-        RiderView(open!!, shown, out.heading) { open = null }
+        RiderView(open!!.substringBefore('/'), shown, out.heading) { open = null }
         return
     }
     ScalingLazyColumn(
@@ -95,7 +95,7 @@ fun WhosOutPage(me: String?, visible: Boolean) {
         } else if (OutNow.position() == null) {
             item { Text("Finding where you are…", fontSize = 10.sp, color = Secondary) }
         }
-        items(rows, key = { it.rider }) { r -> OutRowView(r, out.heading) { open = r.rider } }
+        items(rows, key = { it.id }) { r -> OutRowView(r, out.heading) { open = r.id } }
     }
 }
 

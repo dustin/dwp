@@ -62,6 +62,7 @@ fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Insta
                             ClassBadge(pick.peakClass)
                         }
                         if (hours.isNotEmpty()) ClassStrip(hours)
+                        pick.surf?.takeIf { it.isNotEmpty() }?.let { SurfLine("⚠ ${it.joinToString(", ")} here too") }
                         pick.others.forEach { OtherLine(it) }
                     }
                     pick != null -> {
@@ -93,9 +94,17 @@ fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Insta
 
 @Composable
 private fun OtherLine(o: PickOption) {
-    val w = o.window
-    Text(
-        if (w != null) "${o.label} ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, ~${kn(w.peak)} kn" else "${o.label}: not rideable",
-        color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center,
-    )
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        val w = o.window
+        Text(
+            if (w != null) "${o.label} ${FeedTime.clock(w.from)}–${FeedTime.clock(w.to)}, ~${kn(w.peak)} kn" else "${o.label}: not rideable",
+            color = Secondary, fontSize = 12.sp, textAlign = TextAlign.Center,
+        )
+        o.surf?.takeIf { it.isNotEmpty() }?.let { SurfLine("⚠ ${o.label} has a ${it.joinToString(", ")}") }
+    }
 }
+
+/** A surf alert on a spot's shores (summary pick `surf`). */
+@Composable
+private fun SurfLine(text: String) =
+    Text(text, color = Color(0xFFF59E0B), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)

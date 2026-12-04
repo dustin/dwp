@@ -76,6 +76,9 @@ class WhosOutTest {
         assertEquals(null, rows[0].replayOf)
         assertEquals(500.0, rows[1].replayOf!!, 0.0)
         assertTrue(rows[1].faded)
+        // The same rider live and replayed at once: two rows, distinct ids (list keys).
+        val both = OutBoard().take(recJson.decodeFromString(LiveFeed.serializer(), feed.replace("\"walter\"", "\"dustin\""))).rows(null, 1000.0, null, emptyList())
+        assertEquals(2, both.map { it.id }.toSet().size)
         assertEquals("Replay of 1970-01-01 00:08", rows[1].replay(java.time.ZoneOffset.UTC))
     }
 
