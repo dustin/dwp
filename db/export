@@ -12,6 +12,7 @@ The zip has:
   row, and their plans and ratings from the apps.
 - gpx/<year>/<yyyymmdd>-<hhmm>-<start beach>.gpx: each run's track as
   recorded (with heart rate), Hawaii time in the name.
+- runs.csv: every run's metadata, with the path of its GPX file.
 - README.html: what's in it, the columns and their units, and a summary of
   the rider's runs.
 
@@ -24,6 +25,7 @@ Run it from db's nix dev shell (python3, duckdb).
 """
 
 import argparse
+import csv
 import io
 import json
 import os
@@ -173,7 +175,7 @@ def write_gpx(db, runs, zf):
            " where lat is not null and lon is not null and ts is not null order by dwid, ts")
     p = subprocess.Popen(["duckdb", "-readonly", "-init", os.devnull, "-csv", "-noheader", db, "-c", sql],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    cur, out, written = None, None, 0
+    cur, out, written = None, None, set()
     for line in p.stdout:
         dwid, t, lat, lon, hr = line.rstrip("\n").split(",")
         if dwid != cur:
@@ -186,7 +188,7 @@ def write_gpx(db, runs, zf):
                 out = zf.open(names[dwid], "w")
                 out = _text(out)
                 out.write(gpx_start(by_id[dwid]))
-                written += 1
+                written.add(dwid)
         if out:
             out.write(trkpt(float(t), lat, lon, hr))
     if out:
@@ -195,6 +197,22 @@ def write_gpx(db, runs, zf):
     if p.wait() != 0:
         raise ExportError(f"couldn't read the trackpoints: {p.stderr.read().strip()[-300:]}")
     return written
+
+
+def runs_csv(db, names, written):
+    """runs.csv: every runs column, after the run's GPX file's path in the
+    zip (empty when the run had no track)."""
+    rows = local(db, "select * from runs order by ts")
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    cols = list(rows[0]) if rows else []
+    w.writerow(["gpx"] + cols)
+    for r in rows:
+        rid = str(r.get("id"))
+        w.writerow([names[rid] if rid in written else ""] +
+                   [json.dumps(v) if isinstance(v, (list, dict)) else ("" if v is None else v)
+                    for v in (r[c] for c in cols)])
+    return buf.getvalue()
 
 
 def _text(binary):
@@ -347,6 +365,11 @@ files don't have them).</dd>
 and their going / went / rating taps.</dd>
 </dl>
 
+<h3>runs.csv</h3>
+<p>An index of the runs for a spreadsheet: every column of the database's <code>runs</code> table (above),
+oldest first, after a <code>gpx</code> column with the run's GPX file's path in this zip (empty for a run
+with no track).</p>
+
 <h3>README.html</h3>
 <p>This file.</p>
 """
@@ -369,7 +392,9 @@ def export(rider, out, workdir=None):
         one, years, gear, ends = summary(db, rider)
         part = out + ".part"
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
-            gpx = write_gpx(db, runs, zf)
+            written = write_gpx(db, runs, zf)
+            gpx = len(written)
+            zf.writestr("runs.csv", runs_csv(db, gpx_names(runs), written))
             zf.writestr("README.html", readme(rider, name, one, years, gear, ends, gpx, datetime.now(HST)))
             zf.write(db, f"{rider}.duckdb")
         os.replace(part, out)

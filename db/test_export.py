@@ -55,6 +55,19 @@ class ExportTest(unittest.TestCase):
         self.assertNotIn("&lt;rider&gt;", doc)
         HTMLParser().feed(doc)
 
+    def test_runs_csv_points_at_gpx(self):
+        import csv
+        rows = [{"id": 1, "ts": T, "foil": "ART 999", "name": None, "tags": ["a"]},
+                {"id": 2, "ts": T + 60, "foil": "Orca, 685", "name": "x", "tags": []}]
+        real, ex.local = ex.local, lambda db, sql: rows
+        try:
+            got = list(csv.reader(ex.runs_csv("db", {"1": "gpx/a.gpx", "2": "gpx/b.gpx"}, {"1"}).splitlines()))
+        finally:
+            ex.local = real
+        self.assertEqual(got, [["gpx", "id", "ts", "foil", "name", "tags"],
+                               ["gpx/a.gpx", "1", str(T), "ART 999", "", '["a"]'],
+                               ["", "2", str(T + 60), "Orca, 685", "x", "[]"]])
+
 
 if __name__ == "__main__":
     unittest.main()
