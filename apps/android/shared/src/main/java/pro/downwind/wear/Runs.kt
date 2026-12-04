@@ -52,11 +52,8 @@ class Runs private constructor(context: Context) {
     companion object {
         const val API = "https://api.downwind.pro/v1/events"
 
-        /**
-         * Undo sends clear-outcome / clear-rate, which dwp-api refuses (the
-         * whole batch) until d4e9fa1 is deployed on aws1. Off until then.
-         */
-        const val UNDO = false
+        /** Undo sends clear-outcome / clear-rate (dwp-api d4e9fa1, deployed 2026-12-04). */
+        const val UNDO = true
 
         @Volatile private var instance: Runs? = null
 
