@@ -94,6 +94,11 @@ RATING_TOPICS = ("conditions/rating", "weather/conditions/rating")
 #  "scattered whitecaps" | "many whitecaps", "shorebreak": "none" | "small" |
 #  "big", "daylight": true, "image": optional URL of the frame}
 CAM_TOPICS = ("weather/conditions/+",)
+# dwp-api's nudges (live/api_nudge.py), for the bot only: dwp/api/<kind>
+# when something it acts on changed, so it asks then instead of polling.
+API_TOPICS = ("dwp/api/+",)
+API_KINDS = ("uploads", "exports", "people", "live")
+TOPICS = ("weather/+",) + RATING_TOPICS + CAM_TOPICS  # Weather's default
 GO, TIE = 1.5, 0.4  # the rec node's: a side worth going, and too close to call
 
 
@@ -113,7 +118,7 @@ def _rec(kihei, ns):
 
 
 class Weather:
-    def __init__(self, host, port=1883, topics=("weather/+",) + RATING_TOPICS + CAM_TOPICS):
+    def __init__(self, host, port=1883, topics=TOPICS):
         self.host, self.port, self.topics = host, port, topics
         self.ratings = queue.Queue()  # rating dicts, for the bot's main loop
         self.lock = threading.Lock()
@@ -123,6 +128,7 @@ class Weather:
         self.rating = None  # the latest rating message, as published
         self.cams = {}  # site -> the latest cam reading, with "t" when it arrived
         self.motion = {}  # site -> the latest cam water-motion reading, likewise
+        self.api = set()  # dwp-api nudge kinds not yet acted on (API_TOPICS)
 
     def start(self):
         threading.Thread(target=self.run, name="mqtt", daemon=True).start()
@@ -152,6 +158,8 @@ class Weather:
             s.sendall(_packet(0x82, struct.pack(">H", 1) +
                               b"".join(_str(t) + b"\0" for t in self.topics)))
             log(f"subscribed to {', '.join(self.topics)} on {self.host}")
+            if any(t in API_TOPICS for t in self.topics):
+                self.nudged(*API_KINDS)  # whatever was missed while not connected
             heard = time.time()
             while True:
                 try:
@@ -168,7 +176,21 @@ class Weather:
                     rest = body[2 + n + (2 if kind & 0x06 else 0):]
                     self.take(topic, rest)
 
+    def nudged(self, *kinds):
+        with self.lock:
+            self.api.update(kinds)
+
+    def nudges(self, *kinds):
+        """Which of kinds dwp-api has nudged since the last call, cleared."""
+        with self.lock:
+            got = self.api & set(kinds)
+            self.api -= got
+        return got
+
     def take(self, topic, payload):
+        if topic.startswith("dwp/api/"):
+            self.nudged(topic.rsplit("/", 1)[-1])
+            return
         if topic in RATING_TOPICS:
             try:
                 m = json.loads(payload)

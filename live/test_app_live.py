@@ -65,6 +65,15 @@ class LiveTest(unittest.TestCase):
         self.assertIsNotNone(got["walter"]["ended"])
         self.assertNotIn("walter", {r["rider"] for r in lv.live(self.db, now=T0 + 1800 + lv.ENDED_SHOWN + 1)["riders"]})
 
+    def test_changes_for_nudges(self):
+        seen = []
+        for pts, kw, want in ((range(0, 5), {}, ["started"]), (range(5, 10), {}, []),
+                              (range(10, 12), {"ended": True}, ["ended"]), (range(12, 13), {"ended": True}, [])):
+            changes = []
+            lv.accept(self.db, *batch(self.a, pts, **kw), now=T0 + 20, changes=changes)
+            seen.append(changes == want)
+        self.assertEqual(seen, [True] * 4)
+
     def test_refusals(self):
         b = Device()
         with self.assertRaisesRegex(rv.Refused, "linked"):

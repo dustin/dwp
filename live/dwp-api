@@ -37,6 +37,9 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              and/or --fcm-key-file a thread sends them
     GET  /v1/health          ok
 
+With --mqtt, changes the bot acts on also publish dwp/api/<kind> there
+(api_nudge.py), so the bot needn't poll.
+
 Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
 second listener serves the GETs with no token (and POST /v1/people with it): bind it where only the
 tailnet reaches (aws1's firewall trusts tailscale0 and nothing else on that
@@ -61,6 +64,7 @@ import app_exports  # noqa: E402
 import app_live  # noqa: E402
 import app_push  # noqa: E402
 import app_uploads  # noqa: E402
+import api_nudge  # noqa: E402
 import run_events  # noqa: E402
 
 RATE = 60  # POSTs per minute per address, plenty for an outbox flush
@@ -83,7 +87,7 @@ class Limiter:
             return len(hits) <= RATE
 
 
-def handler(db_path, token, limiter, reads_only=False):
+def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off()):
     local = threading.local()
 
     def db():
@@ -156,8 +160,11 @@ def handler(db_path, token, limiter, reads_only=False):
                     return
                 sig = self.headers.get("X-Signature")
                 try:
-                    return self.reply(200, app_uploads.status(db(), body, sig) if status
-                                      else app_uploads.accept(db(), body, sig))
+                    if status:
+                        return self.reply(200, app_uploads.status(db(), body, sig))
+                    out = app_uploads.accept(db(), body, sig)
+                    self.reply(200, out)
+                    return nudger.nudge("uploads")
                 except run_events.Refused as e:
                     return self.reply(400, {"error": str(e)})
             if not self.authorized():
@@ -237,7 +244,9 @@ def handler(db_path, token, limiter, reads_only=False):
             try:
                 self.reply(200, run_events.accept(db(), body, self.headers.get("X-Signature")))
             except run_events.Refused as e:
-                self.reply(400, {"error": str(e)})
+                return self.reply(400, {"error": str(e)})
+            if b'"claim"' in body:  # a device asked for a name: the bot posts it
+                nudger.nudge("people")
 
         def live_get(self, url):
             q = parse_qs(url.query)
@@ -263,10 +272,13 @@ def handler(db_path, token, limiter, reads_only=False):
             body = self.body(app_live.MAX_BODY)
             if body is None:
                 return
+            changes = []
             try:
-                self.reply(200, app_live.accept(db(), body, self.headers.get("X-Signature")))
+                self.reply(200, app_live.accept(db(), body, self.headers.get("X-Signature"), changes=changes))
             except run_events.Refused as e:
-                self.reply(400, {"error": str(e)})
+                return self.reply(400, {"error": str(e)})
+            if changes:  # the bot's started / ended posts
+                nudger.nudge("live")
 
         def exports_post(self, path):
             if path in ("/v1/exports", "/v1/exports/status"):
@@ -279,8 +291,10 @@ def handler(db_path, token, limiter, reads_only=False):
                     return
                 sig = self.headers.get("X-Signature")
                 try:
-                    return self.reply(200, app_exports.status(db(), body, sig) if path.endswith("/status")
-                                      else app_exports.request(db(), body, sig))
+                    if path.endswith("/status"):
+                        return self.reply(200, app_exports.status(db(), body, sig))
+                    self.reply(200, app_exports.request(db(), body, sig))
+                    return nudger.nudge("exports")
                 except run_events.Refused as e:
                     return self.reply(400, {"error": str(e)})
             if reads_only or not self.authorized():
@@ -325,7 +339,8 @@ def handler(db_path, token, limiter, reads_only=False):
                 self.reply(200, run_events.change(db(), str(req.get("person") or ""), req.get("action"),
                                                   req.get("rider"), req.get("note")))
             except run_events.Refused as e:
-                self.reply(400, {"error": str(e)})
+                return self.reply(400, {"error": str(e)})
+            nudger.nudge("people")
 
     return Handler
 
@@ -340,13 +355,20 @@ def main(argv=None):
     ap.add_argument("--apns-key-file", help="APNs auth key (.p8): send live run notifications")
     ap.add_argument("--apns-key-id", help="the key's 10-character id")
     ap.add_argument("--apns-team-id", help="the Apple developer team id")
+    ap.add_argument("--mqtt", metavar="HOST[:PORT]",
+                    help="publish dwp/api/<kind> nudges for the bot here (api_nudge.py)")
     ap.add_argument("--fcm-key-file", help="Firebase service account key (JSON): live run notifications on Android")
     args = ap.parse_args(argv)
     token = open(args.token_file).read().strip() if args.token_file else None
+    nudger = api_nudge.Off()
+    if args.mqtt:
+        mhost, _, mport = args.mqtt.partition(":")
+        nudger = api_nudge.Nudger(mhost, int(mport or 1883), log=log)
+        log(f"dwp-api nudges the bot on {args.mqtt}")
     run_events.connect(args.db).close()  # create the schema up front
     if args.reads_listen:
         rhost, rport = args.reads_listen.rsplit(":", 1)
-        reads = ThreadingHTTPServer((rhost, int(rport)), handler(args.db, token, None, reads_only=True))
+        reads = ThreadingHTTPServer((rhost, int(rport)), handler(args.db, token, None, reads_only=True, nudger=nudger))
         threading.Thread(target=reads.serve_forever, daemon=True).start()
         log(f"dwp-api reads on {args.reads_listen}")
     if args.apns_key_file and not (args.apns_key_id and args.apns_team_id):
@@ -358,7 +380,7 @@ def main(argv=None):
         threading.Thread(target=app_push.run, args=(args.db, send, log), daemon=True).start()
         log("dwp-api sends live run notifications")
     host, port = args.listen.rsplit(":", 1)
-    server = ThreadingHTTPServer((host, int(port)), handler(args.db, token, Limiter()))
+    server = ThreadingHTTPServer((host, int(port)), handler(args.db, token, Limiter(), nudger=nudger))
     log(f"dwp-api on {args.listen}, log {args.db}")
     server.serve_forever()
 

@@ -86,8 +86,10 @@ def _point(p, now):
             _num(p.get("spd"), 0, 60, "spd", nullable=True), int(hr) if hr is not None else None)
 
 
-def accept(db, body, sig_b64, now=None):
-    """Store a signed batch of live points. Returns {last}. Raises Refused."""
+def accept(db, body, sig_b64, now=None, changes=None):
+    """Store a signed batch of live points. Returns {last}. Raises Refused.
+    With a list for changes, adds "started" when this batch began the
+    session and "ended" when it ended it (dwp-api's nudges)."""
     now = now if now is not None else time.time()
     if len(body) > MAX_BODY:
         raise Refused("too big")
@@ -117,7 +119,7 @@ def accept(db, body, sig_b64, now=None):
         raise Refused("this device isn't linked to a rider yet")
     with db:
         db.execute("BEGIN IMMEDIATE")
-        old = db.execute("SELECT person FROM live_sessions WHERE id = ?", (sid,)).fetchone()
+        old = db.execute("SELECT person, ended FROM live_sessions WHERE id = ?", (sid,)).fetchone()
         if old and old["person"] != person:
             raise Refused("that session is taken")
         if not old:
@@ -129,6 +131,8 @@ def accept(db, body, sig_b64, now=None):
                    " spot = coalesce(:spot, spot), ended = CASE WHEN :ended THEN coalesce(ended, :now) ELSE ended END"
                    " WHERE id = :s", {"s": sid, "spot": spot, "ended": ended, "now": now})
         _prune(db, now)
+    if changes is not None:
+        changes += ["started"] * (not old) + ["ended"] * (ended and (not old or old["ended"] is None))
     last = db.execute("SELECT last FROM live_sessions WHERE id = ?", (sid,)).fetchone()["last"]
     return {"last": last}
 

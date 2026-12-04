@@ -140,7 +140,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(BOT_DIR), "live"))  # mqtt_weath
 sys.path.insert(0, DB_DIR)  # dwp_publish, shared with publish and add-run
 import dwp_publish  # noqa: E402
 import spectrum_svg  # noqa: E402
-from mqtt_weather import Weather, tides  # noqa: E402
+from mqtt_weather import API_KINDS, API_TOPICS, TOPICS as WEATHER_TOPICS, Weather, tides  # noqa: E402
 import run_alerts  # noqa: E402
 import sources  # noqa: E402
 import ask  # noqa: E402
@@ -162,7 +162,8 @@ WATCH_EVERY = 2 * 60  # how often the bot checks its data sources (sources.py)
 WATCH_GRACE = 10 * 60  # after starting, so the live feed has a chance to arrive
 SYNC_HOURS = (16, 18, 23)  # Hawaii hours the bot syncs every Drive by itself
 G = 9.80665  # for the kJ shares, as in web/lib/components/spectral-partitions.js
-UPLOAD_EVERY = 30  # seconds between looks for phone app uploads
+UPLOAD_EVERY = 30  # seconds between looks for phone app uploads, without MQTT
+SWEEP_EVERY = 3600  # with MQTT, a look anyway this often, in case a nudge was lost
 PENDING_TTL = 30 * 60  # how long an uncaptioned GPX waits for its foil
 RETRY_TTL = 24 * 3600  # how long a GPX that failed to import waits for !retry
 ASK_TTL = 24 * 3600  # how long an !ask change waits for a room admin's ✅
@@ -521,6 +522,11 @@ def when(epoch):
 
 
 WEATHER = None  # a Weather once main starts it: live readings over MQTT
+
+
+def nudged():
+    """Whether dwp-api's MQTT nudges drive the bot's looks at it."""
+    return WEATHER is not None and API_TOPICS[0] in WEATHER.topics
 LIVE_KEY = "live/wind.json"  # outside publish's prefixes, so orphans leaves it be
 LIVE_EVERY = 30  # at most one write of it per this many seconds
 LIVE_HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
@@ -1160,16 +1166,29 @@ class Bot:
             if self.on(room, key):
                 self.mx.send(room, content)
 
-    def link_requests(self):
+    def link_requests(self, force=False):
         """Post each name an app claims to the main room, and settle the
-        ones that were answered or expired (app_people.Requests)."""
+        ones that were answered or expired (app_people.Requests). With
+        MQTT, only when dwp-api nudges "people" or a request expires."""
         if not app_people.enabled():
             return
         if not hasattr(self, "requests"):
             self.requests = app_people.Requests(os.path.join(self.args.state_dir, "link-requests.json"))
+        if nudged() and not force:
+            self.sweep()
+            if not WEATHER.nudges("people") and time.time() < self.requests.due():
+                return
+            force = True
         room = self.rooms[0]
         self.requests.check(lambda text: self.mx.notice(room, text),
-                            lambda mid, text: self.mx.edit(room, mid, text))
+                            lambda mid, text: self.mx.edit(room, mid, text), force=force)
+
+    def sweep(self):
+        """With MQTT, every SWEEP_EVERY act as if dwp-api nudged everything,
+        in case a nudge got lost on the way."""
+        if time.monotonic() - getattr(self, "swept", -SWEEP_EVERY) >= SWEEP_EVERY:
+            self.swept = time.monotonic()
+            WEATHER.nudged(*API_KINDS)
 
     def request_for(self, room, event_id):
         reqs = getattr(self, "requests", None)
@@ -1204,7 +1223,7 @@ class Bot:
 
     def settle_requests(self):
         try:
-            self.link_requests()  # edit the request to say how it ended
+            self.link_requests(force=True)  # edit the request to say how it ended
         except Exception as e:
             log(f"link requests failed: {e!r}")
 
@@ -1250,28 +1269,40 @@ class Bot:
     def phone_uploads(self):
         """Import GPX files shared to the phone app (phone_uploads.py) and
         announce runs starting with live tracking (live_runs.py), in the
-        background, looking at most every UPLOAD_EVERY seconds."""
+        background. With MQTT, only what dwp-api nudged (and a live run's
+        quiet end when it's due); without, everything every UPLOAD_EVERY
+        seconds."""
         if not phone_uploads.enabled():
             return
         if getattr(self, "uploading", None) and self.uploading.is_alive():
-            return
-        if time.monotonic() - getattr(self, "uploads_at", -UPLOAD_EVERY) < UPLOAD_EVERY:
-            return
-        self.uploads_at = time.monotonic()
-
+            return  # nudges wait for the next time round
         if not hasattr(self, "starts"):
             self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
+        if nudged():
+            self.sweep()
+            kinds = WEATHER.nudges("uploads", "exports", "live")
+            if time.time() >= self.starts.due():
+                kinds.add("live")
+            if not kinds:
+                return
+        else:
+            if time.monotonic() - getattr(self, "uploads_at", -UPLOAD_EVERY) < UPLOAD_EVERY:
+                return
+            self.uploads_at = time.monotonic()
+            kinds = {"uploads", "exports", "live"}
 
         def work():
-            try:
-                self.starts.check(lambda content: self.broadcast(content, "live"))
-            except Exception as e:
-                log(f"live runs failed: {e!r}")
-            try:
-                phone_uploads.process(lambda content: self.broadcast(content, "runs"))
-            except Exception as e:
-                log(f"phone uploads failed: {e!r}")
-            if self.args.export_upload and self.args.export_link:
+            if "live" in kinds:
+                try:
+                    self.starts.check(lambda content: self.broadcast(content, "live"))
+                except Exception as e:
+                    log(f"live runs failed: {e!r}")
+            if "uploads" in kinds:
+                try:
+                    phone_uploads.process(lambda content: self.broadcast(content, "runs"))
+                except Exception as e:
+                    log(f"phone uploads failed: {e!r}")
+            if "exports" in kinds and self.args.export_upload and self.args.export_link:
                 try:
                     app_exports.process(self.args.export_upload, self.args.export_link, self.tmp)
                 except Exception as e:
@@ -1983,7 +2014,7 @@ def main(argv=None):
     if args.mqtt:
         global WEATHER
         host, _, port = args.mqtt.partition(":")
-        WEATHER = Weather(host, int(port or 1883))
+        WEATHER = Weather(host, int(port or 1883), topics=WEATHER_TOPICS + API_TOPICS)
         try:
             seed_weather(WEATHER)
         except Exception as e:  # live wind without history beats none

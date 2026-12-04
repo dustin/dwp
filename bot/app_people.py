@@ -190,11 +190,21 @@ class Requests:
             json.dump({"open": self.open, "confirms": self.confirms}, f)
         os.replace(tmp, self.path)
 
-    def check(self, post, edit):
+    def due(self):
+        """When the oldest open request expires (dwp-api expires it lazily,
+        on the next look), or inf."""
+        def expires(req):
+            try:
+                return (datetime.fromisoformat(req["claimed"]) + timedelta(hours=24)).timestamp() + 60
+            except (KeyError, TypeError, ValueError):
+                return 0
+        return min((expires(r) for r in self.open.values()), default=float("inf"))
+
+    def check(self, post, edit, force=False):
         """Post new claims and settle finished ones; post(text) returns the
         message id, edit(message id, text) rewrites it. At most every
-        REQUESTS_EVERY seconds."""
-        if time.monotonic() - self.at < REQUESTS_EVERY:
+        REQUESTS_EVERY seconds unless forced."""
+        if not force and time.monotonic() - self.at < REQUESTS_EVERY:
             return
         self.at = time.monotonic()
         people = {p["person"]: p for p in _call("/v1/people?days=3")["people"]}

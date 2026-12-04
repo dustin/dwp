@@ -19,7 +19,7 @@ let
   cfg = config.services.dwp-api;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./dwp-api ./dwp-live-replay ./run_events.py ./app_uploads.py ./app_live.py ./app_push.py ./app_exports.py ];
+    fileset = lib.fileset.unions [ ./dwp-api ./dwp-live-replay ./run_events.py ./app_uploads.py ./app_live.py ./app_push.py ./app_exports.py ./api_nudge.py ];
   };
   python = pkgs.python3.withPackages (ps: [ ps.cryptography ps.httpx ps.h2 ]);
   db = "${cfg.stateDir}/events.sqlite";
@@ -31,6 +31,7 @@ let
       exec python3 ${src}/dwp-api --db ${lib.escapeShellArg db} \
         --listen ${lib.escapeShellArg cfg.listen} \
         ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} \
+        ${lib.optionalString (cfg.mqtt != "") "--mqtt ${lib.escapeShellArg cfg.mqtt}"} \
         ${lib.optionalString (cfg.readsListen != null) "--reads-listen ${lib.escapeShellArg cfg.readsListen}"} \
         ${lib.optionalString (cfg.apns.keyFile != null) "--apns-key-file ${lib.escapeShellArg cfg.apns.keyFile} --apns-key-id ${lib.escapeShellArg cfg.apns.keyId} --apns-team-id ${lib.escapeShellArg cfg.apns.teamId}"} \
         ${lib.optionalString (cfg.fcm.keyFile != null) "--fcm-key-file ${lib.escapeShellArg cfg.fcm.keyFile}"} "$@"
@@ -79,6 +80,11 @@ in
       default = null;
       example = "0.0.0.0:8485";
       description = "HOST:PORT serving GET /v1/events with no token, for the sync. Only where the firewall keeps it to the tailnet.";
+    };
+    mqtt = mkOption {
+      type = types.str;
+      default = "localhost";
+      description = "HOST[:PORT] of the broker for dwp/api/<kind> nudges (api_nudge.py), which bee1's bridge carries to the bot. \"\" for none.";
     };
     apns = {
       keyFile = mkOption {
