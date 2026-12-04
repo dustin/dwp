@@ -19,7 +19,7 @@ let
   cfg = config.services.dwp-api;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./dwp-api ./dwp-live-replay ./run_events.py ./app_uploads.py ./app_live.py ./app_push.py ];
+    fileset = lib.fileset.unions [ ./dwp-api ./dwp-live-replay ./run_events.py ./app_uploads.py ./app_live.py ./app_push.py ./app_exports.py ];
   };
   python = pkgs.python3.withPackages (ps: [ ps.cryptography ps.httpx ps.h2 ]);
   db = "${cfg.stateDir}/events.sqlite";
