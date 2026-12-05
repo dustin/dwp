@@ -121,18 +121,51 @@ export function landDistance(p, rings) {
   return best;
 }
 
-// A gentle curve from a to b ({lat, lon}) as [lon, lat]s, bowed to the
-// left of the way it goes, for the destination arcs.
-export function arc(a, b, n = 32) {
+// A curve from a to b ({lat, lon}) as [lon, lat]s, bowed to the left of the
+// way it goes by `bow` (a fraction of its length; negative: to the right).
+export function arc(a, b, n = 32, bow = 0.2) {
   const k = Math.cos(rad((a.lat + b.lat) / 2));
   const dx = (b.lon - a.lon) * k, dy = b.lat - a.lat;
-  const cx = (a.lon * k + b.lon * k) / 2 - dy * 0.2, cy = (a.lat + b.lat) / 2 + dx * 0.2;
+  const cx = (a.lon * k + b.lon * k) / 2 - dy * bow, cy = (a.lat + b.lat) / 2 + dx * bow;
   const out = [];
   for (let i = 0; i <= n; i++) {
     const t = i / n, u = 1 - t;
     out.push([(u * u * a.lon * k + 2 * u * t * cx + t * t * b.lon * k) / k, u * u * a.lat + 2 * u * t * cy + t * t * b.lat]);
   }
   return out;
+}
+
+// Whether [lon, lat] is inside any of the rings (planar ray casting).
+function onLand([lon, lat], rings) {
+  return rings.some(ring => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if (yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  });
+}
+
+// The destination arc that stays over water: of gentle to deep bows on
+// either side, the one with the fewest points on land (the gentlest of
+// those). Without island outlines, the default bow.
+export function seaArc(a, b, rings) {
+  if (!rings?.length) return arc(a, b);
+  // Only the islands near the arc matter.
+  const pad = 0.6 * Math.max(Math.abs(a.lat - b.lat), Math.abs(a.lon - b.lon)) + 0.01;
+  const lo = [Math.min(a.lon, b.lon) - pad, Math.min(a.lat, b.lat) - pad];
+  const hi = [Math.max(a.lon, b.lon) + pad, Math.max(a.lat, b.lat) + pad];
+  const near = rings.filter(r => r.some(([x, y]) => x >= lo[0] && x <= hi[0] && y >= lo[1] && y <= hi[1]));
+  let best = null;
+  for (const bow of [0.2, -0.2, 0.35, -0.35, 0.5, -0.5]) {
+    const line = arc(a, b, 32, bow);
+    // The ends are the rider (maybe on the beach) and the beach: not counted.
+    const land = line.slice(2, -2).filter(p => onLand(p, near)).length;
+    if (!best || land < best.land) best = { line, land };
+    if (!land) break;
+  }
+  return best.line;
 }
 
 // A rider's latest quick message from the run, with when they sent it.
@@ -266,6 +299,16 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   // far from land, like the run maps.
   const info = new mapboxgl.Popup({ closeButton: false, closeOnClick: false, maxWidth: '280px', offset: 12, className: 'track-info' });
   let hovered = null, rings = null;
+  const arcCache = new Map(); // rider -> {key, line}: worked out again only when they've moved on
+  function arcFor(rider, from, dest) {
+    if (!rings) islands().then(r => { if (!rings) { rings = r; arcCache.clear(); draw(); } });
+    const key = `${dest.name}|${from.lat.toFixed(3)},${from.lon.toFixed(3)}|${!!rings}`;
+    const c = arcCache.get(rider);
+    if (c?.key === key) return c.line;
+    const line = seaArc(from, dest, rings);
+    arcCache.set(rider, { key, line });
+    return line;
+  }
   function showInfo() {
     const s = hovered && state.get(hovered);
     const pts = s && sorted(s);
@@ -280,7 +323,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   }
   function hover(rider) {
     hovered = rider;
-    if (!rings) islands().then(r => { rings = r; if (hovered) showInfo(); });
+    if (!rings) islands().then(r => { if (!rings) { rings = r; arcCache.clear(); } if (hovered) showInfo(); });
     showInfo();
   }
 
@@ -340,7 +383,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       if (dot.firstChild.textContent !== label) dot.firstChild.textContent = label;
       cards.push(card(rider, s, st, color));
       if (arcsOn && s.state === 'live' && s.destination) {
-        arcs.push({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: arc(st.last, s.destination) } });
+        arcs.push({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: arcFor(rider, st.last, s.destination) } });
         arcs.push({ type: 'Feature', properties: { color }, geometry: { type: 'Point', coordinates: [s.destination.lon, s.destination.lat] } });
       }
     }
