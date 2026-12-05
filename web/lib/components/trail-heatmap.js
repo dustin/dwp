@@ -131,7 +131,7 @@ function heatLayer(cells, cell, proj, W, H, lut, { minAlpha = 90, blur = 0.6 } =
 
 // The base map over view at `width` px, as tall as its shape needs but no
 // taller than maxHeight (a narrower map then, centered): {box, proj, W, H, svg}.
-function baseMap(view, isl, width, maxHeight = Infinity) {
+export function baseMap(view, isl, width, maxHeight = Infinity) {
   const corners = { type: 'MultiPoint', coordinates: view };
   const proj = d3.geoMercator().fitWidth(width, corners);
   let [[x0, y0], [x1, y1]] = view.map(c => proj(c));
@@ -155,14 +155,14 @@ function baseMap(view, isl, width, maxHeight = Infinity) {
   return { box, proj, W, H };
 }
 
-function overlay(W, H) {
+export function overlay(W, H) {
   return d3.create('svg').attr('width', W).attr('height', H).style('position', 'absolute').style('inset', 0)
     .attr('font-size', W < 500 ? 10 : 12).attr('fill', '#c3ccd6');
 }
 
 const halo = text => text.attr('paint-order', 'stroke').attr('stroke', OCEAN).attr('stroke-width', 3).attr('stroke-opacity', 0.6);
 
-function addLabels(svg, proj, labels) {
+export function addLabels(svg, proj, labels) {
   for (const [name, lat, lon, where = 'right'] of labels) {
     const [x, y] = proj([lon, lat]);
     svg.append('circle').attr('cx', x).attr('cy', y).attr('r', 2.5);

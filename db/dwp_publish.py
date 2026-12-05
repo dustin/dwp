@@ -141,6 +141,8 @@ IMAGE_KEEP_DAYS = float(os.environ.get("DWP_IMAGE_KEEP_DAYS") or 14)
 # where the cells are from these (web/lib/components/trail-heatmap.js).
 HEATMAP_CELL = 0.0002
 HEATMAP_OVERVIEW_CELL = 0.004
+# Seconds between a replay's points (the replay table below).
+REPLAY_STEP = 4
 
 
 def region_slug(region):
@@ -220,7 +222,7 @@ class Tracks(Table):
 
 
 class Heatmap(Table):
-    """The trail heatmaps: fingerprinted in Python from the tracks they're
+    """The trail heatmaps (and replays): fingerprinted in Python from the tracks they're
     made of (see heatmap_fingerprints), so the query only runs to export a
     changed one."""
 
@@ -328,6 +330,38 @@ TABLES = [
         from o where fast group by all
     ) x""",
           "x.k", "x.i, x.j, x.runs", "j, i", "true", headers=SHORT),
+    # Downwind replays (web/lib/components/downwind-replay.js): every hub
+    # rider's runs in a region, to play all at once. One point per
+    # REPLAY_STEP seconds of each run, t seconds from its start; dx, dy
+    # the change in lon, lat (1e-5 degrees, about a metre) from the run's
+    # point before, so the first point is the absolute position. run
+    # numbers the region's runs; its first row also carries the rider and
+    # start (epoch seconds).
+    #   replay/region=<slug>/data.csv
+    Heatmap("replay", f"""(
+        with p as (
+          select l.rider, {REGION_SLUG_SQL.format("l.region")} as region, x.dwid, x.tsi, x.lat, x.lon,
+                 min(x.tsi) over (partition by x.dwid) as t0
+          from run_points x
+          join dwlist_resolved l on x.dwid = l.id
+          left join riders r on r.rider = l.rider
+          where regexp_full_match(l.rider, '{RIDER.pattern}') and l.region is not null
+            and coalesce(r.hub, true) and not x.synthetic and x.lat is not null
+        ),
+        d as (
+          select region, rider, dwid, t0, round(tsi - t0)::int as t,
+                 round(lon * 1e5)::int as x, round(lat * 1e5)::int as y
+          from p
+          qualify row_number() over (partition by dwid, floor((tsi - t0) / {REPLAY_STEP}) order by tsi) = 1
+        )
+        select region, dense_rank() over (partition by region order by t0, dwid) as run,
+               case when t = 0 then rider end as rider, case when t = 0 then t0::bigint end as start, t,
+               x - coalesce(lag(x) over w, 0) as dx, y - coalesce(lag(y) over w, 0) as dy
+        from d
+        window w as (partition by dwid order by t)
+    ) x""",
+          "'replay/region=' || x.region || '/data.csv'", "x.run, x.rider, x.start, x.t, x.dx, x.dy", "run, t", "true",
+          headers=SHORT),
 ]
 
 
@@ -629,20 +663,24 @@ def digest(*parts):
     return h.hexdigest()[:32]
 
 
-def heatmap_fingerprints(tracks, hub):
+def heatmap_fingerprints(tracks, hub, name="heatmap"):
     """key -> (fingerprint, recent) for every heatmap (see the heatmap
-    table), from the tracks' fingerprint rows of the runs it counts."""
+    table), or with name "replay" every replay, from the tracks'
+    fingerprint rows of the runs it counts."""
     parts = {}
     for r in tracks:
         if not r["region"] or not RIDER.fullmatch(r["rider"] or ""):
             continue
         fp, region = f"{r['dwid']}:{r['fp']}", region_slug(r["region"])
-        base = f"runs/rider={r['rider']}/heatmap"
-        keys = [f"{base}/region={region}/data.csv", f"{base}/overview.csv"]
-        if hub(r["rider"]):
-            keys.append(f"heatmap/region={region}/data.csv")
-        # The speed maps (heatmap/fastest/), from the same runs.
-        keys += [k.replace("heatmap/", "heatmap/fastest/", 1) for k in keys]
+        if name == "replay":
+            keys = [f"replay/region={region}/data.csv"] if hub(r["rider"]) else []
+        else:
+            base = f"runs/rider={r['rider']}/heatmap"
+            keys = [f"{base}/region={region}/data.csv", f"{base}/overview.csv"]
+            if hub(r["rider"]):
+                keys.append(f"heatmap/region={region}/data.csv")
+            # The speed maps (heatmap/fastest/), from the same runs.
+            keys += [k.replace("heatmap/", "heatmap/fastest/", 1) for k in keys]
         for k in keys:
             parts.setdefault(k, []).append(fp)
     return {k: (digest(fps), True) for k, fps in parts.items()}
@@ -701,6 +739,7 @@ def gather(cutoff):
         return hub_of.get(rider) is not False
 
     fps["heatmap"] = heatmap_fingerprints(got["fp tracks"], hub)
+    fps["replay"] = heatmap_fingerprints(got["fp tracks"], hub, "replay")
     lists = list_fingerprints(riders_rows, got["runs"], got["fp tracks"])
     return (Manifest.rows(got["manifest"]), got["manifest_count"][0]["n"],
             {r["key"]: r["file"] for r in got["images"]}, fps, lists)
@@ -711,7 +750,7 @@ def fingerprints(t):
     if t.fp_sql(None) is None:  # the heatmaps: every key gather() would make
         tracks = duckdb(TABLES[0].fp_sql(None) + ";", json_out=True, what="fingerprint tracks")
         hub_of = {r["rider"]: r["hub"] for r in duckdb("select rider, hub from riders;", json_out=True)}
-        return heatmap_fingerprints(tracks, lambda rider: hub_of.get(rider) is not False)
+        return heatmap_fingerprints(tracks, lambda rider: hub_of.get(rider) is not False, t.name)
     return fingerprint_rows(duckdb(t.fp_sql(None) + ";", json_out=True, what=f"fingerprint {t.name}"), t.name)
 
 

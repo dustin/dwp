@@ -256,3 +256,5 @@ const heat = await fetchHeatmap("maliko");
 <div class="grid grid-cols-1 spot-col">${heat.cells.length
   ? heatmapCard(heat, {resize, runs: nsRuns.filter(d => d.has_track).length})
   : html`<div class="card"><div class="muted">No trail map yet.</div></div>`}</div>
+
+<a href="replay.html?spot=maliko">Watch every run replayed at once →</a>
