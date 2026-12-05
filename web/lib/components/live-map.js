@@ -94,6 +94,47 @@ export function heading(dest, eta) {
   return bits.join(' · ');
 }
 
+// Island outlines (db/islands/islands-geojson.py), loaded the first time a
+// rider's hover needs the distance to land.
+let islandsP = null;
+const islands = () => islandsP ??= FileAttachment('../data/islands.json').json()
+  .then(fc => fc.features.map(f => f.geometry.coordinates[0])).catch(() => []);
+
+// Metres from p to the nearest coastline in rings ([[lon, lat], ...]), 0 on
+// land, null with no outlines. Planar around p, fine at island scale.
+export function landDistance(p, rings) {
+  if (!rings?.length) return null;
+  const kx = 111320 * Math.cos(rad(p.lat)), ky = 110540;
+  let best = Infinity;
+  for (const ring of rings) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const ax = (ring[j][0] - p.lon) * kx, ay = (ring[j][1] - p.lat) * ky;
+      const bx = (ring[i][0] - p.lon) * kx, by = (ring[i][1] - p.lat) * ky;
+      if (ay > 0 !== by > 0 && 0 < ((ax - bx) * (0 - by)) / (ay - by) + bx) inside = !inside;
+      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+    if (inside) return 0;
+  }
+  return best;
+}
+
+// A gentle curve from a to b ({lat, lon}) as [lon, lat]s, bowed to the
+// left of the way it goes, for the destination arcs.
+export function arc(a, b, n = 32) {
+  const k = Math.cos(rad((a.lat + b.lat) / 2));
+  const dx = (b.lon - a.lon) * k, dy = b.lat - a.lat;
+  const cx = (a.lon * k + b.lon * k) / 2 - dy * 0.2, cy = (a.lat + b.lat) / 2 + dx * 0.2;
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, u = 1 - t;
+    out.push([(u * u * a.lon * k + 2 * u * t * cx + t * t * b.lon * k) / k, u * u * a.lat + 2 * u * t * cy + t * t * b.lat]);
+  }
+  return out;
+}
+
 // A rider's latest quick message from the run, with when they sent it.
 const said = m => `${m.text} · ${clock(new Date(m.t * 1000))}`;
 
@@ -174,8 +215,13 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   const list = html`<div class="live-list"></div>`;
   const status = html`<div class="live-status muted"></div>`;
   const meBtn = html`<button class="live-me">Show where I am</button>`;
+  // Destination arcs: from each live rider to where they said they're
+  // finishing. Off unless asked for; remembered in this browser.
+  let arcsOn = false;
+  try { arcsOn = localStorage.getItem('live-arcs') === '1'; } catch {}
+  const arcsBtn = html`<button class="live-me">${arcsOn ? 'Hide destinations' : 'Show destinations'}</button>`;
   const root = html`<div class="live-app">${mapEl}<div class="live-panel">
-    <div class="live-head"><b>Live</b>${status}${meBtn}</div>${list}</div></div>`;
+    <div class="live-head"><b>Live</b>${status}${arcsBtn}${meBtn}</div>${list}</div></div>`;
 
   const map = new mapboxgl.Map({
     container: mapEl,
@@ -206,12 +252,43 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     map.addLayer({ id: 'trails', type: 'line', source: 'trails',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-color': ['get', 'color'], 'line-width': 3.5 } });
+    map.addSource('arcs', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({ id: 'arcs', type: 'line', source: 'arcs', filter: ['==', '$type', 'LineString'],
+      layout: { 'line-cap': 'round' },
+      paint: { 'line-color': ['get', 'color'], 'line-width': 2.5, 'line-dasharray': [1.5, 1.5], 'line-opacity': 0.9 } });
+    map.addLayer({ id: 'arc-ends', type: 'circle', source: 'arcs', filter: ['==', '$type', 'Point'],
+      paint: { 'circle-radius': 5, 'circle-color': ['get', 'color'], 'circle-stroke-color': '#fff', 'circle-stroke-width': 2 } });
     styled = true;
     draw();
   });
 
+  // Hovering on a rider (a tap on a phone): where they're headed and how
+  // far from land, like the run maps.
+  const info = new mapboxgl.Popup({ closeButton: false, closeOnClick: false, maxWidth: '280px', offset: 12, className: 'track-info' });
+  let hovered = null, rings = null;
+  function showInfo() {
+    const s = hovered && state.get(hovered);
+    const pts = s && sorted(s);
+    if (!pts?.length) { info.remove(); hovered = null; return; }
+    const last = pts.at(-1);
+    const land = landDistance(last, rings);
+    const to = s.destination ? (s.state === 'live' ? heading(s.destination, s.eta) : `→ ${s.destination.name}`) : 'No destination set';
+    const lines = [names.get(hovered) ?? hovered, to,
+      land == null ? 'Nearest land: …' : land === 0 ? 'On land' : `Nearest land: ${(land / 1000).toFixed(2)} km`];
+    info.setLngLat([last.lon, last.lat]).setText(lines.join('\n'));
+    if (!info.isOpen()) info.addTo(map);
+  }
+  function hover(rider) {
+    hovered = rider;
+    if (!rings) islands().then(r => { rings = r; if (hovered) showInfo(); });
+    showInfo();
+  }
+
   function head(rider, replay) {
     const el = html`<div class="live-head-dot" style="--c:${colorOf(rider)}"><span>${names.get(rider) ?? rider}${replay ? ' (replay)' : ''}</span></div>`;
+    el.onmouseenter = () => hover(rider);
+    el.onmouseleave = () => { if (hovered === rider) { hovered = null; info.remove(); } };
+    el.onclick = e => { e.stopPropagation(); hovered === rider && info.isOpen() ? (hovered = null, info.remove()) : hover(rider); };
     return new mapboxgl.Marker({ element: el, anchor: 'center' });
   }
 
@@ -243,6 +320,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
 
   function draw() {
     const features = [];
+    const arcs = [];
     const cards = [];
     // Someone asking for help comes first.
     const urgent = s => s.message?.urgent ? 0 : 1;
@@ -261,8 +339,14 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       const label = `${names.get(rider) ?? rider}${s.replay ? ' (replay)' : ''}${s.message ? `: ${said(s.message)}` : ''}`;
       if (dot.firstChild.textContent !== label) dot.firstChild.textContent = label;
       cards.push(card(rider, s, st, color));
+      if (arcsOn && s.state === 'live' && s.destination) {
+        arcs.push({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: arc(st.last, s.destination) } });
+        arcs.push({ type: 'Feature', properties: { color }, geometry: { type: 'Point', coordinates: [s.destination.lon, s.destination.lat] } });
+      }
     }
     if (styled) map.getSource('trails')?.setData({ type: 'FeatureCollection', features });
+    if (styled) map.getSource('arcs')?.setData({ type: 'FeatureCollection', features: arcs });
+    if (hovered) showInfo();
     list.replaceChildren(...(cards.length ? cards : [html`<p class="muted">Nobody's live right now. This page fills in
       when someone starts a run with the Downwind Pro watch app.</p>`]));
     const live = [...state.values()].filter(s => s.state === 'live').length;
@@ -323,6 +407,14 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     polls++;
     draw();
   }
+
+  arcsBtn.onclick = () => {
+    arcsOn = !arcsOn;
+    try { localStorage.setItem('live-arcs', arcsOn ? '1' : '0'); } catch {}
+    arcsBtn.textContent = arcsOn ? 'Hide destinations' : 'Show destinations';
+    draw();
+  };
+  map.on('click', () => { hovered = null; info.remove(); });
 
   meBtn.onclick = () => {
     if (watchId != null) {

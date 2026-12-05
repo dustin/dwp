@@ -46,6 +46,7 @@ pager: false
   @keyframes live-help { from { box-shadow: 0 0 0 0 #e5322dcc; } to { box-shadow: 0 0 0 16px #e5322d00; } }
   @media (prefers-reduced-motion: reduce) { .live-head-dot.help { animation: none; } }
   .live-replay { margin-top: 4px; font-size: 12px; font-weight: 600; color: #fbbf24; }
+  .track-info .mapboxgl-popup-content { color: #111; font-size: 13px; line-height: 1.4; padding: 6px 10px; border-radius: 6px; white-space: pre-line; }
   .live-me-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 30%, transparent); }
 </style>
 
