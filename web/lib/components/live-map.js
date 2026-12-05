@@ -148,8 +148,9 @@ function onLand([lon, lat], rings) {
 }
 
 // The destination arc that stays over water: of gentle to deep bows on
-// either side, the one with the fewest points on land (the gentlest of
-// those). Without island outlines, the default bow.
+// either side, the one with the fewest points on land, and of those the
+// one whose middle is farthest out to sea (not hugging the shore). Without
+// island outlines, the default bow.
 export function seaArc(a, b, rings) {
   if (!rings?.length) return arc(a, b);
   // Only the islands near the arc matter.
@@ -162,8 +163,13 @@ export function seaArc(a, b, rings) {
     const line = arc(a, b, 32, bow);
     // The ends are the rider (maybe on the beach) and the beach: not counted.
     const land = line.slice(2, -2).filter(p => onLand(p, near)).length;
-    if (!best || land < best.land) best = { line, land };
-    if (!land) break;
+    const [lon, lat] = line[16];
+    const sea = landDistance({ lat, lon }, near) ?? 0;
+    if (!best || land < best.land || (land === best.land && Math.abs(bow) === Math.abs(best.bow) && sea > best.sea)) {
+      best = { line, land, sea, bow };
+    }
+    // Both sides of this depth tried and one stays off land: done.
+    if (bow < 0 && !best.land) break;
   }
   return best.line;
 }
