@@ -16,7 +16,7 @@ const DATAHOST = 'd2qwe1xndvncw9.cloudfront.net';
 const COLORS = ['#3b82f6', '#e8743b', '#22c55e', '#a855f7', '#eab308', '#ec4899', '#14b8a6', '#f43f5e'];
 const ICE = '#9fd8ff';
 // Tail: the last TAIL seconds of playback, in BANDS steps of fading alpha.
-const TAIL = 1.5, BANDS = 10;
+const TAIL = 1.5, BANDS = 10, MIN_PX = 3;
 
 let islandsP = null;
 const islands = () => (islandsP ??= FileAttachment('../data/islands.json').json());
@@ -93,9 +93,9 @@ export function replayCard(data, { resize, maxHeight, order = [] } = {}) {
     const span = TAIL * median / st.secsPerRun;
     tctx.setTransform(dpr, 0, 0, dpr, 0, 0); hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     tctx.clearRect(0, 0, W, H); hctx.clearRect(0, 0, W, H);
-    tctx.globalCompositeOperation = hctx.globalCompositeOperation = 'lighter';
-    tctx.lineCap = tctx.lineJoin = 'round'; tctx.lineWidth = 1.6;
-    const paths = new Map();
+    tctx.globalCompositeOperation = hctx.globalCompositeOperation = 'source-over';
+    tctx.lineCap = 'butt'; tctx.lineJoin = 'bevel'; tctx.lineWidth = 1.6;
+    const paths = new Map(), halos = new Map(), cores = new Path2D();
     let out = 0, shown = 0;
     for (const r of runs) {
       if (st.hidden.has(r.rider)) continue;
@@ -103,7 +103,7 @@ export function replayCard(data, { resize, maxHeight, order = [] } = {}) {
       const p = at(r, st.simT);
       if (!p) continue;
       out++;
-      const q = proj([p[0], p[1]]), c = color(r, p[2]);
+      const q = proj(p[0], p[1]), c = color(r, p[2]);
       // back from the head, the tail in bands by age
       let prev = q, j = r.i;
       for (let b = 0; b < BANDS && j >= 0; b++) {
@@ -111,13 +111,24 @@ export function replayCard(data, { resize, maxHeight, order = [] } = {}) {
         let path = paths.get(key);
         if (!path) paths.set(key, path = new Path2D());
         path.moveTo(prev[0], prev[1]);
-        while (j >= 0 && r.t[j] > t0) { prev = proj([r.x[j], r.y[j]]); path.lineTo(prev[0], prev[1]); j--; }
+        // only points at least MIN_PX from the last one drawn: a tail can
+        // hold a hundred points a few px apart, and stroking them all is
+        // what makes the frames slow
+        while (j >= 0 && r.t[j] > t0) {
+          const pt = proj(r.x[j], r.y[j]);
+          if (Math.abs(pt[0] - prev[0]) + Math.abs(pt[1] - prev[1]) >= MIN_PX) { path.lineTo(pt[0], pt[1]); prev = pt; }
+          j--;
+        }
       }
-      hctx.globalAlpha = 0.15; hctx.fillStyle = c;
-      hctx.beginPath(); hctx.arc(q[0], q[1], 4, 0, 7); hctx.fill();
-      hctx.globalAlpha = 1; hctx.fillStyle = '#fff';
-      hctx.beginPath(); hctx.arc(q[0], q[1], 1.4, 0, 7); hctx.fill();
+      let halo = halos.get(c);
+      if (!halo) halos.set(c, halo = new Path2D());
+      halo.moveTo(q[0] + 4, q[1]); halo.arc(q[0], q[1], 4, 0, 2 * Math.PI);
+      cores.moveTo(q[0] + 1.4, q[1]); cores.arc(q[0], q[1], 1.4, 0, 2 * Math.PI);
     }
+    // one fill or stroke per color: hundreds of separate calls a frame stutter
+    hctx.globalAlpha = 0.15;
+    for (const [c, halo] of halos) { hctx.fillStyle = c; hctx.fill(halo); }
+    hctx.globalAlpha = 1; hctx.fillStyle = '#fff'; hctx.fill(cores);
     for (const [key, path] of paths) {
       const [c, b] = key.split('|');
       tctx.strokeStyle = c; tctx.globalAlpha = 0.45 * (1 - b / BANDS) ** 2 + 0.04; tctx.stroke(path);
@@ -157,7 +168,12 @@ export function replayCard(data, { resize, maxHeight, order = [] } = {}) {
     const svg = overlay(m.W, m.H).style('pointer-events', 'none');
     addLabels(svg, m.proj, data.labels);
     m.box.append(svg.node());
-    st.target = { box: m.box, tctx, hctx, proj: m.proj, W: m.W, H: m.H, dpr };
+    // The view is a few km across, so Mercator is linear enough there:
+    // an affine fit through two corners, much cheaper than d3's per point.
+    const [[w, s], [e, n]] = data.view, [x0, y0] = m.proj([w, s]), [x1, y1] = m.proj([e, n]);
+    const kx = (x1 - x0) / (e - w), ky = (y1 - y0) / (n - s);
+    const proj = (lon, lat) => [x0 + (lon - w) * kx, y0 + (lat - s) * ky];
+    st.target = { box: m.box, tctx, hctx, proj, W: m.W, H: m.H, dpr };
     st.last = null;
     // draw once now (paused, or before the first frame), then animate
     requestAnimationFrame(() => { draw(); st.raf ??= requestAnimationFrame(frame); });
