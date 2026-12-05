@@ -1,0 +1,260 @@
+[
+{
+"name": "Maliko",
+"region": "Maui North Shore",
+"lat": 20.93959,
+"lon": -156.34133
+},
+{
+"name": "Baldwin Beach",
+"region": "Maui North Shore",
+"lat": 20.91446,
+"lon": -156.39339
+},
+{
+"name": "Sugar Cove",
+"region": "Maui North Shore",
+"lat": 20.91006,
+"lon": -156.40969
+},
+{
+"name": "Kanaha",
+"region": "Maui North Shore",
+"lat": 20.90152,
+"lon": -156.44048
+},
+{
+"name": "Ka'a",
+"region": "Maui North Shore",
+"lat": 20.89891,
+"lon": -156.44946
+},
+{
+"name": "Kahului Harbor",
+"region": "Maui North Shore",
+"lat": 20.89897,
+"lon": -156.47459
+},
+{
+"name": "Ku'au",
+"region": "Maui North Shore",
+"lat": 20.92924,
+"lon": -156.36965
+},
+{
+"name": "Ukumehame",
+"region": "Kihei",
+"lat": 20.79408,
+"lon": -156.58125
+},
+{
+"name": "Ma'alaea Harbor",
+"region": "Kihei",
+"lat": 20.79075,
+"lon": -156.51238
+},
+{
+"name": "Haycraft Park",
+"region": "Kihei",
+"lat": 20.79623,
+"lon": -156.50311
+},
+{
+"name": "Keālia Boardwalk",
+"region": "Kihei",
+"lat": 20.79484,
+"lon": -156.48537
+},
+{
+"name": "Sugar Beach",
+"region": "Kihei",
+"lat": 20.78886,
+"lon": -156.47334
+},
+{
+"name": "Green Church",
+"region": "Kihei",
+"lat": 20.78063,
+"lon": -156.46249
+},
+{
+"name": "Ohukai Rd",
+"region": "Kihei",
+"lat": 20.77536,
+"lon": -156.46092
+},
+{
+"name": "Kalepolepo",
+"region": "Kihei",
+"lat": 20.7658,
+"lon": -156.45955
+},
+{
+"name": "Coconut Channel",
+"region": "Kihei",
+"lat": 20.74282,
+"lon": -156.45756
+},
+{
+"name": "Kam I",
+"region": "Kihei",
+"lat": 20.72278,
+"lon": -156.44833
+},
+{
+"name": "Kam II",
+"region": "Kihei",
+"lat": 20.71606,
+"lon": -156.44704
+},
+{
+"name": "Kam III",
+"region": "Kihei",
+"lat": 20.71237,
+"lon": -156.44643
+},
+{
+"name": "Kihei Boat Ramp",
+"region": "Kihei",
+"lat": 20.70815,
+"lon": -156.44649
+},
+{
+"name": "Keawakapu",
+"region": "Kihei",
+"lat": 20.70191,
+"lon": -156.44596
+},
+{
+"name": "Keawakapu II",
+"region": "Kihei",
+"lat": 20.69707,
+"lon": -156.44499
+},
+{
+"name": "Mokapu",
+"region": "Kihei",
+"lat": 20.69316,
+"lon": -156.44421
+},
+{
+"name": "Wailea",
+"region": "Kihei",
+"lat": 20.68226,
+"lon": -156.44354
+},
+{
+"name": "Ulua",
+"region": "Kihei",
+"lat": 20.69079,
+"lon": -156.44398
+},
+{
+"name": "Polo",
+"region": "Kihei",
+"lat": 20.67539,
+"lon": -156.44383
+},
+{
+"name": "Palauea",
+"region": "Kihei",
+"lat": 20.67041,
+"lon": -156.44314
+},
+{
+"name": "Po'olenalena",
+"region": "Kihei",
+"lat": 20.66162,
+"lon": -156.44168
+},
+{
+"name": "Makena Landing",
+"region": "Kihei",
+"lat": 20.6539,
+"lon": -156.44126
+},
+{
+"name": "Maluaka",
+"region": "Kihei",
+"lat": 20.64655,
+"lon": -156.44304
+},
+{
+"name": "Big Beach",
+"region": "Kihei",
+"lat": 20.63062,
+"lon": -156.44685
+},
+{
+"name": "Oneuli",
+"region": "Kihei",
+"lat": 20.64168,
+"lon": -156.44697
+},
+{
+"name": "Mai Poina",
+"region": "Kihei",
+"lat": 20.77153,
+"lon": -156.45993
+},
+{
+"name": "DT Fleming",
+"region": "West Maui",
+"lat": 21.0051,
+"lon": -156.65237
+},
+{
+"name": "Honolua",
+"region": "West Maui",
+"lat": 21.01453,
+"lon": -156.63976
+},
+{
+"name": "Kaunakakai",
+"region": "Molokai",
+"lat": 21.08473,
+"lon": -157.02625
+},
+{
+"name": "Kamalo",
+"region": "Molokai",
+"lat": 21.03354,
+"lon": -156.88312
+},
+{
+"name": "Kawela",
+"region": "Molokai",
+"lat": 21.05989,
+"lon": -156.95147
+},
+{
+"name": "China Walls",
+"region": "Oahu",
+"lat": 21.26126,
+"lon": -157.71134
+},
+{
+"name": "ADs",
+"region": "Oahu",
+"lat": 21.29769,
+"lon": -157.65482
+},
+{
+"name": "Kaimana",
+"region": "Oahu",
+"lat": 21.26258,
+"lon": -157.82339
+},
+{
+"name": "Tonggs",
+"region": "Oahu",
+"lat": 21.25888,
+"lon": -157.81938
+},
+{
+"name": "Kaiko'os",
+"region": "Oahu",
+"lat": 21.25686,
+"lon": -157.79729
+}
+]

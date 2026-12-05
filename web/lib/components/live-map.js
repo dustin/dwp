@@ -9,6 +9,7 @@
 // it never leaves the browser.
 
 import { html } from 'npm:htl';
+import { FileAttachment } from 'observablehq:stdlib';
 import * as hst from './hst.js';
 import { mapboxgl, mapStyle, setAccessToken, whenStyleReady } from './gl-map.js';
 
@@ -51,6 +52,47 @@ const clock = hst.timeFormat('%H:%M');
 const dayClock = hst.timeFormat('%Y-%m-%d %H:%M');
 // A replay (dwp-live-replay) says so, with when the run it plays was.
 const replayNote = r => r ? `Replay of ${r.started ? dayClock(new Date(r.started * 1000)) : 'an earlier run'}` : null;
+
+// The beaches (db/beaches.kml via apps/apple/beaches-json): where a rider
+// is, as a distance and direction from the nearest one (#61).
+let BEACHES = [];
+const beachesReady = FileAttachment('../data/beaches.json').json().then(b => { BEACHES = b; }).catch(() => {});
+
+// "640 m", "1.2 km", "12 km"
+export const metres = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 10e3 ? 1 : 0)} km`;
+
+// The nearest beach to p and how far: {beach, d, dir (compass from the beach to p)}.
+export function nearest(p, beaches = BEACHES) {
+  let best = null;
+  for (const b of beaches) {
+    const d = distance(p, b);
+    if (!best || d < best.d) best = { beach: b, d };
+  }
+  return best && { ...best, dir: compass(bearing(best.beach, p)) };
+}
+
+// Where a rider is (#61) or finished (#59): "passing Ulua", "1.2 km SW of
+// Ulua"; "Landed at Kanahā", "Ended 400 m N of Kanahā"; "Last seen 2.3 km
+// NE of Ka'a". state: live, ended or quiet (the feed's).
+export function place(p, { state = 'live', moving = false, beaches = BEACHES } = {}) {
+  const n = nearest(p, beaches);
+  if (!n) return null;
+  const off = `${metres(n.d)} ${n.dir} of ${n.beach.name}`;
+  if (state === 'ended') return n.d < 500 ? `Landed at ${n.beach.name}` : `Ended ${off}`;
+  if (state === 'quiet') return n.d < 150 ? `Last seen at ${n.beach.name}` : `Last seen ${off}`;
+  return n.d < 150 ? `${moving ? 'passing' : 'at'} ${n.beach.name}` : off;
+}
+
+// "→ Kanahā · 3.2 km · 25 min", or "· not getting closer" (#62).
+export function heading(dest, eta) {
+  if (!dest) return null;
+  const bits = [`→ ${dest.name}`];
+  if (eta) {
+    bits.push(`${eta.km.toFixed(1)} km`);
+    bits.push(eta.minutes != null ? `${ago(eta.minutes * 60)} at ${eta.kmh.toFixed(1)} km/h` : 'not getting closer');
+  }
+  return bits.join(' · ');
+}
 
 // A rider's latest quick message from the run, with when they sent it.
 const said = m => `${m.text} · ${clock(new Date(m.t * 1000))}`;
@@ -185,7 +227,8 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
         state.set(r.rider, s);
       }
       Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null,
-        message: r.message ?? null });
+        message: r.message ?? null, state: r.state ?? (r.ended != null ? 'ended' : 'live'),
+        foil: r.foil ?? null, destination: r.destination ?? null, eta: r.eta ?? null });
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
     }
@@ -213,7 +256,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       const st = stats(pts, serverNow);
       s.marker.setLngLat([st.last.lon, st.last.lat]).addTo(map);
       const dot = s.marker.getElement();
-      dot.classList.toggle('quiet', !s.ended && st.age > QUIET_S && !s.message?.urgent);
+      dot.classList.toggle('quiet', (s.state !== 'live' || st.age > QUIET_S) && !s.message?.urgent);
       dot.classList.toggle('help', !!s.message?.urgent);
       const label = `${names.get(rider) ?? rider}${s.replay ? ' (replay)' : ''}${s.message ? `: ${said(s.message)}` : ''}`;
       if (dot.firstChild.textContent !== label) dot.firstChild.textContent = label;
@@ -222,7 +265,8 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     if (styled) map.getSource('trails')?.setData({ type: 'FeatureCollection', features });
     list.replaceChildren(...(cards.length ? cards : [html`<p class="muted">Nobody's live right now. This page fills in
       when someone starts a run with the Downwind Pro watch app.</p>`]));
-    status.textContent = failed ? "Can't reach the live feed, retrying" : `${cards.length || 'none'} live · ${clock(new Date())}`;
+    const live = [...state.values()].filter(s => s.state === 'live').length;
+    status.textContent = failed ? "Can't reach the live feed, retrying" : `${live || 'none'} live · ${clock(new Date())}`;
     // Fit once the page is on screen (the padding depends on the panel).
     if (!fitted && features.length && root.isConnected && root.clientWidth) {
       map.resize();
@@ -239,11 +283,17 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
 
   function card(rider, s, st, color) {
     const where = me ? `${(distance(me, st.last) / 1000).toFixed(1)} km ${compass(bearing(me, st.last))} (${Math.round(bearing(me, st.last))}°) of you` : null;
-    const when = s.ended ? `ended ${clock(new Date(s.ended * 1000))}`
+    const when = s.state === 'ended' ? clock(new Date((s.ended ?? st.last.t) * 1000))
+      : s.state === 'quiet' ? `${ago(st.age)} ago`
       : st.age > QUIET_S ? `no signal for ${ago(st.age)}` : `${ago(st.age)} ago`;
-    const el = html`<div class="live-card" style="--c:${color}">
+    const at = place(st.last, { state: s.state, moving: (st.kmh ?? 0) >= 3.6 })
+      ?? (s.spot ? ({ kihei: 'Kīhei', maliko: 'Maliko' })[s.spot] : null);
+    // The foil last, so it's what gives way on a narrow card (#60).
+    const sub = [at, when, s.foil].filter(Boolean).join(' · ');
+    const to = s.state === 'live' ? heading(s.destination, s.eta) : null;
+    const el = html`<div class="live-card${s.state !== 'live' ? ' done' : ''}" style="--c:${color}">
       <div class="live-name"><i></i><b>${names.get(rider) ?? rider}</b>
-        <span class="muted">${s.spot ? ({ kihei: 'Kīhei', maliko: 'Maliko' })[s.spot] : ''} · ${when}</span></div>
+        <span class="muted live-sub" title=${sub}>${sub}</span></div>
       <div class="live-nums">
         <span><b>${st.kmh != null ? st.kmh.toFixed(1) : '–'}</b> km/h</span>
         <span><b>${st.max5 != null ? st.max5.toFixed(1) : '–'}</b> max 5 min</span>
@@ -251,6 +301,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
         <span><b>${st.km.toFixed(1)}</b> km</span>
         <span><b>${ago(st.secs)}</b></span>
       </div>
+      ${to ? html`<div class="live-to">${to}</div>` : ''}
       ${where ? html`<div class="muted">${where}</div>` : ''}
       ${s.message ? html`<div class="live-msg${s.message.urgent ? ' urgent' : ''}">${said(s.message)}</div>` : ''}
       ${s.replay ? html`<div class="live-replay">▶ ${replayNote(s.replay)}</div>` : ''}
@@ -301,6 +352,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     }, { enableHighAccuracy: true, maximumAge: 10e3 });
   };
 
+  beachesReady.then(draw);
   poll();
   const timer = setInterval(poll, POLL_MS);
   // Ages count up between polls.
