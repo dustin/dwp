@@ -10,7 +10,11 @@ whole track arrives later as an upload (app_uploads.py).
 t is epoch seconds, spd m/s, hr bpm (either may be null). A batch may resend
 points; a point is kept once per (session, t). The app resends everything
 after `last`, so a dropped reply or a long stretch without signal catches
-up. Only a device linked to a rider can send, as that rider.
+up. A device linked to a rider sends as that rider; any other device can
+send too (Dustin, 2026-12-05: install and go, no sign-up first), as a
+made-up name from its key, guest_name(), e.g. "swift-honu". The hyphen
+keeps it apart from real riders' names, and it stays the same for that
+device until it's linked.
 
     GET /v1/live?riders=a,b&after=T  -> {now, riders: [...]}
 
@@ -206,8 +210,7 @@ def accept(db, body, sig_b64, now=None, changes=None):
     extras = _extras(req)
     ended = req.get("ended") is True
     p = db.execute("SELECT rider FROM people WHERE person = ?", (person,)).fetchone()
-    if not p or not p["rider"]:
-        raise Refused("this device isn't linked to a rider yet")
+    rider = p["rider"] if p and p["rider"] else guest_name(person)
     with db:
         db.execute("BEGIN IMMEDIATE")
         old = db.execute("SELECT person, ended, dest FROM live_sessions WHERE id = ?", (sid,)).fetchone()
@@ -215,7 +218,7 @@ def accept(db, body, sig_b64, now=None, changes=None):
             raise Refused("that session is taken")
         if not old:
             db.execute("INSERT INTO live_sessions(id, person, rider, spot, started) VALUES (?, ?, ?, ?, ?)",
-                       (sid, person, p["rider"], spot, started))
+                       (sid, person, rider, spot, started))
         db.executemany("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr) VALUES (?, ?, ?, ?, ?, ?)",
                        [(sid, *r) for r in rows])
         new = [m for m in msgs if not db.execute("SELECT 1 FROM live_messages WHERE session = ? AND id = ?",
@@ -240,6 +243,23 @@ def accept(db, body, sig_b64, now=None, changes=None):
     if msgs:
         out["messages"] = [m[0] for m in msgs]
     return out
+
+
+GUEST_WORDS = (
+    ["swift", "salty", "lucky", "sunny", "breezy", "steady", "bold", "quiet", "happy", "wild", "brave", "calm",
+     "eager", "flying", "gliding", "rolling", "misty", "golden", "silver", "teal", "coral", "sandy", "stormy", "windy",
+     "zippy", "jolly", "clever", "nimble", "plucky", "mellow", "frothy", "glassy"],
+    ["honu", "nai'a", "mano", "kohola", "ulua", "opihi", "iwa", "nene", "pueo", "moa", "heron", "tern",
+     "petrel", "gull", "otter", "seal", "dolphin", "orca", "marlin", "tuna", "wahoo", "mahi", "squid", "crab",
+     "ray", "eel", "shark", "whale", "puffin", "pelican", "albatross", "osprey"])
+
+
+def guest_name(person):
+    """A name for a device not linked to a rider, from its person hash
+    (hex): adjective-animal, the same every time."""
+    n = int(person[:8], 16)
+    adj, animal = GUEST_WORDS
+    return f"{adj[n % len(adj)]}-{animal[(n // len(adj)) % len(animal)]}".replace("'", "")
 
 
 def _prune(db, now):

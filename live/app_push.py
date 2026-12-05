@@ -272,7 +272,7 @@ def recipients(db, n):
     m = n.get("m")
     out = []
     for d in db.execute("SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN people p USING (person)"):
-        if d["own"] == s["rider"]:
+        if d["own"] == s["rider"] or d["person"] == s["person"]:  # a guest has no rider, only its device
             continue
         if m and d["help"] and (m["urgent"] or m["after_urgent"]):
             out.append(dict(d))  # help requests (and their answer) reach everyone, whatever they follow

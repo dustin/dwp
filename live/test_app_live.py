@@ -134,8 +134,13 @@ class LiveTest(unittest.TestCase):
 
     def test_refusals(self):
         b = Device()
-        with self.assertRaisesRegex(rv.Refused, "linked"):
-            lv.accept(self.db, *batch(b, range(3)), now=T0 + 3)
+        # Not linked: live anyway, as a made-up name that stays the same.
+        guest = "6B1D2C3E-1111-4222-8333-0000000000AA"
+        lv.accept(self.db, *batch(b, range(3), sid=guest), now=T0 + 3)
+        (r,) = lv.live(self.db, now=T0 + 4)["riders"]
+        name = lv.guest_name(rv.person_of(b.key)[0])
+        self.assertEqual(r["rider"], name)
+        self.assertRegex(name, r"^[a-z]+-[a-z]+$")
         link(self.db, b, "walter")
         lv.accept(self.db, *batch(self.a, range(3)), now=T0 + 3)
         with self.assertRaisesRegex(rv.Refused, "taken"):
