@@ -97,6 +97,7 @@ struct PhoneRunView: View {
                     ForEach(screens.screen.pages) { p in PhonePage(page: p, now: n).padding(.bottom, 36) }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
+                DestinationRow(windFrom: windFrom).buttonStyle(.plain)
                 HStack(spacing: 10) {
                     Button { outNow = true } label: {
                         Text("Out now").font(.headline).frame(maxWidth: .infinity, minHeight: 56)
@@ -116,10 +117,12 @@ struct PhoneRunView: View {
         .preferredColorScheme(.dark)
         .liveSheet(isPresented: $outNow)
         .sheet(isPresented: $messaging) {
-            QuickMessagesView(messages: quick.list).environmentObject(live).padding()
+            QuickMessagesView(messages: quick.list, windFrom: windFrom).environmentObject(live).padding()
                 .presentationDetents([.medium, .large])
         }
     }
+
+    private var windFrom: Int? { recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead?.dir } }
 
     private func liveText(_ date: Date) -> String {
         guard recorder.live else { return "Live off" }

@@ -10,7 +10,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.Gear
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.RunScreen
@@ -69,6 +71,21 @@ object RunPrefs {
             take(g)
         }
     }
+
+    /** The destination last picked on runs from beach `start` (#62): a run from there starts with it. */
+    fun destination(start: String): Destination? = destinations()[start]
+
+    /** null forgets it (they picked None). */
+    fun rememberDestination(start: String, d: Destination?) {
+        val m = destinations().toMutableMap()
+        if (d == null) m.remove(start) else m[start] = d
+        prefs.edit().putString("destinations", recJson.encodeToString(DEST_MAP, m)).apply()
+    }
+
+    private val DEST_MAP = MapSerializer(String.serializer(), Destination.serializer())
+
+    private fun destinations(): Map<String, Destination> =
+        prefs.getString("destinations", null)?.let { runCatching { recJson.decodeFromString(DEST_MAP, it) }.getOrNull() } ?: emptyMap()
 
     /** Gear from elsewhere (the phone, or a fetch). */
     fun take(g: Gear) {

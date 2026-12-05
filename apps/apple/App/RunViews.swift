@@ -95,7 +95,8 @@ struct RunView: View {
                 }
                 TabView(selection: $page) {
                     StopPage(locked: locked).tag(-2) // left of the pages, like Workout's controls
-                    QuickMessagesView(messages: prefs.messages, locked: locked).tag(-1)
+                    QuickMessagesView(messages: prefs.messages, locked: locked,
+                                      windFrom: recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead?.dir }).tag(-1)
                     ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
                         PageView(page: p, now: n).tag(i)
                     }

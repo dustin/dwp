@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -243,19 +244,36 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
             Text("Heading to: " + (h?.destination?.name ?: "not set"), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (picking) {
-            val options = remember(picking) { Beach.destinations(rec.lastFix?.let { it.lat to it.lon }, OutNow.beaches) }
+            // Nearest first, opened on the current one, else the nearest downwind (#62).
+            val here = rec.lastFix?.let { it.lat to it.lon }
+            val options = remember(picking) { Beach.destinations(here, OutNow.beaches) }
+            val windFrom = h?.spot?.let { feeds[it]?.lead?.dir }
+            val suggested = remember(picking) { Beach.downwind(here, Beach.toward(Recorder.course, windFrom), OutNow.beaches)?.name }
+            val list = rememberLazyListState()
+            LaunchedEffect(Unit) {
+                val i = options.indexOfFirst { it.name == (h?.destination?.name ?: suggested) }
+                if (i > 2) list.scrollToItem(i - 1) // a row above it in view (None is row 0)
+            }
             AlertDialog(
                 onDismissRequest = { picking = false },
                 title = { Text("Heading to") },
                 text = {
-                    LazyColumn {
+                    LazyColumn(state = list) {
                         item {
                             TextButton(onClick = { Recorder.setDestination(null); picking = false }) { Text("None") }
                         }
                         items(options.size) { i ->
                             val b = options[i]
-                            TextButton(onClick = { Recorder.setDestination(Destination(b)); picking = false }) {
-                                Text(b.name + if (b.name == h?.destination?.name) " ✓" else "")
+                            val far = here?.let { Geo.distance(Geo.meters(it.first, it.second, b.lat, b.lon)) }
+                            val marked = b.name == suggested
+                            TextButton(
+                                onClick = { Recorder.setDestination(Destination(b)); picking = false },
+                                modifier = Modifier.fillMaxWidth()
+                                    .background(if (marked) Color(0xFF1E3A5F) else Color.Transparent, RoundedCornerShape(8.dp)),
+                            ) {
+                                Text(b.name + if (b.name == h?.destination?.name) " ✓" else "", modifier = Modifier.weight(1f))
+                                Text(listOfNotNull(far?.let { "${it.first} ${it.second}" }, "downwind".takeIf { marked }).joinToString(" · "),
+                                    fontSize = 12.sp, color = Color.Gray)
                             }
                         }
                     }

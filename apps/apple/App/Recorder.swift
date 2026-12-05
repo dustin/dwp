@@ -238,8 +238,10 @@ final class Recorder: NSObject, ObservableObject {
     // MARK: - While running
 
     /// Where they mean to finish (#62): kept in the journal, sent to followers at once.
-    func setDestination(_ d: Destination?) {
+    /// `remember`: the rider picked it, so the next run from this beach starts with it.
+    func setDestination(_ d: Destination?, remember: Bool = true) {
         guard record != nil, record?.header.destination != d else { return }
+        if remember, let s = DestinationMemory.start(record?.fixes.first) { DestinationMemory.set(d, for: s) }
         record?.header.destination = d
         try? journal?.destination(d)
         objectWillChange.send()
@@ -277,6 +279,10 @@ final class Recorder: NSObject, ObservableObject {
         record?.fixes.append(f)
         stats.add(f)
         lastFix = f
+        if record?.fixes.count == 1, record?.header.destination == nil,
+           let s = DestinationMemory.start(f), let d = DestinationMemory.get(s) {
+            setDestination(d, remember: false)  // the one last picked on runs from here
+        }
         maxHaptic(at: f.t)
         if record?.header.spot == nil, let s = Spot.near(lat: f.lat, lon: f.lon) {
             record?.header.spot = s

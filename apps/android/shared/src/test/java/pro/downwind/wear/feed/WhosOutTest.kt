@@ -123,4 +123,18 @@ class WhosOutTest {
         assertEquals("1.8" to "km", Geo.distance(1834.0))
         assertEquals(0.0, Geo.bearing(20.0, -156.0, 21.0, -156.0), 0.01)
     }
+
+    @Test
+    fun downwindPick() {
+        // Heading west along the shore east of Kanaha: Kanaha is the one ahead.
+        val fixes = (0..60).map { Fix(t = it.toDouble(), lat = 20.905, lon = -156.415 - it * 1e-4) }
+        val c = Beach.course(fixes)!!
+        assertEquals(270.0, c, 2.0)
+        assertEquals("Kanaha", Beach.downwind(20.905 to -156.421, c, beaches)?.name)
+        assertEquals("Ka'a", Beach.downwind(20.9 to -156.444, c, beaches)?.name)
+        assertEquals(null, Beach.course(fixes.take(3)))
+        assertEquals(250.0, Beach.toward(null, 70))
+        assertEquals("Kanaha", Beach.startOf(Fix(t = 0.0, lat = 20.905, lon = -156.43), listOf(kaa, kanaha)))
+        assertEquals(null, Beach.startOf(fixes[0], listOf(kaa, kanaha)))
+    }
 }

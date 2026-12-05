@@ -14,6 +14,8 @@ struct QuickMessagesView: View {
     let messages: [QuickMessage]
     /// While Water Lock is on (watch): taps don't reach the page.
     var locked = false
+    /// Where the wind is from (the spot's station), for the downwind pick.
+    var windFrom: Int?
 
     static let undoFor = 5.0
     static let hold = 3.0
@@ -24,7 +26,7 @@ struct QuickMessagesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                DestinationRow(locked: locked)
+                DestinationRow(locked: locked, windFrom: windFrom)
                 Text("Message").font(.headline)
                 #if os(iOS)
                 if Pairing.watchLive {
@@ -113,11 +115,14 @@ struct QuickMessagesView: View {
     }
 }
 
-/// Where the rider means to finish (#62), on the Message page: followers see
-/// it with an ETA. A tap picks another, or none.
+/// Where the rider means to finish (#62), on the Message page and the
+/// phone's run screen: followers see it with an ETA. A run starts with the
+/// one last picked from the same beach; a tap lists the beaches nearest
+/// first, with the nearest one downwind marked and in view.
 struct DestinationRow: View {
     @ObservedObject private var recorder = Recorder.shared
     var locked = false
+    var windFrom: Int?
     @State private var picking = false
 
     /// On the phone while the watch shares the run: set it on the watch.
@@ -142,9 +147,12 @@ struct DestinationRow: View {
         }
         .disabled(locked || recorder.record == nil || watchIsLive)
         .sheet(isPresented: $picking) {
+            let here = recorder.position
             DestinationList(current: recorder.record?.header.destination,
-                            choices: Beach.destinations(near: recorder.position),
-                            here: recorder.position) { d in
+                            choices: Beach.destinations(near: here),
+                            suggested: Beach.downwind(near: here, toward: Beach.toward(
+                                course: Beach.course(recorder.record?.fixes ?? []), windFrom: windFrom))?.name,
+                            here: here) { d in
                 recorder.setDestination(d)
                 picking = false
             }
@@ -155,24 +163,35 @@ struct DestinationRow: View {
 private struct DestinationList: View {
     let current: Destination?
     let choices: [Beach]
+    /// The nearest beach downwind: marked, and scrolled to.
+    let suggested: String?
     let here: (lat: Double, lon: Double)?
     let pick: (Destination?) -> Void
 
     var body: some View {
-        List {
-            Button { pick(nil) } label: { row("None", nil, current == nil) }
-            ForEach(choices, id: \.name) { b in
-                Button { pick(Destination(b)) } label: {
-                    row(b.name, here.map { Geo.meters($0.lat, $0.lon, b.lat, b.lon) }, current?.name == b.name)
+        ScrollViewReader { scroll in
+            List {
+                Button { pick(nil) } label: { row("None", nil, current == nil) }
+                ForEach(choices, id: \.name) { b in
+                    Button { pick(Destination(b)) } label: {
+                        row(b.name, here.map { Geo.meters($0.lat, $0.lon, b.lat, b.lon) }, current?.name == b.name,
+                            downwind: b.name == suggested)
+                    }
+                    .id(b.name)
+                    .listRowBackground(b.name == suggested ? Color.accentColor.opacity(0.3) : nil)
                 }
             }
+            .onAppear { if let s = current?.name ?? suggested { scroll.scrollTo(s, anchor: .center) } }
         }
         .navigationTitle("Heading to")
     }
 
-    private func row(_ name: String, _ m: Double?, _ on: Bool) -> some View {
+    private func row(_ name: String, _ m: Double?, _ on: Bool, downwind: Bool = false) -> some View {
         HStack {
-            Text(name)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(name)
+                if downwind { Text("Downwind").font(.caption2).foregroundStyle(.secondary) }
+            }
             Spacer()
             if let m {
                 let (n, u) = Geo.distance(m)

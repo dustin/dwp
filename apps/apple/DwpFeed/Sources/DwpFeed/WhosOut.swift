@@ -297,6 +297,63 @@ extension Beach {
         guard let near = beaches.min(by: { d($0) < d($1) }) else { return [] }
         return beaches.filter { $0.region == near.region }.sorted { d($0) < d($1) }
     }
+
+    /// The way a rider is going: from where they were a minute before the
+    /// last fix to it, once they've moved 50 m.
+    public static func course(_ fixes: [Fix]) -> Double? {
+        guard let b = fixes.last, let a = fixes.last(where: { b.t - $0.t >= 60 }) ?? fixes.first,
+              Geo.meters(a.lat, a.lon, b.lat, b.lon) >= 50 else { return nil }
+        return Geo.bearing(a.lat, a.lon, b.lat, b.lon)
+    }
+
+    /// Which way is downwind: the way they're going, else away from the wind.
+    public static func toward(course: Double?, windFrom: Int?) -> Double? {
+        course ?? windFrom.map { Double(($0 + 180) % 360) }
+    }
+
+    /// The destination to pick first (#62): the nearest beach ahead going
+    /// `toward` (within 50°, over 500 m off) in the region of the nearest.
+    public static func downwind(near here: (lat: Double, lon: Double)?, toward: Double?,
+                                beaches: [Beach] = Beach.all) -> Beach? {
+        guard let here, let toward else { return nil }
+        let d = { (b: Beach) in Geo.meters(here.lat, here.lon, b.lat, b.lon) }
+        guard let near = beaches.min(by: { d($0) < d($1) }) else { return nil }
+        return beaches.filter { b in
+            guard b.region == near.region, d(b) > 500 else { return false }
+            let off = abs((Geo.bearing(here.lat, here.lon, b.lat, b.lon) - toward + 540)
+                .truncatingRemainder(dividingBy: 360) - 180)
+            return off <= 50
+        }.min { d($0) < d($1) }
+    }
+}
+
+/// The destination last picked on runs from each beach (#62): a run from
+/// there starts with it.
+public enum DestinationMemory {
+    static let key = "destinationByStart"
+
+    /// The beach a run starts from: the nearest to its first fix, within 2 km.
+    public static func start(_ f: Fix?, beaches: [Beach] = Beach.all) -> String? {
+        guard let f else { return nil }
+        let d = { (b: Beach) in Geo.meters(f.lat, f.lon, b.lat, b.lon) }
+        guard let b = beaches.min(by: { d($0) < d($1) }), d(b) <= 2000 else { return nil }
+        return b.name
+    }
+
+    public static func get(_ start: String, defaults: UserDefaults = .standard) -> Destination? {
+        all(defaults)[start]
+    }
+
+    /// nil forgets it (they picked None).
+    public static func set(_ d: Destination?, for start: String, defaults: UserDefaults = .standard) {
+        var m = all(defaults)
+        m[start] = d
+        if let data = try? JSONEncoder().encode(m) { defaults.set(data, forKey: key) }
+    }
+
+    static func all(_ defaults: UserDefaults) -> [String: Destination] {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([String: Destination].self, from: $0) } ?? [:]
+    }
 }
 
 public enum Geo {

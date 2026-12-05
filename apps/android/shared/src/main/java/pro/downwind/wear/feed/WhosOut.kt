@@ -281,6 +281,36 @@ data class Beach(val name: String, val region: String? = null, val lat: Double, 
             return beaches.filter { it.region == near.region }.sortedBy(d)
         }
 
+        /** The way a rider is going: from where they were a minute before the last fix to it, once they've moved 50 m. */
+        fun course(fixes: List<Fix>): Double? {
+            val b = fixes.lastOrNull() ?: return null
+            val a = fixes.lastOrNull { b.t - it.t >= 60 } ?: fixes.first()
+            if (Geo.meters(a.lat, a.lon, b.lat, b.lon) < 50) return null
+            return Geo.bearing(a.lat, a.lon, b.lat, b.lon)
+        }
+
+        /** Which way is downwind: the way they're going, else away from the wind. */
+        fun toward(course: Double?, windFrom: Int?): Double? = course ?: windFrom?.let { ((it + 180) % 360).toDouble() }
+
+        /** The destination to pick first (#62): the nearest beach ahead going `toward` (within 50°, over 500 m off) in the region of the nearest. */
+        fun downwind(here: Pair<Double, Double>?, toward: Double?, beaches: List<Beach>): Beach? {
+            here ?: return null
+            toward ?: return null
+            val d = { b: Beach -> Geo.meters(here.first, here.second, b.lat, b.lon) }
+            val near = beaches.minByOrNull(d) ?: return null
+            return beaches.filter { b ->
+                if (b.region != near.region || d(b) <= 500) return@filter false
+                abs(((Geo.bearing(here.first, here.second, b.lat, b.lon) - toward + 540) % 360) - 180) <= 50
+            }.minByOrNull(d)
+        }
+
+        /** The beach a run starts from (#62): the nearest to its first fix, within 2 km. */
+        fun startOf(f: Fix?, beaches: List<Beach>): String? {
+            f ?: return null
+            val d = { b: Beach -> Geo.meters(f.lat, f.lon, b.lat, b.lon) }
+            return beaches.minByOrNull(d)?.takeIf { d(it) <= 2000 }?.name
+        }
+
         /**
          * "passing Ka'a" (moving, within 250 m), "at Ka'a" (stopped there),
          * else the distance and direction from the nearest beach, "1.2 km SW

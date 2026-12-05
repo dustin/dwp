@@ -73,6 +73,7 @@ import pro.downwind.wear.feed.RunText
 import pro.downwind.wear.feed.Slot
 import pro.downwind.wear.feed.FieldShown
 import pro.downwind.wear.feed.GearName
+import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Upload
@@ -234,7 +235,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>) {
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { i ->
-            if (i == 0) StopPage(rec) else PageView(screen.pages[i - 1], n)
+            if (i == 0) StopPage(rec, lead?.dir) else PageView(screen.pages[i - 1], n)
         }
         top?.let {
             Text(
@@ -341,14 +342,24 @@ private fun Cell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier) {
 
 /** Hold the ring for 2 s to stop; letting go early keeps recording. */
 @Composable
-private fun StopPage(rec: Recorder.State) {
+private fun StopPage(rec: Recorder.State, windFrom: Int?) {
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val live = rec.header?.live ?: false
     var picking by remember { mutableStateOf(false) }
+    val list = rememberScalingLazyListState()
+    val here = rec.lastFix?.let { it.lat to it.lon }
+    val choices = if (picking) Beach.destinations(here, OutNow.beaches) else emptyList()
+    val suggested = if (picking) Beach.downwind(here, Beach.toward(Recorder.course, windFrom), OutNow.beaches)?.name else null
+    // Open on the current one, else the nearest downwind (items before the beaches: ring, note, Live, Heading to, None).
+    LaunchedEffect(picking) {
+        if (!picking) return@LaunchedEffect
+        val i = choices.indexOfFirst { it.name == (rec.header?.destination?.name ?: suggested) }
+        if (i >= 0) list.animateScrollToItem(5 + i)
+    }
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
-        state = rememberScalingLazyListState(),
+        state = list,
         horizontalAlignment = Alignment.CenterHorizontally,
         contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 24.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -413,11 +424,15 @@ private fun StopPage(rec: Recorder.State) {
                     colors = ChipDefaults.secondaryChipColors(),
                 )
             }
-            items(Beach.destinations(rec.lastFix?.let { it.lat to it.lon }, OutNow.beaches)) { b ->
+            items(choices) { b ->
+                val far = here?.let { Geo.distance(Geo.meters(it.first, it.second, b.lat, b.lon)) }?.let { "${it.first} ${it.second}" }
+                val sub = listOfNotNull(far, "downwind".takeIf { b.name == suggested }).joinToString(" · ").takeIf { it.isNotEmpty() }
                 Chip(
                     onClick = { Recorder.setDestination(Destination(b)); picking = false },
                     label = { Text(b.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    colors = if (b.name == dest?.name) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                    secondaryLabel = if (sub != null) ({ Text(sub, maxLines = 1) }) else null,
+                    colors = if (b.name == dest?.name || (dest == null && b.name == suggested)) ChipDefaults.primaryChipColors()
+                        else ChipDefaults.secondaryChipColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

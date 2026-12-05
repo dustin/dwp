@@ -40,6 +40,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.Beat
 import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.Fix
@@ -148,6 +149,10 @@ object Recorder {
     // Only touched on the recorder thread.
     private var header: RunHeader? = null
     private val fixes = ArrayList<Fix>()
+
+    /** The way they're going lately (Beach.course), for the downwind destination pick. */
+    @Volatile var course: Double? = null
+        private set
     private val beats = ArrayList<Beat>()
     private var stats = RunStats(0.0)
     private var journal: Journal? = null
@@ -292,10 +297,12 @@ object Recorder {
     // While running
 
     /** Where they mean to finish (#62): kept in the journal, sent to followers at once. */
-    fun setDestination(d: Destination?) {
+    fun setDestination(d: Destination?, remember: Boolean = true) {
         scope.launch {
             val h = header ?: return@launch
             if (h.destination == d) return@launch
+            // The rider picked it: the next run from this beach starts with it.
+            if (remember) Beach.startOf(fixes.firstOrNull(), OutNow.beaches)?.let { RunPrefs.rememberDestination(it, d) }
             header = h.copy(destination = d)
             note { journal?.destination(d) }
             state.update { it.copy(header = header) }
@@ -383,6 +390,11 @@ object Recorder {
         note { journal?.append(f) }
         fixes += f
         stats.add(f)
+        course = Beach.course(fixes.takeLast(150))
+        if (fixes.size == 1 && header?.destination == null) {
+            // The one last picked on runs from here.
+            Beach.startOf(f, OutNow.beaches)?.let(RunPrefs::destination)?.let { setDestination(it, remember = false) }
+        }
         maxTap(f.t)
         val h = header
         if (h != null && h.spot == null) {

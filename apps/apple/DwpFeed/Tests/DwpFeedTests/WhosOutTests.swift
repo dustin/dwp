@@ -190,4 +190,24 @@ extension LiveTrailsTests {
         t.ended = 20
         XCTAssertEqual(t.place(speed: 6, beaches: [kaa, harbor]), "Landed at Ka'a")
     }
+
+    func testDownwindPickAndMemory() {
+        // Heading west along the shore east of Kanaha: Kanaha is the one ahead.
+        let fixes = (0...60).map { Fix(t: Double($0), lat: 20.905, lon: -156.415 - Double($0) * 1e-4) }
+        let c = Beach.course(fixes)
+        XCTAssertEqual(c ?? 0, 270, accuracy: 2)
+        let here = (lat: 20.905, lon: -156.421)
+        XCTAssertEqual(Beach.downwind(near: here, toward: c, beaches: [kaa, kanaha, harbor])?.name, "Kanaha")
+        XCTAssertEqual(Beach.downwind(near: (20.9, -156.444), toward: c, beaches: [kaa, kanaha, harbor])?.name, "Ka'a")
+        XCTAssertNil(Beach.course(Array(fixes.prefix(3))))  // hasn't gone 50 m
+        XCTAssertEqual(Beach.toward(course: nil, windFrom: 70), 250)
+        let d = UserDefaults(suiteName: "dest-test")!
+        d.removePersistentDomain(forName: "dest-test")
+        XCTAssertEqual(DestinationMemory.start(Fix(t: 0, lat: 20.905, lon: -156.43), beaches: [kaa, kanaha]), "Kanaha")
+        XCTAssertNil(DestinationMemory.start(fixes[0], beaches: [kaa, kanaha]))  // over 2 km from any
+        DestinationMemory.set(Destination(kaa), for: "Kanaha", defaults: d)
+        XCTAssertEqual(DestinationMemory.get("Kanaha", defaults: d)?.name, "Ka'a")
+        DestinationMemory.set(nil, for: "Kanaha", defaults: d)
+        XCTAssertNil(DestinationMemory.get("Kanaha", defaults: d))
+    }
 }
