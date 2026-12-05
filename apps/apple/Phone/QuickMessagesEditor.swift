@@ -22,37 +22,51 @@ final class QuickMessagesStore: ObservableObject {
     }
 }
 
-/// You page > Messages: edit, reorder, add and remove; urgent or not.
+/// You page > Messages: the everyday messages (edit, reorder, add, remove)
+/// and, apart from them, the urgent one (Need help): its words can change,
+/// but it stays, last on the watch, hold to send.
 struct QuickMessagesEditor: View {
     @ObservedObject private var store = QuickMessagesStore.shared
     @State private var adding = ""
 
+    private var plain: [QuickMessage] { store.list.filter { !$0.urgent } }
+    private var urgent: [QuickMessage] { store.list.filter(\.urgent) }
+
     var body: some View {
         Form {
             Section {
-                ForEach($store.list) { $m in
-                    VStack(alignment: .leading, spacing: 4) {
-                        // Spaces stay while typing; LiveSender trims when it sends.
-                        TextField("Message", text: Binding(get: { m.text }, set: {
-                            m.text = String($0.filter { !$0.isNewline }.prefix(QuickMessage.maxLength))
-                        }))
-                            .foregroundStyle(m.urgent ? .red : .primary)
-                        Toggle("Urgent", isOn: $m.urgent).font(.footnote)
+                ForEach(plain) { m in field(m) }
+                    .onDelete { gone in
+                        var p = plain
+                        p.remove(atOffsets: gone)
+                        set(plain: p)
                     }
-                }
-                .onDelete { store.list.remove(atOffsets: $0) }
-                .onMove { store.list.move(fromOffsets: $0, toOffset: $1) }
+                    .onMove { from, to in
+                        var p = plain
+                        p.move(fromOffsets: from, toOffset: to)
+                        set(plain: p)
+                    }
                 HStack {
                     TextField("Add a message", text: $adding)
                         .onSubmit(add)
                     Button("Add", action: add).disabled(QuickMessage.clean(adding).isEmpty)
                 }
+            } header: {
+                Text("Messages")
             } footer: {
                 Text("""
                 Send one from the Messages page on your watch, or the run screen here, while a run records. \
-                It shows next to you on the live maps, and people who follow you get a notification. \
-                Urgent messages need a hold, alert everyone with the app and keep you red on the maps \
-                until your next message. They alert friends, not 911.
+                It shows next to you on the live maps for 15 minutes, and people who follow you get a notification.
+                """)
+            }
+            Section {
+                ForEach(urgent) { m in field(m).foregroundStyle(.red) }
+            } header: {
+                Text("Asking for help")
+            } footer: {
+                Text("""
+                Needs a 3 second hold. Alerts everyone with the app, even people who don't follow you, \
+                and keeps you red on the maps until your next message. It alerts friends, not 911.
                 """)
             }
             Section {
@@ -61,12 +75,31 @@ struct QuickMessagesEditor: View {
         }
         .navigationTitle("Messages")
         .toolbar { EditButton() }
+        .onAppear {
+            // A list from before this editor may have no urgent message left.
+            if urgent.isEmpty, let help = QuickMessage.starting.first(where: \.urgent) { store.list.append(help) }
+        }
+    }
+
+    /// A message's words, edited in place. Spaces stay while typing;
+    /// LiveSender trims when it sends.
+    private func field(_ m: QuickMessage) -> some View {
+        TextField("Message", text: Binding(
+            get: { store.list.first { $0.id == m.id }?.text ?? "" },
+            set: { new in
+                guard let i = store.list.firstIndex(where: { $0.id == m.id }) else { return }
+                store.list[i].text = String(new.filter { !$0.isNewline }.prefix(QuickMessage.maxLength))
+            }))
+    }
+
+    private func set(plain p: [QuickMessage]) {
+        store.list = p + urgent
     }
 
     private func add() {
         let text = QuickMessage.clean(adding)
         guard !text.isEmpty else { return }
-        store.list.append(QuickMessage(text: text))
+        set(plain: plain + [QuickMessage(text: text)])
         adding = ""
     }
 }
