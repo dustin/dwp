@@ -2,7 +2,8 @@
 """The beaches from db/beach-sources.txt as the watch's place names ("passing Ka'a"):
 name, region and a center point per beach, written to
 DwpFeed/Sources/DwpFeed/Resources/beaches.json (the Android apps read the
-same file) and web/lib/data/beaches.json (the follow page). Rerun after
+same file) and web/lib/data/beaches.json (the follow page) and live/beaches.json
+(dwp-live-replay --dest). Rerun after
 changing the beaches (or with sources as arguments):
     apps/apple/beaches-json
 """
@@ -25,7 +26,8 @@ for name, region, wkt in kml.beaches(sys.argv[1:] or None):
     out.append({"name": name, "region": region, "lat": round(lat, 5), "lon": round(lon, 5)})
 
 for dest in (here / "DwpFeed" / "Sources" / "DwpFeed" / "Resources" / "beaches.json",
-             root / "web" / "lib" / "data" / "beaches.json"):
+             root / "web" / "lib" / "data" / "beaches.json",
+             root / "live" / "beaches.json"):  # dwp-live-replay --dest
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(out, ensure_ascii=False, indent=0) + "\n")
     print(f"{len(out)} beaches -> {dest.relative_to(root)}")

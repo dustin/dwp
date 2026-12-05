@@ -62,6 +62,18 @@ class ReplayTest(unittest.TestCase):
         live = lv.live(db, now=again["last"] + 1)["riders"][0]
         self.assertEqual(live["replay"]["of"], "gpx:run.gpx")
 
+    def test_destinations_and_a_change(self):
+        self.run_tool("play", self.gpx, "--rider", "dustin", "--dest", "wailea", "--dest", "Ulua@0.1")
+        db = rv.connect(self.path)
+        s = db.execute("SELECT * FROM live_sessions").fetchone()
+        self.assertEqual((s["dest"], s["dest_seq"]), ("Ulua", 1))  # Wailea from the start, Ulua 6 s in
+        import app_push as ap
+        (n,) = [n for n in ap.due(db, s["dest_at"] + 1) if n["kind"] == "destination"]
+        self.assertTrue(n["skip"])  # the replay ended (the tool's clock races ahead); live it would send
+        self.assertEqual(ap.message(db, n)["title"], "Replay: Dustin is heading to Ulua")
+        with self.assertRaises(SystemExit):
+            self.run_tool("play", self.gpx, "--rider", "dustin", "--dest", "Kam")  # Kam I, II, III
+
     def test_together_on_one_clock(self):
         later = os.path.join(self.dir.name, "later.gpx")
         with open(later, "w") as f:

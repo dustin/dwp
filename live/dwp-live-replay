@@ -18,6 +18,13 @@ run, marked as a replay everywhere (app_live.py, `replay`).
         --skip 10     start 10 minutes in
         --spot maliko where it is (kihei, maliko); a GPX's is guessed from
                       where it starts
+        --dest Wailea --dest Ulua@40
+                      where the rider says they're headed (dwp #62): a beach
+                      (a unique start of its name is enough), from the start,
+                      or @N minutes into the run (the run's own time, not
+                      the replay's) to change it then; rider:Beach@N with
+                      several runs. A change mid-run notifies like one
+                      from the app (to devices that take replays).
 
 It writes straight into the log (--db, by default dwp-api's on aws1), at the
 run's own pace. Ctrl-C ends the replay there.
@@ -40,6 +47,7 @@ from datetime import datetime
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import app_live  # noqa: E402
+import json  # noqa: E402
 import run_events  # noqa: E402
 
 DB = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "dwp-api", "events.sqlite")
@@ -48,6 +56,39 @@ TICK = 1.0
 # Runs on downwind.pro: a rider's run page, and where its track is published (db/publish).
 RUN_PAGE = re.compile(r"^https?://(?:([a-z][a-z0-9-]*)\.)?downwind\.pro/run(?:\.html)?\?(.*)$")
 TRACKS = "https://d2qwe1xndvncw9.cloudfront.net/runs/rider%3D{rider}/dwid%3D{id}/data.csv"
+
+
+# The beaches by name and center (apps/apple/beaches-json writes this copy).
+BEACHES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "beaches.json")
+
+
+def beach(name):
+    """The beach a --dest names: exactly (any case), else the one whose name starts so."""
+    with open(BEACHES) as f:
+        beaches = json.load(f)
+    key = name.casefold()
+    found = [b for b in beaches if b["name"].casefold() == key] or \
+        [b for b in beaches if b["name"].casefold().startswith(key)]
+    if len(found) != 1:
+        opts = f": {', '.join(b['name'] for b in found)}" if found else ""
+        sys.exit(f"dwp-live-replay: {'no' if not found else 'more than one'} beach called {name}{opts}")
+    return found[0]
+
+
+def dests(specs, riders):
+    """{rider: [(minutes, beach)]} from --dest [rider:]Beach[@minutes]."""
+    out = {}
+    for spec in specs:
+        who, _, rest = spec.rpartition(":") if ":" in spec and spec.split(":", 1)[0].lower() in riders else ("", "", spec)
+        name, _, mins = rest.rpartition("@") if "@" in rest else (rest, "", "0")
+        try:
+            m = float(mins)
+        except ValueError:
+            sys.exit(f"dwp-live-replay: --dest {spec}: minutes after @ are a number")
+        if not who and len(riders) > 1:
+            sys.exit(f"dwp-live-replay: --dest {spec}: say whose, as rider:{rest}")
+        out.setdefault((who or riders[0]).lower(), []).append((m, beach(name.strip())))
+    return {r: sorted(v, key=lambda x: x[0]) for r, v in out.items()}
 
 
 def hst(t):
@@ -150,7 +191,15 @@ def guess_spot(pts):
     return "maliko" if lat > 20.85 else "kihei"
 
 
-def play(db, tracks, speed=1.0, skip=0.0):
+def set_dest(db, sid, b, change):
+    """Point session sid at beach b; a change mid-run counts up dest_seq,
+    which app_push notifies on, as app_live.accept does."""
+    db.execute("UPDATE live_sessions SET dest = ?, dest_lat = ?, dest_lon = ?" +
+               (", dest_seq = coalesce(dest_seq, 0) + 1, dest_at = ?" if change else "") + " WHERE id = ?",
+               (b["name"], b["lat"], b["lon"], *((time.time(),) if change else ()), sid))
+
+
+def play(db, tracks, speed=1.0, skip=0.0, plan=None):
     """Replay tracks [(rider, spot, of, orig_started, pts)] together on one
     clock: the earliest point is now, and every run keeps its place against
     the others, so runs ridden together look as they did live. A run that
@@ -169,7 +218,11 @@ def play(db, tracks, speed=1.0, skip=0.0):
             sid = str(uuid.uuid4()).upper()
             db.execute("INSERT INTO live_sessions(id, person, rider, spot, started, replay_of, replay_started)"
                        " VALUES (?, ?, ?, ?, ?, ?, ?)", (sid, REPLAYER, rider, spot, at(pts[0][0]), of, orig))
-            runs.append({"sid": sid, "rider": rider, "pts": pts, "i": 0})
+            # Destinations by when in the run: what's due by the first point is there from the start.
+            todo = [(orig + m * 60, b) for m, b in (plan or {}).get(rider, [])]
+            while todo and todo[0][0] <= pts[0][0]:
+                set_dest(db, sid, todo.pop(0)[1], change=False)
+            runs.append({"sid": sid, "rider": rider, "pts": pts, "i": 0, "dests": todo})
     end = max(r["pts"][-1][0] for r in runs)
     riders = ",".join(dict.fromkeys(r["rider"] for r in runs))
     for (rider, _, of, orig, pts), r in zip(tracks, runs):
@@ -186,6 +239,10 @@ def play(db, tracks, speed=1.0, skip=0.0):
                         t, lat, lon, spd, hr = pts[r["i"]]
                         batch.append((r["sid"], at(t), lat, lon, spd, hr))
                         r["i"] += 1
+                    while r["dests"] and r["dests"][0][0] <= due and r["i"] < len(pts):
+                        b = r["dests"].pop(0)[1]
+                        set_dest(db, r["sid"], b, change=True)
+                        print(f"  {r['rider']} now heading to {b['name']}", flush=True)
                     if batch:
                         db.executemany("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr)"
                                        " VALUES (?, ?, ?, ?, ?, ?)", batch)
@@ -219,6 +276,8 @@ def main(argv=None):
     pl.add_argument("--spot", choices=app_live.SPOTS)
     pl.add_argument("--speed", type=float, default=1.0)
     pl.add_argument("--skip", type=float, default=0.0, help="minutes into the replay to start")
+    pl.add_argument("--dest", action="append", default=[],
+                    help="[rider:]Beach[@minutes into the run]: where they're headed, and when it changes")
     argv = sys.argv[1:] if argv is None else argv
     if not {"list", "play"} & set(argv):
         first = next((i for i, x in enumerate(argv) if RUN_PAGE.match(x)), None)
@@ -255,7 +314,7 @@ def main(argv=None):
     seen = [t[0] for t in tracks]
     if len(set(seen)) < len(seen):
         sys.exit("dwp-live-replay: one run per rider (the follow page shows a rider's latest run only)")
-    play(db, tracks, a.speed, a.skip * 60)
+    play(db, tracks, a.speed, a.skip * 60, dests(a.dest, seen))
 
 
 if __name__ == "__main__":

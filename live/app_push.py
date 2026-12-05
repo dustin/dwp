@@ -34,7 +34,8 @@ What gets sent, checked every TICK seconds by the sender thread in dwp-api:
   Replays send none.
 - destination: a rider sets or changes where they're headed during a run
   (dwp #62), to the same devices as a plain message, with the ETA when
-  there is one. Only the latest change; replays and ended runs send none.
+  there is one. Only the latest change; ended runs send none, and a replay's
+  (dwp-live-replay --dest) goes to devices that take replays.
 - never to the rider's own devices. Replays say they're replays, and the
   restart rule leaves them out (Dustin, for testing): each replay's start and
   end notify at once, and real runs and replays never carry each other on.
@@ -205,7 +206,7 @@ def due(db, now=None):
                            " AND NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id"
                            " AND p.kind = 'destination:' || s.dest_seq)").fetchall():
         out.append({"kind": "destination", "s": sess, "at": sess["dest_at"],
-                    "skip": sess["replay_of"] is not None or sess["ended"] is not None or sess["dest_at"] < now - LATE})
+                    "skip": sess["ended"] is not None or sess["dest_at"] < now - LATE})
     return out
 
 
@@ -247,7 +248,7 @@ def message(db, n):
             body += f" {e['km']:.1f} km, about {round(e['minutes'])} min at the current speed."
         elif e:
             body += f" {e['km']:.1f} km away."
-        return {"title": f"{who} is heading to {s['dest']}", "body": body + " Tap for the map.", "data": data}
+        return {"title": f"{'Replay: ' if replay else ''}{who} is heading to {s['dest']}", "body": body + " Tap for the map.", "data": data}
     if n["kind"] == "started":
         if replay:
             return {"title": f"Replay: {who}'s run{where}", "body": "Playing again now. Tap to watch.", "data": data}
