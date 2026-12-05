@@ -69,7 +69,7 @@ ID = re.compile(r"^[0-9A-Za-z-]{8,64}$")
 SPOTS = ("kihei", "maliko")
 ACTIVE = 15 * 60          # no point for this long: not live any more
 FINISH_SHOWN = 60 * 60    # an ended or quiet run stays on the page this long (#59)
-ETA_WINDOW = 150          # seconds of track the ETA's closing speed comes from (#62)
+ETA_WINDOW = 30           # seconds of track the ETA's closing speed comes from (#62): short, so foiling vs down shows at once
 MAX_NAME = 100            # characters in a foil, board or destination name
 LIVE_KEEP = 2 * 86400     # then its points are dropped
 MAX_AHEAD = 120           # device clocks run a little fast
@@ -315,7 +315,7 @@ def eta(db, sid, dest):
                        (sid, last["t"] - ETA_WINDOW)).fetchone()
     to_go = _metres(last, {"lat": dest["lat"], "lon": dest["lon"]})
     out = {"km": round(to_go / 1000, 2), "kmh": None, "minutes": None}
-    if first and last["t"] - first["t"] >= 30:
+    if first and last["t"] - first["t"] >= 15:
         closing = (_metres(first, {"lat": dest["lat"], "lon": dest["lon"]}) - to_go) / (last["t"] - first["t"])
         out["kmh"] = round(closing * 3.6, 1)
         if closing > 0.3:  # about 1 km/h: slower than that isn't getting there
