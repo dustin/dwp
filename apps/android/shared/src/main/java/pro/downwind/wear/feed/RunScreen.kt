@@ -77,8 +77,9 @@ data class RunScreen(val pages: List<RunPage>, val maxHaptic: Boolean = false) {
     companion object {
         val standard = RunScreen(
             listOf(
-                RunPage.of(PageLayout.FOUR, Field.DURATION, Field.HEART_RATE, Field.SPEED, Field.MAX_SPEED5),
-                RunPage.of(PageLayout.THREE, Field.DISTANCE, Field.WIND, Field.LIVE),
+                // Dustin's own pages (2026-12-05): the numbers, then the radar.
+                RunPage.of(PageLayout.FOUR, Field.DURATION, Field.HEART_RATE, Field.MAX_SPEED5, Field.DISTANCE),
+                RunPage.of(PageLayout.RADAR),
             ),
         )
     }

@@ -172,8 +172,9 @@ public struct RunScreen: Codable, Sendable, Equatable {
     }
 
     public static let standard = RunScreen(pages: [
-        RunPage(.four, [.duration, .heartRate, .speed, .maxSpeed5]),
-        RunPage(.three, [.distance, .wind, .live]),
+        // Dustin's own pages (2026-12-05): the numbers, then the radar.
+        RunPage(.four, [.duration, .heartRate, .maxSpeed5, .distance]),
+        RunPage(.radar, []),
     ])
 }
 
