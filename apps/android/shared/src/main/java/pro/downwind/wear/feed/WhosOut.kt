@@ -17,7 +17,12 @@ import kotlin.math.sin
 
 /** GET /v1/live: {now, riders: [{rider, session, spot, started, last, ended, points: [[t, lat, lon, spd, hr], ...]}]}. */
 @Serializable
-data class LiveFeed(val now: Double, val riders: List<Session> = emptyList()) {
+data class LiveFeed(
+    val now: Double,
+    val riders: List<Session> = emptyList(),
+    /** Escorts live now (#68, Escorts.kt); null from an older dwp-api. */
+    val escorts: List<Escort>? = null,
+) {
     @Serializable
     data class Session(
         val rider: String,
@@ -116,6 +121,8 @@ data class OutBoard(
     val after: Double = 0.0,
     /** Server time of the last poll. */
     val asOf: Double? = null,
+    /** Escorts out (#68), each at its latest point. */
+    val escorts: List<OutEscort> = emptyList(),
 ) {
     companion object {
         const val KEEP = 90.0 // seconds of points kept per rider
@@ -147,7 +154,12 @@ data class OutBoard(
             after = maxOf(after, r.latest?.t ?: 0.0)
             if (r.latest != null) r else null
         }
-        return OutBoard(next, after, feed.now)
+        val es = feed.escorts?.mapNotNull { e ->
+            val at = e.latest ?: escorts.firstOrNull { it.escort.session == e.session }?.at
+            at?.let { OutEscort(e.trimmed, it) }
+        } ?: escorts
+        es.forEach { after = maxOf(after, it.at.t) }
+        return OutBoard(next, after, feed.now, es)
     }
 
     /**

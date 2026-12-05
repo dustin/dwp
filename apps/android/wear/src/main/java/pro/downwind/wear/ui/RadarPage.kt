@@ -46,6 +46,7 @@ fun RadarPage(n: RunNow) {
             }
             Column(Modifier.padding(horizontal = 14.dp).padding(bottom = 36.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 n.nearby.forEach { r -> OutRowView(r, n.heading) {} }
+                n.escorts.forEach { e -> EscortRowView(e) }
             }
         }
     }
@@ -73,6 +74,23 @@ private fun RadarDial(n: RunNow, modifier: Modifier) {
                 if (n.heading == null) drawText("N", c.x, c.y - r - 2.dp.toPx(), label)
             }
             drawPath(arrowPath(c, 12.dp.toPx(), 15.dp.toPx()), Color.White)
+            // Escorts (#68): their icon, placed like a rider, under the riders.
+            val icon = android.graphics.Paint().apply {
+                textSize = 15.sp.toPx()
+                isAntiAlias = true
+                textAlign = android.graphics.Paint.Align.CENTER
+            }
+            n.escorts.forEach { e ->
+                val m = e.meters ?: return@forEach
+                val b = e.bearing ?: return@forEach
+                val d = Radar.dot(m, b, n.heading, outer)
+                val p = Offset(c.x + (d.x * r).toFloat(), c.y + (d.y * r).toFloat())
+                icon.alpha = if (e.age > Radar.HOLLOW_AFTER) 128 else 255
+                drawContext.canvas.nativeCanvas.apply {
+                    drawText(e.escort.icon, p.x, p.y + 5.dp.toPx(), icon)
+                    if (d.edge) Geo.distance(m).let { drawText("${it.first} ${it.second}", p.x, p.y + 17.dp.toPx(), label) }
+                }
+            }
             riders.reversed().forEach { row ->
                 val m = row.meters ?: return@forEach
                 val b = row.bearing ?: return@forEach

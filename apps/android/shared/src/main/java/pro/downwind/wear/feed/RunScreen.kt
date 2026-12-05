@@ -104,6 +104,8 @@ data class RunNow(
     val zone: ZoneId = ZoneId.systemDefault(),
     /** Other riders out, nearest first, and which way the watch faces (degrees from true north). */
     val nearby: List<OutRow> = emptyList(),
+    /** Escorts nearby (#68), nearest first: on the radar, not in the Near field. */
+    val escorts: List<EscortRow> = emptyList(),
     val heading: Double? = null,
     /** When riders nearby last came in (epoch seconds), and whether the last try failed. */
     val nearbyAt: Double? = null,

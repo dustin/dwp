@@ -89,6 +89,12 @@
             android:foregroundServiceType="location" />
 
         <!-- Live run alerts and FCM tokens (LiveAlerts.kt). -->
+        <!-- Escort mode (#68, Escort.kt): sharing position with the screen off. -->
+        <service
+            android:name=".EscortService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+
         <service
             android:name=".LiveAlertService"
             android:exported="false">

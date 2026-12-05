@@ -137,4 +137,27 @@ class WhosOutTest {
         assertEquals("Kanaha", Beach.startOf(Fix(t = 0.0, lat = 20.905, lon = -156.43), listOf(kaa, kanaha)))
         assertEquals(null, Beach.startOf(fixes[0], listOf(kaa, kanaha)))
     }
+
+    @Test
+    fun escortsKeptApart() {
+        val json = """
+        {"now": 1000, "riders": [], "escorts": [{"name": "swift-honu", "session": "E1", "kind": "boat",
+          "label": null, "for": ["dustin"], "last": 990, "points": [[980, 20.9, -156.45, 2.0], [990, 20.901, -156.45, 2.0]]}]}
+        """
+        val feed = recJson.decodeFromString(LiveFeed.serializer(), json)
+        val b = OutBoard().take(feed)
+        assertEquals(0, b.riders.size)
+        assertEquals(listOf(990.0), b.escorts.map { it.at.t })
+        assertEquals(990.0, b.after, 0.0)
+        val row = b.escortRows(20.9 to -156.45, 1000.0).first()
+        assertEquals("Boat · Swift-honu", row.escort.title)
+        assertEquals("with Dustin", row.escort.with)
+        assertEquals(10.0, row.age, 0.0)
+        // Nothing new for it in the next poll: kept where it was.
+        val b2 = b.take(LiveFeed(1010.0, emptyList(), listOf(feed.escorts!![0].copy(points = emptyList()))))
+        assertEquals(listOf(990.0), b2.escorts.map { it.at.t })
+        val t = LiveTrails().take(feed, full = true)
+        assertEquals(2, t.escortsShown.first().points.size)
+        assertTrue(t.take(LiveFeed(1010.0, emptyList(), emptyList()), full = false).escortsShown.isEmpty())
+    }
 }

@@ -27,7 +27,9 @@ import kotlinx.coroutines.launch
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.LiveTrails
+import pro.downwind.wear.feed.EscortRow
 import pro.downwind.wear.feed.OutBoard
+import pro.downwind.wear.feed.escortRows
 import pro.downwind.wear.feed.OutRow
 import pro.downwind.wear.feed.recJson
 import java.io.File
@@ -189,4 +191,7 @@ object OutNow {
     }
 
     fun rows(now: Double, me: String?): List<OutRow> = state.value.board.rows(position(), now, me, beaches)
+
+    /** Escorts out (#68), nearest first. */
+    fun escortRows(now: Double): List<EscortRow> = state.value.board.escortRows(position(), now)
 }

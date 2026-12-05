@@ -39,6 +39,7 @@ import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.wear.compose.material.Text
 import kotlinx.coroutines.delay
+import pro.downwind.wear.feed.EscortRow
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.OutRow
 import pro.downwind.wear.feed.OutText
@@ -97,6 +98,36 @@ fun WhosOutPage(me: String?, visible: Boolean) {
             item { Text("Finding where you are…", fontSize = 10.sp, color = Secondary) }
         }
         items(rows, key = { it.id }) { r -> OutRowView(r, out.heading) { open = r.id } }
+        val escorts = out.let { OutNow.escortRows(now) }
+        if (escorts.isNotEmpty()) {
+            item { Text("ESCORTS", color = Secondary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold) }
+            items(escorts, key = { "escort/" + it.escort.session }) { e -> EscortRowView(e) }
+        }
+    }
+}
+
+/** An escort (#68): its icon, title, who it's with, and how far which way. */
+@Composable
+internal fun EscortRowView(e: EscortRow) {
+    Row(
+        Modifier.fillMaxWidth().background(Color.White.copy(alpha = 0.05f), RoundedCornerShape(12.dp)).padding(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(e.escort.icon, fontSize = 18.sp)
+        Column(Modifier.weight(1f)) {
+            Text(e.escort.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            e.escort.with?.let { Text(it, fontSize = 10.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            val where = listOfNotNull(e.bearing?.let { Geo.compass(it) }, "${OutText.age(e.age)} ago").joinToString(" · ")
+            Text(where, fontSize = 10.sp, color = Secondary, maxLines = 1)
+        }
+        e.meters?.let { m ->
+            val d = Geo.distance(m)
+            Column(horizontalAlignment = Alignment.End) {
+                Text(d.first, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(d.second, fontSize = 9.sp, color = Secondary)
+            }
+        }
     }
 }
 

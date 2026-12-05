@@ -16,6 +16,8 @@ data class LiveTrails(
     val after: Double = 0.0,
     /** Server time of the last poll. */
     val asOf: Double? = null,
+    /** Escorts live now (#68) by session: a short tail each, no numbers. */
+    val escorts: Map<String, EscortTrail> = emptyMap(),
 ) {
     companion object {
         /** A longer gap in a trail is left as a gap. */
@@ -163,7 +165,17 @@ data class LiveTrails(
                 points = byT.values.sortedBy { it.t },
             )
         }
-        return LiveTrails(if (full) next.filterKeys { it in seen } else next, after, feed.now)
+        // Every poll lists every live escort: gone from it, gone here.
+        val es = feed.escorts?.let { list ->
+            list.mapNotNull { e ->
+                val byT = LinkedHashMap<Double, OutRider.Pt>()
+                escorts[e.session]?.points?.forEach { byT[it.t] = it }
+                for (p in e.pts) { byT[p.t] = p; after = maxOf(after, p.t) }
+                val newest = byT.keys.maxOrNull() ?: return@mapNotNull null
+                e.session to EscortTrail(e.trimmed, byT.values.filter { newest - it.t <= EscortTrail.TAIL }.sortedBy { it.t })
+            }.toMap()
+        } ?: escorts
+        return LiveTrails(if (full) next.filterKeys { it in seen } else next, after, feed.now, es)
     }
 
     /** Riders with points, live ones first (#59), by name. */

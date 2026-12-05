@@ -26,6 +26,7 @@ class PhoneApp : Application() {
         RunPrefs.init(this)
         RunPrefs.onChange = { Pairing.sendToWatch(this) }
         LiveSender.init(this)
+        Escort.init(this)
         OutNow.init(this, trails = true)
         Recorder.init(
             this,

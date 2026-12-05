@@ -18,9 +18,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import pro.downwind.wear.feed.EscortRow
 import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.OutBoard
 import pro.downwind.wear.feed.OutRow
+import pro.downwind.wear.feed.Radar
+import pro.downwind.wear.feed.escortRows
 import pro.downwind.wear.feed.recJson
 
 /**
@@ -109,6 +112,10 @@ object Nearby {
     }
 
     fun rows(now: Double, me: String?): List<OutRow> = state.value.board.rows(OutNow.position(), now, me, OutNow.beaches)
+
+    /** Escorts nearby (#68), for the radar. */
+    fun escortRows(now: Double): List<EscortRow> =
+        state.value.board.escortRows(OutNow.position(), now).filter { it.age < Radar.GONE_AFTER }
 
     private suspend fun poll() {
         val r = Net.get("${OutNow.API}?after=${state.value.board.after.toLong()}", 4_000)

@@ -62,10 +62,14 @@ import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import pro.downwind.wear.feed.Compass
+import pro.downwind.wear.feed.EscortKind
+import pro.downwind.wear.feed.EscortTrail
+import pro.downwind.wear.feed.escortsShown
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.OutText
@@ -87,6 +91,10 @@ import kotlin.math.roundToInt
 // rider; the arrow opens the big arrow page. Your own position comes from
 // the phone and never leaves it. Polling and the trails are OutNow's
 // (apps/android/shared), the data LiveTrails.kt.
+//
+// Escorts (#68, Escort.kt): an icon with a short grey dashed tail, and
+// their own cards under the riders'. Anyone can become one from the bar
+// at the top of the panel.
 
 /** Satellite imagery (Esri World Imagery, no key), like the site's satellite map. */
 private val STYLE = """
@@ -168,6 +176,56 @@ private fun geojson(trails: List<LiveTrails.Trail>, now: Double, me: Pair<Double
     return lines.toString() to points.toString()
 }
 
+/** Escorts' tails as GeoJSON lines and their heads as points with an icon name. */
+private fun escortJson(escorts: List<EscortTrail>): Pair<String, String> {
+    val lines = buildJsonObject {
+        put("type", "FeatureCollection")
+        putJsonArray("features") {
+            for (e in escorts) for (line in e.lines) add(
+                buildJsonObject {
+                    put("type", "Feature")
+                    putJsonObject("properties") {}
+                    putJsonObject("geometry") {
+                        put("type", "LineString")
+                        put("coordinates", JsonArray(line.map { p -> buildJsonArray { add(JsonPrimitive(p.lon)); add(JsonPrimitive(p.lat)) } }))
+                    }
+                },
+            )
+        }
+    }
+    val heads = buildJsonObject {
+        put("type", "FeatureCollection")
+        putJsonArray("features") {
+            for (e in escorts) {
+                val p = e.points.lastOrNull() ?: continue
+                add(
+                    buildJsonObject {
+                        put("type", "Feature")
+                        putJsonObject("properties") { put("icon", "escort-" + (EscortKind.of(e.escort.kind)?.id ?: "boat")) }
+                        putJsonObject("geometry") {
+                            put("type", "Point")
+                            putJsonArray("coordinates") { add(JsonPrimitive(p.lon)); add(JsonPrimitive(p.lat)) }
+                        }
+                    },
+                )
+            }
+        }
+    }
+    return lines.toString() to heads.toString()
+}
+
+/** An emoji as a map icon (the style has no glyphs for text). */
+private fun emojiBitmap(emoji: String, px: Int): android.graphics.Bitmap {
+    val b = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = px * 0.8f
+        textAlign = android.graphics.Paint.Align.CENTER
+        setShadowLayer(px * 0.08f, 0f, 0f, android.graphics.Color.BLACK)
+    }
+    android.graphics.Canvas(b).drawText(emoji, px / 2f, px / 2f - (paint.descent() + paint.ascent()) / 2, paint)
+    return b
+}
+
 @Composable
 fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: String) -> Unit) {
     val context = LocalContext.current
@@ -203,6 +261,7 @@ fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: Str
     // The server's clock, counted up since the last poll (as the web page does).
     val now = (out.trails.asOf ?: tick) + (out.polledAt?.let { tick - it / 1000.0 } ?: 0.0)
     val trails = out.trails.shown
+    val escorts = out.trails.escortsShown
     val me = OutNow.position()
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var fitted by remember { mutableStateOf(false) }
@@ -211,11 +270,14 @@ fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: Str
         Box(Modifier.weight(1f).fillMaxWidth()) {
             MapLibreView(Modifier.fillMaxSize()) { m -> map = m }
             val m = map
-            LaunchedEffect(m, trails, me, now.toLong() / 5) {
+            LaunchedEffect(m, trails, escorts, me, now.toLong() / 5) {
                 val style = m?.style ?: return@LaunchedEffect
                 val (lines, points) = geojson(trails, now, me)
                 (style.getSource("trails") as? GeoJsonSource)?.setGeoJson(lines)
                 (style.getSource("heads") as? GeoJsonSource)?.setGeoJson(points)
+                val (tails, heads) = escortJson(escorts)
+                (style.getSource("escort-tails") as? GeoJsonSource)?.setGeoJson(tails)
+                (style.getSource("escorts") as? GeoJsonSource)?.setGeoJson(heads)
                 val on = focus?.let { f -> trails.firstOrNull { it.rider.equals(f, ignoreCase = true) } }?.points?.lastOrNull()
                 if (!fitted && on != null) {
                     // A tapped alert: centred on that rider.
@@ -232,7 +294,7 @@ fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: Str
                 }
             }
         }
-        Panel(trails, now, me, out.failing, out.polledAt, out.heading, openRider) { lat, lon ->
+        Panel(trails, escorts, now, me, out.failing, out.polledAt, out.heading, openRider) { lat, lon ->
             map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), 14.0))
         }
     }
@@ -254,6 +316,10 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
                 m.setStyle(Style.Builder().fromJson(STYLE)) { style ->
                     style.addSource(GeoJsonSource("trails", """{"type":"FeatureCollection","features":[]}"""))
                     style.addSource(GeoJsonSource("heads", """{"type":"FeatureCollection","features":[]}"""))
+                    style.addSource(GeoJsonSource("escort-tails", """{"type":"FeatureCollection","features":[]}"""))
+                    style.addSource(GeoJsonSource("escorts", """{"type":"FeatureCollection","features":[]}"""))
+                    val px = (28 * context.resources.displayMetrics.density).toInt()
+                    EscortKind.entries.forEach { k -> style.addImage("escort-" + k.id, emojiBitmap(k.icon, px)) }
                     style.addLayer(
                         LineLayer("trails-casing", "trails").withProperties(
                             PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(6f),
@@ -264,6 +330,18 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
                         LineLayer("trails-line", "trails").withProperties(
                             PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3.5f),
                             PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+                        ),
+                    )
+                    style.addLayer(
+                        LineLayer("escort-tails-line", "escort-tails").withProperties(
+                            PropertyFactory.lineColor("#CBD5E1"), PropertyFactory.lineOpacity(0.8f), PropertyFactory.lineWidth(2.5f),
+                            PropertyFactory.lineDasharray(arrayOf(2f, 1.5f)),
+                        ),
+                    )
+                    style.addLayer(
+                        SymbolLayer("escorts-icon", "escorts").withProperties(
+                            PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
+                            PropertyFactory.iconIgnorePlacement(true),
                         ),
                     )
                     style.addLayer(
@@ -302,6 +380,7 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
 @Composable
 private fun Panel(
     trails: List<LiveTrails.Trail>,
+    escorts: List<EscortTrail>,
     now: Double,
     me: Pair<Double, Double>?,
     failing: Boolean,
@@ -320,6 +399,7 @@ private fun Panel(
                 fontSize = 13.sp, color = if (failing) OldColor else Secondary,
             )
         }
+        EscortBar(trails)
         LazyColumn(Modifier.heightIn(max = 300.dp).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (trails.isEmpty()) {
                 item {
@@ -332,6 +412,10 @@ private fun Panel(
             items(trails, key = { "${it.rider}/${it.session}" }) { t -> // a replay can sit beside the same rider's real run
                 val st = t.stats(now) ?: return@items
                 RiderCard(t, st, me, heading, openRider, goTo)
+            }
+            if (escorts.isNotEmpty()) {
+                item { Text("ESCORTS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.padding(top = 4.dp)) }
+                items(escorts, key = { "escort/" + it.escort.session }) { e -> EscortCard(e, now, me, goTo) }
             }
         }
     }
@@ -389,6 +473,32 @@ private fun RiderCard(
         }
         Box(Modifier.size(44.dp).clickable { openRider(t.rider, t.session) }) {
             Pointer(bearing, heading, color, Modifier.fillMaxSize())
+        }
+    }
+}
+
+@Composable
+private fun EscortCard(e: EscortTrail, now: Double, me: Pair<Double, Double>?, goTo: (Double, Double) -> Unit) {
+    val p = e.points.last()
+    Row(
+        Modifier.fillMaxWidth().background(Card, RoundedCornerShape(8.dp)).clickable { goTo(p.lat, p.lon) }.padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(e.escort.icon, fontSize = 24.sp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(e.escort.title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val place = pro.downwind.wear.feed.Beach.describe(p.lat, p.lon, null, false, OutNow.beaches).first
+            Text(
+                listOfNotNull(place.ifEmpty { null }, "${OutText.age(maxOf(0.0, now - p.t))} ago").joinToString(" · "),
+                fontSize = 12.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            e.escort.with?.let { Text(it, fontSize = 12.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            if (me != null) {
+                val b = Geo.bearing(me.first, me.second, p.lat, p.lon)
+                val d = Geo.distance(Geo.meters(me.first, me.second, p.lat, p.lon))
+                Text("${d.first} ${d.second} ${Geo.compass(b)} of you", fontSize = 12.sp, color = Secondary)
+            }
         }
     }
 }
