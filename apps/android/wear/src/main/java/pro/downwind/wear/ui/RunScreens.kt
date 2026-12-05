@@ -61,6 +61,8 @@ import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import pro.downwind.wear.feed.Beach
+import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Field
 import pro.downwind.wear.feed.PageLayout
@@ -77,6 +79,7 @@ import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.shown
 import pro.downwind.wear.feed.stateLine
 import pro.downwind.wear.record.LiveSender
+import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.Recorder
 import pro.downwind.wear.record.RunPrefs
 import pro.downwind.wear.record.RunUploads
@@ -342,6 +345,7 @@ private fun StopPage(rec: Recorder.State) {
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val live = rec.header?.live ?: false
+    var picking by remember { mutableStateOf(false) }
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = rememberScalingLazyListState(),
@@ -388,6 +392,35 @@ private fun StopPage(rec: Recorder.State) {
                 colors = ToggleChipDefaults.toggleChipColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+        // Where they mean to finish (#62): viewers see an ETA. Tap to pick
+        // from the beaches nearby; pick again to change it.
+        val dest = rec.header?.destination
+        item {
+            Chip(
+                onClick = { picking = !picking },
+                label = { Text("Heading to", maxLines = 1) },
+                secondaryLabel = { Text(dest?.name ?: "Not set", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                colors = ChipDefaults.secondaryChipColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (picking) {
+            item {
+                CompactChip(
+                    onClick = { Recorder.setDestination(null); picking = false },
+                    label = { Text("None") },
+                    colors = ChipDefaults.secondaryChipColors(),
+                )
+            }
+            items(Beach.destinations(rec.lastFix?.let { it.lat to it.lon }, OutNow.beaches)) { b ->
+                Chip(
+                    onClick = { Recorder.setDestination(Destination(b)); picking = false },
+                    label = { Text(b.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    colors = if (b.name == dest?.name) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }

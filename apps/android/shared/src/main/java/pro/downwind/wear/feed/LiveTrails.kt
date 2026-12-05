@@ -35,6 +35,11 @@ data class LiveTrails(
         /** A replay of a run that started then (0 if unknown; null: a real run). */
         val replayOf: Double? = null,
         val isReplay: Boolean = false,
+        /** "live", "ended" or "quiet" (#59). */
+        val state: String? = null,
+        val foil: String? = null,
+        val destination: Destination? = null,
+        val eta: LiveFeed.Eta? = null,
         /** Oldest first, one per t. */
         val points: List<OutRider.Pt> = emptyList(),
     ) {
@@ -67,10 +72,17 @@ data class LiveTrails(
             return d / dt
         }
 
-        /** Where along the coast: "passing Ka'a, toward Kanaha", "ended, at Kanaha". */
+        /** Ended or gone quiet (#59). */
+        val finished: Boolean get() = (state ?: if (ended != null) "ended" else "live") != "live"
+
+        /** "→ Kanahā · 3.2 km · 25 min" while live with a destination (#62). */
+        val heading: String? get() = if (finished) null else LiveFeed.Eta.text(destination, eta)
+
+        /** Where along the coast: "passing Ka'a, toward Kanaha", "1.2 km SW of Ka'a"; finished: "Landed at Kanaha", "Last seen 2 km N of Ka'a". */
         fun place(speed: Double?, beaches: List<Beach>): String? {
             val b = points.lastOrNull() ?: return null
-            val moving = ended == null && (speed ?: 0.0) >= 1
+            if (finished) return if (beaches.isEmpty()) null else Beach.finished(b.lat, b.lon, state == "quiet", beaches)
+            val moving = (speed ?: 0.0) >= 1
             var course: Double? = null
             if (moving) {
                 val a = points.lastOrNull { b.t - it.t >= 8 } ?: points.first()
@@ -78,7 +90,7 @@ data class LiveTrails(
             }
             val (here, toward) = Beach.describe(b.lat, b.lon, course, moving, beaches)
             if (here.isEmpty()) return null
-            return (listOf(if (ended != null) "ended, $here" else here) + listOfNotNull(toward?.let { "toward $it" }))
+            return (listOf(here) + listOfNotNull(toward?.let { "toward $it" }))
                 .joinToString(", ")
         }
 
@@ -146,12 +158,14 @@ data class LiveTrails(
                 ended = s.ended,
                 isReplay = s.replay != null,
                 replayOf = s.replay?.let { it.started ?: 0.0 },
+                state = s.state ?: if (s.ended != null) "ended" else "live",
+                foil = s.foil, destination = s.destination, eta = s.eta,
                 points = byT.values.sortedBy { it.t },
             )
         }
         return LiveTrails(if (full) next.filterKeys { it in seen } else next, after, feed.now)
     }
 
-    /** Riders with points, by name. */
-    val shown: List<Trail> get() = riders.values.filter { it.points.isNotEmpty() }.sortedBy { it.rider }
+    /** Riders with points, live ones first (#59), by name. */
+    val shown: List<Trail> get() = riders.values.filter { it.points.isNotEmpty() }.sortedWith(compareBy<Trail> { it.finished }.thenBy { it.rider })
 }

@@ -113,6 +113,7 @@ private fun OutRowView(r: OutRow, heading: Double?, onClick: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(r.rider.replaceFirstChar { it.uppercase() }, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(r.line, fontSize = 10.sp, color = Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            r.heading?.let { Text(it, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
         r.meters?.let { m ->
             val d = Geo.distance(m)
@@ -154,6 +155,7 @@ private fun RiderView(rider: String, r: OutRow?, heading: Double?, back: () -> U
             r.placeLine,
             fontSize = 11.sp, textAlign = TextAlign.Center,
         )
+        r.heading?.let { Text(it, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
         if (r.facts.isNotEmpty()) Text(r.facts, fontSize = 10.sp, color = Secondary, textAlign = TextAlign.Center)
     }
 }

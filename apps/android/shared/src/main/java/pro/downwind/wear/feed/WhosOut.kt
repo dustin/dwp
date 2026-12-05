@@ -29,7 +29,32 @@ data class LiveFeed(val now: Double, val riders: List<Session> = emptyList()) {
         val points: List<List<Double?>> = emptyList(),
         /** null for a real run, else a run played again (dwp-live-replay). */
         val replay: Replay? = null,
-    )
+        /** "live", "ended" or "quiet" (no point for 15 min): finished runs stay listed for an hour (#59). */
+        val state: String? = null,
+        val foil: String? = null,
+        val board: String? = null,
+        val destination: Destination? = null,
+        val eta: Eta? = null,
+    ) {
+        val finished: Boolean get() = (state ?: if (ended != null) "ended" else "live") != "live"
+    }
+
+    /** Straight-line km to the destination, how fast they've been closing on it (km/h), minutes to go when they are (#62). */
+    @Serializable
+    data class Eta(val km: Double, val kmh: Double? = null, val minutes: Int? = null) {
+        companion object {
+            /** "→ Kanahā · 3.2 km · 25 min", or "· not getting closer". */
+            fun text(d: Destination?, e: Eta?): String? {
+                d ?: return null
+                val bits = mutableListOf("→ ${d.name}")
+                if (e != null) {
+                    bits += String.format(Locale.US, "%.1f km", e.km)
+                    bits += e.minutes?.let { if (it < 60) "$it min" else "${it / 60} h ${it % 60} min" } ?: "not getting closer"
+                }
+                return bits.joinToString(" · ")
+            }
+        }
+    }
 
     /** `of`: the session or "gpx:<file>" played again; `started`: when that run started. */
     @Serializable
@@ -47,7 +72,15 @@ data class OutRider(
     val recent: List<Pt> = emptyList(),
     /** A replay of a run that started then (epoch seconds; 0 if unknown); null for a real run. */
     val replayOf: Double? = null,
+    /** "live", "ended" or "quiet" (#59). */
+    val state: String? = null,
+    val foil: String? = null,
+    val destination: Destination? = null,
+    val eta: LiveFeed.Eta? = null,
 ) {
+    /** Ended or gone quiet: shown where they finished for an hour. */
+    val finished: Boolean get() = (state ?: if (ended != null) "ended" else "live") != "live"
+
     @Serializable
     data class Pt(val t: Double, val lat: Double, val lon: Double, val spd: Double? = null, val hr: Int? = null)
 
@@ -108,6 +141,8 @@ data class OutBoard(
             val r = r0.copy(
                 ended = s.ended, started = s.started ?: r0.started, recent = pts,
                 replayOf = s.replay?.let { it.started ?: 0.0 },
+                state = s.state ?: if (s.ended != null) "ended" else "live",
+                foil = s.foil, destination = s.destination, eta = s.eta,
             )
             after = maxOf(after, r.latest?.t ?: 0.0)
             if (r.latest != null) r else null
@@ -122,17 +157,20 @@ data class OutBoard(
     fun rows(here: Pair<Double, Double>?, now: Double, me: String?, beaches: List<Beach>): List<OutRow> =
         riders.filter { it.rider != me }.mapNotNull { r ->
             val p = r.latest ?: return@mapNotNull null
-            val moving = (r.speed ?: 0.0) >= 1
-            val place = Beach.describe(p.lat, p.lon, if (moving) r.course else null, moving, beaches)
+            val moving = !r.finished && (r.speed ?: 0.0) >= 1
+            val place = if (r.finished) Beach.finished(p.lat, p.lon, r.state == "quiet", beaches) to null
+            else Beach.describe(p.lat, p.lon, if (moving) r.course else null, moving, beaches)
             OutRow(
                 rider = r.rider,
                 session = r.session,
                 meters = here?.let { Geo.meters(it.first, it.second, p.lat, p.lon) },
                 bearing = here?.let { Geo.bearing(it.first, it.second, p.lat, p.lon) },
                 place = place.first, toward = place.second, speed = r.speed, hr = p.hr,
-                age = maxOf(0.0, now - p.t), ended = r.ended != null,
+                age = maxOf(0.0, now - p.t), ended = r.finished,
                 minutesOut = r.started?.let { ((p.t - it) / 60).toInt() },
                 replayOf = r.replayOf,
+                foil = r.foil,
+                heading = if (r.finished) null else LiveFeed.Eta.text(r.destination, r.eta),
             )
         }.sortedWith(compareBy<OutRow> { it.replayOf != null }.thenBy { it.ended }.thenBy { it.meters ?: Double.POSITIVE_INFINITY }.thenBy { it.rider })
 }
@@ -154,6 +192,10 @@ data class OutRow(
     val minutesOut: Int?,
     /** A replay of a run that started then (epoch seconds; 0 if unknown); null for a real run. */
     val replayOf: Double? = null,
+    /** Their foil, when known (#60). */
+    val foil: String? = null,
+    /** "→ Kanahā · 3.2 km · 25 min" with a destination (#62). */
+    val heading: String? = null,
 ) {
     /** Unique per row (list keys must be). */
     val id: String get() = "$rider/$session"
@@ -171,14 +213,14 @@ data class OutRow(
 
     private fun replayed(s: String) = replay()?.let { "$it · $s" } ?: s
 
-    /** "passing Ka'a, toward Kanaha", or "ended, at Kanaha"; replays say so first. */
+    /** "passing Ka'a, toward Kanaha", or "Landed at Kanaha"; replays say so first. */
     val placeLine: String
-        get() = replayed(listOfNotNull(if (ended) "ended, $place" else place, toward?.takeIf { !ended }?.let { "toward $it" }).joinToString(", "))
+        get() = replayed(listOfNotNull(place, toward?.takeIf { !ended }?.let { "toward $it" }).joinToString(", "))
 
-    /** "passing Ka'a · 24 km/h", or "ended, at Kanaha · 6 min ago". */
+    /** "passing Ka'a · 24 km/h", or "Landed at Kanaha · 6 min ago". */
     val line: String
         get() {
-            if (ended) return replayed("ended, $place · ${OutText.age(age)} ago")
+            if (ended) return replayed("$place · ${OutText.age(age)} ago")
             val parts = listOfNotNull(replay(), place).toMutableList()
             speed?.let { parts += String.format(Locale.US, "%.0f km/h", it * 3.6) }
             if (age > 60) parts += "${OutText.age(age)} ago"
@@ -192,6 +234,7 @@ data class OutRow(
             if (speed != null && !ended) out += String.format(Locale.US, "%.0f km/h", speed * 3.6)
             hr?.let { out += "HR $it" }
             minutesOut?.let { out += "$it min out" }
+            foil?.let { out += it }
             return out.joinToString(" · ")
         }
 }
@@ -212,19 +255,42 @@ data class Beach(val name: String, val region: String? = null, val lat: Double, 
             runCatching { recJson.decodeFromString(kotlinx.serialization.builtins.ListSerializer(serializer()), text) }
                 .getOrDefault(emptyList())
 
+        /** "1.2 km SW of Ka'a": how far, and which way from the beach. */
+        fun offset(b: Beach, d: Double, lat: Double, lon: Double): String {
+            val (n, u) = Geo.distance(d)
+            return "$n $u ${Geo.compass(Geo.bearing(b.lat, b.lon, lat, lon))} of ${b.name}"
+        }
+
         /**
-         * "passing Ka'a" (moving, within 500 m), "at Ka'a" (stopped there),
-         * "off Ka'a" (within 5 km), else "12 km from Ka'a"; and, when moving,
-         * the next beach ahead in the same region ("toward Kanaha").
+         * Where a finished run ended (#59): "Landed at Kanaha" (ended within
+         * 500 m of a beach), "Ended 1.2 km N of Kanaha"; gone quiet: "Last
+         * seen at Ka'a" (within 250 m), "Last seen 2.3 km NE of Ka'a".
+         */
+        fun finished(lat: Double, lon: Double, quiet: Boolean, beaches: List<Beach>): String {
+            val (b, d) = beaches.map { it to Geo.meters(lat, lon, it.lat, it.lon) }.minByOrNull { it.second }
+                ?: return if (quiet) "Last seen" else "Ended"
+            if (quiet) return if (d < 250) "Last seen at ${b.name}" else "Last seen ${offset(b, d, lat, lon)}"
+            return if (d < 500) "Landed at ${b.name}" else "Ended ${offset(b, d, lat, lon)}"
+        }
+
+        /** Where a rider could be headed (#62): the beaches in the region of the one nearest `here`, nearest first; with no position, all by name. */
+        fun destinations(here: Pair<Double, Double>?, beaches: List<Beach>): List<Beach> {
+            here ?: return beaches.sortedBy { it.name }
+            val d = { b: Beach -> Geo.meters(here.first, here.second, b.lat, b.lon) }
+            val near = beaches.minByOrNull(d) ?: return emptyList()
+            return beaches.filter { it.region == near.region }.sortedBy(d)
+        }
+
+        /**
+         * "passing Ka'a" (moving, within 250 m), "at Ka'a" (stopped there),
+         * else the distance and direction from the nearest beach, "1.2 km SW
+         * of Ka'a" (#61); and, when moving, the next beach ahead in the same
+         * region ("toward Kanaha").
          */
         fun describe(lat: Double, lon: Double, course: Double?, moving: Boolean, beaches: List<Beach>): Pair<String, String?> {
             val dist = beaches.map { it to Geo.meters(lat, lon, it.lat, it.lon) }
             val (near, d) = dist.minByOrNull { it.second } ?: return "" to null
-            val here = when {
-                d < 500 -> if (moving) "passing ${near.name}" else "at ${near.name}"
-                d < 5000 -> "off ${near.name}"
-                else -> "${(d / 1000).roundToInt()} km from ${near.name}"
-            }
+            val here = if (d < 250) (if (moving) "passing ${near.name}" else "at ${near.name}") else offset(near, d, lat, lon)
             val toward = course?.let { c ->
                 dist.filter { (b, m) ->
                     if (b.region != near.region || (b == near && d < 500) || m <= 500) return@filter false
@@ -246,6 +312,13 @@ object Geo {
         val y = sin((lon2 - lon1) * r) * cos(lat2 * r)
         val x = cos(lat1 * r) * sin(lat2 * r) - sin(lat1 * r) * cos(lat2 * r) * cos((lon2 - lon1) * r)
         return (atan2(y, x) / r + 360) % 360
+    }
+
+    /** "NNE" for 22.5°. */
+    fun compass(deg: Double): String {
+        if (!deg.isFinite()) return ""
+        val names = listOf("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
+        return names[(((deg / 22.5).roundToInt() % 16) + 16) % 16]
     }
 
     /** 1.8 km, or 640 m under a kilometer. */

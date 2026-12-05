@@ -29,6 +29,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -64,6 +65,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.Beach
+import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.DistanceUnit
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Field
@@ -233,6 +236,32 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
                     Box(Modifier.size(7.dp).background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f), CircleShape))
                 }
             }
+        }
+        // Where they mean to finish (#62): viewers see an ETA.
+        var picking by remember { mutableStateOf(false) }
+        TextButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Heading to: " + (h?.destination?.name ?: "not set"), fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (picking) {
+            val options = remember(picking) { Beach.destinations(rec.lastFix?.let { it.lat to it.lon }, OutNow.beaches) }
+            AlertDialog(
+                onDismissRequest = { picking = false },
+                title = { Text("Heading to") },
+                text = {
+                    LazyColumn {
+                        item {
+                            TextButton(onClick = { Recorder.setDestination(null); picking = false }) { Text("None") }
+                        }
+                        items(options.size) { i ->
+                            val b = options[i]
+                            TextButton(onClick = { Recorder.setDestination(Destination(b)); picking = false }) {
+                                Text(b.name + if (b.name == h?.destination?.name) " ✓" else "")
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(onClick = outNow, modifier = Modifier.weight(1f).height(56.dp)) { Text("Out now", fontSize = 17.sp) }

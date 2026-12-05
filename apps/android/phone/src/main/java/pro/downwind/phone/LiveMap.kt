@@ -140,7 +140,7 @@ private fun geojson(trails: List<LiveTrails.Trail>, now: Double, me: Pair<Double
                         put("type", "Feature")
                         putJsonObject("properties") {
                             put("color", hex(RiderColor.of(t.rider)))
-                            put("opacity", if (t.ended == null && now - p.t > LiveTrails.QUIET) 0.55 else 1.0)
+                            put("opacity", if (t.finished || now - p.t > LiveTrails.QUIET) 0.55 else 1.0)
                         }
                         putJsonObject("geometry") {
                             put("type", "Point")
@@ -357,12 +357,14 @@ private fun RiderCard(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(t.rider.replaceFirstChar { it.uppercase() }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                // The foil last, so it's what gives way when the line is full (#60).
                 Text(
-                    listOfNotNull(t.spot?.let { s -> Spot.entries.firstOrNull { it.file == s }?.label }, whenLine(t, st)).joinToString(" · "),
-                    fontSize = 12.sp, color = Secondary,
+                    listOfNotNull(t.spot?.let { s -> Spot.entries.firstOrNull { it.file == s }?.label }, whenLine(t, st), t.foil).joinToString(" · "),
+                    fontSize = 12.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             t.place(st.speed, OutNow.beaches)?.let { Text(it, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            t.heading?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             // Five equal columns, each a number over its unit: never wrapped.
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Num(st.speed?.let { String.format(Locale.US, "%.1f", it * 3.6) }, "km/h")
@@ -400,6 +402,7 @@ private fun androidx.compose.foundation.layout.RowScope.Num(v: String?, unit: St
 }
 
 private fun whenLine(t: LiveTrails.Trail, st: LiveTrails.Stats): String {
-    t.ended?.let { return "ended ${at(clock, it)}" }
+    if (t.state == "quiet") return "${OutText.age(st.age)} ago"
+    if (t.finished) return at(clock, t.ended ?: st.last.t)
     return if (st.age > LiveTrails.QUIET) "no signal for ${OutText.age(st.age)}" else "${OutText.age(st.age)} ago"
 }

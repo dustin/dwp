@@ -18,6 +18,7 @@ import kotlinx.serialization.Serializable
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Live
 import pro.downwind.wear.feed.LiveBody
+import pro.downwind.wear.feed.liveJson
 import pro.downwind.wear.feed.recJson
 
 /**
@@ -76,6 +77,12 @@ object LiveSender {
         }
     }
 
+    /** Something about the run changed (its destination): tell followers now. */
+    fun nudge() {
+        if (session == null) return
+        scope.launch { send(ended = false) }
+    }
+
     /**
      * The run stopped: send what's left with `ended` now (followers see the
      * run end at once), then retry for a while if that didn't get through.
@@ -116,7 +123,7 @@ object LiveSender {
                 val more = points.size == limit
                 if (points.isEmpty() && !ended) return true
                 val signer = Runs.get(ctx).signer() ?: return false // no key yet: later
-                val body = recJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more))
+                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more))
                     .toByteArray()
                 val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS)
                 if (r == null) {

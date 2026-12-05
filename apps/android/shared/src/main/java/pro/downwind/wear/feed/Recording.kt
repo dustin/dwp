@@ -27,6 +27,7 @@ import kotlin.math.sqrt
 //   {"k":"f","f":{t, lat, lon, acc, spd, crs, alt}}      a GPS fix
 //   {"k":"h","h":{t, bpm}}                                 a heart rate sample
 //   {"k":"spot","spot":"kihei"}                            the spot, once known
+//   {"k":"dest","dest":{name, lat, lon}}                   where they're headed (no dest: none)
 //   {"k":"end","t":1733170000.0}                           Stop (or auto stop)
 //
 // A crash can leave half a line at the end; reading skips any line it can't
@@ -36,6 +37,19 @@ val recJson = Json {
     explicitNulls = false
     ignoreUnknownKeys = true
     coerceInputValues = true
+}
+
+/** For live batches: nulls are sent (a destination taken back clears it on the server). */
+val liveJson = Json {
+    encodeDefaults = true
+    explicitNulls = true
+    ignoreUnknownKeys = true
+}
+
+/** Where a rider means to finish (dwp #62): a beach, by name and center. */
+@Serializable
+data class Destination(val name: String, val lat: Double, val lon: Double) {
+    constructor(b: Beach) : this(b.name, b.lat, b.lon)
 }
 
 /** One GPS fix. Times are epoch seconds. */
@@ -74,6 +88,8 @@ data class RunHeader(
     val live: Boolean = true,
     /** "wear/<version>", the upload's source. */
     val app: String,
+    /** The beach they mean to finish at (#62), changeable mid-run. */
+    val destination: Destination? = null,
 )
 
 @Serializable
@@ -84,6 +100,7 @@ private data class JournalLine(
     val h: Beat? = null,
     val spot: Spot? = null,
     val t: Double? = null,
+    val dest: Destination? = null,
 )
 
 /** A run as read back from its journal. */
@@ -180,6 +197,8 @@ data class RunRecord(
             val fixes = ArrayList<Fix>()
             val beats = ArrayList<Beat>()
             var spot: Spot? = null
+            var dest: Destination? = null
+            var destSet = false
             var ended: Double? = null
             for (line in String(bytes).split('\n')) {
                 if (line.isBlank()) continue
@@ -189,11 +208,14 @@ data class RunRecord(
                     "f" -> l.f?.let { fixes += it }
                     "h" -> l.h?.let { beats += it }
                     "spot" -> spot = l.spot
+                    "dest" -> { dest = l.dest; destSet = true }
                     "end" -> ended = l.t
                 }
             }
             val r = rec ?: return null
-            return r.copy(header = if (spot != null) r.header.copy(spot = spot) else r.header,
+            var header = if (spot != null) r.header.copy(spot = spot) else r.header
+            if (destSet) header = header.copy(destination = dest)
+            return r.copy(header = header,
                 fixes = fixes, beats = beats, ended = ended)
         }
 
@@ -265,6 +287,8 @@ class Journal private constructor(val file: File, private val out: FileOutputStr
     fun append(f: Fix) = write(JournalLine("f", f = f))
     fun append(b: Beat) = write(JournalLine("h", h = b))
     fun spot(s: Spot) = write(JournalLine("spot", spot = s))
+
+    fun destination(d: Destination?) = write(JournalLine("dest", dest = d))
 
     fun end(t: Double) {
         write(JournalLine("end", t = t))
@@ -403,6 +427,10 @@ data class LiveBody(
     val started: String,
     val points: List<LivePoint>,
     val ended: Boolean? = null,
+    /** The run's gear and destination (#60, #62), null when none. */
+    val foil: String? = null,
+    val board: String? = null,
+    val destination: Destination? = null,
 )
 
 object Live {
@@ -412,7 +440,8 @@ object Live {
     private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX").withZone(FeedTime.hawaii)
 
     fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean) =
-        LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null)
+        LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
+            foil = h.foil, board = h.board, destination = h.destination)
 
     /**
      * The points after `after` (the server's `last`), oldest first, at most

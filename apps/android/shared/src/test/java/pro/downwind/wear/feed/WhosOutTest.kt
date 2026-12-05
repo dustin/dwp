@@ -24,7 +24,10 @@ class WhosOutTest {
         assertEquals("passing Ka'a", p.first)
         assertEquals("Kahului Harbor", p.second)
         assertEquals("at Ka'a", Beach.describe(20.9005, -156.4500, null, false, beaches).first)
-        assertEquals("off Ka'a", Beach.describe(20.92, -156.46, null, true, beaches).first)
+        assertEquals("2.6 km NNW of Ka'a", Beach.describe(20.92, -156.46, null, true, beaches).first)
+        assertEquals("Landed at Ka'a", Beach.finished(20.9005, -156.4500, false, beaches))
+        assertEquals("Last seen 2.6 km NNW of Ka'a", Beach.finished(20.92, -156.46, true, beaches))
+        assertEquals("Ended 2.6 km NNW of Ka'a", Beach.finished(20.92, -156.46, false, beaches))
     }
 
     @Test
@@ -80,6 +83,38 @@ class WhosOutTest {
         val both = OutBoard().take(recJson.decodeFromString(LiveFeed.serializer(), feed.replace("\"walter\"", "\"dustin\""))).rows(null, 1000.0, null, emptyList())
         assertEquals(2, both.map { it.id }.toSet().size)
         assertEquals("Replay of 1970-01-01 00:08", rows[1].replay(java.time.ZoneOffset.UTC))
+    }
+
+    @Test
+    fun finishedRunsAndEta() {
+        val feed = """
+        {"now": 5000, "riders": [
+          {"rider": "walter", "session": "S1", "started": 400, "last": 1000, "ended": null, "state": "quiet",
+           "points": [[1000, 20.92, -156.46, 0, null]]},
+          {"rider": "jeff", "session": "S2", "started": 4000, "last": 4990, "ended": null, "state": "live",
+           "foil": "Orca 685", "destination": {"name": "Kanaha", "lat": 20.90152, "lon": -156.44048},
+           "eta": {"km": 3.2, "kmh": 7.7, "minutes": 25},
+           "points": [[4990, 20.93, -156.47, 2, null]]}]}
+        """
+        val rows = OutBoard().take(recJson.decodeFromString(LiveFeed.serializer(), feed)).rows(null, 5000.0, null, beaches)
+        assertEquals(listOf("jeff", "walter"), rows.map { it.rider })
+        assertEquals("→ Kanaha · 3.2 km · 25 min", rows[0].heading)
+        assertEquals("Orca 685", rows[0].foil)
+        assertTrue(rows[1].ended)
+        assertEquals("Last seen 2.6 km NNW of Ka'a", rows[1].place)
+        assertEquals(null, rows[1].heading)
+        assertEquals("NNE", Geo.compass(22.5))
+    }
+
+    @Test
+    fun gearAndDestinationInTheBatch() {
+        val h = RunHeader(started = 1000.0, foil = "ART 999", app = "wear/1", destination = Destination("Kanaha", 20.9, -156.44))
+        val body = liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h, emptyList(), ended = false))
+        assertTrue(body.contains("\"foil\":\"ART 999\""))
+        assertTrue(body.contains("\"board\":null"))
+        assertTrue(body.contains("\"destination\":{\"name\":\"Kanaha\""))
+        val none = liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h.copy(destination = null), emptyList(), ended = false))
+        assertTrue(none.contains("\"destination\":null")) // taken back: cleared on the server
     }
 
     @Test

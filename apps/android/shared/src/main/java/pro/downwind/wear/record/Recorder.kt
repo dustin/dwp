@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import pro.downwind.wear.feed.Beat
+import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.Fix
 import pro.downwind.wear.feed.Journal
 import pro.downwind.wear.feed.Live
@@ -289,6 +290,19 @@ object Recorder {
     }
 
     // While running
+
+    /** Where they mean to finish (#62): kept in the journal, sent to followers at once. */
+    fun setDestination(d: Destination?) {
+        scope.launch {
+            val h = header ?: return@launch
+            if (h.destination == d) return@launch
+            header = h.copy(destination = d)
+            note { journal?.destination(d) }
+            state.update { it.copy(header = header) }
+            config.onChange()
+            LiveSender.nudge()
+        }
+    }
 
     fun setLive(on: Boolean) {
         scope.launch {
