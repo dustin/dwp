@@ -462,8 +462,11 @@ public struct LiveBody: Codable, Sendable {
     public var foil: String?
     public var board: String?
     public var destination: Destination?
+    /// Asks for riders nearby in the reply (Nearby): the newest point time
+    /// from earlier replies, 0 the first time. nil: left out, not asked.
+    public var near: Double?
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -477,11 +480,13 @@ public struct LiveBody: Codable, Sendable {
         try c.encode(foil, forKey: .foil)
         try c.encode(board, forKey: .board)
         try c.encode(destination, forKey: .destination)
+        try c.encodeIfPresent(near, forKey: .near)
     }
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
                 messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
-                destination: Destination? = nil) {
+                destination: Destination? = nil, near: Double? = nil) {
+        self.near = near
         self.foil = foil
         self.board = board
         self.destination = destination

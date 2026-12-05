@@ -98,6 +98,9 @@ struct RunView: View {
     @EnvironmentObject var store: Store
     @EnvironmentObject var live: LiveSender
     @ObservedObject private var prefs = WatchPrefs.shared
+    @ObservedObject private var nearby = Nearby.shared
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.isLuminanceReduced) private var dimmed
     @State private var page = 0
     @State private var locked = true
 
@@ -117,7 +120,11 @@ struct RunView: View {
                     QuickMessagesView(messages: prefs.messages, locked: locked,
                                       windFrom: recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead?.dir }).tag(-1)
                     ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
-                        PageView(page: p, now: n).tag(i)
+                        if p.layout == .radar {
+                            RadarPage(now: n).tag(i)
+                        } else {
+                            PageView(page: p, now: n).tag(i)
+                        }
                     }
                 }
                 .tabViewStyle(.page)
@@ -129,6 +136,17 @@ struct RunView: View {
             }
         }
         .ignoresSafeArea(edges: .bottom)
+        .onAppear { nearby.show(wantsNearby) }
+        .onDisappear { nearby.show(false) }
+        .onChange(of: wantsNearby) { _, w in nearby.show(w) }
+    }
+
+    /// The page on screen has the radar or a Near field, and the screen is
+    /// awake: only then does anything ask about riders nearby.
+    private var wantsNearby: Bool {
+        guard phase == .active, !dimmed, prefs.screen.pages.indices.contains(page) else { return false }
+        let p = prefs.screen.pages[page]
+        return p.layout == .radar || p.slots.contains { $0.field == .near }
     }
 
     /// Always on the top line, whatever the pages hold: no fix, or a stale one.
@@ -152,6 +170,24 @@ struct RunView: View {
                       sharing: recorder.live && live.refused == nil, liveSentAt: live.sentAt,
                       lastFixAt: recorder.lastFix.map { Date(timeIntervalSince1970: $0.t) },
                       accuracy: recorder.lastFix?.acc)
+            .with(nearby: nearby, now: date)
+    }
+}
+
+/// The radar, and once the crown has cleared Water Lock, scroll down for
+/// who's out nearby (the Who's out rows).
+private struct RadarPage: View {
+    let now: RunNow
+
+    var body: some View {
+        GeometryReader { g in
+            ScrollView {
+                VStack(spacing: 6) {
+                    RadarView(now: now).frame(height: g.size.height)
+                    ForEach(now.nearby) { r in OutRowView(row: r, heading: now.heading) }
+                }
+            }
+        }
     }
 }
 

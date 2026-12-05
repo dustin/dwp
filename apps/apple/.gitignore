@@ -7,3 +7,4 @@ DwpFeed/.swiftpm/
 build/
 App/DwpWatch.entitlements
 Phone/DwpPhone.entitlements
+Widgets/DwpWidgets.entitlements

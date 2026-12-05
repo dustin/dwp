@@ -26,6 +26,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -43,7 +44,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +85,7 @@ import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.shown
 import pro.downwind.wear.feed.stateLine
 import pro.downwind.wear.record.LiveSender
+import pro.downwind.wear.record.Nearby
 import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.Recorder
 import pro.downwind.wear.record.RunPrefs
@@ -238,8 +243,9 @@ private fun GearChip(label: String, value: String, onClick: () -> Unit) {
  * lock (water lock on some watches) is in the quick settings.
  */
 @Composable
-fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>) {
+fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null) {
     val live by LiveSender.ui.collectAsState()
+    val near by Nearby.ui.collectAsState()
     var now by remember { mutableDoubleStateOf(nowS()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -260,14 +266,24 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>) {
         windAge = lead?.let { FeedTime.instant(it.stamp)?.let { t -> now - t.epochSecond } },
         sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
+        nearby = near.let { Nearby.rows(now, me) }, heading = near.heading, nearbyAt = near.at, nearbyFailing = near.failing,
     )
+    // Only while the page on screen has the radar or a Near field, with the screen on, is anyone asked about riders nearby.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val life by lifecycle.currentStateFlow.collectAsState()
+    val wants = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 &&
+        screen.pages.getOrNull(pager.currentPage - 1)?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field == Field.NEAR } } == true
+    LaunchedEffect(wants) { Nearby.show(wants) }
+    DisposableEffect(Unit) { onDispose { Nearby.show(false) } }
     val f = rec.lastFix
     val top = rec.problem ?: live.refused?.let { "Live off: $it" } ?: live.failing?.let { "Live: $it" }
         ?: if (f == null) "No GPS yet (${rec.updates} updates)" else if (now - f.t > 5) "GPS lost ${(now - f.t).toInt()}s" else null
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { i ->
-            if (i == 0) StopPage(rec, lead?.dir) else PageView(screen.pages[i - 1], n)
+            if (i == 0) StopPage(rec, lead?.dir)
+            else if (screen.pages[i - 1].layout == PageLayout.RADAR) RadarPage(n)
+            else PageView(screen.pages[i - 1], n)
         }
         top?.let {
             Text(
@@ -322,6 +338,7 @@ private fun PageView(page: RunPage, n: RunNow) {
                 }
                 SmallCell(s[3], n, 20.sp, edge.weight(1f), labelBelow = true)
             }
+            PageLayout.RADAR -> {} // drawn by RadarPage
         }
     }
 }
@@ -330,6 +347,7 @@ private fun fieldColor(slot: Slot, f: FieldShown): Color = when {
     f.warn -> OldColor
     slot.field.isSpeed -> LiveColor
     slot.field == Field.HEART_RATE -> BadColor
+    slot.field == Field.NEAR -> NearColor
     else -> Color.White
 }
 
@@ -346,9 +364,11 @@ private fun SmallCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier,
         val label = @Composable { Text(slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f)) }
         if (!labelBelow) label()
         Row(verticalAlignment = Alignment.Bottom) {
+            f.arrow?.let { FieldArrow(it, color, 14.dp) }
             Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
             if (f.unit.isNotEmpty()) Text(" " + f.unit, fontSize = 9.sp, color = Secondary, maxLines = 1, modifier = Modifier.padding(bottom = 3.dp))
         }
+        f.note?.let { Text(it, fontSize = 9.sp, color = Secondary, maxLines = 1) }
         if (labelBelow) label()
     }
 }
@@ -367,10 +387,24 @@ private fun Cell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier) {
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f))
-        Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            f.arrow?.let { FieldArrow(it, color, 20.dp) }
+            Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        }
         if (f.unit.isNotEmpty()) Text(f.unit, fontSize = 9.sp, color = Secondary, maxLines = 1)
+        f.note?.let { Text(it, fontSize = 9.sp, color = Secondary, maxLines = 1) }
     }
 }
+
+/** The Near field's arrow: toward the rider as you look (0: straight up). */
+@Composable
+private fun FieldArrow(turn: Double, color: Color, size: androidx.compose.ui.unit.Dp) {
+    Canvas(Modifier.size(size).padding(end = 2.dp)) {
+        rotate(turn.toFloat()) { drawPath(arrowPath(center, this.size.width * 0.8f, this.size.height * 0.9f), color) }
+    }
+}
+
+private val NearColor = Color(0xFF63E6BE)
 
 /** Hold the ring for 2 s to stop; letting go early keeps recording. */
 @Composable

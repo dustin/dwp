@@ -1,0 +1,142 @@
+package pro.downwind.wear.record
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.hardware.GeomagneticField
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import pro.downwind.wear.feed.LiveFeed
+import pro.downwind.wear.feed.OutBoard
+import pro.downwind.wear.feed.OutRow
+import pro.downwind.wear.feed.recJson
+
+/**
+ * Riders nearby during a run, for the radar page and the Near field
+ * (mockup "Nearby riders during a run", Dustin 2026-12-05). Nothing is
+ * fetched unless one of them is on screen with the screen on (`show`):
+ * during a Live run LiveSender's batch (every 10 s anyway) asks for `near`
+ * and the reply carries everyone live within 10 km; without Live it reads
+ * GET /v1/live every 15 s while showing. Mirrors apps/apple/Shared/Nearby.swift.
+ */
+@SuppressLint("StaticFieldLeak") // the application context only
+object Nearby {
+    data class State(
+        val board: OutBoard = OutBoard(),
+        /** Which way the watch faces (degrees from true north), while showing. */
+        val heading: Double? = null,
+        /** When riders nearby last came in (epoch seconds). */
+        val at: Double? = null,
+        val failing: Boolean = false,
+    )
+
+    private var ctx: Context? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val state = MutableStateFlow(State())
+    val ui: StateFlow<State> = state.asStateFlow()
+    @Volatile private var showing = false
+    @Volatile private var running = false
+    private var loop: Job? = null
+
+    fun init(context: Context) {
+        ctx = context.applicationContext
+    }
+
+    /** A run started: start over. */
+    fun begin() {
+        running = true
+        state.value = State()
+    }
+
+    /** The run ended: nothing more. */
+    fun end() {
+        running = false
+        show(false)
+        state.value = State()
+    }
+
+    /** Whether the radar or a Near field is on screen with the screen on. */
+    @Synchronized
+    fun show(on: Boolean) {
+        if (on == showing) return
+        showing = on
+        loop?.cancel()
+        loop = null
+        val sm = ctx?.getSystemService(SensorManager::class.java)
+        if (!on) {
+            runCatching { sm?.unregisterListener(compass) }
+            return
+        }
+        sm?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { sm.registerListener(compass, it, SensorManager.SENSOR_DELAY_UI) }
+        if (viaLive()) LiveSender.nudge() // ask now, not at the next tick
+        loop = scope.launch {
+            while (isActive) {
+                if (!viaLive()) poll()
+                delay(15_000)
+            }
+        }
+    }
+
+    /** The run sends live, so its batches can carry the question. */
+    private fun viaLive(): Boolean {
+        val h = Recorder.ui.value.header ?: return false
+        return h.live && LiveSender.ui.value.refused == null && !Recorder.config.liveElsewhere()
+    }
+
+    /** For LiveSender's next batch: ask for riders nearby (`near`), or null. */
+    val ask: Double? get() = if (running && showing) state.value.board.after else null
+
+    /** A batch's reply (or a poll) brought riders nearby. */
+    fun took(feed: LiveFeed) {
+        state.update { it.copy(board = it.board.take(feed), at = System.currentTimeMillis() / 1000.0, failing = false) }
+    }
+
+    /** A batch that asked didn't get through. */
+    fun missed() {
+        state.update { it.copy(failing = true) }
+    }
+
+    fun rows(now: Double, me: String?): List<OutRow> = state.value.board.rows(OutNow.position(), now, me, OutNow.beaches)
+
+    private suspend fun poll() {
+        val r = Net.get("${OutNow.API}?after=${state.value.board.after.toLong()}", 4_000)
+        val feed = r?.takeIf { it.status == 200 }
+            ?.let { runCatching { recJson.decodeFromString(LiveFeed.serializer(), it.body) }.getOrNull() }
+        if (feed == null) missed() else took(feed)
+    }
+
+    private var declinationAt: Triple<Double, Double, Float>? = null
+    private val rotation = FloatArray(9)
+    private val orientation = FloatArray(3)
+
+    private val compass = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            SensorManager.getRotationMatrixFromVector(rotation, e.values)
+            SensorManager.getOrientation(rotation, orientation)
+            var deg = Math.toDegrees(orientation[0].toDouble())
+            OutNow.position()?.let { (lat, lon) ->
+                val d = declinationAt?.takeIf { Math.abs(it.first - lat) < 0.1 && Math.abs(it.second - lon) < 0.1 }?.third
+                    ?: GeomagneticField(lat.toFloat(), lon.toFloat(), 0f, System.currentTimeMillis()).declination
+                        .also { declinationAt = Triple(lat, lon, it) }
+                deg += d
+            }
+            val h = (deg + 360) % 360
+            val old = state.value.heading
+            if (old == null || Math.abs(((h - old + 540) % 360) - 180) > 5) state.update { it.copy(heading = h) }
+        }
+
+        override fun onAccuracyChanged(s: Sensor?, accuracy: Int) {}
+    }
+}

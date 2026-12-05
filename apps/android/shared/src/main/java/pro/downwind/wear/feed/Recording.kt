@@ -431,6 +431,8 @@ data class LiveBody(
     val foil: String? = null,
     val board: String? = null,
     val destination: Destination? = null,
+    /** Asks for riders nearby in the reply (Nearby): the newest point time from earlier replies; null: not asked. */
+    val near: Double? = null,
 )
 
 object Live {
@@ -439,9 +441,9 @@ object Live {
 
     private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX").withZone(FeedTime.hawaii)
 
-    fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean) =
+    fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean, near: Double? = null) =
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
-            foil = h.foil, board = h.board, destination = h.destination)
+            foil = h.foil, board = h.board, destination = h.destination, near = near)
 
     /**
      * The points after `after` (the server's `last`), oldest first, at most

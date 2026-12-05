@@ -1,0 +1,261 @@
+import CoreLocation
+import DwpFeed
+import SwiftUI
+#if os(watchOS)
+import WidgetKit
+#endif
+
+/// Riders nearby during a run (mockup "Nearby riders during a run", Dustin
+/// 2026-12-05), for the radar page, the Near field and (watch) the Who's
+/// near complication. Nothing is fetched unless one of them wants it:
+///
+/// - The run page on screen has the radar or a Near field, with the screen
+///   awake (RunView calls `show`), or a Near complication is on a face
+///   (checked when the run starts).
+/// - During a Live run there are no requests of its own: LiveSender's batch
+///   (every 10 s anyway) asks for `near` and the reply carries everyone
+///   live within 10 km (live/app_live.py).
+/// - Without Live, it reads GET /v1/live every 15 s, only while the radar
+///   or Near field is on screen.
+/// - Wrist down, or the run over: nothing.
+@MainActor
+final class Nearby: NSObject, ObservableObject {
+    static let shared = Nearby()
+    static let every: Duration = .seconds(15)
+
+    @Published private(set) var board = OutBoard()
+    /// Which way the device faces (degrees from true north), while showing.
+    @Published private(set) var heading: Double?
+    /// When riders nearby last came in.
+    @Published private(set) var at: Date?
+    /// The last try to hear about them failed.
+    @Published private(set) var failing = false
+
+    private var showing = false
+    /// A Near complication is on one of the faces (watch).
+    private var complication = false
+    private var running = false
+    private let compass = CLLocationManager()
+    private var loop: Task<Void, Never>?
+    private var reloadedAt = Date.distantPast
+
+    override init() {
+        super.init()
+        compass.delegate = self
+        compass.headingFilter = 5
+    }
+
+    /// A run started: start over, and see whether a face has the complication.
+    func begin() {
+        running = true
+        board = OutBoard()
+        at = nil
+        failing = false
+        #if os(watchOS)
+        Task {
+            let configs = (try? await WidgetCenter.shared.currentConfigurations()) ?? []
+            complication = configs.contains { $0.kind == "near" }
+        }
+        #endif
+    }
+
+    /// The run ended: nothing more, and the complication goes back to a dash.
+    func end() {
+        running = false
+        show(false)
+        board = OutBoard()
+        at = nil
+        snapshot(force: true)
+    }
+
+    /// Whether the radar or a Near field is on screen with the screen awake.
+    func show(_ on: Bool) {
+        guard on != showing else { return }
+        showing = on
+        if on, CLLocationManager.headingAvailable() { compass.startUpdatingHeading() } else { compass.stopUpdatingHeading() }
+        loop?.cancel()
+        loop = nil
+        guard on else { return }
+        if viaLive {
+            LiveSender.shared.nudge()  // ask now, not at the next tick
+        }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                if let self, !self.viaLive { await self.poll() }
+                try? await Task.sleep(for: Self.every)
+            }
+        }
+    }
+
+    /// The run sends live, so its batches can carry the question.
+    private var viaLive: Bool {
+        guard let rec = Recorder.shared.record, rec.header.live, LiveSender.shared.refused == nil else { return false }
+        #if os(iOS)
+        if Pairing.watchLive { return false }  // the phone isn't sending
+        #endif
+        return true
+    }
+
+    /// For LiveSender's next batch: ask for riders nearby (`near`), or nil.
+    var ask: Double? {
+        running && (showing || complication) ? board.after : nil
+    }
+
+    /// A batch's reply (or a poll) brought riders nearby.
+    func took(_ feed: LiveFeed) {
+        board.take(feed)
+        at = Date()
+        failing = false
+        snapshot()
+    }
+
+    /// A batch that asked didn't get through.
+    func missed() { failing = true }
+
+    func rows(now: Date) -> [OutRow] {
+        board.rows(from: WhosOut.shared.position, now: now.timeIntervalSince1970, me: WhosOut.me)
+    }
+
+    private func poll() async {
+        var comps = URLComponents(url: WhosOut.api, resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "after", value: String(Int(board.after)))]
+        var req = URLRequest(url: comps.url!)
+        req.timeoutInterval = FeedClient.timeout
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let feed = try? JSONDecoder().decode(LiveFeed.self, from: data) else {
+            failing = true
+            return
+        }
+        took(feed)
+    }
+
+    /// The complication's file, and a reload at most once a minute (its
+    /// own entries keep the age counting in between).
+    private func snapshot(force: Bool = false) {
+        #if os(watchOS)
+        guard complication || force else { return }
+        NearSnapshot.of(rows(now: Date()), now: Date().timeIntervalSince1970, running: running).save()
+        if force || Date().timeIntervalSince(reloadedAt) > 60 {
+            reloadedAt = Date()
+            WidgetCenter.shared.reloadTimelines(ofKind: "near")
+        }
+        #endif
+    }
+}
+
+extension Nearby: CLLocationManagerDelegate {
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading h: CLHeading) {
+        MainActor.assumeIsolated {
+            guard h.headingAccuracy >= 0 else { return }
+            let new = h.trueHeading >= 0 ? h.trueHeading : h.magneticHeading
+            if let old = heading, abs((new - old + 540).truncatingRemainder(dividingBy: 360) - 180) < 5 { return }
+            heading = new
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+}
+
+extension RunNow {
+    /// Riders nearby and the compass, from Nearby.
+    @MainActor
+    func with(nearby: Nearby, now date: Date) -> RunNow {
+        var n = self
+        n.nearby = nearby.rows(now: date)
+        n.heading = nearby.heading
+        n.nearbyAt = nearby.at
+        n.nearbyFailing = nearby.failing
+        return n
+    }
+}
+
+/// The radar: you in the middle, each rider nearby where they are as you
+/// look (turned by the compass), rings scaled to the nearest three. Old
+/// positions dim, then go hollow with their age; riders past the outer
+/// ring sit on it with their distance.
+struct RadarView: View {
+    let now: RunNow
+    /// Bigger type on the phone.
+    var big = false
+
+    var body: some View {
+        let riders = Radar.riders(now.nearby)
+        let outer = Radar.outer(riders)
+        VStack(spacing: big ? 8 : 2) {
+            GeometryReader { g in
+                let s = min(g.size.width, g.size.height)
+                let r = s / 2 - (big ? 14 : 8)
+                let c = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
+                ZStack {
+                    Circle().stroke(Color.white.opacity(0.25), lineWidth: 1).frame(width: r * 2, height: r * 2)
+                    Circle().stroke(Color.white.opacity(0.18), lineWidth: 1).frame(width: r, height: r)
+                    Text(Radar.label(outer)).font(.system(size: big ? 12 : 9)).foregroundStyle(.secondary)
+                        .position(x: c.x + r * 0.72, y: c.y - r * 0.72)
+                    Text(Radar.label(Radar.inner(outer))).font(.system(size: big ? 12 : 9)).foregroundStyle(.secondary)
+                        .position(x: c.x + r * 0.36 + 10, y: c.y - r * 0.36)
+                    if now.heading == nil {
+                        Text("N").font(.system(size: big ? 13 : 10, weight: .bold)).foregroundStyle(.secondary)
+                            .position(x: c.x, y: c.y - r - (big ? 10 : 6))
+                    }
+                    Arrow().fill(Color.white).frame(width: big ? 18 : 12, height: big ? 22 : 15).position(c)
+                    ForEach(Array(riders.reversed())) { row in
+                        if let m = row.meters, let b = row.bearing {
+                            let d = Radar.dot(meters: m, bearing: b, heading: now.heading, outer: outer)
+                            RadarDot(row: row, edge: d.edge, big: big)
+                                .position(x: c.x + d.x * r, y: c.y + d.y * r)
+                        }
+                    }
+                }
+            }
+            Text(footer).font(.system(size: big ? 16 : 12, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundStyle(now.nearbyFailing ? .yellow : .white)
+        }
+    }
+
+    private var footer: String {
+        let riders = Radar.riders(now.nearby)
+        if now.nearbyFailing, let at = now.nearbyAt {
+            return "Can't update · \(OutText.age(now.now.timeIntervalSince(at)))"
+        }
+        guard let r = riders.first, let m = r.meters else {
+            return now.nearbyAt == nil ? (now.nearbyFailing ? "Can't update" : "Looking…") : "Nobody near"
+        }
+        let (v, u) = Geo.distance(m)
+        return "\(r.rider.capitalized) \(v) \(u) · \(OutText.age(r.age))"
+    }
+}
+
+private struct RadarDot: View {
+    let row: OutRow
+    let edge: Bool
+    let big: Bool
+
+    var body: some View {
+        let color = row.needsHelp ? Color.red : RiderColor.of(row.rider)
+        let size: CGFloat = big ? 26 : 18
+        let hollow = row.age > Radar.hollowAfter
+        VStack(spacing: 0) {
+            ZStack {
+                if hollow {
+                    Circle().stroke(color, lineWidth: 2)
+                } else {
+                    Circle().fill(color)
+                }
+                Text(String(row.rider.prefix(1)).uppercased())
+                    .font(.system(size: size * 0.55, weight: .bold))
+                    .foregroundStyle(hollow ? color : .white)
+            }
+            .frame(width: size, height: size)
+            if edge, let m = row.meters {
+                let (v, u) = Geo.distance(m)
+                Text("\(v) \(u)").font(.system(size: big ? 11 : 8)).foregroundStyle(.secondary).fixedSize()
+            } else if hollow {
+                Text(OutText.age(row.age)).font(.system(size: big ? 11 : 8)).foregroundStyle(color).fixedSize()
+            }
+        }
+        .opacity(row.age > Radar.dimAfter && !hollow ? 0.6 : 1)
+        .accessibilityLabel("\(row.rider), \(row.meters.map { Geo.distance($0) }.map { "\($0.0) \($0.1)" } ?? "")")
+    }
+}

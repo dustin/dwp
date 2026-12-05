@@ -75,7 +75,7 @@ extension WhosOutPage {
     }
 }
 
-private struct OutRowView: View {
+struct OutRowView: View {
     let row: OutRow
     let heading: Double?
 

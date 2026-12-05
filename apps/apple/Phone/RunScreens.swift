@@ -101,6 +101,9 @@ struct PhoneRunView: View {
     @ObservedObject private var screens = RunScreenStore.shared
     @State private var outNow = false
     @State private var messaging = false
+    @State private var page = 0
+    @ObservedObject private var nearby = Nearby.shared
+    @Environment(\.scenePhase) private var phase
     @ObservedObject private var quick = QuickMessagesStore.shared
 
     var body: some View {
@@ -117,8 +120,10 @@ struct PhoneRunView: View {
                 if let w = recorder.problem ?? gpsWarning(tl.date) {
                     Text(w).font(.footnote).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                TabView {
-                    ForEach(screens.screen.pages) { p in PhonePage(page: p, now: n).padding(.bottom, 36) }
+                TabView(selection: $page) {
+                    ForEach(Array(screens.screen.pages.enumerated()), id: \.element.id) { i, p in
+                        PhonePage(page: p, now: n).padding(.bottom, 36).tag(i)
+                    }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
                 DestinationRow(windFrom: windFrom).buttonStyle(.plain)
@@ -139,11 +144,22 @@ struct PhoneRunView: View {
             .padding(.vertical, 12)
         }
         .preferredColorScheme(.dark)
+        .onAppear { nearby.show(wantsNearby) }
+        .onDisappear { nearby.show(false) }
+        .onChange(of: wantsNearby) { _, w in nearby.show(w) }
         .liveSheet(isPresented: $outNow)
         .sheet(isPresented: $messaging) {
             QuickMessagesView(messages: quick.list, windFrom: windFrom).environmentObject(live).padding()
                 .presentationDetents([.medium, .large])
         }
+    }
+
+    /// The page on screen has the radar or a Near field, with the app in
+    /// front: only then does anything ask about riders nearby.
+    private var wantsNearby: Bool {
+        guard phase == .active, !outNow, !messaging, screens.screen.pages.indices.contains(page) else { return false }
+        let p = screens.screen.pages[page]
+        return p.layout == .radar || p.slots.contains { $0.field == .near }
     }
 
     private var windFrom: Int? { recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead?.dir } }
@@ -180,6 +196,7 @@ struct PhoneRunView: View {
                       sharing: recorder.live && live.refused == nil, liveSentAt: live.sentAt,
                       lastFixAt: recorder.lastFix.map { Date(timeIntervalSince1970: $0.t) },
                       accuracy: recorder.lastFix?.acc)
+            .with(nearby: nearby, now: date)
     }
 }
 
@@ -227,6 +244,8 @@ private struct PhonePage: View {
                     PhoneCell(slot: s[3], now: now, size: 90)
                 }
             }
+        case .radar:
+            RadarView(now: now, big: true)
         }
     }
 }
@@ -250,6 +269,10 @@ private struct PhoneCell: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if let a = f.arrow {
+                        Arrow().fill(color).frame(width: fs * 0.5, height: fs * 0.6).rotationEffect(.degrees(a))
+                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] }
+                    }
                     Text(f.value).font(.system(size: fs, weight: .bold).monospacedDigit())
                         .minimumScaleFactor(0.25).lineLimit(1)
                     if !f.unit.isEmpty {
@@ -259,6 +282,10 @@ private struct PhoneCell: View {
                 }
                 .foregroundStyle(color)
                 .frame(maxWidth: .infinity)
+                if let note = f.note {
+                    Text(note).font(.system(size: 16)).foregroundStyle(.secondary).lineLimit(1)
+                        .minimumScaleFactor(0.7).frame(maxWidth: .infinity)
+                }
                 Spacer(minLength: 0)
             }
             .padding(14)

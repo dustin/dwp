@@ -8,6 +8,8 @@ import Foundation
 
 public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     case duration, clock, heartRate, speed, maxSpeed5, bestSpeed, distance, wind, live, gps
+    /// The nearest other rider out: arrow, distance, name, age (Nearby).
+    case near
 
     public var id: String { rawValue }
 
@@ -23,6 +25,7 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .wind: return "Wind now"
         case .live: return "Live"
         case .gps: return "GPS"
+        case .near: return "Nearest rider"
         }
     }
 
@@ -39,6 +42,7 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .wind: return "WIND"
         case .live: return "LIVE"
         case .gps: return "GPS"
+        case .near: return "NEAR"
         }
     }
 
@@ -98,8 +102,9 @@ public struct Slot: Codable, Sendable, Equatable, Identifiable {
 }
 
 public enum PageLayout: String, Codable, CaseIterable, Identifiable, Sendable {
-    /// One big number; two stacked; one big over two; a 2×2 grid.
-    case one, two, three, four
+    /// One big number; two stacked; one big over two; a 2×2 grid; the
+    /// radar of riders nearby (no slots), with who's out under it.
+    case one, two, three, four, radar
 
     public var id: String { rawValue }
     public var slots: Int {
@@ -108,6 +113,7 @@ public enum PageLayout: String, Codable, CaseIterable, Identifiable, Sendable {
         case .two: return 2
         case .three: return 3
         case .four: return 4
+        case .radar: return 0
         }
     }
 
@@ -117,6 +123,7 @@ public enum PageLayout: String, Codable, CaseIterable, Identifiable, Sendable {
         case .two: return "Two"
         case .three: return "One big, two small"
         case .four: return "Four"
+        case .radar: return "Radar of riders nearby"
         }
     }
 }
@@ -187,6 +194,14 @@ public struct RunNow: Sendable {
     public var liveSentAt: Date?
     public var lastFixAt: Date?
     public var accuracy: Double?
+    /// Other riders out, nearest first (OutBoard.rows), and which way the
+    /// device faces (compass, degrees from true north), for the Near field
+    /// and the radar.
+    public var nearby: [OutRow] = []
+    public var heading: Double?
+    /// When riders nearby last came in, and whether the last try failed.
+    public var nearbyAt: Date?
+    public var nearbyFailing = false
 
     public init(now: Date, started: Date, heartRate: Double? = nil, heartRateAt: Date? = nil, speed: Double? = nil,
                 max5: Double? = nil, best: Double? = nil, meters: Double = 0, windAvg: Double? = nil,
@@ -217,12 +232,19 @@ public struct FieldShown: Sendable, Equatable {
     public var unit: String
     public var dim: Bool
     public var warn: Bool
+    /// Degrees to turn an arrow drawn before the value (0: straight up).
+    public var arrow: Double?
+    /// A small line under the value ("Walter · 12s").
+    public var note: String?
 
-    public init(_ value: String, _ unit: String = "", dim: Bool = false, warn: Bool = false) {
+    public init(_ value: String, _ unit: String = "", dim: Bool = false, warn: Bool = false,
+                arrow: Double? = nil, note: String? = nil) {
         self.value = value
         self.unit = unit
         self.dim = dim
         self.warn = warn
+        self.arrow = arrow
+        self.note = note
     }
 }
 
@@ -263,6 +285,14 @@ extension Slot {
             if age > 5 { return FieldShown("Lost", Self.age(age), warn: true) }
             let acc = n.accuracy ?? 0
             return FieldShown("±\(Int(acc.rounded()))", "m", warn: acc > RunStats.goodAccuracy)
+        case .near:
+            guard let r = Radar.riders(n.nearby).first, let m = r.meters else {
+                return FieldShown("--", "", dim: true, note: n.nearbyAt == nil ? "Looking…" : "Nobody near")
+            }
+            let (v, u) = Geo.distance(m)
+            return FieldShown(v, u, dim: r.age > Radar.dimAfter, warn: r.needsHelp,
+                              arrow: r.bearing.map { Radar.turn($0, heading: n.heading) },
+                              note: "\(r.rider.capitalized) · \(Self.age(r.age))")
         }
     }
 

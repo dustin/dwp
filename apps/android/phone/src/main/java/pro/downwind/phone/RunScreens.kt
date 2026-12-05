@@ -356,6 +356,9 @@ private fun PhonePage(page: RunPage, n: RunNow) {
                     PhoneCell(s[3], n, 90.sp, Modifier.weight(1f))
                 }
             }
+            // The radar of riders nearby is a watch page; here, Out now has everyone.
+            PageLayout.RADAR -> Text("The radar of riders nearby shows on your watch. Out now shows everyone.",
+                fontSize = 17.sp, color = Secondary, modifier = Modifier.padding(16.dp))
         }
     }
 }
@@ -502,6 +505,7 @@ private fun slotName(layout: PageLayout, j: Int): String = when (layout) {
     PageLayout.TWO -> listOf("Top", "Bottom")[j]
     PageLayout.THREE -> listOf("Middle (big)", "Top", "Bottom")[j]
     PageLayout.FOUR -> listOf("Top", "Left", "Right", "Bottom")[j]
+    PageLayout.RADAR -> ""
 }
 
 private fun PageLayout.label(): String = when (this) {
@@ -509,6 +513,7 @@ private fun PageLayout.label(): String = when (this) {
     PageLayout.TWO -> "Two"
     PageLayout.THREE -> "One big + two"
     PageLayout.FOUR -> "Four, diamond"
+    PageLayout.RADAR -> "Radar"
 }
 
 /**
@@ -633,6 +638,8 @@ private fun WatchPreview(page: RunPage) {
                     }
                     MiniSmall(s[3], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = true)
                 }
+                PageLayout.RADAR -> Text("Radar of riders nearby, turned by the watch's compass. Scroll for who's out.",
+                    fontSize = 12.sp, color = Secondary, modifier = Modifier.weight(1f))
             }
         }
     }

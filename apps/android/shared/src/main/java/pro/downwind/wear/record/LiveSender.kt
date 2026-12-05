@@ -18,6 +18,7 @@ import kotlinx.serialization.Serializable
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Live
 import pro.downwind.wear.feed.LiveBody
+import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.liveJson
 import pro.downwind.wear.feed.recJson
 
@@ -57,6 +58,7 @@ object LiveSender {
 
     fun init(context: Context) {
         ctx = context.applicationContext
+        Nearby.init(context)
     }
 
     /** A run started (or came back after a crash: the server's `last` says where to pick up). */
@@ -67,6 +69,7 @@ object LiveSender {
             last = 0
             limit = Live.MAX_POINTS
             state.value = State()
+            Nearby.begin()
         }
         loop?.cancel()
         loop = scope.launch {
@@ -93,6 +96,7 @@ object LiveSender {
             loop?.cancel()
             loop = null
         }
+        Nearby.end()
         if (send(ended = true)) return
         synchronized(this) {
             loop = scope.launch {
@@ -105,7 +109,7 @@ object LiveSender {
     }
 
     @Serializable
-    private data class Reply(val last: Double? = null)
+    private data class Reply(val last: Double? = null, val near: LiveFeed? = null)
 
     @Serializable
     private data class Problem(val error: String? = null)
@@ -123,18 +127,22 @@ object LiveSender {
                 val more = points.size == limit
                 if (points.isEmpty() && !ended) return true
                 val signer = Runs.get(ctx).signer() ?: return false // no key yet: later
-                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more))
+                val near = if (ended) null else Nearby.ask
+                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near))
                     .toByteArray()
                 val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS)
                 if (r == null) {
                     state.update { it.copy(failing = "no connection") }
+                    if (near != null) Nearby.missed()
                     return false
                 }
                 state.update { it.copy(failing = if (r.status == 200) null else "HTTP ${r.status}") }
                 when (r.status) {
                     200 -> {
-                        val got = runCatching { recJson.decodeFromString(Reply.serializer(), r.body).last }.getOrNull()
+                        val reply = runCatching { recJson.decodeFromString(Reply.serializer(), r.body) }.getOrNull()
+                        val got = reply?.last
                         last = maxOf(last, got?.toLong() ?: points.lastOrNull()?.t ?: last)
+                        if (near != null) reply?.near?.let { Nearby.took(it) } ?: Nearby.missed()
                         state.update { it.copy(sentAt = System.currentTimeMillis() / 1000.0) }
                         if (!more) return true
                     }

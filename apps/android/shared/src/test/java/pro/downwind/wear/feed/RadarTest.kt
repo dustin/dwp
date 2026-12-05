@@ -1,0 +1,62 @@
+package pro.downwind.wear.feed
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+// Mirrors apps/apple/DwpFeed/Tests/DwpFeedTests/RadarTests.swift.
+class RadarTest {
+    private fun row(rider: String, m: Double?, bearing: Double = 0.0, age: Double = 5.0, ended: Boolean = false) =
+        OutRow(rider, rider, m, bearing, "", null, null, null, age, ended, null)
+
+    @Test
+    fun whoCounts() {
+        val rows = listOf(row("far", 3000.0), row("near", 400.0), row("old", 100.0, age = 16 * 60.0),
+            row("done", 50.0, ended = true), row("nowhere", null))
+        assertEquals(listOf("near", "far"), Radar.riders(rows).map { it.rider })
+    }
+
+    @Test
+    fun ringsFitTheNearestThree() {
+        assertEquals(500.0, Radar.outer(emptyList()), 0.0)
+        assertEquals(5000.0, Radar.outer(listOf(row("a", 420.0), row("b", 780.0), row("c", 9000.0), row("d", 2300.0))), 0.0)
+        assertEquals(10_000.0, Radar.outer(listOf(row("a", 42_000.0))), 0.0)
+        assertEquals("250 m", Radar.label(250.0))
+        assertEquals("2 km", Radar.label(2000.0))
+    }
+
+    @Test
+    fun turnedByWhereYouLook() {
+        assertEquals(90.0, Radar.turn(90.0, 0.0), 1e-9)
+        assertEquals(0.0, Radar.turn(90.0, 90.0), 1e-9)
+        assertEquals(270.0, Radar.turn(0.0, 90.0), 1e-9)
+        val d = Radar.dot(250.0, 90.0, 0.0, 500.0)
+        assertEquals(0.5, d.x, 1e-9)
+        assertEquals(0.0, d.y, 1e-9)
+        assertFalse(d.edge)
+        val e = Radar.dot(2300.0, 0.0, 0.0, 1000.0)
+        assertEquals(-1.0, e.y, 1e-9)
+        assertTrue(e.edge)
+    }
+
+    @Test
+    fun nearField() {
+        val n = RunNow(now = 1000.0, started = 1000.0, heading = 312.0, nearbyAt = 1000.0,
+            nearby = listOf(row("apphia", 780.0, 250.0, 130.0), row("walter", 420.0, 340.0, 12.0)))
+        val f = Slot(Field.NEAR).shown(n)
+        assertEquals("420", f.value)
+        assertEquals("m", f.unit)
+        assertEquals("Walter · 12s", f.note)
+        assertEquals(28.0, f.arrow!!, 1e-9)
+        assertEquals("Nobody near", Slot(Field.NEAR).shown(n.copy(nearby = emptyList())).note)
+        assertEquals(emptyList<Slot>(), RunPage.of(PageLayout.RADAR, Field.SPEED).slots)
+    }
+
+    @Test
+    fun batchAsksForNearbyOnlyWhenTold() {
+        val h = RunHeader(session = "S", started = 0.0, app = "wear/1")
+        assertTrue(liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h, emptyList(), ended = false)).contains("\"near\":null"))
+        assertTrue(liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h, emptyList(), ended = false, near = 990.0)).contains("\"near\":990.0"))
+    }
+}

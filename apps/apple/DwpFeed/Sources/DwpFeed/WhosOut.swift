@@ -188,6 +188,27 @@ public struct OutRow: Sendable, Identifiable, Equatable {
     /// "→ Kanahā · 3.2 km · 25 min" with a destination (#62).
     public var heading: String?
 
+    public init(rider: String, session: String = "", meters: Double? = nil, bearing: Double? = nil,
+                place: String = "", toward: String? = nil, speed: Double? = nil, hr: Int? = nil, age: Double = 0,
+                ended: Bool = false, minutesOut: Int? = nil, replayOf: Double? = nil, message: LiveMessage? = nil,
+                foil: String? = nil, heading: String? = nil) {
+        self.rider = rider
+        self.session = session
+        self.meters = meters
+        self.bearing = bearing
+        self.place = place
+        self.toward = toward
+        self.speed = speed
+        self.hr = hr
+        self.age = age
+        self.ended = ended
+        self.minutesOut = minutesOut
+        self.replayOf = replayOf
+        self.message = message
+        self.foil = foil
+        self.heading = heading
+    }
+
     public var needsHelp: Bool { message?.urgent == true }
 
     /// Unique even with a replay of the same rider beside the real run.

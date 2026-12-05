@@ -101,7 +101,7 @@ fun WhosOutPage(me: String?, visible: Boolean) {
 }
 
 @Composable
-private fun OutRowView(r: OutRow, heading: Double?, onClick: () -> Unit) {
+internal fun OutRowView(r: OutRow, heading: Double?, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().alpha(if (r.faded) 0.5f else 1f)
             .background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))

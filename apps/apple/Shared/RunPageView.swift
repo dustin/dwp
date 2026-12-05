@@ -50,6 +50,8 @@ struct PageView: View {
                     Cell(slot: s[3], now: now, size: 48)
                 }
             }
+        case .radar:
+            RadarView(now: now)
         }
     }
 }
@@ -65,7 +67,7 @@ private struct Cell: View {
     var body: some View {
         let f = slot.shown(now)
         let color: Color = f.warn ? .yellow
-            : slot.field.isSpeed ? .green : slot.field == .heartRate ? .red : .white
+            : slot.field.isSpeed ? .green : slot.field == .heartRate ? .red : slot.field == .near ? .mint : .white
         GeometryReader { g in
             let fs = max(14, min(size, (g.size.height - 24) * 0.95))
             VStack(spacing: 0) {
@@ -73,6 +75,10 @@ private struct Cell: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
+                    if let a = f.arrow {
+                        Arrow().fill(color).frame(width: fs * 0.5, height: fs * 0.6).rotationEffect(.degrees(a))
+                            .alignmentGuide(.firstTextBaseline) { d in d[.bottom] }
+                    }
                     Text(f.value).font(.system(size: fs, weight: .bold).monospacedDigit())
                         .minimumScaleFactor(0.25).lineLimit(1)
                     if !f.unit.isEmpty {
@@ -82,6 +88,10 @@ private struct Cell: View {
                 }
                 .foregroundStyle(color)
                 .frame(maxWidth: .infinity)
+                if let note = f.note {
+                    Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                        .minimumScaleFactor(0.7).frame(maxWidth: .infinity)
+                }
                 Spacer(minLength: 0)
             }
             .padding(6)
@@ -95,8 +105,14 @@ private struct Cell: View {
 extension RunNow {
     /// Made-up values for the editor's preview: a fast run 42 minutes in.
     static func sample(_ date: Date = Date()) -> RunNow {
-        RunNow(now: date, started: date.addingTimeInterval(-(42 * 60 + 17)), heartRate: 148, heartRateAt: date,
-               speed: 7.6, max5: 8.67, best: 9.67, meters: 12_400, windAvg: 18, windDir: 75, windAge: 120,
-               sharing: true, liveSentAt: date.addingTimeInterval(-4), lastFixAt: date, accuracy: 3)
+        var n = RunNow(now: date, started: date.addingTimeInterval(-(42 * 60 + 17)), heartRate: 148, heartRateAt: date,
+                       speed: 7.6, max5: 8.67, best: 9.67, meters: 12_400, windAvg: 18, windDir: 75, windAge: 120,
+                       sharing: true, liveSentAt: date.addingTimeInterval(-4), lastFixAt: date, accuracy: 3)
+        n.heading = 312
+        n.nearbyAt = date
+        n.nearby = [OutRow(rider: "walter", session: "a", meters: 420, bearing: 340, age: 12),
+                    OutRow(rider: "apphia", session: "b", meters: 780, bearing: 250, age: 130),
+                    OutRow(rider: "swift-honu", session: "c", meters: 2300, bearing: 300, age: 8)]
+        return n
     }
 }

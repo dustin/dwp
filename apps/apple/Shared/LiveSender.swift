@@ -12,6 +12,10 @@ import Foundation
 /// lists its id, so one sent with no signal goes when there is. Pending
 /// ones are kept in UserDefaults, so a crash doesn't lose them.
 ///
+/// Riders nearby (Nearby) ride along too: while the radar, a Near field or
+/// the Near complication wants them, each batch asks (`near`) and the
+/// reply carries them, so a live run needs no requests of its own for it.
+///
 /// Shared by the watch and the phone: each app has its own `Recorder` with
 /// `record`. On the phone it holds off while the paired watch records with
 /// live on (Pairing.watchLive), so followers see one track per rider.
@@ -52,6 +56,7 @@ final class LiveSender: ObservableObject {
             limit = Live.maxPoints
             lastSaid = nil
             pending = Self.loadPending(session: id)
+            Nearby.shared.begin()
         }
         loop?.cancel()
         loop = Task { [weak self] in
@@ -107,6 +112,7 @@ final class LiveSender: ObservableObject {
     func finish() async {
         loop?.cancel()
         loop = nil
+        Nearby.shared.end()
         if await send(ended: true) { return }
         loop = Task { [weak self] in
             for i in 0..<40 {
@@ -120,7 +126,7 @@ final class LiveSender: ObservableObject {
     /// The next batch, signed, built from the recorder's points and nothing
     /// kept: holding the run across a network wait would make the recorder
     /// copy every point on its next fix.
-    private func batch(ended: Bool) -> (body: Data, sig: String, last: Int?, more: Bool, said: [LiveMessage])?? {
+    private func batch(ended: Bool) -> (body: Data, sig: String, last: Int?, more: Bool, said: [LiveMessage], asked: Bool)?? {
         guard refused == nil, let rec = Recorder.shared.record, rec.header.session == session,
               rec.header.live else { return .some(nil) }
         #if os(iOS)
@@ -133,11 +139,12 @@ final class LiveSender: ObservableObject {
         guard let id = Identity.load() else { return nil }
         let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
                             started: rec.header.started, points: points, ended: ended && !more, messages: said,
-                            foil: rec.header.foil, board: rec.header.board, destination: rec.header.destination)
+                            foil: rec.header.foil, board: rec.header.board, destination: rec.header.destination,
+                            near: ended ? nil : Nearby.shared.ask)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }
-        return (data, sig.base64EncodedString(), points.last?.t, more, said)
+        return (data, sig.base64EncodedString(), points.last?.t, more, said, body.near != nil)
     }
 
     /// true: nothing more to send.
@@ -158,6 +165,7 @@ final class LiveSender: ObservableObject {
             let got: (Data, URLResponse)
             do { got = try await URLSession.shared.data(for: req) } catch {
                 failing = "no connection"
+                if b.asked { Nearby.shared.missed() }
                 return false
             }
             let reply = got.0
@@ -166,6 +174,9 @@ final class LiveSender: ObservableObject {
             switch status {
             case 200:
                 let r = try? JSONDecoder().decode(Reply.self, from: reply)
+                if b.asked {
+                    if let near = r?.near { Nearby.shared.took(near) } else { Nearby.shared.missed() }
+                }
                 if let l = r?.last {
                     last = max(last, Int(l))
                 } else if let t = b.last {
@@ -195,6 +206,7 @@ final class LiveSender: ObservableObject {
     private struct Reply: Decodable {
         var last: Double?  // the server stores REAL
         var messages: [String]?  // ids of the quick messages it has
+        var near: LiveFeed?  // riders nearby, when the batch asked
     }
 
     private struct Problem: Decodable {

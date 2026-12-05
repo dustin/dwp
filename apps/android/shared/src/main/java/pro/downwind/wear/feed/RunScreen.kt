@@ -23,7 +23,9 @@ enum class Field(val label: String, val short: String) {
     @SerialName("distance") DISTANCE("Distance", "DIST"),
     @SerialName("wind") WIND("Wind now", "WIND"),
     @SerialName("live") LIVE("Live", "LIVE"),
-    @SerialName("gps") GPS("GPS", "GPS");
+    @SerialName("gps") GPS("GPS", "GPS"),
+    /** The nearest other rider out: arrow, distance, name, age (Nearby). */
+    @SerialName("near") NEAR("Nearest rider", "NEAR");
 
     val isSpeed: Boolean get() = this == SPEED || this == MAX_SPEED5 || this == BEST_SPEED
 }
@@ -52,11 +54,12 @@ data class Slot(val field: Field, val speed: SpeedUnit? = null, val distance: Di
 
 @Serializable
 enum class PageLayout(val slots: Int) {
-    /** One big number; two stacked; one big over two; a 2×2 grid. */
+    /** One big number; two stacked; one big over two; a 2×2 grid; the radar of riders nearby (no slots). */
     @SerialName("one") ONE(1),
     @SerialName("two") TWO(2),
     @SerialName("three") THREE(3),
     @SerialName("four") FOUR(4),
+    @SerialName("radar") RADAR(0),
 }
 
 @Serializable
@@ -99,10 +102,25 @@ data class RunNow(
     val lastFixAt: Double? = null,
     val accuracy: Double? = null,
     val zone: ZoneId = ZoneId.systemDefault(),
+    /** Other riders out, nearest first, and which way the watch faces (degrees from true north). */
+    val nearby: List<OutRow> = emptyList(),
+    val heading: Double? = null,
+    /** When riders nearby last came in (epoch seconds), and whether the last try failed. */
+    val nearbyAt: Double? = null,
+    val nearbyFailing: Boolean = false,
 )
 
 /** A field ready to draw: the number, its unit, and whether it's stale or a warning. */
-data class FieldShown(val value: String, val unit: String = "", val dim: Boolean = false, val warn: Boolean = false)
+data class FieldShown(
+    val value: String,
+    val unit: String = "",
+    val dim: Boolean = false,
+    val warn: Boolean = false,
+    /** Degrees to turn an arrow drawn before the value (0: straight up). */
+    val arrow: Double? = null,
+    /** A small line under the value ("Walter · 12s"). */
+    val note: String? = null,
+)
 
 fun Slot.shown(n: RunNow): FieldShown {
     val su = speed ?: SpeedUnit.KMH
@@ -153,6 +171,16 @@ fun Slot.shown(n: RunNow): FieldShown {
                     val acc = n.accuracy ?: 0.0
                     FieldShown("±${acc.roundToInt()}", "m", warn = acc > RunStats.GOOD_ACCURACY)
                 }
+            }
+        }
+        Field.NEAR -> {
+            val r = Radar.riders(n.nearby).firstOrNull()
+            val m = r?.meters
+            if (r == null || m == null) FieldShown("--", dim = true, note = if (n.nearbyAt == null) "Looking…" else "Nobody near")
+            else {
+                val (v, u) = Geo.distance(m)
+                FieldShown(v, u, dim = r.age > Radar.DIM_AFTER, arrow = r.bearing?.let { Radar.turn(it, n.heading) },
+                    note = "${r.rider.replaceFirstChar { it.uppercase() }} · ${RunText.age(r.age)}")
             }
         }
     }
