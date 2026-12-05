@@ -4,4 +4,4 @@
 # "anyone with the link can view":
 #   https://www.google.com/maps/d/kml?mid=<map id>&forcekml=1
 # Its layers become regions. Each beach name may be in only one source.
-beaches.kml
+https://www.google.com/maps/d/kml?mid=103Hl6cXfnr_Z6V7DojkVE4nXG_FXRcM&forcekml=1
