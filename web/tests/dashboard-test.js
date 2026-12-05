@@ -18,7 +18,7 @@ const RECENT_RUNS = Number(process.env.RECENT_RUNS || 3);
 // The hub's pages that are always tested (its index doesn't link them all).
 const HUB_PAGES = [
   'kihei.html', 'maliko.html', 'buoy.html', 'buoy/pauwela.html', 'buoy/waimea.html',
-  'wind.html', 'tides.html', 'versus.html?a=dustin&b=walter', 'bot.html', 'import.html',
+  'wind.html', 'tides.html', 'versus.html?a=dustin&b=walter', 'bot.html', 'privacy.html', 'import.html',
 ];
 
 // Pages that are always tested, in addition to the random sample below.
