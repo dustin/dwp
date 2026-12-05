@@ -18,6 +18,7 @@ class StartsTest(unittest.TestCase):
         self.path = os.path.join(self.dir.name, "live-starts.json")
         self.sessions = []
         self.posts = []
+        self.messages = []
 
     def tearDown(self):
         self.dir.cleanup()
@@ -25,7 +26,14 @@ class StartsTest(unittest.TestCase):
     def check(self, now):
         starts = live_runs.Starts(self.path)  # a fresh one each time: state survives restarts
         starts.since = min(starts.since, T0 - 60)
-        with mock.patch.object(live_runs, "_call", lambda path: {"started": self.sessions}):
+        if not os.path.exists(self.path):
+            starts.msg_since = T0 - 60
+        def call(path):
+            if path.startswith("/v1/live/messages"):
+                since = float(path.split("since=")[1])
+                return {"messages": [m for m in self.messages if m["received"] > since]}
+            return {"started": self.sessions}
+        with mock.patch.object(live_runs, "_call", call):
             starts.check(lambda c: self.posts.append(c["body"]), now=now)
 
     def test_start_then_end(self):
@@ -39,6 +47,20 @@ class StartsTest(unittest.TestCase):
         self.check(T0 + 4520)
         self.check(T0 + 4530)
         self.assertEqual(self.posts[1:], ["🏁 Dustin finished a run at Maliko (1 h 15 min, 12.3 km)."])
+
+    def test_messages_posted_once(self):
+        self.check(T0)
+        self.messages = [{"rider": "walter", "session": "B", "spot": "kihei", "id": "m1", "t": T0 + 7200,
+                          "text": "Going to be a while", "urgent": False, "received": T0 + 7201, "lat": 20.7,
+                          "lon": -156.4, "replay": None},
+                         {"rider": "walter", "session": "B", "spot": "kihei", "id": "m2", "t": T0 + 7300,
+                          "text": "Need help", "urgent": True, "received": T0 + 7301, "lat": 20.71234,
+                          "lon": -156.45678, "replay": None}]
+        self.check(T0 + 7400)
+        self.check(T0 + 7500)
+        self.assertEqual(self.posts, [
+            f"💬 Walter: Going to be a while (12:26). Map: {live_runs.FOLLOW}?riders=walter",
+            f"🆘 Walter: Need help (12:28). Last position 20.71234, -156.45678. Map: {live_runs.FOLLOW}?riders=walter"])
 
     def test_quiet_ends_it(self):
         self.sessions = [{"rider": "walter", "session": "B", "spot": None, "started": T0, "last": T0 + 600,

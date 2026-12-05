@@ -49,11 +49,14 @@ class PushTest(unittest.TestCase):
 
     def test_register_and_unregister(self):
         self.assertEqual(self.register(self.fan, riders=["Walter"]),
-                         {"ok": True, "riders": ["walter"], "started": True, "ended": True, "replays": False})
+                         {"ok": True, "riders": ["walter"], "started": True, "ended": True, "messages": False,
+                          "help": True, "replays": False})
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 1)
         self.register(self.fan, token=None)
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
-        self.register(self.fan, started=False, ended=False)
+        self.register(self.fan, started=False, ended=False)  # help requests still come through
+        self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 1)
+        self.register(self.fan, started=False, ended=False, help=False)
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
 
     def test_register_refuses(self):
@@ -116,6 +119,76 @@ class PushTest(unittest.TestCase):
         self.live(self.walter, range(10, 20), ended=True)
         self.tick(T0 + 30 + ap.RESTART)
         self.assertEqual(self.sent, [])
+
+    def say(self, dev, text, at, urgent=False, sid=S1, mid=None):
+        m = {"id": mid or f"{int(at):08d}-msg", "t": T0 + at, "text": text, "urgent": urgent}
+        lv.accept(self.db, *batch(dev, [at], sid=sid, messages=[m]), now=T0 + at + 1)
+
+    def test_messages_go_to_followers_who_want_them(self):
+        fan, plain = rv.person_of(self.fan.key)[0], rv.person_of(self.dustin.key)[0]
+        self.register(self.fan, messages=True, riders=["walter"])
+        self.register(self.dustin)  # started/ended only
+        self.register(self.walter, messages=True)  # his own: never
+        self.live(self.walter, range(0, 10))
+        self.tick(T0 + 20)
+        self.say(self.walter, "Going to be a while", 30)
+        self.tick(T0 + 40)
+        self.assertEqual(self.sent, [(fan, "Walter: Going to be a while")])
+        self.tick(T0 + 50)
+        self.assertEqual(self.sent, [])  # once
+        self.say(self.dustin, "Heading in", 60, sid=S2)  # fan follows only Walter; Walter wants all
+        self.tick(T0 + 70)
+        walter = rv.person_of(self.walter.key)[0]
+        self.assertEqual([x for x in self.sent if ":" in x[1]], [(walter, "Dustin: Heading in")])
+        self.assertNotIn(plain, [p for p, _ in self.sent])
+
+    def test_help_reaches_everyone_and_so_does_the_answer(self):
+        fan, other = rv.person_of(self.fan.key)[0], rv.person_of(self.dustin.key)[0]
+        self.register(self.fan, started=False, ended=False, riders=["jeff"])  # follows nobody here
+        self.register(self.dustin, help=False)  # turned help requests off
+        self.live(self.walter, range(0, 10))
+        self.tick(T0 + 20)
+        self.sent = []
+        self.say(self.walter, "Need help", 30, urgent=True)
+        (n,) = [n for n in ap.due(self.db, T0 + 40) if n["kind"] == "message"]
+        msg = ap.message(self.db, n)
+        self.assertTrue(msg["urgent"])
+        self.assertIn("Last position 20.90", msg["body"])
+        self.tick(T0 + 40)
+        self.assertEqual(self.sent, [(fan, "Walter: Need help")])
+        self.say(self.walter, "I'm OK", 50)
+        self.tick(T0 + 60)
+        self.assertEqual(self.sent, [(fan, "Walter: I'm OK")])
+        self.say(self.walter, "Heading in", 70)  # plain again: only for those who follow messages
+        self.tick(T0 + 80)
+        self.assertEqual(self.sent, [])
+        self.assertNotIn(other, [p for p, _ in self.sent])
+
+    def test_urgent_apns_is_time_sensitive(self):
+        sent = {}
+
+        class Fake(ap.APNs):
+            def __init__(self):
+                self.log = print
+
+            def token(self):
+                return "jwt"
+
+            class client:
+                @staticmethod
+                def post(url, json, headers):
+                    sent["body"] = json
+
+                    class R:
+                        status_code = 200
+                    return R()
+        dev = {"platform": "apns", "token": TOKEN, "app": "pro.downwind.app", "person": "p" * 32}
+        msg = {"title": "Walter: Need help", "body": "x", "urgent": True,
+               "data": {"kind": "message", "session": S1}}
+        self.assertEqual(Fake()(dev, msg), "ok")
+        self.assertEqual(sent["body"]["aps"]["interruption-level"], "time-sensitive")
+        Fake()(dev, {**msg, "urgent": False})
+        self.assertNotIn("interruption-level", sent["body"]["aps"])
 
     def test_old_news_is_never_sent(self):
         self.register(self.fan)

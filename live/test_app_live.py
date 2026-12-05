@@ -51,6 +51,37 @@ class LiveTest(unittest.TestCase):
         self.assertEqual((s["last"], s["ended"], round(s["km"], 1)), (T0 + 29, None, 0.3))
         self.assertEqual(lv.started(self.db, T0 + 30), [])
 
+    def test_messages_kept_once_and_latest_shown(self):
+        m1 = {"id": "aaaaaaaa-1", "t": T0 + 5, "text": " Going to be a while ", "urgent": False}
+        got = lv.accept(self.db, *batch(self.a, range(0, 10), messages=[m1]), now=T0 + 10)
+        self.assertEqual(got, {"last": T0 + 9, "messages": ["aaaaaaaa-1"]})
+        lv.accept(self.db, *batch(self.a, range(10, 20), messages=[m1]), now=T0 + 20)  # resent
+        self.assertEqual(self.db.execute("SELECT count(*) FROM live_messages").fetchone()[0], 1)
+        (r,) = lv.live(self.db, now=T0 + 21)["riders"]
+        self.assertEqual(r["message"], {"id": "aaaaaaaa-1", "t": T0 + 5, "text": "Going to be a while",
+                                        "urgent": False})
+        for bad in ({"id": "x", "t": T0, "text": "hi"}, {"id": "bbbbbbbb", "t": T0, "text": ""},
+                    {"id": "bbbbbbbb", "t": T0, "text": "x" * 41}, {"id": "bbbbbbbb", "t": T0, "text": "a\nb"},
+                    {"id": "bbbbbbbb", "t": "soon", "text": "hi"}):
+            with self.assertRaises(rv.Refused):
+                lv.accept(self.db, *batch(self.a, [20], messages=[bad]), now=T0 + 21)
+        (m,) = lv.messages(self.db, 0)
+        self.assertEqual((m["rider"], m["text"], m["lat"], m["after_urgent"]), ("dustin", "Going to be a while",
+                                                                              20.9 + 5e-4, False))
+        self.assertEqual(lv.messages(self.db, T0 + 10), [])
+
+    def test_help_keeps_the_rider_on_the_map(self):
+        help_ = {"id": "cccccccc-1", "t": T0 + 9, "text": "Need help", "urgent": True}
+        lv.accept(self.db, *batch(self.a, range(0, 10), messages=[help_]), now=T0 + 10)
+        later = T0 + 9 + lv.ACTIVE + 3600
+        (r,) = lv.live(self.db, now=later)["riders"]  # quiet for an hour, still there
+        self.assertTrue(r["message"]["urgent"])
+        self.assertEqual(lv.live(self.db, now=T0 + 10 + lv.HELP_SHOWN)["riders"], [])
+        ok = {"id": "cccccccc-2", "t": T0 + 20, "text": "I'm OK", "urgent": False}
+        lv.accept(self.db, *batch(self.a, [20], messages=[ok]), now=T0 + 21)
+        self.assertEqual(lv.live(self.db, now=T0 + 20 + lv.ACTIVE + 60)["riders"], [])  # answered: the usual rule
+        self.assertEqual([m["after_urgent"] for m in lv.messages(self.db, 0)], [False, True])
+
     def test_two_riders_ended_and_thinned(self):
         b = Device()
         link(self.db, b, "walter")
@@ -133,6 +164,8 @@ class ServerTest(unittest.TestCase):
                     urllib.request.urlopen(base + "/live/started?since=0")
                 ok = urllib.request.Request(base + "/live/started?since=0", headers={"Authorization": "Bearer sekrit"})
                 self.assertEqual(json.load(urllib.request.urlopen(ok))["started"][0]["rider"], "dustin")
+                okm = urllib.request.Request(base + "/live/messages?since=0", headers={"Authorization": "Bearer sekrit"})
+                self.assertEqual(json.load(urllib.request.urlopen(okm)), {"messages": []})
             finally:
                 p.terminate()
                 p.wait()

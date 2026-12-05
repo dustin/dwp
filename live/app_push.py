@@ -3,15 +3,19 @@ token and say whose runs they want to hear about, and dwp-api tells them
 when a live session (app_live.py) starts or ends.
 
     POST /v1/push  {key, platform, app, token, riders, started, ended,
-                   replays} -> {ok, riders, started, ended, replays}
+                   messages, help, replays}
+                   -> {ok, riders, started, ended, messages, help, replays}
 
 Signed with the device's key like the run events. platform is "apns",
 "apns-sandbox" (a debug build) or "fcm" (Android, dwp #48), app the bundle
 id the token belongs to (the iPhone or the watch app; pro.downwind.app on
 Android), riders "all" or a list of rider names,
-started / ended whether to notify on each, replays whether replays
-(live/dwp-live-replay) count too (off unless asked for). token null (or both switches
-off) unregisters the device. Any device can register; it needn't be
+started / ended / messages whether to notify on each (messages: the
+quick messages riders send from a run, app_live.py), help whether urgent
+messages ("Need help") from anyone come through (on unless it says
+false: they go to every device with the app, whatever it follows),
+replays whether replays (live/dwp-live-replay) count too (off unless asked
+for). token null (or every switch off) unregisters the device. Any device can register; it needn't be
 linked to a rider.
 
 What gets sent, checked every TICK seconds by the sender thread in dwp-api:
@@ -23,6 +27,11 @@ What gets sent, checked every TICK seconds by the sender thread in dwp-api:
   the same rule as the bot's 🏁 posts), and no new session from that rider
   started within RESTART: the run, counted from the first session of the
   chain, is over.
+- message: each quick message once, to devices with messages on that
+  follow the rider. An urgent one goes to every device with help on,
+  Time Sensitive on iOS; the message after an urgent one (often "I'm OK")
+  goes to both, so everyone who heard about the trouble hears it's over.
+  Replays send none.
 - never to the rider's own devices. Replays say they're replays, and the
   restart rule leaves them out (Dustin, for testing): each replay's start and
   end notify at once, and real runs and replays never carry each other on.
@@ -41,8 +50,10 @@ app decides whether the watch shows it (apps/android/phone LiveAlerts.kt).
 import json
 import time
 
-from app_live import ACTIVE, km
-from run_events import Refused, person_of, verify
+from datetime import datetime
+
+from app_live import ACTIVE, after_urgent, km, position
+from run_events import HST, Refused, person_of, verify
 
 MAX_BODY = 8 * 1024
 MAX_RIDERS = 50
@@ -55,7 +66,8 @@ SPOTS = {"kihei": "Kīhei", "maliko": "Maliko"}
 FOLLOW = "https://downwind.pro/live.html"
 
 # Added after push_devices first shipped (run_events.connect).
-PUSH_COLUMNS = {"replays": "INTEGER NOT NULL DEFAULT 0"}
+PUSH_COLUMNS = {"replays": "INTEGER NOT NULL DEFAULT 0", "messages": "INTEGER NOT NULL DEFAULT 0",
+                "help": "INTEGER NOT NULL DEFAULT 1"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (app_push.py)
@@ -67,11 +79,13 @@ CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (
   started INTEGER NOT NULL,
   ended INTEGER NOT NULL,
   updated REAL NOT NULL,
-  replays INTEGER NOT NULL DEFAULT 0       -- 1: replays notify too
+  replays INTEGER NOT NULL DEFAULT 0,      -- 1: replays notify too
+  messages INTEGER NOT NULL DEFAULT 0,     -- 1: quick messages from riders it follows
+  help INTEGER NOT NULL DEFAULT 1          -- 1: urgent messages from anyone
 );
 CREATE TABLE IF NOT EXISTS push_sent(      -- each (session, kind) is handled once
   session TEXT NOT NULL,
-  kind TEXT NOT NULL,                      -- started, ended
+  kind TEXT NOT NULL,                      -- started, ended, message:<id>
   at REAL NOT NULL,
   sent INTEGER NOT NULL,                   -- devices it went to (0: skipped)
   PRIMARY KEY(session, kind)
@@ -109,9 +123,11 @@ def register(db, body, sig_b64, now=None):
         raise Refused("body must be a JSON object with the device's key") from e
     verify(raw, body, sig_b64 or "")
     token, started, ended = req.get("token"), req.get("started") is True, req.get("ended") is True
-    if token is None or not (started or ended):
+    messages, help_ = req.get("messages") is True, req.get("help") is not False
+    if token is None or not (started or ended or messages or help_):
         db.execute("DELETE FROM push_devices WHERE person = ?", (person,))
-        return {"ok": True, "riders": None, "started": False, "ended": False, "replays": False}
+        return {"ok": True, "riders": None, "started": False, "ended": False, "messages": False, "help": False,
+                "replays": False}
     platform, app, token = target(req)
     riders = req.get("riders", "all")
     if riders != "all":
@@ -120,14 +136,15 @@ def register(db, body, sig_b64, now=None):
             raise Refused(f'riders is "all" or a list of at most {MAX_RIDERS} names')
         riders = sorted({r.lower() for r in riders})
     replays = req.get("replays") is True
-    db.execute("INSERT INTO push_devices(person, platform, app, token, riders, started, ended, updated, replays)"
-               " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(person) DO UPDATE SET platform = excluded.platform,"
-               " app = excluded.app, token = excluded.token, riders = excluded.riders,"
+    db.execute("INSERT INTO push_devices(person, platform, app, token, riders, started, ended, updated, replays,"
+               " messages, help) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(person) DO UPDATE SET"
+               " platform = excluded.platform, app = excluded.app, token = excluded.token, riders = excluded.riders,"
                " started = excluded.started, ended = excluded.ended, updated = excluded.updated,"
-               " replays = excluded.replays",
+               " replays = excluded.replays, messages = excluded.messages, help = excluded.help",
                (person, platform, app, token, None if riders == "all" else json.dumps(riders),
-                int(started), int(ended), now, int(replays)))
-    return {"ok": True, "riders": riders, "started": started, "ended": ended, "replays": replays}
+                int(started), int(ended), now, int(replays), int(messages), int(help_)))
+    return {"ok": True, "riders": riders, "started": started, "ended": ended, "messages": messages, "help": help_,
+            "replays": replays}
 
 
 def _chain_start(db, s):
@@ -174,7 +191,19 @@ def due(db, now=None):
                 "SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND replay_of IS NULL AND started > ?"
                 " AND started <= ?", (s["rider"], s["id"], s["started"], end + RESTART)).fetchone()
             out.append({"kind": "ended", "s": s, "at": end, "skip": bool(later) or end < now - LATE})
+    for m in db.execute("SELECT * FROM live_messages m WHERE NOT EXISTS (SELECT 1 FROM push_sent p"
+                        " WHERE p.session = m.session AND p.kind = 'message:' || m.id) ORDER BY received, t").fetchall():
+        sess = db.execute("SELECT * FROM live_sessions WHERE id = ?", (m["session"],)).fetchone()
+        msg = {"id": m["id"], "t": m["t"], "text": m["text"], "urgent": bool(m["urgent"]),
+               "after_urgent": after_urgent(db, m["session"], m["t"], m["id"])}
+        out.append({"kind": "message", "s": sess, "m": msg, "at": m["received"],
+                    "skip": sess["replay_of"] is not None or m["received"] < now - LATE})
     return out
+
+
+def _kind(n):
+    """push_sent's kind for a due notification."""
+    return f"message:{n['m']['id']}" if n["kind"] == "message" else n["kind"]
 
 
 def message(db, n):
@@ -185,6 +214,18 @@ def message(db, n):
     replay = s["replay_of"] is not None
     data = {"kind": n["kind"], "rider": s["rider"], "session": s["id"], "replay": replay,
             "url": f"{FOLLOW}?riders={s['rider']}"}
+    if n["kind"] == "message":
+        m = n["m"]
+        data |= {"text": m["text"], "urgent": m["urgent"]}
+        when = datetime.fromtimestamp(m["t"], HST).strftime("%H:%M")
+        p = position(db, s["id"], m["t"])
+        body = f"{when}{where}."
+        if m["urgent"] and p["lat"] is not None:
+            body += f" Last position {p['lat']:.5f}, {p['lon']:.5f}."
+        elif m["after_urgent"]:
+            body += " After asking for help."
+        return {"title": f"{who}: {m['text']}", "body": body + " Tap for the map.", "data": data,
+                "urgent": m["urgent"]}
     if n["kind"] == "started":
         if replay:
             return {"title": f"Replay: {who}'s run{where}", "body": "Playing again now. Tap to watch.", "data": data}
@@ -205,10 +246,15 @@ def message(db, n):
 def recipients(db, n):
     """The devices that asked for this notification, never the rider's own."""
     s, kind = n["s"], n["kind"]
+    m = n.get("m")
     out = []
-    for d in db.execute(f"SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN people p USING (person)"
-                        f" WHERE d.{kind} = 1"):
+    for d in db.execute("SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN people p USING (person)"):
         if d["own"] == s["rider"]:
+            continue
+        if m and d["help"] and (m["urgent"] or m["after_urgent"]):
+            out.append(dict(d))  # help requests (and their answer) reach everyone, whatever they follow
+            continue
+        if not d[kind if kind != "message" else "messages"] or (m and m["urgent"]):
             continue
         if s["replay_of"] is not None and not d["replays"]:
             continue
@@ -234,8 +280,8 @@ def tick(db, send, now=None):
                 elif r == "gone":
                     db.execute("DELETE FROM push_devices WHERE person = ? AND token = ?", (d["person"], d["token"]))
         db.execute("INSERT OR IGNORE INTO push_sent(session, kind, at, sent) VALUES (?, ?, ?, ?)",
-                   (n["s"]["id"], n["kind"], now, sent))
-        done.append((n["s"]["id"], n["kind"], sent))
+                   (n["s"]["id"], _kind(n), now, sent))
+        done.append((n["s"]["id"], _kind(n), sent))
     db.execute("DELETE FROM push_sent WHERE at < ?", (now - 7 * 86400,))
     return done
 
@@ -276,6 +322,8 @@ class APNs:
     def __call__(self, device, msg):
         body = {"aps": {"alert": {"title": msg["title"], "body": msg["body"]}, "sound": "default",
                         "thread-id": msg["data"]["session"]}, **msg["data"]}
+        if msg.get("urgent"):  # needs the Time Sensitive Notifications capability in the app
+            body["aps"]["interruption-level"] = "time-sensitive"
         try:
             r = self.client.post(f"{self.HOSTS[device['platform']]}/3/device/{device['token']}",
                                  json=body, headers={

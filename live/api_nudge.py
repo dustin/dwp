@@ -6,7 +6,8 @@ new instead of polling it. Kinds:
     uploads  a phone or watch GPX came in (POST /v1/uploads)
     exports  an app asked for a data export (POST /v1/exports)
     people   a device claimed a name, or the bot changed one (/v1/people)
-    live     a live session started or ended (POST /v1/live)
+    live     a live session started or ended, or a rider sent a quick
+             message (POST /v1/live)
 
 The payload is {"t": epoch seconds}; the topic says it all. Publishing
 happens on its own thread, so a broker that's down never slows a request:

@@ -1,7 +1,8 @@
 """Tells the rooms when someone starts a run with live tracking on (the
 watch app, live/app_live.py), with a link to follow them on
 downwind.pro/live.html, and again when it ends: the watch said so, or
-nothing came for QUIET. Rooms with "live" on get both.
+nothing came for QUIET. Rooms with "live" on get both, and each quick
+message a rider sends from the run ("Going to be a while", "Need help").
 
 Needs DWP_API_TOKEN_FILE, like app_people.py.
 """
@@ -35,11 +36,13 @@ class Starts:
         self.since = s.get("since", time.time() - FIRST_LOOK)
         self.seen = set(s.get("seen", []))
         self.open = s.get("open", {})  # announced, not yet ended: session -> started
+        self.msg_since = s.get("msg_since", time.time() - FIRST_LOOK)  # received time of the last message posted
         self.lasts = {}  # open session -> its last point, as of the last look
 
     def save(self):
         with open(self.path + ".tmp", "w") as f:
-            json.dump({"since": self.since, "seen": sorted(self.seen)[-200:], "open": self.open}, f)
+            json.dump({"since": self.since, "seen": sorted(self.seen)[-200:], "open": self.open,
+                       "msg_since": self.msg_since}, f)
         os.replace(self.path + ".tmp", self.path)
 
     def check(self, broadcast, now=None):
@@ -79,6 +82,16 @@ class Starts:
         for sid in [k for k, t in self.open.items() if k not in heard and now - t > 86400]:
             del self.open[sid]  # gone from the server
             changed = True
+        try:
+            msgs = _call(f"/v1/live/messages?since={self.msg_since}")["messages"]
+        except Trouble as e:
+            log(f"live messages: {e}")
+            msgs = []
+        for m in msgs:
+            self.msg_since = max(self.msg_since, m["received"])
+            changed = True
+            if not m.get("replay"):
+                broadcast(said(m))
         if changed:
             self.save()
 
@@ -125,3 +138,19 @@ def ended(s):
     else:
         body = f"🏁 {who}'s run{where} went quiet, no signal for 15 min ({took}{km})."
     return {"msgtype": "m.notice", "body": body, "format": "org.matrix.custom.html", "formatted_body": escape(body)}
+
+
+def said(m):
+    """A quick message from a live run; an urgent one with where they were."""
+    who = m["rider"].title()
+    url = f"{FOLLOW}?riders={m['rider']}"
+    when = datetime.fromtimestamp(m["t"], HST).strftime("%H:%M")
+    if m.get("urgent"):
+        text = f"🆘 {who}: {m['text']} ({when})."
+        if m.get("lat") is not None:
+            text += f" Last position {m['lat']:.5f}, {m['lon']:.5f}."
+    else:
+        text = f"💬 {who}: {m['text']} ({when})."
+    return {"msgtype": "m.text" if m.get("urgent") else "m.notice", "body": f"{text} Map: {url}",
+            "format": "org.matrix.custom.html",
+            "formatted_body": f"{escape(text)} <a href=\"{escape(url)}\">Map</a>"}

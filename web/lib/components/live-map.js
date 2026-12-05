@@ -52,6 +52,9 @@ const dayClock = hst.timeFormat('%Y-%m-%d %H:%M');
 // A replay (dwp-live-replay) says so, with when the run it plays was.
 const replayNote = r => r ? `Replay of ${r.started ? dayClock(new Date(r.started * 1000)) : 'an earlier run'}` : null;
 
+// A rider's latest quick message from the run, with when they sent it.
+const said = m => `${m.text} · ${clock(new Date(m.t * 1000))}`;
+
 // "12 s", "3 min", "1 h 5 min"
 export function ago(s) {
   if (s < 60) return `${Math.max(0, Math.round(s))} s`;
@@ -181,7 +184,8 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
         s = { session: r.session, points: new Map(), marker: head(r.rider, r.replay) };
         state.set(r.rider, s);
       }
-      Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null });
+      Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null,
+        message: r.message ?? null });
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
     }
@@ -197,7 +201,9 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   function draw() {
     const features = [];
     const cards = [];
-    for (const [rider, s] of [...state].sort(([a], [b]) => a.localeCompare(b))) {
+    // Someone asking for help comes first.
+    const urgent = s => s.message?.urgent ? 0 : 1;
+    for (const [rider, s] of [...state].sort(([a, x], [b, y]) => urgent(x) - urgent(y) || a.localeCompare(b))) {
       const pts = sorted(s);
       if (!pts.length) continue;
       const color = colorOf(rider);
@@ -206,7 +212,11 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       }
       const st = stats(pts, serverNow);
       s.marker.setLngLat([st.last.lon, st.last.lat]).addTo(map);
-      s.marker.getElement().classList.toggle('quiet', !s.ended && st.age > QUIET_S);
+      const dot = s.marker.getElement();
+      dot.classList.toggle('quiet', !s.ended && st.age > QUIET_S && !s.message?.urgent);
+      dot.classList.toggle('help', !!s.message?.urgent);
+      const label = `${names.get(rider) ?? rider}${s.replay ? ' (replay)' : ''}${s.message ? `: ${said(s.message)}` : ''}`;
+      if (dot.firstChild.textContent !== label) dot.firstChild.textContent = label;
       cards.push(card(rider, s, st, color));
     }
     if (styled) map.getSource('trails')?.setData({ type: 'FeatureCollection', features });
@@ -242,8 +252,10 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
         <span><b>${ago(st.secs)}</b></span>
       </div>
       ${where ? html`<div class="muted">${where}</div>` : ''}
+      ${s.message ? html`<div class="live-msg${s.message.urgent ? ' urgent' : ''}">${said(s.message)}</div>` : ''}
       ${s.replay ? html`<div class="live-replay">▶ ${replayNote(s.replay)}</div>` : ''}
     </div>`;
+    el.classList.toggle('help', !!s.message?.urgent);
     el.onclick = () => map.flyTo({ center: [st.last.lon, st.last.lat], zoom: Math.max(map.getZoom(), 13) });
     return el;
   }

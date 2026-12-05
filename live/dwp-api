@@ -24,19 +24,21 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              {gear: seq, why}: it changed the run's gear. Always
                              needs the bearer token, on either listener.
     GET  /v1/uploads?state=trial  the watch's trial runs (token)
-    POST /v1/live            live points from the watch, signed (app_live.py)
-                             -> {last}
+    POST /v1/live            live points and quick messages from the watch
+                             or phone, signed (app_live.py) -> {last, messages}
     GET  /v1/live?riders=a,b&after=T  who's live now, for the follow page;
                              public, any origin
     GET  /v1/live/started?since=T  sessions started since T (token), for
                              the bot's "started a run" post
+    GET  /v1/live/messages?since=T  quick messages received since T (token),
+                             for the bot's posts
     POST /v1/exports         {key, platform, app, token}, signed: a data
                              export for the device's rider (app_exports.py);
                              POST /v1/exports/status {key} its latest;
                              GET /v1/exports and POST /v1/exports/<id> for
                              the bot (token)
     POST /v1/push            {key, platform, app, token, riders, started,
-                             ended, replays}, signed: live run notifications for this
+                             ended, messages, help, replays}, signed: live run notifications for this
                              device (app_push.py); with --apns-key-file
                              and/or --fcm-key-file a thread sends them
     GET  /v1/health          ok
@@ -270,6 +272,10 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off()):
                 if not reads_only and not self.authorized():
                     return self.reply(401, {"error": "token"})
                 return self.reply(200, {"started": app_live.started(db(), since)})
+            if url.path == "/v1/live/messages":
+                if not reads_only and not self.authorized():
+                    return self.reply(401, {"error": "token"})
+                return self.reply(200, {"messages": app_live.messages(db(), since)})
             if url.path != "/v1/live":
                 return self.reply(404, {"error": "not found"})
             riders = {r for r in ",".join(q.get("riders", [])).split(",") if r} or None
@@ -288,7 +294,7 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off()):
                 self.reply(200, app_live.accept(db(), body, self.headers.get("X-Signature"), changes=changes))
             except run_events.Refused as e:
                 return self.reply(400, {"error": str(e)})
-            if changes:  # the bot's started / ended posts
+            if changes:  # the bot's started / ended / message posts
                 nudger.nudge("live")
 
         def exports_post(self, path):
