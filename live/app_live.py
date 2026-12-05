@@ -49,6 +49,15 @@ FINISH_SHOWN after its last point (or its end), with `state` "live",
 "ended" (the app ended it) or "quiet" (no point for ACTIVE), so the
 viewers can say where they landed or were last seen.
 
+Nearby riders (Dustin, 2026-12-05): a batch may carry `near` T, the
+newest point time the app has from earlier replies (0 the first time), and
+the reply then carries `near` {now, riders: [...]}, shaped like GET
+/v1/live, with everyone else live (or asking for help) within NEAR_M of
+the session's latest point: their points after T, or just their latest
+when there are none. The app asks only while its radar, Near field or
+Near complication is showing, so a live run reads who's around without
+any request of its own.
+
 A replay (live/dwp-live-replay) is a session of its own, playing again a
 recent session or any GPX file; every listing carries `replay` {of,
 started: when the original run started}, null for a real run, so the
@@ -78,6 +87,7 @@ MESSAGE_SHOWN = 15 * 60   # a plain quick message ("I'm OK") shows this long; an
 HELP_SHOWN = 12 * 3600    # a rider whose latest message is urgent stays listed this long
 MAX_MESSAGES = 20         # in one batch
 MAX_TEXT = 40             # characters in a message
+NEAR_M = 10_000           # riders this close come back with a batch that asks for `near`
 # Added after live_sessions first shipped (run_events.connect): what a
 # replay plays again (a session id, or "gpx:<file name>") and when that
 # run first started.
@@ -210,6 +220,9 @@ def accept(db, body, sig_b64, now=None, changes=None):
     msgs = [_message(m, now) for m in messages]
     extras = _extras(req)
     ended = req.get("ended") is True
+    near_after = req.get("near")
+    if near_after is not None:
+        near_after = float(_num(near_after, 0, now + MAX_AHEAD, "near"))
     p = db.execute("SELECT rider FROM people WHERE person = ?", (person,)).fetchone()
     rider = p["rider"] if p and p["rider"] else guest_name(person)
     with db:
@@ -243,7 +256,32 @@ def accept(db, body, sig_b64, now=None, changes=None):
     out = {"last": last}
     if msgs:
         out["messages"] = [m[0] for m in msgs]
+    if near_after is not None:
+        out["near"] = near(db, sid, near_after, now)
     return out
+
+
+def near(db, sid, after, now=None):
+    """{now, riders} as live() gives them, but only the others within NEAR_M
+    of session sid's latest point, live or asking for help, each with its
+    points after `after` or else its latest point."""
+    now = now if now is not None else time.time()
+    me = db.execute("SELECT s.rider, p.lat, p.lon FROM live_sessions s JOIN live_points p ON p.session = s.id"
+                    " WHERE s.id = ? ORDER BY p.t DESC LIMIT 1", (sid,)).fetchone()
+    if not me:
+        return {"now": now, "riders": []}
+    out = []
+    for r in live(db, after=after, now=now)["riders"]:
+        if r["rider"] == me["rider"] or not (r["state"] == "live" or (r["message"] or {}).get("urgent")):
+            continue
+        if not r["points"]:
+            p = db.execute("SELECT t, lat, lon, spd, hr FROM live_points WHERE session = ? ORDER BY t DESC LIMIT 1",
+                           (r["session"],)).fetchone()
+            r["points"] = [[p["t"], p["lat"], p["lon"], p["spd"], p["hr"]]]
+        last = r["points"][-1]
+        if _metres(me, {"lat": last[1], "lon": last[2]}) <= NEAR_M:
+            out.append(r)
+    return {"now": now, "riders": out}
 
 
 GUEST_WORDS = (

@@ -53,6 +53,30 @@ class LiveTest(unittest.TestCase):
         self.assertEqual((s["last"], s["ended"], round(s["km"], 1)), (T0 + 29, None, 0.3))
         self.assertEqual(lv.started(self.db, T0 + 30), [])
 
+    def test_near_riders_come_back_with_a_batch_that_asks(self):
+        w, far, guest = Device(), Device(), Device()
+        link(self.db, w, "walter")
+        link(self.db, far, "jeff")
+        W, F, G = (f"6B1D2C3E-1111-4222-8333-94445555{n}" for n in ("7777", "8888", "9999"))
+        lv.accept(self.db, *batch(w, range(0, 10), sid=W), now=T0 + 10)  # ~100 m from dustin
+        lv.accept(self.db, *signed(far, {"session": F, "spot": None, "started": NOW.isoformat(), "points": [
+            {"t": T0 + 5, "lat": 21.1, "lon": -156.3, "spd": 5.0, "hr": None}]}), now=T0 + 10)  # ~22 km off
+        lv.accept(self.db, *batch(guest, range(0, 3), sid=G), now=T0 + 10)
+        got = lv.accept(self.db, *batch(self.a, range(0, 10)), now=T0 + 10)
+        self.assertNotIn("near", got)  # only when asked
+        got = lv.accept(self.db, *batch(self.a, range(10, 20), near=0), now=T0 + 20)["near"]
+        self.assertEqual(sorted(("guest" if "-" in r["rider"] else r["rider"], len(r["points"]))
+                                for r in got["riders"]), [("guest", 3), ("walter", 10)])
+        # Asked again with what it has: nothing new from walter, so just his latest.
+        got = lv.accept(self.db, *batch(self.a, [20], near=T0 + 9), now=T0 + 21)["near"]
+        (wr,) = [r for r in got["riders"] if r["rider"] == "walter"]
+        self.assertEqual([p[0] for p in wr["points"]], [T0 + 9])
+        # Gone quiet: off the radar.
+        got = lv.accept(self.db, *batch(self.a, [21], near=0), now=T0 + 10 + lv.ACTIVE + 1)["near"]
+        self.assertEqual(got["riders"], [])
+        with self.assertRaises(rv.Refused):
+            lv.accept(self.db, *batch(self.a, [22], near="soon"), now=T0 + 30)
+
     def test_messages_kept_once_and_latest_shown(self):
         m1 = {"id": "aaaaaaaa-1", "t": T0 + 5, "text": " Going to be a while ", "urgent": False}
         got = lv.accept(self.db, *batch(self.a, range(0, 10), messages=[m1]), now=T0 + 10)

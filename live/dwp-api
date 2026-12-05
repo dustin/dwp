@@ -25,7 +25,8 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              needs the bearer token, on either listener.
     GET  /v1/uploads?state=trial  the watch's trial runs (token)
     POST /v1/live            live points and quick messages from the watch
-                             or phone, signed (app_live.py) -> {last, messages}
+                             or phone, signed (app_live.py) -> {last, messages,
+                             near: riders within 10 km when the batch asks}
     GET  /v1/live?riders=a,b&after=T  who's live now, for the follow page;
                              public, any origin
     GET  /v1/live/started?since=T  sessions started since T (token), for
