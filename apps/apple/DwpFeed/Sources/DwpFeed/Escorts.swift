@@ -82,23 +82,28 @@ public struct EscortRow: Sendable, Equatable, Identifiable {
     /// From here to it, degrees from north.
     public var bearing: Double?
     public var age: Double
+    /// Along the coast: "at Ka'a", "1.2 km SW of Ka'a".
+    public var place: String?
     public var id: String { escort.session }
 
-    public init(escort: LiveFeed.Escort, meters: Double?, bearing: Double?, age: Double) {
+    public init(escort: LiveFeed.Escort, meters: Double?, bearing: Double?, age: Double, place: String? = nil) {
         self.escort = escort
         self.meters = meters
         self.bearing = bearing
         self.age = age
+        self.place = place
     }
 }
 
 extension OutBoard {
     /// Escorts from here, nearest first (by title with no position).
-    public func escortRows(from here: (lat: Double, lon: Double)?, now: Double) -> [EscortRow] {
+    public func escortRows(from here: (lat: Double, lon: Double)?, now: Double,
+                           beaches: [Beach] = Beach.all) -> [EscortRow] {
         escorts.map { e in
-            EscortRow(escort: e.escort, meters: here.map { Geo.meters($0.lat, $0.lon, e.at.lat, e.at.lon) },
-                      bearing: here.map { Geo.bearing($0.lat, $0.lon, e.at.lat, e.at.lon) },
-                      age: max(0, now - e.at.t))
+            let p = Beach.describe(lat: e.at.lat, lon: e.at.lon, course: nil, moving: false, beaches: beaches).here
+            return EscortRow(escort: e.escort, meters: here.map { Geo.meters($0.lat, $0.lon, e.at.lat, e.at.lon) },
+                             bearing: here.map { Geo.bearing($0.lat, $0.lon, e.at.lat, e.at.lon) },
+                             age: max(0, now - e.at.t), place: p.isEmpty ? nil : p)
         }
         .sorted { ($0.meters ?? .infinity, $0.escort.title) < ($1.meters ?? .infinity, $1.escort.title) }
     }

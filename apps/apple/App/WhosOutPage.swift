@@ -39,13 +39,22 @@ struct WhosOutPage: View {
                         let escorts = out.escortRows(now: tl.date)
                         if !escorts.isEmpty {
                             Text("Escorts").font(.caption2.bold()).foregroundStyle(.secondary).padding(.top, 4)
-                            ForEach(escorts) { e in EscortRowView(row: e) }
+                            ForEach(escorts) { e in
+                                NavigationLink(value: EscortView.prefix + e.id) { EscortRowView(row: e, heading: out.heading) }
+                                    .buttonStyle(.plain)
+                            }
                         }
                     }
                     .padding(.horizontal, 4)
                 }
             }
-            .navigationDestination(for: String.self) { RiderView(id: $0) }
+            .navigationDestination(for: String.self) { id in
+                if id.hasPrefix(EscortView.prefix) {
+                    EscortView(session: String(id.dropFirst(EscortView.prefix.count)))
+                } else {
+                    RiderView(id: id)
+                }
+            }
         }
         .onAppear { if active { begin() } }
         .onDisappear { end() }
@@ -80,24 +89,82 @@ extension WhosOutPage {
     }
 }
 
-/// An escort (#68): its icon, title, who it's with, and how far which way.
+/// An escort (#68), like a rider's row: which way, its icon and title,
+/// who it's with, where, and how far. Tap for EscortView.
 struct EscortRowView: View {
     let row: EscortRow
+    let heading: Double?
 
     var body: some View {
-        HStack(spacing: 6) {
-            Text(row.escort.icon).font(.title3)
+        HStack(spacing: 8) {
+            ZStack {
+                Pointer(bearing: row.bearing, heading: heading, color: .gray)
+                Text(row.escort.icon).font(.system(size: 13))
+            }
+            .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(row.escort.title).font(.footnote.bold()).lineLimit(1)
-                if let w = row.escort.with { Text(w).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
-                if let m = row.meters, let b = row.bearing {
-                    let (v, u) = Geo.distance(m)
-                    Text("\(v) \(u) \(Geo.compass(b)) · \(OutText.age(row.age)) ago")
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                Text(row.escort.title).font(.system(size: 15, weight: .bold)).lineLimit(1)
+                if let w = row.escort.with {
+                    Text(w).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Text([row.place, "\(OutText.age(row.age)) ago"].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 2)
+            if let m = row.meters {
+                let d = Geo.distance(m)
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text(d.0).font(.system(size: 15, weight: .bold).monospacedDigit())
+                    Text(d.1).font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
         }
-        .accessibilityElement(children: .combine)
+        .padding(7)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.05)))
+        .opacity(row.age > 120 ? 0.6 : 1)
+    }
+}
+
+/// One escort, big, like RiderView: which way and how far, and where.
+struct EscortView: View {
+    static let prefix = "escort:"
+    @ObservedObject private var out = WhosOut.shared
+    let session: String
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { tl in
+            if let e = out.escortRows(now: tl.date).first(where: { $0.id == session }) {
+                ScrollView {
+                    VStack(spacing: 4) {
+                        HStack {
+                            Text("\(e.escort.icon) \(e.escort.title)").font(.headline).lineLimit(1).minimumScaleFactor(0.7)
+                            Spacer()
+                            Text(OutText.age(e.age) + " ago").font(.caption2)
+                                .foregroundStyle(e.age > 60 ? .yellow : .secondary)
+                        }
+                        Pointer(bearing: e.bearing, heading: out.heading, color: .gray)
+                            .frame(width: 96, height: 96)
+                        if let m = e.meters {
+                            let d = Geo.distance(m)
+                            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                                Text(d.0).font(.system(size: 30, weight: .bold).monospacedDigit())
+                                Text(d.1).font(.footnote).foregroundStyle(.secondary)
+                            }
+                            if let b = e.bearing {
+                                Text("\(Geo.compass(b)) (\(Int(b.rounded()))°) of you").font(.caption2).foregroundStyle(.secondary)
+                            }
+                        } else {
+                            Text("Finding where you are…").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        if let p = e.place { Text(p).font(.footnote).multilineTextAlignment(.center) }
+                        if let w = e.escort.with { Text(w).font(.footnote.bold()).multilineTextAlignment(.center) }
+                        Text(EscortKind(rawValue: e.escort.kind)?.name ?? "Escort").font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            } else {
+                Text("That escort isn't sharing any more.").font(.footnote)
+            }
+        }
     }
 }
 
