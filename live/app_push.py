@@ -3,8 +3,8 @@ token and say whose runs they want to hear about, and dwp-api tells them
 when a live session (app_live.py) starts or ends.
 
     POST /v1/push  {key, platform, app, token, riders, started, ended,
-                   messages, help, replays, guests}
-                   -> {ok, riders, started, ended, messages, help, replays, guests}
+                   messages, help, replays, guests, arriving}
+                   -> {ok, riders, started, ended, messages, help, replays, guests, arriving}
 
 Signed with the device's key like the run events. platform is "apns",
 "apns-sandbox" (a debug build) or "fcm" (Android, dwp #48), app the bundle
@@ -38,6 +38,10 @@ What gets sent, checked every TICK seconds by the sender thread in dwp-api:
   (dwp #62), to the same devices as a plain message, with the ETA when
   there is one. Only the latest change; ended runs send none, and a replay's
   (dwp-live-replay --dest) goes to devices that take replays.
+- arriving: a live rider is within the device's `arriving` minutes of
+  their destination (dwp #67), by the ETA over both the last 30 s and
+  ARRIVE_STEADY s, so a burst of speed isn't enough. Once per session,
+  destination and threshold; a new destination can notify again.
 - never to the rider's own devices. Replays say they're replays, and the
   restart rule leaves them out (Dustin, for testing): each replay's start and
   end notify at once, and real runs and replays never carry each other on.
@@ -67,13 +71,16 @@ PLATFORMS = ("apns", "apns-sandbox", "fcm")
 APPS = ("pro.downwind.app", "pro.downwind.app.watch")
 RESTART = 5 * 60   # a new session this soon after the last one carries the run on
 LATE = 30 * 60     # older news than this is never sent
+ARRIVE_STEADY = 120  # the longer window the arriving ETA must agree with
+MAX_ARRIVING = 120   # minutes a device may ask for
 TICK = 15
 SPOTS = {"kihei": "Kīhei", "maliko": "Maliko"}
 FOLLOW = "https://downwind.pro/live.html"
 
 # Added after push_devices first shipped (run_events.connect).
 PUSH_COLUMNS = {"replays": "INTEGER NOT NULL DEFAULT 0", "messages": "INTEGER NOT NULL DEFAULT 0",
-                "help": "INTEGER NOT NULL DEFAULT 1", "guests": "INTEGER NOT NULL DEFAULT 0"}
+                "help": "INTEGER NOT NULL DEFAULT 1", "guests": "INTEGER NOT NULL DEFAULT 0",
+                "arriving": "INTEGER NOT NULL DEFAULT 0"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (app_push.py)
@@ -88,7 +95,8 @@ CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (
   replays INTEGER NOT NULL DEFAULT 0,      -- 1: replays notify too
   messages INTEGER NOT NULL DEFAULT 0,     -- 1: quick messages from riders it follows
   help INTEGER NOT NULL DEFAULT 1,         -- 1: urgent messages from anyone
-  guests INTEGER NOT NULL DEFAULT 0        -- 1: unknown riders (devices not linked) too
+  guests INTEGER NOT NULL DEFAULT 0,       -- 1: unknown riders (devices not linked) too
+  arriving INTEGER NOT NULL DEFAULT 0      -- minutes: a rider that close to their destination (0: off)
 );
 CREATE TABLE IF NOT EXISTS push_sent(      -- each (session, kind) is handled once
   session TEXT NOT NULL,
@@ -134,7 +142,7 @@ def register(db, body, sig_b64, now=None):
     if token is None or not (started or ended or messages or help_):
         db.execute("DELETE FROM push_devices WHERE person = ?", (person,))
         return {"ok": True, "riders": None, "started": False, "ended": False, "messages": False, "help": False,
-                "replays": False, "guests": False}
+                "replays": False, "guests": False, "arriving": 0}
     platform, app, token = target(req)
     riders = req.get("riders", "all")
     if riders != "all":
@@ -143,15 +151,19 @@ def register(db, body, sig_b64, now=None):
             raise Refused(f'riders is "all" or a list of at most {MAX_RIDERS} names')
         riders = sorted({r.lower() for r in riders})
     replays, guests = req.get("replays") is True, req.get("guests") is True
+    arriving = req.get("arriving") or 0
+    if not isinstance(arriving, int) or isinstance(arriving, bool) or not 0 <= arriving <= MAX_ARRIVING:
+        raise Refused(f"arriving is minutes, 0 (off) to {MAX_ARRIVING}")
     db.execute("INSERT INTO push_devices(person, platform, app, token, riders, started, ended, updated, replays,"
-               " messages, help, guests) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(person) DO UPDATE SET"
+               " messages, help, guests, arriving) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(person) DO UPDATE SET"
                " platform = excluded.platform, app = excluded.app, token = excluded.token, riders = excluded.riders,"
                " started = excluded.started, ended = excluded.ended, updated = excluded.updated,"
-               " replays = excluded.replays, messages = excluded.messages, help = excluded.help, guests = excluded.guests",
+               " replays = excluded.replays, messages = excluded.messages, help = excluded.help, guests = excluded.guests,"
+               " arriving = excluded.arriving",
                (person, platform, app, token, None if riders == "all" else json.dumps(riders),
-                int(started), int(ended), now, int(replays), int(messages), int(help_), int(guests)))
+                int(started), int(ended), now, int(replays), int(messages), int(help_), int(guests), arriving))
     return {"ok": True, "riders": riders, "started": started, "ended": ended, "messages": messages, "help": help_,
-            "replays": replays, "guests": guests}
+            "replays": replays, "guests": guests, "arriving": arriving}
 
 
 def _chain_start(db, s):
@@ -210,6 +222,21 @@ def due(db, now=None):
                            " AND p.kind = 'destination:' || s.dest_seq)").fetchall():
         out.append({"kind": "destination", "s": sess, "at": sess["dest_at"],
                     "skip": sess["ended"] is not None or sess["dest_at"] < now - LATE})
+    asked = [r[0] for r in db.execute("SELECT DISTINCT arriving FROM push_devices WHERE arriving > 0 ORDER BY 1")]
+    if asked:
+        for sess in db.execute("SELECT * FROM live_sessions WHERE ended IS NULL AND dest IS NOT NULL AND last >= ?",
+                               (now - ACTIVE,)).fetchall():
+            dest = {"name": sess["dest"], "lat": sess["dest_lat"], "lon": sess["dest_lon"]}
+            quick, steady = eta(db, sess["id"], dest), eta(db, sess["id"], dest, window=ARRIVE_STEADY)
+            if not quick or quick["minutes"] is None or steady["minutes"] is None:
+                continue
+            mins = max(quick["minutes"], steady["minutes"])
+            for n in asked:
+                kind = f"arriving:{sess['dest_seq'] or 0}:{n}"
+                if mins <= n and not db.execute("SELECT 1 FROM push_sent WHERE session = ? AND kind = ?",
+                                                (sess["id"], kind)).fetchone():
+                    out.append({"kind": "arriving", "s": sess, "n": n, "eta": quick | {"minutes": mins},
+                                "at": now, "skip": False})
     return out
 
 
@@ -219,6 +246,8 @@ def _kind(n):
         return f"message:{n['m']['id']}"
     if n["kind"] == "destination":
         return f"destination:{n['s']['dest_seq']}"
+    if n["kind"] == "arriving":
+        return f"arriving:{n['s']['dest_seq'] or 0}:{n['n']}"
     return n["kind"]
 
 
@@ -252,6 +281,12 @@ def message(db, n):
         elif e:
             body += f" {e['km']:.1f} km away."
         return {"title": f"{'Replay: ' if replay else ''}{who} is heading to {s['dest']}", "body": body + " Tap for the map.", "data": data}
+    if n["kind"] == "arriving":
+        e = n["eta"]
+        data |= {"destination": s["dest"]}
+        mins = max(1, round(e["minutes"]))
+        return {"title": f"{'Replay: ' if replay else ''}{who} is about {mins} min from {s['dest']}",
+                "body": f"{e['km']:.1f} km to go at {e['kmh']:.1f} km/h. Tap for the map.", "data": data}
     if n["kind"] == "started":
         if replay:
             return {"title": f"Replay: {who}'s run{where}", "body": "Playing again now. Tap to watch.", "data": data}
@@ -280,7 +315,10 @@ def recipients(db, n):
         if m and d["help"] and (m["urgent"] or m["after_urgent"]):
             out.append(dict(d))  # help requests (and their answer) reach everyone, whatever they follow
             continue
-        if not d["messages" if kind in ("message", "destination") else kind] or (m and m["urgent"]):
+        if kind == "arriving":
+            if d["arriving"] != n["n"]:
+                continue
+        elif not d["messages" if kind in ("message", "destination") else kind] or (m and m["urgent"]):
             continue
         if s["replay_of"] is not None and not d["replays"]:
             continue

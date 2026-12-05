@@ -73,8 +73,10 @@ object LiveAlerts {
         val replays: Boolean = false,
         /** Unknown riders (devices not linked, live under a made-up name) notify too: off unless asked for. */
         val guests: Boolean = false,
+        /** Minutes: a rider that close to their destination notifies (#67); 0 off. */
+        val arriving: Int = 0,
     ) {
-        val on: Boolean get() = started || ended
+        val on: Boolean get() = started || ended || arriving > 0
     }
 
     /** What dwp-api last took: resend only when it changes. */
@@ -193,6 +195,7 @@ object LiveAlerts {
                 put("ended", p.ended)
                 put("replays", p.replays)
                 put("guests", p.guests)
+                put("arriving", p.arriving)
             }.toString().toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT)
             when (r?.status) {

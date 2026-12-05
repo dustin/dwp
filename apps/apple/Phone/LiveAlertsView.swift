@@ -20,6 +20,10 @@ struct LiveAlertsView: View {
         Toggle("When someone starts a run", isOn: $alerts.prefs.started)
         Toggle("When they finish", isOn: $alerts.prefs.ended)
         Toggle("Their messages from the water", isOn: $alerts.prefs.messages)
+        Picker("When they're nearly there", selection: $alerts.prefs.arriving) {
+            Text("Off").tag(0)
+            ForEach([5, 10, 15, 20, 30], id: \.self) { Text("\($0) min out").tag($0) }
+        }
         if alerts.prefs.follows {
             NavigationLink {
                 LiveAlertRiders()

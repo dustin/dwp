@@ -48,6 +48,16 @@ fun LiveAlertsCard() {
     Text("NOTIFY ME", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
     Toggle("When someone starts a run", p.started) { v -> set { it.copy(started = v) } }
     Toggle("When they finish", p.ended) { v -> set { it.copy(ended = v) } }
+    // When they're nearly there (#67): a tap steps through the choices.
+    val steps = listOf(0, 5, 10, 15, 20, 30)
+    Row(
+        Modifier.fillMaxWidth().clickable { set { it.copy(arriving = steps[(steps.indexOf(it.arriving) + 1) % steps.size]) } }
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("When they're nearly there", fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text(if (p.arriving == 0) "Off" else "${p.arriving} min out", fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+    }
     if (p.on) {
         Toggle("Everyone", p.everyone) { v -> set { it.copy(everyone = v) } }
         if (!p.everyone) {

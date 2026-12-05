@@ -304,7 +304,7 @@ def live(db, riders=None, after=0.0, now=None):
     return {"now": now, "riders": out}
 
 
-def eta(db, sid, dest):
+def eta(db, sid, dest, window=None):
     """{km, kmh, minutes} to dest from the session's latest point: kmh is how
     fast they closed on it over the last ETA_WINDOW (it can be negative),
     minutes null unless they're getting closer."""
@@ -313,7 +313,7 @@ def eta(db, sid, dest):
     if not last:
         return None
     first = db.execute("SELECT t, lat, lon FROM live_points WHERE session = ? AND t >= ? ORDER BY t LIMIT 1",
-                       (sid, last["t"] - ETA_WINDOW)).fetchone()
+                       (sid, last["t"] - (window or ETA_WINDOW))).fetchone()
     to_go = _metres(last, {"lat": dest["lat"], "lon": dest["lon"]})
     out = {"km": round(to_go / 1000, 2), "kmh": None, "minutes": None}
     if first and last["t"] - first["t"] >= 15:

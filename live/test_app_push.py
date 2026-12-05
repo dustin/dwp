@@ -50,7 +50,7 @@ class PushTest(unittest.TestCase):
     def test_register_and_unregister(self):
         self.assertEqual(self.register(self.fan, riders=["Walter"]),
                          {"ok": True, "riders": ["walter"], "started": True, "ended": True, "messages": False,
-                          "help": True, "replays": False, "guests": False})
+                          "help": True, "replays": False, "guests": False, "arriving": 0})
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 1)
         self.register(self.fan, token=None)
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
@@ -178,6 +178,20 @@ class PushTest(unittest.TestCase):
         name = lv.guest_name(rv.person_of(guest.key)[0]).title()
         self.assertEqual(self.sent, [(fan, f"{name} started a run at Maliko")])
         self.assertNotIn(other, [p for p, _ in self.sent])
+
+    def test_arriving_soon(self):
+        fan, other = rv.person_of(self.fan.key)[0], rv.person_of(self.dustin.key)[0]
+        self.register(self.fan, started=False, ended=False, arriving=10)
+        self.register(self.dustin, started=False, ended=False, arriving=5)
+        # Heading north at 11 m/s; the beach 5.5 km on: about 8 min.
+        dest = {"name": "Ka'a", "lat": 20.9199 + 0.05, "lon": -156.3}
+        self.live(self.walter, range(0, 200), destination=dest)
+        self.tick(T0 + 201)
+        self.assertEqual(self.sent, [(fan, "Walter is about 8 min from Ka'a")])
+        self.tick(T0 + 202)
+        self.assertEqual(self.sent, [])  # once
+        with self.assertRaises(rv.Refused):
+            self.register(self.fan, arriving=-1)
 
     def test_help_reaches_everyone_and_so_does_the_answer(self):
         fan, other = rv.person_of(self.fan.key)[0], rv.person_of(self.dustin.key)[0]
