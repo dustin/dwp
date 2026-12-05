@@ -2,7 +2,9 @@
 
     ./publish             export and upload whatever changed
     ./publish --all       ...checking every conditions day and every list,
-                          not just the last 14 days' (nightly, or after a backfill)
+                          not just the last 14 days', and the aggregates
+                          (nightly, or after a backfill)
+    ./publish --aggregates   ...and the big aggregates (heatmaps, replays)
     ./publish --dry-run   say what would be uploaded; upload and record nothing
     ./publish verify      check the bucket against the manifest
     ./publish verify --fix   ...and re-upload whatever is missing or wrong
@@ -52,6 +54,11 @@ rows it was made from (row count and the sum of the rows' hashes). A publish:
   4. gzips the rest, uploads them with rclone (no listing, no HEAD per
      object), tracks and conditions before the lists that point at them,
      and only then records them in the manifest.
+
+The big aggregates made from every run (the trail heatmaps, speed maps and
+replays: the Heatmap tables) only export with --aggregates or --all; a plain
+publish leaves them out, and since they aren't recorded the next pass that
+includes them finds them changed. publishd asks for that every few hours.
 
 So a failure anywhere leaves the manifest as it was, and the next publish
 redoes the work. The temp dir goes away when the run ends. Nothing is ever
@@ -169,6 +176,8 @@ class Table:
     keys, pushed down to the table (an "in" on the key alone isn't).
     """
 
+    aggregate = False  # exported only by an --aggregates (or --all) publish
+
     def __init__(self, name, frm, key, cols, order, recent, day=None, headers=GZ_CSV):
         self.name, self.frm, self.key, self.cols = name, frm, key, cols
         self.order, self.recent, self.day, self.hdr = order, recent, day, headers
@@ -224,7 +233,10 @@ class Tracks(Table):
 class Heatmap(Table):
     """The trail heatmaps (and replays): fingerprinted in Python from the tracks they're
     made of (see heatmap_fingerprints), so the query only runs to export a
-    changed one."""
+    changed one. Big, and they change with every run, so only an
+    --aggregates publish exports them."""
+
+    aggregate = True
 
     def fp_sql(self, cutoff):
         return None
@@ -933,14 +945,14 @@ def riders():
         if RIDER.fullmatch(r["rider"]))
 
 
-def publish(manifest, dry_run=False, everything=False):
+def publish(manifest, dry_run=False, everything=False, aggregates=False):
     try:
-        _publish(manifest, dry_run, everything)
+        _publish(manifest, dry_run, everything, aggregates or everything)
     finally:
         report_timings(time.monotonic() - STARTED)
 
 
-def _publish(manifest, dry_run, everything):
+def _publish(manifest, dry_run, everything, aggregates):
     today = datetime.now(ZoneInfo("Pacific/Honolulu")).date()
     cutoff = None if everything else (today - timedelta(days=DAYS)).isoformat()
     PHASE[0] = "fingerprints"
@@ -948,6 +960,7 @@ def _publish(manifest, dry_run, everything):
     seed = not total
     if seed:
         log("no manifest yet: adopting what's already in the bucket")
+        aggregates = True
         if cutoff:
             everything, cutoff = True, None
             have, total, images, fps, list_fps = gather(cutoff)
@@ -962,7 +975,12 @@ def _publish(manifest, dry_run, everything):
             old = have.get(k)
             if seed or not old or old["fp"] != fp or old["headers"] != json.dumps(hdr):
                 dirty[k] = (fp, hdr, seed and k in in_s3 and not recent)
-        log(f"{t.name}: {len(fps[t.name])} in the database, {len(dirty)} to export")
+        if t.aggregate and not aggregates:
+            log(f"{t.name}: {len(fps[t.name])} in the database, {len(dirty)} changed, "
+                "left for the next --aggregates publish")
+            dirty = {}
+        else:
+            log(f"{t.name}: {len(fps[t.name])} in the database, {len(dirty)} to export")
         todo[t] = dirty
     wanted = {}  # rider -> list names to export
     for k, fp in list_fps.items():
@@ -1205,7 +1223,9 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="upload nothing, record nothing")
     ap.add_argument("--all", action="store_true",
                     help=f"check every conditions day and every list, not the last {DAYS} days' "
-                         "(for a backfill, or a nightly pass)")
+                         "and the aggregates (for a backfill, or a nightly pass)")
+    ap.add_argument("--aggregates", action="store_true",
+                    help="also export the big aggregates (heatmaps, replays) that changed")
     ap.add_argument("--fix", action="store_true", help="verify: re-upload what's wrong")
     ap.add_argument("--delete", action="store_true", help="orphans: delete them from S3")
     ap.add_argument("--force", action="store_true", help="orphans --delete: even over 5%% of the bucket")
@@ -1221,7 +1241,7 @@ def main(argv=None):
         with locked():
             m = Manifest()
             if args.command == "publish":
-                publish(m, dry_run=args.dry_run, everything=args.all)
+                publish(m, dry_run=args.dry_run, everything=args.all, aggregates=args.aggregates)
                 return 0
             if args.command == "verify":
                 return verify(m, args.fix)

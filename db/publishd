@@ -3,7 +3,7 @@
 runs this.
 
     ./publishd [--mqtt HOST[:PORT]] [--settle SECONDS] [--every SECONDS]
-               [--all-every SECONDS]
+               [--all-every SECONDS] [--aggregates-every SECONDS]
 
 Every ./publish (any command) and dwp_publish.run() (add-run, the bot,
 drive-sync) sends its arguments to dwp/publish/req on the broker
@@ -21,7 +21,10 @@ for an alert when publishes fail or stop (bee1's babysitter watches it).
 With --every, it also publishes after that many seconds without a request.
 Every --all-every seconds (a day) it runs publish --all, the full pass that
 checks every conditions day and every list, not just the recent ones a
-plain publish looks at.
+plain publish looks at. Every --aggregates-every seconds (six hours) the
+next plain publish, or one it starts itself when nothing asks, runs as
+publish --aggregates, which also exports the heatmaps and replays a plain
+publish leaves out (--all includes them too).
 
 It needs what publish needs: the database (DWP_DB's quack-init.sql), rclone with
 the s3 remote (RCLONE_CONFIG), python3 and duckdb.
@@ -101,17 +104,20 @@ def main():
     ap.add_argument("--every", type=float, default=0, help="also publish after this many idle seconds (0: never)")
     ap.add_argument("--all-every", type=float, default=86400,
                     help="run publish --all (every day and list) this often, between requests (0: never)")
+    ap.add_argument("--aggregates-every", type=float, default=21600,
+                    help="make a publish --aggregates (heatmaps, replays) this often (0: only in --all)")
     args = ap.parse_args()
 
     requests = queue.Queue()
     threading.Thread(target=listen, args=(args.mqtt, requests), daemon=True).start()
     later = deque()  # requests taken while gathering that need a run of their own
-    last_all = time.time()
+    last_all = last_agg = time.time()
     while True:
         if later:
             first = later.popleft()
         else:
-            waits = [w for w in (args.every, args.all_every and last_all + args.all_every - time.time()) if w]
+            waits = [w for w in (args.every, args.all_every and last_all + args.all_every - time.time(),
+                                 args.aggregates_every and last_agg + args.aggregates_every - time.time()) if w]
             try:
                 first = requests.get(timeout=max(min(waits), 0.1) if waits else None)
             except queue.Empty:
@@ -119,12 +125,20 @@ def main():
                     log("time for the full pass; publishing --all")
                     last_all = time.time()
                     first = (None, ["--all"])
+                elif args.aggregates_every and time.time() >= last_agg + args.aggregates_every:
+                    log("time for the aggregates; publishing --aggregates")
+                    first = (None, [])
                 else:
                     log(f"nothing asked for {args.every:g}s; publishing anyway")
                     first = (None, [])
         ids, argv = [first[0]], first[1]
+        plain = not argv
+        if argv == ["--all"]:
+            last_agg = time.time()
+        elif plain and args.aggregates_every and time.time() >= last_agg + args.aggregates_every:
+            argv, last_agg = ["--aggregates"], time.time()
         gathered = time.time()
-        if not argv:
+        if plain:
             # A plain publish serves every plain request that arrives while
             # things settle; the rest (--dry-run, verify, orphans) run alone.
             end = time.time() + args.settle
@@ -145,7 +159,7 @@ def main():
             if i is not None:
                 answer(args.mqtt, f"{REPLY_TOPIC}/{i}", {"ok": ok, "code": code, "error": err, "stamp": stamp,
                                                          "seconds": round(secs), "output": out})
-        if not argv:
+        if plain:
             status = {"ok": ok, "error": err, "stamp": stamp, "seconds": round(secs),
                       "host": socket.gethostname()}
             answer(args.mqtt, STATUS_TOPIC, status, retain=True)

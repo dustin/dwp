@@ -18,7 +18,8 @@ let
     else pkgs.callPackage ../nix/duckdb.nix { inherit (pkgs) duckdb; };
   command = [ (lib.getExe' cfg.package "dwp-publishd") "--mqtt" cfg.mqtt
               "--settle" (toString cfg.settle) "--every" (toString cfg.every)
-              "--all-every" (toString cfg.allEvery) ];
+              "--all-every" (toString cfg.allEvery)
+              "--aggregates-every" (toString cfg.aggregatesEvery) ];
   env = { DWP_DB = cfg.db; }
     // lib.optionalAttrs (cfg.rcloneConfig != null) { RCLONE_CONFIG = cfg.rcloneConfig; };
 in
@@ -43,6 +44,11 @@ in
       type = types.int;
       default = 86400;
       description = "Seconds between full passes (publish --all) when nothing is asked for (0: never).";
+    };
+    aggregatesEvery = mkOption {
+      type = types.int;
+      default = 21600;
+      description = "Seconds between publishes that also export the heatmaps and replays (publish --aggregates; 0: only in full passes).";
     };
     every = mkOption {
       type = types.int;
