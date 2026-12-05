@@ -52,4 +52,17 @@ class GearTest {
         assertEquals(listOf("F4 585"), g.foils)
         assertEquals(listOf("Gator"), g.boards)
     }
+
+    @Test
+    fun lastTripFromEachBeach() {
+        val g = Gear.fromCsv(
+            "ts,foil,board,start_beach,end_beach,end_lat,end_lon\n" +
+                "100,F4,Gator,Ohukai Rd,Wailea,20.68,-156.44\n" +
+                "300,F4,Gator,Ohukai Rd,Maluaka,20.64,-156.44\n" +
+                "200,F4,Gator,Ohukai Rd,Keawakapu,20.70,-156.44\n" +
+                "400,F4,Gator,,Kanaha,20.9,-156.44\n",
+        )
+        assertEquals(Trip(Destination("Maluaka", 20.64, -156.44), 300.0), g.trips["Ohukai Rd"])
+        assertEquals(1, g.trips.size)
+    }
 }

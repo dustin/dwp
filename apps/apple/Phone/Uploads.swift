@@ -353,7 +353,9 @@ final class GearStore: ObservableObject {
     static let shared = GearStore()
     static let base = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/runs/")!
 
-    @Published private(set) var gear: Gear?
+    @Published private(set) var gear: Gear? {
+        didSet { DestinationMemory.setHistory(gear?.trips) }  // where runs from each beach last went (#62)
+    }
     private var rider: String?
 
     private func cache(_ rider: String) -> URL {

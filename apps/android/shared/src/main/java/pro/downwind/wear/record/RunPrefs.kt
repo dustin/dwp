@@ -17,6 +17,7 @@ import pro.downwind.wear.feed.Gear
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.Trip
 import pro.downwind.wear.feed.recJson
 
 /**
@@ -72,20 +73,28 @@ object RunPrefs {
         }
     }
 
-    /** The destination last picked on runs from beach `start` (#62): a run from there starts with it. */
-    fun destination(start: String): Destination? = destinations()[start]
-
-    /** null forgets it (they picked None). */
-    fun rememberDestination(start: String, d: Destination?) {
-        val m = destinations().toMutableMap()
-        if (d == null) m.remove(start) else m[start] = d
-        prefs.edit().putString("destinations", recJson.encodeToString(DEST_MAP, m)).apply()
+    /**
+     * Where a run from beach `start` is headed at first (#62): wherever they
+     * last went from there, by their runs (gear.trips, from runs.csv) or a
+     * pick in the app, the newer.
+     */
+    fun destination(start: String): Destination? {
+        val pick = picks()[start]
+        val ran = state.value.trips[start]
+        return (if ((pick?.t ?: -1.0) >= (ran?.t ?: -1.0)) pick else ran)?.to
     }
 
-    private val DEST_MAP = MapSerializer(String.serializer(), Destination.serializer())
+    /** A pick in the app (null: None), as of now. */
+    fun rememberDestination(start: String, d: Destination?) {
+        val m = picks().toMutableMap()
+        m[start] = Trip(d, System.currentTimeMillis() / 1000.0)
+        prefs.edit().putString("destination-picks", recJson.encodeToString(PICKS, m)).apply()
+    }
 
-    private fun destinations(): Map<String, Destination> =
-        prefs.getString("destinations", null)?.let { runCatching { recJson.decodeFromString(DEST_MAP, it) }.getOrNull() } ?: emptyMap()
+    private val PICKS = MapSerializer(String.serializer(), Trip.serializer())
+
+    private fun picks(): Map<String, Trip> =
+        prefs.getString("destination-picks", null)?.let { runCatching { recJson.decodeFromString(PICKS, it) }.getOrNull() } ?: emptyMap()
 
     /** Gear from elsewhere (the phone, or a fetch). */
     fun take(g: Gear) {

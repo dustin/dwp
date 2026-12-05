@@ -38,6 +38,9 @@ final class WatchPrefs: ObservableObject {
             screen = s
             d.set(data, forKey: "run-screen")
         }
+        if let data = ctx["trips"] as? Data, let t = try? JSONDecoder().decode([String: Trip].self, from: data) {
+            DestinationMemory.setHistory(t)
+        }
         if let data = ctx["liveAlerts"] as? Data { LiveAlerts.shared.mirror(data) }
         if let data = ctx["messages"] as? Data, let m = try? JSONDecoder().decode([QuickMessage].self, from: data) {
             messages = m

@@ -353,6 +353,8 @@ data class Gear(
     val latest: Double? = null,
     /** Basic stats for the phone's You page: all runs, and this (Hawaii) year's. */
     val stats: RiderStats? = null,
+    /** Where they last went from each start beach (#62): RunPrefs.destination. */
+    val trips: Map<String, Trip> = emptyMap(),
 ) {
     companion object {
         /**
@@ -368,6 +370,12 @@ data class Gear(
             if (ts < 0 || foil < 0 || board < 0) return Gear()
             val lastFoil = HashMap<String, Double>()
             val lastBoard = HashMap<String, Double>()
+            val sb = head.indexOf("start_beach")
+            val eb = head.indexOf("end_beach")
+            val elat = head.indexOf("end_lat")
+            val elon = head.indexOf("end_lon")
+            val trips = HashMap<String, Trip>()
+            fun text(row: List<String>, i: Int): String? = if (i in row.indices) row[i].trim().ifEmpty { null } else null
             val km = head.indexOf("distance_km")
             val onFoil = head.indexOf("distance_on_foil")
             val year = now.atZone(FeedTime.hawaii).year
@@ -386,6 +394,13 @@ data class Gear(
                 use(row[foil], t, lastFoil)
                 use(row[board], t, lastBoard)
                 newest = maxOf(newest ?: t, t)
+                val s = text(row, sb)
+                val e = text(row, eb)
+                val la = text(row, elat)?.toDoubleOrNull()
+                val lo = text(row, elon)?.toDoubleOrNull()
+                if (s != null && e != null && la != null && lo != null && t >= (trips[s]?.t ?: -1.0)) {
+                    trips[s] = Trip(Destination(e, la, lo), t)
+                }
                 val k = num(row, km)
                 val f = num(row, onFoil) / 1000
                 all = all.add(k, f)
@@ -396,10 +411,15 @@ data class Gear(
             return Gear(
                 order(lastFoil), order(lastBoard), newest,
                 if (all.runs == 0) null else RiderStats(all, year, thisYear),
+                trips,
             )
         }
     }
 }
+
+/** Where a rider last went from a beach, and when (#62); to null: they picked None. */
+@Serializable
+data class Trip(val to: Destination?, val t: Double)
 
 @Serializable
 data class RiderStats(val all: Tally, val year: Int, val thisYear: Tally) {

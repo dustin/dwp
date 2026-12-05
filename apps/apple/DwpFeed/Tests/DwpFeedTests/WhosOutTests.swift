@@ -209,5 +209,12 @@ extension LiveTrailsTests {
         XCTAssertEqual(DestinationMemory.get("Kanaha", defaults: d)?.name, "Ka'a")
         DestinationMemory.set(nil, for: "Kanaha", defaults: d)
         XCTAssertNil(DestinationMemory.get("Kanaha", defaults: d))
+        // A newer run from there wins over an older pick, and a newer pick over it.
+        DestinationMemory.setHistory(["Kanaha": Trip(to: Destination(harbor), t: 4e9)], defaults: d)
+        XCTAssertEqual(DestinationMemory.get("Kanaha", defaults: d)?.name, "Kahului Harbor")
+        DestinationMemory.set(Destination(kaa), for: "Kanaha", defaults: d, now: 5e9)
+        XCTAssertEqual(DestinationMemory.get("Kanaha", defaults: d)?.name, "Ka'a")
+        let g = Gear.from(csv: "ts,foil,board,start_beach,end_beach,end_lat,end_lon\n1,F,B,Ohukai Rd,Wailea,20.68,-156.44\n3,F,B,Ohukai Rd,Maluaka,20.64,-156.44\n")
+        XCTAssertEqual(g.trips?["Ohukai Rd"]?.to?.name, "Maluaka")
     }
 }

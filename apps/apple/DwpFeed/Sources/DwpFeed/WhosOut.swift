@@ -327,10 +327,25 @@ extension Beach {
     }
 }
 
-/// The destination last picked on runs from each beach (#62): a run from
-/// there starts with it.
+/// Where a rider last went from a beach: their newest run from there
+/// (runs.csv, Gear.trips) or the newest pick in the app, whichever is newer.
+public struct Trip: Codable, Sendable, Equatable {
+    /// nil: they picked None.
+    public var to: Destination?
+    public var t: Double
+
+    public init(to: Destination?, t: Double) {
+        self.to = to
+        self.t = t
+    }
+}
+
+/// The destination for a run from each beach (#62): wherever they last
+/// went from there, by their runs or what they picked in the app, the
+/// newer. A run from there starts with it.
 public enum DestinationMemory {
-    static let key = "destinationByStart"
+    static let key = "destinationPicks"
+    static let historyKey = "destinationHistory"
 
     /// The beach a run starts from: the nearest to its first fix, within 2 km.
     public static func start(_ f: Fix?, beaches: [Beach] = Beach.all) -> String? {
@@ -341,18 +356,26 @@ public enum DestinationMemory {
     }
 
     public static func get(_ start: String, defaults: UserDefaults = .standard) -> Destination? {
-        all(defaults)[start]
+        let pick = all(key, defaults)[start], ran = all(historyKey, defaults)[start]
+        return ((pick?.t ?? -1) >= (ran?.t ?? -1) ? pick : ran)?.to
     }
 
-    /// nil forgets it (they picked None).
-    public static func set(_ d: Destination?, for start: String, defaults: UserDefaults = .standard) {
-        var m = all(defaults)
-        m[start] = d
+    /// A pick in the app (nil: None), as of now.
+    public static func set(_ d: Destination?, for start: String, defaults: UserDefaults = .standard,
+                           now: Double = Date().timeIntervalSince1970) {
+        var m = all(key, defaults)
+        m[start] = Trip(to: d, t: now)
         if let data = try? JSONEncoder().encode(m) { defaults.set(data, forKey: key) }
     }
 
-    static func all(_ defaults: UserDefaults) -> [String: Destination] {
-        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([String: Destination].self, from: $0) } ?? [:]
+    /// The rider's runs (Gear.trips), from runs.csv on the phone, sent on to the watch.
+    public static func setHistory(_ trips: [String: Trip]?, defaults: UserDefaults = .standard) {
+        guard let trips, let data = try? JSONEncoder().encode(trips) else { return }
+        defaults.set(data, forKey: historyKey)
+    }
+
+    static func all(_ key: String, _ defaults: UserDefaults) -> [String: Trip] {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([String: Trip].self, from: $0) } ?? [:]
     }
 }
 
