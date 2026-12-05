@@ -33,7 +33,7 @@ const liveNow = (async function* () {
 const LIVE_SPOTS = {kihei: "Kīhei", maliko: "Maliko"};
 const liveNames = new Map(RIDER_NAMES);
 function liveBanner(riders) {
-  if (!riders.length) return "";
+  if (!riders.length) return document.createDocumentFragment();
   const href = `live.html?riders=${riders.map(r => r.rider).join(",")}`;
   const who = riders.map(r => htl.html`<span class="live-who">${r.replay ? "▶ Replay: " : ""}<b>${liveNames.get(r.rider) ?? r.rider}</b>${
     r.spot in LIVE_SPOTS ? ` at ${LIVE_SPOTS[r.spot]}` : ""} <span class="nav-muted">${Math.round((r.last - r.started) / 60)} min</span></span>`);
