@@ -381,9 +381,10 @@ SURF_ADVISORY = 0.5  # what an advisory leaves of a spot's weight in the pick
 
 def surfed_out(spot, alerts):
     """The surf alert events that keep `spot` out of the pick: those for
-    its exposed shores (or for no shore in particular)."""
-    return [a["event"] for a in alerts or []
-            if not a.get("shores") or EXPOSED[spot] & set(a["shores"])]
+    its exposed shores (or for no shore in particular), each event once:
+    an advisory for north and another for east is one "High Surf Advisory"."""
+    return list(dict.fromkeys(a["event"] for a in alerts or []
+                              if not a.get("shores") or EXPOSED[spot] & set(a["shores"])))
 
 
 def pick(forecasts, now, alerts=None):

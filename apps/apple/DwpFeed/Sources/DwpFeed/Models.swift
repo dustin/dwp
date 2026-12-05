@@ -79,7 +79,9 @@ public struct SurfAlert: Codable, Sendable, Hashable, Identifiable {
     public var ends: String?
     public var url: String?
 
-    public var id: String { event + (ends ?? "") }
+    /// Shores too: NWS often issues one advisory per shore set with the
+    /// same end, and SwiftUI repeats the first row for duplicate ids.
+    public var id: String { event + "|" + (shores ?? []).joined(separator: ",") + "|" + (ends ?? "") + "|" + (headline ?? "") }
 
     /// "⚠ High Surf Advisory · north facing shores · until 18:00" (the
     /// date too when it ends another day: "until 12-04 06:00").
