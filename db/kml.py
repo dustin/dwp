@@ -1,10 +1,23 @@
-"""Placemarks from a KML file as WKT, for update-beaches and strava/triage.py.
+"""Placemarks from KML as WKT, for update-beaches, apps/apple/beaches-json
+and strava/triage.py.
 
 Coordinates stay lon/lat as the KML has them; a Placemark's folder is the
 name of the innermost Folder it's in.
+
+A KML source is a local path or an http(s) URL, KML or KMZ. The beaches
+come from every source listed in db/beach-sources.txt (#58), so different
+people can keep different areas, e.g. a Google My Maps map shared by link:
+https://www.google.com/maps/d/kml?mid=<map id>&forcekml=1 (its layers are
+folders, so regions).
 """
 
+import io
+import os
+import urllib.request
 import xml.etree.ElementTree as ET
+import zipfile
+
+SOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "beach-sources.txt")
 
 
 def local(tag):
@@ -49,8 +62,57 @@ def wkt(g):
 GEOMS = {"Point", "LineString", "Polygon", "MultiGeometry"}
 
 
-def placemarks(path):
-    """[(name, folder, wkt)] for every Placemark in the KML."""
+def read(src):
+    """The KML text of a path or URL; a KMZ gives its first .kml."""
+    if src.startswith(("http://", "https://")):
+        req = urllib.request.Request(src, headers={"User-Agent": "dwp-beaches"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read()
+    else:
+        with open(src, "rb") as f:
+            data = f.read()
+    if data[:2] == b"PK":
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            name = next((n for n in z.namelist() if n.lower().endswith(".kml")), None)
+            if name is None:
+                raise ValueError(f"{src}: a KMZ with no .kml in it")
+            data = z.read(name)
+    return data
+
+
+def sources(path=SOURCES):
+    """The sources listed in beach-sources.txt: one per line, lines starting
+    with # are comments;
+    relative paths are from the file's directory."""
+    base = os.path.dirname(os.path.abspath(path))
+    out = []
+    with open(path) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                out.append(line if line.startswith(("http://", "https://")) else os.path.join(base, line))
+    return out
+
+
+def beaches(srcs=None):
+    """[(name, folder, wkt)] from every source (default: beach-sources.txt).
+    A name in two sources is an error naming both."""
+    out, seen = [], {}
+    for src in srcs or sources():
+        try:
+            marks = placemarks(src)
+        except (OSError, ET.ParseError) as e:
+            raise ValueError(f"{src}: {e}") from None
+        for m in marks:
+            if m[0] in seen:
+                raise ValueError(f"{m[0]} is in both {seen[m[0]]} and {src}")
+            seen[m[0]] = src
+        out += marks
+    return out
+
+
+def placemarks(src):
+    """[(name, folder, wkt)] for every Placemark in one KML source."""
     out = []
 
     def walk(el, folder):
@@ -73,7 +135,7 @@ def placemarks(path):
             else:
                 walk(c, folder)
 
-    walk(ET.parse(path).getroot(), None)
+    walk(ET.fromstring(read(src)), None)
     dups = sorted({n for n, _, _ in out if sum(1 for m, _, _ in out if m == n) > 1})
     if dups:
         raise ValueError(f"names used more than once: {', '.join(dups)}")

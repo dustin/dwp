@@ -1,9 +1,16 @@
 #!/usr/bin/env python3
-"""Make the database's beaches match a KML file (e.g. one exported from Google My Maps).
+"""Make the database's beaches match the beach KML sources.
 
-    ./update-beaches beaches.kml             show what changes, ask, apply
-    ./update-beaches beaches.kml --dry-run   just show what would change
-    ./update-beaches beaches.kml --yes       apply without asking
+    ./update-beaches                 show what changes, ask, apply
+    ./update-beaches --dry-run       just show what would change
+    ./update-beaches --yes           apply without asking
+    ./update-beaches a.kml URL ...   these sources instead of beach-sources.txt
+
+The sources are listed in beach-sources.txt, one per line: local KML/KMZ
+files or URLs (e.g. a Google My Maps map's
+https://www.google.com/maps/d/kml?mid=<map id>&forcekml=1), so beaches are
+pulled straight from where they're edited and different people can keep
+different areas. A beach name may only be in one source.
 
 Each Placemark is a beach, matched to the database by name. A beach keeps its id
 (runs point at it through dwlist.start_pos and end_pos), so:
@@ -40,7 +47,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwp_publish import duckdb, sql_str, temp_table, PublishError  # noqa: E402
-from kml import placemarks  # noqa: E402
+from kml import beaches  # noqa: E402
 
 
 def plan(marks, region, relabel):
@@ -194,7 +201,7 @@ def apply(has_region, adds, changes, deletes, runs):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("kml", help="the beaches KML")
+    ap.add_argument("kml", nargs="*", help="KML/KMZ paths or URLs (default: those in beach-sources.txt)")
     ap.add_argument("--region", help="region for new beaches in no KML folder "
                                      "(default: the nearest known beach's)")
     ap.add_argument("--no-relabel", action="store_true",
@@ -204,7 +211,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     try:
-        marks = placemarks(a.kml)
+        marks = beaches(a.kml)
     except ValueError as e:
         sys.exit(f"update-beaches: {e}")
     try:

@@ -20,7 +20,7 @@ CREATE TABLE dws(
 );
 
 -- Named launch and landing spots; dwlist.start_pos and end_pos point at
--- id. geom is lon/lat. update-beaches keeps it in step with beaches.kml.
+-- id. geom is lon/lat. update-beaches keeps it in step with the sources in beach-sources.txt.
 CREATE TABLE beaches(
   id UUID,
   "name" VARCHAR,

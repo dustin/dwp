@@ -27,7 +27,7 @@ android {
         // against the same JSON.
         getByName("test").resources.srcDir("../../apple/DwpFeed/Tests/DwpFeedTests/Fixtures")
         // Place names for Who's out: the Apple Watch package's beaches.json
-        // (apps/apple/beaches-json makes it from db/beaches.kml).
+        // (apps/apple/beaches-json makes it from db/beach-sources.txt).
         getByName("main").assets.srcDir("../../apple/DwpFeed/Sources/DwpFeed/Resources")
         getByName("test").resources.srcDir("../../apple/DwpFeed/Sources/DwpFeed/Resources")
     }

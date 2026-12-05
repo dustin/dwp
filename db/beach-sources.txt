@@ -1,0 +1,7 @@
+# Where the beaches come from (#58): update-beaches and
+# apps/apple/beaches-json read every source here. One per line: a KML/KMZ
+# path (relative to this file) or URL. A Google My Maps map shared as
+# "anyone with the link can view":
+#   https://www.google.com/maps/d/kml?mid=<map id>&forcekml=1
+# Its layers become regions. Each beach name may be in only one source.
+beaches.kml

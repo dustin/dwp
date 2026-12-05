@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""The beaches in db/beaches.kml as the watch's place names ("passing Ka'a"):
+"""The beaches from db/beach-sources.txt as the watch's place names ("passing Ka'a"):
 name, region and a center point per beach, written to
 DwpFeed/Sources/DwpFeed/Resources/beaches.json (the Android apps read the
 same file) and web/lib/data/beaches.json (the follow page). Rerun after
-changing the KML:
+changing the beaches (or with sources as arguments):
     apps/apple/beaches-json
 """
 import json
@@ -16,7 +16,7 @@ sys.path.insert(0, str(root / "db"))
 import kml  # noqa: E402
 
 out = []
-for name, region, wkt in kml.placemarks(root / "db" / "beaches.kml"):
+for name, region, wkt in kml.beaches(sys.argv[1:] or None):
     # The outer ring (or the line): the mean of its points is close enough.
     first = wkt[wkt.index("(") :].lstrip("(").split(")")[0]
     pts = [tuple(map(float, p.split())) for p in first.split(",")]

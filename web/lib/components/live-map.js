@@ -53,7 +53,7 @@ const dayClock = hst.timeFormat('%Y-%m-%d %H:%M');
 // A replay (dwp-live-replay) says so, with when the run it plays was.
 const replayNote = r => r ? `Replay of ${r.started ? dayClock(new Date(r.started * 1000)) : 'an earlier run'}` : null;
 
-// The beaches (db/beaches.kml via apps/apple/beaches-json): where a rider
+// The beaches (db/beach-sources.txt via apps/apple/beaches-json): where a rider
 // is, as a distance and direction from the nearest one (#61).
 let BEACHES = [];
 const beachesReady = FileAttachment('../data/beaches.json').json().then(b => { BEACHES = b; }).catch(() => {});

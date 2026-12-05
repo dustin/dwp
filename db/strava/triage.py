@@ -308,7 +308,7 @@ def load_geo():
     land = Shapes([ring for _, rings in load_shapes("coastline.parquet", "isle")
                    for ring in rings])
     beaches = [(n, Shapes(rs, cell=1e6))
-               for n, _, w in kml.placemarks(os.path.join(DB_DIR, "beaches.kml"))
+               for n, _, w in kml.beaches()
                for rs in [rings(w)]]
     return land, beaches
 
