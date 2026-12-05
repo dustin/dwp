@@ -7,6 +7,11 @@
 // versus.html), so a rider keeps their color across reloads. The viewer's own position can be
 // shown too, from the browser, with the distance and bearing to each rider;
 // it never leaves the browser.
+//
+// Escorts (dwp #68): someone not riding, on a boat say, sharing their
+// position from the phone app. The feed lists them apart (`escorts`): an
+// icon with a short grey tail, no trail colour or numbers, and their own
+// section under the riders.
 
 import { html } from 'npm:htl';
 import { FileAttachment } from 'observablehq:stdlib';
@@ -20,6 +25,15 @@ const GAP_S = 60; // a longer gap in a trail is left as a gap
 const QUIET_S = 60; // no point for this long: "no signal"
 const COLORS = ['#3b82f6', '#e8743b', '#22c55e', '#a855f7', '#eab308', '#ec4899', '#14b8a6', '#f43f5e'];
 const ME_COLOR = '#0ea5e9';
+const ESCORT_COLOR = '#cbd5e1';
+export const ESCORT_KINDS = { boat: { icon: '🛥️', name: 'Boat' }, jetski: { icon: '🚤', name: 'Jet ski' }, shore: { icon: '🚩', name: 'Shore spotter' } };
+
+// "Walter's boat", else the kind and who's sharing it: "Boat · swift-honu".
+export const escortTitle = (e, names = new Map()) =>
+  e.label ?? `${ESCORT_KINDS[e.kind]?.name ?? 'Escort'} · ${names.get(e.name) ?? e.name}`;
+// "with Dustin, Walter", or null.
+export const escortFor = (e, names = new Map()) =>
+  e.for?.length ? `with ${e.for.map(r => names.get(r) ?? r).join(', ')}` : null;
 
 export function riderColor(rider, order = []) {
   const i = order.indexOf(rider);
@@ -280,6 +294,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   sizer.observe(mapEl);
 
   const state = new Map(); // rider -> {session, spot, started, ended, points: Map(t -> point), marker}
+  const escorts = new Map(); // session -> {escort (the feed's), points: Map(t -> point), marker}
   let me = null, meMarker = null, watchId = null;
   let after = 0, polls = 0, fitted = false, failed = false, serverNow = Date.now() / 1000;
   let styled = false;
@@ -358,9 +373,26 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
     }
+    const seenE = new Set();
+    for (const e of data.escorts ?? []) {
+      seenE.add(e.session);
+      let s = escorts.get(e.session);
+      if (!s) {
+        const el = html`<div class="live-escort"><b>${ESCORT_KINDS[e.kind]?.icon ?? '⚓'}</b><span></span></div>`;
+        s = { points: new Map(), marker: new mapboxgl.Marker({ element: el, anchor: 'center' }) };
+        escorts.set(e.session, s);
+      }
+      s.escort = e;
+      for (const p of e.points) s.points.set(p[0], asPoint(p));
+      for (const p of e.points) after = Math.max(after, p[0]);
+      // Only a short tail.
+      for (const t of s.points.keys()) if (t < e.last - 600) s.points.delete(t);
+    }
     if (polls % FULL_EVERY === 0) {
       for (const [rider, s] of state) if (!seen.has(rider)) { s.marker.remove(); state.delete(rider); }
     }
+    // Escorts come every poll (only live ones): gone from the feed, gone here.
+    if (data.escorts) for (const [sid, s] of escorts) if (!seenE.has(sid)) { s.marker.remove(); escorts.delete(sid); }
   }
 
   function sorted(s) {
@@ -393,11 +425,26 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
         arcs.push({ type: 'Feature', properties: { color }, geometry: { type: 'Point', coordinates: [s.destination.lon, s.destination.lat] } });
       }
     }
+    const escortCards = [];
+    for (const s of [...escorts.values()].sort((a, b) => escortTitle(a.escort, names).localeCompare(escortTitle(b.escort, names)))) {
+      const pts = sorted(s);
+      if (!pts.length) continue;
+      for (const line of trailLines(pts)) {
+        features.push({ type: 'Feature', properties: { color: ESCORT_COLOR }, geometry: { type: 'LineString', coordinates: line } });
+      }
+      const last = pts.at(-1);
+      s.marker.setLngLat([last.lon, last.lat]).addTo(map);
+      const label = [escortTitle(s.escort, names), escortFor(s.escort, names)].filter(Boolean).join(' · ');
+      const span = s.marker.getElement().lastChild;
+      if (span.textContent !== label) span.textContent = label;
+      escortCards.push(escortCard(s, last));
+    }
     if (styled) map.getSource('trails')?.setData({ type: 'FeatureCollection', features });
     if (styled) map.getSource('arcs')?.setData({ type: 'FeatureCollection', features: arcs });
     if (hovered) showInfo();
     list.replaceChildren(...(cards.length ? cards : [html`<p class="muted">Nobody's live right now. This page fills in
-      when someone starts a run with the Downwind Pro watch app.</p>`]));
+      when someone starts a run with the Downwind Pro watch app.</p>`]),
+      ...(escortCards.length ? [html`<div class="live-section muted">Escorts</div>`, ...escortCards] : []));
     const live = [...state.values()].filter(s => s.state === 'live').length;
     status.textContent = failed ? "Can't reach the live feed, retrying" : `${live || 'none'} live · ${clock(new Date())}`;
     // Fit once the page is on screen (the padding depends on the panel).
@@ -441,6 +488,20 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     </div>`;
     el.classList.toggle('help', !!s.message?.urgent);
     el.onclick = () => map.flyTo({ center: [st.last.lon, st.last.lat], zoom: Math.max(map.getZoom(), 13) });
+    return el;
+  }
+
+  function escortCard(s, last) {
+    const e = s.escort, kind = ESCORT_KINDS[e.kind];
+    const where = me ? `${metres(distance(me, last))} ${compass(bearing(me, last))} of you` : null;
+    const sub = [place(last), `${ago(serverNow - last.t)} ago`].filter(Boolean).join(' · ');
+    const el = html`<div class="live-card escort" style="--c:${ESCORT_COLOR}">
+      <div class="live-name"><span>${kind?.icon ?? '⚓'}</span><b>${escortTitle(e, names)}</b>
+        <span class="muted live-sub" title=${sub}>${sub}</span></div>
+      ${escortFor(e, names) ? html`<div class="muted">${escortFor(e, names)}</div>` : ''}
+      ${where ? html`<div class="muted">${where}</div>` : ''}
+    </div>`;
+    el.onclick = () => map.flyTo({ center: [last.lon, last.lat], zoom: Math.max(map.getZoom(), 13) });
     return el;
   }
 

@@ -45,6 +45,11 @@ pager: false
   .live-head-dot.help span { background: #e5322d; color: #fff; padding: 1px 6px; border-radius: 9px; text-shadow: none; }
   @keyframes live-help { from { box-shadow: 0 0 0 0 #e5322dcc; } to { box-shadow: 0 0 0 16px #e5322d00; } }
   @media (prefers-reduced-motion: reduce) { .live-head-dot.help { animation: none; } }
+  .live-escort { font-size: 20px; line-height: 1; filter: drop-shadow(0 0 2px #000); }
+  .live-escort span { position: absolute; left: 24px; top: 2px; white-space: nowrap; font: 600 12px/1.2 var(--sans-serif);
+    color: #e2e8f0; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+  .live-section { margin: 10px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
+  .live-card.escort { cursor: pointer; }
   .live-replay { margin-top: 4px; font-size: 12px; font-weight: 600; color: #fbbf24; }
   .track-info .mapboxgl-popup-content { color: #111; font-size: 13px; line-height: 1.4; padding: 6px 10px; border-radius: 6px; white-space: pre-line; }
   .live-me-dot { width: 12px; height: 12px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 0 0 6px color-mix(in srgb, var(--c) 30%, transparent); }
