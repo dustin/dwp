@@ -21,10 +21,10 @@ for an alert when publishes fail or stop (bee1's babysitter watches it).
 With --every, it also publishes after that many seconds without a request.
 Every --all-every seconds (a day) it runs publish --all, the full pass that
 checks every conditions day and every list, not just the recent ones a
-plain publish looks at. Every --aggregates-every seconds (six hours) the
-next plain publish, or one it starts itself when nothing asks, runs as
-publish --aggregates, which also exports the heatmaps and replays a plain
-publish leaves out (--all includes them too).
+plain publish looks at, and exports the heatmaps and replays a plain
+publish leaves out. With --aggregates-every (default 0: nightly only), the
+next plain publish after that many seconds, or one it starts itself when
+nothing asks, runs as publish --aggregates to export them more often.
 
 It needs what publish needs: the database (DWP_DB's quack-init.sql), rclone with
 the s3 remote (RCLONE_CONFIG), python3 and duckdb.
@@ -104,8 +104,8 @@ def main():
     ap.add_argument("--every", type=float, default=0, help="also publish after this many idle seconds (0: never)")
     ap.add_argument("--all-every", type=float, default=86400,
                     help="run publish --all (every day and list) this often, between requests (0: never)")
-    ap.add_argument("--aggregates-every", type=float, default=21600,
-                    help="make a publish --aggregates (heatmaps, replays) this often (0: only in --all)")
+    ap.add_argument("--aggregates-every", type=float, default=0,
+                    help="also make a publish --aggregates (heatmaps, replays) this often (default 0: only in the nightly --all)")
     args = ap.parse_args()
 
     requests = queue.Queue()

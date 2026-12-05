@@ -47,8 +47,8 @@ in
     };
     aggregatesEvery = mkOption {
       type = types.int;
-      default = 21600;
-      description = "Seconds between publishes that also export the heatmaps and replays (publish --aggregates; 0: only in full passes).";
+      default = 0;
+      description = "Seconds between publishes that also export the heatmaps and replays (publish --aggregates; 0, the default: only in the nightly full pass).";
     };
     every = mkOption {
       type = types.int;

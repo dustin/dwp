@@ -58,7 +58,7 @@ rows it was made from (row count and the sum of the rows' hashes). A publish:
 The big aggregates made from every run (the trail heatmaps, speed maps and
 replays: the Heatmap tables) only export with --aggregates or --all; a plain
 publish leaves them out, and since they aren't recorded the next pass that
-includes them finds them changed. publishd asks for that every few hours.
+includes them finds them changed. publishd's nightly --all does that.
 
 So a failure anywhere leaves the manifest as it was, and the next publish
 redoes the work. The temp dir goes away when the run ends. Nothing is ever
