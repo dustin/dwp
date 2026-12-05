@@ -70,6 +70,7 @@ import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.DistanceUnit
 import pro.downwind.wear.feed.FeedTime
+import pro.downwind.wear.feed.Fix
 import pro.downwind.wear.feed.Field
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.Geo
@@ -111,6 +112,12 @@ fun StartRunScreen(onDone: () -> Unit) {
     var newBoard by remember { mutableStateOf("") }
     var live by remember { mutableStateOf(RunPrefs.live) }
     var denied by remember { mutableStateOf(false) }
+    // Where they start and where they're headed (#62): the one last picked from this beach until they pick.
+    val here = remember { Recorder.lastKnown() }
+    val from = remember { here?.let { Beach.startOf(Fix(t = 0.0, lat = it.first, lon = it.second), OutNow.beaches) } }
+    var dest by remember { mutableStateOf(from?.let(RunPrefs::destination)) }
+    var destPicked by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     val rider = linkedRider(Runs.get(context).log.collectAsState().value.account)
     LaunchedEffect(rider) { rider?.let { RunPrefs.refresh(it) } }
     LaunchedEffect(gear) {
@@ -124,7 +131,8 @@ fun StartRunScreen(onDone: () -> Unit) {
         val b = pickedGear(board, newBoard) ?: GearName.UNSPECIFIED
         RunPrefs.used(spot, f, b)
         RunPrefs.live = live
-        Recorder.start(f, b, live)
+        if (destPicked) from?.let { RunPrefs.rememberDestination(it, dest) }
+        Recorder.start(f, b, live, dest)
         onDone()
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
@@ -145,7 +153,31 @@ fun StartRunScreen(onDone: () -> Unit) {
     ) {
         item { Text("New run", fontSize = 24.sp, fontWeight = FontWeight.Bold) }
         item {
-            Text("Spot: " + (spot?.let { "${it.label} (you're there)" } ?: "from where you start"), fontSize = 15.sp, color = Secondary)
+            Text("Starting from: " + (from ?: if (here == null) "where you start" else "no beach nearby"), fontSize = 15.sp, color = Secondary)
+        }
+        item {
+            TextButton(onClick = { picking = true }) {
+                Text("Heading to: " + (dest?.name ?: "not set"), fontSize = 17.sp)
+            }
+            if (picking) {
+                val options = remember { Beach.destinations(here, OutNow.beaches) }
+                AlertDialog(
+                    onDismissRequest = { picking = false },
+                    title = { Text("Heading to") },
+                    text = {
+                        LazyColumn {
+                            item { TextButton(onClick = { dest = null; destPicked = true; picking = false }) { Text("None") } }
+                            items(options.size) { i ->
+                                val b = options[i]
+                                TextButton(onClick = { dest = Destination(b); destPicked = true; picking = false }) {
+                                    Text(b.name + if (b.name == dest?.name) " ✓" else "")
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
+                )
+            }
         }
         if (gear.foils.isNotEmpty()) {
             item {

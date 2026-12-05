@@ -90,10 +90,11 @@ final class Recorder: NSObject, ObservableObject {
 
     // MARK: - Start
 
-    func start(spot: Spot?, foil: String?, board: String?, live: Bool) {
+    func start(spot: Spot?, foil: String?, board: String?, live: Bool, destination: Destination? = nil) {
         guard phase == .idle || isDone else { return }
-        let header = RunHeader(started: Date().timeIntervalSince1970, spot: spot ?? nearSpot, foil: foil,
+        var header = RunHeader(started: Date().timeIntervalSince1970, spot: spot ?? nearSpot, foil: foil,
                                board: board, live: live, app: Self.appVersion)
+        header.destination = destination
         do {
             try FileManager.default.createDirectory(at: Self.journals, withIntermediateDirectories: true)
             journal = try Journal.create(at: Self.journal(header.session), header: header)

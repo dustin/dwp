@@ -50,7 +50,7 @@ class PushTest(unittest.TestCase):
     def test_register_and_unregister(self):
         self.assertEqual(self.register(self.fan, riders=["Walter"]),
                          {"ok": True, "riders": ["walter"], "started": True, "ended": True, "messages": False,
-                          "help": True, "replays": False})
+                          "help": True, "replays": False, "guests": False})
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 1)
         self.register(self.fan, token=None)
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
@@ -166,6 +166,18 @@ class PushTest(unittest.TestCase):
         self.live(self.walter, range(100, 105), destination=kaa)  # only the latest
         self.tick(T0 + 110)
         self.assertEqual(self.sent, [(fan, "Walter is heading to Ka'a")])
+
+    def test_unknown_riders_only_when_asked(self):
+        guest = Device()  # never linked: live as a made-up name
+        fan, other = rv.person_of(self.fan.key)[0], rv.person_of(self.dustin.key)[0]
+        self.register(self.fan, guests=True)
+        self.register(self.dustin)  # all riders, but not unknown ones
+        self.register(guest)  # its own runs: never
+        self.live(guest, range(0, 10))
+        self.tick(T0 + 20)
+        name = lv.guest_name(rv.person_of(guest.key)[0]).title()
+        self.assertEqual(self.sent, [(fan, f"{name} started a run at Maliko")])
+        self.assertNotIn(other, [p for p, _ in self.sent])
 
     def test_help_reaches_everyone_and_so_does_the_answer(self):
         fan, other = rv.person_of(self.fan.key)[0], rv.person_of(self.dustin.key)[0]

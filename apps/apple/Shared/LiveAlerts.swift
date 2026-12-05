@@ -34,6 +34,8 @@ final class LiveAlerts: ObservableObject {
         var riders: [String] = []
         /// Replays (dwp-live-replay) notify too: off unless asked for.
         var replays = false
+        /// Unknown riders (devices not linked, live under a made-up name) notify too: off unless asked for.
+        var guests = false
         /// Quick messages from the riders followed.
         var messages = false
         /// Urgent quick messages ("Need help") from anyone: on unless turned off.
@@ -54,6 +56,7 @@ final class LiveAlerts: ObservableObject {
             everyone = try c.decodeIfPresent(Bool.self, forKey: .everyone) ?? true
             riders = try c.decodeIfPresent([String].self, forKey: .riders) ?? []
             replays = try c.decodeIfPresent(Bool.self, forKey: .replays) ?? false
+            guests = try c.decodeIfPresent(Bool.self, forKey: .guests) ?? false
             messages = try c.decodeIfPresent(Bool.self, forKey: .messages) ?? false
             help = try c.decodeIfPresent(Bool.self, forKey: .help) ?? true
         }
@@ -236,7 +239,7 @@ final class LiveAlerts: ObservableObject {
         let req = PushRegistration(key: id.publicKey, platform: platform, app: Bundle.main.bundleIdentifier ?? "",
                                    token: want.token, riders: prefs.everyone ? nil : prefs.riders,
                                    started: prefs.started, ended: prefs.ended, messages: prefs.messages,
-                                   help: prefs.help, replays: prefs.replays)
+                                   help: prefs.help, replays: prefs.replays, guests: prefs.guests)
         guard let body = try? JSONEncoder().encode(req), let sig = try? id.key.signature(for: body) else { return }
         var r = URLRequest(url: Self.api)
         r.httpMethod = "POST"
@@ -275,6 +278,7 @@ private struct PushRegistration: Encodable {
     var messages: Bool
     var help: Bool
     var replays: Bool
+    var guests: Bool
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -288,7 +292,8 @@ private struct PushRegistration: Encodable {
         try c.encode(messages, forKey: .messages)
         try c.encode(help, forKey: .help)
         try c.encode(replays, forKey: .replays)
+        try c.encode(guests, forKey: .guests)
     }
 
-    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, messages, help, replays }
+    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, messages, help, replays, guests }
 }

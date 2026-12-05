@@ -29,6 +29,7 @@ struct LiveAlertsView: View {
                                : alerts.prefs.riders.map(\.capitalized).joined(separator: ", "))
             }
             Toggle("Replays too", isOn: $alerts.prefs.replays)
+            Toggle("Unknown riders too", isOn: $alerts.prefs.guests)
         }
         Toggle("Help requests from any rider", isOn: $alerts.prefs.help)
         if alerts.prefs.on {

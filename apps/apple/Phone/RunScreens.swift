@@ -16,12 +16,26 @@ struct StartRunSheet: View {
     @State private var newFoil = ""
     @State private var newBoard = ""
     @Environment(\.dismiss) private var dismiss
+    /// Where they're headed (#62): the one last picked from this start beach until they pick.
+    @State private var dest: Destination?
+    @State private var destPicked = false
+    @State private var picking = false
+
+    private var here: (lat: Double, lon: Double)? {
+        recorder.here.map { ($0.coordinate.latitude, $0.coordinate.longitude) }
+    }
+    /// The beach they're starting from: the nearest, within 2 km.
+    private var from: String? { here.flatMap { DestinationMemory.start(Fix(t: 0, lat: $0.lat, lon: $0.lon)) } }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("Spot", value: recorder.nearSpot.map { "\($0.label) (you're there)" } ?? "From where you start")
+                    LabeledContent("Starting from", value: from ?? (here == nil ? "Finding where you are…" : "No beach nearby"))
+                    Button { picking = true } label: {
+                        LabeledContent("Heading to", value: dest?.name ?? "Not set")
+                    }
+                    .foregroundStyle(.primary)
                     if let g = gearStore.gear, !g.foils.isEmpty {
                         // New or Unspecified: the run goes in as typed, or
                         // without one, and can be changed on the You page.
@@ -40,7 +54,8 @@ struct StartRunSheet: View {
                     Button {
                         recorder.start(spot: nil, foil: GearPickers.picked(foil, typed: newFoil) ?? GearName.unspecified,
                                        board: GearPickers.picked(board, typed: newBoard) ?? GearName.unspecified,
-                                       live: live)
+                                       live: live, destination: dest)
+                        if destPicked, let f = from { DestinationMemory.set(dest, for: f) }
                         // A new name is for this run; next time it's on the list.
                         if foil == GearPickers.new { foil = "" }
                         if board == GearPickers.new { board = "" }
@@ -54,12 +69,21 @@ struct StartRunSheet: View {
                     Text("Recording carries on with the screen locked or the phone in a bag.")
                 }
             }
+            .sheet(isPresented: $picking) {
+                DestinationList(current: dest, choices: Beach.destinations(near: here), suggested: nil, here: here) { d in
+                    dest = d
+                    destPicked = true
+                    picking = false
+                }
+            }
+            .onChange(of: from) { _, f in if !destPicked { dest = f.flatMap { DestinationMemory.get($0) } } }
             .navigationTitle("New run")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }
         .onAppear {
             recorder.locate()
+            if !destPicked { dest = from.flatMap { DestinationMemory.get($0) } }
             if let g = gearStore.gear {
                 let keep = [GearPickers.new, GearName.unspecified]
                 if !g.foils.contains(foil), !keep.contains(foil) { foil = g.foils.first ?? GearName.unspecified }

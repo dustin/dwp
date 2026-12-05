@@ -3,8 +3,8 @@ token and say whose runs they want to hear about, and dwp-api tells them
 when a live session (app_live.py) starts or ends.
 
     POST /v1/push  {key, platform, app, token, riders, started, ended,
-                   messages, help, replays}
-                   -> {ok, riders, started, ended, messages, help, replays}
+                   messages, help, replays, guests}
+                   -> {ok, riders, started, ended, messages, help, replays, guests}
 
 Signed with the device's key like the run events. platform is "apns",
 "apns-sandbox" (a debug build) or "fcm" (Android, dwp #48), app the bundle
@@ -15,7 +15,9 @@ quick messages riders send from a run, app_live.py), help whether urgent
 messages ("Need help") from anyone come through (on unless it says
 false: they go to every device with the app, whatever it follows),
 replays whether replays (live/dwp-live-replay) count too (off unless asked
-for). token null (or every switch off) unregisters the device. Any device can register; it needn't be
+for), guests whether unknown riders (devices not linked to a rider, which
+go live under a made-up name, app_live.guest_name) count too (off unless
+asked for, Dustin 2026-12-05; their help requests reach everyone anyway). token null (or every switch off) unregisters the device. Any device can register; it needn't be
 linked to a rider.
 
 What gets sent, checked every TICK seconds by the sender thread in dwp-api:
@@ -56,7 +58,7 @@ import time
 
 from datetime import datetime
 
-from app_live import ACTIVE, after_urgent, eta, km, position
+from app_live import ACTIVE, after_urgent, eta, guest_name, km, position
 from run_events import HST, Refused, person_of, verify
 
 MAX_BODY = 8 * 1024
@@ -71,7 +73,7 @@ FOLLOW = "https://downwind.pro/live.html"
 
 # Added after push_devices first shipped (run_events.connect).
 PUSH_COLUMNS = {"replays": "INTEGER NOT NULL DEFAULT 0", "messages": "INTEGER NOT NULL DEFAULT 0",
-                "help": "INTEGER NOT NULL DEFAULT 1"}
+                "help": "INTEGER NOT NULL DEFAULT 1", "guests": "INTEGER NOT NULL DEFAULT 0"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (app_push.py)
@@ -85,7 +87,8 @@ CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (
   updated REAL NOT NULL,
   replays INTEGER NOT NULL DEFAULT 0,      -- 1: replays notify too
   messages INTEGER NOT NULL DEFAULT 0,     -- 1: quick messages from riders it follows
-  help INTEGER NOT NULL DEFAULT 1          -- 1: urgent messages from anyone
+  help INTEGER NOT NULL DEFAULT 1,         -- 1: urgent messages from anyone
+  guests INTEGER NOT NULL DEFAULT 0        -- 1: unknown riders (devices not linked) too
 );
 CREATE TABLE IF NOT EXISTS push_sent(      -- each (session, kind) is handled once
   session TEXT NOT NULL,
@@ -131,7 +134,7 @@ def register(db, body, sig_b64, now=None):
     if token is None or not (started or ended or messages or help_):
         db.execute("DELETE FROM push_devices WHERE person = ?", (person,))
         return {"ok": True, "riders": None, "started": False, "ended": False, "messages": False, "help": False,
-                "replays": False}
+                "replays": False, "guests": False}
     platform, app, token = target(req)
     riders = req.get("riders", "all")
     if riders != "all":
@@ -139,16 +142,16 @@ def register(db, body, sig_b64, now=None):
                 not all(isinstance(r, str) and 0 < len(r) <= 20 for r in riders):
             raise Refused(f'riders is "all" or a list of at most {MAX_RIDERS} names')
         riders = sorted({r.lower() for r in riders})
-    replays = req.get("replays") is True
+    replays, guests = req.get("replays") is True, req.get("guests") is True
     db.execute("INSERT INTO push_devices(person, platform, app, token, riders, started, ended, updated, replays,"
-               " messages, help) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(person) DO UPDATE SET"
+               " messages, help, guests) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(person) DO UPDATE SET"
                " platform = excluded.platform, app = excluded.app, token = excluded.token, riders = excluded.riders,"
                " started = excluded.started, ended = excluded.ended, updated = excluded.updated,"
-               " replays = excluded.replays, messages = excluded.messages, help = excluded.help",
+               " replays = excluded.replays, messages = excluded.messages, help = excluded.help, guests = excluded.guests",
                (person, platform, app, token, None if riders == "all" else json.dumps(riders),
-                int(started), int(ended), now, int(replays), int(messages), int(help_)))
+                int(started), int(ended), now, int(replays), int(messages), int(help_), int(guests)))
     return {"ok": True, "riders": riders, "started": started, "ended": ended, "messages": messages, "help": help_,
-            "replays": replays}
+            "replays": replays, "guests": guests}
 
 
 def _chain_start(db, s):
@@ -281,7 +284,10 @@ def recipients(db, n):
             continue
         if s["replay_of"] is not None and not d["replays"]:
             continue
-        if d["riders"] is not None and s["rider"] not in json.loads(d["riders"]):
+        if s["rider"] == guest_name(s["person"]):  # an unknown rider: only if asked for, whatever riders says
+            if not d["guests"]:
+                continue
+        elif d["riders"] is not None and s["rider"] not in json.loads(d["riders"]):
             continue
         out.append(dict(d))
     return out

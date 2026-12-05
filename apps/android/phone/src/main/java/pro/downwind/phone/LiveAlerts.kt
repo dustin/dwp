@@ -71,6 +71,8 @@ object LiveAlerts {
         val riders: List<String> = emptyList(),
         /** Replays (dwp-live-replay) notify too: off unless asked for. */
         val replays: Boolean = false,
+        /** Unknown riders (devices not linked, live under a made-up name) notify too: off unless asked for. */
+        val guests: Boolean = false,
     ) {
         val on: Boolean get() = started || ended
     }
@@ -190,6 +192,7 @@ object LiveAlerts {
                 put("started", p.started)
                 put("ended", p.ended)
                 put("replays", p.replays)
+                put("guests", p.guests)
             }.toString().toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT)
             when (r?.status) {

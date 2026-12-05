@@ -160,7 +160,7 @@ struct DestinationRow: View {
     }
 }
 
-private struct DestinationList: View {
+struct DestinationList: View {
     let current: Destination?
     let choices: [Beach]
     /// The nearest beach downwind: marked, and scrolled to.

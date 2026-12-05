@@ -61,6 +61,7 @@ fun LiveAlertsCard() {
             }
         }
         Toggle("Replays too", p.replays) { v -> set { it.copy(replays = v) } }
+        Toggle("Unknown riders too", p.guests) { v -> set { it.copy(guests = v) } }
         if (denied) {
             Text(
                 "Notifications are off for Downwind Pro. Turn them on in Settings.",

@@ -190,21 +190,25 @@ object Recorder {
     // Start
 
     /** The spot the watch is at, from the last fix any provider has (for the start screen's gear). */
-    fun nearSpot(): Spot? {
+    fun nearSpot(): Spot? = lastKnown()?.let { spotNear(it.first, it.second) }
+
+    /** The last position any provider has (lat to lon), for the start screen. */
+    fun lastKnown(): Pair<Double, Double>? {
         if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) return null
         val lm = ctx.getSystemService(LocationManager::class.java) ?: return null
         val l = runCatching {
             lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
         }.getOrNull() ?: return null
-        return spotNear(l.latitude, l.longitude)
+        return l.latitude to l.longitude
     }
 
-    fun start(foil: String?, board: String?, live: Boolean) {
+    fun start(foil: String?, board: String?, live: Boolean, destination: Destination? = null) {
         scope.launch {
             val st = state.value
             if (st.phase == Phase.RUNNING || st.phase == Phase.SAVING) return@launch
             val now = System.currentTimeMillis() / 1000.0
-            val h = RunHeader(started = now, spot = nearSpot(), foil = foil, board = board, live = live, app = appVersion)
+            val h = RunHeader(started = now, spot = nearSpot(), foil = foil, board = board, live = live, app = appVersion,
+                destination = destination)
             journal = runCatching { Journal.create(journal(h.session), h) }.getOrElse {
                 state.update { it.copy(problem = "Can't write the run to storage.") }
                 return@launch
