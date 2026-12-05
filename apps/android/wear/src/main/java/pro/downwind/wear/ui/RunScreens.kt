@@ -64,6 +64,7 @@ import kotlinx.coroutines.launch
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.FeedTime
+import pro.downwind.wear.feed.Fix
 import pro.downwind.wear.feed.Field
 import pro.downwind.wear.feed.PageLayout
 import pro.downwind.wear.feed.RunNow
@@ -107,11 +108,17 @@ fun StartScreen(onDone: () -> Unit) {
     var live by remember { mutableStateOf(RunPrefs.live) }
     var choosing by remember { mutableStateOf<String?>(null) }
     var denied by remember { mutableStateOf(false) }
+    // Where they start and where they're headed (#62): the one last picked from this beach until they pick.
+    val here = remember { Recorder.lastKnown() }
+    val from = remember { here?.let { Beach.startOf(Fix(t = 0.0, lat = it.first, lon = it.second), OutNow.beaches) } }
+    var dest by remember { mutableStateOf(from?.let(RunPrefs::destination)) }
+    var destPicked by remember { mutableStateOf(false) }
 
     val start = {
         RunPrefs.used(spot, foil, board)
         RunPrefs.live = live
-        Recorder.start(foil, board, live)
+        if (destPicked) from?.let { RunPrefs.rememberDestination(it, dest) }
+        Recorder.start(foil, board, live, dest)
         onDone()
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
@@ -126,6 +133,29 @@ fun StartScreen(onDone: () -> Unit) {
         if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
     }.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
+    if (choosing == "dest") {
+        ScalingLazyColumn(
+            modifier = Modifier.fillMaxSize().background(Color.Black),
+            state = rememberScalingLazyListState(),
+            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 24.dp, bottom = 40.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            item { Text("Heading to", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+            item {
+                Chip(onClick = { dest = null; destPicked = true; choosing = null }, label = { Text("None") },
+                    colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth())
+            }
+            items(Beach.destinations(here, OutNow.beaches)) { b ->
+                Chip(
+                    onClick = { dest = Destination(b); destPicked = true; choosing = null },
+                    label = { Text(b.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    colors = if (b.name == dest?.name) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        return
+    }
     val which = choosing
     if (which != null) {
         // Unspecified: new gear, or not sure. It's set later on the phone.
@@ -176,6 +206,8 @@ fun StartScreen(onDone: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        item { Text("From " + (from ?: if (here == null) "where you start" else "no beach nearby"), fontSize = 12.sp, color = Secondary) }
+        item { GearChip("Heading to", dest?.name ?: "Not set") { choosing = "dest" } }
         val problem = if (denied) "Recording needs location: allow it for Downwind Pro in Settings." else rec.problem
         problem?.let { item { Text(it, fontSize = 11.sp, color = OldColor, textAlign = TextAlign.Center) } }
         item {

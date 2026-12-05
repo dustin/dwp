@@ -17,6 +17,16 @@ struct StartRunView: View {
     @State private var foil: String?
     @State private var board: String?
     @State private var picked = false
+    /// Where they're headed (#62), by beach name: the one last picked from
+    /// this start beach until they pick.
+    @State private var dest: String?
+    @State private var destPicked = false
+
+    private var here: (lat: Double, lon: Double)? {
+        recorder.here.map { ($0.coordinate.latitude, $0.coordinate.longitude) }
+    }
+    /// The beach they're starting from: the nearest, within 2 km.
+    private var from: String? { here.flatMap { DestinationMemory.start(Fix(t: 0, lat: $0.lat, lon: $0.lon)) } }
 
     var body: some View {
         // A List, so each picker is one tidy "Foil  Spitfire ›" row. Gear rows
@@ -36,13 +46,20 @@ struct StartRunView: View {
                 }
             }
             Toggle("Live", isOn: Binding(get: { prefs.live }, set: { prefs.live = $0 }))
+            LabeledContent("From", value: from ?? (here == nil ? "Finding you…" : "No beach near"))
+            Picker("Heading to", selection: Binding(get: { dest }, set: { dest = $0; destPicked = true })) {
+                Text("None").tag(String?.none)
+                ForEach(Beach.destinations(near: here), id: \.name) { Text($0.name).tag(Optional($0.name)) }
+            }
             if let p = recorder.problem {
                 Text(p).font(.footnote).foregroundStyle(.yellow)
             }
             Button {
                 prefs.used(spot: spot, foil: foil, board: board)
+                let d = dest.flatMap { n in Beach.all.first { $0.name == n } }.map(Destination.init)
+                if destPicked, let f = from { DestinationMemory.set(d, for: f) }
                 // The spot comes from GPS (Recorder: nearest within 15 km, else none).
-                Task { await recorder.start(spot: nil, foil: foil, board: board, live: prefs.live) }
+                Task { await recorder.start(spot: nil, foil: foil, board: board, live: prefs.live, destination: d) }
             } label: {
                 Text("Start").font(.title3.bold()).frame(maxWidth: .infinity)
             }
@@ -57,7 +74,9 @@ struct StartRunView: View {
                 spot = recorder.nearSpot
                 pickGear()
             }
+            if !destPicked { dest = from.flatMap { DestinationMemory.get($0)?.name } }
         }
+        .onChange(of: from) { _, f in if !destPicked { dest = f.flatMap { DestinationMemory.get($0)?.name } } }
         .onChange(of: recorder.here) { _, _ in
             if let s = recorder.nearSpot, s != spot {
                 spot = s

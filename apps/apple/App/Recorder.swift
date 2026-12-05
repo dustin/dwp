@@ -117,10 +117,11 @@ final class Recorder: NSObject, ObservableObject {
 
     // MARK: - Start
 
-    func start(spot: Spot?, foil: String?, board: String?, live: Bool) async {
+    func start(spot: Spot?, foil: String?, board: String?, live: Bool, destination: Destination? = nil) async {
         guard phase == .idle || isDone else { return }
         let now = Date()
-        let header = RunHeader(started: now.timeIntervalSince1970, spot: spot ?? nearSpot, foil: foil, board: board, live: live, app: Self.appVersion)
+        var header = RunHeader(started: now.timeIntervalSince1970, spot: spot ?? nearSpot, foil: foil, board: board, live: live, app: Self.appVersion)
+        header.destination = destination
         do {
             journal = try Journal.create(at: Self.journal(header.session), header: header)
         } catch {
