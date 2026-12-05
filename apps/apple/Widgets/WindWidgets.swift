@@ -13,7 +13,6 @@ struct WindWidgets: WidgetBundle {
         KiheiWidget()
         MalikoWidget()
         PickWidget()
-        NearWidget()
     }
 }
 

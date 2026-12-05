@@ -177,8 +177,6 @@ targets:
         # Live run notifications straight to the watch (Shared/LiveAlerts.swift).
         aps-environment: development
         com.apple.developer.usernotifications.time-sensitive: true
-        # Riders nearby for the Who's near complication (NearSnapshot).
-        com.apple.security.application-groups: [group.pro.downwind.app]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch
@@ -198,11 +196,6 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    entitlements:
-      path: Widgets/DwpWidgets.entitlements
-      properties:
-        # Reads the app's NearSnapshot (Who's near).
-        com.apple.security.application-groups: [group.pro.downwind.app]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch.widgets

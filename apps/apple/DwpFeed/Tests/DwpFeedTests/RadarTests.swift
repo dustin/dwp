@@ -56,16 +56,6 @@ final class RadarTests: XCTestCase {
         XCTAssertEqual(Slot(.near).shown(n).note, "Nobody near")
     }
 
-    func testNearSnapshot() {
-        let s = NearSnapshot.of([row("walter", 420, bearing: 28, age: 12), row("x", 900)], now: 1000, running: true)
-        XCTAssertEqual(s.rider, "walter")
-        XCTAssertEqual(s.t, 988)
-        XCTAssertEqual(s.more, 1)
-        XCTAssertTrue(s.shown(now: 1100))
-        XCTAssertFalse(s.shown(now: 988 + 15 * 60 + 1))
-        XCTAssertFalse(NearSnapshot.of([], now: 1000, running: true).shown(now: 1000))
-    }
-
     func testRadarPagesHaveNoSlots() throws {
         let p = RunPage(.radar, [.speed])
         XCTAssertEqual(p.slots, [])

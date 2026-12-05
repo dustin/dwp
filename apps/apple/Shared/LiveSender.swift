@@ -12,8 +12,8 @@ import Foundation
 /// lists its id, so one sent with no signal goes when there is. Pending
 /// ones are kept in UserDefaults, so a crash doesn't lose them.
 ///
-/// Riders nearby (Nearby) ride along too: while the radar, a Near field or
-/// the Near complication wants them, each batch asks (`near`) and the
+/// Riders nearby (Nearby) ride along too: while the radar or a Near field
+/// wants them, each batch asks (`near`) and the
 /// reply carries them, so a live run needs no requests of its own for it.
 ///
 /// Shared by the watch and the phone: each app has its own `Recorder` with

@@ -1,17 +1,13 @@
 import CoreLocation
 import DwpFeed
 import SwiftUI
-#if os(watchOS)
-import WidgetKit
-#endif
 
 /// Riders nearby during a run (mockup "Nearby riders during a run", Dustin
-/// 2026-12-05), for the radar page, the Near field and (watch) the Who's
-/// near complication. Nothing is fetched unless one of them wants it:
+/// 2026-12-05), for the radar page and the Near field. Nothing is fetched
+/// unless one of them wants it:
 ///
 /// - The run page on screen has the radar or a Near field, with the screen
-///   awake (RunView calls `show`), or a Near complication is on a face
-///   (checked when the run starts).
+///   awake (RunView calls `show`).
 /// - During a Live run there are no requests of its own: LiveSender's batch
 ///   (every 10 s anyway) asks for `near` and the reply carries everyone
 ///   live within 10 km (live/app_live.py).
@@ -32,12 +28,9 @@ final class Nearby: NSObject, ObservableObject {
     @Published private(set) var failing = false
 
     private var showing = false
-    /// A Near complication is on one of the faces (watch).
-    private var complication = false
     private var running = false
     private let compass = CLLocationManager()
     private var loop: Task<Void, Never>?
-    private var reloadedAt = Date.distantPast
 
     override init() {
         super.init()
@@ -45,27 +38,20 @@ final class Nearby: NSObject, ObservableObject {
         compass.headingFilter = 5
     }
 
-    /// A run started: start over, and see whether a face has the complication.
+    /// A run started: start over.
     func begin() {
         running = true
         board = OutBoard()
         at = nil
         failing = false
-        #if os(watchOS)
-        Task {
-            let configs = (try? await WidgetCenter.shared.currentConfigurations()) ?? []
-            complication = configs.contains { $0.kind == "near" }
-        }
-        #endif
     }
 
-    /// The run ended: nothing more, and the complication goes back to a dash.
+    /// The run ended: nothing more.
     func end() {
         running = false
         show(false)
         board = OutBoard()
         at = nil
-        snapshot(force: true)
     }
 
     /// Whether the radar or a Near field is on screen with the screen awake.
@@ -98,7 +84,7 @@ final class Nearby: NSObject, ObservableObject {
 
     /// For LiveSender's next batch: ask for riders nearby (`near`), or nil.
     var ask: Double? {
-        running && (showing || complication) ? board.after : nil
+        running && showing ? board.after : nil
     }
 
     /// A batch's reply (or a poll) brought riders nearby.
@@ -106,7 +92,6 @@ final class Nearby: NSObject, ObservableObject {
         board.take(feed)
         at = Date()
         failing = false
-        snapshot()
     }
 
     /// A batch that asked didn't get through.
@@ -129,19 +114,6 @@ final class Nearby: NSObject, ObservableObject {
             return
         }
         took(feed)
-    }
-
-    /// The complication's file, and a reload at most once a minute (its
-    /// own entries keep the age counting in between).
-    private func snapshot(force: Bool = false) {
-        #if os(watchOS)
-        guard complication || force else { return }
-        NearSnapshot.of(rows(now: Date()), now: Date().timeIntervalSince1970, running: running).save()
-        if force || Date().timeIntervalSince(reloadedAt) > 60 {
-            reloadedAt = Date()
-            WidgetCenter.shared.reloadTimelines(ofKind: "near")
-        }
-        #endif
     }
 }
 
