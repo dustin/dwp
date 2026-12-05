@@ -94,7 +94,8 @@ struct RunView: View {
                     Text(p).font(.caption2).foregroundStyle(.yellow).lineLimit(1)
                 }
                 TabView(selection: $page) {
-                    StopPage(locked: locked).tag(-1) // left of the pages, like Workout's controls
+                    StopPage(locked: locked).tag(-2) // left of the pages, like Workout's controls
+                    QuickMessagesView(messages: prefs.messages, locked: locked).tag(-1)
                     ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
                         PageView(page: p, now: n).tag(i)
                     }

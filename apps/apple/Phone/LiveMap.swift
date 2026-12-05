@@ -31,9 +31,12 @@ struct LiveMapView: View {
             let now = (out.trails.asOf ?? tl.date.timeIntervalSince1970)
                 + (out.polledAt.map { tl.date.timeIntervalSince($0) } ?? 0)
             let all = out.trails.shown
-            let watched = all.filter { watching.contains($0.rider) }
-            let trails = watched + all.filter { !watching.contains($0.rider) }
-            let onMap = watched.isEmpty ? all : watched
+            // Anyone asking for help is always on the map and first in the list.
+            let help = all.filter { $0.message?.urgent == true }
+            let watched = all.filter { watching.contains($0.rider) && $0.message?.urgent != true }
+            let rest = all.filter { !watching.contains($0.rider) && $0.message?.urgent != true }
+            let trails = help + watched + rest
+            let onMap = watched.isEmpty ? all : help + watched
             Map(position: $camera) {
                 ForEach(onMap) { t in
                     let color = RiderColor.of(t.rider)
@@ -43,12 +46,17 @@ struct LiveMapView: View {
                         MapPolyline(coordinates: coords).stroke(color, lineWidth: 3.5)
                     }
                     if let p = t.points.last {
-                        Annotation(t.rider.capitalized + (t.isReplay ? " (replay)" : ""),
+                        let urgent = t.message?.urgent == true
+                        Annotation(t.rider.capitalized + (t.isReplay ? " (replay)" : "")
+                                   + (t.message.map { ": " + OutText.said($0) } ?? ""),
                                    coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon),
                                    anchor: .center) {
-                            Circle().fill(color).frame(width: 14, height: 14)
-                                .overlay(Circle().stroke(.white, lineWidth: 2))
-                                .opacity(t.ended == nil && now - p.t > LiveTrails.quiet ? 0.55 : 1)
+                            ZStack {
+                                if urgent { HelpPulse() }
+                                Circle().fill(urgent ? .red : color).frame(width: 14, height: 14)
+                                    .overlay(Circle().stroke(.white, lineWidth: 2))
+                            }
+                            .opacity(!urgent && t.ended == nil && now - p.t > LiveTrails.quiet ? 0.55 : 1)
                         }
                     }
                 }
@@ -171,6 +179,9 @@ struct LiveMapView: View {
                         .compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                if let m = t.message {
+                    Text(OutText.said(m)).font(.subheadline.bold()).foregroundStyle(m.urgent ? .red : .primary)
+                }
                 if let place = t.place(speed: st.speed) {
                     Text(place).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
                 }
@@ -199,8 +210,10 @@ struct LiveMapView: View {
             .accessibilityLabel("Which way to \(t.rider.capitalized)")
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemBackground)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(color, lineWidth: watched ? 2 : 0))
+        .background(RoundedRectangle(cornerRadius: 8).fill(t.message?.urgent == true ? Color.red.opacity(0.18)
+                                                           : Color(.secondarySystemBackground)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(t.message?.urgent == true ? .red : color,
+                                                          lineWidth: watched || t.message?.urgent == true ? 2 : 0))
         .contentShape(Rectangle())
         .onLongPressGesture { toggle(t.rider) }
         .onTapGesture {
@@ -264,5 +277,22 @@ extension View {
                 sheet(isPresented: isPresented) { LiveSheet() }
             }
         }
+    }
+}
+
+/// A red ring growing out of a rider asking for help.
+private struct HelpPulse: View {
+    @State private var on = false
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    var body: some View {
+        Circle().stroke(.red, lineWidth: 3)
+            .frame(width: 14, height: 14)
+            .scaleEffect(on ? 3 : 1)
+            .opacity(on ? 0 : 0.8)
+            .onAppear {
+                guard !still else { return }
+                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) { on = true }
+            }
     }
 }

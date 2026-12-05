@@ -81,10 +81,14 @@ private struct OutRowView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Pointer(bearing: row.bearing, heading: heading, color: RiderColor.of(row.rider))
+            Pointer(bearing: row.bearing, heading: heading, color: row.needsHelp ? .red : RiderColor.of(row.rider))
                 .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.rider.capitalized).font(.system(size: 15, weight: .bold))
+                if let m = row.message {
+                    Text(OutText.said(m)).font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(m.urgent ? .red : .primary).lineLimit(2)
+                }
                 Text(OutText.line(row)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer(minLength: 2)
@@ -97,8 +101,9 @@ private struct OutRowView: View {
             }
         }
         .padding(7)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.white.opacity(0.08)))
-        .opacity(row.ended || row.replayOf != nil ? 0.5 : 1)
+        .background(RoundedRectangle(cornerRadius: 12).fill(row.needsHelp ? Color.red.opacity(0.3) : Color.white.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.red, lineWidth: row.needsHelp ? 2 : 0))
+        .opacity((row.ended || row.replayOf != nil) && !row.needsHelp ? 0.5 : 1)
     }
 }
 
@@ -120,7 +125,11 @@ struct RiderView: View {
                             Text(OutText.age(r.age) + " ago").font(.caption2)
                                 .foregroundStyle(r.age > 60 ? .yellow : .secondary)
                         }
-                        Pointer(bearing: r.bearing, heading: out.heading, color: RiderColor.of(rider))
+                        if let m = r.message {
+                            Text(OutText.said(m)).font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(m.urgent ? .red : .primary).multilineTextAlignment(.center)
+                        }
+                        Pointer(bearing: r.bearing, heading: out.heading, color: r.needsHelp ? .red : RiderColor.of(rider))
                             .frame(width: 96, height: 96)
                         if let m = r.meters {
                             let d = Geo.distance(m)

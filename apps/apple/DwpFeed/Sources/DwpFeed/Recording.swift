@@ -432,14 +432,69 @@ public struct LiveBody: Codable, Sendable {
     public var started: String
     public var points: [LivePoint]
     public var ended: Bool?
+    /// Quick messages not yet acknowledged (nil: none, left out).
+    public var messages: [LiveMessage]?
 
-    public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool) {
+    public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
+                messages: [LiveMessage] = []) {
         self.key = key
         self.session = session
         self.spot = spot?.rawValue
         self.started = Live.iso(started)
         self.points = points
         self.ended = ended ? true : nil
+        self.messages = messages.isEmpty ? nil : messages
+    }
+}
+
+/// A quick message sent from a live run (live/app_live.py): in a batch, and
+/// a rider's latest in GET /v1/live. t is epoch seconds.
+public struct LiveMessage: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var t: Double
+    public var text: String
+    public var urgent: Bool
+
+    public init(id: String = UUID().uuidString, t: Double, text: String, urgent: Bool) {
+        self.id = id
+        self.t = t
+        self.text = text
+        self.urgent = urgent
+    }
+}
+
+/// One entry of the rider's list of quick messages (edited on the phone,
+/// picked on the watch). Urgent ones need a hold, alert everyone with the
+/// app and keep the rider red on the maps until their next message.
+public struct QuickMessage: Codable, Sendable, Equatable, Identifiable, Hashable {
+    public var id: String
+    public var text: String
+    public var urgent: Bool
+
+    public init(id: String = UUID().uuidString, text: String, urgent: Bool = false) {
+        self.id = id
+        self.text = text
+        self.urgent = urgent
+    }
+
+    /// dwp-api's limit on a message's text.
+    public static let maxLength = 40
+
+    /// The list a new install starts with.
+    public static let starting: [QuickMessage] = [
+        .init(id: "a-while", text: "Going to be a while"),
+        .init(id: "ok", text: "I'm OK"),
+        .init(id: "heading-in", text: "Heading in"),
+        .init(id: "pick-me-up", text: "Pick me up"),
+        .init(id: "help", text: "Need help", urgent: true),
+    ]
+
+    /// Text the server takes: trimmed, one line, at most maxLength.
+    public static func clean(_ text: String) -> String {
+        // The server counts code points, and refuses control characters.
+        let scalars = text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }
+        let one = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+        return String(String.UnicodeScalarView(one.unicodeScalars.prefix(maxLength))).trimmingCharacters(in: .whitespaces)
     }
 }
 

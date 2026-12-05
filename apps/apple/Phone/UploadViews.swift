@@ -382,6 +382,7 @@ struct YouView: View {
                 Section { AccountView() }
                 Section {
                     NavigationLink("Run screen") { RunScreenEditor() }
+                    NavigationLink("Messages") { QuickMessagesEditor() }
                 }
                 Section("Notify me") { LiveAlertsView() }
                 if let rider = linkedRider {

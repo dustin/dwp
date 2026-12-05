@@ -29,6 +29,8 @@ public struct LiveTrails: Codable, Sendable {
         /// A replay of a run that started then (nil: a real run).
         public var replayOf: Double?
         public var isReplay: Bool
+        /// Their latest quick message from the run.
+        public var message: LiveMessage?
         /// Oldest first, one per t.
         public var points: [OutRider.Pt] = []
 
@@ -132,6 +134,7 @@ public struct LiveTrails: Codable, Sendable {
             t.ended = s.ended
             t.isReplay = s.replay != nil
             t.replayOf = s.replay?.started
+            t.message = s.message
             var byT = Dictionary(t.points.map { ($0.t, $0) }, uniquingKeysWith: { a, _ in a })
             for p in s.points where p.count >= 3 {
                 guard let pt = p[0], let lat = p[1], let lon = p[2] else { continue }
@@ -145,6 +148,10 @@ public struct LiveTrails: Codable, Sendable {
         if full { riders = riders.filter { seen.contains($0.key) } }
     }
 
-    /// Riders with points, by name.
-    public var shown: [Trail] { riders.values.filter { !$0.points.isEmpty }.sorted { $0.rider < $1.rider } }
+    /// Riders with points, anyone asking for help first, then by name.
+    public var shown: [Trail] {
+        riders.values.filter { !$0.points.isEmpty }.sorted {
+            ($0.message?.urgent == true ? 0 : 1, $0.rider) < ($1.message?.urgent == true ? 0 : 1, $1.rider)
+        }
+    }
 }

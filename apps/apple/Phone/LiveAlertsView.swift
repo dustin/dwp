@@ -19,7 +19,8 @@ struct LiveAlertsView: View {
     var body: some View {
         Toggle("When someone starts a run", isOn: $alerts.prefs.started)
         Toggle("When they finish", isOn: $alerts.prefs.ended)
-        if alerts.prefs.on {
+        Toggle("Their messages from the water", isOn: $alerts.prefs.messages)
+        if alerts.prefs.follows {
             NavigationLink {
                 LiveAlertRiders()
             } label: {
@@ -28,6 +29,9 @@ struct LiveAlertsView: View {
                                : alerts.prefs.riders.map(\.capitalized).joined(separator: ", "))
             }
             Toggle("Replays too", isOn: $alerts.prefs.replays)
+        }
+        Toggle("Help requests from any rider", isOn: $alerts.prefs.help)
+        if alerts.prefs.on {
             Text("This phone: \(alerts.status)").font(.footnote).foregroundStyle(.secondary)
         }
         if alerts.denied && alerts.prefs.on {

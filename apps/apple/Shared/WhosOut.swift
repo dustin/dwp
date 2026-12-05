@@ -261,6 +261,12 @@ enum OutText {
         replay(r).map { "\($0) · \(s)" } ?? s
     }
 
+    /// A quick message with when it was sent: "Going to be a while · 10:42".
+    static func said(_ m: LiveMessage) -> String {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: m.t))
+        return String(format: "%@ · %02d:%02d", m.text, c.hour ?? 0, c.minute ?? 0)
+    }
+
     static func age(_ s: Double) -> String {
         let t = Int(s)
         return t < 60 ? "\(t)s" : t < 3600 ? "\(t / 60) min" : "\(t / 3600) h"

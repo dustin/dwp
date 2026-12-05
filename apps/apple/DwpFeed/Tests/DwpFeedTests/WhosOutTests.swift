@@ -56,6 +56,40 @@ final class WhosOutTests: XCTestCase {
         XCTAssertTrue(b.rows(from: nil, now: 1010, me: nil, beaches: beaches)[0].ended)
     }
 
+    func testHelpComesFirstAndMessagesShow() throws {
+        var b = OutBoard()
+        let feed = """
+        {"now": 1000, "riders": [
+          {"rider": "jeff", "session": "S1", "started": 400, "last": 990, "ended": null,
+           "points": [[990, 20.9005, -156.4500, 7.2, 152]],
+           "message": {"id": "m1", "t": 980, "text": "Going to be a while", "urgent": false}},
+          {"rider": "walter", "session": "S2", "started": 400, "last": 300, "ended": null,
+           "points": [[300, 20.95, -156.40, 0.0, null]],
+           "message": {"id": "m2", "t": 300, "text": "Need help", "urgent": true}}]}
+        """
+        b.take(try JSONDecoder().decode(LiveFeed.self, from: Data(feed.utf8)))
+        let rows = b.rows(from: (20.9005, -156.4500), now: 1000, me: nil, beaches: beaches)
+        XCTAssertEqual(rows.map(\.rider), ["walter", "jeff"])  // walter is further, but asking for help
+        XCTAssertTrue(rows[0].needsHelp)
+        XCTAssertEqual(rows[1].message?.text, "Going to be a while")
+        var trails = LiveTrails()
+        trails.take(try JSONDecoder().decode(LiveFeed.self, from: Data(feed.utf8)), full: true)
+        XCTAssertEqual(trails.shown.map(\.rider), ["walter", "jeff"])
+    }
+
+    func testQuickMessagesInTheBatch() throws {
+        XCTAssertEqual(QuickMessage.clean("  Back\nsoon  "), "Backsoon")
+        XCTAssertEqual(QuickMessage.clean(String(repeating: "x", count: 50)).count, QuickMessage.maxLength)
+        let none = try JSONEncoder().encode(LiveBody(key: "k", session: "s", spot: nil, started: 0, points: [],
+                                                     ended: false))
+        XCTAssertFalse(String(decoding: none, as: UTF8.self).contains("messages"))
+        let m = LiveMessage(id: "m1", t: 5, text: "Heading in", urgent: false)
+        let one = try JSONEncoder().encode(LiveBody(key: "k", session: "s", spot: nil, started: 0, points: [],
+                                                    ended: false, messages: [m]))
+        XCTAssertEqual(try JSONDecoder().decode(LiveBody.self, from: one).messages, [m])
+        XCTAssertEqual(QuickMessage.starting.filter(\.urgent).map(\.text), ["Need help"])
+    }
+
     func testReplaysAreMarkedAndListedLast() throws {
         let feed = """
         {"now": 1000, "riders": [

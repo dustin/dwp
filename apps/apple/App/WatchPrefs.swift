@@ -12,12 +12,16 @@ final class WatchPrefs: ObservableObject {
     @Published private(set) var foils: [String]
     @Published private(set) var boards: [String]
     @Published private(set) var screen: RunScreen
+    /// The quick messages the Messages page offers (edited on the phone).
+    @Published private(set) var messages: [QuickMessage]
 
     init() {
         foils = d.stringArray(forKey: "gear-foils") ?? []
         boards = d.stringArray(forKey: "gear-boards") ?? []
         screen = (d.data(forKey: "run-screen")).flatMap { try? JSONDecoder().decode(RunScreen.self, from: $0) }
             ?? .standard
+        messages = d.data(forKey: "quick-messages").flatMap { try? JSONDecoder().decode([QuickMessage].self, from: $0) }
+            ?? QuickMessage.starting
     }
 
     /// The phone's application context.
@@ -35,6 +39,10 @@ final class WatchPrefs: ObservableObject {
             d.set(data, forKey: "run-screen")
         }
         if let data = ctx["liveAlerts"] as? Data { LiveAlerts.shared.mirror(data) }
+        if let data = ctx["messages"] as? Data, let m = try? JSONDecoder().decode([QuickMessage].self, from: data) {
+            messages = m
+            d.set(data, forKey: "quick-messages")
+        }
     }
 
     /// Last used at this spot, else the most recently used overall.

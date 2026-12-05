@@ -76,6 +76,8 @@ struct PhoneRunView: View {
     @EnvironmentObject var live: LiveSender
     @ObservedObject private var screens = RunScreenStore.shared
     @State private var outNow = false
+    @State private var messaging = false
+    @ObservedObject private var quick = QuickMessagesStore.shared
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
@@ -100,6 +102,10 @@ struct PhoneRunView: View {
                         Text("Out now").font(.headline).frame(maxWidth: .infinity, minHeight: 56)
                     }
                     .background(Capsule().fill(Color(.systemGray5)))
+                    Button { messaging = true } label: {
+                        Text("Message").font(.headline).frame(maxWidth: .infinity, minHeight: 56)
+                    }
+                    .background(Capsule().fill(Color(.systemGray5)))
                     HoldToStop { Task { await recorder.stop() } }
                 }
                 .buttonStyle(.plain)
@@ -109,6 +115,10 @@ struct PhoneRunView: View {
         }
         .preferredColorScheme(.dark)
         .liveSheet(isPresented: $outNow)
+        .sheet(isPresented: $messaging) {
+            QuickMessagesView(messages: quick.list).environmentObject(live).padding()
+                .presentationDetents([.medium, .large])
+        }
     }
 
     private func liveText(_ date: Date) -> String {

@@ -11,8 +11,10 @@ import WatchKit
 /// live run, dwp-api (live/app_push.py) sends an APNs alert to the devices
 /// that asked for it. The settings live here and on the You page; they go
 /// to POST /v1/push signed with the device's key (Runs' Identity), in the
-/// background and retried, never in anyone's way. Permission is asked only
-/// when a switch is turned on. Tapping a notification opens the live map
+/// background and retried, never in anyone's way. Permission is asked when
+/// a switch is on: "Help requests from other riders" (urgent quick
+/// messages, from anyone) is on unless turned off, so a new install asks
+/// once at launch. Tapping a notification opens the live map
 /// on that rider (`opened`).
 ///
 /// The watch (dwp #47) registers its own token with the same settings,
@@ -32,8 +34,15 @@ final class LiveAlerts: ObservableObject {
         var riders: [String] = []
         /// Replays (dwp-live-replay) notify too: off unless asked for.
         var replays = false
+        /// Quick messages from the riders followed.
+        var messages = false
+        /// Urgent quick messages ("Need help") from anyone: on unless turned off.
+        var help = true
 
-        var on: Bool { started || ended }
+        /// Anything to register for.
+        var on: Bool { started || ended || messages || help }
+        /// Following riders (the Riders choice applies).
+        var follows: Bool { started || ended || messages }
 
         init() {}
 
@@ -45,6 +54,8 @@ final class LiveAlerts: ObservableObject {
             everyone = try c.decodeIfPresent(Bool.self, forKey: .everyone) ?? true
             riders = try c.decodeIfPresent([String].self, forKey: .riders) ?? []
             replays = try c.decodeIfPresent(Bool.self, forKey: .replays) ?? false
+            messages = try c.decodeIfPresent(Bool.self, forKey: .messages) ?? false
+            help = try c.decodeIfPresent(Bool.self, forKey: .help) ?? true
         }
     }
 
@@ -224,7 +235,8 @@ final class LiveAlerts: ObservableObject {
         #endif
         let req = PushRegistration(key: id.publicKey, platform: platform, app: Bundle.main.bundleIdentifier ?? "",
                                    token: want.token, riders: prefs.everyone ? nil : prefs.riders,
-                                   started: prefs.started, ended: prefs.ended, replays: prefs.replays)
+                                   started: prefs.started, ended: prefs.ended, messages: prefs.messages,
+                                   help: prefs.help, replays: prefs.replays)
         guard let body = try? JSONEncoder().encode(req), let sig = try? id.key.signature(for: body) else { return }
         var r = URLRequest(url: Self.api)
         r.httpMethod = "POST"
@@ -260,6 +272,8 @@ private struct PushRegistration: Encodable {
     var riders: [String]?
     var started: Bool
     var ended: Bool
+    var messages: Bool
+    var help: Bool
     var replays: Bool
 
     func encode(to encoder: Encoder) throws {
@@ -271,8 +285,10 @@ private struct PushRegistration: Encodable {
         if let riders { try c.encode(riders, forKey: .riders) } else { try c.encode("all", forKey: .riders) }
         try c.encode(started, forKey: .started)
         try c.encode(ended, forKey: .ended)
+        try c.encode(messages, forKey: .messages)
+        try c.encode(help, forKey: .help)
         try c.encode(replays, forKey: .replays)
     }
 
-    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, replays }
+    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, messages, help, replays }
 }

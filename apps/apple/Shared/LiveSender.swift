@@ -7,6 +7,11 @@ import Foundation
 /// and goes with the next batch, oldest first, so the trail fills in. The
 /// last batch says `ended`. Nothing on screen waits on it.
 ///
+/// Quick messages ("Going to be a while", "Need help") ride along: `say`
+/// queues one and sends at once; each goes with every batch until dwp-api
+/// lists its id, so one sent with no signal goes when there is. Pending
+/// ones are kept in UserDefaults, so a crash doesn't lose them.
+///
 /// Shared by the watch and the phone: each app has its own `Recorder` with
 /// `record`. On the phone it holds off while the paired watch records with
 /// live on (Pairing.watchLive), so followers see one track per rider.
@@ -23,6 +28,10 @@ final class LiveSender: ObservableObject {
     @Published private(set) var refused: String?
     /// Why the last try didn't get through (it keeps trying).
     @Published private(set) var failing: String?
+    /// Quick messages not yet acknowledged, oldest first.
+    @Published private(set) var pending: [LiveMessage] = []
+    /// The last quick message the server took this run.
+    @Published private(set) var lastSaid: LiveMessage?
 
     private var last = 0
     private var limit = Live.maxPoints
@@ -41,6 +50,8 @@ final class LiveSender: ObservableObject {
             refused = nil
             failing = nil
             limit = Live.maxPoints
+            lastSaid = nil
+            pending = Self.loadPending(session: id)
         }
         loop?.cancel()
         loop = Task { [weak self] in
@@ -49,6 +60,38 @@ final class LiveSender: ObservableObject {
                 try? await Task.sleep(for: Self.every)
             }
         }
+    }
+
+    /// Send a quick message from the run now (and with every batch until
+    /// the server has it). Turns Live on: followers can't read a message from
+    /// a run they can't see. false: no run recording.
+    @discardableResult
+    func say(_ q: QuickMessage) -> Bool {
+        guard let rec = Recorder.shared.record else { return false }
+        #if os(iOS)
+        if Pairing.watchLive { return false }  // the watch is the live one: send from there
+        #endif
+        if !rec.header.live { Recorder.shared.setLive(true) }
+        if session != rec.header.session { begin() }
+        let text = QuickMessage.clean(q.text)
+        guard !text.isEmpty else { return false }
+        pending.append(LiveMessage(t: Date().timeIntervalSince1970.rounded(), text: text, urgent: q.urgent))
+        savePending()
+        refused = nil  // a message is worth another try
+        Task { await send(ended: false) }
+        return true
+    }
+
+    private static func loadPending(session: String) -> [LiveMessage] {
+        let d = UserDefaults.standard
+        guard d.string(forKey: "liveMessagesSession") == session, let data = d.data(forKey: "liveMessages") else { return [] }
+        return (try? JSONDecoder().decode([LiveMessage].self, from: data)) ?? []
+    }
+
+    private func savePending() {
+        let d = UserDefaults.standard
+        d.set(session, forKey: "liveMessagesSession")
+        d.set(try? JSONEncoder().encode(pending), forKey: "liveMessages")
     }
 
     /// The run stopped: send what's left with `ended` now, while the workout
@@ -71,7 +114,7 @@ final class LiveSender: ObservableObject {
     /// The next batch, signed, built from the recorder's points and nothing
     /// kept: holding the run across a network wait would make the recorder
     /// copy every point on its next fix.
-    private func batch(ended: Bool) -> (body: Data, sig: String, last: Int?, more: Bool)?? {
+    private func batch(ended: Bool) -> (body: Data, sig: String, last: Int?, more: Bool, said: [LiveMessage])?? {
         guard refused == nil, let rec = Recorder.shared.record, rec.header.session == session,
               rec.header.live else { return .some(nil) }
         #if os(iOS)
@@ -79,14 +122,15 @@ final class LiveSender: ObservableObject {
         #endif
         let points = Live.points(rec, after: last, limit: limit)
         let more = points.count == limit
-        if points.isEmpty && !ended { return .some(nil) }
+        let said = Array(pending.prefix(20))  // dwp-api's cap per batch
+        if points.isEmpty && said.isEmpty && !ended { return .some(nil) }
         guard let id = Identity.load() else { return nil }
         let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
-                            started: rec.header.started, points: points, ended: ended && !more)
+                            started: rec.header.started, points: points, ended: ended && !more, messages: said)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }
-        return (data, sig.base64EncodedString(), points.last?.t, more)
+        return (data, sig.base64EncodedString(), points.last?.t, more, said)
     }
 
     /// true: nothing more to send.
@@ -114,10 +158,18 @@ final class LiveSender: ObservableObject {
             failing = status == 200 ? nil : "HTTP \(status)"
             switch status {
             case 200:
-                if let r = try? JSONDecoder().decode(Reply.self, from: reply), let l = r.last {
+                let r = try? JSONDecoder().decode(Reply.self, from: reply)
+                if let l = r?.last {
                     last = max(last, Int(l))
                 } else if let t = b.last {
                     last = max(last, t)
+                }
+                let took = Set(r?.messages ?? (b.said.isEmpty ? [] : b.said.map(\.id)))
+                if !took.isEmpty {
+                    lastSaid = b.said.last(where: { took.contains($0.id) }) ?? lastSaid
+                    pending.removeAll { took.contains($0.id) }
+                    savePending()
+                    if !pending.isEmpty { continue }
                 }
                 sentAt = Date()
                 if !b.more { return true }
@@ -135,6 +187,7 @@ final class LiveSender: ObservableObject {
 
     private struct Reply: Decodable {
         var last: Double?  // the server stores REAL
+        var messages: [String]?  // ids of the quick messages it has
     }
 
     private struct Problem: Decodable {

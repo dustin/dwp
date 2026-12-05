@@ -106,6 +106,8 @@ targets:
         # Live run notifications (Phone/LiveAlerts.swift). Exporting for
         # TestFlight turns this into production.
         aps-environment: development
+        # Urgent quick messages ("Need help") get through Focus (live/app_push.py).
+        com.apple.developer.usernotifications.time-sensitive: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app
@@ -174,6 +176,7 @@ targets:
         com.apple.developer.healthkit.access: []
         # Live run notifications straight to the watch (Shared/LiveAlerts.swift).
         aps-environment: development
+        com.apple.developer.usernotifications.time-sensitive: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.watch

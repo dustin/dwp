@@ -7,9 +7,10 @@ import Foundation
 // (App/WhosOut.swift); this part is the data and the geometry.
 
 /// GET /v1/live: {now, riders: [{rider, session, spot, started, last, ended,
-/// points: [[t, lat, lon, spd, hr], ...], replay}]}. `replay` is null for a
-/// real run, else {of, started}: a run played again (dwp-live-replay), with
-/// the original's start.
+/// points: [[t, lat, lon, spd, hr], ...], replay, message}]}. `replay` is
+/// null for a real run, else {of, started}: a run played again
+/// (dwp-live-replay), with the original's start. `message` is the rider's
+/// latest quick message from the run, or null.
 public struct LiveFeed: Codable, Sendable {
     public var now: Double
     public var riders: [Session]
@@ -23,6 +24,7 @@ public struct LiveFeed: Codable, Sendable {
         public var ended: Double?
         public var points: [[Double?]]
         public var replay: Replay?
+        public var message: LiveMessage?
     }
 
     public struct Replay: Codable, Sendable, Equatable {
@@ -41,6 +43,8 @@ public struct OutRider: Codable, Sendable, Identifiable, Equatable {
     public var replayOf: Double?
     /// The last minute or so of points, oldest first: t, lat, lon, spd, hr.
     public var recent: [Pt]
+    /// Their latest quick message from the run.
+    public var message: LiveMessage?
 
     /// Rider and session: a rider can show twice (a replay beside a real
     /// run), and a list with two of one id is undefined in SwiftUI.
@@ -96,6 +100,7 @@ public struct OutBoard: Codable, Sendable {
             r.ended = s.ended
             r.replayOf = s.replay.map { $0.started ?? 0 }
             r.started = s.started ?? r.started
+            r.message = s.message
             for p in s.points where p.count >= 3 {
                 guard let t = p[0], let lat = p[1], let lon = p[2], t > (r.recent.last?.t ?? 0) else { continue }
                 r.recent.append(.init(t: t, lat: lat, lon: lon, spd: p.count > 3 ? p[3] : nil,
@@ -126,14 +131,19 @@ public struct OutRow: Sendable, Identifiable, Equatable {
     public var minutesOut: Int?
     /// A replay of a run that started then (epoch seconds; 0 if unknown).
     public var replayOf: Double?
+    /// Their latest quick message; an urgent one puts them first.
+    public var message: LiveMessage?
+
+    public var needsHelp: Bool { message?.urgent == true }
 
     /// Unique even with a replay of the same rider beside the real run.
     public var id: String { "\(rider)/\(session)" }
 }
 
 extension OutBoard {
-    /// Rows for the list: everyone but `me` (rider name), live ones nearest
-    /// first, then the ones that ended, then replays (nobody's out there).
+    /// Rows for the list: everyone but `me` (rider name), anyone asking for
+    /// help first, live ones nearest first, then the ones that ended, then
+    /// replays (nobody's out there).
     public func rows(from here: (lat: Double, lon: Double)?, now: Double, me: String?,
                      beaches: [Beach] = Beach.all) -> [OutRow] {
         riders.filter { $0.rider != me }.compactMap { r -> OutRow? in
@@ -146,9 +156,11 @@ extension OutBoard {
                           bearing: here.map { Geo.bearing($0.lat, $0.lon, p.lat, p.lon) },
                           place: place.here, toward: place.toward, speed: r.speed, hr: p.hr,
                           age: max(0, now - p.t), ended: r.ended != nil,
-                          minutesOut: r.started.map { Int((p.t - $0) / 60) }, replayOf: r.replayOf)
+                          minutesOut: r.started.map { Int((p.t - $0) / 60) }, replayOf: r.replayOf,
+                          message: r.message)
         }
         .sorted { a, b in
+            if a.needsHelp != b.needsHelp { return a.needsHelp }
             if (a.replayOf != nil) != (b.replayOf != nil) { return a.replayOf == nil }
             if a.ended != b.ended { return !a.ended }
             return (a.meters ?? .infinity, a.rider) < (b.meters ?? .infinity, b.rider)
