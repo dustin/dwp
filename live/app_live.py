@@ -15,7 +15,7 @@ up. Only a device linked to a rider can send, as that rider.
     GET /v1/live?riders=a,b&after=T  -> {now, riders: [...]}
 
 Public, for the follow page: each rider's latest session that is still
-live (a point within ACTIVE, or ended within ENDED_SHOWN), with its points
+live, or finished within FINISH_SHOWN (see below), with its points
 after T (T=0: the whole trail, thinned to at most TRAIL points).
 
 Quick messages (Dustin, 2026-12-04): a batch may carry `messages`
@@ -30,6 +30,20 @@ everyone with the app about urgent ones).
 
     GET /v1/live/messages?since=T  -> {messages: [...]}  received after T
                                        (token), for the bot's posts
+
+Gear and destination (dwp #60, #62): a batch may carry `foil` and `board`
+(names, or null), and `destination` {name, lat, lon}, the beach the rider
+means to finish at, or null for none. Each is kept from the latest batch
+that has the key, so a rider can change their mind mid-run. The feed gives
+each rider foil, board, destination and, while live with a destination,
+`eta` {km, kmh, minutes}: straight-line km to go, and how fast they've been
+closing on it over the last ETA_WINDOW (minutes null when they aren't
+getting closer).
+
+Finished runs (dwp #59): a rider's latest session stays listed for
+FINISH_SHOWN after its last point (or its end), with `state` "live",
+"ended" (the app ended it) or "quiet" (no point for ACTIVE), so the
+viewers can say where they landed or were last seen.
 
 A replay (live/dwp-live-replay) is a session of its own, playing again a
 recent session or any GPX file; every listing carries `replay` {of,
@@ -50,7 +64,9 @@ MAX_POINTS = 900
 ID = re.compile(r"^[0-9A-Za-z-]{8,64}$")
 SPOTS = ("kihei", "maliko")
 ACTIVE = 15 * 60          # no point for this long: not live any more
-ENDED_SHOWN = 30 * 60     # an ended run stays on the page this long
+FINISH_SHOWN = 60 * 60    # an ended or quiet run stays on the page this long (#59)
+ETA_WINDOW = 150          # seconds of track the ETA's closing speed comes from (#62)
+MAX_NAME = 100            # characters in a foil, board or destination name
 LIVE_KEEP = 2 * 86400     # then its points are dropped
 MAX_AHEAD = 120           # device clocks run a little fast
 TRAIL = 1500              # points in a first load
@@ -60,7 +76,9 @@ MAX_TEXT = 40             # characters in a message
 # Added after live_sessions first shipped (run_events.connect): what a
 # replay plays again (a session id, or "gpx:<file name>") and when that
 # run first started.
-LIVE_COLUMNS = {"replay_of": "TEXT", "replay_started": "REAL"}
+LIVE_COLUMNS = {"replay_of": "TEXT", "replay_started": "REAL",
+                # Gear and where they're headed (#60, #62), from the latest batch with them.
+                "foil": "TEXT", "board": "TEXT", "dest": "TEXT", "dest_lat": "REAL", "dest_lon": "REAL"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_sessions(  -- a run the watch is recording (app_live.py)
@@ -125,6 +143,33 @@ def _message(m, now):
     return (mid, float(t), text.strip(), int(m.get("urgent") is True))
 
 
+def _name(v, what):
+    if v is None:
+        return None
+    if not isinstance(v, str) or not 0 < len(v.strip()) <= MAX_NAME:
+        raise Refused(f"{what} is a name of at most {MAX_NAME} characters, or null")
+    return v.strip()
+
+
+def _extras(req):
+    """{column: value} for the gear and destination keys the batch has."""
+    out = {}
+    for k in ("foil", "board"):
+        if k in req:
+            out[k] = _name(req[k], k)
+    if "destination" in req:
+        d = req["destination"]
+        if d is None:
+            out.update(dest=None, dest_lat=None, dest_lon=None)
+        elif isinstance(d, dict):
+            out.update(dest=_name(d.get("name"), "destination name"),
+                       dest_lat=float(_num(d.get("lat"), -90, 90, "destination lat")),
+                       dest_lon=float(_num(d.get("lon"), -180, 180, "destination lon")))
+        else:
+            raise Refused("destination is {name, lat, lon} or null")
+    return out
+
+
 def accept(db, body, sig_b64, now=None, changes=None):
     """Store a signed batch of live points. Returns {last}. Raises Refused.
     With a list for changes, adds "started" when this batch began the
@@ -156,6 +201,7 @@ def accept(db, body, sig_b64, now=None, changes=None):
     if not isinstance(messages, list) or len(messages) > MAX_MESSAGES:
         raise Refused(f"messages is a list of at most {MAX_MESSAGES}")
     msgs = [_message(m, now) for m in messages]
+    extras = _extras(req)
     ended = req.get("ended") is True
     p = db.execute("SELECT rider FROM people WHERE person = ?", (person,)).fetchone()
     if not p or not p["rider"]:
@@ -177,6 +223,9 @@ def accept(db, body, sig_b64, now=None, changes=None):
         db.execute("UPDATE live_sessions SET last = (SELECT max(t) FROM live_points WHERE session = :s),"
                    " spot = coalesce(:spot, spot), ended = CASE WHEN :ended THEN coalesce(ended, :now) ELSE ended END"
                    " WHERE id = :s", {"s": sid, "spot": spot, "ended": ended, "now": now})
+        if extras:
+            db.execute(f"UPDATE live_sessions SET {', '.join(f'{k} = ?' for k in extras)} WHERE id = ?",
+                       (*extras.values(), sid))
         _prune(db, now)
     if changes is not None:
         changes += ["started"] * (not old) + ["ended"] * (ended and (not old or old["ended"] is None)) + \
@@ -199,16 +248,17 @@ def _prune(db, now):
 
 def live(db, riders=None, after=0.0, now=None):
     """What the follow page shows: {now, riders: [{rider, session, spot,
-    started, last, ended, replay, message, points: [[t, lat, lon, spd, hr],
-    ...]}]}. A session whose latest message is urgent stays for HELP_SHOWN."""
+    started, last, ended, state, replay, message, foil, board, destination,
+    eta, points: [[t, lat, lon, spd, hr], ...]}]}. A session whose latest
+    message is urgent stays for HELP_SHOWN."""
     now = now if now is not None else time.time()
     out = []
     for s in db.execute("SELECT s.*, m.id AS m_id, m.t AS m_t, m.text AS m_text, m.urgent AS m_urgent"
                         " FROM live_sessions s LEFT JOIN live_messages m ON m.session = s.id AND m.id ="
                         " (SELECT id FROM live_messages WHERE session = s.id ORDER BY t DESC, received DESC LIMIT 1)"
-                        " WHERE s.last IS NOT NULL AND ((s.ended IS NULL AND s.last >= ?) OR s.ended >= ?"
+                        " WHERE s.last IS NOT NULL AND (max(s.last, coalesce(s.ended, 0)) >= ?"
                         "  OR (m.urgent = 1 AND m.t >= ?)) ORDER BY s.rider, s.last DESC",
-                        (now - ACTIVE, now - ENDED_SHOWN, now - HELP_SHOWN)):
+                        (now - FINISH_SHOWN, now - HELP_SHOWN)):
         if riders and s["rider"] not in riders:
             continue
         if out and out[-1]["rider"] == s["rider"]:
@@ -218,10 +268,34 @@ def live(db, riders=None, after=0.0, now=None):
         if not after and len(pts) > TRAIL:
             step = math.ceil(len(pts) / TRAIL)
             pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
+        state = "ended" if s["ended"] is not None else "live" if s["last"] >= now - ACTIVE else "quiet"
+        dest = {"name": s["dest"], "lat": s["dest_lat"], "lon": s["dest_lon"]} if s["dest"] else None
         out.append({"rider": s["rider"], "session": s["id"], "spot": s["spot"],
-                    "started": s["started"], "last": s["last"], "ended": s["ended"],
-                    "replay": replay(s), "message": latest(s), "points": pts})
+                    "started": s["started"], "last": s["last"], "ended": s["ended"], "state": state,
+                    "replay": replay(s), "message": latest(s), "foil": s["foil"], "board": s["board"],
+                    "destination": dest, "eta": eta(db, s["id"], dest) if dest and state == "live" else None,
+                    "points": pts})
     return {"now": now, "riders": out}
+
+
+def eta(db, sid, dest):
+    """{km, kmh, minutes} to dest from the session's latest point: kmh is how
+    fast they closed on it over the last ETA_WINDOW (it can be negative),
+    minutes null unless they're getting closer."""
+    last = db.execute("SELECT t, lat, lon FROM live_points WHERE session = ? ORDER BY t DESC LIMIT 1",
+                      (sid,)).fetchone()
+    if not last:
+        return None
+    first = db.execute("SELECT t, lat, lon FROM live_points WHERE session = ? AND t >= ? ORDER BY t LIMIT 1",
+                       (sid, last["t"] - ETA_WINDOW)).fetchone()
+    to_go = _metres(last, {"lat": dest["lat"], "lon": dest["lon"]})
+    out = {"km": round(to_go / 1000, 2), "kmh": None, "minutes": None}
+    if first and last["t"] - first["t"] >= 30:
+        closing = (_metres(first, {"lat": dest["lat"], "lon": dest["lon"]}) - to_go) / (last["t"] - first["t"])
+        out["kmh"] = round(closing * 3.6, 1)
+        if closing > 0.3:  # about 1 km/h: slower than that isn't getting there
+            out["minutes"] = round(to_go / closing / 60)
+    return out
 
 
 def latest(s):

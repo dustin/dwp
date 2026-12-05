@@ -21,7 +21,8 @@ const LIVE_API = "https://api.downwind.pro/v1/live";
 const liveNow = (async function* () {
   while (true) {
     const data = await fetch(LIVE_API, {signal: AbortSignal.timeout(4000)}).then(r => r.ok ? r.json() : null).catch(() => null);
-    yield (data?.riders ?? []).filter(r => r.ended == null && r.points.length);
+    // Live now only: finished and quiet runs stay in the feed for an hour (state).
+    yield (data?.riders ?? []).filter(r => (r.state ?? (r.ended == null ? "live" : "ended")) === "live" && r.points.length);
     do await new Promise(resolve => setTimeout(resolve, 60e3));
     while (document.hidden);
   }

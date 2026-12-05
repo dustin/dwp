@@ -44,7 +44,9 @@ class LiveTest(unittest.TestCase):
         self.assertEqual([(r["rider"], r["spot"], len(r["points"])) for r in got["riders"]], [("dustin", "maliko", 30)])
         self.assertEqual(len(lv.live(self.db, after=T0 + 25, now=T0 + 31)["riders"][0]["points"]), 4)
         self.assertEqual(lv.live(self.db, riders={"walter"}, now=T0 + 31)["riders"], [])
-        self.assertEqual(lv.live(self.db, now=T0 + 30 + lv.ACTIVE + 1)["riders"], [])  # gone quiet
+        (q,) = lv.live(self.db, now=T0 + 30 + lv.ACTIVE + 1)["riders"]  # gone quiet: still listed a while
+        self.assertEqual(q["state"], "quiet")
+        self.assertEqual(lv.live(self.db, now=T0 + 29 + lv.FINISH_SHOWN + 1)["riders"], [])
         self.assertEqual([s["rider"] for s in lv.started(self.db, T0 - 1)], ["dustin"])
         # Started before `since` but heard from after it: still listed, for the end post.
         (s,) = lv.started(self.db, T0 + 20)
@@ -79,7 +81,7 @@ class LiveTest(unittest.TestCase):
         self.assertEqual(lv.live(self.db, now=T0 + 10 + lv.HELP_SHOWN)["riders"], [])
         ok = {"id": "cccccccc-2", "t": T0 + 20, "text": "I'm OK", "urgent": False}
         lv.accept(self.db, *batch(self.a, [20], messages=[ok]), now=T0 + 21)
-        self.assertEqual(lv.live(self.db, now=T0 + 20 + lv.ACTIVE + 60)["riders"], [])  # answered: the usual rule
+        self.assertEqual(lv.live(self.db, now=T0 + 20 + lv.FINISH_SHOWN + 60)["riders"], [])  # answered: the usual rule
         self.assertEqual([m["after_urgent"] for m in lv.messages(self.db, 0)], [False, True])
 
     def test_two_riders_ended_and_thinned(self):
@@ -94,7 +96,32 @@ class LiveTest(unittest.TestCase):
         self.assertLessEqual(len(got["dustin"]["points"]), lv.TRAIL + 1)
         self.assertEqual(got["dustin"]["points"][-1][0], T0 + 1799)
         self.assertIsNotNone(got["walter"]["ended"])
-        self.assertNotIn("walter", {r["rider"] for r in lv.live(self.db, now=T0 + 1800 + lv.ENDED_SHOWN + 1)["riders"]})
+        self.assertEqual(got["walter"]["state"], "ended")
+        self.assertNotIn("walter", {r["rider"] for r in lv.live(self.db, now=T0 + 1800 + lv.FINISH_SHOWN + 1)["riders"]})
+
+    def test_gear_destination_and_eta(self):
+        # 1e-4 degrees of latitude a second: about 11 m/s north, toward a beach 2 km north of the last point
+        dest = {"name": "Kanahā", "lat": 20.9 + 119e-4 + 0.018, "lon": -156.3}
+        lv.accept(self.db, *batch(self.a, range(0, 60), foil="ART 999", destination=dest), now=T0 + 60)
+        lv.accept(self.db, *batch(self.a, range(60, 120)), now=T0 + 120)  # no keys: kept
+        (r,) = lv.live(self.db, now=T0 + 121)["riders"]
+        self.assertEqual((r["state"], r["foil"], r["board"], r["destination"]["name"]), ("live", "ART 999", None, "Kanahā"))
+        self.assertAlmostEqual(r["eta"]["km"], 2.0, delta=0.05)
+        self.assertAlmostEqual(r["eta"]["kmh"], 40.0, delta=1)
+        self.assertEqual(r["eta"]["minutes"], 3)
+        lv.accept(self.db, *batch(self.a, range(120, 125), destination=None, board="Gator"), now=T0 + 125)
+        (r,) = lv.live(self.db, now=T0 + 126)["riders"]
+        self.assertEqual((r["destination"], r["eta"], r["board"]), (None, None, "Gator"))
+        for bad in ({"destination": "Kanahā"}, {"destination": {"name": "x", "lat": 91, "lon": 0}}, {"foil": ""}):
+            with self.assertRaises(rv.Refused):
+                lv.accept(self.db, *batch(self.a, [130], **bad), now=T0 + 131)
+
+    def test_moving_away_has_no_eta(self):
+        dest = {"name": "Behind", "lat": 20.8, "lon": -156.3}
+        lv.accept(self.db, *batch(self.a, range(0, 120), destination=dest), now=T0 + 120)
+        (r,) = lv.live(self.db, now=T0 + 121)["riders"]
+        self.assertLess(r["eta"]["kmh"], 0)
+        self.assertIsNone(r["eta"]["minutes"])
 
     def test_changes_for_nudges(self):
         seen = []
