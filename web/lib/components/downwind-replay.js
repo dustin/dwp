@@ -69,7 +69,10 @@ export function replayCard(data, { resize, maxHeight, order = [] } = {}) {
   const st = { simT: 0, playing: true, secsPerRun: 10, mode: 'ice', hidden: new Set(), last: null, doneAt: null, target: null, raf: null };
   const color = (r, v) => st.mode === 'rider' ? colorOf(r.rider) : st.mode === 'speed' ? speedColor(v) : ICE;
 
-  const timeEl = html`<span class="replay-time">0:00</span>`, outEl = html`<span class="muted"></span>`;
+  // Fixed widths and tabular digits, so the controls beside them don't
+  // shift as the counts change.
+  const timeEl = html`<span class="replay-time">0:00</span>`;
+  const outEl = html`<span class="muted replay-out" style="min-width: ${String(runs.length).length * 2 + 20}ch"></span>`;
   const playBtn = html`<button type="button" onclick=${() => { st.playing = !st.playing; playBtn.textContent = st.playing ? 'Pause' : 'Play'; st.last = null; }}>Pause</button>`;
   const restart = () => { st.simT = 0; st.doneAt = null; for (const r of runs) r.i = 0; };
 
@@ -175,7 +178,8 @@ export function replayCard(data, { resize, maxHeight, order = [] } = {}) {
         border: 1px solid var(--theme-foreground-faint); background: none; color: inherit; cursor: pointer; }
       .replay-pills button[aria-pressed=true] { background: var(--theme-foreground-faintest); border-color: var(--theme-foreground-muted); }
       .replay-bar { display: flex; flex-wrap: wrap; gap: 0.75rem 1.25rem; align-items: center; margin-bottom: 0.6rem; }
-      .replay-time { font: 600 1.2rem var(--monospace); margin-right: 0.4rem; }
+      .replay-time { display: inline-block; min-width: 4ch; font: 600 1.2rem var(--monospace); margin-right: 0.4rem; }
+      .replay-out { display: inline-block; font-variant-numeric: tabular-nums; white-space: nowrap; }
       .replay-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 0.35rem; }
     </style>
     <div class="muted" style="font-size: 0.85rem; margin-bottom: 0.6rem;">${runs.length} runs, all started at once.
