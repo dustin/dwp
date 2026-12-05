@@ -82,6 +82,12 @@ class PushTest(unittest.TestCase):
         self.tick(T0 + 30 + ap.RESTART)
         self.assertEqual([t for _, t in self.sent], ["Walter finished a run at Maliko"])
 
+    def test_escorts_never_notify(self):
+        self.register(self.fan)
+        self.live(self.walter, range(0, 10), escort={"kind": "boat", "label": None, "for": []}, ended=True)
+        self.tick(T0 + 20 + ap.RESTART)
+        self.assertEqual(self.sent, [])
+
     def test_quiet_run_ends(self):
         self.register(self.fan)
         self.live(self.walter, range(0, 10))

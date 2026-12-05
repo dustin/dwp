@@ -42,6 +42,8 @@ What gets sent, checked every TICK seconds by the sender thread in dwp-api:
   their destination (dwp #67), by the ETA over both the last 30 s and
   ARRIVE_STEADY s, so a burst of speed isn't enough. Once per session,
   destination and threshold; a new destination can notify again.
+- never for escorts (app_live.py, dwp #68): they send no messages or
+  destination, and their sessions don't start or end runs.
 - never to the rider's own devices. Replays say they're replays, and the
   restart rule leaves them out (Dustin, for testing): each replay's start and
   end notify at once, and real runs and replays never carry each other on.
@@ -188,7 +190,7 @@ def due(db, now=None):
     nothing). Doesn't mark anything."""
     now = now if now is not None else time.time()
     out = []
-    rows = db.execute("SELECT s.* FROM live_sessions s WHERE s.last IS NOT NULL AND"
+    rows = db.execute("SELECT s.* FROM live_sessions s WHERE s.last IS NOT NULL AND s.escort IS NULL AND"
                       " (NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'started')"
                       "  OR NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'ended'))"
                       " ORDER BY s.started").fetchall()

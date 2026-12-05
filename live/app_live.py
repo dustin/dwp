@@ -58,6 +58,17 @@ when there are none. The app asks only while its radar, Near field or
 Near complication is showing, so a live run reads who's around without
 any request of its own.
 
+Escorts (dwp #68, Dustin 2026-12-05): someone not riding, say on a
+support boat, can share their position from the phone app. Their batches
+carry `escort` {kind: boat | jetski | shore, label (or null), for: [rider
+names they're with, maybe none]}, in every batch, with points as usual (hr
+null) and no messages or destination. An escort session never shows among
+the riders, the bot's posts or push alerts: GET /v1/live and a `near`
+reply list them apart, under `escorts` [{name, session, kind, label, for,
+last, points}], only while live, with points after T (T=0: the last
+ESCORT_TAIL). For now everyone sees every escort; `for` is shown, and is
+there for filtering by crews later.
+
 A replay (live/dwp-live-replay) is a session of its own, playing again a
 recent session or any GPX file; every listing carries `replay` {of,
 started: when the original run started}, null for a real run, so the
@@ -87,6 +98,9 @@ MESSAGE_SHOWN = 15 * 60   # a plain quick message ("I'm OK") shows this long; an
 HELP_SHOWN = 12 * 3600    # a rider whose latest message is urgent stays listed this long
 MAX_MESSAGES = 20         # in one batch
 MAX_TEXT = 40             # characters in a message
+ESCORT_KINDS = ("boat", "jetski", "shore")
+ESCORT_TAIL = 10 * 60     # seconds of an escort's track in a first load
+MAX_FOR = 20              # riders an escort is with
 NEAR_M = 10_000           # riders this close come back with a batch that asks for `near`
 # Added after live_sessions first shipped (run_events.connect): what a
 # replay plays again (a session id, or "gpx:<file name>") and when that
@@ -95,7 +109,9 @@ LIVE_COLUMNS = {"replay_of": "TEXT", "replay_started": "REAL",
                 # Gear and where they're headed (#60, #62), from the latest batch with them.
                 "foil": "TEXT", "board": "TEXT", "dest": "TEXT", "dest_lat": "REAL", "dest_lon": "REAL",
                 # Each change of destination during a run counts up (app_push notifies on it).
-                "dest_seq": "INTEGER", "dest_at": "REAL"}
+                "dest_seq": "INTEGER", "dest_at": "REAL",
+                # Escorts (#68): kind (null for a rider's run), label, JSON list of riders it's with.
+                "escort": "TEXT", "escort_label": "TEXT", "escort_for": "TEXT"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_sessions(  -- a run the watch is recording (app_live.py)
@@ -187,6 +203,21 @@ def _extras(req):
     return out
 
 
+def _escort(e):
+    """(kind, label, for JSON) from a batch's escort object. Raises Refused."""
+    if not isinstance(e, dict) or e.get("kind") not in ESCORT_KINDS:
+        raise Refused(f"escort is {{kind: {' | '.join(ESCORT_KINDS)}, label, for}}")
+    label = e.get("label")
+    if label is not None and (not isinstance(label, str) or not 0 < len(label.strip()) <= MAX_TEXT
+                              or any(ord(c) < 32 for c in label)):
+        raise Refused(f"an escort's label is 1 to {MAX_TEXT} characters, or null")
+    who = e.get("for") or []
+    if not isinstance(who, list) or len(who) > MAX_FOR or \
+            not all(isinstance(r, str) and 0 < len(r) <= MAX_TEXT for r in who):
+        raise Refused(f"an escort's for is a list of at most {MAX_FOR} rider names")
+    return e["kind"], label.strip() if label else None, json.dumps(list(dict.fromkeys(who)))
+
+
 def accept(db, body, sig_b64, now=None, changes=None):
     """Store a signed batch of live points. Returns {last}. Raises Refused.
     With a list for changes, adds "started" when this batch began the
@@ -219,6 +250,9 @@ def accept(db, body, sig_b64, now=None, changes=None):
         raise Refused(f"messages is a list of at most {MAX_MESSAGES}")
     msgs = [_message(m, now) for m in messages]
     extras = _extras(req)
+    escort = _escort(req["escort"]) if req.get("escort") is not None else None
+    if escort and (msgs or extras):
+        raise Refused("an escort sends no messages, gear or destination")
     ended = req.get("ended") is True
     near_after = req.get("near")
     if near_after is not None:
@@ -227,12 +261,17 @@ def accept(db, body, sig_b64, now=None, changes=None):
     rider = p["rider"] if p and p["rider"] else guest_name(person)
     with db:
         db.execute("BEGIN IMMEDIATE")
-        old = db.execute("SELECT person, ended, dest FROM live_sessions WHERE id = ?", (sid,)).fetchone()
+        old = db.execute("SELECT person, ended, dest, escort FROM live_sessions WHERE id = ?", (sid,)).fetchone()
         if old and old["person"] != person:
             raise Refused("that session is taken")
+        if old and (old["escort"] is None) != (escort is None):
+            raise Refused("a run can't become an escort, or an escort a run")
         if not old:
             db.execute("INSERT INTO live_sessions(id, person, rider, spot, started) VALUES (?, ?, ?, ?, ?)",
                        (sid, person, rider, spot, started))
+        if escort:
+            db.execute("UPDATE live_sessions SET escort = ?, escort_label = ?, escort_for = ? WHERE id = ?",
+                       (*escort, sid))
         db.executemany("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr) VALUES (?, ?, ?, ?, ?, ?)",
                        [(sid, *r) for r in rows])
         new = [m for m in msgs if not db.execute("SELECT 1 FROM live_messages WHERE session = ? AND id = ?",
@@ -249,7 +288,7 @@ def accept(db, body, sig_b64, now=None, changes=None):
             db.execute(f"UPDATE live_sessions SET {', '.join(f'{k} = ?' if k != 'dest_seq' else 'dest_seq = coalesce(dest_seq, 0) + 1' for k in extras)} WHERE id = ?",
                        (*(v for k, v in extras.items() if k != "dest_seq"), sid))
         _prune(db, now)
-    if changes is not None:
+    if changes is not None and not escort:
         changes += ["started"] * (not old) + ["ended"] * (ended and (not old or old["ended"] is None)) + \
             ["message"] * bool(new)
     last = db.execute("SELECT last FROM live_sessions WHERE id = ?", (sid,)).fetchone()["last"]
@@ -269,7 +308,7 @@ def near(db, sid, after, now=None):
     me = db.execute("SELECT s.rider, p.lat, p.lon FROM live_sessions s JOIN live_points p ON p.session = s.id"
                     " WHERE s.id = ? ORDER BY p.t DESC LIMIT 1", (sid,)).fetchone()
     if not me:
-        return {"now": now, "riders": []}
+        return {"now": now, "riders": [], "escorts": []}
     out = []
     for r in live(db, after=after, now=now)["riders"]:
         if r["rider"] == me["rider"] or not (r["state"] == "live" or (r["message"] or {}).get("urgent")):
@@ -281,7 +320,9 @@ def near(db, sid, after, now=None):
         last = r["points"][-1]
         if _metres(me, {"lat": last[1], "lon": last[2]}) <= NEAR_M:
             out.append(r)
-    return {"now": now, "riders": out}
+    close = [e for e in escorts(db, after, now, latest_too=True) if e["session"] != sid
+             and _metres(me, {"lat": e["points"][-1][1], "lon": e["points"][-1][2]}) <= NEAR_M]
+    return {"now": now, "riders": out, "escorts": close}
 
 
 GUEST_WORDS = (
@@ -320,7 +361,7 @@ def live(db, riders=None, after=0.0, now=None):
     for s in db.execute("SELECT s.*, m.id AS m_id, m.t AS m_t, m.text AS m_text, m.urgent AS m_urgent"
                         " FROM live_sessions s LEFT JOIN live_messages m ON m.session = s.id AND m.id ="
                         " (SELECT id FROM live_messages WHERE session = s.id ORDER BY t DESC, received DESC LIMIT 1)"
-                        " WHERE s.last IS NOT NULL AND (max(s.last, coalesce(s.ended, 0)) >= ?"
+                        " WHERE s.last IS NOT NULL AND s.escort IS NULL AND (max(s.last, coalesce(s.ended, 0)) >= ?"
                         "  OR (m.urgent = 1 AND m.t >= ?)) ORDER BY s.rider, s.last DESC",
                         (now - FINISH_SHOWN, now - HELP_SHOWN)):
         if riders and s["rider"] not in riders:
@@ -339,7 +380,30 @@ def live(db, riders=None, after=0.0, now=None):
                     "replay": replay(s), "message": latest(s, now), "foil": s["foil"], "board": s["board"],
                     "destination": dest, "eta": eta(db, s["id"], dest) if dest and state == "live" else None,
                     "points": pts})
-    return {"now": now, "riders": out}
+    return {"now": now, "riders": out, "escorts": escorts(db, after, now)}
+
+
+def escorts(db, after=0.0, now=None, latest_too=False):
+    """Live escorts (#68): [{name, session, kind, label, for, last, points}],
+    points after `after` (0: the last ESCORT_TAIL); with latest_too, an
+    escort with none after it still comes with its latest point. A device
+    with two live escort sessions shows its latest only."""
+    now = now if now is not None else time.time()
+    out, seen = [], set()
+    for s in db.execute("SELECT * FROM live_sessions WHERE escort IS NOT NULL AND ended IS NULL AND last >= ?"
+                        " ORDER BY last DESC", (now - ACTIVE,)):
+        if s["person"] in seen:
+            continue
+        seen.add(s["person"])
+        pts = [[r["t"], r["lat"], r["lon"], r["spd"]] for r in db.execute(
+            "SELECT t, lat, lon, spd FROM live_points WHERE session = ? AND t > ? ORDER BY t",
+            (s["id"], after or s["last"] - ESCORT_TAIL))]
+        if not pts and latest_too:
+            pts = [[r["t"], r["lat"], r["lon"], r["spd"]] for r in db.execute(
+                "SELECT t, lat, lon, spd FROM live_points WHERE session = ? ORDER BY t DESC LIMIT 1", (s["id"],))]
+        out.append({"name": s["rider"], "session": s["id"], "kind": s["escort"], "label": s["escort_label"],
+                    "for": json.loads(s["escort_for"] or "[]"), "last": s["last"], "points": pts})
+    return sorted(out, key=lambda e: (e["label"] or e["name"]).lower())
 
 
 def eta(db, sid, dest, window=None):
@@ -418,7 +482,7 @@ def started(db, since):
     session, spot, started, last, ended, km, replay}]."""
     return [{"rider": r["rider"], "session": r["id"], "spot": r["spot"], "started": r["started"],
              "last": r["last"], "ended": r["ended"], "km": km(db, r["id"]), "replay": replay(r)}
-            for r in db.execute("SELECT * FROM live_sessions WHERE started > ? OR coalesce(ended, last) > ?"
+            for r in db.execute("SELECT * FROM live_sessions WHERE escort IS NULL AND (started > ? OR coalesce(ended, last) > ?)"
                                 " ORDER BY started", (since, since))]
 
 
