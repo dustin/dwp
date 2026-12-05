@@ -54,7 +54,7 @@ const clock = s => { const m = Math.floor(s / 60); return `${Math.floor(m / 60)}
 
 function pills(options, value, onPick) {
   const row = html`<div class="replay-pills">${options.map(([v, label]) =>
-    html`<button type="button" aria-pressed=${v === value} onclick=${e => {
+    html`<button type="button" aria-pressed=${String(v === value)} onclick=${e => {
       for (const b of row.children) b.setAttribute('aria-pressed', b === e.currentTarget);
       onPick(v);
     }}>${label}</button>`)}</div>`;
