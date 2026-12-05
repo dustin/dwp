@@ -29,7 +29,7 @@ struct RunScreenEditor: View {
         Form {
             ForEach($store.screen.pages) { $page in
                 Section {
-                    WatchPreview(page: page)
+                    WatchPreview(page: page, units: store.screen.showUnits)
                     // Layout and slots change in one go, so nothing ever draws
                     // a layout with too few slots.
                     Picker("Layout", selection: Binding(get: { page.layout }, set: { l in
@@ -41,7 +41,7 @@ struct RunScreenEditor: View {
                         ForEach(PageLayout.allCases) { Text($0.label).tag($0) }
                     }
                     ForEach($page.slots) { $slot in
-                        SlotRow(slot: $slot, big: page.layout == .one || (page.layout == .three && slot.id == page.slots.first?.id))
+                        SlotRow(slot: $slot, big: page.layout == .one || ((page.layout == .three || page.layout == .hero) && slot.id == page.slots.first?.id))
                     }
                 } header: {
                     Text("Page \((store.screen.pages.firstIndex { $0.id == page.id } ?? 0) + 1)")
@@ -59,6 +59,7 @@ struct RunScreenEditor: View {
             }
             Section {
                 Toggle("Tap on each new 5-minute max", isOn: $store.screen.maxHaptic)
+                Toggle("Show units (km/h, bpm…)", isOn: $store.screen.showUnits)
                 Button("Back to the standard pages") { store.screen = .standard }
             } footer: {
                 Text("Swipe between pages on the watch. Changes go to the watch the next time it's in range.")
@@ -97,6 +98,7 @@ private struct SlotRow: View {
 /// a 49 mm watch's screen (205 × 251 pt; the top strip is watchOS's time).
 private struct WatchPreview: View {
     let page: RunPage
+    var units = true
 
     var body: some View {
         VStack(spacing: 0) {
@@ -104,7 +106,7 @@ private struct WatchPreview: View {
                 .font(.system(size: 15, weight: .semibold).monospacedDigit())
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .frame(height: 30)
-            PageView(page: page, now: .sample())
+            PageView(page: page, now: .sample(), units: units)
         }
         .padding(.horizontal, 6)
         .padding(.bottom, 8)

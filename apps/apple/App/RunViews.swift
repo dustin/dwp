@@ -123,7 +123,7 @@ struct RunView: View {
                         if p.layout == .radar {
                             RadarPage(now: n).tag(i)
                         } else {
-                            PageView(page: p, now: n).tag(i)
+                            PageView(page: p, now: n, units: screen.showUnits).tag(i)
                         }
                     }
                 }

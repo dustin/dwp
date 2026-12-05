@@ -122,7 +122,7 @@ struct PhoneRunView: View {
                 }
                 TabView(selection: $page) {
                     ForEach(Array(screens.screen.pages.enumerated()), id: \.element.id) { i, p in
-                        PhonePage(page: p, now: n).padding(.bottom, 36).tag(i)
+                        PhonePage(page: p, now: n, units: screens.screen.showUnits).padding(.bottom, 36).tag(i)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
@@ -204,6 +204,7 @@ struct PhoneRunView: View {
 private struct PhonePage: View {
     let page: RunPage
     let now: RunNow
+    var units = true
 
     /// Never index past a short page. (Outside body: a mutating statement
     /// there is a ViewBuilder error.)
@@ -246,6 +247,24 @@ private struct PhonePage: View {
             }
         case .radar:
             RadarView(now: now, big: true)
+        case .hero:
+            GeometryReader { g in
+                let h = g.size.height
+                VStack(spacing: 0) {
+                    PhoneCell(slot: s[0], now: now, size: 180, units: units, boxed: false).frame(height: h * 0.42)
+                    HStack(spacing: 0) {
+                        PhoneCell(slot: s[1], now: now, size: 96, units: units, boxed: false)
+                        Rectangle().fill(Color.secondary.opacity(0.4)).frame(width: 1).padding(.vertical, 12)
+                        PhoneCell(slot: s[2], now: now, size: 96, units: units, boxed: false)
+                    }
+                    .frame(height: h * 0.32)
+                    Rectangle().fill(Color.secondary.opacity(0.4)).frame(height: 1)
+                    HStack(spacing: 0) {
+                        PhoneCell(slot: s[3], now: now, size: 70, units: units, boxed: false)
+                        PhoneCell(slot: s[4], now: now, size: 70, units: units, boxed: false)
+                    }
+                }
+            }
         }
     }
 }
@@ -257,12 +276,14 @@ private struct PhoneCell: View {
     let now: RunNow
     /// The largest the value gets; smaller when the cell is.
     let size: CGFloat
+    var units = true
+    var boxed = true
 
     var body: some View {
         let f = slot.shown(now)
         let color: Color = f.warn ? .orange : slot.field.isSpeed ? .green : .white
         GeometryReader { g in
-            let fs = max(20, min(size, (g.size.height - 50) * 0.95))
+            let fs = max(20, min(units ? size : size * 1.15, (g.size.height - (boxed ? 50 : 34)) * 0.95))
             VStack(spacing: 0) {
                 Text(slot.field == .heartRate ? "HR (watch)" : slot.field.short)
                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
@@ -275,7 +296,7 @@ private struct PhoneCell: View {
                     }
                     Text(f.value).font(.system(size: fs, weight: .bold).monospacedDigit())
                         .minimumScaleFactor(0.25).lineLimit(1)
-                    if !f.unit.isEmpty {
+                    if units, !f.unit.isEmpty {
                         Text(f.unit).font(.system(size: max(15, fs * 0.2))).foregroundStyle(.secondary)
                             .lineLimit(1).fixedSize()
                     }
@@ -288,11 +309,11 @@ private struct PhoneCell: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(14)
+            .padding(boxed ? 14 : 6)
         }
         .opacity(f.dim ? 0.45 : 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color(.systemGray6)))
+        .background(RoundedRectangle(cornerRadius: 14).fill(boxed ? Color(.systemGray6) : .clear))
     }
 }
 

@@ -103,8 +103,9 @@ public struct Slot: Codable, Sendable, Equatable, Identifiable {
 
 public enum PageLayout: String, Codable, CaseIterable, Identifiable, Sendable {
     /// One big number; two stacked; one big over two; a 2×2 grid; the
-    /// radar of riders nearby (no slots), with who's out under it.
-    case one, two, three, four, radar
+    /// radar of riders nearby (no slots), with who's out under it; one big
+    /// over a pair over two small (hero: five numbers, no boxes).
+    case one, two, three, four, radar, hero
 
     public var id: String { rawValue }
     public var slots: Int {
@@ -114,6 +115,7 @@ public enum PageLayout: String, Codable, CaseIterable, Identifiable, Sendable {
         case .three: return 3
         case .four: return 4
         case .radar: return 0
+        case .hero: return 5
         }
     }
 
@@ -124,6 +126,7 @@ public enum PageLayout: String, Codable, CaseIterable, Identifiable, Sendable {
         case .three: return "One big, two small"
         case .four: return "Four"
         case .radar: return "Radar of riders nearby"
+        case .hero: return "One big, four small"
         }
     }
 }
@@ -164,16 +167,31 @@ public struct RunScreen: Codable, Sendable, Equatable {
     public var clockOnTop: Bool
     /// A tap on the wrist for each new 5-minute max.
     public var maxHaptic: Bool
+    /// km/h, bpm and the like beside the numbers; off makes the numbers bigger.
+    public var showUnits: Bool
 
-    public init(pages: [RunPage], clockOnTop: Bool = true, maxHaptic: Bool = false) {
+    public init(pages: [RunPage], clockOnTop: Bool = true, maxHaptic: Bool = false, showUnits: Bool = true) {
         self.pages = pages
         self.clockOnTop = clockOnTop
         self.maxHaptic = maxHaptic
+        self.showUnits = showUnits
+    }
+
+    enum CodingKeys: String, CodingKey { case pages, clockOnTop, maxHaptic, showUnits }
+
+    /// Setups saved before a setting existed get its default.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pages = try c.decode([RunPage].self, forKey: .pages)
+        clockOnTop = try c.decodeIfPresent(Bool.self, forKey: .clockOnTop) ?? true
+        maxHaptic = try c.decodeIfPresent(Bool.self, forKey: .maxHaptic) ?? false
+        showUnits = try c.decodeIfPresent(Bool.self, forKey: .showUnits) ?? true
     }
 
     public static let standard = RunScreen(pages: [
-        // Dustin's own pages (2026-12-05): the numbers, then the radar.
-        RunPage(.four, [.duration, .heartRate, .maxSpeed5, .distance]),
+        // Dustin's own pages (2026-12-05): time first with four more under
+        // it, then the radar.
+        RunPage(.hero, [.duration, .speed, .maxSpeed5, .heartRate, .distance]),
         RunPage(.radar, []),
     ])
 }

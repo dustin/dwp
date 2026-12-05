@@ -8,6 +8,8 @@ import SwiftUI
 struct PageView: View {
     let page: RunPage
     let now: RunNow
+    /// RunScreen.showUnits.
+    var units = true
 
     /// Always as many slots as the layout draws, even mid-edit: a short
     /// page must never index past its end (it crashed the phone's editor).
@@ -52,24 +54,52 @@ struct PageView: View {
             }
         case .radar:
             RadarView(now: now)
+        case .hero:
+            // One big, a pair split by a rule, two small along the bottom:
+            // five numbers, no boxes, so each gets more room.
+            GeometryReader { g in
+                let h = g.size.height
+                VStack(spacing: 0) {
+                    Cell(slot: s[0], now: now, size: 84, units: units, boxed: false).frame(height: h * 0.42)
+                    HStack(spacing: 0) {
+                        Cell(slot: s[1], now: now, size: 46, units: units, boxed: false)
+                        Rule().frame(width: 1).padding(.vertical, 6)
+                        Cell(slot: s[2], now: now, size: 46, units: units, boxed: false)
+                    }
+                    .frame(height: h * 0.32)
+                    Rule().frame(height: 1)
+                    HStack(spacing: 0) {
+                        Cell(slot: s[3], now: now, size: 34, units: units, boxed: false)
+                        Cell(slot: s[4], now: now, size: 34, units: units, boxed: false)
+                    }
+                }
+            }
         }
     }
 }
 
 /// The label small in the corner, the value as big as the cell allows,
 /// centered.
+private struct Rule: View {
+    var body: some View { Rectangle().fill(Color.white.opacity(0.18)) }
+}
+
 private struct Cell: View {
     let slot: Slot
     let now: RunNow
     /// The largest the value gets; smaller when the cell is.
     let size: CGFloat
+    var units = true
+    /// In a rounded box (the grid layouts), or bare (hero).
+    var boxed = true
 
     var body: some View {
         let f = slot.shown(now)
         let color: Color = f.warn ? .yellow
             : slot.field.isSpeed ? .green : slot.field == .heartRate ? .red : slot.field == .near ? .mint : .white
         GeometryReader { g in
-            let fs = max(14, min(size, (g.size.height - 24) * 0.95))
+            // Without its unit a number has more width: let it grow.
+            let fs = max(14, min(units ? size : size * 1.15, (g.size.height - (boxed ? 24 : 16)) * 0.95))
             VStack(spacing: 0) {
                 Text(slot.field.short).font(.system(size: 10, weight: .semibold)).foregroundStyle(color.opacity(0.8))
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -81,7 +111,7 @@ private struct Cell: View {
                     }
                     Text(f.value).font(.system(size: fs, weight: .bold).monospacedDigit())
                         .minimumScaleFactor(0.25).lineLimit(1)
-                    if !f.unit.isEmpty {
+                    if units, !f.unit.isEmpty {
                         Text(f.unit).font(.system(size: max(10, fs * 0.2))).foregroundStyle(.secondary)
                             .lineLimit(1).fixedSize()
                     }
@@ -94,11 +124,11 @@ private struct Cell: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(6)
+            .padding(boxed ? 6 : 3)
         }
         .opacity(f.dim ? 0.45 : 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.08)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(boxed ? 0.08 : 0)))
     }
 }
 
