@@ -23,9 +23,16 @@ struct QuickMessagesView: View {
     @State private var queued: (QuickMessage, Date)?
     @State private var wait: Task<Void, Never>?
 
+    /// Bumped on each pick: the page scrolls back to the top, where Undo
+    /// and the sending status are (Dustin: picking one low in the list left
+    /// Undo off screen).
+    @State private var picked = 0
+
     var body: some View {
+        ScrollViewReader { scroller in
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
+                Color.clear.frame(height: 0).id("top")
                 DestinationRow(locked: locked, windFrom: windFrom)
                 Text("Message").font(.headline)
                 #if os(iOS)
@@ -66,6 +73,10 @@ struct QuickMessagesView: View {
             }
             .padding(.horizontal, 4)
         }
+        .onChange(of: picked) { _, _ in
+            withAnimation { scroller.scrollTo("top", anchor: .top) }
+        }
+        }
     }
 
     private var rowPadding: CGFloat {
@@ -87,6 +98,7 @@ struct QuickMessagesView: View {
 
     private func queue(_ q: QuickMessage) {
         queued = (q, Date())
+        picked += 1
         // The wait goes on if the page goes off screen: it sends then, so it
         // holds LiveSender itself rather than this view's environment.
         let sender = live
@@ -105,6 +117,7 @@ struct QuickMessagesView: View {
 
     private func send(_ q: QuickMessage) {
         Self.say(q, with: live)
+        picked += 1
     }
 
     private static func say(_ q: QuickMessage, with live: LiveSender) {
