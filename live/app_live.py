@@ -74,6 +74,7 @@ MAX_NAME = 100            # characters in a foil, board or destination name
 LIVE_KEEP = 2 * 86400     # then its points are dropped
 MAX_AHEAD = 120           # device clocks run a little fast
 TRAIL = 1500              # points in a first load
+MESSAGE_SHOWN = 15 * 60   # a plain quick message ("I'm OK") shows this long; an urgent one stays
 HELP_SHOWN = 12 * 3600    # a rider whose latest message is urgent stays listed this long
 MAX_MESSAGES = 20         # in one batch
 MAX_TEXT = 40             # characters in a message
@@ -297,7 +298,7 @@ def live(db, riders=None, after=0.0, now=None):
         dest = {"name": s["dest"], "lat": s["dest_lat"], "lon": s["dest_lon"]} if s["dest"] else None
         out.append({"rider": s["rider"], "session": s["id"], "spot": s["spot"],
                     "started": s["started"], "last": s["last"], "ended": s["ended"], "state": state,
-                    "replay": replay(s), "message": latest(s), "foil": s["foil"], "board": s["board"],
+                    "replay": replay(s), "message": latest(s, now), "foil": s["foil"], "board": s["board"],
                     "destination": dest, "eta": eta(db, s["id"], dest) if dest and state == "live" else None,
                     "points": pts})
     return {"now": now, "riders": out}
@@ -323,8 +324,12 @@ def eta(db, sid, dest):
     return out
 
 
-def latest(s):
-    """{id, t, text, urgent} from a live() row's m_ columns, else None."""
+def latest(s, now=None):
+    """{id, t, text, urgent} from a live() row's m_ columns, else None; a
+    plain one received over MESSAGE_SHOWN ago is gone (Dustin 2026-12-05),
+    an urgent one stays."""
+    if s["m_id"] and not s["m_urgent"] and now is not None and s["m_t"] < now - MESSAGE_SHOWN:
+        return None
     return {"id": s["m_id"], "t": s["m_t"], "text": s["m_text"], "urgent": bool(s["m_urgent"])} if s["m_id"] else None
 
 

@@ -62,6 +62,9 @@ class LiveTest(unittest.TestCase):
         (r,) = lv.live(self.db, now=T0 + 21)["riders"]
         self.assertEqual(r["message"], {"id": "aaaaaaaa-1", "t": T0 + 5, "text": "Going to be a while",
                                         "urgent": False})
+        lv.accept(self.db, *batch(self.a, range(20, 30)), now=T0 + 30)
+        (r,) = lv.live(self.db, now=T0 + 6 + lv.MESSAGE_SHOWN)["riders"]
+        self.assertIsNone(r["message"])  # a plain message goes after a while
         for bad in ({"id": "x", "t": T0, "text": "hi"}, {"id": "bbbbbbbb", "t": T0, "text": ""},
                     {"id": "bbbbbbbb", "t": T0, "text": "x" * 41}, {"id": "bbbbbbbb", "t": T0, "text": "a\nb"},
                     {"id": "bbbbbbbb", "t": "soon", "text": "hi"}):
