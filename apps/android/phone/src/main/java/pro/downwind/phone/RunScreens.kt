@@ -261,7 +261,7 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
         }
         warning?.let { Text(it, color = OldColor, fontSize = 13.sp) }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), pageSpacing = 12.dp) { i ->
-            screen.pages.getOrNull(i)?.let { PhonePage(it, n) }
+            screen.pages.getOrNull(i)?.let { PhonePage(it, n, screen.showUnits) }
         }
         if (screen.pages.size > 1) {
             Row(Modifier.align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -330,30 +330,44 @@ private fun liveLine(on: Boolean, live: LiveSender.State, now: Double): Pair<Str
 
 /** One page of the run screen, sized for the phone. */
 @Composable
-private fun PhonePage(page: RunPage, n: RunNow) {
+private fun PhonePage(page: RunPage, n: RunNow, units: Boolean) {
     val s = page.fit().slots
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(if (page.layout == PageLayout.HERO) 0.dp else 10.dp)) {
         when (page.layout) {
-            PageLayout.ONE -> PhoneCell(s[0], n, 200.sp, Modifier.weight(1f))
+            PageLayout.ONE -> PhoneCell(s[0], n, 200.sp, Modifier.weight(1f), units)
             PageLayout.TWO -> {
-                PhoneCell(s[0], n, 140.sp, Modifier.weight(1f))
-                PhoneCell(s[1], n, 140.sp, Modifier.weight(1f))
+                PhoneCell(s[0], n, 140.sp, Modifier.weight(1f), units)
+                PhoneCell(s[1], n, 140.sp, Modifier.weight(1f), units)
             }
             PageLayout.THREE -> {
-                PhoneCell(s[0], n, 170.sp, Modifier.weight(1.5f))
+                PhoneCell(s[0], n, 170.sp, Modifier.weight(1.5f), units)
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PhoneCell(s[1], n, 72.sp, Modifier.weight(1f))
-                    PhoneCell(s[2], n, 72.sp, Modifier.weight(1f))
+                    PhoneCell(s[1], n, 72.sp, Modifier.weight(1f), units)
+                    PhoneCell(s[2], n, 72.sp, Modifier.weight(1f), units)
                 }
             }
             PageLayout.FOUR -> {
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PhoneCell(s[0], n, 90.sp, Modifier.weight(1f))
-                    PhoneCell(s[1], n, 90.sp, Modifier.weight(1f))
+                    PhoneCell(s[0], n, 90.sp, Modifier.weight(1f), units)
+                    PhoneCell(s[1], n, 90.sp, Modifier.weight(1f), units)
                 }
                 Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PhoneCell(s[2], n, 90.sp, Modifier.weight(1f))
-                    PhoneCell(s[3], n, 90.sp, Modifier.weight(1f))
+                    PhoneCell(s[2], n, 90.sp, Modifier.weight(1f), units)
+                    PhoneCell(s[3], n, 90.sp, Modifier.weight(1f), units)
+                }
+            }
+            // One big, a pair split by a rule, a rule, two small along the bottom: no boxes.
+            PageLayout.HERO -> {
+                PhoneCell(s[0], n, 200.sp, Modifier.weight(0.42f), units, boxed = false)
+                Row(Modifier.weight(0.32f)) {
+                    PhoneCell(s[1], n, 110.sp, Modifier.weight(1f), units, boxed = false)
+                    Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 10.dp).background(Rule))
+                    PhoneCell(s[2], n, 110.sp, Modifier.weight(1f), units, boxed = false)
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Rule))
+                Row(Modifier.weight(0.26f)) {
+                    PhoneCell(s[3], n, 80.sp, Modifier.weight(1f), units, boxed = false)
+                    PhoneCell(s[4], n, 80.sp, Modifier.weight(1f), units, boxed = false)
                 }
             }
             // The radar of riders nearby is a watch page; here, Out now has everyone.
@@ -363,31 +377,38 @@ private fun PhonePage(page: RunPage, n: RunNow) {
     }
 }
 
-/** The label small in the corner, the value as big as the cell allows, centered. */
+private val Rule = Color.White.copy(alpha = 0.18f)
+
+/**
+ * The label small in the corner, the value as big as the cell allows, centered. [units]: RunScreen.showUnits
+ * (without its unit a number may grow 15%); [boxed]: on a card (the grid layouts) or bare (hero).
+ */
 @Composable
-private fun PhoneCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier) {
+private fun PhoneCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier, units: Boolean = true, boxed: Boolean = true) {
     val f = slot.shown(n)
+    val unit = units && f.unit.isNotEmpty()
     val color = when {
         f.warn -> OldColor
         slot.field.isSpeed -> LiveColor
         else -> Color.White
     }
     BoxWithConstraints(
-        modifier.fillMaxWidth().fillMaxHeight().background(Card, RoundedCornerShape(14.dp)).padding(14.dp).alpha(if (f.dim) 0.45f else 1f),
+        modifier.fillMaxWidth().fillMaxHeight().background(if (boxed) Card else Color.Transparent, RoundedCornerShape(14.dp))
+            .padding(if (boxed) 14.dp else 8.dp).alpha(if (f.dim) 0.45f else 1f),
     ) {
         val density = LocalDensity.current
         // As tall as the cell allows (less the label), and narrow enough for the digits.
         val byHeight = with(density) { ((maxHeight - 28.dp) * 0.8f).toSp() }
         val chars = maxOf(2, f.value.length)
-        val byWidth = with(density) { (maxWidth / (chars * 0.62f + if (f.unit.isEmpty()) 0f else 1.2f)).toSp() }
-        val size = minOf(max.value, byHeight.value, byWidth.value).coerceAtLeast(18f).sp
+        val byWidth = with(density) { (maxWidth / (chars * 0.62f + if (unit) 1.2f else 0f)).toSp() }
+        val size = minOf(if (units) max.value else max.value * 1.15f, byHeight.value, byWidth.value).coerceAtLeast(18f).sp
         Text(
             if (slot.field == Field.HEART_RATE) "HR (watch)" else slot.field.short,
             fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.align(Alignment.TopStart),
         )
         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.Bottom) {
             Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
-            if (f.unit.isNotEmpty()) {
+            if (unit) {
                 Text(" " + f.unit, fontSize = maxOf(15f, size.value * 0.2f).sp, color = Secondary, maxLines = 1,
                     modifier = Modifier.padding(bottom = (size.value * 0.12f).dp))
             }
@@ -505,6 +526,7 @@ private fun slotName(layout: PageLayout, j: Int): String = when (layout) {
     PageLayout.TWO -> listOf("Top", "Bottom")[j]
     PageLayout.THREE -> listOf("Middle (big)", "Top", "Bottom")[j]
     PageLayout.FOUR -> listOf("Top", "Left", "Right", "Bottom")[j]
+    PageLayout.HERO -> listOf("Big", "Middle left", "Middle right", "Bottom left", "Bottom right")[j]
     PageLayout.RADAR -> ""
 }
 
@@ -514,6 +536,7 @@ private fun PageLayout.label(): String = when (this) {
     PageLayout.THREE -> "One big + two"
     PageLayout.FOUR -> "Four, diamond"
     PageLayout.RADAR -> "Radar"
+    PageLayout.HERO -> "One big, four small"
 }
 
 /**
@@ -539,7 +562,7 @@ fun RunScreenEditor() {
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text("Page ${i + 1}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    WatchPreview(page)
+                    WatchPreview(page, screen.showUnits)
                     // Layout and slots change in one go, so nothing ever draws a layout with too few slots.
                     Choice("Layout", PageLayout.entries, page.layout, { it.label() }) { setPage(i, page.copy(layout = it).fit()) }
                     page.slots.forEachIndexed { j, slot ->
@@ -565,6 +588,12 @@ fun RunScreenEditor() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Tap on each new 5-minute max", fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Switch(checked = screen.maxHaptic, onCheckedChange = { set(screen.copy(maxHaptic = it)) })
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Show units (km/h, bpm…)", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Switch(checked = screen.showUnits, onCheckedChange = { set(screen.copy(showUnits = it)) })
             }
         }
         item { TextButton(onClick = { set(RunScreen.standard) }) { Text("Back to the standard pages") } }
@@ -610,33 +639,48 @@ private fun <T> Segmented(options: List<T>, value: T, name: (T) -> String, set: 
 
 /** The page as a watch draws it, with made-up values, in a watch-sized round screen. */
 @Composable
-private fun WatchPreview(page: RunPage) {
+private fun WatchPreview(page: RunPage, units: Boolean) {
     val n = remember { sample() }
     val s = page.slots
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(
             Modifier.size(210.dp).clip(CircleShape).background(Color.Black)
-                .padding(horizontal = 30.dp, vertical = if (page.layout == PageLayout.THREE || page.layout == PageLayout.FOUR) 18.dp else 34.dp),
+                .padding(horizontal = if (page.layout == PageLayout.HERO) 18.dp else 30.dp,
+                    vertical = if (page.layout == PageLayout.THREE || page.layout == PageLayout.FOUR || page.layout == PageLayout.HERO) 18.dp else 34.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             when (page.layout) {
-                PageLayout.ONE -> MiniCell(s[0], n, 52.sp, Modifier.weight(1f).fillMaxWidth())
+                PageLayout.ONE -> MiniCell(s[0], n, 52.sp, Modifier.weight(1f).fillMaxWidth(), units)
                 PageLayout.TWO -> {
-                    MiniCell(s[0], n, 32.sp, Modifier.weight(1f).fillMaxWidth())
-                    MiniCell(s[1], n, 32.sp, Modifier.weight(1f).fillMaxWidth())
+                    MiniCell(s[0], n, 32.sp, Modifier.weight(1f).fillMaxWidth(), units)
+                    MiniCell(s[1], n, 32.sp, Modifier.weight(1f).fillMaxWidth(), units)
                 }
                 PageLayout.THREE -> {
-                    MiniSmall(s[1], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = false)
-                    MiniCell(s[0], n, 38.sp, Modifier.weight(1.6f).fillMaxWidth())
-                    MiniSmall(s[2], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = true)
+                    MiniSmall(s[1], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = false, units)
+                    MiniCell(s[0], n, 38.sp, Modifier.weight(1.6f).fillMaxWidth(), units)
+                    MiniSmall(s[2], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = true, units)
                 }
                 PageLayout.FOUR -> {
-                    MiniSmall(s[0], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = false)
+                    MiniSmall(s[0], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = false, units)
                     Row(Modifier.weight(1.5f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        MiniHalf(s[1], n, 22.sp)
-                        MiniHalf(s[2], n, 22.sp)
+                        MiniHalf(s[1], n, 22.sp, units)
+                        MiniHalf(s[2], n, 22.sp, units)
                     }
-                    MiniSmall(s[3], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = true)
+                    MiniSmall(s[3], n, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 22.dp), labelBelow = true, units)
+                }
+                // As the watch draws it: one big, a pair split by a rule, a rule, two small; no boxes.
+                PageLayout.HERO -> {
+                    MiniCell(s[0], n, 34.sp, Modifier.weight(0.42f).fillMaxWidth().padding(horizontal = 18.dp), units, boxed = false)
+                    Row(Modifier.weight(0.32f).fillMaxWidth()) {
+                        MiniCell(s[1], n, 20.sp, Modifier.weight(1f).fillMaxHeight(), units, boxed = false)
+                        Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 4.dp).background(Rule))
+                        MiniCell(s[2], n, 20.sp, Modifier.weight(1f).fillMaxHeight(), units, boxed = false)
+                    }
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp).height(1.dp).background(Rule))
+                    Row(Modifier.weight(0.26f).fillMaxWidth().padding(horizontal = 22.dp)) {
+                        MiniCell(s[3], n, 14.sp, Modifier.weight(1f).fillMaxHeight(), units, boxed = false)
+                        MiniCell(s[4], n, 14.sp, Modifier.weight(1f).fillMaxHeight(), units, boxed = false)
+                    }
                 }
                 PageLayout.RADAR -> Text("Radar of riders nearby, turned by the watch's compass. Scroll for who's out.",
                     fontSize = 12.sp, color = Secondary, modifier = Modifier.weight(1f))
@@ -647,7 +691,7 @@ private fun WatchPreview(page: RunPage) {
 
 /** The watch's top or bottom slot: value and unit on one line, the label toward the edge. */
 @Composable
-private fun MiniSmall(slot: Slot, n: RunNow, modifier: Modifier, labelBelow: Boolean) {
+private fun MiniSmall(slot: Slot, n: RunNow, modifier: Modifier, labelBelow: Boolean, units: Boolean) {
     val f = slot.shown(n)
     val color = when {
         f.warn -> OldColor
@@ -663,18 +707,19 @@ private fun MiniSmall(slot: Slot, n: RunNow, modifier: Modifier, labelBelow: Boo
         val label = @Composable { Text(slot.field.short, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f)) }
         if (!labelBelow) label()
         Row(verticalAlignment = Alignment.Bottom) {
-            Text(f.value, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
-            if (f.unit.isNotEmpty()) Text(" " + f.unit, fontSize = 8.sp, color = Secondary, maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
+            Text(f.value, fontSize = if (units) 16.sp else 18.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+            if (units && f.unit.isNotEmpty()) Text(" " + f.unit, fontSize = 8.sp, color = Secondary, maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
         }
         if (labelBelow) label()
     }
 }
 
 @Composable
-private fun RowScope.MiniHalf(slot: Slot, n: RunNow, size: TextUnit) = MiniCell(slot, n, size, Modifier.weight(1f).fillMaxHeight())
+private fun RowScope.MiniHalf(slot: Slot, n: RunNow, size: TextUnit, units: Boolean) =
+    MiniCell(slot, n, size, Modifier.weight(1f).fillMaxHeight(), units)
 
 @Composable
-private fun MiniCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier) {
+private fun MiniCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, units: Boolean, boxed: Boolean = true) {
     val f = slot.shown(n)
     val color = when {
         f.warn -> OldColor
@@ -683,12 +728,12 @@ private fun MiniCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier) 
         else -> Color.White
     }
     Column(
-        modifier.background(Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp)).padding(3.dp),
+        modifier.background(Color.White.copy(alpha = if (boxed) 0.08f else 0f), RoundedCornerShape(8.dp)).padding(if (boxed) 3.dp else 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = if (boxed) Arrangement.SpaceBetween else Arrangement.Center,
     ) {
         Text(slot.field.short, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f))
-        Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
-        if (f.unit.isNotEmpty()) Text(f.unit, fontSize = 8.sp, color = Secondary, maxLines = 1)
+        Text(f.value, fontSize = if (units) size else size * 1.15f, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        if (units && f.unit.isNotEmpty()) Text(f.unit, fontSize = 8.sp, color = Secondary, maxLines = 1)
     }
 }

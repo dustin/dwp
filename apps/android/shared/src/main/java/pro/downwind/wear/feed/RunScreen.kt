@@ -54,12 +54,16 @@ data class Slot(val field: Field, val speed: SpeedUnit? = null, val distance: Di
 
 @Serializable
 enum class PageLayout(val slots: Int) {
-    /** One big number; two stacked; one big over two; a 2×2 grid; the radar of riders nearby (no slots). */
+    /**
+     * One big number; two stacked; one big over two; a 2×2 grid; the radar of riders nearby (no slots);
+     * one big over a pair over two small (hero: five numbers, no boxes).
+     */
     @SerialName("one") ONE(1),
     @SerialName("two") TWO(2),
     @SerialName("three") THREE(3),
     @SerialName("four") FOUR(4),
     @SerialName("radar") RADAR(0),
+    @SerialName("hero") HERO(5),
 }
 
 @Serializable
@@ -73,12 +77,17 @@ data class RunPage(val layout: PageLayout, val slots: List<Slot>) {
 }
 
 @Serializable
-data class RunScreen(val pages: List<RunPage>, val maxHaptic: Boolean = false) {
+data class RunScreen(
+    val pages: List<RunPage>,
+    val maxHaptic: Boolean = false,
+    /** km/h, bpm and the like beside the numbers; off makes the numbers bigger. Older setups decode with it on. */
+    val showUnits: Boolean = true,
+) {
     companion object {
         val standard = RunScreen(
             listOf(
-                // Dustin's own pages (2026-12-05): the numbers, then the radar.
-                RunPage.of(PageLayout.FOUR, Field.DURATION, Field.HEART_RATE, Field.MAX_SPEED5, Field.DISTANCE),
+                // Dustin's own pages (2026-12-05): time first with four more under it, then the radar.
+                RunPage.of(PageLayout.HERO, Field.DURATION, Field.SPEED, Field.MAX_SPEED5, Field.HEART_RATE, Field.DISTANCE),
                 RunPage.of(PageLayout.RADAR),
             ),
         )

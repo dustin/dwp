@@ -143,6 +143,12 @@ class RecordingTest {
         val p = RunPage(PageLayout.TWO, listOf(Slot(Field.SPEED))).fit()
         assertEquals(2, p.slots.size)
         assertEquals(listOf(Field.SPEED), p.copy(layout = PageLayout.ONE).fit().slots.map { it.field })
+        // The standard first page is the hero, and a setup saved before Show units existed has units on.
+        assertEquals(5, RunScreen.standard.pages[0].slots.size)
+        val old = recJson.decodeFromString(RunScreen.serializer(), "{\"pages\": [{\"layout\": \"hero\", \"slots\": []}], \"maxHaptic\": false}")
+        assertTrue(old.showUnits)
+        assertEquals(5, old.pages[0].fit().slots.size)
+        assertEquals(RunScreen.standard, recJson.decodeFromString(RunScreen.serializer(), recJson.encodeToString(RunScreen.serializer(), RunScreen.standard)))
     }
 
     @Test

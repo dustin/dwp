@@ -19,6 +19,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
@@ -283,7 +288,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { i ->
             if (i == 0) StopPage(rec, lead?.dir)
             else if (screen.pages[i - 1].layout == PageLayout.RADAR) RadarPage(n)
-            else PageView(screen.pages[i - 1], n)
+            else PageView(screen.pages[i - 1], n, screen.showUnits)
         }
         top?.let {
             Text(
@@ -307,11 +312,14 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
 /**
  * One page: its layout's slots, inside the round screen. Three is small,
  * big, small stacked (the first slot is the big one); four is a diamond:
- * top, two across the middle, bottom. Nothing sits in the curve.
+ * top, two across the middle, bottom; hero is one big, a pair split by a
+ * rule, two small along the bottom, no boxes. Nothing sits in the curve.
+ * [units]: RunScreen.showUnits.
  */
 @Composable
-private fun PageView(page: RunPage, n: RunNow) {
+private fun PageView(page: RunPage, n: RunNow, units: Boolean) {
     val s = page.fit().slots // never index past a short page from the phone
+    if (page.layout == PageLayout.HERO) return HeroPage(s, n, units)
     val round = page.layout == PageLayout.THREE || page.layout == PageLayout.FOUR
     Column(
         Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = if (round) 16.dp else 26.dp),
@@ -320,25 +328,25 @@ private fun PageView(page: RunPage, n: RunNow) {
         // The top and bottom of the circle are narrow.
         val edge = Modifier.fillMaxWidth().padding(horizontal = 26.dp)
         when (page.layout) {
-            PageLayout.ONE -> Cell(s[0], n, 60.sp, Modifier.weight(1f).fillMaxWidth())
+            PageLayout.ONE -> Cell(s[0], n, 60.sp, Modifier.weight(1f).fillMaxWidth(), units)
             PageLayout.TWO -> {
-                Cell(s[0], n, 38.sp, Modifier.weight(1f).fillMaxWidth())
-                Cell(s[1], n, 38.sp, Modifier.weight(1f).fillMaxWidth())
+                Cell(s[0], n, 38.sp, Modifier.weight(1f).fillMaxWidth(), units)
+                Cell(s[1], n, 38.sp, Modifier.weight(1f).fillMaxWidth(), units)
             }
             PageLayout.THREE -> {
-                SmallCell(s[1], n, 20.sp, edge.weight(1f), labelBelow = false)
-                Cell(s[0], n, 48.sp, Modifier.weight(1.6f).fillMaxWidth())
-                SmallCell(s[2], n, 20.sp, edge.weight(1f), labelBelow = true)
+                SmallCell(s[1], n, 20.sp, edge.weight(1f), labelBelow = false, units)
+                Cell(s[0], n, 48.sp, Modifier.weight(1.6f).fillMaxWidth(), units)
+                SmallCell(s[2], n, 20.sp, edge.weight(1f), labelBelow = true, units)
             }
             PageLayout.FOUR -> {
-                SmallCell(s[0], n, 20.sp, edge.weight(1f), labelBelow = false)
+                SmallCell(s[0], n, 20.sp, edge.weight(1f), labelBelow = false, units)
                 Row(Modifier.weight(1.5f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    HalfCell(s[1], n, 28.sp)
-                    HalfCell(s[2], n, 28.sp)
+                    HalfCell(s[1], n, 28.sp, units)
+                    HalfCell(s[2], n, 28.sp, units)
                 }
-                SmallCell(s[3], n, 20.sp, edge.weight(1f), labelBelow = true)
+                SmallCell(s[3], n, 20.sp, edge.weight(1f), labelBelow = true, units)
             }
-            PageLayout.RADAR -> {} // drawn by RadarPage
+            PageLayout.RADAR, PageLayout.HERO -> {} // drawn by RadarPage, HeroPage
         }
     }
 }
@@ -353,7 +361,7 @@ private fun fieldColor(slot: Slot, f: FieldShown): Color = when {
 
 /** A slot at the top or bottom of the circle: value and unit on one line, the label toward the edge. */
 @Composable
-private fun SmallCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, labelBelow: Boolean) {
+private fun SmallCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, labelBelow: Boolean, units: Boolean) {
     val f = slot.shown(n)
     val color = fieldColor(slot, f)
     Column(
@@ -365,8 +373,8 @@ private fun SmallCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier,
         if (!labelBelow) label()
         Row(verticalAlignment = Alignment.Bottom) {
             f.arrow?.let { FieldArrow(it, color, 14.dp) }
-            Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
-            if (f.unit.isNotEmpty()) Text(" " + f.unit, fontSize = 9.sp, color = Secondary, maxLines = 1, modifier = Modifier.padding(bottom = 3.dp))
+            Text(f.value, fontSize = if (units) size else size * 1.15f, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+            if (units && f.unit.isNotEmpty()) Text(" " + f.unit, fontSize = 9.sp, color = Secondary, maxLines = 1, modifier = Modifier.padding(bottom = 3.dp))
         }
         f.note?.let { Text(it, fontSize = 9.sp, color = Secondary, maxLines = 1) }
         if (labelBelow) label()
@@ -374,11 +382,11 @@ private fun SmallCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier,
 }
 
 @Composable
-private fun RowScope.HalfCell(slot: Slot, n: RunNow, size: TextUnit) =
-    Cell(slot, n, size, Modifier.weight(1f).fillMaxSize())
+private fun RowScope.HalfCell(slot: Slot, n: RunNow, size: TextUnit, units: Boolean) =
+    Cell(slot, n, size, Modifier.weight(1f).fillMaxSize(), units)
 
 @Composable
-private fun Cell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier) {
+private fun Cell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, units: Boolean) {
     val f = slot.shown(n)
     val color = fieldColor(slot, f)
     Column(
@@ -389,10 +397,62 @@ private fun Cell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier) {
         Text(slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f))
         Row(verticalAlignment = Alignment.CenterVertically) {
             f.arrow?.let { FieldArrow(it, color, 20.dp) }
-            Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+            Text(f.value, fontSize = if (units) size else size * 1.15f, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
         }
-        if (f.unit.isNotEmpty()) Text(f.unit, fontSize = 9.sp, color = Secondary, maxLines = 1)
+        if (units && f.unit.isNotEmpty()) Text(f.unit, fontSize = 9.sp, color = Secondary, maxLines = 1)
         f.note?.let { Text(it, fontSize = 9.sp, color = Secondary, maxLines = 1) }
+    }
+}
+
+/**
+ * Hero: one big number (42%), a pair split by a thin rule (32%), a thin
+ * rule, two small along the bottom. No boxes, so each number gets more room;
+ * the big one and the bottom pair stay in from the curve. Mirrors
+ * apps/apple/Shared/RunPageView.swift.
+ */
+@Composable
+private fun HeroPage(s: List<Slot>, n: RunNow, units: Boolean) {
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 18.dp)) {
+        BareCell(s[0], n, 50.sp, Modifier.weight(0.42f).fillMaxWidth().padding(horizontal = 22.dp), units)
+        Row(Modifier.weight(0.32f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BareCell(s[1], n, 30.sp, Modifier.weight(1f).fillMaxHeight(), units)
+            Box(Modifier.width(1.dp).fillMaxHeight().padding(vertical = 6.dp).background(RuleColor))
+            BareCell(s[2], n, 30.sp, Modifier.weight(1f).fillMaxHeight(), units)
+        }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(1.dp).background(RuleColor))
+        Row(Modifier.weight(0.26f).fillMaxWidth().padding(horizontal = 26.dp)) {
+            BareCell(s[3], n, 22.sp, Modifier.weight(1f).fillMaxHeight(), units)
+            BareCell(s[4], n, 22.sp, Modifier.weight(1f).fillMaxHeight(), units)
+        }
+    }
+}
+
+private val RuleColor = Color.White.copy(alpha = 0.18f)
+
+/** A hero number with no box: label over it, as big as [max] or the cell allows (15% more without its unit). */
+@Composable
+private fun BareCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier, units: Boolean) {
+    val f = slot.shown(n)
+    val color = fieldColor(slot, f)
+    val unit = units && f.unit.isNotEmpty()
+    BoxWithConstraints(modifier.padding(2.dp).alpha(if (f.dim) 0.45f else 1f), contentAlignment = Alignment.Center) {
+        val density = LocalDensity.current
+        val byHeight = with(density) { ((maxHeight - 12.dp) * 0.8f).toSp() }
+        val chars = maxOf(2, f.value.length)
+        val byWidth = with(density) {
+            (maxWidth / (chars * 0.6f + (if (unit) f.unit.length * 0.3f + 0.3f else 0f) + (if (f.arrow != null) 0.7f else 0f))).toSp()
+        }
+        val top = if (units) max.value else max.value * 1.15f
+        val size = minOf(top, byHeight.value, byWidth.value).coerceAtLeast(10f).sp
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f), maxLines = 1)
+            Row(verticalAlignment = Alignment.Bottom) {
+                f.arrow?.let { FieldArrow(it, color, with(density) { (size * 0.6f).toDp() }) }
+                Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+                if (unit) Text(" " + f.unit, fontSize = maxOf(9f, size.value * 0.25f).sp, color = Secondary, maxLines = 1,
+                    modifier = Modifier.padding(bottom = (size.value * 0.1f).dp))
+            }
+        }
     }
 }
 
