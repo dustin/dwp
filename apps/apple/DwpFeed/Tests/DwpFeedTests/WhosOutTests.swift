@@ -217,4 +217,31 @@ extension LiveTrailsTests {
         let g = Gear.from(csv: "ts,foil,board,start_beach,end_beach,end_lat,end_lon\n1,F,B,Ohukai Rd,Wailea,20.68,-156.44\n3,F,B,Ohukai Rd,Maluaka,20.64,-156.44\n")
         XCTAssertEqual(g.trips?["Ohukai Rd"]?.to?.name, "Maluaka")
     }
+
+    func testEscortsKeptApart() throws {
+        let json = """
+        {"now": 1000, "riders": [], "escorts": [{"name": "swift-honu", "session": "E1", "kind": "boat",
+          "label": null, "for": ["dustin"], "last": 990, "points": [[980, 20.9, -156.45, 2.0], [990, 20.901, -156.45, 2.0]]}]}
+        """
+        let feed = try JSONDecoder().decode(LiveFeed.self, from: Data(json.utf8))
+        var b = OutBoard()
+        b.take(feed)
+        XCTAssertEqual(b.riders.count, 0)
+        XCTAssertEqual(b.escorts.map(\.at.t), [990])
+        XCTAssertEqual(b.after, 990)
+        let rows = b.escortRows(from: (20.9, -156.45), now: 1000)
+        XCTAssertEqual(rows.first?.escort.title, "Boat · Swift-honu")
+        XCTAssertEqual(rows.first?.escort.with, "with Dustin")
+        XCTAssertEqual(rows.first?.age, 10)
+        // Nothing new for it in the next poll: kept where it was.
+        var e = feed.escorts![0]
+        e.points = []
+        b.take(LiveFeed(now: 1010, riders: [], escorts: [e]))
+        XCTAssertEqual(b.escorts.map(\.at.t), [990])
+        var t = LiveTrails()
+        t.take(feed, full: true)
+        XCTAssertEqual(t.escortsShown.first?.points.count, 2)
+        t.take(LiveFeed(now: 1010, riders: [], escorts: []), full: false)
+        XCTAssertTrue(t.escortsShown.isEmpty)
+    }
 }

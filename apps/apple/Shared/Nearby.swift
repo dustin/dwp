@@ -101,6 +101,12 @@ final class Nearby: NSObject, ObservableObject {
         board.rows(from: WhosOut.shared.position, now: now.timeIntervalSince1970, me: WhosOut.me)
     }
 
+    /// Escorts nearby (#68), for the radar.
+    func escortRows(now: Date) -> [EscortRow] {
+        board.escortRows(from: WhosOut.shared.position, now: now.timeIntervalSince1970)
+            .filter { $0.age < Radar.goneAfter }
+    }
+
     private func poll() async {
         var comps = URLComponents(url: WhosOut.api, resolvingAgainstBaseURL: false)!
         comps.queryItems = [URLQueryItem(name: "after", value: String(Int(board.after)))]
@@ -136,6 +142,7 @@ extension RunNow {
     func with(nearby: Nearby, now date: Date) -> RunNow {
         var n = self
         n.nearby = nearby.rows(now: date)
+        n.escorts = nearby.escortRows(now: date)
         n.heading = nearby.heading
         n.nearbyAt = nearby.at
         n.nearbyFailing = nearby.failing
@@ -146,7 +153,8 @@ extension RunNow {
 /// The radar: you in the middle, each rider nearby where they are as you
 /// look (turned by the compass), rings scaled to the nearest three. Old
 /// positions dim, then go hollow with their age; riders past the outer
-/// ring sit on it with their distance.
+/// ring sit on it with their distance. Escorts (#68) show as their icon
+/// (a boat), placed the same way, but don't set the rings.
 struct RadarView: View {
     let now: RunNow
     /// Bigger type on the phone.
@@ -172,6 +180,21 @@ struct RadarView: View {
                             .position(x: c.x, y: c.y - r - (big ? 10 : 6))
                     }
                     Arrow().fill(Color.white).frame(width: big ? 18 : 12, height: big ? 22 : 15).position(c)
+                    ForEach(now.escorts) { e in
+                        if let m = e.meters, let b = e.bearing {
+                            let d = Radar.dot(meters: m, bearing: b, heading: now.heading, outer: outer)
+                            VStack(spacing: 0) {
+                                Text(e.escort.icon).font(.system(size: big ? 22 : 15))
+                                if d.edge {
+                                    let (v, u) = Geo.distance(m)
+                                    Text("\(v) \(u)").font(.system(size: big ? 11 : 8)).foregroundStyle(.secondary).fixedSize()
+                                }
+                            }
+                            .opacity(e.age > Radar.hollowAfter ? 0.5 : 1)
+                            .accessibilityLabel("\(e.escort.title), \(Geo.distance(m).0) \(Geo.distance(m).1)")
+                            .position(x: c.x + d.x * r, y: c.y + d.y * r)
+                        }
+                    }
                     ForEach(Array(riders.reversed())) { row in
                         if let m = row.meters, let b = row.bearing {
                             let d = Radar.dot(meters: m, bearing: b, heading: now.heading, outer: outer)

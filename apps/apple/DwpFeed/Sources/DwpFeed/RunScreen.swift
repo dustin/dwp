@@ -198,6 +198,8 @@ public struct RunNow: Sendable {
     /// device faces (compass, degrees from true north), for the Near field
     /// and the radar.
     public var nearby: [OutRow] = []
+    /// Escorts nearby (#68), nearest first: on the radar, not in the Near field.
+    public var escorts: [EscortRow] = []
     public var heading: Double?
     /// When riders nearby last came in, and whether the last try failed.
     public var nearbyAt: Date?

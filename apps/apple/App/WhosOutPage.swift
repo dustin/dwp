@@ -36,6 +36,11 @@ struct WhosOutPage: View {
                             NavigationLink(value: r.id) { OutRowView(row: r, heading: out.heading) }
                                 .buttonStyle(.plain)
                         }
+                        let escorts = out.escortRows(now: tl.date)
+                        if !escorts.isEmpty {
+                            Text("Escorts").font(.caption2.bold()).foregroundStyle(.secondary).padding(.top, 4)
+                            ForEach(escorts) { e in EscortRowView(row: e) }
+                        }
                     }
                     .padding(.horizontal, 4)
                 }
@@ -72,6 +77,27 @@ extension WhosOutPage {
             try? await Task.sleep(for: .seconds(20))
             if !Task.isCancelled { out.stop() }
         }
+    }
+}
+
+/// An escort (#68): its icon, title, who it's with, and how far which way.
+struct EscortRowView: View {
+    let row: EscortRow
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(row.escort.icon).font(.title3)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.escort.title).font(.footnote.bold()).lineLimit(1)
+                if let w = row.escort.with { Text(w).font(.caption2).foregroundStyle(.secondary).lineLimit(1) }
+                if let m = row.meters, let b = row.bearing {
+                    let (v, u) = Geo.distance(m)
+                    Text("\(v) \(u) \(Geo.compass(b)) · \(OutText.age(row.age)) ago")
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

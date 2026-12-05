@@ -92,6 +92,8 @@ final class Recorder: NSObject, ObservableObject {
 
     func start(spot: Spot?, foil: String?, board: String?, live: Bool, destination: Destination? = nil) {
         guard phase == .idle || isDone else { return }
+        // Riding now, not escorting (#68): one live position per phone.
+        if EscortSender.shared.on { Task { await EscortSender.shared.stop() } }
         var header = RunHeader(started: Date().timeIntervalSince1970, spot: spot ?? nearSpot, foil: foil,
                                board: board, live: live, app: Self.appVersion)
         header.destination = destination

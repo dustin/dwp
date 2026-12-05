@@ -16,6 +16,10 @@ import SwiftUI
 /// being watched (several can be) and frames them; the cards stay, the
 /// watched ones first. Kept between visits; riders who aren't out don't
 /// count, so a stale pick never empties the map.
+///
+/// Escorts (#68, Escort.swift) show with an icon and a short grey tail, and
+/// their own cards under the riders'. Anyone can become one from the bar
+/// at the top of the panel.
 struct LiveMapView: View {
     @ObservedObject private var out = WhosOut.shared
     @Environment(\.dismiss) private var dismiss
@@ -57,6 +61,19 @@ struct LiveMapView: View {
                                     .overlay(Circle().stroke(.white, lineWidth: 2))
                             }
                             .opacity(!urgent && (t.finished || now - p.t > LiveTrails.quiet) ? 0.55 : 1)
+                        }
+                    }
+                }
+                ForEach(out.trails.escortsShown) { e in
+                    ForEach(Array(e.lines.enumerated()), id: \.offset) { _, line in
+                        MapPolyline(coordinates: line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
+                            .stroke(Color(white: 0.85).opacity(0.8), style: StrokeStyle(lineWidth: 2.5, dash: [4, 3]))
+                    }
+                    if let p = e.points.last {
+                        Annotation([e.escort.title, e.escort.with].compactMap { $0 }.joined(separator: " · "),
+                                   coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon),
+                                   anchor: .center) {
+                            Text(e.escort.icon).font(.system(size: 22)).shadow(color: .black, radius: 2)
                         }
                     }
                 }
@@ -142,6 +159,7 @@ struct LiveMapView: View {
                     Text("Hold a rider to watch").font(.caption2).foregroundStyle(.secondary)
                 }
             }
+            EscortBar()
             ScrollView {
                 VStack(spacing: 6) {
                     if trails.isEmpty {
@@ -151,6 +169,12 @@ struct LiveMapView: View {
                     }
                     ForEach(trails) { t in
                         if let st = t.stats(now: now) { card(t, st, watched: watching.contains(t.rider)) }
+                    }
+                    let escorts = out.trails.escortsShown
+                    if !escorts.isEmpty {
+                        Text("ESCORTS").font(.caption2.bold()).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                        ForEach(escorts) { e in escortCard(e, now: now) }
                     }
                 }
             }
@@ -223,6 +247,37 @@ struct LiveMapView: View {
         .onTapGesture {
             withAnimation {
                 camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: st.last.lat, longitude: st.last.lon),
+                                           distance: 4000))
+            }
+        }
+    }
+
+    private func escortCard(_ e: LiveTrails.EscortTrail, now: Double) -> some View {
+        let p = e.points.last!
+        let me = out.position
+        let place = Beach.describe(lat: p.lat, lon: p.lon, course: nil, moving: false, beaches: Beach.all).here
+        return HStack(spacing: 10) {
+            Text(e.escort.icon).font(.title2)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.escort.title).font(.headline).lineLimit(1)
+                Text([place.isEmpty ? nil : place, "\(OutText.age(max(0, now - p.t))) ago"].compactMap { $0 }
+                        .joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if let w = e.escort.with { Text(w).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                if let me {
+                    let b = Geo.bearing(me.lat, me.lon, p.lat, p.lon)
+                    let (v, u) = Geo.distance(Geo.meters(me.lat, me.lon, p.lat, p.lon))
+                    Text("\(v) \(u) \(Geo.compass(b)) of you").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemBackground)))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation {
+                camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon),
                                            distance: 4000))
             }
         }

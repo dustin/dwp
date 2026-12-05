@@ -8,6 +8,8 @@ import Foundation
 
 public struct LiveTrails: Codable, Sendable {
     public var riders: [String: Trail] = [:]
+    /// Escorts live now (#68) by session: a short tail each, no numbers.
+    public var escorts: [String: EscortTrail] = [:]
     /// The newest point seen: the next small poll's `after`.
     public var after: Double = 0
     /// Server time of the last poll.
@@ -165,6 +167,20 @@ public struct LiveTrails: Codable, Sendable {
             riders[s.rider] = t
         }
         if full { riders = riders.filter { seen.contains($0.key) } }
+        if let es = feed.escorts {
+            // Every poll lists every live escort: gone from it, gone here.
+            var next: [String: EscortTrail] = [:]
+            for e in es {
+                var t = escorts[e.session] ?? EscortTrail(escort: e.trimmed)
+                t.escort = e.trimmed
+                var byT = Dictionary(t.points.map { ($0.t, $0) }, uniquingKeysWith: { a, _ in a })
+                for p in e.pts { byT[p.t] = p; after = max(after, p.t) }
+                let newest = byT.keys.max() ?? 0
+                t.points = byT.values.filter { newest - $0.t <= EscortTrail.tail }.sorted { $0.t < $1.t }
+                if !t.points.isEmpty { next[e.session] = t }
+            }
+            escorts = next
+        }
     }
 
     /// Riders with points, anyone asking for help first, then by name.

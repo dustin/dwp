@@ -14,6 +14,8 @@ import Foundation
 public struct LiveFeed: Codable, Sendable {
     public var now: Double
     public var riders: [Session]
+    /// Escorts live now (#68, Escorts.swift); nil from an older dwp-api.
+    public var escorts: [Escort]?
 
     public struct Session: Codable, Sendable {
         public var rider: String
@@ -128,6 +130,8 @@ public struct OutRider: Codable, Sendable, Identifiable, Equatable {
 /// everything (after=0), later ones only for points after the newest seen.
 public struct OutBoard: Codable, Sendable {
     public var riders: [OutRider] = []
+    /// Escorts out (#68), each at its latest point.
+    public var escorts: [OutEscort] = []
     /// The newest point seen: the next poll's `after`.
     public var after: Double = 0
     /// Server time of the last poll.
@@ -161,6 +165,13 @@ public struct OutBoard: Codable, Sendable {
             after = max(after, r.latest?.t ?? 0)
         }
         riders = next
+        if let es = feed.escorts {
+            escorts = es.compactMap { e in
+                let pt = e.latest ?? escorts.first { $0.escort.session == e.session }?.at
+                return pt.map { OutEscort(escort: e.trimmed, at: $0) }
+            }
+            after = max(after, escorts.map(\.at.t).max() ?? 0)
+        }
         asOf = feed.now
     }
 }

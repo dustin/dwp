@@ -166,6 +166,11 @@ final class WhosOut: NSObject, ObservableObject {
         board.rows(from: position, now: now.timeIntervalSince1970, me: Self.me)
     }
 
+    /// Escorts out (#68), nearest first.
+    func escortRows(now: Date) -> [EscortRow] {
+        board.escortRows(from: position, now: now.timeIntervalSince1970)
+    }
+
     /// This device's rider, left out of the list.
     static var me: String? {
         guard let a = Runs.shared.log.account, a.status == "linked" else { return nil }
