@@ -32,6 +32,9 @@ What gets sent, checked every TICK seconds by the sender thread in dwp-api:
   Time Sensitive on iOS; the message after an urgent one (often "I'm OK")
   goes to both, so everyone who heard about the trouble hears it's over.
   Replays send none.
+- destination: a rider sets or changes where they're headed during a run
+  (dwp #62), to the same devices as a plain message, with the ETA when
+  there is one. Only the latest change; replays and ended runs send none.
 - never to the rider's own devices. Replays say they're replays, and the
   restart rule leaves them out (Dustin, for testing): each replay's start and
   end notify at once, and real runs and replays never carry each other on.
@@ -52,7 +55,7 @@ import time
 
 from datetime import datetime
 
-from app_live import ACTIVE, after_urgent, km, position
+from app_live import ACTIVE, after_urgent, eta, km, position
 from run_events import HST, Refused, person_of, verify
 
 MAX_BODY = 8 * 1024
@@ -198,12 +201,21 @@ def due(db, now=None):
                "after_urgent": after_urgent(db, m["session"], m["t"], m["id"])}
         out.append({"kind": "message", "s": sess, "m": msg, "at": m["received"],
                     "skip": sess["replay_of"] is not None or m["received"] < now - LATE})
+    for sess in db.execute("SELECT * FROM live_sessions s WHERE dest_seq IS NOT NULL AND dest IS NOT NULL"
+                           " AND NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id"
+                           " AND p.kind = 'destination:' || s.dest_seq)").fetchall():
+        out.append({"kind": "destination", "s": sess, "at": sess["dest_at"],
+                    "skip": sess["replay_of"] is not None or sess["ended"] is not None or sess["dest_at"] < now - LATE})
     return out
 
 
 def _kind(n):
     """push_sent's kind for a due notification."""
-    return f"message:{n['m']['id']}" if n["kind"] == "message" else n["kind"]
+    if n["kind"] == "message":
+        return f"message:{n['m']['id']}"
+    if n["kind"] == "destination":
+        return f"destination:{n['s']['dest_seq']}"
+    return n["kind"]
 
 
 def message(db, n):
@@ -226,6 +238,16 @@ def message(db, n):
             body += " After asking for help."
         return {"title": f"{who}: {m['text']}", "body": body + " Tap for the map.", "data": data,
                 "urgent": m["urgent"]}
+    if n["kind"] == "destination":
+        dest = {"name": s["dest"], "lat": s["dest_lat"], "lon": s["dest_lon"]}
+        data |= {"destination": s["dest"]}
+        e = eta(db, s["id"], dest)
+        body = datetime.fromtimestamp(s["dest_at"], HST).strftime("%H:%M") + f"{where}."
+        if e and e.get("minutes") is not None:
+            body += f" {e['km']:.1f} km, about {round(e['minutes'])} min at the current speed."
+        elif e:
+            body += f" {e['km']:.1f} km away."
+        return {"title": f"{who} is heading to {s['dest']}", "body": body + " Tap for the map.", "data": data}
     if n["kind"] == "started":
         if replay:
             return {"title": f"Replay: {who}'s run{where}", "body": "Playing again now. Tap to watch.", "data": data}
@@ -254,7 +276,7 @@ def recipients(db, n):
         if m and d["help"] and (m["urgent"] or m["after_urgent"]):
             out.append(dict(d))  # help requests (and their answer) reach everyone, whatever they follow
             continue
-        if not d[kind if kind != "message" else "messages"] or (m and m["urgent"]):
+        if not d["messages" if kind in ("message", "destination") else kind] or (m and m["urgent"]):
             continue
         if s["replay_of"] is not None and not d["replays"]:
             continue

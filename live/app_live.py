@@ -78,7 +78,9 @@ MAX_TEXT = 40             # characters in a message
 # run first started.
 LIVE_COLUMNS = {"replay_of": "TEXT", "replay_started": "REAL",
                 # Gear and where they're headed (#60, #62), from the latest batch with them.
-                "foil": "TEXT", "board": "TEXT", "dest": "TEXT", "dest_lat": "REAL", "dest_lon": "REAL"}
+                "foil": "TEXT", "board": "TEXT", "dest": "TEXT", "dest_lat": "REAL", "dest_lon": "REAL",
+                # Each change of destination during a run counts up (app_push notifies on it).
+                "dest_seq": "INTEGER", "dest_at": "REAL"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_sessions(  -- a run the watch is recording (app_live.py)
@@ -208,7 +210,7 @@ def accept(db, body, sig_b64, now=None, changes=None):
         raise Refused("this device isn't linked to a rider yet")
     with db:
         db.execute("BEGIN IMMEDIATE")
-        old = db.execute("SELECT person, ended FROM live_sessions WHERE id = ?", (sid,)).fetchone()
+        old = db.execute("SELECT person, ended, dest FROM live_sessions WHERE id = ?", (sid,)).fetchone()
         if old and old["person"] != person:
             raise Refused("that session is taken")
         if not old:
@@ -223,9 +225,12 @@ def accept(db, body, sig_b64, now=None, changes=None):
         db.execute("UPDATE live_sessions SET last = (SELECT max(t) FROM live_points WHERE session = :s),"
                    " spot = coalesce(:spot, spot), ended = CASE WHEN :ended THEN coalesce(ended, :now) ELSE ended END"
                    " WHERE id = :s", {"s": sid, "spot": spot, "ended": ended, "now": now})
+        if old and extras.get("dest") and extras["dest"] != old["dest"]:
+            # A destination set or changed during the run (not with its first batch).
+            extras |= {"dest_seq": None, "dest_at": now}
         if extras:
-            db.execute(f"UPDATE live_sessions SET {', '.join(f'{k} = ?' for k in extras)} WHERE id = ?",
-                       (*extras.values(), sid))
+            db.execute(f"UPDATE live_sessions SET {', '.join(f'{k} = ?' if k != 'dest_seq' else 'dest_seq = coalesce(dest_seq, 0) + 1' for k in extras)} WHERE id = ?",
+                       (*(v for k, v in extras.items() if k != "dest_seq"), sid))
         _prune(db, now)
     if changes is not None:
         changes += ["started"] * (not old) + ["ended"] * (ended and (not old or old["ended"] is None)) + \

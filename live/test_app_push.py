@@ -142,6 +142,31 @@ class PushTest(unittest.TestCase):
         self.assertEqual([x for x in self.sent if ":" in x[1]], [(walter, "Dustin: Heading in")])
         self.assertNotIn(plain, [p for p, _ in self.sent])
 
+    def test_destination_change_notifies_message_followers(self):
+        fan = rv.person_of(self.fan.key)[0]
+        self.register(self.fan, messages=True, riders=["walter"])
+        self.register(self.dustin)  # started/ended only
+        kanaha = {"name": "Kanaha", "lat": 20.91, "lon": -156.3}
+        self.live(self.walter, range(0, 10), destination=kanaha)  # with the first batch: no alert
+        self.tick(T0 + 20)
+        self.assertEqual([x for x in self.sent if "heading" in x[1]], [])
+        self.live(self.walter, range(10, 60), destination=kanaha)  # unchanged
+        self.tick(T0 + 70)
+        self.assertEqual(self.sent, [])
+        kaa = dict(kanaha, name="Ka'a")
+        self.live(self.walter, range(60, 70), destination=kaa)
+        (n,) = [n for n in ap.due(self.db, T0 + 80) if n["kind"] == "destination"]
+        self.assertIn("km", ap.message(self.db, n)["body"])
+        self.tick(T0 + 80)
+        self.assertEqual(self.sent, [(fan, "Walter is heading to Ka'a")])
+        self.tick(T0 + 90)
+        self.assertEqual(self.sent, [])  # once
+        self.live(self.walter, range(90, 95), destination=None)  # cleared: nothing
+        self.live(self.walter, range(95, 100), destination=kanaha)
+        self.live(self.walter, range(100, 105), destination=kaa)  # only the latest
+        self.tick(T0 + 110)
+        self.assertEqual(self.sent, [(fan, "Walter is heading to Ka'a")])
+
     def test_help_reaches_everyone_and_so_does_the_answer(self):
         fan, other = rv.person_of(self.fan.key)[0], rv.person_of(self.dustin.key)[0]
         self.register(self.fan, started=False, ended=False, riders=["jeff"])  # follows nobody here
