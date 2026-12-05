@@ -428,7 +428,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
         <span><b>${st.km.toFixed(1)}</b> km</span>
         <span><b>${ago(st.secs)}</b></span>
       </div>
-      ${to ? html`<div class="live-to">${to}</div>` : ''}
+      ${to ? html`<div class="live-to" title=${to}>${to}</div>` : ''}
       ${where ? html`<div class="muted">${where}</div>` : ''}
       ${s.message ? html`<div class="live-msg${s.message.urgent ? ' urgent' : ''}">${said(s.message)}</div>` : ''}
       ${s.replay ? html`<div class="live-replay">▶ ${replayNote(s.replay)}</div>` : ''}

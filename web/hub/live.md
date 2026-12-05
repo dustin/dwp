@@ -28,7 +28,7 @@ pager: false
   .live-card { border-left: 4px solid var(--c); padding: 6px 8px; margin: 6px 0; background: #1c1c1c; border-radius: 4px; cursor: pointer; }
   .live-name { display: flex; gap: 0.4rem; align-items: baseline; }
   .live-sub { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .live-to { margin-top: 3px; font-size: 13px; font-weight: 600; }
+  .live-to { margin-top: 3px; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .live-card.done { opacity: 0.75; }
   .live-name i { display: none; }
   .live-nums { display: flex; flex-wrap: wrap; gap: 0.2rem 0.9rem; margin-top: 3px; font-variant-numeric: tabular-nums; }
