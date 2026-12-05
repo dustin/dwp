@@ -82,6 +82,12 @@ final class LiveSender: ObservableObject {
         return true
     }
 
+    /// Something about the run changed (its destination): tell followers now.
+    func nudge() {
+        guard session != nil else { return }
+        Task { await send(ended: false) }
+    }
+
     private static func loadPending(session: String) -> [LiveMessage] {
         let d = UserDefaults.standard
         guard d.string(forKey: "liveMessagesSession") == session, let data = d.data(forKey: "liveMessages") else { return [] }
@@ -126,7 +132,8 @@ final class LiveSender: ObservableObject {
         if points.isEmpty && said.isEmpty && !ended { return .some(nil) }
         guard let id = Identity.load() else { return nil }
         let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
-                            started: rec.header.started, points: points, ended: ended && !more, messages: said)
+                            started: rec.header.started, points: points, ended: ended && !more, messages: said,
+                            foil: rec.header.foil, board: rec.header.board, destination: rec.header.destination)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }

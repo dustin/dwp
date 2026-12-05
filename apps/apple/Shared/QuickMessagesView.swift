@@ -24,6 +24,7 @@ struct QuickMessagesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
+                DestinationRow(locked: locked)
                 Text("Message").font(.headline)
                 #if os(iOS)
                 if Pairing.watchLive {
@@ -109,6 +110,76 @@ struct QuickMessagesView: View {
         #if os(watchOS)
         WKInterfaceDevice.current().play(q.urgent ? .notification : .success)
         #endif
+    }
+}
+
+/// Where the rider means to finish (#62), on the Message page: followers see
+/// it with an ETA. A tap picks another, or none.
+struct DestinationRow: View {
+    @ObservedObject private var recorder = Recorder.shared
+    var locked = false
+    @State private var picking = false
+
+    /// On the phone while the watch shares the run: set it on the watch.
+    private var watchIsLive: Bool {
+        #if os(iOS)
+        Pairing.watchLive
+        #else
+        false
+        #endif
+    }
+
+    var body: some View {
+        Button { picking = true } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Heading to").font(.caption2).foregroundStyle(.secondary)
+                    Text(recorder.record?.header.destination?.name ?? "Not set").font(.headline)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }
+        }
+        .disabled(locked || recorder.record == nil || watchIsLive)
+        .sheet(isPresented: $picking) {
+            DestinationList(current: recorder.record?.header.destination,
+                            choices: Beach.destinations(near: recorder.position),
+                            here: recorder.position) { d in
+                recorder.setDestination(d)
+                picking = false
+            }
+        }
+    }
+}
+
+private struct DestinationList: View {
+    let current: Destination?
+    let choices: [Beach]
+    let here: (lat: Double, lon: Double)?
+    let pick: (Destination?) -> Void
+
+    var body: some View {
+        List {
+            Button { pick(nil) } label: { row("None", nil, current == nil) }
+            ForEach(choices, id: \.name) { b in
+                Button { pick(Destination(b)) } label: {
+                    row(b.name, here.map { Geo.meters($0.lat, $0.lon, b.lat, b.lon) }, current?.name == b.name)
+                }
+            }
+        }
+        .navigationTitle("Heading to")
+    }
+
+    private func row(_ name: String, _ m: Double?, _ on: Bool) -> some View {
+        HStack {
+            Text(name)
+            Spacer()
+            if let m {
+                let (n, u) = Geo.distance(m)
+                Text("\(n) \(u)").foregroundStyle(.secondary).font(.footnote)
+            }
+            if on { Image(systemName: "checkmark").foregroundStyle(.tint) }
+        }
     }
 }
 

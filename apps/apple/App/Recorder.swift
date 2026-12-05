@@ -237,6 +237,21 @@ final class Recorder: NSObject, ObservableObject {
 
     // MARK: - While running
 
+    /// Where they mean to finish (#62): kept in the journal, sent to followers at once.
+    func setDestination(_ d: Destination?) {
+        guard record != nil, record?.header.destination != d else { return }
+        record?.header.destination = d
+        try? journal?.destination(d)
+        objectWillChange.send()
+        LiveSender.shared.nudge()
+    }
+
+    /// The latest position: the run's last fix, else the last one seen.
+    var position: (lat: Double, lon: Double)? {
+        if let f = lastFix { return (f.lat, f.lon) }
+        return here.map { ($0.coordinate.latitude, $0.coordinate.longitude) }
+    }
+
     func setLive(_ on: Bool) {
         record?.header.live = on
         objectWillChange.send()

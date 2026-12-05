@@ -79,8 +79,8 @@ export function place(p, { state = 'live', moving = false, beaches = BEACHES } =
   if (!n) return null;
   const off = `${metres(n.d)} ${n.dir} of ${n.beach.name}`;
   if (state === 'ended') return n.d < 500 ? `Landed at ${n.beach.name}` : `Ended ${off}`;
-  if (state === 'quiet') return n.d < 150 ? `Last seen at ${n.beach.name}` : `Last seen ${off}`;
-  return n.d < 150 ? `${moving ? 'passing' : 'at'} ${n.beach.name}` : off;
+  if (state === 'quiet') return n.d < 250 ? `Last seen at ${n.beach.name}` : `Last seen ${off}`;
+  return n.d < 250 ? `${moving ? 'passing' : 'at'} ${n.beach.name}` : off;
 }
 
 // "→ Kanahā · 3.2 km · 25 min", or "· not getting closer" (#62).

@@ -33,7 +33,7 @@ final class WhosOut: NSObject, ObservableObject {
     private var countedAt: Date?
 
     private func counted(_ feed: LiveFeed) {
-        let n = feed.riders.filter { $0.ended == nil && $0.replay == nil }.count
+        let n = feed.riders.filter { !$0.finished && $0.replay == nil }.count
         if n != liveCount { liveCount = n }
         countedAt = Date()
     }
@@ -239,11 +239,10 @@ enum RiderColor {
 }
 
 enum OutText {
-    /// "passing Ka'a, toward Kahului Harbor", or "ended, at Kanaha".
+    /// "passing Ka'a, toward Kahului Harbor", or "Landed at Kanaha".
     static func place(_ r: OutRow) -> String {
-        let here = r.ended ? "ended, \(r.place)" : r.place
-        guard let t = r.toward, !r.ended else { return replayed(r, here) }
-        return replayed(r, "\(here), toward \(t)")
+        guard let t = r.toward, !r.ended else { return replayed(r, r.place) }
+        return replayed(r, "\(r.place), toward \(t)")
     }
 
     /// "Replay of 2026-12-02 14:05" (the original run's start, local time),
@@ -272,9 +271,9 @@ enum OutText {
         return t < 60 ? "\(t)s" : t < 3600 ? "\(t / 60) min" : "\(t / 3600) h"
     }
 
-    /// "passing Ka'a · 24 km/h", or "ended at Kanaha · 6 min ago".
+    /// "passing Ka'a · 24 km/h", or "Landed at Kanaha · 6 min ago".
     static func line(_ r: OutRow) -> String {
-        if r.ended { return replayed(r, "ended, \(r.place) · \(age(r.age)) ago") }
+        if r.ended { return replayed(r, "\(r.place) · \(age(r.age)) ago") }
         var parts = [replay(r), r.place].compactMap { $0 }
         if let s = r.speed { parts.append(String(format: "%.0f km/h", s * 3.6)) }
         if r.age > 60 { parts.append("\(age(r.age)) ago") }
@@ -286,6 +285,7 @@ enum OutText {
         if let s = r.speed, !r.ended { out.append(String(format: "%.0f km/h", s * 3.6)) }
         if let hr = r.hr { out.append("HR \(hr)") }
         if let m = r.minutesOut { out.append("\(m) min out") }
+        if let f = r.foil { out.append(f) }
         return out.joined(separator: " · ")
     }
 }

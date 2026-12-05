@@ -31,6 +31,11 @@ public struct LiveTrails: Codable, Sendable {
         public var isReplay: Bool
         /// Their latest quick message from the run.
         public var message: LiveMessage?
+        /// "live", "ended" or "quiet" (#59).
+        public var state: String?
+        public var foil: String?
+        public var destination: Destination?
+        public var eta: LiveFeed.Eta?
         /// Oldest first, one per t.
         public var points: [OutRider.Pt] = []
 
@@ -65,11 +70,21 @@ public struct LiveTrails: Codable, Sendable {
             return d / dt
         }
 
-        /// Where along the coast: "passing Ka'a, toward Kanaha", "ended, at
-        /// Kanaha" (Beach.describe, like the Out now list).
+        /// Ended or gone quiet (#59).
+        public var finished: Bool { (state ?? (ended != nil ? "ended" : "live")) != "live" }
+
+        /// "→ Kanahā · 3.2 km · 25 min" while live with a destination (#62).
+        public var heading: String? { finished ? nil : LiveFeed.Eta.text(destination, eta) }
+
+        /// Where along the coast: "passing Ka'a, toward Kanaha", "1.2 km SW
+        /// of Ka'a"; finished: "Landed at Kanaha", "Last seen 2 km N of Ka'a"
+        /// (Beach.describe and .finished, like the Out now list).
         public func place(speed: Double?, beaches: [Beach] = Beach.all) -> String? {
             guard let b = points.last else { return nil }
-            let moving = ended == nil && (speed ?? 0) >= 1
+            if finished {
+                return beaches.isEmpty ? nil : Beach.finished(lat: b.lat, lon: b.lon, quiet: state == "quiet", beaches: beaches)
+            }
+            let moving = (speed ?? 0) >= 1
             var course: Double?
             if moving, let a = points.last(where: { b.t - $0.t >= 8 }) ?? points.first,
                Geo.meters(a.lat, a.lon, b.lat, b.lon) > 15 {
@@ -77,7 +92,7 @@ public struct LiveTrails: Codable, Sendable {
             }
             let p = Beach.describe(lat: b.lat, lon: b.lon, course: course, moving: moving, beaches: beaches)
             guard !p.here.isEmpty else { return nil }
-            return ([ended != nil ? "ended, \(p.here)" : p.here] + [p.toward.map { "toward \($0)" }].compactMap { $0 })
+            return ([p.here] + [p.toward.map { "toward \($0)" }].compactMap { $0 })
                 .joined(separator: ", ")
         }
 
@@ -135,6 +150,10 @@ public struct LiveTrails: Codable, Sendable {
             t.isReplay = s.replay != nil
             t.replayOf = s.replay?.started
             t.message = s.message
+            t.state = s.state ?? (s.ended != nil ? "ended" : "live")
+            t.foil = s.foil
+            t.destination = s.destination
+            t.eta = s.eta
             var byT = Dictionary(t.points.map { ($0.t, $0) }, uniquingKeysWith: { a, _ in a })
             for p in s.points where p.count >= 3 {
                 guard let pt = p[0], let lat = p[1], let lon = p[2] else { continue }
@@ -151,7 +170,9 @@ public struct LiveTrails: Codable, Sendable {
     /// Riders with points, anyone asking for help first, then by name.
     public var shown: [Trail] {
         riders.values.filter { !$0.points.isEmpty }.sorted {
-            ($0.message?.urgent == true ? 0 : 1, $0.rider) < ($1.message?.urgent == true ? 0 : 1, $1.rider)
+            // Help first, finished runs last (#59).
+            ($0.message?.urgent == true ? 0 : $0.finished ? 2 : 1, $0.rider)
+                < ($1.message?.urgent == true ? 0 : $1.finished ? 2 : 1, $1.rider)
         }
     }
 }

@@ -25,6 +25,44 @@ public struct LiveFeed: Codable, Sendable {
         public var points: [[Double?]]
         public var replay: Replay?
         public var message: LiveMessage?
+        /// "live", "ended" or "quiet" (no point for 15 min): finished runs
+        /// stay listed for an hour (#59). nil from an older dwp-api.
+        public var state: String?
+        public var foil: String?
+        public var board: String?
+        public var destination: Destination?
+        public var eta: Eta?
+
+        public var finished: Bool { (state ?? (ended != nil ? "ended" : "live")) != "live" }
+    }
+
+    /// Straight-line km to the destination, how fast they've been closing
+    /// on it (km/h, negative: moving away), minutes to go when they are (#62).
+    public struct Eta: Codable, Sendable, Equatable {
+        public var km: Double
+        public var kmh: Double?
+        public var minutes: Int?
+
+        public init(km: Double, kmh: Double?, minutes: Int?) {
+            self.km = km
+            self.kmh = kmh
+            self.minutes = minutes
+        }
+
+        /// "→ Kanahā · 3.2 km · 25 min", or "· not getting closer".
+        public static func text(_ d: Destination?, _ e: Eta?) -> String? {
+            guard let d else { return nil }
+            var bits = ["→ \(d.name)"]
+            if let e {
+                bits.append(String(format: "%.1f km", e.km))
+                if let m = e.minutes {
+                    bits.append(m < 60 ? "\(m) min" : "\(m / 60) h \(m % 60) min")
+                } else {
+                    bits.append("not getting closer")
+                }
+            }
+            return bits.joined(separator: " · ")
+        }
     }
 
     public struct Replay: Codable, Sendable, Equatable {
@@ -45,6 +83,14 @@ public struct OutRider: Codable, Sendable, Identifiable, Equatable {
     public var recent: [Pt]
     /// Their latest quick message from the run.
     public var message: LiveMessage?
+    /// "live", "ended" or "quiet" (#59).
+    public var state: String?
+    public var foil: String?
+    public var destination: Destination?
+    public var eta: LiveFeed.Eta?
+
+    /// Ended or gone quiet: shown where they finished for an hour.
+    public var finished: Bool { (state ?? (ended != nil ? "ended" : "live")) != "live" }
 
     /// Rider and session: a rider can show twice (a replay beside a real
     /// run), and a list with two of one id is undefined in SwiftUI.
@@ -101,6 +147,10 @@ public struct OutBoard: Codable, Sendable {
             r.replayOf = s.replay.map { $0.started ?? 0 }
             r.started = s.started ?? r.started
             r.message = s.message
+            r.state = s.state ?? (s.ended != nil ? "ended" : "live")
+            r.foil = s.foil
+            r.destination = s.destination
+            r.eta = s.eta
             for p in s.points where p.count >= 3 {
                 guard let t = p[0], let lat = p[1], let lon = p[2], t > (r.recent.last?.t ?? 0) else { continue }
                 r.recent.append(.init(t: t, lat: lat, lon: lon, spd: p.count > 3 ? p[3] : nil,
@@ -133,6 +183,10 @@ public struct OutRow: Sendable, Identifiable, Equatable {
     public var replayOf: Double?
     /// Their latest quick message; an urgent one puts them first.
     public var message: LiveMessage?
+    /// Their foil, when known (#60).
+    public var foil: String?
+    /// "→ Kanahā · 3.2 km · 25 min" with a destination (#62).
+    public var heading: String?
 
     public var needsHelp: Bool { message?.urgent == true }
 
@@ -148,16 +202,19 @@ extension OutBoard {
                      beaches: [Beach] = Beach.all) -> [OutRow] {
         riders.filter { $0.rider != me }.compactMap { r -> OutRow? in
             guard let p = r.latest else { return nil }
-            let moving = (r.speed ?? 0) >= 1
-            let place = Beach.describe(lat: p.lat, lon: p.lon, course: moving ? r.course : nil, moving: moving,
-                                       beaches: beaches)
+            let moving = !r.finished && (r.speed ?? 0) >= 1
+            let place = r.finished
+                ? (here: Beach.finished(lat: p.lat, lon: p.lon, quiet: r.state == "quiet", beaches: beaches), toward: nil)
+                : Beach.describe(lat: p.lat, lon: p.lon, course: moving ? r.course : nil, moving: moving,
+                                 beaches: beaches)
             return OutRow(rider: r.rider, session: r.session,
                           meters: here.map { Geo.meters($0.lat, $0.lon, p.lat, p.lon) },
                           bearing: here.map { Geo.bearing($0.lat, $0.lon, p.lat, p.lon) },
                           place: place.here, toward: place.toward, speed: r.speed, hr: p.hr,
-                          age: max(0, now - p.t), ended: r.ended != nil,
+                          age: max(0, now - p.t), ended: r.finished,
                           minutesOut: r.started.map { Int((p.t - $0) / 60) }, replayOf: r.replayOf,
-                          message: r.message)
+                          message: r.message, foil: r.foil,
+                          heading: r.finished ? nil : LiveFeed.Eta.text(r.destination, r.eta))
         }
         .sorted { a, b in
             if a.needsHelp != b.needsHelp { return a.needsHelp }
@@ -189,18 +246,18 @@ public struct Beach: Codable, Sendable, Equatable {
         return (try? JSONDecoder().decode([Beach].self, from: data)) ?? []
     }()
 
-    /// "passing Ka'a" (moving, within 500 m), "at Ka'a" (stopped there),
-    /// "off Ka'a" (within 5 km), else "12 km from Ka'a"; and, when moving,
-    /// the next beach ahead in the same region ("toward Kanaha").
+    /// "passing Ka'a" (moving, within 250 m), "at Ka'a" (stopped there),
+    /// else the distance and direction from the nearest beach, "1.2 km SW of
+    /// Ka'a" (#61); and, when moving, the next beach ahead in the same
+    /// region ("toward Kanaha").
     public static func describe(lat: Double, lon: Double, course: Double?, moving: Bool,
                                 beaches: [Beach]) -> (here: String, toward: String?) {
         let dist = beaches.map { ($0, Geo.meters(lat, lon, $0.lat, $0.lon)) }
         guard let best = dist.min(by: { $0.1 < $1.1 }) else { return ("", nil) }
         let (near, d) = best
         let here: String
-        if d < 500 { here = moving ? "passing \(near.name)" : "at \(near.name)" }
-        else if d < 5000 { here = "off \(near.name)" }
-        else { here = "\(Int((d / 1000).rounded())) km from \(near.name)" }
+        if d < 250 { here = moving ? "passing \(near.name)" : "at \(near.name)" }
+        else { here = offset(near, d, lat, lon) }
         var toward: String?
         if let course {
             toward = dist.filter { b, m in
@@ -210,6 +267,35 @@ public struct Beach: Codable, Sendable, Equatable {
             }.min { $0.1 < $1.1 }?.0.name
         }
         return (here, toward)
+    }
+}
+
+extension Beach {
+    /// "1.2 km SW of Ka'a": how far, and which way from the beach.
+    static func offset(_ b: Beach, _ d: Double, _ lat: Double, _ lon: Double) -> String {
+        let (n, u) = Geo.distance(d)
+        return "\(n) \(u) \(Geo.compass(Geo.bearing(b.lat, b.lon, lat, lon))) of \(b.name)"
+    }
+
+    /// Where a finished run ended (#59): "Landed at Kanaha" (ended within
+    /// 500 m of a beach), "Ended 1.2 km N of Kanaha"; gone quiet: "Last seen
+    /// at Ka'a" (within 250 m), "Last seen 2.3 km NE of Ka'a".
+    public static func finished(lat: Double, lon: Double, quiet: Bool, beaches: [Beach]) -> String {
+        guard let best = beaches.map({ ($0, Geo.meters(lat, lon, $0.lat, $0.lon)) }).min(by: { $0.1 < $1.1 }) else {
+            return quiet ? "Last seen" : "Ended"
+        }
+        let (b, d) = best
+        if quiet { return d < 250 ? "Last seen at \(b.name)" : "Last seen \(offset(b, d, lat, lon))" }
+        return d < 500 ? "Landed at \(b.name)" : "Ended \(offset(b, d, lat, lon))"
+    }
+
+    /// Where a rider could be headed (#62): the beaches in the region of the
+    /// one nearest `here`, nearest first; with no position, all by name.
+    public static func destinations(near here: (lat: Double, lon: Double)?, beaches: [Beach] = Beach.all) -> [Beach] {
+        guard let here else { return beaches.sorted { $0.name < $1.name } }
+        let d = { (b: Beach) in Geo.meters(here.lat, here.lon, b.lat, b.lon) }
+        guard let near = beaches.min(by: { d($0) < d($1) }) else { return [] }
+        return beaches.filter { $0.region == near.region }.sorted { d($0) < d($1) }
     }
 }
 

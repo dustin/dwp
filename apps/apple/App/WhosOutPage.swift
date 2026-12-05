@@ -90,6 +90,9 @@ private struct OutRowView: View {
                         .foregroundStyle(m.urgent ? .red : .primary).lineLimit(2)
                 }
                 Text(OutText.line(row)).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                if let to = row.heading {
+                    Text(to).font(.system(size: 11, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                }
             }
             Spacer(minLength: 2)
             if let m = row.meters {
@@ -142,6 +145,9 @@ struct RiderView: View {
                         }
                         Text(OutText.place(r))
                             .font(.footnote).multilineTextAlignment(.center)
+                        if let to = r.heading {
+                            Text(to).font(.footnote.bold()).multilineTextAlignment(.center)
+                        }
                         Text(OutText.facts(r)).font(.caption2).foregroundStyle(.secondary)
                     }
                 }

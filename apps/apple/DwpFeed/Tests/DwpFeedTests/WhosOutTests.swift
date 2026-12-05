@@ -19,7 +19,10 @@ final class WhosOutTests: XCTestCase {
         XCTAssertEqual(Beach.describe(lat: 20.9005, lon: -156.4500, course: nil, moving: false, beaches: beaches).here,
                        "at Ka'a")
         XCTAssertEqual(Beach.describe(lat: 20.92, lon: -156.46, course: nil, moving: true, beaches: beaches).here,
-                       "off Ka'a")
+                       "2.6 km NNW of Ka'a")
+        XCTAssertEqual(Beach.finished(lat: 20.9005, lon: -156.4500, quiet: false, beaches: beaches), "Landed at Ka'a")
+        XCTAssertEqual(Beach.finished(lat: 20.92, lon: -156.46, quiet: true, beaches: beaches), "Last seen 2.6 km NNW of Ka'a")
+        XCTAssertEqual(Beach.finished(lat: 20.92, lon: -156.46, quiet: false, beaches: beaches), "Ended 2.6 km NNW of Ka'a")
     }
 
     func testBoardMergesPollsAndDropsRidersGone() throws {
@@ -90,6 +93,40 @@ final class WhosOutTests: XCTestCase {
         XCTAssertEqual(QuickMessage.starting.filter(\.urgent).map(\.text), ["Need help"])
     }
 
+    func testGearAndDestinationInTheBatch() throws {
+        let d = Destination(name: "Kanaha", lat: 20.9, lon: -156.44)
+        let body = try JSONEncoder().encode(LiveBody(key: "k", session: "s", spot: nil, started: 0, points: [],
+                                                     ended: false, foil: "ART 999", destination: d))
+        let obj = try JSONSerialization.jsonObject(with: body) as! [String: Any]
+        XCTAssertEqual(obj["foil"] as? String, "ART 999")
+        XCTAssertTrue(obj["board"] is NSNull)  // sent as null: the server keeps what's latest
+        XCTAssertEqual((obj["destination"] as? [String: Any])?["name"] as? String, "Kanaha")
+        let none = try JSONSerialization.jsonObject(with: JSONEncoder().encode(
+            LiveBody(key: "k", session: "s", spot: nil, started: 0, points: [], ended: false))) as! [String: Any]
+        XCTAssertTrue(none["destination"] is NSNull)  // taken back: cleared on the server
+    }
+
+    func testFinishedRunsAndEta() throws {
+        let feed = """
+        {"now": 5000, "riders": [
+          {"rider": "walter", "session": "S1", "started": 400, "last": 1000, "ended": null, "state": "quiet",
+           "points": [[1000, 20.92, -156.46, 0, null]], "replay": null},
+          {"rider": "jeff", "session": "S2", "started": 4000, "last": 4990, "ended": null, "state": "live",
+           "foil": "Orca 685", "destination": {"name": "Kanaha", "lat": 20.90152, "lon": -156.44048},
+           "eta": {"km": 3.2, "kmh": 7.7, "minutes": 25},
+           "points": [[4990, 20.93, -156.47, 2, null]], "replay": null}]}
+        """
+        var b = OutBoard()
+        b.take(try JSONDecoder().decode(LiveFeed.self, from: Data(feed.utf8)))
+        let rows = b.rows(from: nil, now: 5000, me: nil, beaches: beaches)
+        XCTAssertEqual(rows.map(\.rider), ["jeff", "walter"])
+        XCTAssertEqual(rows[0].heading, "→ Kanaha · 3.2 km · 25 min")
+        XCTAssertEqual(rows[0].foil, "Orca 685")
+        XCTAssertTrue(rows[1].ended)
+        XCTAssertEqual(rows[1].place, "Last seen 2.6 km NNW of Ka'a")
+        XCTAssertNil(rows[1].heading)
+    }
+
     func testReplaysAreMarkedAndListedLast() throws {
         let feed = """
         {"now": 1000, "riders": [
@@ -151,6 +188,6 @@ extension LiveTrailsTests {
                     .init(t: 10, lat: 20.9005, lon: -156.4500, spd: 6, hr: nil)]  // heading west, off Ka'a
         XCTAssertEqual(t.place(speed: 6, beaches: [kaa, harbor]), "passing Ka'a, toward Kahului Harbor")
         t.ended = 20
-        XCTAssertEqual(t.place(speed: 6, beaches: [kaa, harbor]), "ended, at Ka'a")
+        XCTAssertEqual(t.place(speed: 6, beaches: [kaa, harbor]), "Landed at Ka'a")
     }
 }

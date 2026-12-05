@@ -10,6 +10,7 @@ import Foundation
 //   {"k":"f","f":{t, lat, lon, acc, spd, crs, alt}}      a GPS fix
 //   {"k":"h","h":{t, bpm}}                                 a heart rate sample
 //   {"k":"spot","spot":"kihei"}                            the spot, once known
+//   {"k":"dest","dest":{name, lat, lon}}                   where they're headed (no dest: none)
 //   {"k":"end","t":1733170000.0}                           Stop (or auto stop)
 //
 // A crash can leave half a line at the end; reading skips any line it can't
@@ -68,6 +69,8 @@ public struct RunHeader: Codable, Sendable, Equatable {
     public var live: Bool
     /// "watch/<version>", the upload's source.
     public var app: String
+    /// The beach they mean to finish at (#62), changeable mid-run.
+    public var destination: Destination?
 
     public init(session: String = UUID().uuidString, started: Double, spot: Spot?, foil: String?,
                 board: String?, live: Bool, app: String) {
@@ -88,6 +91,24 @@ struct JournalLine: Codable {
     var h: Beat?
     var spot: Spot?
     var t: Double?
+    var dest: Destination?
+}
+
+/// Where a rider means to finish (dwp #62): a beach, by name and center.
+public struct Destination: Codable, Sendable, Equatable, Hashable {
+    public var name: String
+    public var lat: Double
+    public var lon: Double
+
+    public init(name: String, lat: Double, lon: Double) {
+        self.name = name
+        self.lat = lat
+        self.lon = lon
+    }
+
+    public init(_ b: Beach) {
+        self.init(name: b.name, lat: b.lat, lon: b.lon)
+    }
 }
 
 /// A run as read back from its journal.
@@ -114,6 +135,7 @@ public struct RunRecord: Sendable {
             case "f": if let f = l.f { rec?.fixes.append(f) }
             case "h": if let h = l.h { rec?.beats.append(h) }
             case "spot": rec?.header.spot = l.spot
+            case "dest": rec?.header.destination = l.dest
             case "end": rec?.ended = l.t
             default: break
             }
@@ -281,6 +303,7 @@ public final class Journal {
     public func append(_ f: Fix) throws { try write(JournalLine(k: "f", f: f)) }
     public func append(_ b: Beat) throws { try write(JournalLine(k: "h", h: b)) }
     public func spot(_ s: Spot) throws { try write(JournalLine(k: "spot", spot: s)) }
+    public func destination(_ d: Destination?) throws { try write(JournalLine(k: "dest", dest: d)) }
 
     public func end(at t: Double) throws {
         try write(JournalLine(k: "end", t: t))
@@ -434,9 +457,34 @@ public struct LiveBody: Codable, Sendable {
     public var ended: Bool?
     /// Quick messages not yet acknowledged (nil: none, left out).
     public var messages: [LiveMessage]?
+    /// The run's gear and destination (#60, #62): always sent, null when
+    /// none, so a destination taken back clears on the server too.
+    public var foil: String?
+    public var board: String?
+    public var destination: Destination?
+
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(key, forKey: .key)
+        try c.encode(session, forKey: .session)
+        try c.encode(spot, forKey: .spot)
+        try c.encode(started, forKey: .started)
+        try c.encode(points, forKey: .points)
+        try c.encodeIfPresent(ended, forKey: .ended)
+        try c.encodeIfPresent(messages, forKey: .messages)
+        try c.encode(foil, forKey: .foil)
+        try c.encode(board, forKey: .board)
+        try c.encode(destination, forKey: .destination)
+    }
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
-                messages: [LiveMessage] = []) {
+                messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
+                destination: Destination? = nil) {
+        self.foil = foil
+        self.board = board
+        self.destination = destination
         self.key = key
         self.session = session
         self.spot = spot?.rawValue

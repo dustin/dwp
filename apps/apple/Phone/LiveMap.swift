@@ -56,7 +56,7 @@ struct LiveMapView: View {
                                 Circle().fill(urgent ? .red : color).frame(width: 14, height: 14)
                                     .overlay(Circle().stroke(.white, lineWidth: 2))
                             }
-                            .opacity(!urgent && t.ended == nil && now - p.t > LiveTrails.quiet ? 0.55 : 1)
+                            .opacity(!urgent && (t.finished || now - p.t > LiveTrails.quiet) ? 0.55 : 1)
                         }
                     }
                 }
@@ -175,15 +175,19 @@ struct LiveMapView: View {
                         Image(systemName: "eye.fill").font(.caption).foregroundStyle(color)
                             .accessibilityLabel("Watching")
                     }
-                    Text(([t.spot.flatMap { Spot(rawValue: $0)?.label }, Self.when(t, st)] as [String?])
+                    // The foil last, so it's what gives way when the line is full (#60).
+                    Text(([t.spot.flatMap { Spot(rawValue: $0)?.label }, Self.when(t, st), t.foil] as [String?])
                         .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if let m = t.message {
                     Text(OutText.said(m)).font(.subheadline.bold()).foregroundStyle(m.urgent ? .red : .primary)
                 }
                 if let place = t.place(speed: st.speed) {
                     Text(place).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
+                }
+                if let to = t.heading {
+                    Text(to).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 // Five equal columns, each a number over its unit: never wrapped.
                 HStack(spacing: 6) {
@@ -234,7 +238,8 @@ struct LiveMapView: View {
     }
 
     static func when(_ t: LiveTrails.Trail, _ st: LiveTrails.Stats) -> String {
-        if let e = t.ended { return "ended \(clock.string(from: Date(timeIntervalSince1970: e)))" }
+        if t.state == "quiet" { return "\(OutText.age(st.age)) ago" }
+        if t.finished { return clock.string(from: Date(timeIntervalSince1970: t.ended ?? st.last.t)) }
         return st.age > LiveTrails.quiet ? "no signal for \(OutText.age(st.age))" : "\(OutText.age(st.age)) ago"
     }
 
