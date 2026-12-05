@@ -46,7 +46,10 @@ export async function fetchReplay(spot) {
   return { ...s, runs, islands: isl };
 }
 
-const speedColor = v => `hsl(${200 - 190 * Math.max(0, Math.min(1, (v * 1.944 - 6) / 12))}, 95%, 60%)`;
+// Speed in 8 steps from 6 kn (blue) to 18 kn (red): a few colors, so the
+// tails batch into a few strokes; one per run made the frames crawl.
+const SPEED_STEPS = d3.range(8).map(i => `hsl(${200 - 190 * i / 7}, 95%, 60%)`);
+const speedColor = v => SPEED_STEPS[Math.round(7 * Math.max(0, Math.min(1, (v * 1.944 - 6) / 12)))];
 const clock = s => { const m = Math.floor(s / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
 
 function pills(options, value, onPick) {
