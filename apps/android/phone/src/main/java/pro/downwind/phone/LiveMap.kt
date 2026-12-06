@@ -67,7 +67,6 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import pro.downwind.wear.feed.Compass
-import pro.downwind.wear.feed.ESCORT_ICON
 import pro.downwind.wear.feed.EscortTrail
 import pro.downwind.wear.feed.escortsShown
 import pro.downwind.wear.feed.Geo
@@ -201,7 +200,7 @@ private fun escortJson(escorts: List<EscortTrail>): Pair<String, String> {
                 add(
                     buildJsonObject {
                         put("type", "Feature")
-                        putJsonObject("properties") { put("icon", "escort") }
+                        putJsonObject("properties") { put("icon", "escort-" + e.escort.icon) }
                         putJsonObject("geometry") {
                             put("type", "Point")
                             putJsonArray("coordinates") { add(JsonPrimitive(p.lon)); add(JsonPrimitive(p.lat)) }
@@ -275,6 +274,11 @@ fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: Str
                 val (lines, points) = geojson(trails, now, me)
                 (style.getSource("trails") as? GeoJsonSource)?.setGeoJson(lines)
                 (style.getSource("heads") as? GeoJsonSource)?.setGeoJson(points)
+                // Each escort's icon as a map image, made the first time it shows.
+                val px = (28 * context.resources.displayMetrics.density).toInt()
+                escorts.map { it.escort.icon }.distinct().forEach { i ->
+                    if (style.getImage("escort-$i") == null) style.addImage("escort-$i", emojiBitmap(i, px))
+                }
                 val (tails, heads) = escortJson(escorts)
                 (style.getSource("escort-tails") as? GeoJsonSource)?.setGeoJson(tails)
                 (style.getSource("escorts") as? GeoJsonSource)?.setGeoJson(heads)
@@ -318,8 +322,6 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
                     style.addSource(GeoJsonSource("heads", """{"type":"FeatureCollection","features":[]}"""))
                     style.addSource(GeoJsonSource("escort-tails", """{"type":"FeatureCollection","features":[]}"""))
                     style.addSource(GeoJsonSource("escorts", """{"type":"FeatureCollection","features":[]}"""))
-                    val px = (28 * context.resources.displayMetrics.density).toInt()
-                    style.addImage("escort", emojiBitmap(ESCORT_ICON, px))
                     style.addLayer(
                         LineLayer("trails-casing", "trails").withProperties(
                             PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(6f),

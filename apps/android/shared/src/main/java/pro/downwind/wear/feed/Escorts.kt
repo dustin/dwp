@@ -11,8 +11,11 @@ import kotlinx.serialization.Serializable
 // shown, and is there for filtering by crews later. Mirrors
 // apps/apple/DwpFeed/Sources/DwpFeed/Escorts.swift.
 
-/** One icon for every escort (Dustin 2026-12-06: a name and an icon, no kinds). */
+/** An escort that picked no icon (Dustin 2026-12-06: a name and an icon of their choice). */
 const val ESCORT_ICON = "🛥️"
+
+/** The icons an escort picks from when it starts. */
+val ESCORT_ICONS = listOf("🛥️", "🚤", "⛵", "🛶", "🚣", "🏄", "🪁", "🚁", "🦺", "🚩", "📷", "🐢")
 
 @Serializable
 data class Escort(
@@ -21,13 +24,15 @@ data class Escort(
     val session: String,
     /** The escort's name, if it gave one. */
     val label: String? = null,
+    /** The emoji it picked (null from an older dwp-api). */
+    @SerialName("icon") val picked: String? = null,
     /** The riders they're with. */
     @SerialName("for") val riders: List<String> = emptyList(),
     val last: Double? = null,
     /** [t, lat, lon, spd], oldest first. Emptied once taken in (trimmed). */
     val points: List<List<Double?>> = emptyList(),
 ) {
-    val icon: String get() = ESCORT_ICON
+    val icon: String get() = picked ?: ESCORT_ICON
 
     /** Its name ("Walter's boat"), else who's sharing it: "Escort · Swift-honu". */
     val title: String get() = label ?: "Escort · ${name.replaceFirstChar { it.uppercase() }}"
@@ -94,9 +99,13 @@ val LiveTrails.escortsShown: List<EscortTrail>
 
 /** What an escort's batch says about it (POST /v1/live `escort`). */
 @Serializable
-data class EscortInfo(val label: String? = null, @SerialName("for") val riders: List<String> = emptyList()) {
+data class EscortInfo(
+    val label: String? = null,
+    val icon: String = ESCORT_ICON,
+    @SerialName("for") val riders: List<String> = emptyList(),
+) {
     companion object {
-        fun of(label: String?, riders: List<String>) = EscortInfo(label?.trim()?.take(40)?.ifEmpty { null }, riders)
+        fun of(label: String?, icon: String, riders: List<String>) = EscortInfo(label?.trim()?.take(40)?.ifEmpty { null }, icon, riders)
     }
 }
 

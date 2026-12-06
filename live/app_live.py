@@ -60,13 +60,14 @@ any request of its own.
 
 Escorts (dwp #68, Dustin 2026-12-05): someone not riding, say on a
 support boat, can share their position from the phone app. Their batches
-carry `escort` {label: the escort's name (or null), for: [rider names
-they're with, maybe none]}, in every batch (Dustin 2026-12-06: just a name
-and one icon; an older app's `kind` is still taken, and ignored), with points as usual (hr
+carry `escort` {label: the escort's name (or null), icon: an emoji they
+picked (or null: ESCORT_ICON), for: [rider names they're with, maybe
+none]}, in every batch (Dustin 2026-12-06: a name and an icon of their
+choice, no kinds; an older app's `kind` is still taken, and ignored), with points as usual (hr
 null) and no messages or destination. An escort session never shows among
 the riders, the bot's posts or push alerts: GET /v1/live and a `near`
-reply list them apart, under `escorts` [{name, session, label, for, last,
-points}] (name: the device's rider or guest name), only while live, with points after T (T=0: the last
+reply list them apart, under `escorts` [{name, session, label, icon, for,
+last, points}] (name: the device's rider or guest name), only while live, with points after T (T=0: the last
 ESCORT_TAIL). For now everyone sees every escort; `for` is shown, and is
 there for filtering by crews later.
 
@@ -99,6 +100,8 @@ MESSAGE_SHOWN = 15 * 60   # a plain quick message ("I'm OK") shows this long; an
 HELP_SHOWN = 12 * 3600    # a rider whose latest message is urgent stays listed this long
 MAX_MESSAGES = 20         # in one batch
 MAX_TEXT = 40             # characters in a message
+ESCORT_ICON = "🛥️"        # an escort that picked none
+MAX_ICON = 16             # characters in an escort's icon (an emoji can be several)
 ESCORT_TAIL = 10 * 60     # seconds of an escort's track in a first load
 MAX_FOR = 20              # riders an escort is with
 NEAR_M = 10_000           # riders this close come back with a batch that asks for `near`
@@ -110,7 +113,7 @@ LIVE_COLUMNS = {"replay_of": "TEXT", "replay_started": "REAL",
                 "foil": "TEXT", "board": "TEXT", "dest": "TEXT", "dest_lat": "REAL", "dest_lon": "REAL",
                 # Each change of destination during a run counts up (app_push notifies on it).
                 "dest_seq": "INTEGER", "dest_at": "REAL",
-                # Escorts (#68): "escort" (null for a rider's run), its name, JSON list of riders it's with.
+                # Escorts (#68): its icon (null for a rider's run), its name, JSON list of riders it's with.
                 "escort": "TEXT", "escort_label": "TEXT", "escort_for": "TEXT"}
 
 SCHEMA = """
@@ -204,10 +207,14 @@ def _extras(req):
 
 
 def _escort(e):
-    """(kind, label, for JSON) from a batch's escort object. Raises Refused.
-    kind is always "escort": the column marks the session as one."""
+    """(icon, label, for JSON) from a batch's escort object. Raises Refused.
+    The icon goes in the escort column, which marks the session as one."""
     if not isinstance(e, dict):
-        raise Refused("escort is {label, for}")
+        raise Refused("escort is {label, icon, for}")
+    icon = e.get("icon")
+    if icon is not None and (not isinstance(icon, str) or not 0 < len(icon.strip()) <= MAX_ICON
+                             or any(ord(c) < 128 for c in icon.strip())):
+        raise Refused("an escort's icon is an emoji, or null")
     label = e.get("label")
     if label is not None and (not isinstance(label, str) or not 0 < len(label.strip()) <= MAX_TEXT
                               or any(ord(c) < 32 for c in label)):
@@ -216,7 +223,7 @@ def _escort(e):
     if not isinstance(who, list) or len(who) > MAX_FOR or \
             not all(isinstance(r, str) and 0 < len(r) <= MAX_TEXT for r in who):
         raise Refused(f"an escort's for is a list of at most {MAX_FOR} rider names")
-    return "escort", label.strip() if label else None, json.dumps(list(dict.fromkeys(who)))
+    return icon.strip() if icon else ESCORT_ICON, label.strip() if label else None, json.dumps(list(dict.fromkeys(who)))
 
 
 def accept(db, body, sig_b64, now=None, changes=None):
@@ -385,7 +392,7 @@ def live(db, riders=None, after=0.0, now=None):
 
 
 def escorts(db, after=0.0, now=None, latest_too=False):
-    """Live escorts (#68): [{name, session, label, for, last, points}],
+    """Live escorts (#68): [{name, session, label, icon, for, last, points}],
     points after `after` (0: the last ESCORT_TAIL); with latest_too, an
     escort with none after it still comes with its latest point. A device
     with two live escort sessions shows its latest only."""
@@ -403,6 +410,7 @@ def escorts(db, after=0.0, now=None, latest_too=False):
             pts = [[r["t"], r["lat"], r["lon"], r["spd"]] for r in db.execute(
                 "SELECT t, lat, lon, spd FROM live_points WHERE session = ? ORDER BY t DESC LIMIT 1", (s["id"],))]
         out.append({"name": s["rider"], "session": s["id"], "label": s["escort_label"],
+                    "icon": s["escort"] if s["escort"] != "escort" else ESCORT_ICON,
                     "for": json.loads(s["escort_for"] or "[]"), "last": s["last"], "points": pts})
     return sorted(out, key=lambda e: (e["label"] or e["name"]).lower())
 

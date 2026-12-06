@@ -220,7 +220,7 @@ extension LiveTrailsTests {
 
     func testEscortsKeptApart() throws {
         let json = """
-        {"now": 1000, "riders": [], "escorts": [{"name": "swift-honu", "session": "E1",
+        {"now": 1000, "riders": [], "escorts": [{"name": "swift-honu", "session": "E1", "icon": "🚤",
           "label": null, "for": ["dustin"], "last": 990, "points": [[980, 20.9, -156.45, 2.0], [990, 20.901, -156.45, 2.0]]}]}
         """
         let feed = try JSONDecoder().decode(LiveFeed.self, from: Data(json.utf8))
@@ -232,6 +232,7 @@ extension LiveTrailsTests {
         let rows = b.escortRows(from: (20.9, -156.45), now: 1000)
         XCTAssertEqual(rows.first?.escort.title, "Escort · Swift-honu")
         XCTAssertEqual(rows.first?.escort.with, "with Dustin")
+        XCTAssertEqual(rows.first?.escort.icon, "🚤")
         XCTAssertEqual(rows.first?.age, 10)
         // Nothing new for it in the next poll: kept where it was.
         var e = feed.escorts![0]

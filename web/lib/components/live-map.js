@@ -26,8 +26,9 @@ const QUIET_S = 60; // no point for this long: "no signal"
 const COLORS = ['#3b82f6', '#e8743b', '#22c55e', '#a855f7', '#eab308', '#ec4899', '#14b8a6', '#f43f5e'];
 const ME_COLOR = '#0ea5e9';
 const ESCORT_COLOR = '#cbd5e1';
-// One icon for every escort (Dustin 2026-12-06: a name and an icon, no kinds).
+// The icon an escort picked (Dustin 2026-12-06: a name and an icon of their choice), else this.
 export const ESCORT_ICON = '🛥️';
+const escortIcon = e => e.icon ?? ESCORT_ICON;
 
 // Its name ("Walter's boat"), else who's sharing it: "Escort · swift-honu".
 export const escortTitle = (e, names = new Map()) => e.label ?? `Escort · ${names.get(e.name) ?? e.name}`;
@@ -378,10 +379,11 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       seenE.add(e.session);
       let s = escorts.get(e.session);
       if (!s) {
-        const el = html`<div class="live-escort"><b>${ESCORT_ICON}</b><span></span></div>`;
+        const el = html`<div class="live-escort"><b>${escortIcon(e)}</b><span></span></div>`;
         s = { points: new Map(), marker: new mapboxgl.Marker({ element: el, anchor: 'center' }) };
         escorts.set(e.session, s);
       }
+      if (s.escort && s.escort.icon !== e.icon) s.marker.getElement().firstChild.textContent = escortIcon(e);
       s.escort = e;
       for (const p of e.points) s.points.set(p[0], asPoint(p));
       for (const p of e.points) after = Math.max(after, p[0]);
@@ -496,7 +498,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     const where = me ? `${metres(distance(me, last))} ${compass(bearing(me, last))} of you` : null;
     const sub = [place(last), `${ago(serverNow - last.t)} ago`].filter(Boolean).join(' · ');
     const el = html`<div class="live-card escort" style="--c:${ESCORT_COLOR}">
-      <div class="live-name"><span>${ESCORT_ICON}</span><b>${escortTitle(e, names)}</b>
+      <div class="live-name"><span>${escortIcon(e)}</span><b>${escortTitle(e, names)}</b>
         <span class="muted live-sub" title=${sub}>${sub}</span></div>
       ${escortFor(e, names) ? html`<div class="muted">${escortFor(e, names)}</div>` : ''}
       ${where ? html`<div class="muted">${where}</div>` : ''}

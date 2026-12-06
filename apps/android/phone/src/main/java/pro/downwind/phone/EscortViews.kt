@@ -1,7 +1,9 @@
 package pro.downwind.phone
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pro.downwind.wear.feed.EscortInfo
 import pro.downwind.wear.feed.ESCORT_ICON
+import pro.downwind.wear.feed.ESCORT_ICONS
 import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.OutText
 import pro.downwind.wear.record.Recorder
@@ -45,7 +48,7 @@ fun EscortBar(trails: List<LiveTrails.Trail>) {
     if (info != null) {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(ESCORT_ICON, fontSize = 20.sp)
+            Text(info.icon, fontSize = 20.sp)
             Column(Modifier.weight(1f)) {
                 Text("Sharing as ${info.label ?: "an escort"}", fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -67,13 +70,14 @@ fun EscortBar(trails: List<LiveTrails.Trail>) {
     }
 }
 
-/** Starting escort mode, or changing it: its name, and which riders out now they're with (none is fine). */
+/** Starting escort mode, or changing it: its name and icon, and which riders out now they're with (none is fine). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EscortSetup(riders: List<String>, current: EscortInfo?, close: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("escort", Context.MODE_PRIVATE) }
     var label by remember { mutableStateOf(current?.label ?: prefs.getString("label", "") ?: "") }
+    var icon by remember { mutableStateOf(current?.icon ?: prefs.getString("icon", null) ?: ESCORT_ICON) }
     var with by remember { mutableStateOf(current?.riders?.toSet() ?: emptySet()) }
     AlertDialog(
         onDismissRequest = close,
@@ -81,6 +85,18 @@ private fun EscortSetup(riders: List<String>, current: EscortInfo?, close: () ->
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(label, { label = it.take(40) }, singleLine = true, label = { Text("Name, e.g. Walter's boat") })
+                ESCORT_ICONS.chunked(6).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        row.forEach { i ->
+                            Text(
+                                i, fontSize = 24.sp,
+                                modifier = Modifier
+                                    .background(if (i == icon) Color(0x590A84FF) else Color.Transparent, CircleShape)
+                                    .clickable { icon = i }.padding(6.dp),
+                            )
+                        }
+                    }
+                }
                 Text("Who you're with", fontWeight = FontWeight.SemiBold)
                 if (riders.isEmpty()) Text("Nobody's out right now. You can still share.", color = Secondary, fontSize = 13.sp)
                 (riders + with.filter { it !in riders }).forEach { r ->
@@ -96,8 +112,8 @@ private fun EscortSetup(riders: List<String>, current: EscortInfo?, close: () ->
         },
         confirmButton = {
             TextButton(onClick = {
-                prefs.edit().putString("label", label).apply()
-                val info = EscortInfo.of(label, with.sorted())
+                prefs.edit().putString("label", label).putString("icon", icon).apply()
+                val info = EscortInfo.of(label, icon, with.sorted())
                 if (current != null) Escort.update(info) else Escort.start(info)
                 close()
             }) { Text(if (current != null) "Save" else "Start") }

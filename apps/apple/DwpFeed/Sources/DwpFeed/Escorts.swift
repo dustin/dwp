@@ -8,9 +8,11 @@ import Foundation
 // shown, and is there for filtering by crews later. Keep in step with
 // web/lib/components/live-map.js.
 
-/// One icon for every escort (Dustin 2026-12-06: a name and an icon, no kinds).
+/// An escort's icon, picked from these when it starts (Dustin 2026-12-06:
+/// a name and an icon of their choice); `icon` when it picked none.
 public enum EscortIcon {
     public static let icon = "🛥️"
+    public static let choices = ["🛥️", "🚤", "⛵", "🛶", "🚣", "🏄", "🪁", "🚁", "🦺", "🚩", "📷", "🐢"]
 }
 
 extension LiveFeed {
@@ -20,15 +22,17 @@ extension LiveFeed {
         public var session: String
         /// The escort's name, if it gave one.
         public var label: String?
+        /// The emoji it picked (nil from an older dwp-api).
+        public var picked: String?
         /// The riders they're with ("for" in the feed).
         public var riders: [String]?
         public var last: Double?
         /// [t, lat, lon, spd], oldest first. Emptied once taken in (trimmed).
         public var points: [[Double?]]
 
-        enum CodingKeys: String, CodingKey { case name, session, label, riders = "for", last, points }
+        enum CodingKeys: String, CodingKey { case name, session, label, picked = "icon", riders = "for", last, points }
 
-        public var icon: String { EscortIcon.icon }
+        public var icon: String { picked ?? EscortIcon.icon }
         /// Its name ("Walter's boat"), else who's sharing it: "Escort · Swift-honu".
         public var title: String { label ?? "Escort · \(name.capitalized)" }
         /// "with Dustin, Walter", or nil.
@@ -132,11 +136,14 @@ extension LiveTrails {
 public struct EscortInfo: Codable, Sendable, Equatable {
     /// The escort's name.
     public var label: String?
+    /// The emoji it picked.
+    public var icon: String
     public var riders: [String]
 
-    enum CodingKeys: String, CodingKey { case label, riders = "for" }
+    enum CodingKeys: String, CodingKey { case label, icon, riders = "for" }
 
-    public init(label: String?, riders: [String]) {
+    public init(label: String?, icon: String = EscortIcon.icon, riders: [String]) {
+        self.icon = icon
         let l = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.label = l.isEmpty ? nil : String(l.prefix(40))
         self.riders = riders
@@ -145,6 +152,7 @@ public struct EscortInfo: Codable, Sendable, Equatable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(label, forKey: .label)  // null, not left out
+        try c.encode(icon, forKey: .icon)
         try c.encode(riders, forKey: .riders)
     }
 }

@@ -155,13 +155,14 @@ final class EscortSender: ObservableObject {
     }
 }
 
-/// Starting escort mode, or changing it: its name, and which of
+/// Starting escort mode, or changing it: its name and icon, and which of
 /// the riders out now they're with (none is fine).
 struct EscortSetupView: View {
     @ObservedObject private var escort = EscortSender.shared
     @ObservedObject private var out = WhosOut.shared
     @Environment(\.dismiss) private var dismiss
     @AppStorage("escortLabel") private var label = ""
+    @AppStorage("escortIcon") private var icon = EscortIcon.icon
     @State private var with = Set<String>()
 
     var body: some View {
@@ -170,6 +171,15 @@ struct EscortSetupView: View {
             Section {
                 TextField("Name, e.g. Walter's boat", text: $label)
                     .textInputAutocapitalization(.words)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 8) {
+                    ForEach(EscortIcon.choices, id: \.self) { i in
+                        Text(i).font(.title2).frame(width: 40, height: 40)
+                            .background(Circle().fill(i == icon ? Color.accentColor.opacity(0.35) : .clear))
+                            .onTapGesture { icon = i }
+                            .accessibilityAddTraits(i == icon ? .isSelected : [])
+                    }
+                }
+                .padding(.vertical, 4)
             } footer: {
                 Text("Riders and followers see where you are on the live map and the radar until you stop, or for 4 hours.")
             }
@@ -204,8 +214,7 @@ struct EscortSetupView: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button(escort.on ? "Save" : "Start") {
-                    let info = EscortInfo(label: label,
-                                          riders: with.sorted())
+                    let info = EscortInfo(label: label, icon: icon, riders: with.sorted())
                     if escort.on { escort.update(info) } else { escort.start(info) }
                     dismiss()
                 }
@@ -226,7 +235,7 @@ struct EscortBar: View {
         Group {
             if let info = escort.info {
                 HStack(spacing: 8) {
-                    Text(EscortIcon.icon)
+                    Text(info.icon)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Sharing as \(info.label ?? "an escort")")
                             .font(.subheadline.bold()).lineLimit(1)

@@ -141,7 +141,7 @@ class WhosOutTest {
     @Test
     fun escortsKeptApart() {
         val json = """
-        {"now": 1000, "riders": [], "escorts": [{"name": "swift-honu", "session": "E1",
+        {"now": 1000, "riders": [], "escorts": [{"name": "swift-honu", "session": "E1", "icon": "🚤",
           "label": null, "for": ["dustin"], "last": 990, "points": [[980, 20.9, -156.45, 2.0], [990, 20.901, -156.45, 2.0]]}]}
         """
         val feed = recJson.decodeFromString(LiveFeed.serializer(), json)
@@ -152,6 +152,7 @@ class WhosOutTest {
         val row = b.escortRows(20.9 to -156.45, 1000.0).first()
         assertEquals("Escort · Swift-honu", row.escort.title)
         assertEquals("with Dustin", row.escort.with)
+        assertEquals("🚤", row.escort.icon)
         assertEquals(10.0, row.age, 0.0)
         // Nothing new for it in the next poll: kept where it was.
         val b2 = b.take(LiveFeed(1010.0, emptyList(), listOf(feed.escorts!![0].copy(points = emptyList()))))
