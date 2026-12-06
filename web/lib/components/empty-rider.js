@@ -5,7 +5,7 @@
 // it puts this page at the top of the main column and hides everything
 // else on it, so the page's own cells (which expect runs) never show.
 import {html} from 'npm:htl';
-import {rider, fetchRiders, fetchLiveWind} from './data.js';
+import {rider, riderFile, fetchRiders, fetchLiveWind} from './data.js';
 import {compassPoint} from './spectrum.js';
 
 const SPOTS = [
@@ -23,13 +23,21 @@ const STYLE = `
 `;
 
 // 'runs', 'empty' (a rider with none yet) or 'unknown' (not a rider).
+// riders.csv's run count decides when it has one; otherwise (an older
+// riders.csv, or a rider it doesn't list yet) the rider's own runs.csv:
+// empty is a rider with no runs, missing is no rider.
 async function state() {
-  let riders;
-  try { riders = await fetchRiders(); } catch { return {kind: 'runs'}; }
+  const riders = await fetchRiders().catch(() => []);
   const me = riders.find(r => r.rider === rider);
-  // Only a riders.csv with run counts lists every rider.
-  if (!me) return {kind: riders.some(r => r.runs != null) ? "unknown" : "runs"};
-  return {kind: me.runs === 0 ? 'empty' : 'runs', name: me.name};
+  const name = me?.name ?? rider[0].toUpperCase() + rider.slice(1);
+  if (me?.runs > 0) return {kind: 'runs'};
+  if (me?.runs === 0) return {kind: 'empty', name};
+  try {
+    const rows = await riderFile('runs.csv').csv();
+    return {kind: rows.length ? 'runs' : 'empty', name};
+  } catch {
+    return {kind: me ? 'runs' : 'unknown'};
+  }
 }
 
 function spotCard(s, live) {

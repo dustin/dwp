@@ -715,7 +715,8 @@ def list_fingerprints(riders_rows, runs, tracks):
         by_rider.setdefault(r["rider"], []).append(r["h"])
     for r in tracks:
         tracks_by_rider.setdefault(r["rider"], []).append(f"{r['dwid']}:{r['fp']}")
-    out = {"runs/riders.csv": digest(riders_fp, all_runs)}
+    # RIDERS_CSV changes with riders_sql's columns, so a new format goes out.
+    out = {"runs/riders.csv": digest(RIDERS_CSV, riders_fp, all_runs)}
     for rider, hs in by_rider.items():
         if not RIDER.fullmatch(rider):
             continue
@@ -929,6 +930,9 @@ def list_bucket():
         for o in json.loads(r.stdout or "[]"):
             out[f"{prefix}/{o['Path']}"] = o["Size"]
     return out
+
+
+RIDERS_CSV = "v2: every riders row, runs count"
 
 
 def riders_sql(path):
