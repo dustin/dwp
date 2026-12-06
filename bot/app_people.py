@@ -258,8 +258,7 @@ class Requests:
             trouble = add_rider(name)
             if trouble:
                 return f"❌ couldn't add {name}: {trouble}"
-            note = (f" Their site needs \"{name}\" in dwpRiders (nixos-configs "
-                    f"hosts/aws1/configuration.nix) and an aws1 switch for {name}.downwind.pro.")
+            note = f" Their site is {name}.downwind.pro once their first run is published."
         try:
             _call("/v1/people", {"person": req["person"], "action": "link", "rider": name})
         except Trouble as e:
