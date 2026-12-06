@@ -287,7 +287,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { i ->
             if (i == 0) StopPage(rec, lead?.dir)
-            else if (screen.pages[i - 1].layout == PageLayout.RADAR) RadarPage(n)
+            else if (screen.pages[i - 1].layout == PageLayout.RADAR) RadarPage(n, active = pager.currentPage == i)
             else PageView(screen.pages[i - 1], n, screen.showUnits)
         }
         top?.let {

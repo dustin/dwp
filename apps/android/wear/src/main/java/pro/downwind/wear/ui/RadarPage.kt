@@ -1,6 +1,15 @@
 package pro.downwind.wear.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,10 +46,22 @@ import pro.downwind.wear.feed.RunNow
  * apps/apple/Shared/Nearby.swift.
  */
 @Composable
-fun RadarPage(n: RunNow) {
+fun RadarPage(n: RunNow, active: Boolean) {
+    // The crown or bezel scrolls it (a wet screen won't swipe): this page
+    // takes rotary input while it's the one on screen.
+    val scroll = rememberScrollState()
+    val focus = remember { FocusRequester() }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(active) { if (active) runCatching { focus.requestFocus() } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val h = maxHeight
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier.fillMaxSize()
+                .onRotaryScrollEvent { e -> scope.launch { scroll.animateScrollBy(e.verticalScrollPixels) }; true }
+                .focusRequester(focus).focusable()
+                .verticalScroll(scroll),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Box(Modifier.fillMaxWidth().height(h).padding(horizontal = 18.dp, vertical = 20.dp)) {
                 RadarDial(n, Modifier.fillMaxSize())
             }

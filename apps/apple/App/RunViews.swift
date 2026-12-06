@@ -176,18 +176,41 @@ struct RunView: View {
 
 /// The radar, and once the crown has cleared Water Lock, scroll down for
 /// who's out nearby (the Who's out rows).
+///
+/// The crown does the scrolling, one step per rider (a wet screen won't
+/// swipe, Dustin 2026-12-05): the page takes the crown's focus itself
+/// rather than leaving it to the scroll view inside the paged TabView,
+/// which didn't get it.
 private struct RadarPage: View {
     let now: RunNow
+    @State private var crown = 0.0
+    @FocusState private var focused: Bool
 
     var body: some View {
+        let rows = now.nearby
         GeometryReader { g in
-            ScrollView {
-                VStack(spacing: 6) {
-                    RadarView(now: now).frame(height: g.size.height)
-                    ForEach(now.nearby) { r in OutRowView(row: r, heading: now.heading) }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 6) {
+                        RadarView(now: now).frame(height: g.size.height).id(0)
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
+                            OutRowView(row: r, heading: now.heading).id(i + 1)
+                        }
+                    }
                 }
+                .scrollDisabled(true)  // the crown moves it; a wet swipe only fought it
+                .focusable()
+                .focused($focused)
+                .digitalCrownRotation($crown, from: 0, through: Double(max(rows.count, 1)), by: 1,
+                                      sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
+                .onChange(of: crown) { _, c in
+                    let i = min(rows.count, max(0, Int(c.rounded())))
+                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(i, anchor: i == 0 ? .top : .center) }
+                }
+                .onChange(of: rows.count) { _, n in if crown > Double(n) { crown = Double(n) } }
             }
         }
+        .onAppear { focused = true }
     }
 }
 
