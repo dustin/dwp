@@ -110,11 +110,12 @@ export const rider = (() => {
   return rest.join('.') === 'downwind.pro' && SLUG.test(label) ? label : 'dustin';
 })();
 
-// Everyone with runs, oldest first, and what they take part in: the
-// riders table (db/schema.sql), published as runs/riders.csv by
-// db/publish. A blank flag means yes. hub: listed on the hub's pages;
-// versus: offered on versus.html; compare: a rider on compare.html;
-// together: shown beside other riders on a ride they shared.
+// Every rider (the riders table, db/schema.sql), with runs first in the
+// order they started, published as runs/riders.csv by db/publish. runs is
+// how many runs they have (0 for a rider who has none yet). A blank flag
+// means yes. hub: listed on the hub's pages; versus: offered on
+// versus.html; compare: a rider on compare.html; together: shown beside
+// other riders on a ride they shared.
 const FLAGS = ['hub', 'versus', 'compare', 'together'];
 let ridersP = null;
 export function fetchRiders() {
@@ -124,13 +125,15 @@ export function fetchRiders() {
     .then(rows => rows.map(r => ({
       rider: r.rider,
       name: r.name || r.rider[0].toUpperCase() + r.rider.slice(1),
+      // Older riders.csv files list only riders with runs and no count.
+      runs: r.runs ?? null,
       ...Object.fromEntries(FLAGS.map(f => [f, r[f] !== false])),
     })));
   return ridersP;
 }
 
-// The riders who take part in `flag`, e.g. ridersWith('hub').
-export const ridersWith = flag => fetchRiders().then(rs => rs.filter(r => r[flag]));
+// The riders with runs who take part in `flag`, e.g. ridersWith('hub').
+export const ridersWith = flag => fetchRiders().then(rs => rs.filter(r => r[flag] && r.runs !== 0));
 
 // Each rider's files live under runs/rider=<rider>/ on the CDN (see
 // db/publish): runs.csv, crashes.csv and run_buoy.csv beside the

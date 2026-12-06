@@ -4,6 +4,12 @@ title: downwind equipment
 toc: true
 ---
 
+```js
+// A rider with no runs yet, or a name that isn't a rider, gets its own page.
+import {riderGate} from "./components/empty-rider.js";
+const gated = await riderGate();
+```
+
 # Equipment
 
 ```js

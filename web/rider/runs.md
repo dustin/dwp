@@ -5,6 +5,12 @@ toc: true
 ---
 
 ```js
+// A rider with no runs yet, or a name that isn't a rider, gets its own page.
+import {riderGate} from "./components/empty-rider.js";
+const gated = await riderGate();
+```
+
+```js
 import {renderRun, findCallouts, findFastest1kSegment} from "./components/map.js";
 import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";

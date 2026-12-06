@@ -258,7 +258,7 @@ class Requests:
             trouble = add_rider(name)
             if trouble:
                 return f"❌ couldn't add {name}: {trouble}"
-            note = f" Their site is {name}.downwind.pro once their first run is published."
+            note = f" Their page is {name}.downwind.pro after the next publish."
         try:
             _call("/v1/people", {"person": req["person"], "action": "link", "rider": name})
         except Trouble as e:

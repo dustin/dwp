@@ -708,6 +708,9 @@ def list_fingerprints(riders_rows, runs, tracks):
     riders_fp = digest([json.dumps(r, sort_keys=True) for r in riders_rows])
     all_runs = digest([r["h"] for r in runs])
     by_rider, tracks_by_rider = {}, {}
+    # Every rider in the riders table has lists, empty until their first run.
+    for r in riders_rows:
+        by_rider.setdefault(r["rider"], [])
     for r in runs:
         by_rider.setdefault(r["rider"], []).append(r["h"])
     for r in tracks:
@@ -929,19 +932,24 @@ def list_bucket():
 
 
 def riders_sql(path):
-    """CLI script writing runs/riders.csv to path: every rider with runs,
-    oldest first, with their riders row (blank where they have none)."""
+    """CLI script writing runs/riders.csv to path: every rider in the riders
+    table and everyone with runs, those with runs first in the order they
+    started, with their riders row (blank where they have none) and how
+    many runs they have (0 for a new rider)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return to_csv(path) + """
-  select d.rider, r.name, r.hub, r.versus, r.compare, r.together
-  from (select rider, min(ts) as first_ts from dwlist where rider is not null group by rider) d
-  left join riders r using (rider)
-  order by d.first_ts;""" + CSV_END
+  with d as (select rider, min(ts) as first_ts, count(*) as runs
+             from dwlist where rider is not null group by rider)
+  select rider, r.name, r.hub, r.versus, r.compare, r.together, coalesce(d.runs, 0) as runs
+  from d full join riders r using (rider)
+  order by d.first_ts nulls last, rider;""" + CSV_END
 
 
 def riders():
+    """Every rider with lists: the riders table and everyone with runs."""
     return sorted(r["rider"] for r in duckdb(
-        "select distinct rider from dwlist where rider is not null;", json_out=True, what="riders")
+        "select rider from riders union select distinct rider from dwlist where rider is not null;",
+        json_out=True, what="riders")
         if RIDER.fullmatch(r["rider"]))
 
 

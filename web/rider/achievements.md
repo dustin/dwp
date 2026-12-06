@@ -4,6 +4,12 @@ title: achievements
 toc: false
 ---
 
+```js
+// A rider with no runs yet, or a name that isn't a rider, gets its own page.
+import {riderGate} from "./components/empty-rider.js";
+const gated = await riderGate();
+```
+
 <style>
   .ach-list { display: flex; flex-direction: column; gap: 0.6rem; max-width: 760px; }
   a.ach-run { display: block; color: inherit; text-decoration: none; padding: 0.6rem 0.8rem; }
