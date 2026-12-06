@@ -12,7 +12,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,7 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pro.downwind.wear.feed.EscortInfo
-import pro.downwind.wear.feed.EscortKind
+import pro.downwind.wear.feed.ESCORT_ICON
 import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.OutText
 import pro.downwind.wear.record.Recorder
@@ -46,9 +45,9 @@ fun EscortBar(trails: List<LiveTrails.Trail>) {
     if (info != null) {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(EscortKind.of(info.kind)?.icon ?: "⚓", fontSize = 20.sp)
+            Text(ESCORT_ICON, fontSize = 20.sp)
             Column(Modifier.weight(1f)) {
-                Text("Sharing as ${info.label ?: EscortKind.of(info.kind)?.label ?: "escort"}", fontSize = 14.sp,
+                Text("Sharing as ${info.label ?: "an escort"}", fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val with = if (info.riders.isEmpty()) null else "with " + info.riders.joinToString(", ") { r -> r.replaceFirstChar { it.uppercase() } }
                 val status = e.problem ?: e.failing?.let { "Not getting through ($it), retrying" }
@@ -59,7 +58,7 @@ fun EscortBar(trails: List<LiveTrails.Trail>) {
             Button(onClick = { Escort.stop() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5322D))) { Text("Stop") }
         }
     } else if (rec.phase != Recorder.Phase.RUNNING && rec.phase != Recorder.Phase.SAVING) {
-        Text("🛥️ Be an escort (boat, jet ski, shore)", fontSize = 13.sp, color = Color(0xFF0A84FF),
+        Text("$ESCORT_ICON Be an escort", fontSize = 13.sp, color = Color(0xFF0A84FF),
             modifier = Modifier.padding(top = 6.dp).clickable { setup = true })
         e.refused?.let { Text("Escort stopped: $it", fontSize = 12.sp, color = OldColor) }
     }
@@ -68,13 +67,12 @@ fun EscortBar(trails: List<LiveTrails.Trail>) {
     }
 }
 
-/** Starting escort mode, or changing it: what kind, a label, and which riders out now they're with (none is fine). */
+/** Starting escort mode, or changing it: its name, and which riders out now they're with (none is fine). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EscortSetup(riders: List<String>, current: EscortInfo?, close: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("escort", Context.MODE_PRIVATE) }
-    var kind by remember { mutableStateOf(EscortKind.of(current?.kind ?: prefs.getString("kind", null)) ?: EscortKind.BOAT) }
     var label by remember { mutableStateOf(current?.label ?: prefs.getString("label", "") ?: "") }
     var with by remember { mutableStateOf(current?.riders?.toSet() ?: emptySet()) }
     AlertDialog(
@@ -82,12 +80,7 @@ private fun EscortSetup(riders: List<String>, current: EscortInfo?, close: () ->
         title = { Text(if (current != null) "Escorting" else "Be an escort") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    EscortKind.entries.forEach { k ->
-                        FilterChip(selected = kind == k, onClick = { kind = k }, label = { Text("${k.icon} ${k.label}") })
-                    }
-                }
-                OutlinedTextField(label, { label = it.take(40) }, singleLine = true, label = { Text("Label (optional), e.g. Walter's boat") })
+                OutlinedTextField(label, { label = it.take(40) }, singleLine = true, label = { Text("Name, e.g. Walter's boat") })
                 Text("Who you're with", fontWeight = FontWeight.SemiBold)
                 if (riders.isEmpty()) Text("Nobody's out right now. You can still share.", color = Secondary, fontSize = 13.sp)
                 (riders + with.filter { it !in riders }).forEach { r ->
@@ -103,8 +96,8 @@ private fun EscortSetup(riders: List<String>, current: EscortInfo?, close: () ->
         },
         confirmButton = {
             TextButton(onClick = {
-                prefs.edit().putString("kind", kind.id).putString("label", label).apply()
-                val info = EscortInfo.of(kind, label, with.sorted())
+                prefs.edit().putString("label", label).apply()
+                val info = EscortInfo.of(label, with.sorted())
                 if (current != null) Escort.update(info) else Escort.start(info)
                 close()
             }) { Text(if (current != null) "Save" else "Start") }

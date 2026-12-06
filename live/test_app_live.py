@@ -80,7 +80,7 @@ class LiveTest(unittest.TestCase):
     def test_escorts_listed_apart(self):
         boat = Device()
         B = "6B1D2C3E-1111-4222-8333-94445555BBBB"
-        esc = {"kind": "boat", "label": " Walter's boat ", "for": ["dustin", "dustin", "walter"]}
+        esc = {"label": " Walter's boat ", "for": ["dustin", "dustin", "walter"]}
         changes = []
         lv.accept(self.db, *batch(boat, range(0, 700), sid=B, escort=esc), now=T0 + 700, changes=changes)
         self.assertEqual(changes, [])  # no bot post
@@ -88,20 +88,21 @@ class LiveTest(unittest.TestCase):
         got = lv.live(self.db, now=T0 + 701)
         self.assertEqual([r["rider"] for r in got["riders"]], ["dustin"])
         (e,) = got["escorts"]
-        self.assertEqual((e["kind"], e["label"], e["for"], len(e["points"])),
-                         ("boat", "Walter's boat", ["dustin", "walter"], lv.ESCORT_TAIL))
+        self.assertEqual((e["label"], e["for"], len(e["points"])),
+                         ("Walter's boat", ["dustin", "walter"], lv.ESCORT_TAIL))
         self.assertEqual(len(lv.live(self.db, after=T0 + 695, now=T0 + 701)["escorts"][0]["points"]), 4)
         self.assertEqual([s["rider"] for s in lv.started(self.db, T0 - 1)], ["dustin"])
         # The rider's radar sees it, with its latest point when nothing's new.
         near = lv.accept(self.db, *batch(self.a, [700], near=T0 + 699), now=T0 + 702)["near"]
-        self.assertEqual([(x["kind"], len(x["points"])) for x in near["escorts"]], [("boat", 1)])
+        self.assertEqual([(x["label"], len(x["points"])) for x in near["escorts"]], [("Walter's boat", 1)])
         with self.assertRaisesRegex(rv.Refused, "become"):
             lv.accept(self.db, *batch(boat, [701], sid=B), now=T0 + 702)
         with self.assertRaisesRegex(rv.Refused, "no messages"):
             lv.accept(self.db, *batch(boat, [701], sid=B, escort=esc, foil="Gen 3"), now=T0 + 702)
-        with self.assertRaisesRegex(rv.Refused, "kind"):
-            lv.accept(self.db, *batch(boat, [701], sid=B, escort={"kind": "yacht"}), now=T0 + 702)
-        self.assertEqual(lv.live(self.db, now=T0 + 700 + lv.ACTIVE)["escorts"], [])  # quiet: gone
+        with self.assertRaisesRegex(rv.Refused, "label"):
+            lv.accept(self.db, *batch(boat, [701], sid=B, escort={"label": 7}), now=T0 + 702)
+        lv.accept(self.db, *batch(boat, [701], sid=B, escort={"kind": "boat", "label": None}), now=T0 + 702)  # an older app
+        self.assertEqual(lv.live(self.db, now=T0 + 702 + lv.ACTIVE)["escorts"], [])  # quiet: gone
 
     def test_messages_kept_once_and_latest_shown(self):
         m1 = {"id": "aaaaaaaa-1", "t": T0 + 5, "text": " Going to be a while ", "urgent": False}

@@ -11,22 +11,15 @@ import kotlinx.serialization.Serializable
 // shown, and is there for filtering by crews later. Mirrors
 // apps/apple/DwpFeed/Sources/DwpFeed/Escorts.swift.
 
-enum class EscortKind(val id: String, val icon: String, val label: String) {
-    BOAT("boat", "🛥️", "Boat"),
-    JETSKI("jetski", "🚤", "Jet ski"),
-    SHORE("shore", "🚩", "Shore spotter");
-
-    companion object {
-        fun of(id: String?): EscortKind? = entries.firstOrNull { it.id == id }
-    }
-}
+/** One icon for every escort (Dustin 2026-12-06: a name and an icon, no kinds). */
+const val ESCORT_ICON = "🛥️"
 
 @Serializable
 data class Escort(
     /** Who's sharing it: a rider's name, or a device's made-up guest name. */
     val name: String,
     val session: String,
-    val kind: String,
+    /** The escort's name, if it gave one. */
     val label: String? = null,
     /** The riders they're with. */
     @SerialName("for") val riders: List<String> = emptyList(),
@@ -34,10 +27,10 @@ data class Escort(
     /** [t, lat, lon, spd], oldest first. Emptied once taken in (trimmed). */
     val points: List<List<Double?>> = emptyList(),
 ) {
-    val icon: String get() = EscortKind.of(kind)?.icon ?: "⚓"
+    val icon: String get() = ESCORT_ICON
 
-    /** "Walter's boat", else the kind and who's sharing it: "Boat · Swift-honu". */
-    val title: String get() = label ?: "${EscortKind.of(kind)?.label ?: "Escort"} · ${name.replaceFirstChar { it.uppercase() }}"
+    /** Its name ("Walter's boat"), else who's sharing it: "Escort · Swift-honu". */
+    val title: String get() = label ?: "Escort · ${name.replaceFirstChar { it.uppercase() }}"
 
     /** "with Dustin, Walter", or null. */
     val with: String?
@@ -101,10 +94,9 @@ val LiveTrails.escortsShown: List<EscortTrail>
 
 /** What an escort's batch says about it (POST /v1/live `escort`). */
 @Serializable
-data class EscortInfo(val kind: String, val label: String? = null, @SerialName("for") val riders: List<String> = emptyList()) {
+data class EscortInfo(val label: String? = null, @SerialName("for") val riders: List<String> = emptyList()) {
     companion object {
-        fun of(kind: EscortKind, label: String?, riders: List<String>) =
-            EscortInfo(kind.id, label?.trim()?.take(40)?.ifEmpty { null }, riders)
+        fun of(label: String?, riders: List<String>) = EscortInfo(label?.trim()?.take(40)?.ifEmpty { null }, riders)
     }
 }
 

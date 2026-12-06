@@ -8,24 +8,9 @@ import Foundation
 // shown, and is there for filtering by crews later. Keep in step with
 // web/lib/components/live-map.js.
 
-public enum EscortKind: String, CaseIterable, Codable, Sendable, Identifiable {
-    case boat, jetski, shore
-
-    public var id: String { rawValue }
-    public var icon: String {
-        switch self {
-        case .boat: return "🛥️"
-        case .jetski: return "🚤"
-        case .shore: return "🚩"
-        }
-    }
-    public var name: String {
-        switch self {
-        case .boat: return "Boat"
-        case .jetski: return "Jet ski"
-        case .shore: return "Shore spotter"
-        }
-    }
+/// One icon for every escort (Dustin 2026-12-06: a name and an icon, no kinds).
+public enum EscortIcon {
+    public static let icon = "🛥️"
 }
 
 extension LiveFeed {
@@ -33,7 +18,7 @@ extension LiveFeed {
         /// Who's sharing it: a rider's name, or a device's made-up guest name.
         public var name: String
         public var session: String
-        public var kind: String
+        /// The escort's name, if it gave one.
         public var label: String?
         /// The riders they're with ("for" in the feed).
         public var riders: [String]?
@@ -41,11 +26,11 @@ extension LiveFeed {
         /// [t, lat, lon, spd], oldest first. Emptied once taken in (trimmed).
         public var points: [[Double?]]
 
-        enum CodingKeys: String, CodingKey { case name, session, kind, label, riders = "for", last, points }
+        enum CodingKeys: String, CodingKey { case name, session, label, riders = "for", last, points }
 
-        public var icon: String { EscortKind(rawValue: kind)?.icon ?? "⚓" }
-        /// "Walter's boat", else the kind and who's sharing it: "Boat · Swift-honu".
-        public var title: String { label ?? "\(EscortKind(rawValue: kind)?.name ?? "Escort") · \(name.capitalized)" }
+        public var icon: String { EscortIcon.icon }
+        /// Its name ("Walter's boat"), else who's sharing it: "Escort · Swift-honu".
+        public var title: String { label ?? "Escort · \(name.capitalized)" }
         /// "with Dustin, Walter", or nil.
         public var with: String? {
             guard let r = riders, !r.isEmpty else { return nil }
@@ -145,14 +130,13 @@ extension LiveTrails {
 
 /// What an escort's batch says about it (POST /v1/live `escort`).
 public struct EscortInfo: Codable, Sendable, Equatable {
-    public var kind: String
+    /// The escort's name.
     public var label: String?
     public var riders: [String]
 
-    enum CodingKeys: String, CodingKey { case kind, label, riders = "for" }
+    enum CodingKeys: String, CodingKey { case label, riders = "for" }
 
-    public init(kind: EscortKind, label: String?, riders: [String]) {
-        self.kind = kind.rawValue
+    public init(label: String?, riders: [String]) {
         let l = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.label = l.isEmpty ? nil : String(l.prefix(40))
         self.riders = riders
@@ -160,7 +144,6 @@ public struct EscortInfo: Codable, Sendable, Equatable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(kind, forKey: .kind)
         try c.encode(label, forKey: .label)  // null, not left out
         try c.encode(riders, forKey: .riders)
     }

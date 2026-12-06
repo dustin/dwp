@@ -26,11 +26,11 @@ const QUIET_S = 60; // no point for this long: "no signal"
 const COLORS = ['#3b82f6', '#e8743b', '#22c55e', '#a855f7', '#eab308', '#ec4899', '#14b8a6', '#f43f5e'];
 const ME_COLOR = '#0ea5e9';
 const ESCORT_COLOR = '#cbd5e1';
-export const ESCORT_KINDS = { boat: { icon: '🛥️', name: 'Boat' }, jetski: { icon: '🚤', name: 'Jet ski' }, shore: { icon: '🚩', name: 'Shore spotter' } };
+// One icon for every escort (Dustin 2026-12-06: a name and an icon, no kinds).
+export const ESCORT_ICON = '🛥️';
 
-// "Walter's boat", else the kind and who's sharing it: "Boat · swift-honu".
-export const escortTitle = (e, names = new Map()) =>
-  e.label ?? `${ESCORT_KINDS[e.kind]?.name ?? 'Escort'} · ${names.get(e.name) ?? e.name}`;
+// Its name ("Walter's boat"), else who's sharing it: "Escort · swift-honu".
+export const escortTitle = (e, names = new Map()) => e.label ?? `Escort · ${names.get(e.name) ?? e.name}`;
 // "with Dustin, Walter", or null.
 export const escortFor = (e, names = new Map()) =>
   e.for?.length ? `with ${e.for.map(r => names.get(r) ?? r).join(', ')}` : null;
@@ -378,7 +378,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       seenE.add(e.session);
       let s = escorts.get(e.session);
       if (!s) {
-        const el = html`<div class="live-escort"><b>${ESCORT_KINDS[e.kind]?.icon ?? '⚓'}</b><span></span></div>`;
+        const el = html`<div class="live-escort"><b>${ESCORT_ICON}</b><span></span></div>`;
         s = { points: new Map(), marker: new mapboxgl.Marker({ element: el, anchor: 'center' }) };
         escorts.set(e.session, s);
       }
@@ -492,11 +492,11 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   }
 
   function escortCard(s, last) {
-    const e = s.escort, kind = ESCORT_KINDS[e.kind];
+    const e = s.escort;
     const where = me ? `${metres(distance(me, last))} ${compass(bearing(me, last))} of you` : null;
     const sub = [place(last), `${ago(serverNow - last.t)} ago`].filter(Boolean).join(' · ');
     const el = html`<div class="live-card escort" style="--c:${ESCORT_COLOR}">
-      <div class="live-name"><span>${kind?.icon ?? '⚓'}</span><b>${escortTitle(e, names)}</b>
+      <div class="live-name"><span>${ESCORT_ICON}</span><b>${escortTitle(e, names)}</b>
         <span class="muted live-sub" title=${sub}>${sub}</span></div>
       ${escortFor(e, names) ? html`<div class="muted">${escortFor(e, names)}</div>` : ''}
       ${where ? html`<div class="muted">${where}</div>` : ''}

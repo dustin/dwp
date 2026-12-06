@@ -84,7 +84,7 @@ class PushTest(unittest.TestCase):
 
     def test_escorts_never_notify(self):
         self.register(self.fan)
-        self.live(self.walter, range(0, 10), escort={"kind": "boat", "label": None, "for": []}, ended=True)
+        self.live(self.walter, range(0, 10), escort={"label": None, "for": []}, ended=True)
         self.tick(T0 + 20 + ap.RESTART)
         self.assertEqual(self.sent, [])
 

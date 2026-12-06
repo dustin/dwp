@@ -158,7 +158,6 @@ struct EscortView: View {
                         }
                         if let p = e.place { Text(p).font(.footnote).multilineTextAlignment(.center) }
                         if let w = e.escort.with { Text(w).font(.footnote.bold()).multilineTextAlignment(.center) }
-                        Text(EscortKind(rawValue: e.escort.kind)?.name ?? "Escort").font(.caption2).foregroundStyle(.secondary)
                     }
                 }
             } else {

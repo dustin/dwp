@@ -67,7 +67,7 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import pro.downwind.wear.feed.Compass
-import pro.downwind.wear.feed.EscortKind
+import pro.downwind.wear.feed.ESCORT_ICON
 import pro.downwind.wear.feed.EscortTrail
 import pro.downwind.wear.feed.escortsShown
 import pro.downwind.wear.feed.Geo
@@ -201,7 +201,7 @@ private fun escortJson(escorts: List<EscortTrail>): Pair<String, String> {
                 add(
                     buildJsonObject {
                         put("type", "Feature")
-                        putJsonObject("properties") { put("icon", "escort-" + (EscortKind.of(e.escort.kind)?.id ?: "boat")) }
+                        putJsonObject("properties") { put("icon", "escort") }
                         putJsonObject("geometry") {
                             put("type", "Point")
                             putJsonArray("coordinates") { add(JsonPrimitive(p.lon)); add(JsonPrimitive(p.lat)) }
@@ -319,7 +319,7 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
                     style.addSource(GeoJsonSource("escort-tails", """{"type":"FeatureCollection","features":[]}"""))
                     style.addSource(GeoJsonSource("escorts", """{"type":"FeatureCollection","features":[]}"""))
                     val px = (28 * context.resources.displayMetrics.density).toInt()
-                    EscortKind.entries.forEach { k -> style.addImage("escort-" + k.id, emojiBitmap(k.icon, px)) }
+                    style.addImage("escort", emojiBitmap(ESCORT_ICON, px))
                     style.addLayer(
                         LineLayer("trails-casing", "trails").withProperties(
                             PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(6f),

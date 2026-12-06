@@ -6,8 +6,8 @@ import SwiftUI
 /// shore shares where they are, so riders and followers can see them on
 /// the live map, the radar and Who's out. Started from the live map; it
 /// records nothing and uploads nothing. Every 10 s the points since the
-/// last batch that got through go to POST /v1/live with `escort` {kind,
-/// label, for}, signed like a run's; ones that don't get through go with
+/// last batch that got through go to POST /v1/live with `escort` {label
+/// (its name), for}, signed like a run's; ones that don't get through go with
 /// the next. Location as the phone's run recorder gets it
 /// (CLLocationUpdate.liveUpdates under a CLBackgroundActivitySession), so
 /// it carries on with the screen locked. Stops by itself after `maxTime`.
@@ -155,13 +155,12 @@ final class EscortSender: ObservableObject {
     }
 }
 
-/// Starting escort mode, or changing it: what kind, a label, and which of
+/// Starting escort mode, or changing it: its name, and which of
 /// the riders out now they're with (none is fine).
 struct EscortSetupView: View {
     @ObservedObject private var escort = EscortSender.shared
     @ObservedObject private var out = WhosOut.shared
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("escortKind") private var kind = EscortKind.boat.rawValue
     @AppStorage("escortLabel") private var label = ""
     @State private var with = Set<String>()
 
@@ -169,11 +168,7 @@ struct EscortSetupView: View {
         let riders = out.trails.shown.filter { !$0.finished && !$0.isReplay }.map(\.rider)
         Form {
             Section {
-                Picker("Kind", selection: $kind) {
-                    ForEach(EscortKind.allCases) { k in Text("\(k.icon) \(k.name)").tag(k.rawValue) }
-                }
-                .pickerStyle(.segmented)
-                TextField("Label (optional), e.g. Walter's boat", text: $label)
+                TextField("Name, e.g. Walter's boat", text: $label)
                     .textInputAutocapitalization(.words)
             } footer: {
                 Text("Riders and followers see where you are on the live map and the radar until you stop, or for 4 hours.")
@@ -209,7 +204,7 @@ struct EscortSetupView: View {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
                 Button(escort.on ? "Save" : "Start") {
-                    let info = EscortInfo(kind: EscortKind(rawValue: kind) ?? .boat, label: label,
+                    let info = EscortInfo(label: label,
                                           riders: with.sorted())
                     if escort.on { escort.update(info) } else { escort.start(info) }
                     dismiss()
@@ -231,9 +226,9 @@ struct EscortBar: View {
         Group {
             if let info = escort.info {
                 HStack(spacing: 8) {
-                    Text(EscortKind(rawValue: info.kind)?.icon ?? "⚓")
+                    Text(EscortIcon.icon)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text("Sharing as \(info.label ?? EscortKind(rawValue: info.kind)?.name ?? "escort")")
+                        Text("Sharing as \(info.label ?? "an escort")")
                             .font(.subheadline.bold()).lineLimit(1)
                         Text(status).font(.caption).foregroundStyle(escort.failing != nil ? .orange : .secondary)
                             .lineLimit(1)
@@ -245,7 +240,7 @@ struct EscortBar: View {
                 }
             } else if recorder.phase != .running && recorder.phase != .saving {
                 Button { setup = true } label: {
-                    Label("Be an escort (boat, jet ski, shore)", systemImage: "ferry")
+                    Label("Be an escort", systemImage: "ferry")
                         .font(.caption)
                 }
                 if let why = escort.refused {
