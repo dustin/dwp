@@ -328,7 +328,9 @@ final class NotificationRelay: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        let rider = info["kind"] != nil ? info["rider"] as? String : nil  // a live run (LiveAlerts)
+        let kind = info["kind"] as? String
+        // a live run (LiveAlerts); a plan (going) has no live map, so it just opens the app
+        let rider = kind != nil && kind != "going" && kind != "not-going" ? info["rider"] as? String : nil
         let upload = info["upload"] as? String
         let export = info["kind"] as? String == "export"
         DispatchQueue.main.async {

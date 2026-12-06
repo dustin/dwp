@@ -42,11 +42,13 @@ final class LiveAlerts: ObservableObject {
         var messages = false
         /// Urgent quick messages ("Need help") from anyone: on unless turned off.
         var help = true
+        /// Riders saying they're going to a run (and moving or taking it back).
+        var going = false
 
         /// Anything to register for.
-        var on: Bool { started || ended || messages || help || arriving > 0 }
+        var on: Bool { started || ended || messages || help || going || arriving > 0 }
         /// Following riders (the Riders choice applies).
-        var follows: Bool { started || ended || messages || arriving > 0 }
+        var follows: Bool { started || ended || messages || going || arriving > 0 }
 
         init() {}
 
@@ -62,6 +64,7 @@ final class LiveAlerts: ObservableObject {
             arriving = try c.decodeIfPresent(Int.self, forKey: .arriving) ?? 0
             messages = try c.decodeIfPresent(Bool.self, forKey: .messages) ?? false
             help = try c.decodeIfPresent(Bool.self, forKey: .help) ?? true
+            going = try c.decodeIfPresent(Bool.self, forKey: .going) ?? false
         }
     }
 
@@ -242,7 +245,8 @@ final class LiveAlerts: ObservableObject {
         let req = PushRegistration(key: id.publicKey, platform: platform, app: Bundle.main.bundleIdentifier ?? "",
                                    token: want.token, riders: prefs.everyone ? nil : prefs.riders,
                                    started: prefs.started, ended: prefs.ended, messages: prefs.messages,
-                                   help: prefs.help, replays: prefs.replays, guests: prefs.guests, arriving: prefs.arriving)
+                                   help: prefs.help, replays: prefs.replays, guests: prefs.guests, arriving: prefs.arriving,
+                                   going: prefs.going)
         guard let body = try? JSONEncoder().encode(req), let sig = try? id.key.signature(for: body) else { return }
         var r = URLRequest(url: Self.api)
         r.httpMethod = "POST"
@@ -283,6 +287,7 @@ private struct PushRegistration: Encodable {
     var replays: Bool
     var guests: Bool
     var arriving: Int
+    var going: Bool
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -298,7 +303,8 @@ private struct PushRegistration: Encodable {
         try c.encode(replays, forKey: .replays)
         try c.encode(guests, forKey: .guests)
         try c.encode(arriving, forKey: .arriving)
+        try c.encode(going, forKey: .going)
     }
 
-    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, messages, help, replays, guests, arriving }
+    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, messages, help, replays, guests, arriving, going }
 }

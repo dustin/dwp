@@ -17,6 +17,7 @@ struct LiveAlertsView: View {
     @ObservedObject private var alerts = LiveAlerts.shared
 
     var body: some View {
+        Toggle("When someone says they're going", isOn: $alerts.prefs.going)
         Toggle("When someone starts a run", isOn: $alerts.prefs.started)
         Toggle("When they finish", isOn: $alerts.prefs.ended)
         Toggle("Their messages from the water", isOn: $alerts.prefs.messages)

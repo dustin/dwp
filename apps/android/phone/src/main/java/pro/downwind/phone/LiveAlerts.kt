@@ -75,8 +75,10 @@ object LiveAlerts {
         val guests: Boolean = false,
         /** Minutes: a rider that close to their destination notifies (#67); 0 off. */
         val arriving: Int = 0,
+        /** Riders saying they're going to a run (and moving or taking it back). */
+        val going: Boolean = false,
     ) {
-        val on: Boolean get() = started || ended || arriving > 0
+        val on: Boolean get() = started || ended || going || arriving > 0
     }
 
     /** What dwp-api last took: resend only when it changes. */
@@ -196,6 +198,7 @@ object LiveAlerts {
                 put("replays", p.replays)
                 put("guests", p.guests)
                 put("arriving", p.arriving)
+                put("going", p.going)
             }.toString().toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT)
             when (r?.status) {
@@ -216,8 +219,10 @@ object LiveAlerts {
         val session = data["session"] ?: return
         val rider = data["rider"] ?: return
         val onWatch = runBlocking { withTimeoutOrNull(5_000) { toWatch(c, data) } } ?: false
+        // A plan (going) has no live map: the tap just opens the app.
+        val plan = data["kind"] == "going" || data["kind"] == "not-going"
         val open = Intent(c, MainActivity::class.java)
-            .putExtra(EXTRA_RIDER, rider)
+            .apply { if (!plan) putExtra(EXTRA_RIDER, rider) }
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val n = Notification.Builder(c, CHANNEL)
             .setSmallIcon(R.drawable.ic_wind)

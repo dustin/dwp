@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import app_live as lv  # noqa: E402
@@ -11,7 +12,7 @@ import app_push as ap  # noqa: E402
 import run_events as rv  # noqa: E402
 from test_app_live import T0, batch  # noqa: E402
 from test_app_uploads import link, signed  # noqa: E402
-from test_run_events import Device  # noqa: E402
+from test_run_events import NOW, Device  # noqa: E402
 
 TOKEN = "ab" * 32
 S1 = "6B1D2C3E-1111-4222-8333-000000000001"
@@ -50,7 +51,8 @@ class PushTest(unittest.TestCase):
     def test_register_and_unregister(self):
         self.assertEqual(self.register(self.fan, riders=["Walter"]),
                          {"ok": True, "riders": ["walter"], "started": True, "ended": True, "messages": False,
-                          "help": True, "replays": False, "guests": False, "arriving": 0})
+                          "help": True, "replays": False, "guests": False, "arriving": 0,
+                          "going": False})
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 1)
         self.register(self.fan, token=None)
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
@@ -58,6 +60,85 @@ class PushTest(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 1)
         self.register(self.fan, started=False, ended=False, help=False)
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 0)
+
+    def plan(self, dev, cmd, at=None, after=0, run="2026-12-01/kihei/14"):
+        ev = dev.ev(cmd, run, **({"at": at} if at else {}))
+        rv.accept(self.db, *dev.batch(ev), now=NOW + timedelta(seconds=after))
+
+    def going_fans(self, **kw):
+        self.register(self.fan, started=False, ended=False, going=True, **kw)
+        return rv.person_of(self.fan.key)[0]
+
+    def test_going_notifies_after_it_settles(self):
+        fan = self.going_fans()
+        self.register(self.walter, going=True)
+        self.register(self.dustin)  # going off
+        self.plan(self.walter, "going", "14:30")
+        self.tick(T0 + 10)
+        self.assertEqual(self.sent, [])  # not settled yet
+        self.tick(T0 + ap.SETTLE + 1)
+        self.assertEqual(self.sent, [(fan, "Walter is going to Kīhei at 14:30")])
+        self.tick(T0 + ap.SETTLE + 30)
+        self.assertEqual(self.sent, [])  # once
+
+    def test_moved_and_taken_back(self):
+        fan = self.going_fans()
+        self.plan(self.walter, "going", "14:30")
+        self.tick(T0 + ap.SETTLE + 1)
+        self.plan(self.walter, "going", "15:00", after=100)
+        self.tick(T0 + 100 + ap.SETTLE + 1)
+        self.assertEqual(self.sent, [(fan, "Walter is going to Kīhei now at 15:00")])
+        self.plan(self.walter, "not-going", after=200)
+        self.tick(T0 + 200 + ap.SETTLE + 1)
+        self.assertEqual(self.sent, [(fan, "Walter isn't going to Kīhei at 15:00 anymore")])
+
+    def test_quick_undo_sends_nothing(self):
+        self.going_fans()
+        self.plan(self.walter, "going", "14:30")
+        self.plan(self.walter, "not-going", after=5)
+        self.assertEqual(self.tick(T0 + ap.SETTLE + 10)[0][2], 0)
+        self.assertEqual(self.sent, [])
+
+    def test_second_device_same_plan_is_quiet(self):
+        self.going_fans()
+        watch = Device()
+        link(self.db, watch, "walter")
+        self.plan(self.walter, "going", "14:30")
+        self.tick(T0 + ap.SETTLE + 1)
+        self.plan(watch, "going", "14:30", after=100)
+        self.tick(T0 + 100 + ap.SETTLE + 1)
+        self.assertEqual(self.sent, [])
+
+    def test_going_body_names_the_others(self):
+        self.going_fans()
+        sent = []
+        self.plan(self.dustin, "going", "14:00")
+        self.plan(self.fan, "going", "14:30")  # unlinked: one more
+        self.plan(self.walter, "going", "14:30", after=100)
+        ap.tick(self.db, lambda d, m: sent.append(m) or "ok", now=T0 + 100 + ap.SETTLE + 1)
+        self.assertEqual([m["body"] for m in sent if m["title"].startswith("Walter")],
+                         ["Also going: Dustin and 1 more."])
+        self.assertEqual(sent[-1]["data"]["url"], "https://downwind.pro/kihei.html")
+
+    def test_going_follows_riders_hidden_and_start_time(self):
+        self.going_fans(riders=["dustin"])
+        self.plan(self.walter, "going", "14:30")
+        self.tick(T0 + ap.SETTLE + 1)
+        self.assertEqual(self.sent, [])
+        self.going_fans()
+        rv.change(self.db, rv.person_of(self.dustin.key)[0], "hide", now=NOW)
+        self.plan(self.dustin, "going", "14:30")
+        self.tick(T0 + ap.SETTLE + 1)
+        self.assertEqual(self.sent, [])
+        self.plan(self.walter, "going", "08:30", run="2026-12-01/kihei/08", after=100)
+        self.tick(T0 + 3600)  # 09:00, the run has started
+        self.assertEqual(self.sent, [])
+
+    def test_going_tomorrow_says_so(self):
+        fan = self.going_fans()
+        self.plan(self.walter, "going", "07:00", run="2026-12-02/maliko/07")
+        self.tick(T0 + ap.SETTLE + 1)
+        self.assertEqual(self.sent, [(fan, "Walter is going to Maliko tomorrow at 07:00")])
 
     def test_register_refuses(self):
         for bad in ({"platform": "fax"}, {"app": "com.example"}, {"token": "not hex!"}, {"riders": "some"}):

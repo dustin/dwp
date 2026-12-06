@@ -124,9 +124,12 @@ final class WatchNotifications: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let live = response.notification.request.content.userInfo["kind"] != nil
+        let info = response.notification.request.content.userInfo
+        let kind = info["kind"] as? String
+        // a plan (going) opens its spot's page, a live run Out now
+        let page = kind == "going" || kind == "not-going" ? info["spot"] as? String : kind != nil ? "out" : nil
         DispatchQueue.main.async {
-            if live { MainActor.assumeIsolated { WatchNotifications.opened.page = "out" } }
+            if let page { MainActor.assumeIsolated { WatchNotifications.opened.page = page } }
             completionHandler()
         }
     }

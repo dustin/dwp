@@ -46,6 +46,7 @@ fun LiveAlertsCard() {
     LaunchedEffect(p.on, p.everyone) { if (p.on && !p.everyone) LiveAlerts.loadRiders() }
 
     Text("NOTIFY ME", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
+    Toggle("When someone says they're going", p.going) { v -> set { it.copy(going = v) } }
     Toggle("When someone starts a run", p.started) { v -> set { it.copy(started = v) } }
     Toggle("When they finish", p.ended) { v -> set { it.copy(ended = v) } }
     // When they're nearly there (#67): a tap steps through the choices.
