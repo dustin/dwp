@@ -2,11 +2,11 @@
 """Import runs (and kick Drive syncs) from a Matrix room.
 
     ./matrix-bot --homeserver sallings.org --room '!abc:sallings.org' \
-        --user @dustin:sallings.org=dustin --user @walter:matrix.org=walter
+        --mqtt bee1:1883
 
 Listens in each --room (repeatable), and in rooms it's invited to once a
 room admin ✅s its question about the invite in the first room, to the
-Matrix users --user maps to riders (and to anyone for !conditions and !help). Room admins (power level 100, read
+Matrix users the riders table maps to riders (riders.matrix) (and to anyone for !conditions and !help). Room admins (power level 100, read
 from the room each time) can act for any rider and publish:
 
   * a .gpx file, captioned with a foil ("585"), is imported with add-run
@@ -219,7 +219,8 @@ HELP_ADMIN = [
     ("!ask walter ...", "ask about (or change) another rider's runs"),
     ("!export walter", "a zip of another rider's data"),
 ]
-# Commands only --user riders can run; anyone else gets a 🚫.
+# Commands only riders (riders.matrix) can run; anyone else gets a 🚫.
+USERS_EVERY = 300  # seconds between reads of riders.matrix
 RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!glitch", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export"}
 # The apps' people (bot/app_people.py), room admins only. Full names only,
 # not in COMMANDS, so short forms like !l (last) and !p (publish) still work.
@@ -896,6 +897,7 @@ class Bot:
         self.images = {}  # (buoy, reading epoch) -> (mxc, size): see conditions
         self.frames = {}  # cam reading time -> (mxc, size): see send_cam_frame
         self.status_at = 0
+        self.users, self.users_at = {}, 0  # riders.matrix -> rider: see rider_of
         self.status, self.edited = {}, {}  # room -> its pinned line, when it was last edited
         self.asks = {}  # preview event id -> a change waiting for ✅: see ask_runs
         self.deletes = {}  # !delete question event id -> the run a 👍 deletes
@@ -1449,7 +1451,7 @@ class Bot:
         eid, sender = ev["event_id"], ev["sender"]
         if self.answer_request(room, ev):
             return
-        rider = self.args.users.get(sender)
+        rider = self.rider_of(sender)
         text = unalias(c.get("body", "").strip()) if c.get("msgtype") == "m.text" else ""
         hits = ambiguous(text)
         if hits:
@@ -1846,7 +1848,7 @@ class Bot:
         if time.time() - d["at"] > ASK_TTL:
             del self.deletes[qid]
             self.mx.notice(room, "That's too old now; !delete it again.", reply_to=qid)
-        elif self.args.users.get(sender) == d["rider"] or self.room_admin(room, sender):
+        elif self.rider_of(sender) == d["rider"] or self.room_admin(room, sender):
             del self.deletes[qid]
             delete_run(self.mx, room, qid, d["dwid"], d["rider"], sender)
         return True
@@ -1902,6 +1904,19 @@ class Bot:
         if words and words[0] in self.riders():
             return words.pop(0), None
         return (None if words else rider), None
+
+    def rider_of(self, sender):
+        """The rider a Matrix user is (riders.matrix), or None. Read again
+        every few minutes; the last good read stands if the database is
+        out of reach."""
+        if time.time() - self.users_at > USERS_EVERY:
+            try:
+                self.users = {r["matrix"]: r["rider"] for r in query(
+                    "select matrix, rider from riders where matrix is not null")}
+                self.users_at = time.time()
+            except Exception as e:
+                log(f"reading riders.matrix failed: {e!r}")
+        return self.users.get(sender)
 
     def riders(self):
         """Every rider: the riders table, the one list of riders."""
@@ -1974,9 +1989,8 @@ def main(argv=None):
                     help="room id, e.g. !abc:matrix.org (repeatable; run alerts and "
                          "the pinned conditions go to every room). Invites to other "
                          "rooms are asked about in the first; a room admin's ✅ joins")
-    ap.add_argument("--user", action="append", required=True, metavar="MXID=RIDER",
-                    help="a Matrix user it listens to, and whose runs their GPX files "
-                         "are, e.g. @dustin:sallings.org=dustin (repeatable)")
+    ap.add_argument("--user", action="append", default=[], metavar="MXID=RIDER",
+                    help=argparse.SUPPRESS)  # ignored: riders.matrix decides now
     ap.add_argument("--admin", action="append", default=[], metavar="MXID",
                     help=argparse.SUPPRESS)  # ignored: room power levels decide now
     ap.add_argument("--token-file", default="~/.config/dwp/matrix-token",
@@ -1995,13 +2009,6 @@ def main(argv=None):
     ap.add_argument("--export-link", metavar="URL",
                     help="the same place as everyone else reaches it, e.g. https://copyparty.sallings.org/export/")
     args = ap.parse_args(argv)
-    args.users = {}
-    for u in args.user:
-        mxid, _, rider = u.partition("=")
-        if not mxid.startswith("@") or not RIDER.fullmatch(rider):
-            ap.error(f"--user wants @someone:server=rider, not {u}")
-        args.users[mxid] = rider
-
     with open(os.path.expanduser(args.token_file)) as fh:
         mx = Matrix(client_url(args.homeserver), fh.read().strip())
     state_dir = args.state_dir = os.path.expanduser(args.state_dir)
@@ -2021,7 +2028,8 @@ def main(argv=None):
             threading.Thread(target=write_live, args=(WEATHER,), name="live", daemon=True).start()
 
     me = mx.call("GET", "/_matrix/client/v3/account/whoami")["user_id"]
-    log(f"{me} listening to {', '.join(args.users)} in {', '.join(args.room)}")
+    bot.rider_of(me)  # loads riders.matrix
+    log(f"{me} listening to {', '.join(bot.users) or 'nobody yet (riders.matrix)'} in {', '.join(args.room)}")
     log(f"also in {', '.join(bot.rooms[len(args.room):]) or 'no rooms by invite'}")
     since = load_state(state)
     first = since is None

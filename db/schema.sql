@@ -39,7 +39,8 @@ CREATE TABLE riders(
   hub BOOLEAN,
   versus BOOLEAN,
   compare BOOLEAN,
-  together BOOLEAN
+  together BOOLEAN,
+  matrix VARCHAR -- their Matrix user id (@dustin:sallings.org): the bot imports their GPX files as this rider
 );
 
 CREATE TABLE dwlist(

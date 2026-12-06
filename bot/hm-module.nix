@@ -9,8 +9,6 @@
 #     enable = true;
 #     homeserver = "sallings.org";
 #     rooms = [ "!abc:sallings.org" ];
-#     users."@dustin:sallings.org" = "dustin";
-#     users."@walter:matrix.org" = "walter";
 #     tokenFile = config.sops.secrets.dwp-matrix-token.path;
 #   };
 #
@@ -39,8 +37,7 @@ let
   ++ lib.optional (!cfg.live) "--no-live"
   ++ lib.optionals (cfg.ollama != null) [ "--ollama" cfg.ollama ]
   ++ lib.optionals (cfg.exportUpload != null) [ "--export-upload" cfg.exportUpload "--export-link" cfg.exportLink ]
-  ++ lib.concatMap (room: [ "--room" room ]) (lib.optional (cfg.room != null) cfg.room ++ cfg.rooms)
-  ++ lib.concatLists (lib.mapAttrsToList (mxid: rider: [ "--user" "${mxid}=${rider}" ]) cfg.users);
+  ++ lib.concatMap (room: [ "--room" room ]) (lib.optional (cfg.room != null) cfg.room ++ cfg.rooms);
   # The bot's publishes ask publishd on the same broker it reads weather
   # from (on macOS a launchd agent may only reach it by a Tailscale name).
   publishEnv = lib.optionalAttrs (cfg.mqtt != "") { DWP_MQTT = cfg.mqtt; }
@@ -80,8 +77,8 @@ in
     };
     users = mkOption {
       type = types.attrsOf types.str;
-      example = { "@dustin:sallings.org" = "dustin"; };
-      description = "Matrix users the bot listens to, each mapped to the rider their GPX files import as.";
+      default = { };
+      description = "Ignored: which rider a Matrix user is comes from the riders table (riders.matrix) now.";
     };
     mqtt = mkOption {
       type = types.str;
