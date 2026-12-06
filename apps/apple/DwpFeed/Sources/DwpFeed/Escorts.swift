@@ -12,7 +12,7 @@ import Foundation
 /// a name and an icon of their choice); `icon` when it picked none.
 public enum EscortIcon {
     public static let icon = "🛥️"
-    public static let choices = ["🛥️", "🚤", "⛵", "🛶", "🚣", "🏄", "🪁", "🚁", "🦺", "🚩", "📷", "🐢"]
+    public static let choices = ["🛥️", "🚤", "⛵", "🛶", "🚣", "🏄", "🪁", "🚁", "🦺", "🚩", "📷", "🐢", "🛻", "🚚", "🚐", "🚌", "🚙", "🚗"]
 }
 
 extension LiveFeed {

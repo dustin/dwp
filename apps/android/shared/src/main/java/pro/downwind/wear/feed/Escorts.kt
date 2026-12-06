@@ -15,7 +15,7 @@ import kotlinx.serialization.Serializable
 const val ESCORT_ICON = "🛥️"
 
 /** The icons an escort picks from when it starts. */
-val ESCORT_ICONS = listOf("🛥️", "🚤", "⛵", "🛶", "🚣", "🏄", "🪁", "🚁", "🦺", "🚩", "📷", "🐢")
+val ESCORT_ICONS = listOf("🛥️", "🚤", "⛵", "🛶", "🚣", "🏄", "🪁", "🚁", "🦺", "🚩", "📷", "🐢", "🛻", "🚚", "🚐", "🚌", "🚙", "🚗")
 
 @Serializable
 data class Escort(
