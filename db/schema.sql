@@ -34,7 +34,7 @@ CREATE TABLE beaches(
 -- (compare.html) and together (shown beside other riders on a ride they
 -- shared; db/export-lists.sql leaves the rider out of together.csv).
 CREATE TABLE riders(
-  rider VARCHAR, -- dwlist.rider
+  rider VARCHAR PRIMARY KEY, -- the list of riders: every dwlist.rider is one
   "name" VARCHAR, -- as the site shows it; null capitalizes the slug
   hub BOOLEAN,
   versus BOOLEAN,

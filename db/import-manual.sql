@@ -25,6 +25,8 @@ use dwp;
 begin;
 
 SET VARIABLE rider = 'dustin';   -- whose run this is (dwlist.rider)
+SELECT error('no rider ' || getvariable('rider') || ' in the riders table; add them first')
+WHERE NOT EXISTS (SELECT 1 FROM riders WHERE rider = getvariable('rider'));
 
 -- Max HR normally comes from the track, so dwlist has had nowhere to keep it.
 ALTER TABLE dwlist ADD COLUMN IF NOT EXISTS max_hr DOUBLE;

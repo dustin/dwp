@@ -708,11 +708,13 @@ def list_fingerprints(riders_rows, runs, tracks):
     riders_fp = digest([json.dumps(r, sort_keys=True) for r in riders_rows])
     all_runs = digest([r["h"] for r in runs])
     by_rider, tracks_by_rider = {}, {}
-    # Every rider in the riders table has lists, empty until their first run.
+    # Every rider in the riders table (the list of riders) has lists, empty
+    # until their first run.
     for r in riders_rows:
         by_rider.setdefault(r["rider"], [])
     for r in runs:
-        by_rider.setdefault(r["rider"], []).append(r["h"])
+        if r["rider"] in by_rider:
+            by_rider[r["rider"]].append(r["h"])
     for r in tracks:
         tracks_by_rider.setdefault(r["rider"], []).append(f"{r['dwid']}:{r['fp']}")
     # RIDERS_CSV changes with riders_sql's columns, so a new format goes out.
@@ -932,27 +934,26 @@ def list_bucket():
     return out
 
 
-RIDERS_CSV = "v2: every riders row, runs count"
+RIDERS_CSV = "v3: the riders table, runs count"
 
 
 def riders_sql(path):
     """CLI script writing runs/riders.csv to path: every rider in the riders
-    table and everyone with runs, those with runs first in the order they
-    started, with their riders row (blank where they have none) and how
-    many runs they have (0 for a new rider)."""
+    table, those with runs first in the order they started, with how many
+    runs they have (0 for a new rider)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return to_csv(path) + """
   with d as (select rider, min(ts) as first_ts, count(*) as runs
              from dwlist where rider is not null group by rider)
   select rider, r.name, r.hub, r.versus, r.compare, r.together, coalesce(d.runs, 0) as runs
-  from d full join riders r using (rider)
+  from riders r left join d using (rider)
   order by d.first_ts nulls last, rider;""" + CSV_END
 
 
 def riders():
-    """Every rider with lists: the riders table and everyone with runs."""
+    """Every rider with lists: the riders table."""
     return sorted(r["rider"] for r in duckdb(
-        "select rider from riders union select distinct rider from dwlist where rider is not null;",
+        "select rider from riders;",
         json_out=True, what="riders")
         if RIDER.fullmatch(r["rider"]))
 

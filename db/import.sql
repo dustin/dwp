@@ -12,6 +12,9 @@ begin;
 SET VARIABLE rider = CASE
   WHEN coalesce(getenv('DWP_RIDER'), '') = ''
     THEN error('set DWP_RIDER to the rider, e.g. DWP_RIDER=dustin')
+  -- The riders table is the list of riders: add a row there first.
+  WHEN NOT EXISTS (SELECT 1 FROM riders WHERE rider = getenv('DWP_RIDER'))
+    THEN error('no rider ' || getenv('DWP_RIDER') || ' in the riders table; add them first')
   ELSE getenv('DWP_RIDER')
 END;
 SET VARIABLE csv_path = coalesce(nullif(getenv('DWP_CSV'), ''), '/tmp/activity.csv');

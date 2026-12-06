@@ -120,8 +120,8 @@ const FLAGS = ['hub', 'versus', 'compare', 'together'];
 let ridersP = null;
 export function fetchRiders() {
   ridersP ??= d3.csv(`https://${DATAHOST}/runs/riders.csv`, d3.autoType)
-    // Until the first publish with the riders table.
-    .catch(() => ['dustin', 'walter', 'jeff'].map(rider => ({ rider })))
+    // Nobody when it can't be read, so pages still draw.
+    .catch(() => [])
     .then(rows => rows.map(r => ({
       rider: r.rider,
       name: r.name || r.rider[0].toUpperCase() + r.rider.slice(1),

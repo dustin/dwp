@@ -27,7 +27,9 @@ const STYLE = `
 // riders.csv, or a rider it doesn't list yet) the rider's own runs.csv:
 // empty is a rider with no runs, missing is no rider.
 async function state() {
-  const riders = await fetchRiders().catch(() => []);
+  const riders = await fetchRiders();
+  // riders.csv unreadable: say nothing rather than call anyone unknown.
+  if (!riders.length) return {kind: 'runs'};
   const me = riders.find(r => r.rider === rider);
   const name = me?.name ?? rider[0].toUpperCase() + rider.slice(1);
   if (me?.runs > 0) return {kind: 'runs'};

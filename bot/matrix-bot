@@ -455,7 +455,7 @@ def drive_riders():
     """Riders with an rclone remote of their own name (see db/drive-sync)."""
     ok, out = run(["rclone", "listremotes"])
     remotes = {ln.strip().rstrip(":") for ln in out.splitlines()} if ok else set()
-    return remotes & {r["rider"] for r in query("select distinct rider from dwlist")}
+    return remotes & {r["rider"] for r in query("select rider from riders")}
 
 
 def sync(mx, room, event_id, riders):
@@ -1904,11 +1904,8 @@ class Bot:
         return (None if words else rider), None
 
     def riders(self):
-        """Every rider: the users' and any others with runs in the database."""
-        return set(self.args.users.values()) | {
-            row["rider"] for row in query(
-                "select rider from riders union select distinct rider from dwlist "
-                "where rider is not null")}
+        """Every rider: the riders table, the one list of riders."""
+        return {row["rider"] for row in query("select rider from riders")}
 
     def attempt(self, room, sender, eid, path, foil, rider):
         """Import; if that fails, the file waits for another foil or !retry."""
