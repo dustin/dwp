@@ -270,7 +270,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         heartRate = rec.heartRate?.bpm, heartRateAt = rec.heartRate?.t,
         speed = rec.speed?.takeIf { rec.speedAt?.let { at -> now - at <= 5 } == true },
         max5 = rec.max5, best = rec.best, meters = rec.meters,
-        windTop = windTop, windEnd = windEnd,
+        windTop = windTop, windEnd = windEnd, eta = rec.eta,
         sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
         nearby = near.let { Nearby.rows(now, me) }, escorts = near.let { Nearby.escortRows(now) }, heading = near.heading, nearbyAt = near.at, nearbyFailing = near.failing,

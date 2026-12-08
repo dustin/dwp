@@ -11,6 +11,9 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     /// The wind station where the run starts, and the one where it ends
     /// (WindEnds). "wind" was Wind now, so saved setups keep it as Wind top.
     case windTop = "wind", windEnd
+    /// Minutes to the destination at the speed they're closing on it,
+    /// worked out on the device (Eta).
+    case eta
     case live, gps
     /// The nearest other rider out: arrow, distance, name, age (Nearby).
     case near
@@ -28,6 +31,7 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .distance: return "Distance"
         case .windTop: return "Wind top"
         case .windEnd: return "Wind end"
+        case .eta: return "Arrival"
         case .live: return "Live"
         case .gps: return "GPS"
         case .near: return "Nearest rider"
@@ -46,6 +50,7 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .distance: return "DIST"
         case .windTop: return "WIND TOP"
         case .windEnd: return "WIND END"
+        case .eta: return "ETA"
         case .live: return "LIVE"
         case .gps: return "GPS"
         case .near: return "NEAR"
@@ -215,6 +220,8 @@ public struct RunNow: Sendable {
     /// The wind at the run's top and end stations (WindEnds.winds).
     public var windTop: WindAt?
     public var windEnd: WindAt?
+    /// To the destination (Eta.of); nil with no destination.
+    public var eta: Eta?
     public var sharing: Bool
     public var liveSentAt: Date?
     public var lastFixAt: Date?
@@ -316,6 +323,13 @@ extension Slot {
                               du.label)
         case .windTop: return Self.wind(n.windTop)
         case .windEnd: return Self.wind(n.windEnd)
+        case .eta:
+            guard let e = n.eta else { return FieldShown("--", "", dim: true, note: "No destination") }
+            let (v, u) = Geo.distance(e.meters)
+            let note = "\(v) \(u) · \(e.name)"
+            guard let m = e.minutes else { return FieldShown("--", "min", dim: true, note: note) }
+            if m >= 60 { return FieldShown(String(format: "%d:%02d", m / 60, m % 60), "h", note: note) }
+            return FieldShown("\(m)", "min", note: note)
         case .live:
             guard n.sharing else { return FieldShown("Off", "") }
             guard let at = n.liveSentAt else { return FieldShown("…", "not yet", dim: true) }

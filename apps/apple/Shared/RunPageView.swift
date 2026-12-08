@@ -140,6 +140,7 @@ extension RunNow {
                        windEnd: WindAt("Wailea", avg: 14, dir: 5, age: 300),
                        sharing: true, liveSentAt: date.addingTimeInterval(-4), lastFixAt: date, accuracy: 3)
         n.heading = 312
+        n.eta = Eta(name: "Wailea", meters: 3_200, kmh: 19.2, minutes: 10)
         n.nearbyAt = date
         n.nearby = [OutRow(rider: "walter", session: "a", meters: 420, bearing: 340, age: 12),
                     OutRow(rider: "apphia", session: "b", meters: 780, bearing: 250, age: 130),

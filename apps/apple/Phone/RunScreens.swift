@@ -193,13 +193,15 @@ struct PhoneRunView: View {
         let w = WindEnds.winds(spot: h?.spot, feed: h?.spot.flatMap { store.feeds[$0] },
                                start: recorder.record?.fixes.first.map { ($0.lat, $0.lon) },
                                dest: h?.destination.map { ($0.lat, $0.lon) })
-        return RunNow(now: date, started: Date(timeIntervalSince1970: st.started),
+        var n = RunNow(now: date, started: Date(timeIntervalSince1970: st.started),
                       speed: st.speed(now: t), max5: st.max5(now: t), best: st.best, meters: st.meters,
                       windTop: w.top, windEnd: w.end,
                       sharing: recorder.live && live.refused == nil, liveSentAt: live.sentAt,
                       lastFixAt: recorder.lastFix.map { Date(timeIntervalSince1970: $0.t) },
                       accuracy: recorder.lastFix?.acc)
             .with(nearby: nearby, now: date)
+        n.eta = Eta.of(recorder.record?.fixes ?? [], dest: h?.destination)
+        return n
     }
 }
 

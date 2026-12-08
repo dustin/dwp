@@ -228,7 +228,7 @@ private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot,
         now = now, started = h?.started ?: now,
         speed = rec.speed?.takeIf { rec.speedAt?.let { at -> now - at <= 5 } == true },
         max5 = rec.max5, best = rec.best, meters = rec.meters,
-        windTop = windTop, windEnd = windEnd,
+        windTop = windTop, windEnd = windEnd, eta = rec.eta,
         sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
     )
@@ -519,7 +519,8 @@ private fun sample(): RunNow {
     val now = nowS()
     return RunNow(
         now = now, started = now - 47 * 60 - 12, heartRate = 142.0, heartRateAt = now, speed = 6.4, max5 = 8.1, best = 9.3,
-        meters = 12_400.0, windTop = WindAt("Kīhei", 21.0, 345, 120.0), windEnd = WindAt("Wailea", 16.0, 5, 300.0), sharing = true, liveSentAt = now - 4, lastFixAt = now,
+        meters = 12_400.0, windTop = WindAt("Kīhei", 21.0, 345, 120.0), windEnd = WindAt("Wailea", 16.0, 5, 300.0),
+        eta = pro.downwind.wear.feed.Eta("Wailea", 3_200.0, 19.2, 10), sharing = true, liveSentAt = now - 4, lastFixAt = now,
         accuracy = 4.0,
     )
 }

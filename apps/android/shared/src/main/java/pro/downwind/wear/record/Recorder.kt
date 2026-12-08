@@ -51,6 +51,7 @@ import pro.downwind.wear.feed.RunHeader
 import pro.downwind.wear.feed.RunRecord
 import pro.downwind.wear.feed.RunStats
 import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.Eta
 import pro.downwind.wear.feed.spotNear
 import java.io.File
 
@@ -101,6 +102,8 @@ object Recorder {
         val lastFix: Fix? = null,
         /** Where the run started (Wind top / Wind end pick their stations by it). */
         val firstFix: Fix? = null,
+        /** To the destination, from the track here (the ETA field). */
+        val eta: Eta? = null,
         val heartRate: Beat? = null,
         /** Something the rider should know (no GPS permission, low battery). */
         val problem: String? = null,
@@ -438,7 +441,7 @@ object Recorder {
                 header = header,
                 speed = stats.speed(t), speedAt = t.takeIf { last != null },
                 max5 = stats.max5(t), best = stats.best, meters = stats.meters,
-                lastFix = last, firstFix = fixes.firstOrNull(), problem = problem,
+                lastFix = last, firstFix = fixes.firstOrNull(), eta = Eta.of(fixes, header?.destination), problem = problem,
             )
         }
     }

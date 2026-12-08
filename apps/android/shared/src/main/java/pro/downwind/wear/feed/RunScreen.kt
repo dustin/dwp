@@ -24,6 +24,8 @@ enum class Field(val label: String, val short: String) {
     /** The wind station where the run starts, and the one where it ends (WindEnds). "wind" was Wind now. */
     @SerialName("wind") WIND_TOP("Wind top", "WIND TOP"),
     @SerialName("windEnd") WIND_END("Wind end", "WIND END"),
+    /** Minutes to the destination at the speed they're closing on it, worked out on the device (Eta). */
+    @SerialName("eta") ETA("Arrival", "ETA"),
     @SerialName("live") LIVE("Live", "LIVE"),
     @SerialName("gps") GPS("GPS", "GPS"),
     /** The nearest other rider out: arrow, distance, name, age (Nearby). */
@@ -109,6 +111,8 @@ data class RunNow(
     /** The wind at the run's top and end stations (WindEnds.of). */
     val windTop: WindAt? = null,
     val windEnd: WindAt? = null,
+    /** To the destination (Eta.of); null with no destination. */
+    val eta: Eta? = null,
     val sharing: Boolean = true,
     val liveSentAt: Double? = null,
     val lastFixAt: Double? = null,
@@ -166,6 +170,19 @@ fun Slot.shown(n: RunNow): FieldShown {
         )
         Field.WIND_TOP -> wind(n.windTop)
         Field.WIND_END -> wind(n.windEnd)
+        Field.ETA -> {
+            val e = n.eta
+            if (e == null) FieldShown("--", dim = true, note = "No destination")
+            else {
+                val note = "${Geo.distance(e.meters).let { (v, u) -> "$v $u" }} · ${e.name}"
+                val m = e.minutes
+                when {
+                    m == null -> FieldShown("--", "min", dim = true, note = note)
+                    m >= 60 -> FieldShown(String.format(Locale.US, "%d:%02d", m / 60, m % 60), "h", note = note)
+                    else -> FieldShown("$m", "min", note = note)
+                }
+            }
+        }
         Field.LIVE -> {
             val at = n.liveSentAt
             when {
