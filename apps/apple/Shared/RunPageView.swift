@@ -101,7 +101,7 @@ private struct Cell: View {
             // Without its unit a number has more width: let it grow.
             let fs = max(14, min(units ? size : size * 1.15, (g.size.height - (boxed ? 24 : 16)) * 0.95))
             VStack(spacing: 0) {
-                Text(slot.field.short).font(.system(size: 10, weight: .semibold)).foregroundStyle(color.opacity(0.8))
+                Text(f.label ?? slot.field.short).font(.system(size: 10, weight: .semibold)).foregroundStyle(color.opacity(0.8))
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -136,7 +136,8 @@ extension RunNow {
     /// Made-up values for the editor's preview: a fast run 42 minutes in.
     static func sample(_ date: Date = Date()) -> RunNow {
         var n = RunNow(now: date, started: date.addingTimeInterval(-(42 * 60 + 17)), heartRate: 148, heartRateAt: date,
-                       speed: 7.6, max5: 8.67, best: 9.67, meters: 12_400, windAvg: 18, windDir: 75, windAge: 120,
+                       speed: 7.6, max5: 8.67, best: 9.67, meters: 12_400, windTop: WindAt("Kīhei", avg: 18, dir: 345, age: 120),
+                       windEnd: WindAt("Wailea", avg: 14, dir: 5, age: 300),
                        sharing: true, liveSentAt: date.addingTimeInterval(-4), lastFixAt: date, accuracy: 3)
         n.heading = 312
         n.nearbyAt = date

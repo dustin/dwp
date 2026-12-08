@@ -99,6 +99,8 @@ object Recorder {
         val best: Double? = null,
         val meters: Double = 0.0,
         val lastFix: Fix? = null,
+        /** Where the run started (Wind top / Wind end pick their stations by it). */
+        val firstFix: Fix? = null,
         val heartRate: Beat? = null,
         /** Something the rider should know (no GPS permission, low battery). */
         val problem: String? = null,
@@ -436,7 +438,7 @@ object Recorder {
                 header = header,
                 speed = stats.speed(t), speedAt = t.takeIf { last != null },
                 max5 = stats.max5(t), best = stats.best, meters = stats.meters,
-                lastFix = last, problem = problem,
+                lastFix = last, firstFix = fixes.firstOrNull(), problem = problem,
             )
         }
     }

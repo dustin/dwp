@@ -76,6 +76,8 @@ import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.OutText
 import pro.downwind.wear.feed.PageLayout
+import pro.downwind.wear.feed.WindAt
+import pro.downwind.wear.feed.WindEnds
 import pro.downwind.wear.feed.RunNow
 import pro.downwind.wear.feed.RunPage
 import pro.downwind.wear.feed.RunScreen
@@ -219,13 +221,13 @@ fun StartRunScreen(onDone: () -> Unit) {
 /** What a run's fields show right now. */
 private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot, SpotFeed>, now: Double): RunNow {
     val h = rec.header
-    val lead = h?.spot?.let { feeds[it]?.lead }
+    val (windTop, windEnd) = WindEnds.winds(h?.spot, h?.spot?.let { feeds[it] }, rec.firstFix?.let { it.lat to it.lon },
+        h?.destination?.let { it.lat to it.lon }, now)
     return RunNow(
         now = now, started = h?.started ?: now,
         speed = rec.speed?.takeIf { rec.speedAt?.let { at -> now - at <= 5 } == true },
         max5 = rec.max5, best = rec.best, meters = rec.meters,
-        windAvg = lead?.avg, windDir = lead?.dir,
-        windAge = lead?.let { FeedTime.instant(it.stamp)?.let { t -> now - t.epochSecond } },
+        windTop = windTop, windEnd = windEnd,
         sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
     )
@@ -403,10 +405,11 @@ private fun PhoneCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier, 
         val byWidth = with(density) { (maxWidth / (chars * 0.62f + if (unit) 1.2f else 0f)).toSp() }
         val size = minOf(if (units) max.value else max.value * 1.15f, byHeight.value, byWidth.value).coerceAtLeast(18f).sp
         Text(
-            if (slot.field == Field.HEART_RATE) "HR (watch)" else slot.field.short,
+            if (slot.field == Field.HEART_RATE) "HR (watch)" else f.label ?: slot.field.short,
             fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.align(Alignment.TopStart),
         )
         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.Bottom) {
+            f.arrow?.let { CellArrow(it, color, with(density) { (size * 0.7f).toDp() }, Modifier.padding(bottom = (size.value * 0.15f).dp)) }
             Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
             if (unit) {
                 Text(" " + f.unit, fontSize = maxOf(15f, size.value * 0.2f).sp, color = Secondary, maxLines = 1,
@@ -515,7 +518,7 @@ private fun sample(): RunNow {
     val now = nowS()
     return RunNow(
         now = now, started = now - 47 * 60 - 12, heartRate = 142.0, heartRateAt = now, speed = 6.4, max5 = 8.1, best = 9.3,
-        meters = 12_400.0, windAvg = 21.0, windDir = 75, windAge = 120.0, sharing = true, liveSentAt = now - 4, lastFixAt = now,
+        meters = 12_400.0, windTop = WindAt("Kīhei", 21.0, 345, 120.0), windEnd = WindAt("Wailea", 16.0, 5, 300.0), sharing = true, liveSentAt = now - 4, lastFixAt = now,
         accuracy = 4.0,
     )
 }
@@ -704,9 +707,10 @@ private fun MiniSmall(slot: Slot, n: RunNow, modifier: Modifier, labelBelow: Boo
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        val label = @Composable { Text(slot.field.short, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f)) }
+        val label = @Composable { Text(f.label ?: slot.field.short, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f)) }
         if (!labelBelow) label()
         Row(verticalAlignment = Alignment.Bottom) {
+            f.arrow?.let { CellArrow(it, color, 12.dp, Modifier.padding(bottom = 3.dp)) }
             Text(f.value, fontSize = if (units) 16.sp else 18.sp, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
             if (units && f.unit.isNotEmpty()) Text(" " + f.unit, fontSize = 8.sp, color = Secondary, maxLines = 1, modifier = Modifier.padding(bottom = 2.dp))
         }
@@ -732,8 +736,21 @@ private fun MiniCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, 
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = if (boxed) Arrangement.SpaceBetween else Arrangement.Center,
     ) {
-        Text(slot.field.short, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f))
-        Text(f.value, fontSize = if (units) size else size * 1.15f, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        Text(f.label ?: slot.field.short, fontSize = 8.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            f.arrow?.let { CellArrow(it, color, 12.dp) }
+            Text(f.value, fontSize = if (units) size else size * 1.15f, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        }
         if (units && f.unit.isNotEmpty()) Text(f.unit, fontSize = 8.sp, color = Secondary, maxLines = 1)
+    }
+}
+
+/** A field's arrow (Wind top / end: the way the wind blows, north up; Near: toward the rider), turned [turn] degrees from up. */
+@Composable
+private fun CellArrow(turn: Double, color: Color, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier.size(size).padding(end = 2.dp)) {
+        androidx.compose.ui.graphics.drawscope.rotate(turn.toFloat()) {
+            drawPath(arrowPath(center, this.size.width * 0.8f, this.size.height * 0.9f), color)
+        }
     }
 }

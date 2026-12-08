@@ -189,10 +189,13 @@ struct PhoneRunView: View {
     private func now(_ date: Date) -> RunNow {
         let st = recorder.stats
         let t = date.timeIntervalSince1970
-        let lead = recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead }
+        let h = recorder.record?.header
+        let w = WindEnds.winds(spot: h?.spot, feed: h?.spot.flatMap { store.feeds[$0] },
+                               start: recorder.record?.fixes.first.map { ($0.lat, $0.lon) },
+                               dest: h?.destination.map { ($0.lat, $0.lon) })
         return RunNow(now: date, started: Date(timeIntervalSince1970: st.started),
                       speed: st.speed(now: t), max5: st.max5(now: t), best: st.best, meters: st.meters,
-                      windAvg: lead?.avg, windDir: lead?.dir, windAge: lead.map { TimeInterval($0.age) },
+                      windTop: w.top, windEnd: w.end,
                       sharing: recorder.live && live.refused == nil, liveSentAt: live.sentAt,
                       lastFixAt: recorder.lastFix.map { Date(timeIntervalSince1970: $0.t) },
                       accuracy: recorder.lastFix?.acc)
@@ -285,7 +288,7 @@ private struct PhoneCell: View {
         GeometryReader { g in
             let fs = max(20, min(units ? size : size * 1.15, (g.size.height - (boxed ? 50 : 34)) * 0.95))
             VStack(spacing: 0) {
-                Text(slot.field == .heartRate ? "HR (watch)" : slot.field.short)
+                Text(slot.field == .heartRate ? "HR (watch)" : f.label ?? slot.field.short)
                     .font(.system(size: 14, weight: .semibold)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Spacer(minLength: 0)

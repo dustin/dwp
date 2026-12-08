@@ -7,7 +7,11 @@ import Foundation
 // changes.
 
 public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
-    case duration, clock, heartRate, speed, maxSpeed5, bestSpeed, distance, wind, live, gps
+    case duration, clock, heartRate, speed, maxSpeed5, bestSpeed, distance
+    /// The wind station where the run starts, and the one where it ends
+    /// (WindEnds). "wind" was Wind now, so saved setups keep it as Wind top.
+    case windTop = "wind", windEnd
+    case live, gps
     /// The nearest other rider out: arrow, distance, name, age (Nearby).
     case near
 
@@ -22,7 +26,8 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .maxSpeed5: return "Max speed, 5 min"
         case .bestSpeed: return "Top speed"
         case .distance: return "Distance"
-        case .wind: return "Wind now"
+        case .windTop: return "Wind top"
+        case .windEnd: return "Wind end"
         case .live: return "Live"
         case .gps: return "GPS"
         case .near: return "Nearest rider"
@@ -39,7 +44,8 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .maxSpeed5: return "MAX 5′"
         case .bestSpeed: return "TOP"
         case .distance: return "DIST"
-        case .wind: return "WIND"
+        case .windTop: return "WIND TOP"
+        case .windEnd: return "WIND END"
         case .live: return "LIVE"
         case .gps: return "GPS"
         case .near: return "NEAR"
@@ -206,9 +212,9 @@ public struct RunNow: Sendable {
     public var max5: Double?
     public var best: Double?
     public var meters: Double
-    public var windAvg: Double?    // kn
-    public var windDir: Int?
-    public var windAge: TimeInterval?
+    /// The wind at the run's top and end stations (WindEnds.winds).
+    public var windTop: WindAt?
+    public var windEnd: WindAt?
     public var sharing: Bool
     public var liveSentAt: Date?
     public var lastFixAt: Date?
@@ -225,8 +231,8 @@ public struct RunNow: Sendable {
     public var nearbyFailing = false
 
     public init(now: Date, started: Date, heartRate: Double? = nil, heartRateAt: Date? = nil, speed: Double? = nil,
-                max5: Double? = nil, best: Double? = nil, meters: Double = 0, windAvg: Double? = nil,
-                windDir: Int? = nil, windAge: TimeInterval? = nil, sharing: Bool = true, liveSentAt: Date? = nil,
+                max5: Double? = nil, best: Double? = nil, meters: Double = 0, windTop: WindAt? = nil,
+                windEnd: WindAt? = nil, sharing: Bool = true, liveSentAt: Date? = nil,
                 lastFixAt: Date? = nil, accuracy: Double? = nil) {
         self.now = now
         self.started = started
@@ -236,9 +242,8 @@ public struct RunNow: Sendable {
         self.max5 = max5
         self.best = best
         self.meters = meters
-        self.windAvg = windAvg
-        self.windDir = windDir
-        self.windAge = windAge
+        self.windTop = windTop
+        self.windEnd = windEnd
         self.sharing = sharing
         self.liveSentAt = liveSentAt
         self.lastFixAt = lastFixAt
@@ -257,15 +262,33 @@ public struct FieldShown: Sendable, Equatable {
     public var arrow: Double?
     /// A small line under the value ("Walter · 12s").
     public var note: String?
+    /// Said in place of the field's own short label ("WAILEA").
+    public var label: String?
 
     public init(_ value: String, _ unit: String = "", dim: Bool = false, warn: Bool = false,
-                arrow: Double? = nil, note: String? = nil) {
+                arrow: Double? = nil, note: String? = nil, label: String? = nil) {
         self.value = value
         self.unit = unit
         self.dim = dim
         self.warn = warn
         self.arrow = arrow
         self.note = note
+        self.label = label
+    }
+}
+
+/// A wind station as a run field shows it. `age` in seconds.
+public struct WindAt: Sendable, Equatable {
+    public var label: String
+    public var avg: Double?
+    public var dir: Int?
+    public var age: TimeInterval?
+
+    public init(_ label: String, avg: Double?, dir: Int?, age: TimeInterval?) {
+        self.label = label
+        self.avg = avg
+        self.dir = dir
+        self.age = age
     }
 }
 
@@ -291,10 +314,8 @@ extension Slot {
         case .distance:
             return FieldShown(String(format: du == .km && n.meters < 10_000 ? "%.2f" : "%.1f", du.from(m: n.meters)),
                               du.label)
-        case .wind:
-            guard let avg = n.windAvg, (n.windAge ?? 0) < 3600 else { return FieldShown("--", "kn", dim: true) }
-            let dir = n.windDir.map { " \($0)°" } ?? ""
-            return FieldShown("\(Int(avg.rounded()))", "kn\(dir)", dim: (n.windAge ?? 0) > 900)
+        case .windTop: return Self.wind(n.windTop)
+        case .windEnd: return Self.wind(n.windEnd)
         case .live:
             guard n.sharing else { return FieldShown("Off", "") }
             guard let at = n.liveSentAt else { return FieldShown("…", "not yet", dim: true) }
@@ -315,6 +336,17 @@ extension Slot {
                               arrow: r.bearing.map { Radar.turn($0, heading: n.heading) },
                               note: "\(r.rider.capitalized) · \(Self.age(r.age))")
         }
+    }
+
+    /// The station's average, labeled with its site, and an arrow the way the
+    /// wind blows (north up), so 345° points down and a little right. Over 15
+    /// minutes old is dim; over an hour is a dash.
+    static func wind(_ w: WindAt?) -> FieldShown {
+        let label = w?.label.uppercased()
+        let age = w?.age ?? 0
+        guard let w, let avg = w.avg, age < 3600 else { return FieldShown("--", "kn", dim: true, label: label) }
+        return FieldShown("\(Int(avg.rounded()))", "kn", dim: age > 900,
+                          arrow: w.dir.map { Double(($0 + 180) % 360) }, label: label)
     }
 
     /// 1:02:03, or 12:03 under an hour.

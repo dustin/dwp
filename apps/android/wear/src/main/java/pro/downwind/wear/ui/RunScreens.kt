@@ -76,6 +76,7 @@ import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Fix
 import pro.downwind.wear.feed.Field
 import pro.downwind.wear.feed.PageLayout
+import pro.downwind.wear.feed.WindEnds
 import pro.downwind.wear.feed.RunNow
 import pro.downwind.wear.feed.RunPage
 import pro.downwind.wear.feed.RunScreen
@@ -262,13 +263,14 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     val pager = rememberPagerState(initialPage = 1) { screen.pages.size + 1 }
     val h = rec.header
     val lead = h?.spot?.let { feeds[it]?.lead }
+    val (windTop, windEnd) = WindEnds.winds(h?.spot, h?.spot?.let { feeds[it] }, rec.firstFix?.let { it.lat to it.lon },
+        h?.destination?.let { it.lat to it.lon }, now)
     val n = RunNow(
         now = now, started = h?.started ?: now,
         heartRate = rec.heartRate?.bpm, heartRateAt = rec.heartRate?.t,
         speed = rec.speed?.takeIf { rec.speedAt?.let { at -> now - at <= 5 } == true },
         max5 = rec.max5, best = rec.best, meters = rec.meters,
-        windAvg = lead?.avg, windDir = lead?.dir,
-        windAge = lead?.let { FeedTime.instant(it.stamp)?.let { t -> now - t.epochSecond } },
+        windTop = windTop, windEnd = windEnd,
         sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
         nearby = near.let { Nearby.rows(now, me) }, escorts = near.let { Nearby.escortRows(now) }, heading = near.heading, nearbyAt = near.at, nearbyFailing = near.failing,
@@ -369,7 +371,7 @@ private fun SmallCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        val label = @Composable { Text(slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f)) }
+        val label = @Composable { Text(f.label ?: slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f)) }
         if (!labelBelow) label()
         Row(verticalAlignment = Alignment.Bottom) {
             f.arrow?.let { FieldArrow(it, color, 14.dp) }
@@ -394,7 +396,7 @@ private fun Cell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, unit
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f))
+        Text(f.label ?: slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f))
         Row(verticalAlignment = Alignment.CenterVertically) {
             f.arrow?.let { FieldArrow(it, color, 20.dp) }
             Text(f.value, fontSize = if (units) size else size * 1.15f, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
@@ -445,7 +447,7 @@ private fun BareCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier, u
         val top = if (units) max.value else max.value * 1.15f
         val size = minOf(top, byHeight.value, byWidth.value).coerceAtLeast(10f).sp
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f), maxLines = 1)
+            Text(f.label ?: slot.field.short, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = color.copy(alpha = 0.8f), maxLines = 1)
             Row(verticalAlignment = Alignment.Bottom) {
                 f.arrow?.let { FieldArrow(it, color, with(density) { (size * 0.6f).toDp() }) }
                 Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)

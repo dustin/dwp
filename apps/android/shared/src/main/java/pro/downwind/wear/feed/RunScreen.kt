@@ -21,7 +21,9 @@ enum class Field(val label: String, val short: String) {
     @SerialName("maxSpeed5") MAX_SPEED5("Max speed, 5 min", "MAX 5′"),
     @SerialName("bestSpeed") BEST_SPEED("Top speed", "TOP"),
     @SerialName("distance") DISTANCE("Distance", "DIST"),
-    @SerialName("wind") WIND("Wind now", "WIND"),
+    /** The wind station where the run starts, and the one where it ends (WindEnds). "wind" was Wind now. */
+    @SerialName("wind") WIND_TOP("Wind top", "WIND TOP"),
+    @SerialName("windEnd") WIND_END("Wind end", "WIND END"),
     @SerialName("live") LIVE("Live", "LIVE"),
     @SerialName("gps") GPS("GPS", "GPS"),
     /** The nearest other rider out: arrow, distance, name, age (Nearby). */
@@ -104,9 +106,9 @@ data class RunNow(
     val max5: Double? = null,
     val best: Double? = null,
     val meters: Double = 0.0,
-    val windAvg: Double? = null,   // kn
-    val windDir: Int? = null,
-    val windAge: Double? = null,   // s
+    /** The wind at the run's top and end stations (WindEnds.of). */
+    val windTop: WindAt? = null,
+    val windEnd: WindAt? = null,
     val sharing: Boolean = true,
     val liveSentAt: Double? = null,
     val lastFixAt: Double? = null,
@@ -132,7 +134,12 @@ data class FieldShown(
     val arrow: Double? = null,
     /** A small line under the value ("Walter · 12s"). */
     val note: String? = null,
+    /** Said in place of the field's own short label ("WAILEA"). */
+    val label: String? = null,
 )
+
+/** A wind station as a run field shows it. [age] in seconds. */
+data class WindAt(val label: String, val avg: Double?, val dir: Int?, val age: Double?)
 
 fun Slot.shown(n: RunNow): FieldShown {
     val su = speed ?: SpeedUnit.KMH
@@ -157,11 +164,8 @@ fun Slot.shown(n: RunNow): FieldShown {
             String.format(Locale.US, if (du == DistanceUnit.KM && n.meters < 10_000) "%.2f" else "%.1f", du.fromM(n.meters)),
             du.label,
         )
-        Field.WIND -> {
-            val avg = n.windAvg
-            if (avg == null || (n.windAge ?: 0.0) >= 3600) FieldShown("--", "kn", dim = true)
-            else FieldShown("${avg.roundToInt()}", "kn" + (n.windDir?.let { " $it°" } ?: ""), dim = (n.windAge ?: 0.0) > 900)
-        }
+        Field.WIND_TOP -> wind(n.windTop)
+        Field.WIND_END -> wind(n.windEnd)
         Field.LIVE -> {
             val at = n.liveSentAt
             when {
@@ -196,6 +200,19 @@ fun Slot.shown(n: RunNow): FieldShown {
             }
         }
     }
+}
+
+/**
+ * The station's average, labeled with its site, and an arrow the way the wind
+ * blows (north up), so 345° points down and a little right. Over 15 minutes
+ * old is dim; over an hour is a dash.
+ */
+private fun wind(w: WindAt?): FieldShown {
+    val label = w?.label?.uppercase(Locale.US)
+    val avg = w?.avg
+    val age = w?.age ?: 0.0
+    if (avg == null || age >= 3600) return FieldShown("--", "kn", dim = true, label = label)
+    return FieldShown("${avg.roundToInt()}", "kn", dim = age > 900, arrow = w.dir?.let { ((it + 180) % 360).toDouble() }, label = label)
 }
 
 object RunText {

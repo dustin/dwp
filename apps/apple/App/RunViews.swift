@@ -161,12 +161,15 @@ struct RunView: View {
     private func now(_ date: Date) -> RunNow {
         let st = recorder.stats
         let t = date.timeIntervalSince1970
-        let lead = recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead }
+        let h = recorder.record?.header
+        let w = WindEnds.winds(spot: h?.spot, feed: h?.spot.flatMap { store.feeds[$0] },
+                               start: recorder.record?.fixes.first.map { ($0.lat, $0.lon) },
+                               dest: h?.destination.map { ($0.lat, $0.lon) })
         return RunNow(now: date, started: Date(timeIntervalSince1970: st.started),
                       heartRate: recorder.heartRate?.bpm,
                       heartRateAt: recorder.heartRate.map { Date(timeIntervalSince1970: $0.t) },
                       speed: st.speed(now: t), max5: st.max5(now: t), best: st.best, meters: st.meters,
-                      windAvg: lead?.avg, windDir: lead?.dir, windAge: lead.map { TimeInterval($0.age) },
+                      windTop: w.top, windEnd: w.end,
                       sharing: recorder.live && live.refused == nil, liveSentAt: live.sentAt,
                       lastFixAt: recorder.lastFix.map { Date(timeIntervalSince1970: $0.t) },
                       accuracy: recorder.lastFix?.acc)
