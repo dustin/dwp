@@ -98,13 +98,16 @@ def seed_from_cmd(weather, cmd):
 def upload(key, obj, dry_run=False):
     body = gzip.compress(json.dumps(obj, separators=(",", ":")).encode(),
                          mtime=0)
-    # Write to a temp file and use rclone copyto to avoid HEAD requests
-    # that rclone rcat performs before uploading
+    # copyto --no-check-dest skips the HEAD before the PUT; --s3-no-head
+    # skips the one rclone makes after it to check what it uploaded (the PUT
+    # response's ETag already confirms the MD5), and --s3-no-check-bucket
+    # skips probing the bucket. So one PUT per write.
     with tempfile.NamedTemporaryFile(suffix=".json.gz", delete=False) as tmp:
         tmp.write(body)
         tmp_path = tmp.name
     try:
-        args = ["rclone", "copyto", tmp_path, DEST + key, "--no-check-dest"]
+        args = ["rclone", "copyto", tmp_path, DEST + key, "--no-check-dest",
+                "--s3-no-head", "--s3-no-check-bucket"]
         for h in LIVE_HEADERS:
             args += ["--header-upload", h]
         if dry_run:

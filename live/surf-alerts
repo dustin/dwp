@@ -140,13 +140,14 @@ def upload(doc, dry_run):
     if dry_run:
         log(f"would write {KEY}: {json.dumps(doc, indent=1)}")
         return True
-    # Write to a temp file and use rclone copyto to avoid HEAD requests
-    # that rclone rcat performs before uploading
+    # One PUT per write: no HEAD before (--no-check-dest) or after
+    # (--s3-no-head), and no bucket probe (--s3-no-check-bucket).
     with tempfile.NamedTemporaryFile(suffix=".json.gz", delete=False) as tmp:
         tmp.write(body)
         tmp_path = tmp.name
     try:
-        args = ["rclone", "copyto", tmp_path, DEST + KEY, "--no-check-dest"]
+        args = ["rclone", "copyto", tmp_path, DEST + KEY, "--no-check-dest",
+                "--s3-no-head", "--s3-no-check-bucket"]
         for h in HEADERS:
             args += ["--header-upload", h]
         r = subprocess.run(args, capture_output=True)

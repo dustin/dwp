@@ -906,7 +906,7 @@ def upload(stage_dir, keys, headers, dry_run):
     with open(lst, "w") as f:
         f.write("".join(k + "\n" for k in keys))
     args = ["rclone", "copy", stage_dir, DEST, "--files-from-raw", lst,
-            "--no-traverse", "--no-check-dest"]
+            "--no-traverse", "--no-check-dest", "--s3-no-head"]
     for h in headers:
         args += ["--header-upload", h]
     t0 = time.monotonic()
