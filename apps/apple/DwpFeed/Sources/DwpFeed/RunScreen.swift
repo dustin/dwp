@@ -7,7 +7,7 @@ import Foundation
 // changes.
 
 public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
-    case duration, clock, heartRate, speed, maxSpeed5, bestSpeed, distance
+    case duration, heartRate, speed, maxSpeed5, bestSpeed, distance
     /// The wind station where the run starts, and the one where it ends
     /// (WindEnds). "wind" was Wind now, so saved setups keep it as Wind top.
     case windTop = "wind", windEnd
@@ -23,7 +23,6 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     public var label: String {
         switch self {
         case .duration: return "Duration"
-        case .clock: return "Time"
         case .heartRate: return "Heart rate"
         case .speed: return "Speed"
         case .maxSpeed5: return "Max speed, 5 min"
@@ -42,7 +41,6 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     public var short: String {
         switch self {
         case .duration: return "TIME"
-        case .clock: return "CLOCK"
         case .heartRate: return "HR"
         case .speed: return "SPEED"
         case .maxSpeed5: return "MAX 5′"
@@ -309,9 +307,6 @@ extension Slot {
         switch field {
         case .duration:
             return FieldShown(Self.clock(n.now.timeIntervalSince(n.started)))
-        case .clock:
-            let c = Calendar.current.dateComponents([.hour, .minute], from: n.now)
-            return FieldShown(String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0))
         case .heartRate:
             guard let hr = n.heartRate, let at = n.heartRateAt else { return FieldShown("--", "bpm", dim: true) }
             return FieldShown("\(Int(hr.rounded()))", "bpm", dim: n.now.timeIntervalSince(at) > 15)
