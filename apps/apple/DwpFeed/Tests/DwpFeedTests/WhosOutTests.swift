@@ -192,6 +192,9 @@ extension LiveTrailsTests {
     }
 
     func testDownwindPickAndMemory() {
+        let kaa = Beach(name: "Ka'a", region: "Maui North Shore", lat: 20.89891, lon: -156.44946)
+        let kanaha = Beach(name: "Kanaha", region: "Maui North Shore", lat: 20.90152, lon: -156.44048)
+        let harbor = Beach(name: "Kahului Harbor", region: "Maui North Shore", lat: 20.89897, lon: -156.47459)
         // Heading west along the shore east of Kanaha: Kanaha is the one ahead.
         let fixes = (0...60).map { Fix(t: Double($0), lat: 20.905, lon: -156.415 - Double($0) * 1e-4) }
         let c = Beach.course(fixes)
