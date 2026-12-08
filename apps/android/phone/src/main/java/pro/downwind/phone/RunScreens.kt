@@ -75,6 +75,7 @@ import pro.downwind.wear.feed.Field
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.OutText
+import androidx.compose.ui.graphics.drawscope.rotate
 import pro.downwind.wear.feed.PageLayout
 import pro.downwind.wear.feed.WindAt
 import pro.downwind.wear.feed.WindEnds
@@ -749,7 +750,7 @@ private fun MiniCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, 
 @Composable
 private fun CellArrow(turn: Double, color: Color, size: androidx.compose.ui.unit.Dp, modifier: Modifier = Modifier) {
     androidx.compose.foundation.Canvas(modifier.size(size).padding(end = 2.dp)) {
-        androidx.compose.ui.graphics.drawscope.rotate(turn.toFloat()) {
+        rotate(degrees = turn.toFloat()) {
             drawPath(arrowPath(center, this.size.width * 0.8f, this.size.height * 0.9f), color)
         }
     }
