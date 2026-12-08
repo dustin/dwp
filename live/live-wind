@@ -30,6 +30,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -97,20 +98,28 @@ def seed_from_cmd(weather, cmd):
 def upload(key, obj, dry_run=False):
     body = gzip.compress(json.dumps(obj, separators=(",", ":")).encode(),
                          mtime=0)
-    args = ["rclone", "rcat", DEST + key]
-    for h in LIVE_HEADERS:
-        args += ["--header-upload", h]
-    if dry_run:
-        log(f"would write {key}: {len(body)} bytes")
-        if os.environ.get("DWP_DRY_DIR"):
-            path = os.path.join(os.environ["DWP_DRY_DIR"], key)
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w") as f:
-                json.dump(obj, f, indent=1, ensure_ascii=False)
-        return
-    r = subprocess.run(args, input=body, capture_output=True)
-    if r.returncode != 0:
-        log(f"writing {key} failed: {r.stderr.decode(errors='replace').strip()}")
+    # Write to a temp file and use rclone copyto to avoid HEAD requests
+    # that rclone rcat performs before uploading
+    with tempfile.NamedTemporaryFile(suffix=".json.gz", delete=False) as tmp:
+        tmp.write(body)
+        tmp_path = tmp.name
+    try:
+        args = ["rclone", "copyto", tmp_path, DEST + key, "--no-check-dest"]
+        for h in LIVE_HEADERS:
+            args += ["--header-upload", h]
+        if dry_run:
+            log(f"would write {key}: {len(body)} bytes")
+            if os.environ.get("DWP_DRY_DIR"):
+                path = os.path.join(os.environ["DWP_DRY_DIR"], key)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as f:
+                    json.dump(obj, f, indent=1, ensure_ascii=False)
+            return
+        r = subprocess.run(args, capture_output=True)
+        if r.returncode != 0:
+            log(f"writing {key} failed: {r.stderr.decode(errors='replace').strip()}")
+    finally:
+        os.unlink(tmp_path)
 
 
 def fetch(url, timeout=60):
