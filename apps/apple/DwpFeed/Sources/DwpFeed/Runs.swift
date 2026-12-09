@@ -8,6 +8,12 @@ import Foundation
 //
 // A run is "YYYY-MM-DD/<spot>/HH": the Hawaii day, the spot and the hour the
 // run starts. One state per (run, kind) per device; the highest seq wins.
+//
+// Went is automatic (dwp #71): a recorded run marks it (the app at the end
+// of the run, and the server from the live session), so nobody taps Went
+// or Didn't any more. Every ack carries `mine`, what any of the rider's
+// devices said (#70), and the app shows that, with its own unsent taps on
+// top.
 
 // MARK: - The feed's counts
 
@@ -106,6 +112,22 @@ public struct RunBatch: Codable, Sendable {
         self.events = events
         self.claim = claim
         self.devices = devices
+    }
+}
+
+/// One of the rider's states from an ack's `mine` (any of their devices,
+/// or a went the server inferred from a recorded run).
+public struct RunState: Codable, Sendable, Equatable {
+    public var run: String
+    public var cmd: String
+    public var at: String?
+    public var score: Int?
+
+    public init(run: String, cmd: String, at: String? = nil, score: Int? = nil) {
+        self.run = run
+        self.cmd = cmd
+        self.at = at
+        self.score = score
     }
 }
 
@@ -218,7 +240,11 @@ public struct RunLog: Codable, Sendable {
                          at: cmd == .going ? at : nil, score: cmd == .rate ? score : nil)
         pending.removeAll { $0.run == run && $0.cmd.kind == cmd.kind }
         pending.append(e)
-        var m = mine[run] ?? MyRun(run: run)
+        Self.apply(cmd, run: run, at: at, score: score, to: &mine)
+    }
+
+    static func apply(_ cmd: RunCmd, run: String, at: String?, score: Int?, to runs: inout [String: MyRun]) {
+        var m = runs[run] ?? MyRun(run: run)
         switch cmd {
         case .going: m.at = at
         case .notGoing: m.at = nil
@@ -227,7 +253,41 @@ public struct RunLog: Codable, Sendable {
         case .clearOutcome: m.outcome = nil
         case .clearRate: m.score = nil
         }
-        mine[run] = m.empty ? nil : m
+        runs[run] = m.empty ? nil : m
+    }
+
+    /// What the rider's devices said, from an ack (#70): it becomes my runs,
+    /// with what's still waiting to go on top. nil (an older server) keeps
+    /// my own.
+    public mutating func synced(_ states: [RunState]?) {
+        guard let states else { return }
+        var fresh: [String: MyRun] = [:]
+        for s in states {
+            guard let cmd = RunCmd(rawValue: s.cmd) else { continue }
+            Self.apply(cmd, run: s.run, at: s.at, score: s.score, to: &fresh)
+        }
+        for e in pending.sorted(by: { $0.seq < $1.seq }) {
+            Self.apply(e.cmd, run: e.run, at: e.at, score: e.score, to: &fresh)
+        }
+        mine = fresh
+    }
+
+    /// The run a recording at `spot` that started at `start` counts as, as
+    /// the server works it out (live/run_events.went): the run I said I was
+    /// going to that day there, the one nearest the start, or else the run
+    /// of the hour it started.
+    public func run(spot: Spot, start: Date) -> String {
+        let day = RunClock.day(start), m = RunClock.minutes(start)
+        let plans = mine.values.filter { $0.spot == spot && $0.day == day }
+            .compactMap { r in r.at.flatMap(RunClock.minutes).map { (abs($0 - m), r.run) } }
+        if let best = plans.min(by: { $0 < $1 }) { return best.1 }
+        return RunClock.run(day: day, spot: spot, at: RunClock.clock(m))
+    }
+
+    /// The run I went to nearest `start` that day, for the run log's rating.
+    public func went(near start: Date) -> MyRun? {
+        let day = RunClock.day(start), h = RunClock.minutes(start) / 60
+        return mine.values.filter { $0.day == day && $0.outcome == .went }.min { abs($0.hour - h) < abs($1.hour - h) }
     }
 
     /// The next batch to send.

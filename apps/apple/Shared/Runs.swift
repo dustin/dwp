@@ -4,7 +4,7 @@ import Foundation
 import Security
 
 /// Going / went / ratings (DwpFeed/Runs.swift): the taps change local state
-/// at once and go out later. The outbox is a file, sent after each change,
+/// at once and go out later; each ack brings back what all my devices said. The outbox is a file, sent after each change,
 /// when the app comes to the screen and in the watch's background refresh;
 /// an event leaves it only once dwp-api says it's stored.
 ///
@@ -63,16 +63,20 @@ final class Runs: ObservableObject {
         record(.going, run: run, at: at, now: now)
     }
 
-    /// Went, on a run that may not have been announced.
-    func went(_ spot: Spot, at: String, now: Date = Date()) {
-        record(.went, run: RunClock.run(day: RunClock.day(now), spot: spot, at: at), now: now)
+    /// A recording ended (#71): a run long enough at a spot is a went, for
+    /// the run I said I'd go to (as the server works it out from the live
+    /// session, which also covers a run with live off). Returns the run, for
+    /// the end screen's rating, or nil when there's nothing to rate.
+    @discardableResult
+    func recorded(spot: Spot?, start: Date, end: Date) -> String? {
+        guard let spot, end.timeIntervalSince(start) >= Self.wentAfter else { return nil }
+        let run = log.run(spot: spot, start: start)
+        if log.mine[run]?.outcome != .went { record(.went, run: run, now: end) }
+        return run
     }
 
-    /// Take back went / didn't (and the rating with it): a mis-tap.
-    func undo(_ m: MyRun, now: Date = Date()) {
-        if m.score != nil { record(.clearRate, run: m.run, now: now) }
-        record(.clearOutcome, run: m.run, now: now)
-    }
+    /// As the server's WENT_AFTER (live/run_events.py).
+    static let wentAfter: TimeInterval = 10 * 60
 
     func record(_ cmd: RunCmd, run: String, at: String? = nil, score: Int? = nil, now: Date = Date()) {
         guard var id = Identity.load() else { return }
@@ -101,6 +105,12 @@ final class Runs: ObservableObject {
         }
     }
 
+    /// Only something to deliver is worth a retry; a check for what my other
+    /// devices said waits for the next flush.
+    private func retryIfWaiting() {
+        if !log.pending.isEmpty || log.wantsWord { retryLater() }
+    }
+
     /// Send what's waiting, a batch at a time. Failures keep it for later.
     func flush() async {
         guard !sending else { return }
@@ -108,8 +118,8 @@ final class Runs: ObservableObject {
         defer { sending = false }
         log.prune(now: Date())
         save()
-        var asked = false // one eventless send per flush, for the name
-        while !log.pending.isEmpty || (log.wantsWord && !asked), var id = Identity.load() {
+        var asked = false // one send per flush even with nothing to say: the name, and mine (#70)
+        while !log.pending.isEmpty || !asked, var id = Identity.load() {
             asked = true
             let batch = log.batch
             guard let body = try? JSONEncoder().encode(RunBatch(key: id.publicKey, events: batch, claim: log.claim,
@@ -122,7 +132,7 @@ final class Runs: ObservableObject {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
             guard let got = try? await URLSession.shared.data(for: req),
-                  let status = (got.1 as? HTTPURLResponse)?.statusCode else { return retryLater() }
+                  let status = (got.1 as? HTTPURLResponse)?.statusCode else { return retryIfWaiting() }
             let data = got.0
             switch status {
             case 200:
@@ -141,10 +151,11 @@ final class Runs: ObservableObject {
                     id.seq = issued
                     _ = id.save()
                 }
+                log.synced(ack.mine)
             case 400, 413:
                 log.refused(batch) // wrong in itself: resending won't help
             default:
-                return retryLater() // 429, 5xx, nginx down: later
+                return retryIfWaiting() // 429, 5xx, nginx down: later
             }
             save()
         }
@@ -157,6 +168,7 @@ final class Runs: ObservableObject {
     private struct Ack: Decodable {
         var acked: Int
         var account: Account?
+        var mine: [RunState]?
     }
 }
 

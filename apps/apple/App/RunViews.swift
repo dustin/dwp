@@ -266,6 +266,8 @@ struct RunSummaryView: View {
     @EnvironmentObject var uploads: RunUploads
     @EnvironmentObject var live: LiveSender
     let id: String
+    /// The run this one went to, for How was it (#71).
+    @State private var run: String?
 
     var body: some View {
         let rec = recorder.record
@@ -286,11 +288,18 @@ struct RunSummaryView: View {
                 .font(.footnote)
                 if let p = recorder.problem { Text(p).font(.footnote).foregroundStyle(.yellow) }
                 if let r = live.refused { Text("Live was off: \(r)").font(.footnote).foregroundStyle(.yellow) }
+                RateRun(run: run)
                 Button("Done") { recorder.dismiss() }
             }
             .padding(.horizontal, 4)
         }
-        .onAppear { uploads.kick() }
+        .onAppear {
+            uploads.kick()
+            if let rec {
+                run = Runs.shared.recorded(spot: rec.header.spot, start: Date(timeIntervalSince1970: rec.header.started),
+                                           end: Date(timeIntervalSince1970: rec.ended ?? rec.lastTime))
+            }
+        }
     }
 
     private func facts(_ rec: RunRecord?, _ st: RunStats) -> String {

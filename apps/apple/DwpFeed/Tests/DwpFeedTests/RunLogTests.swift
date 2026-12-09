@@ -106,4 +106,28 @@ final class RunLogTests: XCTestCase {
         XCTAssertEqual(log.pending.map(\.seq), [2])
         XCTAssertEqual(Array(log.mine.keys), [run])
     }
+
+    func testSyncedFromOtherDevices() {
+        // #70: going said on the phone, the server's went, my unsent rating on top
+        var log = RunLog()
+        log.record(.rate, run: run, score: 8, seq: 1, now: now)
+        log.synced([RunState(run: run, cmd: "going", at: "10:30"), RunState(run: run, cmd: "went"),
+                    RunState(run: "2026-12-01/kihei/14", cmd: "not-going")])
+        XCTAssertEqual(log.mine, [run: MyRun(run: run, at: "10:30", outcome: .went, score: 8)])
+        log.synced(nil)  // an older server: keep what I have
+        XCTAssertEqual(log.mine[run]?.score, 8)
+    }
+
+    func testRunForARecording() {
+        var log = RunLog()
+        let start = now.addingTimeInterval(20 * 60)  // 08:20
+        XCTAssertEqual(log.run(spot: .maliko, start: start), "2026-12-01/maliko/08")
+        log.record(.going, run: run, at: "10:30", seq: 1, now: now)
+        log.record(.going, run: "2026-12-01/maliko/07", at: "07:45", seq: 2, now: now)
+        XCTAssertEqual(log.run(spot: .maliko, start: start), "2026-12-01/maliko/07")
+        XCTAssertEqual(log.run(spot: .kihei, start: start), "2026-12-01/kihei/08")
+        XCTAssertNil(log.went(near: start))
+        log.record(.went, run: run, seq: 3, now: now)
+        XCTAssertEqual(log.went(near: start)?.run, run)
+    }
 }

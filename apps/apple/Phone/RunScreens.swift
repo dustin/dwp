@@ -358,6 +358,8 @@ struct PhoneRunSummary: View {
     @EnvironmentObject var uploads: Uploads
     @EnvironmentObject var live: LiveSender
     let id: String
+    /// The run this one went to, for How was it (#71).
+    @State private var run: String?
 
     var body: some View {
         let st = recorder.stats
@@ -370,8 +372,15 @@ struct PhoneRunSummary: View {
                 }
                 if let p = recorder.problem { Section { Text(p).foregroundStyle(.orange) } }
                 if let r = live.refused { Section { Text("Live was off: \(r)").foregroundStyle(.orange) } }
+                if run != nil { Section { RateRun(run: run) } }
             }
             .navigationTitle("Run saved")
+            .onAppear {
+                if let rec = recorder.record {
+                    run = Runs.shared.recorded(spot: rec.header.spot, start: Date(timeIntervalSince1970: rec.header.started),
+                                               end: Date(timeIntervalSince1970: rec.ended ?? rec.lastTime))
+                }
+            }
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { recorder.dismiss() } } }
         }
     }

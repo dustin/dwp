@@ -342,6 +342,10 @@ struct UploadDetail: View {
                             Button("Change equipment") { editGear = true }
                         }
                     }
+                    // #71: the rating sits by the equipment; went came from the run itself.
+                    if let start = u.summary?.start, let went = Runs.shared.log.went(near: start) {
+                        Section { RateRun(run: went.run) }
+                    }
                     if u.state == .done, let url = u.report?.url.flatMap(URL.init(string:)) {
                         Section { Link("Open run on downwind.pro", destination: url) }
                     }
