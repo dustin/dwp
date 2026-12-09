@@ -175,11 +175,13 @@ struct RadarView: View {
                         .position(x: c.x + r * 0.72, y: c.y - r * 0.72)
                     Text(Radar.label(Radar.inner(outer))).font(.system(size: big ? 12 : 9)).foregroundStyle(.secondary)
                         .position(x: c.x + r * 0.36 + 10, y: c.y - r * 0.36)
-                    if now.heading == nil {
-                        Text("N").font(.system(size: big ? 13 : 10, weight: .bold)).foregroundStyle(.secondary)
-                            .position(x: c.x, y: c.y - r - (big ? 10 : 6))
-                    }
-                    Arrow().fill(Color.white).frame(width: big ? 18 : 12, height: big ? 22 : 15).position(c)
+                    // North indicator: "N" at the top shows which way is north
+                    Text("N").font(.system(size: big ? 13 : 10, weight: .bold)).foregroundStyle(.secondary)
+                        .position(x: c.x, y: c.y - r - (big ? 10 : 6))
+                    // Center marker showing device's direction (rotates with heading)
+                    Arrow().fill(Color.white).frame(width: big ? 18 : 12, height: big ? 22 : 15)
+                        .rotationEffect(.degrees(now.heading ?? 0))
+                        .position(c)
                     ForEach(now.escorts) { e in
                         if let m = e.meters, let b = e.bearing {
                             let d = Radar.dot(meters: m, bearing: b, heading: now.heading, outer: outer)
