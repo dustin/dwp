@@ -27,6 +27,16 @@ def batch(dev, pts, sid=SID, **kw):
                                    for i in pts], **kw})
 
 
+class FakeNudger:
+    """Stands in for api_nudge.Nudger: it takes a kind and moves on."""
+
+    def __init__(self):
+        self.kinds = []
+
+    def nudge(self, kind):
+        self.kinds.append(kind)
+
+
 class FeedTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -119,6 +129,55 @@ class FeedTest(unittest.TestCase):
         due = [e.kind for e in self.f.due(now=T0 + 3 + lv.ACTIVE + 1)]
         self.assertIn(fd.QUIET, due)
         self.assertNotIn(fd.WENT_DUE, due)  # only three minutes of run
+
+    def test_the_bot_can_ask_what_started(self):
+        self.post(self.a, range(10), T0 + 10)
+        got = self.f.started(T0 - 1)
+        self.assertEqual([(s["rider"], s["session"], s["spot"], round(s["km"], 1)) for s in got],
+                         [("dustin", SID, "maliko", 0.1)])
+        self.assertEqual(self.f.started(T0 + 30), [])  # heard from before `since`
+        e = Device()
+        self.post(e, [0], T0 + 1, sid="E" * 36, escort={"label": "Boat"})
+        self.assertEqual([s["rider"] for s in self.f.started(T0 - 1)], ["dustin"])  # escorts aside
+
+    def test_the_bot_can_ask_what_was_said(self):
+        body, sig = batch(self.a, range(3), messages=[
+            {"id": "M" * 8, "t": T0 + 1, "text": "Need help", "urgent": True}])
+        b = lv.parse(body, sig, now=T0 + 3)
+        self.f.apply(b, "dustin")
+        (m,) = self.f.messages(T0 - 1)
+        self.assertEqual((m["rider"], m["id"], m["text"], m["urgent"], m["after_urgent"]),
+                         ("dustin", "M" * 8, "Need help", True, False))
+        self.assertEqual((m["lat"], m["lon"]), (20.9 + 1e-4, -156.3))  # the point before it
+        self.assertEqual(self.f.messages(T0 + 99), [])
+
+    def test_the_nudge_is_an_observation(self):
+        n = FakeNudger()
+        effects = fd.Effects(self.f, every=0.05)
+        effects.on(fd.STARTED, fd.nudge_observer(n))
+        effects.start()
+        try:
+            body, sig = batch(self.a, range(3))
+            b = lv.parse(body, sig, now=T0 + 3)
+            _, edges = self.f.apply(b, "dustin")
+            effects.post(edges)  # the request posts and moves on
+            for _ in range(200):
+                if n.kinds:
+                    break
+                time.sleep(0.01)
+            self.assertEqual(n.kinds, ["live"])
+        finally:
+            effects.halt()
+
+    def test_an_escort_carries_itself_and_does_not_nudge(self):
+        n = FakeNudger()
+        body, sig = batch(Device(), [0], sid="E" * 36, escort={"label": "Boat"})
+        b = lv.parse(body, sig, now=T0 + 1)
+        _, edges = self.f.apply(b, self.f.rider_for(b.person))
+        self.assertEqual([e.kind for e in edges], [fd.STARTED])
+        self.assertIsNotNone(edges[0].escort)  # carried, so the observer can tell
+        fd.nudge_observer(n)(self.f, edges[0])
+        self.assertEqual(n.kinds, [])
 
     def test_the_effects_thread_writes_behind_the_request(self):
         effects = fd.Effects(self.f, every=0.05)

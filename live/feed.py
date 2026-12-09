@@ -55,17 +55,18 @@ WENT_DUE, QUIET, PERSIST = "went-due", "quiet", "persist"
 class Tick:
     """What the observers see on a tick with no session attached: the turn
     of the loop, where the level conditions and the write get their chance."""
-    kind, sid, rider, person, spot, t, message = PERSIST, None, None, None, None, None, None
+    kind, sid, rider, person, spot, t, message, escort = (PERSIST,) + (None,) * 7
 
 
 class Edge:
-    """Something that became true, for the observers. rider and spot are
-    carried so an observer needn't go back to the feed for them."""
-    __slots__ = ("kind", "sid", "rider", "person", "spot", "t", "message")
+    """Something that became true, for the observers. rider, spot and escort
+    are carried so an observer needn't go back to the feed for them."""
+    __slots__ = ("kind", "sid", "rider", "person", "spot", "t", "message", "escort")
 
     def __init__(self, kind, ses, t=None, message=None):
         self.kind, self.sid, self.t, self.message = kind, ses.id, t if t is not None else time.time(), message
         self.rider, self.person, self.spot = ses.rider, ses.person, ses.spot
+        self.escort = ses.escort
 
     def __repr__(self):
         return f"<Edge {self.kind} {self.sid}>"
@@ -95,7 +96,7 @@ class Feed:
         self.lock = threading.RLock()
         self.sessions = {}      # sid -> Session
         self.points = {}        # sid -> {t: (lat, lon, spd, hr)}
-        self.messages = {}      # sid -> {mid: Message}
+        self.msgs = {}        # sid -> {mid: Message}; not "messages", which is a method
         self.person_rider = {}  # person -> rider, from the people table
         self.pending = {}       # sid -> what a session has taken but not written
         self.now = now
@@ -103,11 +104,16 @@ class Feed:
     # -- boot ----------------------------------------------------------
 
     def load(self, db, now=None):
-        """Rebuild from SQLite. Only the window either endpoint can serve
-        from: sessions heard from within HELP_SHOWN, or carrying an urgent
-        message in it. The rest of the log stays in the database."""
+        """Rebuild from SQLite: everything the log still keeps, which is
+        LIVE_KEEP of sessions and their points. The bot asks /v1/live/started
+        for as much as a day back (bot/live_runs.py keeps an announced run
+        that long), so a narrower window would answer it with sessions it is
+        still waiting on. snapshot() needs far less of this — FINISH_SHOWN,
+        or an urgent message within HELP_SHOWN — but the rest is what the
+        database holds anyway, and holding it here keeps the log off the
+        read path entirely."""
         now = now if now is not None else time.time()
-        edge = now - max(FINISH_SHOWN, HELP_SHOWN)
+        edge = now - LIVE_KEEP
         with self.lock:
             for s in db.execute("SELECT * FROM live_sessions WHERE coalesce(last, started) >= ?"
                                 " OR EXISTS (SELECT 1 FROM live_messages m WHERE m.session = live_sessions.id"
@@ -119,7 +125,7 @@ class Feed:
                 self.points[ses.id] = {p["t"]: (p["lat"], p["lon"], p["spd"], p["hr"]) for p in
                                        db.execute("SELECT t, lat, lon, spd, hr FROM live_points"
                                                   " WHERE session = ? ORDER BY t", (ses.id,))}
-                self.messages[ses.id] = {m["id"]: Message(m["id"], m["t"], m["text"], m["urgent"], m["received"])
+                self.msgs[ses.id] = {m["id"]: Message(m["id"], m["t"], m["text"], m["urgent"], m["received"])
                                          for m in db.execute("SELECT * FROM live_messages WHERE session = ?"
                                                               " AND received >= ?", (ses.id, edge))}
                 # Anything taken but not written when we last went down.
@@ -155,6 +161,7 @@ class Feed:
             if ses and (ses.escort is None) != (batch.escort is None):
                 raise Refused("a run can't become an escort, or an escort a run")
             edges = []
+            begun = not ses
             if not ses:
                 ses = Session()
                 for k in Session.__slots__:
@@ -163,16 +170,17 @@ class Feed:
                 ses.spot, ses.started = batch.spot, batch.started
                 self.sessions[sid] = ses
                 self.points[sid] = {}
-                self.messages[sid] = {}
-                edges.append(Edge(STARTED, ses, now))
-            if escorting:
+                self.msgs[sid] = {}
+            if escorting:  # before the edges, so an edge carries it
                 icon, label, who = batch.escort
                 ses.escort, ses.escort_label, ses.escort_for = icon, label, who
+            if begun:
+                edges.append(Edge(STARTED, ses, now))
             pts = self.points[sid]
             added = [r for r in batch.rows if r[0] not in pts]  # INSERT OR IGNORE
             for r in added:
                 pts[r[0]] = r[1:]
-            store = self.messages[sid]
+            store = self.msgs[sid]
             new = []
             for mid, t, text, urgent in batch.msgs:  # _message's tuple
                 if mid in store:
@@ -240,7 +248,7 @@ class Feed:
             for sid in [s.id for s in self.sessions.values() if (s.last or s.started) < now - LIVE_KEEP]:
                 self.sessions.pop(sid, None)
                 self.points.pop(sid, None)
-                self.messages.pop(sid, None)
+                self.msgs.pop(sid, None)
                 self.pending.pop(sid, None)
 
     # -- the read path --------------------------------------------------
@@ -264,7 +272,7 @@ class Feed:
             return {"now": now, "riders": out, "escorts": self.escorts(after, now)}
 
     def _urgent_since(self, sid, edge):
-        return any(m.urgent and m.received >= edge for m in self.messages.get(sid, {}).values())
+        return any(m.urgent and m.received >= edge for m in self.msgs.get(sid, {}).values())
 
     def _row(self, ses, after, now):
         pts = [[t, *self.points[ses.id][t]] for t in sorted(self.points[ses.id]) if t > after]
@@ -282,7 +290,7 @@ class Feed:
                 "points": pts}
 
     def _latest(self, sid, now):
-        store = self.messages.get(sid)
+        store = self.msgs.get(sid)
         if not store:
             return None
         m = max(store.values(), key=lambda m: (m.t, m.received))
@@ -360,6 +368,70 @@ class Feed:
                      if e["session"] != sid and e["points"]
                      and _metres(me, {"lat": e["points"][-1][1], "lon": e["points"][-1][2]}) <= NEAR_M]
             return {"now": now, "riders": out, "escorts": close}
+
+    # -- what the bot asks for -------------------------------------------
+
+    def km(self, sid):
+        """How far the run has gone, the length of its track."""
+        pts = [self.points[sid][t] for t in sorted(self.points.get(sid, {}))]
+        return round(sum(_metres({"lat": p[0], "lon": p[1]}, {"lat": q[0], "lon": q[1]})
+                         for p, q in zip(pts, pts[1:])) / 1000, 2)
+
+    def position(self, sid, t):
+        """{lat, lon} of the point nearest before t (else the first after),
+        or nulls: where the rider was when they sent a message."""
+        pts = self.points.get(sid)
+        if not pts:
+            return {"lat": None, "lon": None}
+        before = [k for k in pts if k <= t]
+        p = pts[max(before) if before else min(pts)]
+        return {"lat": p[0], "lon": p[1]}
+
+    def after_urgent(self, sid, t, mid):
+        """Whether the message before (t, mid) in this session was urgent:
+        a quick one answering a help request."""
+        earlier = [m for m in self.msgs.get(sid, {}).values()
+                   if m.t < t or (m.t == t and m.id != mid)]
+        return bool(earlier) and bool(max(earlier, key=lambda m: m.t).urgent)
+
+    def started(self, since):
+        """Sessions that started, or were last heard from, after `since`
+        (epoch s), for the bot's "started a run" and "finished" posts."""
+        with self.lock:
+            out = []
+            for ses in sorted(self.sessions.values(), key=lambda s: s.started):
+                if ses.escort is not None:
+                    continue
+                heard = ses.ended if ses.ended is not None else ses.last
+                if not (ses.started > since or (heard is not None and heard > since)):
+                    continue
+                out.append({"rider": ses.rider, "session": ses.id, "spot": ses.spot,
+                            "started": ses.started, "last": ses.last, "ended": ses.ended,
+                            "km": self.km(ses.id),
+                            "replay": {"of": ses.replay_of, "started": ses.replay_started}
+                            if ses.replay_of else None})
+            return out
+
+    def messages(self, since):
+        """Quick messages received after `since` (server clock), oldest
+        first, for the bot's posts."""
+        with self.lock:
+            found = []
+            for sid, store in self.msgs.items():
+                ses = self.sessions.get(sid)
+                if ses is None:
+                    continue
+                for m in store.values():
+                    if m.received > since:
+                        found.append((m.received, m.t, sid, ses, m))
+            found.sort(key=lambda f: (f[0], f[1]))
+            return [{"rider": ses.rider, "session": sid, "spot": ses.spot, "id": m.id, "t": m.t,
+                     "text": m.text, "urgent": bool(m.urgent), "received": m.received,
+                     **self.position(sid, m.t),
+                     "replay": {"of": ses.replay_of, "started": ses.replay_started}
+                     if ses.replay_of else None,
+                     "after_urgent": self.after_urgent(sid, m.t, m.id)}
+                    for _, _, sid, ses, m in found]
 
     # -- what a session has taken but not written -----------------------
 
@@ -484,6 +556,17 @@ def persist(db_path):
         finally:
             db.close()
 
+    return observer
+
+
+def nudge_observer(nudger):
+    """The bot's post about a run: one that began, ended or carried a
+    message. An escort posts nothing (api_nudge). The nudger coalesces
+    repeats of a kind, so a batch that made several edges still nudges once,
+    and a broker that's down never slows the request that posted."""
+    def observer(feed, edge):
+        if edge.escort is None:
+            nudger.nudge("live")
     return observer
 
 

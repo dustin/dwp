@@ -279,11 +279,11 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
             if url.path == "/v1/live/started":
                 if not reads_only and not self.authorized():
                     return self.reply(401, {"error": "token"})
-                return self.reply(200, {"started": app_live.started(db(), since)})
+                return self.reply(200, {"started": live.started(since)})
             if url.path == "/v1/live/messages":
                 if not reads_only and not self.authorized():
                     return self.reply(401, {"error": "token"})
-                return self.reply(200, {"messages": app_live.messages(db(), since)})
+                return self.reply(200, {"messages": live.messages(since)})
             if url.path != "/v1/live":
                 return self.reply(404, {"error": "not found"})
             riders = {r for r in ",".join(q.get("riders", [])).split(",") if r} or None
@@ -307,8 +307,6 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 if batch.near_after is not None:
                     out["near"] = live.near(batch.sid, batch.near_after)
                 self.reply(200, out)
-                if edges and batch.escort is None:  # the bot's started / ended / message posts
-                    nudger.nudge("live")
             except run_events.Refused as e:
                 return self.reply(400, {"error": str(e)})
 
@@ -406,6 +404,8 @@ def main(argv=None):
     effects = feed.Effects(live, log=log)
     effects.on(feed.PERSIST, feed.persist(args.db))
     effects.on(feed.WENT_DUE, feed.went_observer(args.db))
+    for kind in (feed.STARTED, feed.ENDED, feed.MESSAGE):  # the bot's posts
+        effects.on(kind, feed.nudge_observer(nudger))
     effects.start()
     log("dwp-api holds the live feed in memory")
 
