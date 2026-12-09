@@ -106,7 +106,19 @@ data class RunBatch(
 data class Account(val name: String? = null, val status: String? = null, val why: String? = null)
 
 @Serializable
-data class Ack(val acked: Int, val account: Account? = null)
+data class Ack(val acked: Int, val account: Account? = null, val mine: List<RunState>? = null)
+
+/**
+ * One of the rider's states from an ack's `mine` (#70): what any of their
+ * devices said, or a went the server inferred from a recorded run (#71).
+ */
+@Serializable
+data class RunState(val run: String, val cmd: String, val at: String? = null, val score: Int? = null)
+
+private val WIRE = mapOf(
+    "going" to RunCmd.GOING, "not-going" to RunCmd.NOT_GOING, "went" to RunCmd.WENT, "didnt-go" to RunCmd.DIDNT_GO,
+    "rate" to RunCmd.RATE, "clear-outcome" to RunCmd.CLEAR_OUTCOME, "clear-rate" to RunCmd.CLEAR_RATE,
+)
 
 /** No nulls on the wire (the server checks at and score by cmd). */
 val runJson = Json {
@@ -200,7 +212,14 @@ data class RunLog(
             at = if (cmd == RunCmd.GOING) at else null,
             score = if (cmd == RunCmd.RATE) score else null,
         )
-        val m0 = mine[run] ?: MyRun(run)
+        return copy(
+            pending = pending.filterNot { it.run == run && it.cmd.kind == cmd.kind } + e,
+            mine = apply(mine, cmd, run, at, score),
+        )
+    }
+
+    private fun apply(runs: Map<String, MyRun>, cmd: RunCmd, run: String, at: String?, score: Int?): Map<String, MyRun> {
+        val m0 = runs[run] ?: MyRun(run)
         val m = when (cmd) {
             RunCmd.GOING -> m0.copy(at = at)
             RunCmd.NOT_GOING -> m0.copy(at = null)
@@ -209,10 +228,45 @@ data class RunLog(
             RunCmd.CLEAR_OUTCOME -> m0.copy(outcome = null)
             RunCmd.CLEAR_RATE -> m0.copy(score = null)
         }
-        return copy(
-            pending = pending.filterNot { it.run == run && it.cmd.kind == cmd.kind } + e,
-            mine = if (m.empty) mine - run else mine + (run to m),
-        )
+        return if (m.empty) runs - run else runs + (run to m)
+    }
+
+    /**
+     * What the rider's devices said, from an ack (#70): it becomes my runs,
+     * with what's still waiting to go on top. null (an older server) keeps
+     * my own.
+     */
+    fun synced(states: List<RunState>?): RunLog {
+        if (states == null) return this
+        var fresh = emptyMap<String, MyRun>()
+        for (s in states) {
+            val cmd = WIRE[s.cmd] ?: continue
+            fresh = apply(fresh, cmd, s.run, s.at, s.score)
+        }
+        for (e in pending.sortedBy { it.seq }) fresh = apply(fresh, e.cmd, e.run, e.at, e.score)
+        return copy(mine = fresh)
+    }
+
+    /**
+     * The run a recording at `spot` that started at `start` counts as, as the
+     * server works it out (live/run_events.went): the run I said I was going
+     * to that day there, the one nearest the start, or else the run of the
+     * hour it started.
+     */
+    fun run(spot: Spot, start: Instant): String {
+        val day = RunClock.day(start)
+        val m = RunClock.minutes(start)
+        val best = mine.values.filter { it.spot == spot && it.day == day }
+            .mapNotNull { r -> r.at?.let { RunClock.minutes(it) }?.let { kotlin.math.abs(it - m) to r.run } }
+            .minWithOrNull(compareBy({ it.first }, { it.second }))
+        return best?.second ?: RunClock.run(day, spot, RunClock.clock(m))
+    }
+
+    /** The run I went to nearest `start` that day, for the run log's rating. */
+    fun went(near: Instant): MyRun? {
+        val day = RunClock.day(near)
+        val h = RunClock.minutes(near) / 60
+        return mine.values.filter { it.day == day && it.outcome == RunCmd.WENT }.minByOrNull { kotlin.math.abs(it.hour - h) }
     }
 
     /** The next batch to send. */

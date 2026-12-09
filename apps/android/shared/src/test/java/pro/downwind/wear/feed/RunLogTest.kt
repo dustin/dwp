@@ -131,4 +131,29 @@ class RunLogTest {
         val r = PeopleRun(run, 10, listOf(GoingAt("10:30", 2), GoingAt("11:00", 1)), went = 1, rated = Rated(2, 7.5))
         assertEquals("10:00 · going 10:30 ×2, 11:00 · went 1 · 7.5/10 (2)", r.line())
     }
+
+    @Test
+    fun syncedFromOtherDevices() {
+        // #70: going said on the phone, the server's went, my unsent rating on top
+        var log = RunLog().record(RunCmd.RATE, run, score = 8, seq = 1, now = now)
+        log = log.synced(listOf(RunState(run, "going", at = "10:30"), RunState(run, "went"), RunState("2026-12-01/kihei/14", "not-going")))
+        assertEquals(mapOf(run to MyRun(run, at = "10:30", outcome = RunCmd.WENT, score = 8)), log.mine)
+        assertEquals(8, log.synced(null).mine[run]?.score) // an older server: keep what I have
+        val ack = runJson.decodeFromString(Ack.serializer(), """{"acked":1,"account":{},"mine":[{"run":"$run","cmd":"went","at":null,"score":null}]}""")
+        assertEquals(listOf(RunState(run, "went")), ack.mine)
+    }
+
+    @Test
+    fun runForARecording() {
+        val start = now.plusSeconds(20 * 60) // 08:20
+        var log = RunLog()
+        assertEquals("2026-12-01/maliko/08", log.run(Spot.MALIKO, start))
+        log = log.record(RunCmd.GOING, run, at = "10:30", seq = 1, now = now)
+            .record(RunCmd.GOING, "2026-12-01/maliko/07", at = "07:45", seq = 2, now = now)
+        assertEquals("2026-12-01/maliko/07", log.run(Spot.MALIKO, start))
+        assertEquals("2026-12-01/kihei/08", log.run(Spot.KIHEI, start))
+        assertNull(log.went(start))
+        log = log.record(RunCmd.WENT, run, seq = 3, now = now)
+        assertEquals(run, log.went(start)?.run)
+    }
 }

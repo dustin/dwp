@@ -24,6 +24,7 @@ import pro.downwind.wear.feed.MyRun
 import pro.downwind.wear.feed.RunBatch
 import pro.downwind.wear.feed.RunClock
 import pro.downwind.wear.feed.RunCmd
+import pro.downwind.wear.feed.RunHeader
 import pro.downwind.wear.feed.RunLog
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.runJson
@@ -40,7 +41,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Going / went / ratings (feed/Runs.kt): taps change local state at once and
- * go out later. The outbox is a file, sent after each change, when the app
+ * go out later; each ack brings back what all my devices said (#70). The outbox is a file, sent after each change, when the app
  * comes to the screen and on daytime complication updates; an event leaves
  * it only once dwp-api says it's stored. Mirrors apps/apple/Shared/Runs.swift.
  *
@@ -52,8 +53,8 @@ class Runs private constructor(context: Context) {
     companion object {
         const val API = "https://api.downwind.pro/v1/events"
 
-        /** Undo sends clear-outcome / clear-rate (dwp-api d4e9fa1, deployed 2026-12-04). */
-        const val UNDO = true
+        /** As the server's WENT_AFTER (live/run_events.py). */
+        const val WENT_AFTER_S = 10 * 60L
 
         @Volatile private var instance: Runs? = null
 
@@ -129,18 +130,24 @@ class Runs private constructor(context: Context) {
         }
     }
 
-    /** Went, on a run that may not have been announced. */
-    fun went(spot: Spot, at: String, now: Instant = Instant.now()) {
-        scope.launch { record(RunCmd.WENT, RunClock.run(RunClock.day(now), spot, at), now = now) }
+    /**
+     * A recording ended (#71): a run long enough at a spot is a went, for the
+     * run I said I'd go to (as the server works it out from the live session,
+     * which also covers a run with live off). Returns the run, for the end
+     * screen's rating, or null when there's nothing to rate.
+     */
+    fun recorded(spot: Spot?, start: Instant, end: Instant): String? {
+        if (spot == null || java.time.Duration.between(start, end).seconds < WENT_AFTER_S) return null
+        val run = state.value.run(spot, start)
+        if (state.value.mine[run]?.outcome != RunCmd.WENT) scope.launch { record(RunCmd.WENT, run, now = end) }
+        return run
     }
 
-    /** Take back went / didn't (and the rating with it): a mis-tap. */
-    fun undo(m: MyRun) {
-        val now = Instant.now()
-        scope.launch {
-            if (m.score != null) record(RunCmd.CLEAR_RATE, m.run, now = now, send = false)
-            record(RunCmd.CLEAR_OUTCOME, m.run, now = now)
-        }
+    /** The same, for a recording's header and when it ended (epoch seconds). */
+    fun recorded(header: RunHeader?, ended: Double?): String? {
+        if (header == null || ended == null) return null
+        val ms = { t: Double -> Instant.ofEpochMilli((t * 1000).toLong()) }
+        return recorded(header.spot, ms(header.started), ms(ended))
     }
 
     fun say(cmd: RunCmd, run: String, score: Int? = null) {
@@ -176,6 +183,11 @@ class Runs private constructor(context: Context) {
         }
     }
 
+    /** Only something to deliver is worth a retry; a check for what my other devices said waits for the next flush. */
+    private fun retryIfWaiting() {
+        if (state.value.pending.isNotEmpty() || state.value.wantsWord) retryLater()
+    }
+
     /** Send what's waiting, a batch at a time. Failures keep it for later. */
     suspend fun flush() {
         if (!sendLock.tryLock()) return
@@ -184,17 +196,17 @@ class Runs private constructor(context: Context) {
                 state.value = state.value.prune(Instant.now())
                 save()
             }
-            var asked = false // one eventless send per flush, for the name
+            var asked = false // one send per flush even with nothing to say: the name, and mine (#70)
             while (true) {
                 val id = identity.load() ?: return
                 val batch = state.value.batch
-                if (batch.isEmpty() && (asked || !state.value.wantsWord)) return
+                if (batch.isEmpty() && asked) return
                 asked = true
                 val vouching = state.value.vouch
                 val batchBody = RunBatch(id.publicKey, batch, state.value.claim, state.value.devices)
                 val body = runJson.encodeToString(RunBatch.serializer(), batchBody).toByteArray()
                 val sig = Base64.encodeToString(Ed25519Sign(id.privateKey).sign(body), Base64.NO_WRAP)
-                val (status, text) = post(body, sig) ?: return retryLater()
+                val (status, text) = post(body, sig) ?: return retryIfWaiting()
                 lock.withLock {
                     when (status) {
                         200 -> {
@@ -202,12 +214,12 @@ class Runs private constructor(context: Context) {
                                 ?: return
                             val cur = identity.load() ?: return
                             val (log, issued) = state.value.heard(ack.account).acked(ack.acked, cur.seq)
-                            state.value = log.vouched(vouching)
+                            state.value = log.vouched(vouching).synced(ack.mine)
                             if (vouching != null) prefs.edit().putStringSet("vouched", vouched() + vouching).apply()
                             if (issued != cur.seq) identity.save(cur.copy(seq = issued))
                         }
                         400, 413 -> state.value = state.value.refused(batch) // wrong in itself: resending won't help
-                        else -> return retryLater() // 429, 5xx, nginx down: later
+                        else -> return retryIfWaiting() // 429, 5xx, nginx down: later
                     }
                     save()
                 }

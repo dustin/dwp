@@ -70,6 +70,7 @@ import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.FeedTime
@@ -575,6 +576,9 @@ fun SummaryScreen(rec: Recorder.State) {
     val notLinked by RunUploads.notLinkedUntil.collectAsState()
     val live by LiveSender.ui.collectAsState()
     val u = rec.doneId?.let { uploads[it] }
+    val context = LocalContext.current
+    var run by remember { mutableStateOf<String?>(null) } // the run this one went to (#71)
+    LaunchedEffect(rec.doneId) { run = Runs.get(context).recorded(rec.header, rec.ended) }
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize().background(Color.Black),
         state = rememberScalingLazyListState(),
@@ -596,6 +600,7 @@ fun SummaryScreen(rec: Recorder.State) {
         }
         rec.problem?.let { item { Text(it, fontSize = 11.sp, color = OldColor, textAlign = TextAlign.Center) } }
         live.refused?.let { item { Text("Live was off: $it", fontSize = 11.sp, color = OldColor, textAlign = TextAlign.Center) } }
+        if (run != null) item { RateRun(run) }
         item {
             CompactChip(onClick = { Recorder.dismiss() }, label = { Text("Done") }, colors = ChipDefaults.secondaryChipColors())
         }

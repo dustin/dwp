@@ -43,14 +43,13 @@ import pro.downwind.wear.feed.line
 import java.time.Instant
 import java.util.Locale
 
-// Who's going today and my own say: I'm going (at a time), then did you go,
-// then how was it out of 10. On the pick page and each spot page. My taps
+// Who's going today and my own say: I'm going (at a time), and once a
+// recorded run has made it a went (#71), how was it out of 10. On the pick page and each spot page. My taps
 // show at once; the counts come back with the next feed. Mirrors
 // apps/apple/Shared/RunCard.swift.
 
 private sealed interface Sheet {
     data class Going(val old: MyRun?) : Sheet
-    data object Went : Sheet
     data class Rate(val run: MyRun) : Sheet
 }
 
@@ -67,11 +66,8 @@ fun RunCard(spot: Spot, people: People?, suggest: String?, now: Instant) {
         if (crowd.isEmpty()) Text("Nobody's said yet", fontSize = 12.sp, color = Secondary)
         crowd.forEach { Text(it.line(), fontSize = 12.sp, textAlign = TextAlign.Center) }
         mine.forEach { m -> MyRunRow(m, now, runs) { sheet = it } }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val goingAlready = mine.any { it.at != null && it.outcome == null }
-            Button(if (goingAlready) "Another" else "I'm going") { sheet = Sheet.Going(null) }
-            Button("I went") { sheet = Sheet.Went }
-        }
+        val goingAlready = mine.any { it.at != null && it.outcome == null }
+        Button(if (goingAlready) "Another" else "I'm going") { sheet = Sheet.Going(null) }
     }
 
     val s = sheet
@@ -83,10 +79,6 @@ fun RunCard(spot: Spot, people: People?, suggest: String?, now: Instant) {
                 s.old?.at ?: suggest,
             ) { at ->
                 runs.going(spot, at, s.old, now)
-                sheet = null
-            }
-            Sheet.Went -> TimeSheet("Started at", RunClock.quarters(5 * 60, RunClock.minutes(now)), null) { at ->
-                runs.went(spot, at, now)
                 sheet = null
             }
             is Sheet.Rate -> RateSheet(s.run.score ?: 7) { score ->
@@ -105,43 +97,29 @@ private fun Button(label: String, onClick: () -> Unit) = CompactChip(
     colors = ChipDefaults.secondaryChipColors(),
 )
 
-/** One of my runs and what's next for it. */
+/** One of my runs and what's next for it. Went comes from a recorded run (#71), so there's no Went or Didn't to tap. */
 @Composable
 private fun MyRunRow(run: MyRun, now: Instant, runs: Runs, open: (Sheet) -> Unit) {
     val started = run.at?.let { RunClock.minutes(it) }?.let { RunClock.minutes(now) >= it } ?: true
     val hour = String.format(Locale.US, "%02d", run.hour)
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         when {
-            run.outcome == null && run.at != null && !started -> {
-                Bold("You're going at ${run.at}")
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Button("Change") { open(Sheet.Going(run)) }
-                    Button("Not going") { runs.say(RunCmd.NOT_GOING, run.run) }
-                }
-            }
-            run.outcome == null -> {
-                Bold("Did you go${run.at?.let { " at $it" } ?: ""}?")
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Button("Went") { runs.say(RunCmd.WENT, run.run) }
-                    Button("Didn't") { runs.say(RunCmd.DIDNT_GO, run.run) }
-                }
-            }
             run.outcome == RunCmd.WENT -> {
                 val score = run.score
                 if (score != null) {
                     Bold("You went at $hour, $score/10")
                     Button("Change rating") { open(Sheet.Rate(run)) }
                 } else {
-                    Bold("How was it?")
+                    Bold("You went at $hour. How was it?")
                     Button("Rate it") { open(Sheet.Rate(run)) }
                 }
-                if (Runs.UNDO) Button("Undo \"went\"") { runs.undo(run) }
             }
-            else -> {
-                Text("You didn't go at $hour", fontSize = 12.sp)
+            run.outcome == RunCmd.DIDNT_GO -> Text("You didn't go at $hour", fontSize = 12.sp) // from an older app
+            run.at != null -> {
+                Bold("You're going at ${run.at}")
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Button("Went after all") { runs.say(RunCmd.WENT, run.run) }
-                    if (Runs.UNDO) Button("Undo") { runs.undo(run) }
+                    if (!started) Button("Change") { open(Sheet.Going(run)) }
+                    Button("Not going") { runs.say(RunCmd.NOT_GOING, run.run) }
                 }
             }
         }
@@ -187,3 +165,23 @@ private fun TimeSheet(title: String, times: List<String>, start: String?, done: 
 @Composable
 private fun RateSheet(start: Int, done: (Int) -> Unit) =
     Choose("How was it?", (0..10).map { "$it/10" }, start) { done(it) }
+
+/** How was it, for one run, on the end-of-run screen (#71); nothing when there's no run to rate. */
+@Composable
+fun RateRun(run: String?) {
+    if (run == null) return
+    val runs = Runs.get(LocalContext.current)
+    val log by runs.log.collectAsState()
+    val score = log.mine[run]?.score
+    var rating by remember { mutableStateOf(false) }
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Bold(score?.let { "You rated it $it/10" } ?: "How was it?")
+        Button(if (score == null) "Rate it" else "Change rating") { rating = true }
+    }
+    Dialog(showDialog = rating, onDismissRequest = { rating = false }) {
+        RateSheet(score ?: 7) {
+            runs.say(RunCmd.RATE, run, it)
+            rating = false
+        }
+    }
+}

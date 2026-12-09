@@ -451,6 +451,9 @@ fun PhoneRunSummary(rec: Recorder.State) {
     val uploads by Uploads.log.collectAsState()
     val live by LiveSender.ui.collectAsState()
     val u = rec.doneId?.let { uploads[it] }
+    val context = LocalContext.current
+    var run by remember { mutableStateOf<String?>(null) } // the run this one went to (#71)
+    LaunchedEffect(rec.doneId) { run = Runs.get(context).recorded(rec.header, rec.ended) }
     Column(Modifier.fillMaxSize().background(Color.Black).padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Run saved", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
         Text(String.format(Locale.US, "%.1f km", (u?.summary?.meters ?: rec.meters) / 1000), fontSize = 48.sp, fontWeight = FontWeight.Bold)
@@ -464,6 +467,7 @@ fun PhoneRunSummary(rec: Recorder.State) {
         Text(u?.let { Uploads.line(it) } ?: "⏳ Saving", fontSize = 16.sp)
         rec.problem?.let { Text(it, color = OldColor, fontSize = 14.sp) }
         live.refused?.let { Text("Live was off: $it", color = OldColor, fontSize = 14.sp) }
+        RateRun(run)
         Spacer(Modifier.weight(1f))
         Button(onClick = { Recorder.dismiss() }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Done", fontSize = 17.sp) }
     }

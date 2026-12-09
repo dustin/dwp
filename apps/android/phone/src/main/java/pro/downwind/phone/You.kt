@@ -269,6 +269,7 @@ private fun HealthCard() {
 fun UploadDetail(id: String, retry: (SharedFile, Upload) -> Unit) {
     val context = LocalContext.current
     val log by Uploads.log.collectAsState()
+    val runLog by Runs.get(context).log.collectAsState()
     val u = log[id]
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (u == null) {
@@ -294,6 +295,10 @@ fun UploadDetail(id: String, retry: (SharedFile, Upload) -> Unit) {
             }
         }
         if (u.state != UploadState.BACKUP) GearPanel(u)
+        // #71: the rating sits by the equipment; went came from the run itself.
+        u.summary?.start?.let { runLog.went(Instant.ofEpochMilli((it * 1000).toLong())) }?.let { went ->
+            Panel { RateRun(went.run) }
+        }
         val url = u.report?.url
         if (u.state == UploadState.DONE && url != null) {
             OutlinedButton(onClick = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }) {

@@ -188,7 +188,6 @@ private fun OtherLine(o: PickOption) {
 
 private sealed interface Sheet {
     data class Going(val old: MyRun?) : Sheet
-    data object Went : Sheet
     data class Rate(val run: MyRun) : Sheet
 }
 
@@ -205,11 +204,8 @@ fun RunCard(spot: Spot, people: People?, suggest: String?, now: Instant) {
         if (crowd.isEmpty()) Text("Nobody's said yet", fontSize = 14.sp, color = Secondary)
         crowd.forEach { Text(it.line(), fontSize = 14.sp) }
         mine.forEach { m -> MyRunRow(m, now, runs) { sheet = it } }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val goingAlready = mine.any { it.at != null && it.outcome == null }
-            FilledTonalButton(onClick = { sheet = Sheet.Going(null) }) { Text(if (goingAlready) "Another run" else "I'm going") }
-            FilledTonalButton(onClick = { sheet = Sheet.Went }) { Text("I went") }
-        }
+        val goingAlready = mine.any { it.at != null && it.outcome == null }
+        FilledTonalButton(onClick = { sheet = Sheet.Going(null) }) { Text(if (goingAlready) "Another run" else "I'm going") }
     }
 
     when (val s = sheet) {
@@ -222,10 +218,6 @@ fun RunCard(spot: Spot, people: People?, suggest: String?, now: Instant) {
             runs.going(spot, at, s.old, now)
             sheet = null
         }
-        Sheet.Went -> TimeDialog("Started at", RunClock.quarters(5 * 60, RunClock.minutes(now)), null, onDismiss = { sheet = null }) { at ->
-            runs.went(spot, at, now)
-            sheet = null
-        }
         is Sheet.Rate -> RateDialog(s.run.score ?: 7, onDismiss = { sheet = null }) { score ->
             runs.say(RunCmd.RATE, s.run.run, score)
             sheet = null
@@ -234,27 +226,13 @@ fun RunCard(spot: Spot, people: People?, suggest: String?, now: Instant) {
     }
 }
 
-/** One of my runs and what's next for it. */
+/** One of my runs and what's next for it. Went comes from a recorded run (#71), so there's no Went or Didn't to tap. */
 @Composable
 private fun MyRunRow(run: MyRun, now: Instant, runs: Runs, open: (Sheet) -> Unit) {
     val started = run.at?.let { RunClock.minutes(it) }?.let { RunClock.minutes(now) >= it } ?: true
     val hour = String.format(Locale.US, "%02d", run.hour)
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         when {
-            run.outcome == null && run.at != null && !started -> {
-                Bold("You're going at ${run.at}")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { open(Sheet.Going(run)) }) { Text("Change") }
-                    FilledTonalButton(onClick = { runs.say(RunCmd.NOT_GOING, run.run) }) { Text("Not going") }
-                }
-            }
-            run.outcome == null -> {
-                Bold("Did you go${run.at?.let { " at $it" } ?: ""}?")
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton(onClick = { runs.say(RunCmd.WENT, run.run) }) { Text("Went") }
-                    FilledTonalButton(onClick = { runs.say(RunCmd.DIDNT_GO, run.run) }) { Text("Didn't") }
-                }
-            }
             run.outcome == RunCmd.WENT -> {
                 val score = run.score
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -262,21 +240,38 @@ private fun MyRunRow(run: MyRun, now: Instant, runs: Runs, open: (Sheet) -> Unit
                         Bold("You went at $hour, $score/10")
                         TextButton(onClick = { open(Sheet.Rate(run)) }) { Text("Change rating") }
                     } else {
-                        Bold("How was it?")
+                        Bold("You went at $hour. How was it?")
                         FilledTonalButton(onClick = { open(Sheet.Rate(run)) }) { Text("Rate it") }
                     }
-                    // Off until dwp-api takes the undo commands (Runs.UNDO).
-                    if (Runs.UNDO) TextButton(onClick = { runs.undo(run) }) { Text("Undo") }
                 }
             }
-            else -> {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("You didn't go at $hour", fontSize = 14.sp)
-                    TextButton(onClick = { runs.say(RunCmd.WENT, run.run) }) { Text("Went after all") }
-                    if (Runs.UNDO) TextButton(onClick = { runs.undo(run) }) { Text("Undo") }
+            run.outcome == RunCmd.DIDNT_GO -> Text("You didn't go at $hour", fontSize = 14.sp) // from an older app
+            run.at != null -> {
+                Bold("You're going at ${run.at}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!started) FilledTonalButton(onClick = { open(Sheet.Going(run)) }) { Text("Change") }
+                    FilledTonalButton(onClick = { runs.say(RunCmd.NOT_GOING, run.run) }) { Text("Not going") }
                 }
             }
         }
+    }
+}
+
+/** How was it, for one run: the end-of-run screen and the run log (#71). Nothing when there's no run to rate. */
+@Composable
+fun RateRun(run: String?) {
+    if (run == null) return
+    val runs = Runs.get(LocalContext.current)
+    val log by runs.log.collectAsState()
+    val score = log.mine[run]?.score
+    var rating by remember { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Bold(score?.let { "You rated it $it/10" } ?: "How was it?")
+        FilledTonalButton(onClick = { rating = true }) { Text(if (score == null) "Rate it" else "Change rating") }
+    }
+    if (rating) RateDialog(score ?: 7, onDismiss = { rating = false }) {
+        runs.say(RunCmd.RATE, run, it)
+        rating = false
     }
 }
 
