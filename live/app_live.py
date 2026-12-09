@@ -81,6 +81,7 @@ import json
 import math
 import re
 import time
+from collections import namedtuple
 from datetime import datetime
 
 from run_events import HST, WENT_AFTER, Refused, person_of, verify
@@ -229,10 +230,15 @@ def _escort(e):
     return icon.strip() if icon else ESCORT_ICON, label.strip() if label else None, json.dumps(list(dict.fromkeys(who)))
 
 
-def accept(db, body, sig_b64, now=None, changes=None):
-    """Store a signed batch of live points. Returns {last}. Raises Refused.
-    With a list for changes, adds "started" when this batch began the
-    session and "ended" when it ended it (dwp-api's nudges)."""
+Batch = namedtuple("Batch", "sid person spot started rows msgs extras escort ended near_after now")
+"""A signed batch, checked and normalised, with no database in sight. What
+both stores start from: feed.apply() for the in-memory one, accept() for
+the log."""
+
+
+def parse(body, sig_b64, now=None):
+    """Check a signed batch and normalise it. Raises Refused. Nothing here
+    reads or writes: a store gets a Batch and decides what to do with it."""
     now = now if now is not None else time.time()
     if len(body) > MAX_BODY:
         raise Refused("too big")
@@ -268,6 +274,18 @@ def accept(db, body, sig_b64, now=None, changes=None):
     near_after = req.get("near")
     if near_after is not None:
         near_after = float(_num(near_after, 0, now + MAX_AHEAD, "near"))
+    return Batch(sid=sid, person=person, spot=spot, started=started, rows=rows, msgs=msgs,
+                 extras=extras, escort=escort, ended=ended, near_after=near_after, now=now)
+
+
+def accept(db, body, sig_b64, now=None, changes=None):
+    """Store a signed batch of live points in the log. Returns {last}.
+    Raises Refused. With a list for changes, adds "started" when this batch
+    began the session and "ended" when it ended it (dwp-api's nudges)."""
+    b = parse(body, sig_b64, now)
+    now, sid, person, spot, started = b.now, b.sid, b.person, b.spot, b.started
+    rows, msgs, extras, escort, ended = b.rows, b.msgs, b.extras, b.escort, b.ended
+    near_after = b.near_after
     p = db.execute("SELECT rider FROM people WHERE person = ?", (person,)).fetchone()
     rider = p["rider"] if p and p["rider"] else guest_name(person)
     with db:

@@ -50,15 +50,21 @@ With --mqtt, changes the bot acts on also publish dwp/api/<kind> there
 Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
 second listener serves the GETs with no token (and POST /v1/people with it): bind it where only the
 tailnet reaches (aws1's firewall trusts tailscale0 and nothing else on that
-port), for the sync on pitrick. An ack means the event is
-on disk (WAL, synchronous=FULL), so the apps drop it from their outbox only
-then. The same goes for an upload.
+port), for the sync on pitrick.
+
+/v1/live is held in memory (feed.py): a batch is applied to the feed and
+answered from it, and the observers write the log and infer the run's went
+behind it. An ack there means the points are in memory, not on disk; the
+log follows within a tick, and a SIGTERM drains before going. Everything
+else still acks on disk (WAL, synchronous=FULL), so those apps drop from
+their outbox only then. The same goes for an upload.
 """
 
 import argparse
 import hmac
 import json
 import os
+import signal
 import sys
 import threading
 import time
@@ -72,6 +78,7 @@ import app_live  # noqa: E402
 import app_push  # noqa: E402
 import app_uploads  # noqa: E402
 import api_nudge  # noqa: E402
+import feed  # noqa: E402
 import run_events  # noqa: E402
 
 RATE = 60  # POSTs per minute per address, plenty for an outbox flush
@@ -94,7 +101,7 @@ class Limiter:
             return len(hits) <= RATE
 
 
-def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off()):
+def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), live=None, effects=None):
     local = threading.local()
 
     def db():
@@ -280,7 +287,7 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off()):
             if url.path != "/v1/live":
                 return self.reply(404, {"error": "not found"})
             riders = {r for r in ",".join(q.get("riders", [])).split(",") if r} or None
-            self.reply(200, app_live.live(db(), riders, after), public=True)
+            self.reply(200, live.snapshot(riders, after), public=True)
 
         def live_post(self):
             if reads_only:
@@ -290,13 +297,20 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off()):
             body = self.body(app_live.MAX_BODY)
             if body is None:
                 return
-            changes = []
             try:
-                self.reply(200, app_live.accept(db(), body, self.headers.get("X-Signature"), changes=changes))
+                batch = app_live.parse(body, self.headers.get("X-Signature"))
+                ses, edges = live.apply(batch, live.rider_for(batch.person))
+                effects.post(edges)  # the observers act on their own thread
+                out = {"last": ses.last}
+                if batch.msgs:
+                    out["messages"] = [m[0] for m in batch.msgs]
+                if batch.near_after is not None:
+                    out["near"] = live.near(batch.sid, batch.near_after)
+                self.reply(200, out)
+                if edges and batch.escort is None:  # the bot's started / ended / message posts
+                    nudger.nudge("live")
             except run_events.Refused as e:
                 return self.reply(400, {"error": str(e)})
-            if changes:  # the bot's started / ended / message posts
-                nudger.nudge("live")
 
         def exports_post(self, path):
             if path in ("/v1/exports", "/v1/exports/status"):
@@ -384,9 +398,27 @@ def main(argv=None):
         nudger = api_nudge.Nudger(mhost, int(mport or 1883), log=log)
         log(f"dwp-api nudges the bot on {args.mqtt}")
     run_events.connect(args.db).close()  # create the schema up front
+    # The live feed in memory: /v1/live reads and writes never touch SQLite.
+    # The log is written behind them by the observers, and read only to
+    # rebuild this at startup.
+    live = feed.Feed()
+    live.load(run_events.connect(args.db))
+    effects = feed.Effects(live, log=log)
+    effects.on(feed.PERSIST, feed.persist(args.db))
+    effects.on(feed.WENT_DUE, feed.went_observer(args.db))
+    effects.start()
+    log("dwp-api holds the live feed in memory")
+
+    def stopped(*_):  # drain what's pending before going: an ack is in memory
+        effects.halt()
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, stopped)
     if args.reads_listen:
         rhost, rport = args.reads_listen.rsplit(":", 1)
-        reads = ThreadingHTTPServer((rhost, int(rport)), handler(args.db, token, None, reads_only=True, nudger=nudger))
+        reads = ThreadingHTTPServer((rhost, int(rport)),
+                                    handler(args.db, token, None, reads_only=True, nudger=nudger,
+                                            live=live, effects=effects))
         threading.Thread(target=reads.serve_forever, daemon=True).start()
         log(f"dwp-api reads on {args.reads_listen}")
     if args.apns_key_file and not (args.apns_key_id and args.apns_team_id):
@@ -398,7 +430,8 @@ def main(argv=None):
         threading.Thread(target=app_push.run, args=(args.db, send, log), daemon=True).start()
         log("dwp-api sends live run notifications")
     host, port = args.listen.rsplit(":", 1)
-    server = ThreadingHTTPServer((host, int(port)), handler(args.db, token, Limiter(), nudger=nudger))
+    server = ThreadingHTTPServer((host, int(port)),
+                                 handler(args.db, token, Limiter(), nudger=nudger, live=live, effects=effects))
     log(f"dwp-api on {args.listen}, log {args.db}")
     server.serve_forever()
 
