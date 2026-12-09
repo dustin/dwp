@@ -147,6 +147,7 @@ struct PhoneView: View {
             .toolbar {
                 LiveButton { live(.out) }
                 Button { sheet = .start } label: { Image(systemName: "record.circle") }
+                    .foregroundStyle(.red)
                     .accessibilityLabel("Record a run")
                 Button { sheet = .you(nil) } label: { Image(systemName: "person.crop.circle") }
                     .accessibilityLabel("You and your uploads")
