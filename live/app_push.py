@@ -266,12 +266,12 @@ def _plans(db, now):
     """Due going / not-going notifications: each rider's (or unlinked
     device's) latest plan per run, once it has stood for SETTLE."""
     since = datetime.fromtimestamp(now, HST) - timedelta(days=PLAN_DAYS)
-    rows = db.execute("SELECT e.*, p.rider FROM events e LEFT JOIN people p USING (person)"
+    rows = db.execute("SELECT e.*, p.rider, p.vouched_by FROM events e LEFT JOIN people p USING (person)"
                       " WHERE e.cmd IN ('going', 'not-going') AND e.received >= ? AND NOT coalesce(p.hidden, 0)"
                       " ORDER BY e.person, e.seq", (since.isoformat(timespec="seconds"),)).fetchall()
     latest = {}
     for r in rows:  # as run_events.current: within a device the highest seq, between devices the latest ts
-        k = (r["rider"] or r["person"], r["run"])
+        k = (r["rider"] or r["vouched_by"] or r["person"], r["run"])
         old = latest.get(k)
         if old is None or old["person"] == r["person"] or \
                 datetime.fromisoformat(r["ts"]) >= datetime.fromisoformat(old["ts"]):

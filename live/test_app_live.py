@@ -53,6 +53,19 @@ class LiveTest(unittest.TestCase):
         self.assertEqual((s["last"], s["ended"], round(s["km"], 1)), (T0 + 29, None, 0.3))
         self.assertEqual(lv.started(self.db, T0 + 30), [])
 
+    def test_a_long_enough_run_is_a_went(self):
+        # #71: a recorded run that has gone on WENT_AFTER marks the rider went, once
+        lv.accept(self.db, *batch(self.a, range(0, 60)), now=T0 + 60)
+        self.assertEqual(rv.mine(self.db, rv.person_of(self.a.key)[0], NOW), [])
+        lv.accept(self.db, *batch(self.a, [rv.WENT_AFTER, rv.WENT_AFTER + 10]), now=T0 + rv.WENT_AFTER + 10)
+        lv.accept(self.db, *batch(self.a, [rv.WENT_AFTER + 20]), now=T0 + rv.WENT_AFTER + 20)
+        self.assertEqual(rv.mine(self.db, rv.person_of(self.a.key)[0], NOW),
+                         [{"run": "2026-12-01/maliko/08", "cmd": "went", "at": None, "score": None}])
+        # an escort is never a went
+        e = Device()
+        lv.accept(self.db, *batch(e, [0, rv.WENT_AFTER], sid="E" * 36, escort={"label": "Boat"}), now=T0 + rv.WENT_AFTER)
+        self.assertEqual(rv.mine(self.db, rv.person_of(e.key)[0], NOW), [])
+
     def test_near_riders_come_back_with_a_batch_that_asks(self):
         w, far, guest = Device(), Device(), Device()
         link(self.db, w, "walter")

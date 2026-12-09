@@ -83,7 +83,8 @@ import re
 import time
 from datetime import datetime
 
-from run_events import HST, Refused, person_of, verify
+from run_events import HST, WENT_AFTER, Refused, person_of, verify
+from run_events import went as add_went
 
 MAX_BODY = 256 * 1024
 MAX_POINTS = 900
@@ -114,7 +115,9 @@ LIVE_COLUMNS = {"replay_of": "TEXT", "replay_started": "REAL",
                 # Each change of destination during a run counts up (app_push notifies on it).
                 "dest_seq": "INTEGER", "dest_at": "REAL",
                 # Escorts (#68): its icon (null for a rider's run), its name, JSON list of riders it's with.
-                "escort": "TEXT", "escort_label": "TEXT", "escort_for": "TEXT"}
+                "escort": "TEXT", "escort_label": "TEXT", "escort_for": "TEXT",
+                # The went this run added to the run events (#71): its id, 0 if the rider had one already.
+                "went": "INTEGER"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS live_sessions(  -- a run the watch is recording (app_live.py)
@@ -295,6 +298,10 @@ def accept(db, body, sig_b64, now=None, changes=None):
         if extras:
             db.execute(f"UPDATE live_sessions SET {', '.join(f'{k} = ?' if k != 'dest_seq' else 'dest_seq = coalesce(dest_seq, 0) + 1' for k in extras)} WHERE id = ?",
                        (*(v for k, v in extras.items() if k != "dest_seq"), sid))
+        s = db.execute("SELECT spot, started, last, went FROM live_sessions WHERE id = ?", (sid,)).fetchone()
+        if not escort and s["spot"] and s["went"] is None and (s["last"] or 0) - s["started"] >= WENT_AFTER:
+            gone = add_went(db, person, s["spot"], s["started"], datetime.fromtimestamp(now, HST))
+            db.execute("UPDATE live_sessions SET went = ? WHERE id = ?", (gone or 0, sid))
         _prune(db, now)
     if changes is not None and not escort:
         changes += ["started"] * (not old) + ["ended"] * (ended and (not old or old["ended"] is None)) + \

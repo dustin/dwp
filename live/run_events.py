@@ -26,6 +26,20 @@ the hour the run starts, so a second run that day is its own run.
     went {run}                 did it                   } kind "outcome"
     didnt-go {run}             said going, didn't       }
     rate {run, score: 0-10}    how it was               } kind "rate"
+
+Went is automatic (dwp #71): when a recorded run's live session (app_live)
+has a spot and has gone on for WENT_AFTER, the server adds a went of its
+own for the run its rider said they were going to that day at that spot
+(the plan nearest the start), or else the run of the hour it started. It's
+stored as the device's event with a negative seq, so it never meets the
+device's own counter; the apps send went and didnt-go no more, though old
+builds still may.
+
+One rider, many devices (dwp #70): a device's group is its rider, or else
+the phone that vouched for it, or else itself. The public counts count a
+group once, and every ack carries `mine`, the group's latest state per run
+and kind for today and yesterday, so each of a rider's devices shows what
+any of them said (and the went the server inferred).
 """
 
 import base64
@@ -46,6 +60,7 @@ CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MAX_AGE = timedelta(days=2)  # older signed events are refused
 MAX_AHEAD = timedelta(minutes=10)  # device clocks run a little fast
 MAX_BATCH = 100
+WENT_AFTER = 10 * 60  # seconds a recorded run goes on before it counts as went (#71)
 MAX_BODY = 64 * 1024
 
 SCHEMA = """
@@ -227,8 +242,81 @@ def accept(db, body, sig_b64, now=None):
         for d in devices:
             _vouch(db, person, d, received)
     expire(db, now)
-    acked = db.execute("SELECT max(seq) FROM events WHERE person = ?", (person,)).fetchone()[0]
-    return {"acked": acked or 0, "account": account(db, person)}
+    acked = db.execute("SELECT max(seq) FROM events WHERE person = ? AND seq > 0", (person,)).fetchone()[0]
+    return {"acked": acked or 0, "account": account(db, person), "mine": mine(db, person, now)}
+
+
+def devices(db, person):
+    """Every device in person's group (#70): its rider's devices, or the
+    phone that vouched for it and the phone's other devices, or itself and
+    what it vouched for."""
+    p = db.execute("SELECT rider, vouched_by FROM people WHERE person = ?", (person,)).fetchone()
+    if p and p["rider"]:
+        rows = db.execute("SELECT person FROM people WHERE rider = ?", (p["rider"],))
+    else:
+        head = (p and p["vouched_by"]) or person
+        rows = db.execute("SELECT person FROM people WHERE vouched_by = ? AND rider IS NULL", (head,))
+        return sorted({person, head, *(r[0] for r in rows)})
+    return sorted({person, *(r[0] for r in rows)})
+
+
+def _later(old, r):
+    """Whether event row r replaces old for the same (group, run, kind):
+    within a device the higher seq (rows come in seq order), between
+    devices, or against a went the server made, the later ts."""
+    if old is None:
+        return True
+    if old["device"] == r["device"] and old["seq"] > 0 and r["seq"] > 0:
+        return True
+    return datetime.fromisoformat(r["ts"]) >= datetime.fromisoformat(old["ts"])
+
+
+def mine(db, person, now=None):
+    """What person's group said (and the server inferred) about today's and
+    yesterday's runs: [{run, cmd, at, score}], one per run and kind, run
+    order."""
+    now = now or datetime.now(timezone.utc)
+    today = now.astimezone(HST).date()
+    days = [(today - timedelta(days=1)).isoformat(), today.isoformat()]
+    group = devices(db, person)
+    marks = ",".join("?" * len(group))
+    out = {}
+    for r in db.execute(f"SELECT person AS device, seq, ts, cmd, run, at, score FROM events"
+                        f" WHERE person IN ({marks}) AND substr(run, 1, 10) IN (?, ?) ORDER BY person, seq",
+                        (*group, *days)):
+        k = (r["run"], KIND[r["cmd"]])
+        if _later(out.get(k), r):
+            out[k] = dict(r)
+    return [{"run": s["run"], "cmd": s["cmd"], "at": s["at"], "score": s["score"]}
+            for _, s in sorted(out.items())]
+
+
+def went(db, person, spot, started, now=None):
+    """The went a recorded run adds (#71): for the run person's group said
+    they were going to that HST day at spot, the plan nearest the start,
+    or else the run of the hour it started. Returns the event's id, or
+    None if the group already went to that run. Call in a transaction."""
+    now = now or datetime.now(timezone.utc)
+    start = datetime.fromtimestamp(started, HST)
+    group = devices(db, person)
+    marks = ",".join("?" * len(group))
+    plans = {}
+    for r in db.execute(f"SELECT person AS device, seq, ts, cmd, run, at FROM events WHERE person IN ({marks})"
+                        f" AND run LIKE ? AND cmd IN ('going', 'not-going') ORDER BY person, seq",
+                        (*group, f"{start.date().isoformat()}/{spot}/%")):
+        if _later(plans.get(r["run"]), r):
+            plans[r["run"]] = dict(r)
+    mins = start.hour * 60 + start.minute
+    going = sorted((abs(int(p["at"][:2]) * 60 + int(p["at"][3:]) - mins), run)
+                   for run, p in plans.items() if p["cmd"] == "going")
+    run = going[0][1] if going else f"{start.date().isoformat()}/{spot}/{start.hour:02d}"
+    if db.execute(f"SELECT 1 FROM events WHERE person IN ({marks}) AND run = ? AND cmd = 'went' AND seq < 0",
+                  (*group, run)).fetchone():
+        return None
+    seq = db.execute("SELECT coalesce(min(min(seq), 0), 0) - 1 FROM events WHERE person = ?", (person,)).fetchone()[0]
+    return db.execute("INSERT INTO events(person, seq, ts, received, cmd, run) VALUES (?, ?, ?, ?, 'went', ?)",
+                      (person, seq, start.isoformat(timespec="seconds"),
+                       now.astimezone(HST).isoformat(timespec="seconds"), run)).lastrowid
 
 
 def name_problem(name):
@@ -316,11 +404,12 @@ def _has_people(db):
 def current(db, runs_like, public=False):
     """Each person's latest state per (run, kind) for runs matching a LIKE
     pattern: [{person, known, run, cmd, at, score}] (known: linked to a
-    rider, public only). public leaves out hidden
-    people and counts a rider's linked devices as one person (the rider):
+    rider, public only). public leaves out hidden people and counts a
+    group's devices as one person (the rider, or the phone a watch follows):
     within a device the highest seq wins, between devices the latest ts."""
     if public and _has_people(db):
-        q = ("SELECT coalesce(p.rider, e.person) AS person, p.rider IS NOT NULL AS known, e.person AS device,"
+        q = ("SELECT coalesce(p.rider, p.vouched_by, e.person) AS person, p.rider IS NOT NULL AS known,"
+             " e.person AS device,"
              " e.seq, e.ts, e.cmd, e.run, e.at, e.score FROM events e LEFT JOIN people p USING (person)"
              " WHERE e.run LIKE ? AND NOT coalesce(p.hidden, 0) ORDER BY e.person, e.seq")
     else:
@@ -329,9 +418,7 @@ def current(db, runs_like, public=False):
     out = {}
     for r in db.execute(q, (runs_like,)):
         k = (r["person"], r["run"], KIND[r["cmd"]])
-        old = out.get(k)
-        if old is None or old["device"] == r["device"] or \
-                datetime.fromisoformat(r["ts"]) >= datetime.fromisoformat(old["ts"]):
+        if _later(out.get(k), r):
             out[k] = dict(r)
     return [{k: v for k, v in s.items() if k not in ("device", "ts", "seq")} for s in out.values()]
 

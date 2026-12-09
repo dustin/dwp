@@ -47,7 +47,8 @@ class EventsTest(unittest.TestCase):
     def test_going_then_moved_and_rated(self):
         a, b = Device(), Device()
         run = "2026-12-01/maliko/10"
-        self.assertEqual(rv.accept(self.db, *a.batch(a.ev("going", run, at="10:30")), now=NOW), {"acked": 1, "account": {}})
+        self.assertEqual(rv.accept(self.db, *a.batch(a.ev("going", run, at="10:30")), now=NOW),
+                         {"acked": 1, "account": {}, "mine": [{"run": run, "cmd": "going", "at": "10:30", "score": None}]})
         rv.accept(self.db, *b.batch(b.ev("going", run, at="10:30")), now=NOW)
         rv.accept(self.db, *a.batch(a.ev("going", run, at="11:00"), a.ev("went", run),
                                     a.ev("rate", run, score=8)), now=NOW)
@@ -64,7 +65,7 @@ class EventsTest(unittest.TestCase):
         run = "2026-12-01/kihei/13"
         e1, e2 = a.ev("going", run, at="13:00"), a.ev("not-going", run)
         rv.accept(self.db, *a.batch(e2), now=NOW)  # the later one arrives first
-        self.assertEqual(rv.accept(self.db, *a.batch(e1, e2), now=NOW), {"acked": 2, "account": {}})  # and both again
+        self.assertEqual(rv.accept(self.db, *a.batch(e1, e2), now=NOW)["acked"], 2)  # and both again
         self.assertEqual(self.db.execute("SELECT count(*) FROM events").fetchone()[0], 2)
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"]
         self.assertEqual(c[0]["unknown"]["going"], [])
@@ -217,6 +218,41 @@ class EventsTest(unittest.TestCase):
         rv.change(self.db, rv.person_of(other.key)[0], "link", rider="walter")
         self.assertEqual((self.public()[0]["going"], self.public()[0]["unknown"]), ([{"at": "10:30", "n": 1}], None))
 
+    def test_mine_follows_the_rider_across_devices(self):
+        # #70: going on the phone, then went on the watch: both show both
+        phone, watch, other = Device(), Device(), Device()
+        run = "2026-12-01/kihei/10"
+        self.send(phone, phone.ev("going", run, at="10:30"), devices=[rv.person_of(watch.key)[0]])
+        got = self.send(watch, {**watch.ev("rate", run, score=8), "ts": NOW.isoformat()})["mine"]
+        self.assertEqual([(m["cmd"], m["at"], m["score"]) for m in got], [("going", "10:30", None), ("rate", None, 8)])
+        self.assertEqual(self.send(phone)["mine"], got)
+        self.assertEqual(self.send(other)["mine"], [])
+        # an unlinked phone and its watch count once
+        self.assertEqual(self.public()[0]["unknown"]["going"], [{"at": "10:30", "n": 1}])
+        rv.change(self.db, rv.person_of(phone.key)[0], "link", rider="dustin")
+        self.assertEqual(self.send(watch)["mine"], got)
+        self.assertEqual(self.public()[0]["going"], [{"at": "10:30", "n": 1}])
+
+    def test_went_from_a_recorded_run(self):
+        # #71: a recorded run marks the run they said they'd go to, once
+        phone, watch = Device(), Device()
+        pw = rv.person_of(watch.key)[0]
+        self.send(phone, phone.ev("going", "2026-12-01/kihei/07", at="07:00"),
+                  phone.ev("going", "2026-12-01/kihei/14", at="14:00"), devices=[pw])
+        start = datetime(2026, 12, 1, 7, 20, tzinfo=rv.HST).timestamp()
+        with self.db:
+            self.assertIsNotNone(rv.went(self.db, pw, "kihei", start, NOW))
+            self.assertIsNone(rv.went(self.db, pw, "kihei", start + 600, NOW))  # same run again
+            rv.went(self.db, pw, "maliko", start, NOW)  # no plan there: the hour it started
+        mine = self.send(phone)["mine"]
+        self.assertIn({"run": "2026-12-01/kihei/07", "cmd": "went", "at": None, "score": None}, mine)
+        self.assertIn({"run": "2026-12-01/maliko/07", "cmd": "went", "at": None, "score": None}, mine)
+        self.assertEqual(self.public()[0]["unknown"]["went"], 1)
+        # the watch's own counter is untouched, and a later tap of its own still wins
+        self.assertEqual(self.send(watch)["acked"], 0)
+        self.send(watch, {**watch.ev("didnt-go", "2026-12-01/kihei/07"), "ts": (NOW + timedelta(minutes=5)).isoformat()})
+        self.assertEqual(self.public()[0]["unknown"]["went"], 0)
+
     def test_public_without_people_table(self):
         path = os.path.join(self.dir.name, "old.sqlite")
         old = rv.sqlite3.connect(path)
@@ -250,7 +286,7 @@ class ServerTest(unittest.TestCase):
                       "ts": datetime.now(timezone.utc).isoformat()}
                 body, sig = a.batch(ev)
                 req = urllib.request.Request(base + "/events", body, {"X-Signature": sig}, method="POST")
-                self.assertEqual(json.load(urllib.request.urlopen(req)), {"acked": 1, "account": {}})
+                self.assertEqual(json.load(urllib.request.urlopen(req)), {"acked": 1, "account": {}, "mine": []})
                 bad = urllib.request.Request(base + "/events?after=0")
                 with self.assertRaises(urllib.error.HTTPError) as e:
                     urllib.request.urlopen(bad)
