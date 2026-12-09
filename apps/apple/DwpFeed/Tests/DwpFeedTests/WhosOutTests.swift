@@ -233,7 +233,7 @@ extension LiveTrailsTests {
         XCTAssertEqual(b.escorts.map(\.at.t), [990])
         XCTAssertEqual(b.after, 990)
         let rows = b.escortRows(from: (20.9, -156.45), now: 1000)
-        XCTAssertEqual(rows.first?.escort.title, "Escort · Swift-honu")
+        XCTAssertEqual(rows.first?.escort.title, "Escort · Swift-Honu")
         XCTAssertEqual(rows.first?.escort.with, "with Dustin")
         XCTAssertEqual(rows.first?.escort.icon, "🚤")
         XCTAssertEqual(rows.first?.age, 10)
