@@ -163,7 +163,6 @@ WATCH_GRACE = 10 * 60  # after starting, so the live feed has a chance to arrive
 SYNC_HOURS = (16, 18, 23)  # Hawaii hours the bot syncs every Drive by itself
 G = 9.80665  # for the kJ shares, as in web/lib/components/spectral-partitions.js
 UPLOAD_EVERY = 30  # seconds between looks for phone app uploads, without MQTT
-SWEEP_EVERY = 3600  # with MQTT, a look anyway this often, in case a nudge was lost
 PENDING_TTL = 30 * 60  # how long an uncaptioned GPX waits for its foil
 RETRY_TTL = 24 * 3600  # how long a GPX that failed to import waits for !retry
 ASK_TTL = 24 * 3600  # how long an !ask change waits for a room admin's ✅
@@ -1177,20 +1176,12 @@ class Bot:
         if not hasattr(self, "requests"):
             self.requests = app_people.Requests(os.path.join(self.args.state_dir, "link-requests.json"))
         if nudged() and not force:
-            self.sweep()
             if not WEATHER.nudges("people") and time.time() < self.requests.due():
                 return
             force = True
         room = self.rooms[0]
         self.requests.check(lambda text: self.mx.notice(room, text),
                             lambda mid, text: self.mx.edit(room, mid, text), force=force)
-
-    def sweep(self):
-        """With MQTT, every SWEEP_EVERY act as if dwp-api nudged everything,
-        in case a nudge got lost on the way."""
-        if time.monotonic() - getattr(self, "swept", -SWEEP_EVERY) >= SWEEP_EVERY:
-            self.swept = time.monotonic()
-            WEATHER.nudged(*API_KINDS)
 
     def request_for(self, room, event_id):
         reqs = getattr(self, "requests", None)
@@ -1281,7 +1272,6 @@ class Bot:
         if not hasattr(self, "starts"):
             self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
         if nudged():
-            self.sweep()
             kinds = WEATHER.nudges("uploads", "exports", "live")  # dwp-api nudges a quiet end too
             if not kinds:
                 return

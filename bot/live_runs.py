@@ -90,7 +90,7 @@ class Starts:
 
     def apply(self, facts, broadcast, now=None):
         """Announce what these nudges carry. A nudge that carried none — the
-        hourly sweep, a restart — means dwp-api has something it hasn't said,
+        MQTT (re)connect, a restart — means dwp-api has something it hasn't said,
         so ask for it."""
         now = now if now is not None else time.time()
         told = [f for f in facts if f]
