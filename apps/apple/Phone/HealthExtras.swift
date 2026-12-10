@@ -26,27 +26,34 @@ import UIKit
 /// Nothing waits on it, and a phone not linked to a rider yet keeps them
 /// until it is.
 @MainActor
-final class HealthExtras {
+final class HealthExtras: ObservableObject {
     static let shared = HealthExtras()
     static let api = URL(string: "https://api.downwind.pro/v1/health/extras")!
     static let lookback: TimeInterval = 14 * 86400
     /// The latest workout is sent if it ended this recently, run or not yet.
     static let fresh: TimeInterval = 12 * 3600
+    /// Workouts per send, and per step of Send older workouts.
+    static let batch = 25
     /// Water workouts; anything else Health has isn't a run.
     static let kinds: Set<HKWorkoutActivityType> = [.paddleSports, .surfingSports, .waterSports, .sailing]
 
+    /// Every workout seen and where it stands: the You page draws from this.
+    @Published private(set) var log: HealthLog
+    /// The rider's published runs, for "on run" in the list.
+    @Published private(set) var runs = RunWindows()
+    /// Health was asked for (iOS doesn't say whether reading was allowed).
+    @Published private(set) var asked = false
+    @Published private(set) var working = false
+
     private let health = HKHealthStore()
     private let file: URL
-    /// Workout id -> a hash of what was last sent for it.
-    private var sent: [String: String]
-    private var working = false
     private var observing = false
     private var notLinkedUntil: Date?
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        file = base.appendingPathComponent("health-extras.json")
-        sent = (try? JSONDecoder().decode([String: String].self, from: Data(contentsOf: file))) ?? [:]
+        file = base.appendingPathComponent("health-log.json")
+        log = (try? JSONDecoder().decode(HealthLog.self, from: Data(contentsOf: file))) ?? HealthLog()
         NotificationCenter.default.addObserver(forName: Runs.linked, object: nil, queue: .main) { _ in
             Task { @MainActor in
                 HealthExtras.shared.notLinkedUntil = nil
@@ -73,6 +80,7 @@ final class HealthExtras {
         guard HKHealthStore.isHealthDataAvailable() else { return }
         Task {
             guard (try? await health.requestAuthorization(toShare: [], read: Self.readTypes)) != nil else { return }
+            asked = true
             observe()
             await step()
         }
@@ -92,7 +100,23 @@ final class HealthExtras {
         })
     }
 
-    /// One pass over the recent workouts: send those whose extras changed.
+    /// Send workouts from `days` back (nil: all of them) that go with a run,
+    /// beyond the usual look back, a batch at a time; it carries on from
+    /// where it got to if the app is stopped.
+    func sendOlder(days: Int?) {
+        let since = days.map { Date().addingTimeInterval(-Double($0) * 86400) } ?? .distantPast
+        log.backfill = HealthLog.Backfill(since: since)
+        save()
+        Task { await step() }
+    }
+
+    func cancelOlder() {
+        log.backfill = nil
+        save()
+    }
+
+    /// One pass: the last `lookback` of workouts, then a step of Send older
+    /// workouts if one is going. Sends whatever changed.
     func step() async {
         guard !working, HKHealthStore.isHealthDataAvailable(),
               (notLinkedUntil ?? .distantPast) < Date() else { return }
@@ -104,29 +128,80 @@ final class HealthExtras {
         }
         defer { UIApplication.shared.endBackgroundTask(bg) }
 
-        guard var windows = await runWindows() else { return }
+        guard let published = await runWindows() else { return }
+        runs = published
+        var windows = published
         // Runs the app has (recorded or shared), imported or not yet.
-        windows.spans += Uploads.shared.log.uploads.compactMap { u in
+        windows.runs += Uploads.shared.log.uploads.compactMap { u in
             guard u.state != .failed, let s = u.summary?.start, let e = u.summary?.end else { return nil }
-            return [s.timeIntervalSince1970, e.timeIntervalSince1970]
+            return RunSpan(start: s.timeIntervalSince1970, end: e.timeIntervalSince1970)
         }
-        let workouts = await recentWorkouts()  // newest first
-        let latest = workouts.first.flatMap { $0.endDate > Date().addingTimeInterval(-Self.fresh) ? $0.uuid : nil }
-        var changed: [(Workout, String)] = []
-        for w in workouts where w.uuid == latest || windows.covers(start: w.startDate, end: w.endDate) {
-            let out = await extras(w)
-            guard let data = try? JSONEncoder.sorted.encode(out) else { continue }
-            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-            if sent[out.id] != hash { changed.append((out, hash)) }
+        let recentStart = Date().addingTimeInterval(-Self.lookback)
+        let recent = await workouts(from: recentStart, to: nil)  // newest first
+        let latest = recent.first.flatMap { $0.endDate > Date().addingTimeInterval(-Self.fresh) ? $0.uuid : nil }
+        guard await process(recent, windows: windows, latest: latest) else { return save() }
+        log.checked = Date()
+        save()
+
+        // Send older workouts, a batch per loop, saved as it goes.
+        while var b = log.backfill {
+            let older = Array(await workouts(from: b.since, to: recentStart).reversed())  // oldest first
+            b.total = older.count
+            let next = Array(older.dropFirst(b.done).prefix(Self.batch))
+            if next.isEmpty {
+                log.backfill = nil
+                save()
+                break
+            }
+            guard await process(next, windows: windows, latest: nil) else { return save() }
+            b.done += next.count
+            log.backfill = b
+            save()
         }
-        for chunk in stride(from: 0, to: changed.count, by: 25).map({ Array(changed[$0..<min($0 + 25, changed.count)]) }) {
-            guard await send(chunk.map(\.0)) else { break }
-            for (w, hash) in chunk { sent[w.id] = hash }
+    }
+
+    /// Note each workout in the log and send those that go with a run and
+    /// changed. false: sending failed, try again later.
+    private func process(_ ws: [HKWorkout], windows: RunWindows, latest: UUID?) async -> Bool {
+        var changed: [Workout] = []
+        for w in ws {
+            let wanted = w.uuid == latest || windows.covers(start: w.startDate, end: w.endDate)
+            // Only workouts that are sent are read further.
+            let out = wanted ? await extras(w) : nil
+            let hash = out.flatMap { try? JSONEncoder.sorted.encode($0) }
+                .map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() } ?? ""
+            log.take(HealthLog.Item(id: w.uuid.uuidString, start: w.startDate, end: w.endDate,
+                                    source: Self.source(w), chips: out.map { Self.chips($0.extras) } ?? [],
+                                    hash: hash, wanted: wanted))
+            if let out, log.items[out.id]?.sent != hash { changed.append(out) }
         }
-        // Forget workouts too old to look at again.
-        let keep = Set((await recentWorkouts()).map { $0.uuid.uuidString })
-        sent = sent.filter { keep.contains($0.key) }
-        if let data = try? JSONEncoder().encode(sent) { try? data.write(to: file, options: .atomic) }
+        for i in stride(from: 0, to: changed.count, by: Self.batch) {
+            let chunk = Array(changed[i..<min(i + Self.batch, changed.count)])
+            guard await send(chunk) else { return false }
+            for w in chunk { log.markSent(w.id, hash: log.items[w.id]?.hash ?? "") }
+        }
+        return true
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(log) { try? data.write(to: file, options: .atomic) }
+    }
+
+    static func chips(_ x: Extras) -> [String] {
+        var c: [String] = []
+        if x.zones != nil { c.append("Zones") }
+        if let v = x.resting_hr { c.append("Resting \(Int(v.rounded()))") }
+        if let v = x.hr_recovery { c.append("Recovery \(Int(v.rounded()))") }
+        if let v = x.effort { c.append("Effort \(Int(v.rounded()))") }
+        if let v = x.water_temp_c { c.append(String(format: "%.1f °C", v)) }
+        if let v = x.active_kcal { c.append("\(Int(v.rounded())) kcal") }
+        return c
+    }
+
+    static func source(_ w: HKWorkout) -> String {
+        let src = w.sourceRevision.source
+        return src.bundleIdentifier.hasPrefix("com.apple") ? "Workout"
+            : src.bundleIdentifier.hasPrefix("pro.downwind") ? "Downwind Pro" : src.name
     }
 
     /// The rider's runs (runs.csv on the CDN), or the last copy when it
@@ -147,13 +222,14 @@ final class HealthExtras {
         return try? JSONDecoder().decode(RunWindows.self, from: Data(contentsOf: cache))
     }
 
-    private func recentWorkouts() async -> [HKWorkout] {
-        let since = HKQuery.predicateForSamples(withStart: Date().addingTimeInterval(-Self.lookback), end: nil)
+    /// Water workouts that started from `from` until `to` (nil: now), newest first.
+    private func workouts(from: Date, to: Date?) async -> [HKWorkout] {
+        let when = HKQuery.predicateForSamples(withStart: from, end: to)
         let water = NSCompoundPredicate(orPredicateWithSubpredicates:
             Self.kinds.map { HKQuery.predicateForWorkouts(with: $0) })
         let q = HKSampleQueryDescriptor(
-            predicates: [.workout(NSCompoundPredicate(andPredicateWithSubpredicates: [since, water]))],
-            sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)], limit: 100)
+            predicates: [.workout(NSCompoundPredicate(andPredicateWithSubpredicates: [when, water]))],
+            sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)])
         return (try? await q.result(for: health)) ?? []
     }
 
@@ -186,7 +262,6 @@ final class HealthExtras {
 
     private func extras(_ w: HKWorkout) async -> Workout {
         let iso = ISO8601DateFormatter()
-        let src = w.sourceRevision.source
         var x = Extras()
         x.active_kcal = w.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
         x.water_temp_c = await average(.waterTemperature, from: w.startDate, to: w.endDate, unit: .degreeCelsius())
@@ -212,8 +287,7 @@ final class HealthExtras {
             }
         }
         return Workout(id: w.uuid.uuidString, start: iso.string(from: w.startDate), end: iso.string(from: w.endDate),
-                       source: src.bundleIdentifier.hasPrefix("com.apple") ? "Workout" : src.name,
-                       extras: x)
+                       source: Self.source(w), extras: x)
     }
 
     private func average(_ id: HKQuantityTypeIdentifier, from: Date, to: Date, unit: HKUnit) async -> Double? {

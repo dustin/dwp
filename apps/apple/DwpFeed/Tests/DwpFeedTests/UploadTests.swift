@@ -155,12 +155,16 @@ final class UploadTests: XCTestCase {
     }
 
     func testRunWindows() {
-        let w = RunWindows.from(csv: "id,ts,duration_sec,foil\na,1000,3600,585\nb,\"x\",10,585\n")
-        XCTAssertEqual(w.spans, [[1000, 4600]])
+        let csv = "id,ts,duration_sec,start_beach,end_beach,health_source\na,1000,3600,Green Church,Maluaka,Workout\n"
+            + "b,\"x\",10,,,\nc,20000,600,,,\n"
+        let w = RunWindows.from(csv: csv)
+        XCTAssertEqual(w.runs, [RunSpan(start: 1000, end: 4600, label: "Green Church → Maluaka", health: true),
+                                RunSpan(start: 20000, end: 20600)])
         let d = { (t: Double) in Date(timeIntervalSince1970: t) }
         XCTAssertTrue(w.covers(start: d(1200), end: d(4000)))
         XCTAssertTrue(w.covers(start: d(4600 + 500), end: d(9000)))  // within the slack
         XCTAssertFalse(w.covers(start: d(4600 + 700), end: d(9000)))
-        XCTAssertEqual(RunWindows.from(csv: "id,foil\n").spans, [])
+        XCTAssertEqual(w.run(start: d(19900), end: d(20500))?.start, 20000)
+        XCTAssertEqual(RunWindows.from(csv: "id,foil\n").runs, [])
     }
 }

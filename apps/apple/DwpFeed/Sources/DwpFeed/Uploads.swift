@@ -532,30 +532,57 @@ public struct GPXSummary: Codable, Sendable, Equatable {
 
 // MARK: - When the rider's runs were, for Health extras
 
-/// The rider's runs as time spans, from their runs.csv (ts and
-/// duration_sec, epoch seconds), so the phone sends Health extras
-/// (Phone/HealthExtras.swift) only for workouts that go with a run dwp has.
+/// One of the rider's runs as a time span (epoch seconds), with where it
+/// went and whether dwp has a workout's Health extras on it yet.
+public struct RunSpan: Codable, Sendable, Equatable {
+    public var start: Double
+    public var end: Double
+    public var label: String?
+    public var health: Bool
+
+    public init(start: Double, end: Double, label: String? = nil, health: Bool = false) {
+        self.start = start
+        self.end = end
+        self.label = label
+        self.health = health
+    }
+}
+
+/// The rider's runs, from their runs.csv (ts and duration_sec in epoch
+/// seconds, start_beach, end_beach, health_source), so the phone sends
+/// Health extras (Phone/HealthExtras.swift) only for workouts that go with
+/// a run, and can say which run each went on.
 public struct RunWindows: Codable, Sendable, Equatable {
-    /// [start, end] in epoch seconds.
-    public var spans: [[Double]]
+    public var runs: [RunSpan]
     /// Slack around a run, for watches and phones that start or stop apart.
     public static let slack: Double = 10 * 60
 
-    public init(spans: [[Double]] = []) { self.spans = spans }
+    public init(runs: [RunSpan] = []) { self.runs = runs }
 
     public static func from(csv: String) -> RunWindows {
         let rows = CSV.parse(csv)
         guard let head = rows.first, let ts = head.firstIndex(of: "ts"),
               let dur = head.firstIndex(of: "duration_sec") else { return RunWindows() }
-        return RunWindows(spans: rows.dropFirst().compactMap { r in
+        let sb = head.firstIndex(of: "start_beach"), eb = head.firstIndex(of: "end_beach")
+        let hs = head.firstIndex(of: "health_source")
+        func text(_ r: [String], _ i: Int?) -> String? {
+            i.flatMap { $0 < r.count ? r[$0].trimmingCharacters(in: .whitespaces) : nil }.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return RunWindows(runs: rows.dropFirst().compactMap { r in
             guard r.count > max(ts, dur), let t = Double(r[ts]) else { return nil }
-            return [t, t + (Double(r[dur]) ?? 0)]
+            let label = [text(r, sb), text(r, eb)].compactMap { $0 }.joined(separator: " → ")
+            return RunSpan(start: t, end: t + (Double(r[dur]) ?? 0), label: label.isEmpty ? nil : label,
+                           health: text(r, hs) != nil)
         })
     }
 
-    /// Whether a workout from start to end overlaps any run.
-    public func covers(start: Date, end: Date) -> Bool {
+    /// The run a workout from start to end overlaps most, if any.
+    public func run(start: Date, end: Date) -> RunSpan? {
         let s = start.timeIntervalSince1970, e = end.timeIntervalSince1970
-        return spans.contains { $0.count == 2 && s < $0[1] + Self.slack && e > $0[0] - Self.slack }
+        return runs.filter { s < $0.end + Self.slack && e > $0.start - Self.slack }
+            .max { min(e, $0.end) - max(s, $0.start) < min(e, $1.end) - max(s, $1.start) }
     }
+
+    /// Whether a workout from start to end overlaps any run.
+    public func covers(start: Date, end: Date) -> Bool { run(start: start, end: end) != nil }
 }

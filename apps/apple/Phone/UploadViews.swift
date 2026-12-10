@@ -405,6 +405,7 @@ struct YouView: View {
                         }
                     }
                     Section("Your data") { DataExportView() }
+                    HealthSections()
                 }
                 Section("Uploads") {
                     if uploads.log.uploads.isEmpty {
