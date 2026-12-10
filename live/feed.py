@@ -97,6 +97,9 @@ class Feed:
         self.person_rider = {}  # person -> rider, from the people table
         self.pending = {}       # sid -> what a session has taken but not written
         self.quiet = set()      # sids already told went quiet; cleared when they speak again
+        self.seq = 0            # counts batches applied: what a stream has seen (snapshot seq=)
+        self.seqs = {}          # sid -> {t: the seq that brought the point}; loaded points are 0
+        self.changed = threading.Condition(self.lock)  # notified on each batch, for the streams
 
     # -- boot ----------------------------------------------------------
 
@@ -122,6 +125,7 @@ class Feed:
                 self.points[ses.id] = {p["t"]: (p["lat"], p["lon"], p["spd"], p["hr"]) for p in
                                        db.execute("SELECT t, lat, lon, spd, hr FROM live_points"
                                                   " WHERE session = ? ORDER BY t", (ses.id,))}
+                self.seqs[ses.id] = dict.fromkeys(self.points[ses.id], 0)
                 self.msgs[ses.id] = {m["id"]: Message(m["id"], m["t"], m["text"], m["urgent"], m["received"])
                                          for m in db.execute("SELECT * FROM live_messages WHERE session = ?"
                                                               " AND received >= ?", (ses.id, edge))}
@@ -179,6 +183,7 @@ class Feed:
                     ses.replay_of, ses.replay_started = replay
                 self.sessions[sid] = ses
                 self.points[sid] = {}
+                self.seqs[sid] = {}
                 self.msgs[sid] = {}
             if escorting:  # before the edges, so an edge carries it
                 icon, label, who = batch.escort
@@ -187,8 +192,11 @@ class Feed:
                 edges.append(Edge(STARTED, ses, now))
             pts = self.points[sid]
             added = [r for r in batch.rows if r[0] not in pts]  # INSERT OR IGNORE
+            self.seq += 1
+            seqs = self.seqs[sid]
             for r in added:
                 pts[r[0]] = r[1:]
+                seqs[r[0]] = self.seq
             if added:
                 self.quiet.discard(sid)  # it spoke again: it may go quiet twice
             store = self.msgs[sid]
@@ -227,7 +235,14 @@ class Feed:
                 pend["points"][r[0]] = r[1:]
             for m in new:
                 pend["messages"][m.id] = m
+            self.changed.notify_all()
             return ses, edges
+
+    def wait(self, seq, timeout):
+        """Block until a batch after seq is applied, or timeout; the seq now."""
+        with self.changed:
+            self.changed.wait_for(lambda: self.seq != seq, timeout)
+            return self.seq
 
     # -- conditions of the state, re-checked each tick ------------------
 
@@ -263,14 +278,20 @@ class Feed:
             for sid in [s.id for s in self.sessions.values() if (s.last or s.started) < now - LIVE_KEEP]:
                 self.sessions.pop(sid, None)
                 self.points.pop(sid, None)
+                self.seqs.pop(sid, None)
                 self.msgs.pop(sid, None)
                 self.pending.pop(sid, None)
                 self.quiet.discard(sid)
 
     # -- the read path --------------------------------------------------
 
-    def snapshot(self, riders=None, after=0.0, now=None):
-        """GET /v1/live and the `near` half of a batch, from memory."""
+    def snapshot(self, riders=None, after=0.0, now=None, seq=None):
+        """GET /v1/live and the `near` half of a batch, from memory. With
+        seq (GET /v1/live/stream), the points that came in batches after
+        seq instead of those timed after `after`, so a batch that catches up
+        on older points is sent too; seq 0 is everything, thinned as for a
+        full poll. Every rider shown is listed whatever the points, so the
+        list is complete either way."""
         now = now if now is not None else time.time()
         with self.lock:
             out = []
@@ -284,15 +305,25 @@ class Feed:
                     continue
                 if riders and ses.rider not in riders:
                     continue
-                out.append(self._row(ses, after, now))
-            return {"now": now, "riders": out, "escorts": self.escorts(after, now)}
+                out.append(self._row(ses, after, now, seq))
+            snap = {"now": now, "riders": out,
+                    "escorts": self.escorts(0.0 if seq is not None else after, now)}
+            if seq is not None:
+                snap["seq"] = self.seq
+            return snap
 
     def _urgent_since(self, sid, edge):
         return any(m.urgent and m.received >= edge for m in self.msgs.get(sid, {}).values())
 
-    def _row(self, ses, after, now):
-        pts = [[t, *self.points[ses.id][t]] for t in sorted(self.points[ses.id]) if t > after]
-        if not after and len(pts) > TRAIL:
+    def _row(self, ses, after, now, seq=None):
+        own, seqs = self.points[ses.id], self.seqs.get(ses.id, {})
+        if seq is None:
+            pts = [[t, *own[t]] for t in sorted(own) if t > after]
+            full = not after
+        else:
+            pts = [[t, *own[t]] for t in sorted(own) if not seq or seqs.get(t, 0) > seq]
+            full = not seq
+        if full and len(pts) > TRAIL:
             step = math.ceil(len(pts) / TRAIL)
             pts = pts[::step] + ([pts[-1]] if (len(pts) - 1) % step else [])
         dest = {"name": ses.dest, "lat": ses.dest_lat, "lon": ses.dest_lon} if ses.dest else None
@@ -570,13 +601,15 @@ _INSERT_SESSION = ("INSERT OR REPLACE INTO live_sessions"
 PRUNE_EVERY = 600  # seconds between prunes of the feed and the log
 
 
-def persist(db_path, prune_every=PRUNE_EVERY):
+def persist(db_path, prune_every=PRUNE_EVERY, written=None):
     """An observer that writes what's pending, on the POSTs that made it.
     Idempotent on the same primary keys the request path deduped on, so a
     failure can be retried in full. A tick with nothing pending touches
     nothing: the connection is opened once, on the first write. Every
     prune_every it also forgets what's older than LIVE_KEEP, in the feed
-    and in the log (what app_live.accept's _prune did on every batch)."""
+    and in the log (what app_live.accept's _prune did on every batch).
+    written() is called after a tick that wrote anything: push's Waker,
+    which reads the log, so it never looks before the rows are there."""
     import app_live
     import run_events
     state = {"db": None, "pruned": time.time()}
@@ -617,12 +650,16 @@ def persist(db_path, prune_every=PRUNE_EVERY):
                                        [(sid, m.id, m.t, m.text, int(m.urgent), m.received)
                                         for m in pend["messages"].values()])
             except Exception:
+                if i and written:
+                    written()
                 for s, _, p in taken[i:]:  # the rest goes again next tick
                     feed.untake(s, p)
                 if state["db"] is not None:
                     state["db"].close()
                     state["db"] = None
                 raise
+        if taken and written:
+            written()
 
     return observer
 

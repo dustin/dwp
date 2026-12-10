@@ -1,6 +1,8 @@
 // Live tracking: everyone recording a run with the Downwind Pro watch app,
 // on one map (hub live.html). The watch posts its points to dwp-api every
-// 10 s (live/app_live.py); this polls GET /v1/live, which is public.
+// 10 s (live/app_live.py); this follows GET /v1/live/stream (Server-Sent
+// Events: each batch as it lands), and polls GET /v1/live, which is public,
+// only while the stream is down or refused.
 //
 // Many riders at once, each in their own color: by their place in the
 // riders list (oldest first, so Dustin blue and Walter orange as on
@@ -21,6 +23,7 @@ import { mapboxgl, mapStyle, setAccessToken, whenStyleReady } from './gl-map.js'
 export const LIVE_API = 'https://api.downwind.pro/v1/live';
 const POLL_MS = 10e3;
 const FULL_EVERY = 12; // every 2 min, reload whole trails to fill in catch-up batches
+const STREAM_STALE_MS = 45e3; // no stream message this long (the server sends one every 20 s): poll
 const GAP_S = 60; // a longer gap in a trail is left as a gap
 const QUIET_S = 60; // no point for this long: "no signal"
 const COLORS = ['#3b82f6', '#e8743b', '#22c55e', '#a855f7', '#eab308', '#ec4899', '#14b8a6', '#f43f5e'];
@@ -298,6 +301,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   const escorts = new Map(); // session -> {escort (the feed's), points: Map(t -> point), marker}
   let me = null, meMarker = null, watchId = null;
   let after = 0, polls = 0, fitted = false, failed = false, serverNow = Date.now() / 1000;
+  let heard = 0; // when the stream last said anything (ms)
   let styled = false;
   whenStyleReady(map, () => {
     map.addSource('trails', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -357,7 +361,9 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     return new mapboxgl.Marker({ element: el, anchor: 'center' });
   }
 
-  function merge(data) {
+  // complete: data lists every rider still shown (a full poll, or any
+  // stream message), so a rider missing from it has gone.
+  function merge(data, complete = polls % FULL_EVERY === 0) {
     serverNow = data.now;
     const seen = new Set();
     for (const r of data.riders) {
@@ -390,7 +396,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       // Only a short tail.
       for (const t of s.points.keys()) if (t < e.last - 600) s.points.delete(t);
     }
-    if (polls % FULL_EVERY === 0) {
+    if (complete) {
       for (const [rider, s] of state) if (!seen.has(rider)) { s.marker.remove(); state.delete(rider); }
     }
     // Escorts come every poll (only live ones): gone from the feed, gone here.
@@ -508,6 +514,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   }
 
   async function poll() {
+    if (Date.now() - heard < STREAM_STALE_MS) return; // the stream has it
     try {
       const full = polls % FULL_EVERY === 0;
       merge(await get(full ? 0 : after));
@@ -556,14 +563,38 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     }, { enableHighAccuracy: true, maximumAge: 10e3 });
   };
 
+  // The stream, where there is one. EventSource reconnects by itself (the
+  // server closes every 15 min, and a fresh connection starts with a full
+  // snapshot); refused (busy) or gone for good, the poll takes over.
+  let stream = null;
+  if (!fetchLive && typeof EventSource !== 'undefined') {
+    const q = new URLSearchParams();
+    if (only?.length) q.set('riders', only.join(','));
+    stream = new EventSource(`${LIVE_API}/stream?${q}`);
+    stream.onmessage = e => {
+      try {
+        merge(JSON.parse(e.data), true);
+        heard = Date.now();
+        failed = false;
+        draw();
+      } catch (err) {
+        console.warn(err);
+      }
+    };
+    stream.onerror = () => { if (stream.readyState === EventSource.CLOSED) heard = 0; };
+  }
+
   beachesReady.then(draw);
-  poll();
+  // A first poll only if there's no stream to answer straight away.
+  if (!stream) poll();
+  else setTimeout(poll, 3e3);
   const timer = setInterval(poll, POLL_MS);
   // Ages count up between polls.
   const ticker = setInterval(() => { serverNow += 1; draw(); }, 1000);
   root.stop = () => {
     clearInterval(timer);
     clearInterval(ticker);
+    stream?.close();
     sizer.disconnect();
     if (watchId != null) navigator.geolocation.clearWatch(watchId);
     map.remove();

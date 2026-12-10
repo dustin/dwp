@@ -67,6 +67,7 @@ app decides whether the watch shows it (apps/android/phone LiveAlerts.kt).
 """
 
 import json
+import threading
 import time
 
 from datetime import datetime, timedelta
@@ -597,12 +598,66 @@ class Senders:
         return send(device, msg) if send else "failed"
 
 
-def run(db_path, send, log=print):
-    """The sender loop dwp-api runs in a thread when it has an APNs or FCM key."""
+class Waker:
+    """What wakes the sender: dwp-api pokes it when something it might send
+    about changes (a live batch written, a plan, a device registering, an
+    export finished), and it sleeps until then, or until next_due's next
+    deadline. Nothing to send means no reads at all."""
+
+    def __init__(self):
+        self.event = threading.Event()
+
+    def poke(self):
+        self.event.set()
+
+    def wait(self, timeout):
+        """True if poked; timeout None waits for a poke alone."""
+        got = self.event.wait(timeout)
+        self.event.clear()
+        return got
+
+
+def _epoch(iso):
+    return datetime.fromisoformat(iso).timestamp()
+
+
+def next_due(db, now=None):
+    """When something already in the log comes due by the clock alone,
+    with no new batch to poke: a run's end (or quiet end) once RESTART has
+    passed, and a plan once it has stood for SETTLE. None when nothing is
+    waiting on the clock. Arrivals are found on the batches that move
+    riders closer, so they need no deadline."""
+    now = now if now is not None else time.time()
+    times = []
+    for s in db.execute("SELECT s.ended, s.last, s.replay_of FROM live_sessions s"
+                        " WHERE s.last IS NOT NULL AND s.escort IS NULL AND NOT EXISTS"
+                        " (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'ended')"):
+        if s["ended"] is not None:  # due() waits RESTART to see whether it carries on
+            at = s["ended"] + (0 if s["replay_of"] is not None else RESTART)
+        else:  # a quiet end; RESTART has long passed by then
+            at = s["last"] + ACTIVE
+        if at >= now - LATE:  # older is skipped on the next tick anyway
+            times.append(at)
+    since = datetime.fromtimestamp(now - SETTLE - 60, HST).isoformat(timespec="seconds")
+    for e in db.execute("SELECT received FROM events WHERE cmd IN ('going', 'not-going') AND received >= ?",
+                        (since,)):
+        times.append(_epoch(e["received"]) + SETTLE)
+    later = [t for t in times if t > now]
+    return min(later) + 1 if later else None  # a tick just ran: what was due then is handled
+
+
+GAP = 2  # at least this long between ticks, however often it's poked
+
+
+def run(db_path, send, log=print, waker=None):
+    """The sender loop dwp-api runs in a thread when it has an APNs or FCM
+    key. With a Waker it runs when poked or when next_due says; without
+    one, every TICK."""
     import app_exports
     import run_events
     db = run_events.connect(db_path)
     while True:
+        began = time.time()
         try:
             for sid, kind, n in tick(db, send):
                 if n:
@@ -614,4 +669,13 @@ def run(db_path, send, log=print):
                 log("push export done")
         except Exception as e:
             log(f"export push failed: {e}")
-        time.sleep(TICK)
+        if waker is None:
+            time.sleep(TICK)
+            continue
+        try:
+            nxt = next_due(db)
+        except Exception as e:
+            log(f"push next_due failed: {e}")
+            nxt = time.time() + TICK
+        waker.wait(None if nxt is None else max(0.0, nxt - time.time()))
+        time.sleep(max(0.0, began + GAP - time.time()))  # coalesce a burst of pokes

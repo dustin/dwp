@@ -268,6 +268,39 @@ class FeedTest(unittest.TestCase):
         self.f.apply(b._replace(person="replay"), "dustin", replay=("gpx:x.gpx", T0 - 86400))
         self.assertEqual([x for x in self.f.due(now=T0 + rv.WENT_AFTER) if x.kind == fd.WENT_DUE], [])
 
+    def test_a_stream_gets_each_batch_by_arrival(self):
+        """seq follows batches, not point times: a batch catching up on
+        older points still reaches a stream that has seen later ones."""
+        self.post(self.a, range(10, 20), T0 + 20)
+        snap = self.f.snapshot(seq=0, now=T0 + 20)
+        self.assertEqual(len(snap["riders"][0]["points"]), 10)
+        self.post(self.a, range(0, 5), T0 + 21)  # the outbox catching up
+        late = self.f.snapshot(seq=snap["seq"], now=T0 + 21)
+        self.assertEqual([p[0] for p in late["riders"][0]["points"]], [T0 + i for i in range(5)])
+        quiet = self.f.snapshot(seq=late["seq"], now=T0 + 22)
+        self.assertEqual(([r["rider"] for r in quiet["riders"]], quiet["riders"][0]["points"]), (["dustin"], []))
+
+    def test_wait_wakes_on_a_batch(self):
+        import threading
+        seq = self.f.seq
+        got = []
+        t = threading.Thread(target=lambda: got.append(self.f.wait(seq, 5)))
+        t.start()
+        self.post(self.a, range(3), T0 + 3)
+        t.join(2)
+        self.assertEqual(got, [seq + 1])
+        self.assertEqual(self.f.wait(self.f.seq, 0.01), self.f.seq)  # nothing new: times out
+
+    def test_written_is_told_only_after_a_write(self):
+        told = []
+        observer = fd.persist(self.path, written=lambda: told.append(1))
+        observer(self.f, fd.Tick())
+        self.assertEqual(told, [])  # nothing pending
+        self.post(self.a, range(3), T0 + 3)
+        observer(self.f, fd.Tick())
+        self.assertEqual(told, [1])
+        self.assertEqual(self.db.execute("SELECT count(*) FROM live_points").fetchone()[0], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

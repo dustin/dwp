@@ -33,6 +33,12 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              dwp-live-replay's batches, into the same feed
     GET  /v1/live?riders=a,b&after=T  who's live now, for the follow page;
                              public, any origin
+    GET  /v1/live/stream?riders=a,b  the same, as Server-Sent Events: a
+                             full snapshot, then each batch's new points as
+                             they land (snapshot seq), and the state every
+                             PING s anyway; public, any origin. Closes after
+                             STREAM_FOR (EventSource reconnects); at most
+                             STREAMS at once, else 503 and the page polls
     GET  /v1/live/started?since=T  sessions started since T (token), for
                              the bot's "started a run" post
     GET  /v1/live/messages?since=T  quick messages received since T (token),
@@ -86,6 +92,10 @@ import feed  # noqa: E402
 import run_events  # noqa: E402
 
 RATE = 60  # POSTs per minute per address, plenty for an outbox flush
+STREAMS = 200      # follow-page streams held open at once (a thread each)
+STREAM_FOR = 15 * 60  # then closed: the browser reconnects with a fresh snapshot
+PING = 20          # seconds between messages with no batch: states and ages, and haproxy's idle timer
+STREAM_GAP = 1.0   # at most a message a second per stream, however many riders post
 REPLAYER = "replay"  # the person on a replay's session; no device has it (dwp-live-replay)
 
 
@@ -106,8 +116,11 @@ class Limiter:
             return len(hits) <= RATE
 
 
-def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), live=None, effects=None):
+def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), live=None, effects=None,
+            waker=None, streams=None):
     local = threading.local()
+    poke = waker.poke if waker else (lambda: None)
+    streams = streams if streams is not None else threading.BoundedSemaphore(STREAMS)
 
     def db():
         if not hasattr(local, "db"):
@@ -275,6 +288,8 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 return self.reply(400, {"error": str(e)})
             if b'"devices"' in body:  # a phone vouched for its devices: their rider may have changed
                 live.load_riders(db())
+            if b'"going"' in body or b'"not-going"' in body:
+                poke()  # a plan: push looks once it has settled
             if b'"claim"' in body:  # a device asked for a name: the bot posts it
                 nudger.nudge("people")
 
@@ -293,10 +308,43 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 if not reads_only and not self.authorized():
                     return self.reply(401, {"error": "token"})
                 return self.reply(200, {"messages": live.messages(since)})
+            if url.path == "/v1/live/stream":
+                return self.live_stream(q)
             if url.path != "/v1/live":
                 return self.reply(404, {"error": "not found"})
             riders = {r for r in ",".join(q.get("riders", [])).split(",") if r} or None
             self.reply(200, live.snapshot(riders, after), public=True)
+
+        def live_stream(self, q):
+            """Server-Sent Events from the feed: no polls, and each batch's
+            points as soon as it's applied (whatever their times)."""
+            riders = {r for r in ",".join(q.get("riders", [])).split(",") if r} or None
+            if not streams.acquire(blocking=False):
+                return self.reply(503, {"error": "busy, poll instead"}, public=True)
+            try:
+                self.send_response(200)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Accel-Buffering", "no")
+                self.end_headers()
+                self.close_connection = True
+                seq, until = 0, time.monotonic() + STREAM_FOR
+                self.wfile.write(b"retry: 3000\n\n")
+                while True:
+                    snap = live.snapshot(riders, seq=seq)
+                    self.wfile.write(b"data: " + json.dumps(snap).encode() + b"\n\n")
+                    self.wfile.flush()
+                    seq = snap["seq"]
+                    if time.monotonic() >= until:
+                        return
+                    sent = time.monotonic()
+                    live.wait(seq, PING)
+                    time.sleep(max(0.0, sent + STREAM_GAP - time.monotonic()))
+            except OSError:
+                return  # the viewer went away
+            finally:
+                streams.release()
 
         def live_post(self):
             if reads_only:
@@ -380,6 +428,7 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 if not isinstance(req, dict):
                     raise ValueError
                 self.reply(200, app_exports.move(db(), path.removeprefix("/v1/exports/"), req.get("state"), req))
+                poke()  # done or failed: push tells the device
             except ValueError:
                 self.reply(400, {"error": "body is {state, ...}"})
             except run_events.Refused as e:
@@ -395,6 +444,7 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 return
             try:
                 self.reply(200, app_push.register(db(), body, self.headers.get("X-Signature")))
+                poke()  # a new device, or new switches: what's due may have changed
             except run_events.Refused as e:
                 self.reply(400, {"error": str(e)})
 
@@ -439,6 +489,8 @@ def main(argv=None):
         mhost, _, mport = args.mqtt.partition(":")
         nudger = api_nudge.Nudger(mhost, int(mport or 1883), log=log)
         log(f"dwp-api nudges the bot on {args.mqtt}")
+    if args.apns_key_file and not (args.apns_key_id and args.apns_team_id):
+        ap.error("--apns-key-file needs --apns-key-id and --apns-team-id")
     run_events.connect(args.db).close()  # create the schema up front
     # The live feed in memory: /v1/live reads and writes never touch SQLite.
     # The log is written behind them by the observers, and read only to
@@ -446,7 +498,13 @@ def main(argv=None):
     live = feed.Feed()
     live.load(run_events.connect(args.db))
     effects = feed.Effects(live, log=log)
-    effects.on(feed.PERSIST, feed.persist(args.db))
+    send = app_push.Senders(
+        apns=args.apns_key_file and app_push.APNs(args.apns_key_file, args.apns_key_id, args.apns_team_id, log=log),
+        fcm=args.fcm_key_file and app_push.FCM(args.fcm_key_file, log=log))
+    # Push reads the log, so it's poked once a batch is written, not on the
+    # batch itself; otherwise it sleeps until next_due.
+    waker = app_push.Waker() if send else None
+    effects.on(feed.PERSIST, feed.persist(args.db, written=waker and waker.poke))
     effects.on(feed.WENT_DUE, feed.went_observer(args.db))
     for kind in (feed.STARTED, feed.ENDED, feed.MESSAGE, feed.QUIET):  # the bot's posts
         effects.on(kind, feed.nudge_observer(nudger))
@@ -458,24 +516,21 @@ def main(argv=None):
         os._exit(0)
 
     signal.signal(signal.SIGTERM, stopped)
+    streams = threading.BoundedSemaphore(STREAMS)  # both listeners together
     if args.reads_listen:
         rhost, rport = args.reads_listen.rsplit(":", 1)
         reads = ThreadingHTTPServer((rhost, int(rport)),
                                     handler(args.db, token, None, reads_only=True, nudger=nudger,
-                                            live=live, effects=effects))
+                                            live=live, effects=effects, waker=waker, streams=streams))
         threading.Thread(target=reads.serve_forever, daemon=True).start()
         log(f"dwp-api reads on {args.reads_listen}")
-    if args.apns_key_file and not (args.apns_key_id and args.apns_team_id):
-        ap.error("--apns-key-file needs --apns-key-id and --apns-team-id")
-    send = app_push.Senders(
-        apns=args.apns_key_file and app_push.APNs(args.apns_key_file, args.apns_key_id, args.apns_team_id, log=log),
-        fcm=args.fcm_key_file and app_push.FCM(args.fcm_key_file, log=log))
     if send:
-        threading.Thread(target=app_push.run, args=(args.db, send, log), daemon=True).start()
+        threading.Thread(target=app_push.run, args=(args.db, send, log, waker), daemon=True).start()
         log("dwp-api sends live run notifications")
     host, port = args.listen.rsplit(":", 1)
     server = ThreadingHTTPServer((host, int(port)),
-                                 handler(args.db, token, Limiter(), nudger=nudger, live=live, effects=effects))
+                                 handler(args.db, token, Limiter(), nudger=nudger, live=live, effects=effects,
+                                         waker=waker, streams=streams))
     log(f"dwp-api on {args.listen}, log {args.db}")
     server.serve_forever()
 

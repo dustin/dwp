@@ -107,6 +107,32 @@ class ReplayTest(unittest.TestCase):
         ses = next(iter(self.feed.sessions.values()))
         self.assertEqual([e for e in self.feed.due(now=ses.last + 1) if e.kind == fd.WENT_DUE], [])
 
+    def test_the_stream_sends_the_snapshot_then_each_batch(self):
+        import json as js
+        import urllib.request
+        old = api.PING
+        api.PING = 0.2
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                    f"{self.url}/v1/live/stream", timeout=5) as r:
+                self.assertEqual(r.headers["Content-Type"], "text/event-stream")
+                self.assertEqual(r.headers["Access-Control-Allow-Origin"], "*")
+
+                def event():
+                    while True:
+                        line = r.readline().decode()
+                        if line.startswith("data: "):
+                            return js.loads(line[6:])
+                first = event()
+                self.assertEqual(first["riders"], [])
+                self.run_tool("play", self.gpx, "--rider", "dustin")
+                got = event()
+                while not got["riders"]:
+                    got = event()
+                self.assertEqual(got["riders"][0]["replay"]["of"], "gpx:run.gpx")
+        finally:
+            api.PING = old
+
     def test_a_replay_needs_the_token(self):
         with open(self.token, "w") as f:
             f.write("wrong")

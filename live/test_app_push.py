@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -363,6 +364,48 @@ class PushTest(unittest.TestCase):
         self.db.execute("UPDATE live_sessions SET replay_of = 'gpx:run.gpx', person = 'replay'")
         self.tick(T0 + 20)
         self.assertEqual([t for _, t in self.sent], ["Replay: Walter's run at Maliko"])
+
+    def test_next_due_is_the_end_wait_then_nothing(self):
+        """The sender sleeps until a deadline the log already holds, and with
+        none waits for a poke alone: no ticks while nothing is due."""
+        self.assertIsNone(ap.next_due(self.db, now=T0))
+        self.live(self.walter, range(0, 10))
+        self.tick(T0 + 20)  # started handled
+        self.assertEqual(ap.next_due(self.db, now=T0 + 20), T0 + 9 + lv.ACTIVE + 1)  # a quiet end
+        self.live(self.walter, [10], ended=True)
+        ended = self.db.execute("SELECT ended FROM live_sessions").fetchone()[0]
+        self.assertEqual(ap.next_due(self.db, now=T0 + 20), ended + ap.RESTART + 1)
+        self.tick(ended + ap.RESTART + 1)
+        self.assertIsNone(ap.next_due(self.db, now=ended + ap.RESTART + 2))
+
+    def test_the_waker_runs_the_sender_on_a_poke(self):
+        import threading
+        w, ticks = ap.Waker(), []
+        real = ap.tick
+        done = threading.Event()
+
+        def counting(db, send, now=None):
+            ticks.append(1)
+            if len(ticks) == 2:
+                done.set()
+            return real(db, send, now)
+        old_gap = ap.GAP
+        ap.GAP = 0
+        try:
+            with unittest.mock.patch.object(ap, "tick", counting):
+                threading.Thread(target=ap.run, args=(os.path.join(self.dir.name, "events.sqlite"),
+                                                      self.send, lambda m: None, w), daemon=True).start()
+                for _ in range(100):
+                    if ticks:
+                        break
+                    threading.Event().wait(0.01)
+                self.assertEqual(len(ticks), 1)  # the first, then it waits
+                threading.Event().wait(0.2)
+                self.assertEqual(len(ticks), 1)
+                w.poke()
+                self.assertTrue(done.wait(2))
+        finally:
+            ap.GAP = old_gap
 
     def test_replays_skip_the_restart_rule(self):
         self.register(self.fan, replays=True)
