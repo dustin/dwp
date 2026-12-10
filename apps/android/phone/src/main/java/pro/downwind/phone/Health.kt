@@ -45,7 +45,7 @@ object Health {
         HealthPermission.getWritePermission(HeartRateRecord::class),
         HealthPermission.getWritePermission(DistanceRecord::class),
         ROUTE,
-    )
+    ) + HealthExtras.PERMISSIONS
 
     enum class Status { UNAVAILABLE, NEEDS_INSTALL, OFF, ON }
 
@@ -71,12 +71,19 @@ object Health {
             state.value = when (HealthConnectClient.getSdkStatus(ctx)) {
                 HealthConnectClient.SDK_AVAILABLE -> {
                     val granted = runCatching { client()?.permissionController?.getGrantedPermissions() }.getOrNull().orEmpty()
-                    if (granted.contains(HealthPermission.getWritePermission(ExerciseSessionRecord::class))) Status.ON else Status.OFF
+                    // Off until the extras' reads are allowed too, so the You page asks again for them.
+                    if (granted.contains(HealthPermission.getWritePermission(ExerciseSessionRecord::class)) &&
+                        granted.containsAll(HealthExtras.PERMISSIONS)) Status.ON else Status.OFF
                 }
                 HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> Status.NEEDS_INSTALL
                 else -> Status.UNAVAILABLE
             }
             sync()
+            // Health extras for recent workouts (HealthExtras.kt).
+            client()?.let { c ->
+                val granted = runCatching { c.permissionController.getGrantedPermissions() }.getOrNull().orEmpty()
+                lock.withLock { HealthExtras.step(ctx, c, granted) }
+            }
         }
     }
 

@@ -97,9 +97,14 @@ targets:
         UIBackgroundModes: [fetch, location]
         NSLocationWhenInUseUsageDescription: Your run's track, the spot you're at, and how far riders out now are from you.
         BGTaskSchedulerPermittedIdentifiers: [pro.downwind.app.uploads]
+        # Health extras per workout (Phone/HealthExtras.swift).
+        NSHealthShareUsageDescription: Heart rate zones, resting heart rate, recovery, water temperature and effort from your water workouts go on your runs.
     entitlements:
       path: Phone/DwpPhone.entitlements
       properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+        com.apple.developer.healthkit.background-delivery: true
         com.apple.developer.icloud-container-identifiers: [iCloud.pro.downwind.app]
         com.apple.developer.ubiquity-container-identifiers: [iCloud.pro.downwind.app]
         com.apple.developer.icloud-services: [CloudDocuments]

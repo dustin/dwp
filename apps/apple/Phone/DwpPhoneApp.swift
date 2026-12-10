@@ -54,6 +54,7 @@ struct DwpPhoneApp: App {
                         // Fresh gear for the watch's start screen (Pairing.sendToWatch).
                         if let a = runs.log.account, a.status == "linked", let rider = a.name {
                             GearStore.shared.load(rider: rider)
+                            HealthExtras.shared.start()  // Health extras for recent workouts
                         }
                     }
                     if p == .background { uploads.scheduleRefresh() }
@@ -61,6 +62,7 @@ struct DwpPhoneApp: App {
         }
         .backgroundTask(.appRefresh(Uploads.refreshTask)) {
             await Uploads.shared.step()
+            await HealthExtras.shared.step()
         }
     }
 }

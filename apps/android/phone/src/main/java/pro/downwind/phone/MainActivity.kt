@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
                         linkedRider(runs.log.value.account)?.let { rider ->
                             RunPrefs.refresh(rider) // gear and stats, for uploads, Start and the watch
                             Uploads.linked()
+                            HealthExtras.linked()
                         }
                     }
                     delay(30_000)

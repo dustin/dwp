@@ -163,6 +163,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit) {
         rider?.let {
             RunPrefs.refresh(it)
             Uploads.linked()
+            HealthExtras.linked()
         }
     }
     LazyColumn(
