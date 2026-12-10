@@ -11,10 +11,11 @@ import UIKit
 /// heart rate recovery, active energy, water temperature and the effort
 /// score. Any workout counts, whatever recorded it (this app's watch,
 /// Apple's Workout app, HealthFit), so runs the app didn't record get them
-/// too. Only workouts that overlap one of the rider's runs (their
-/// published runs.csv, RunWindows) are sent: nothing about other workouts
-/// leaves the phone. A run imported after its workout is picked up on a
-/// later pass, once it's published.
+/// too. Only workouts that go with a run are sent: ones that overlap one
+/// of the rider's runs (their published runs.csv, RunWindows) or a run in
+/// the app's uploads, and the latest water workout of the last `fresh`
+/// (today's run, before it's imported; dwp matches it once it is).
+/// Nothing about other workouts leaves the phone.
 ///
 /// Some of it only turns up after the run (recovery a minute or two later,
 /// the effort when the rider rates it, resting heart rate later in the
@@ -29,6 +30,8 @@ final class HealthExtras {
     static let shared = HealthExtras()
     static let api = URL(string: "https://api.downwind.pro/v1/health/extras")!
     static let lookback: TimeInterval = 14 * 86400
+    /// The latest workout is sent if it ended this recently, run or not yet.
+    static let fresh: TimeInterval = 12 * 3600
     /// Water workouts; anything else Health has isn't a run.
     static let kinds: Set<HKWorkoutActivityType> = [.paddleSports, .surfingSports, .waterSports, .sailing]
 
@@ -101,9 +104,16 @@ final class HealthExtras {
         }
         defer { UIApplication.shared.endBackgroundTask(bg) }
 
-        guard let windows = await runWindows() else { return }
+        guard var windows = await runWindows() else { return }
+        // Runs the app has (recorded or shared), imported or not yet.
+        windows.spans += Uploads.shared.log.uploads.compactMap { u in
+            guard u.state != .failed, let s = u.summary?.start, let e = u.summary?.end else { return nil }
+            return [s.timeIntervalSince1970, e.timeIntervalSince1970]
+        }
+        let workouts = await recentWorkouts()  // newest first
+        let latest = workouts.first.flatMap { $0.endDate > Date().addingTimeInterval(-Self.fresh) ? $0.uuid : nil }
         var changed: [(Workout, String)] = []
-        for w in await recentWorkouts() where windows.covers(start: w.startDate, end: w.endDate) {
+        for w in workouts where w.uuid == latest || windows.covers(start: w.startDate, end: w.endDate) {
             let out = await extras(w)
             guard let data = try? JSONEncoder.sorted.encode(out) else { continue }
             let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()

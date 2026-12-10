@@ -12,6 +12,7 @@ import androidx.health.connect.client.time.TimeRangeFilter
 import kotlinx.serialization.Serializable
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.RunWindows
+import pro.downwind.wear.feed.UploadState
 import pro.downwind.wear.feed.recJson
 import pro.downwind.wear.record.RunPrefs
 import pro.downwind.wear.record.Net
@@ -29,13 +30,16 @@ import java.time.temporal.ChronoUnit
  * LOOKBACK days of sessions, whatever recorded them, and sends those whose
  * extras changed since last sent. Runs with Health.refresh, in the
  * foreground; a phone not linked to a rider yet keeps them until it is.
- * Only sessions that overlap one of the rider's runs (their published
- * runs.csv, RunWindows) are sent: nothing about other workouts leaves the
- * phone.
+ * Only sessions that go with a run are sent: ones that overlap one of the
+ * rider's runs (their published runs.csv, RunWindows) or a run in the
+ * app's uploads, and the latest water session of the last FRESH_MS
+ * (today's run, before it's imported). Nothing about other workouts
+ * leaves the phone.
  */
 object HealthExtras {
     const val API = "https://api.downwind.pro/v1/health/extras"
     private const val LOOKBACK_DAYS = 14L
+    private const val FRESH_MS = 12 * 3_600_000L
     val PERMISSIONS = setOf(
         HealthPermission.getReadPermission(ExerciseSessionRecord::class),
         HealthPermission.getReadPermission(RestingHeartRateRecord::class),
@@ -71,10 +75,19 @@ object HealthExtras {
             c.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class,
                 TimeRangeFilter.between(now.minus(LOOKBACK_DAYS, ChronoUnit.DAYS), now))).records
         }.getOrNull() ?: return
-        val windows = runWindows(prefs, rider ?: return) ?: return
+        val published = runWindows(prefs, rider ?: return) ?: return
+        // Runs the app has (recorded or shared), imported or not yet.
+        val windows = published.copy(spans = published.spans + Uploads.log.value.uploads.mapNotNull { u ->
+            val st = u.summary?.start
+            val en = u.summary?.end
+            if (u.state == UploadState.FAILED || st == null || en == null) null else listOf(st, en)
+        })
+        val water = sessions.filter { it.exerciseType in WATER }
+        val latest = water.maxByOrNull { it.endTime }
+            ?.takeIf { it.endTime.toEpochMilli() > System.currentTimeMillis() - FRESH_MS }?.metadata?.id
         val changed = mutableListOf<Pair<Workout, String>>()
-        for (s in sessions.filter {
-            it.exerciseType in WATER && windows.covers(it.startTime.epochSecond.toDouble(), it.endTime.epochSecond.toDouble())
+        for (s in water.filter {
+            it.metadata.id == latest || windows.covers(it.startTime.epochSecond.toDouble(), it.endTime.epochSecond.toDouble())
         }) {
             val w = Workout(
                 id = s.metadata.id, start = s.startTime.toString(), end = s.endTime.toString(),
