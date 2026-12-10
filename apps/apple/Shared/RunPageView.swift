@@ -93,10 +93,15 @@ private struct Cell: View {
     /// In a rounded box (the grid layouts), or bare (hero).
     var boxed = true
 
+    /// RunScreen.hrZoneColors: the heart rate in its zone's color.
+    @Environment(\.hrZoneColors) private var zoneColors
+
     var body: some View {
         let f = slot.shown(now)
         let color: Color = f.warn ? .yellow
-            : slot.field.isSpeed ? .green : slot.field == .heartRate ? .red : slot.field == .near ? .mint : .white
+            : slot.field.isSpeed ? .green
+            : slot.field == .heartRate ? (zoneColors ? f.zone.map(HRZone.color) ?? .red : .red)
+            : slot.field == .near ? .mint : .white
         GeometryReader { g in
             // Without its unit a number has more width: let it grow.
             let fs = max(14, min(units ? size : size * 1.15, (g.size.height - (boxed ? 24 : 16)) * 0.95))
@@ -140,11 +145,31 @@ extension RunNow {
                        windEnd: WindAt("Wailea", avg: 14, dir: 5, age: 300),
                        sharing: true, liveSentAt: date.addingTimeInterval(-4), lastFixAt: date, accuracy: 3)
         n.heading = 312
+        n.hrZones = [108, 126, 144, 162]  // 148 is zone 4
         n.eta = Eta(name: "Wailea", meters: 3_200, kmh: 19.2, minutes: 10)
         n.nearbyAt = date
         n.nearby = [OutRow(rider: "walter", session: "a", meters: 420, bearing: 340, age: 12),
                     OutRow(rider: "apphia", session: "b", meters: 780, bearing: 250, age: 130),
                     OutRow(rider: "swift-honu", session: "c", meters: 2300, bearing: 300, age: 8)]
         return n
+    }
+}
+
+extension HRZone {
+    static func color(_ zone: Int) -> Color {
+        let c = rgb[max(0, min(zone, rgb.count - 1))]
+        return Color(red: c.0, green: c.1, blue: c.2)
+    }
+}
+
+private struct HRZoneColorsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// RunScreen.hrZoneColors, for the run pages' cells.
+    var hrZoneColors: Bool {
+        get { self[HRZoneColorsKey.self] }
+        set { self[HRZoneColorsKey.self] = newValue }
     }
 }

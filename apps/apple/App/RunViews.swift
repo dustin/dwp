@@ -124,6 +124,7 @@ struct RunView: View {
                             RadarPage(now: n).tag(i)
                         } else {
                             PageView(page: p, now: n, units: screen.showUnits).tag(i)
+                                .environment(\.hrZoneColors, screen.hrZoneColors)
                         }
                     }
                 }
@@ -174,6 +175,7 @@ struct RunView: View {
                       lastFixAt: recorder.lastFix.map { Date(timeIntervalSince1970: $0.t) },
                       accuracy: recorder.lastFix?.acc)
             .with(nearby: nearby, now: date)
+        n.hrZones = recorder.hrZones
         n.eta = Eta.of(recorder.record?.fixes ?? [], dest: h?.destination)
         return n
     }

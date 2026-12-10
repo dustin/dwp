@@ -30,6 +30,7 @@ struct RunScreenEditor: View {
             ForEach($store.screen.pages) { $page in
                 Section {
                     WatchPreview(page: page, units: store.screen.showUnits)
+                        .environment(\.hrZoneColors, store.screen.hrZoneColors)
                     // Layout and slots change in one go, so nothing ever draws
                     // a layout with too few slots.
                     Picker("Layout", selection: Binding(get: { page.layout }, set: { l in
@@ -60,6 +61,7 @@ struct RunScreenEditor: View {
             Section {
                 Toggle("Tap on each new 5-minute max", isOn: $store.screen.maxHaptic)
                 Toggle("Show units (km/h, bpm…)", isOn: $store.screen.showUnits)
+                Toggle("Color heart rate by zone", isOn: $store.screen.hrZoneColors)
                 Button("Back to the standard pages") { store.screen = .standard }
             } footer: {
                 Text("Swipe between pages on the watch. Changes go to the watch the next time it's in range.")

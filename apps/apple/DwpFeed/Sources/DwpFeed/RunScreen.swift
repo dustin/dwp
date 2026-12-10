@@ -178,15 +178,19 @@ public struct RunScreen: Codable, Sendable, Equatable {
     public var maxHaptic: Bool
     /// km/h, bpm and the like beside the numbers; off makes the numbers bigger.
     public var showUnits: Bool
+    /// The heart rate drawn in its zone's color (HRZone) instead of red.
+    public var hrZoneColors: Bool
 
-    public init(pages: [RunPage], clockOnTop: Bool = true, maxHaptic: Bool = false, showUnits: Bool = true) {
+    public init(pages: [RunPage], clockOnTop: Bool = true, maxHaptic: Bool = false, showUnits: Bool = true,
+                hrZoneColors: Bool = false) {
         self.pages = pages
         self.clockOnTop = clockOnTop
         self.maxHaptic = maxHaptic
         self.showUnits = showUnits
+        self.hrZoneColors = hrZoneColors
     }
 
-    enum CodingKeys: String, CodingKey { case pages, clockOnTop, maxHaptic, showUnits }
+    enum CodingKeys: String, CodingKey { case pages, clockOnTop, maxHaptic, showUnits, hrZoneColors }
 
     /// Setups saved before a setting existed get its default.
     public init(from decoder: Decoder) throws {
@@ -195,6 +199,7 @@ public struct RunScreen: Codable, Sendable, Equatable {
         clockOnTop = try c.decodeIfPresent(Bool.self, forKey: .clockOnTop) ?? true
         maxHaptic = try c.decodeIfPresent(Bool.self, forKey: .maxHaptic) ?? false
         showUnits = try c.decodeIfPresent(Bool.self, forKey: .showUnits) ?? true
+        hrZoneColors = try c.decodeIfPresent(Bool.self, forKey: .hrZoneColors) ?? false
     }
 
     public static let standard = RunScreen(pages: [
@@ -211,6 +216,9 @@ public struct RunNow: Sendable {
     public var started: Date
     public var heartRate: Double?
     public var heartRateAt: Date?
+    /// The lower edges of heart rate zones 2 and up (bpm), from Health's
+    /// zones for the rider; nil when unknown.
+    public var hrZones: [Double]?
     public var speed: Double?      // m/s
     public var max5: Double?
     public var best: Double?
@@ -269,6 +277,8 @@ public struct FieldShown: Sendable, Equatable {
     public var note: String?
     /// Said in place of the field's own short label ("WAILEA").
     public var label: String?
+    /// The heart rate's zone, 0 for zone 1, when the zones are known.
+    public var zone: Int?
 
     public init(_ value: String, _ unit: String = "", dim: Bool = false, warn: Bool = false,
                 arrow: Double? = nil, note: String? = nil, label: String? = nil) {
@@ -309,7 +319,9 @@ extension Slot {
             return FieldShown(Self.clock(n.now.timeIntervalSince(n.started)))
         case .heartRate:
             guard let hr = n.heartRate, let at = n.heartRateAt else { return FieldShown("--", "bpm", dim: true) }
-            return FieldShown("\(Int(hr.rounded()))", "bpm", dim: n.now.timeIntervalSince(at) > 15)
+            var f = FieldShown("\(Int(hr.rounded()))", "bpm", dim: n.now.timeIntervalSince(at) > 15)
+            f.zone = n.hrZones.map { HRZone.of(hr, lowers: $0) }
+            return f
         case .speed: return spd(n.speed)
         case .maxSpeed5: return spd(n.max5)
         case .bestSpeed: return spd(n.best)
@@ -370,5 +382,21 @@ extension Slot {
     static func age(_ s: TimeInterval) -> String {
         let t = max(0, Int(s))
         return t < 60 ? "\(t)s" : t < 3600 ? "\(t / 60)m" : "\(t / 3600)h"
+    }
+}
+
+/// Heart rate zones as the run screen colors them (RunScreen.hrZoneColors),
+/// the same colors as the web's run pages (web/lib/components/hr-zones.js):
+/// gray, blue, green, orange, red for zones 1-5.
+public enum HRZone {
+    public static let rgb: [(Double, Double, Double)] = [
+        (0x8a / 255, 0x8a / 255, 0x8a / 255), (0x3b / 255, 0x82 / 255, 0xf6 / 255),
+        (0x22 / 255, 0xc5 / 255, 0x5e / 255), (0xf5 / 255, 0x9e / 255, 0x0b / 255),
+        (0xef / 255, 0x44 / 255, 0x44 / 255),
+    ]
+
+    /// The zone (0 for zone 1) of bpm, given zones 2 and up's lower edges.
+    public static func of(_ bpm: Double, lowers: [Double]) -> Int {
+        min(lowers.filter { bpm >= $0 }.count, rgb.count - 1)
     }
 }

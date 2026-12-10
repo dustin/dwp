@@ -135,12 +135,24 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(p.slots.map(\.field), [.speed])
     }
 
+    func testHeartRateZone() {
+        let lowers: [Double] = [108, 126, 144, 162]
+        XCTAssertEqual(HRZone.of(100, lowers: lowers), 0)
+        XCTAssertEqual(HRZone.of(126, lowers: lowers), 2)
+        XCTAssertEqual(HRZone.of(190, lowers: lowers), 4)
+        var n = RunNow(now: Date(), started: Date(), heartRate: 150, heartRateAt: Date())
+        XCTAssertNil(Slot(.heartRate).shown(n).zone)
+        n.hrZones = lowers
+        XCTAssertEqual(Slot(.heartRate).shown(n).zone, 3)
+    }
+
     func testRunScreenCodable() throws {
         let data = try JSONEncoder().encode(RunScreen.standard)
         XCTAssertEqual(try JSONDecoder().decode(RunScreen.self, from: data), RunScreen.standard)
         // A setup saved before showUnits existed decodes with units on.
         let old = #"{"pages": [], "clockOnTop": true, "maxHaptic": false}"#
         XCTAssertTrue(try JSONDecoder().decode(RunScreen.self, from: Data(old.utf8)).showUnits)
+        XCTAssertFalse(try JSONDecoder().decode(RunScreen.self, from: Data(old.utf8)).hrZoneColors)
         XCTAssertEqual(RunScreen.standard.pages[0].slots.count, 5)
         // A page saved with too few slots for its layout comes back filled.
         let short = #"{"layout": "three", "slots": [{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "field": "heartRate"}]}"#

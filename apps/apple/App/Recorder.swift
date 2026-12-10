@@ -50,6 +50,9 @@ final class Recorder: NSObject, ObservableObject {
     }
     /// Where the watch is before Start, for the start screen's spot.
     @Published private(set) var here: CLLocation?
+    /// The lower edges of heart rate zones 2 and up (bpm), from Health's
+    /// zones for the rider (watchOS 27), for the run screen's zone colors.
+    @Published private(set) var hrZones: [Double]?
 
     /// Stops a run left running after this long without moving.
     static let idleStop: TimeInterval = 30 * 60
@@ -133,6 +136,8 @@ final class Recorder: NSObject, ObservableObject {
         stats = RunStats(started: header.started)
         maxTold = 0
         heartRate = nil
+        hrZones = nil
+        Task { await loadZones() }
         savedToHealth = false
         problem = nil
         warnedBattery = false
@@ -477,7 +482,33 @@ extension Recorder: HKWorkoutSessionDelegate {
     }
 }
 
+extension Recorder {
+    /// Health's heart rate zones for the rider: theirs from Health
+    /// settings, or the ones it works out. The live updates (below) replace
+    /// them with the workout's own.
+    func loadZones() async {
+        guard #available(watchOS 27.0, *) else { return }
+        if let c = try? await health.preferredWorkoutZoneConfiguration(for: HKQuantityType(.heartRate)) {
+            hrZones = Self.lowers(c)
+        }
+    }
+
+    @available(watchOS 27.0, *)
+    nonisolated static func lowers(_ c: HKWorkoutZoneConfiguration) -> [Double]? {
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        let l = c.zones.sorted { $0.index < $1.index }.dropFirst().compactMap { $0.minimum?.doubleValue(for: bpm) }
+        return l.isEmpty ? nil : l
+    }
+}
+
 extension Recorder: HKLiveWorkoutBuilderDelegate {
+    @available(watchOS 27.0, *)
+    nonisolated func workoutBuilder(_ b: HKLiveWorkoutBuilder, didUpdateWorkoutZone u: HKLiveWorkoutZoneUpdate) {
+        guard let c = u.zoneGroup?.configuration, c.quantityType == HKQuantityType(.heartRate),
+              let l = Self.lowers(c) else { return }
+        Task { @MainActor in self.hrZones = l }
+    }
+
     nonisolated func workoutBuilderDidCollectEvent(_ b: HKLiveWorkoutBuilder) {}
 
     nonisolated func workoutBuilder(_ b: HKLiveWorkoutBuilder, didCollectDataOf types: Set<HKSampleType>) {
