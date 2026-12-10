@@ -9,7 +9,8 @@ The zip has:
 - <rider>.duckdb: the rider's part of the database: their runs (with the
   stats dwp computed and the beaches they started and ended at), every
   trackpoint, trims, made-up points, top-speed exclusions, their riders
-  row, and their plans and ratings from the apps.
+  row (with their max heart rate), the health extras their phone sent
+  per workout, and their plans and ratings from the apps.
 - gpx/<year>/<yyyymmdd>-<hhmm>-<start beach>.gpx: each run's track as
   recorded (with heart rate), Hawaii time in the name.
 - runs.csv: every run's metadata, with the path of its GPX file.
@@ -82,6 +83,10 @@ TABLES = [
         where b.id in (select start_pos from dwp.main.dwlist where rider = {r}
                        union select end_pos from dwp.main.dwlist where rider = {r})"""),
     ("rider", "select * from dwp.main.riders where rider = {r}"),
+    ("health", """
+        select h.*, m.dwid from dwp.main.run_health h
+        left join dwp.main.run_health_match m on m.workout = h.workout and m.start_ts = h.start_ts
+        where h.rider = {r} order by h.start_ts"""),
     ("app_devices", "select * from dwp.main.rider_devices where rider = {r}"),
     ("app_events", """
         select e.* from dwp.main.run_events e
@@ -360,7 +365,14 @@ the fastest kilometre). Heart rates in bpm. <code>foil</code>, <code>board</code
 files don't have them).</dd>
 <dt>speed_exclusions</dt><dd>Readings left out of the top speed as GPS glitches.</dd>
 <dt>beaches</dt><dd>The named beaches the runs started and ended at.</dd>
-<dt>rider</dt><dd>The rider's settings on the site.</dd>
+<dt>rider</dt><dd>The rider's settings on the site; <code>max_hr</code> is the max heart rate set for
+heart rate zones (empty: worked out from the runs).</dd>
+<dt>health</dt><dd>What the phone sent from Apple Health or Health Connect per workout:
+<code>start_ts</code> and <code>end_ts</code> (UTC), <code>source</code> (what recorded it),
+<code>resting_hr</code> that day and <code>hr_recovery</code> (drop in the minute after) in bpm,
+<code>active_kcal</code>, <code>water_temp_c</code>, <code>effort</code> (1-10), and <code>zones</code>, the
+heart rate zones it was recorded with (JSON: lower and upper bpm and seconds in each). <code>dwid</code> is
+the run it goes with (empty if none).</dd>
 <dt>app_devices, app_events</dt><dd>The phones and watches linked to the rider in the Downwind Pro apps,
 and their going / went / rating taps.</dd>
 </dl>
