@@ -14,6 +14,11 @@ Dustin Sallings. This page says what we collect and what we do with it.
 
 - **Runs:** GPS tracks, times, speed, distance and heart rate from the app,
   your watch, or files you upload, plus the foil and board you pick.
+- **Workout health details:** if you allow the app to read Apple Health or
+  Health Connect, for your water workouts from the last two weeks: heart rate
+  zones, that day's resting heart rate, heart rate recovery, active energy,
+  water temperature and effort score. They're shown with the matching run.
+- **Max heart rate:** if you set one, for heart rate zones.
 - **Live sessions:** your position while you record with live sharing on, and
   quick messages you send during a run.
 - **Plans and ratings:** "going", "went", and the ratings you give runs.
@@ -37,8 +42,9 @@ see where you are.
 - You can opt out of the shared hub, head-to-head comparisons, and "rode
   together" matching.
 - Live sharing only happens while you record with it on.
-- Writing runs to Apple Health or Health Connect is optional, and you can turn
-  it off at any time.
+- Writing runs to Apple Health or Health Connect, and reading workout health
+  details from them, is optional, and you can turn either off at any time in
+  your phone's settings.
 
 ## Who else handles it
 
