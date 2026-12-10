@@ -594,29 +594,29 @@ const extras = [
 ].filter(([, v]) => v != null && !Number.isNaN(v));
 ```
 
-<div>${!hasHr || !hrBounds ? "" : html`<div class="card">${zonesCard(runCsv, hrBounds, hrNote)}</div>
-<div class="card">${lazyResize(width => zonesChart(runCsv, hrBounds, width))}</div>`}</div>
+```js
+// The zones card on the left, two columns wide, with the heart rate and
+// health cards beside it; the zones chart full width below.
+const hrCards = [
+  ...extras.map(([label, v, f]) => [label, f(v)]),
+  ["Min Foiling Heart Rate", noTrack ? "—" : fmt.hr(runMeta.min_foiling_hr || 0)],
+  ["Average Foiling Heart Rate", noTrack ? "—" : fmt.hr(runMeta.avg_foiling_hr || 0)],
+  ["Overall Average Heart Rate", noTrack ? known(runMeta.avg_foiling_hr, fmt.hr) : fmt.hr(d3.mean(runCsv.map(d => d.hr)))],
+  ["Max Heart Rate", noTrack ? known(runMeta.max_hr, fmt.hr) : fmt.hr(d3.max(runCsv.map(d => d.hr)))],
+];
+const showZones = hasHr && hrBounds;
+display(html`<div class="grid grid-cols-4 hr-grid">
+  ${showZones ? html`<div class="card hr-zones-card">${zonesCard(runCsv, hrBounds, hrNote)}</div>` : ""}
+  ${hrCards.map(([label, v]) => html`<div class="card"><h2>${label}</h2><span class="big">${v}</span></div>`)}
+</div>`);
+if (showZones) display(html`<div class="card">${lazyResize(width => zonesChart(runCsv, hrBounds, width))}</div>`);
+```
 
-<div class="grid grid-cols-4">${extras.map(([label, v, f]) => html`<div class="card"><h2>${label}</h2><span class="big">${f(v)}</span></div>`)}</div>
-
-<div class="grid grid-cols-4">
-    <div class="card">
-      <h2>Min Foiling Heart Rate</h2>
-      <span class="big">${noTrack ? "—" : fmt.hr(runMeta.min_foiling_hr || 0)}</span>
-    </div>
-    <div class="card">
-      <h2>Average Foiling Heart Rate</h2>
-      <span class="big">${noTrack ? "—" : fmt.hr(runMeta.avg_foiling_hr || 0)}</span>
-    </div>
-    <div class="card">
-      <h2>Overall Average Heart Rate</h2>
-      <span class="big">${noTrack ? known(runMeta.avg_foiling_hr, fmt.hr) : fmt.hr(d3.mean(runCsv.map(d => d.hr)))}</span>
-    </div>
-    <div class="card">
-      <h2>Max Heart Rate</h2>
-      <span class="big">${noTrack ? known(runMeta.max_hr, fmt.hr) : fmt.hr(d3.max(runCsv.map(d => d.hr)))}</span>
-    </div>
-</div>
+<style>
+  .hr-grid { grid-auto-rows: auto; }
+  .hr-grid .hr-zones-card { grid-column: span 2; grid-row: span 2; }
+  .hr-grid .card { margin: 0; }
+</style>
 
 ## Compare
 
