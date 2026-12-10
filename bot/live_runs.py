@@ -95,10 +95,54 @@ class Starts:
         if changed:
             self.save()
 
+    def apply(self, facts, broadcast, now=None):
+        """Announce what these nudges carry. A nudge that carried none — the
+        hourly sweep, a restart — means dwp-api has something it hasn't said,
+        so ask for it."""
+        now = now if now is not None else time.time()
+        told = [f for f in facts if f]
+        changed = False
+        for f in told:
+            if self._say(f, broadcast, now):
+                changed = True
+        if len(told) != len(facts):
+            self.check(broadcast, now)
+        if changed:
+            self.save()
+
+    def _say(self, fact, broadcast, now):
+        if fact.get("event") == "message":
+            m = fact["message"]
+            if m["received"] <= self.msg_since:
+                return False  # QoS 1 and a kept session: it can arrive twice
+            self.msg_since = m["received"]
+            if m.get("replay"):
+                return False
+            broadcast(said(m))
+            return True
+        sid = fact["session"]
+        if fact.get("event") == "started":
+            if sid in self.seen:
+                return False
+            self.seen.add(sid)
+            self.since = max(self.since, fact["started"])
+            if fact.get("ended") is None and now - (fact.get("last") or fact["started"]) < QUIET:
+                self.open[sid] = fact["started"]
+                self.lasts[sid] = fact.get("last") or fact["started"]
+                broadcast(message(fact))
+                return True
+            return False
+        self.seen.add(sid)  # ended, or went quiet: the run is over either way
+        if sid not in self.open:
+            return False
+        del self.open[sid]
+        self.lasts.pop(sid, None)
+        broadcast(ended(fact))
+        return True
+
     def due(self):
         """When an open run would have gone quiet for QUIET, so the bot looks
-        then (dwp-api nudges starts and app-ended runs, not quiet ones);
-        inf with none open."""
+        then; inf with none open."""
         return min((self.lasts.get(sid, 0) + QUIET + 30 for sid in self.open), default=float("inf"))
 
 

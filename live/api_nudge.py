@@ -13,9 +13,7 @@ than assumed not to have landed. The client id is stable, which is what lets
 the broker keep a session for us at all.
 
 Publishing happens on its own thread, so a broker that's down never slows a
-request: nudges for it are dropped. A nudge is a hint that something
-changed, not the record of it — the bot still asks dwp-api for what it needs,
-and the endpoints that answer are unchanged.
+request: nudges for it are dropped.
 """
 
 import json
@@ -63,9 +61,6 @@ def connect_flags(clean=True):
 
 
 class Nudger:
-    """nudge(kind, facts) queues one; a thread publishes them, several
-    waiting nudges of a kind going out as the latest."""
-
     def __init__(self, host, port=1883, log=print, client=CLIENT):
         self.host, self.port, self.log, self.client = host, port, log, client
         self.q = queue.Queue()
@@ -77,32 +72,30 @@ class Nudger:
     def run(self):
         failed = 0.0
         while True:
-            latest = {}
-            kind, facts = self.q.get()
-            latest[kind] = facts
+            batch = [self.q.get()]
             while not self.q.empty():
-                kind, facts = self.q.get()
-                latest[kind] = facts
+                batch.append(self.q.get())
             try:
-                self.publish(latest)
+                self.publish(batch)
                 failed = 0.0
             except OSError as e:
                 if time.time() - failed > 300:  # say so once in a while, not per nudge
-                    self.log(f"nudge {', '.join(sorted(latest))} to {self.host}:{self.port} failed: {e}")
+                    kinds = ", ".join(sorted({k for k, _ in batch}))
+                    self.log(f"nudge {kinds} to {self.host}:{self.port} failed: {e}")
                     failed = time.time()
 
-    def publish(self, latest):
-        """One connection, each kind at QoS 1, each acknowledged before the
-        next: a PUBACK is what makes the nudge worth sending."""
+    def publish(self, batch):
+        """Each nudge acknowledged before the next: a PUBACK is what makes
+        the nudge worth sending."""
         pid = 0
         with socket.create_connection((self.host, self.port), timeout=5) as s:
             s.sendall(_packet(0x10, _str("MQTT") + bytes([4, connect_flags()])
                               + struct.pack(">H", KEEPALIVE) + _str(self.client)))
             if s.recv(4)[:1] != b"\x20":
                 raise OSError("no CONNACK")
-            for kind in sorted(latest):
+            for kind, facts in batch:
                 pid = pid % 0xFFFF + 1  # the packet identifier is never 0
-                body = json.dumps({"t": round(time.time(), 3), **(latest[kind] or {})}).encode()
+                body = json.dumps({"t": round(time.time(), 3), **(facts or {})}).encode()
                 s.sendall(_packet(0x32, _str(TOPIC + kind) + struct.pack(">H", pid) + body))
                 ack = _read(s, 4)
                 if ack[0] >> 4 != 4 or struct.unpack(">H", ack[2:4])[0] != pid:

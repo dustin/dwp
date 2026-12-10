@@ -128,12 +128,19 @@ class FeedTest(unittest.TestCase):
         self.post(e, [0, rv.WENT_AFTER], T0 + rv.WENT_AFTER, sid="E" * 36, escort={"label": "Boat"})
         self.assertEqual([x for x in self.f.due(now=T0 + rv.WENT_AFTER) if x.kind == fd.WENT_DUE], [])
 
-    def test_a_gone_quiet_run_is_found_again(self):
-        # level-triggered: the condition is of the state, so it comes back
+    def test_a_gone_quiet_run_is_told_once(self):
         self.post(self.a, range(3), T0 + 3)
         due = [e.kind for e in self.f.due(now=T0 + 3 + lv.ACTIVE + 1)]
         self.assertIn(fd.QUIET, due)
         self.assertNotIn(fd.WENT_DUE, due)  # only three minutes of run
+        self.assertEqual([e.kind for e in self.f.due(now=T0 + 300)], [])  # and it is still quiet
+
+    def test_a_run_that_speaks_again_can_go_quiet_twice(self):
+        self.post(self.a, range(3), T0 + 3)
+        self.f.due(now=T0 + 3 + lv.ACTIVE + 1)
+        self.post(self.a, range(3, 6), T0 + 70)  # it spoke again
+        self.assertEqual([e.kind for e in self.f.due(now=T0 + 5 + lv.ACTIVE - 1)], [])
+        self.assertIn(fd.QUIET, [e.kind for e in self.f.due(now=T0 + 5 + lv.ACTIVE + 1)])
 
     def test_the_bot_can_ask_what_started(self):
         self.post(self.a, range(10), T0 + 10)
@@ -155,6 +162,19 @@ class FeedTest(unittest.TestCase):
                          ("dustin", "M" * 8, "Need help", True, False))
         self.assertEqual((m["lat"], m["lon"]), (20.9 + 1e-4, -156.3))  # the point before it
         self.assertEqual(self.f.messages(T0 + 99), [])
+
+    def test_a_message_fact_carries_what_the_bot_says(self):
+        """bot/live_runs.said() reads these, and nothing else ties the two
+        halves together."""
+        body, sig = batch(self.a, range(3), messages=[
+            {"id": "M" * 8, "t": T0 + 1, "text": "Need help", "urgent": True}])
+        b = lv.parse(body, sig, now=T0 + 3)
+        _, edges = self.f.apply(b, "dustin")
+        (edge,) = [e for e in edges if e.kind == fd.MESSAGE]
+        fact = self.f.facts(edge)["message"]
+        self.assertEqual((fact["rider"], fact["text"], fact["urgent"], fact["received"],
+                          fact["lat"], fact["lon"], fact["replay"]),
+                         ("dustin", "Need help", True, T0 + 3, 20.9 + 1e-4, -156.3, None))
 
     def test_the_nudge_is_an_observation(self):
         n = FakeNudger()

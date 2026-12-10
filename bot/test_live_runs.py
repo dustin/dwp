@@ -87,6 +87,55 @@ class StartsTest(unittest.TestCase):
         self.check(T0 + 120)
         self.assertEqual(self.posts, [])
 
+    def no_asking(self):
+        return mock.patch.object(live_runs, "_call", lambda path: self.fail("asked dwp-api"))
+
+    def test_a_nudge_is_announced_without_asking(self):
+        run = {"event": "started", "session": "A", "rider": "dustin", "spot": "maliko",
+               "started": T0, "last": T0 + 10, "ended": None, "km": 0.1, "replay": None}
+        starts = live_runs.Starts(self.path)
+        with self.no_asking():
+            starts.apply([run], lambda c: self.posts.append(c["body"]), now=T0 + 20)
+            starts.apply([dict(run, event="ended", ended=T0 + 4510, last=T0 + 4500, km=12.34)],
+                         lambda c: self.posts.append(c["body"]), now=T0 + 4520)
+        self.assertEqual(self.posts, [
+            f"🟢 Dustin started a run at Maliko. Follow live: {live_runs.FOLLOW}?riders=dustin",
+            "🏁 Dustin finished a run at Maliko (1 h 15 min, 12.3 km)."])
+
+    def test_a_quiet_nudge_ends_the_run(self):
+        run = {"event": "started", "session": "B", "rider": "walter", "spot": None,
+               "started": T0, "last": T0 + 600, "ended": None, "km": 4.0, "replay": None}
+        starts = live_runs.Starts(self.path)
+        with self.no_asking():
+            starts.apply([run], lambda c: self.posts.append(c["body"]), now=T0 + 610)
+            starts.apply([dict(run, event="quiet")], lambda c: self.posts.append(c["body"]),
+                         now=T0 + 600 + live_runs.QUIET)
+        self.assertEqual(self.posts[1],
+                         "🏁 Walter's run went quiet, no signal for 15 min (10 min, 4.0 km).")
+
+    def test_a_message_nudge_is_posted_once(self):
+        """QoS 1 and a kept session: a message can arrive twice."""
+        fact = {"event": "message", "session": "B", "rider": "walter", "spot": "kihei",
+                "started": T0, "last": T0 + 7300, "ended": None, "km": 1.0, "replay": None,
+                "message": {"rider": "walter", "session": "B", "spot": "kihei", "id": "m2",
+                            "t": T0 + 7300, "text": "Need help", "urgent": True,
+                            "received": T0 + 7301, "replay": None,
+                            "lat": 20.71234, "lon": -156.45678}}
+        starts = live_runs.Starts(self.path)
+        starts.msg_since = T0 - 60  # T0 is synthetic; a fresh Starts looks back from now
+        with self.no_asking():
+            for _ in range(2):
+                starts.apply([fact], lambda c: self.posts.append(c["body"]), now=T0 + 7400)
+        self.assertEqual(self.posts, [
+            "🆘 Walter: Need help (12:28). Last position 20.71234, -156.45678. "
+            f"Map: {live_runs.FOLLOW}?riders=walter"])
+
+    def test_a_nudge_with_no_facts_asks_instead(self):
+        starts = live_runs.Starts(self.path)
+        with mock.patch.object(live_runs, "_call", lambda path: {"started": [], "messages": []}):
+            starts.apply([None], lambda c: self.posts.append(c["body"]), now=T0)
+        self.assertEqual(self.posts, [])
+
 
 if __name__ == "__main__":
     unittest.main()

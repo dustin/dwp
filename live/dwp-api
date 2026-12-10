@@ -404,7 +404,7 @@ def main(argv=None):
     effects = feed.Effects(live, log=log)
     effects.on(feed.PERSIST, feed.persist(args.db))
     effects.on(feed.WENT_DUE, feed.went_observer(args.db))
-    for kind in (feed.STARTED, feed.ENDED, feed.MESSAGE):  # the bot's posts
+    for kind in (feed.STARTED, feed.ENDED, feed.MESSAGE, feed.QUIET):  # the bot's posts
         effects.on(kind, feed.nudge_observer(nudger))
     effects.start()
     log("dwp-api holds the live feed in memory")

@@ -19,11 +19,7 @@ The shape:
               push      hand notifications to app_push's own thread
               nudge     the MQTT nudges for the bot (api_nudge)
 
-Went, quiet and pruned are level-triggered: they are conditions of the
-state, so an observer that misses one finds it again on the next tick,
-including after a restart. Started, ended, message and destination are
-edges: they happened, and a missed one is missed. That difference is why
-went belongs to an observer and not to a request — the request path
+Went belongs to an observer and not to a request: the request path
 shouldn't have to know that a ten-minute run at a spot counts as went.
 
 Reads never leave here either: snapshot(), escorts(), eta() and near() are
@@ -46,8 +42,6 @@ from app_live import (ACTIVE, ESCORT_ICON, ESCORT_TAIL, ETA_WINDOW, FINISH_SHOWN
                       _metres, guest_name)
 from run_events import HST, Refused, WENT_AFTER
 
-# Edges. The first four are moments; WENT_DUE and QUIET are conditions of
-# the state, re-found each tick; PERSIST is the tick itself.
 STARTED, ENDED, MESSAGE, DESTINATION = "started", "ended", "message", "destination"
 WENT_DUE, QUIET, PERSIST = "went-due", "quiet", "persist"
 
@@ -99,6 +93,7 @@ class Feed:
         self.msgs = {}        # sid -> {mid: Message}; not "messages", which is a method
         self.person_rider = {}  # person -> rider, from the people table
         self.pending = {}       # sid -> what a session has taken but not written
+        self.quiet = set()      # sids already told went quiet; cleared when they speak again
         self.now = now
 
     # -- boot ----------------------------------------------------------
@@ -180,6 +175,8 @@ class Feed:
             added = [r for r in batch.rows if r[0] not in pts]  # INSERT OR IGNORE
             for r in added:
                 pts[r[0]] = r[1:]
+            if added:
+                self.quiet.discard(sid)  # it spoke again: it may go quiet twice
             store = self.msgs[sid]
             new = []
             for mid, t, text, urgent in batch.msgs:  # _message's tuple
@@ -221,9 +218,11 @@ class Feed:
     # -- conditions of the state, re-checked each tick ------------------
 
     def due(self, now=None):
-        """Sessions an observer should look at: one whose run has gone on
-        long enough to count as went, and one that has gone quiet. Both are
-        conditions of the state, so calling this again finds them again."""
+        """Went is a condition that stays true until it is acted on, so it is
+        found again every tick. Quiet is reported once — it would otherwise
+        hold for as long as the session sits quiet, and an observer that turns
+        it into a post would post every tick. A session that speaks again is
+        marked quiet afresh."""
         now = now if now is not None else time.time()
         with self.lock:
             out = []
@@ -232,8 +231,10 @@ class Feed:
                     continue
                 if ses.went is None and ses.spot and (ses.last or 0) - ses.started >= WENT_AFTER:
                     out.append(Edge(WENT_DUE, ses, now))
-                if ses.ended is None and ses.last is not None and now - ses.last >= ACTIVE:
+                if (ses.ended is None and ses.last is not None and ses.id not in self.quiet
+                        and now - ses.last >= ACTIVE):
                     out.append(Edge(QUIET, ses, now))
+                    self.quiet.add(ses.id)
             return out
 
     def mark_went(self, ses, event_id):
@@ -250,6 +251,7 @@ class Feed:
                 self.points.pop(sid, None)
                 self.msgs.pop(sid, None)
                 self.pending.pop(sid, None)
+                self.quiet.discard(sid)
 
     # -- the read path --------------------------------------------------
 
@@ -434,20 +436,21 @@ class Feed:
                     for _, _, sid, ses, m in found]
 
     def facts(self, edge):
-        """What the bot needs about a session that changed: the fields
-        started() gives it, so a nudge need not be followed by a question.
-        A hint, not the record — the bot may still ask."""
         with self.lock:
             ses = self.sessions.get(edge.sid)
             if ses is None:
                 return {"event": edge.kind, "session": edge.sid}
+            replay = ({"of": ses.replay_of, "started": ses.replay_started}
+                      if ses.replay_of else None)
             out = {"event": edge.kind, "session": ses.id, "rider": ses.rider, "spot": ses.spot,
                    "started": ses.started, "last": ses.last, "ended": ses.ended,
-                   "replay": {"of": ses.replay_of, "started": ses.replay_started}
-                   if ses.replay_of else None}
+                   "km": self.km(ses.id), "replay": replay}
             if edge.message is not None:
-                out["message"] = {"id": edge.message.id, "t": edge.message.t, "text": edge.message.text,
-                                  "urgent": bool(edge.message.urgent)}
+                out["message"] = {"rider": ses.rider, "session": ses.id, "spot": ses.spot,
+                                  "id": edge.message.id, "t": edge.message.t,
+                                  "text": edge.message.text, "urgent": bool(edge.message.urgent),
+                                  "received": edge.message.received, "replay": replay,
+                                  **self.position(ses.id, edge.message.t)}
             return out
 
     # -- what a session has taken but not written -----------------------
@@ -470,8 +473,8 @@ class Feed:
 
 class Effects:
     """The observers, on one thread. Requests post edges and move on; this
-    drains them, and re-checks the level conditions each tick so an observer
-    that was down finds its work again."""
+    drains them, and re-checks the conditions that are true of the state
+    rather than of a moment each tick."""
 
     def __init__(self, feed, every=1.0, log=print):
         self.feed, self.every, self.log = feed, every, log
@@ -486,8 +489,7 @@ class Effects:
 
     def post(self, edges):
         """From the request path. Never blocks: a full queue means the
-        observer is behind, and the level conditions will find the work
-        again on the next tick."""
+        observer is behind."""
         for e in edges:
             self.q.put(e)
 
@@ -499,7 +501,7 @@ class Effects:
                 pass
             except Exception as e:
                 self.log(f"effect failed: {e!r}")
-            for e in self.feed.due():  # level: re-found every tick
+            for e in self.feed.due():
                 self._dispatch(e)
             self._dispatch(Tick())  # and the write, whether or not a batch came
         self._drain()
@@ -577,10 +579,7 @@ def persist(db_path):
 
 
 def nudge_observer(nudger):
-    """The bot's post about a run: one that began, ended or carried a
-    message. An escort posts nothing (api_nudge). The nudger coalesces
-    repeats of a kind, so a batch that made several edges still nudges once,
-    and a broker that's down never slows the request that posted."""
+    """The bot's post about a run. An escort posts nothing."""
     def observer(feed, edge):
         if edge.escort is None:
             nudger.nudge("live", feed.facts(edge))

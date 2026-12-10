@@ -1284,19 +1284,19 @@ class Bot:
             self.sweep()
             kinds = WEATHER.nudges("uploads", "exports", "live")
             if time.time() >= self.starts.due():
-                kinds.add("live")
+                kinds.setdefault("live", []).append(None)  # a quiet end due, with no nudge to carry it
             if not kinds:
                 return
         else:
             if time.monotonic() - getattr(self, "uploads_at", -UPLOAD_EVERY) < UPLOAD_EVERY:
                 return
             self.uploads_at = time.monotonic()
-            kinds = {"uploads", "exports", "live"}
+            kinds = {"uploads": [None], "exports": [None], "live": [None]}
 
         def work():
             if "live" in kinds:
                 try:
-                    self.starts.check(lambda content: self.broadcast(content, "live"))
+                    self.starts.apply(kinds["live"], lambda content: self.broadcast(content, "live"))
                 except Exception as e:
                     log(f"live runs failed: {e!r}")
             if "uploads" in kinds:

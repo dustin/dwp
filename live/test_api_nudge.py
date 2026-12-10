@@ -111,7 +111,7 @@ class NudgeTest(unittest.TestCase):
     def test_a_publish_is_qos_1_with_the_facts(self):
         b = Broker()
         try:
-            self.nudger(b).publish({"live": {"event": "started", "rider": "dustin", "spot": "maliko"}})
+            self.nudger(b).publish([("live", {"event": "started", "rider": "dustin", "spot": "maliko"})])
             self.assertTrue(b.await_(1), "nothing was published")
             (p,) = b.publishes
             self.assertEqual((p["qos"], p["topic"]), (1, "dwp/api/live"))
@@ -125,7 +125,7 @@ class NudgeTest(unittest.TestCase):
         b = Broker()
         try:
             for _ in range(2):  # two connections, one id
-                self.nudger(b).publish({"live": None})
+                self.nudger(b).publish([("live", None)])
             self.assertTrue(b.await_(2))
             self.assertEqual({client_id(c) for c in b.connects}, {"dwp-api"})
         finally:
@@ -135,18 +135,34 @@ class NudgeTest(unittest.TestCase):
         b = Broker(ack=False)
         try:
             with self.assertRaises(OSError):
-                self.nudger(b).publish({"live": None})
+                self.nudger(b).publish([("live", None)])
         finally:
             b.close()
 
-    def test_several_kinds_go_out_on_one_connection(self):
+    def test_a_batch_goes_out_on_one_connection_in_order(self):
         b = Broker()
         try:
-            self.nudger(b).publish({"live": {"event": "ended"}, "people": None})
-            self.assertTrue(b.await_(2))
-            self.assertEqual([p["topic"] for p in b.publishes], ["dwp/api/live", "dwp/api/people"])
+            self.nudger(b).publish([("live", {"event": "started", "session": "A"}),
+                                    ("live", {"event": "ended", "session": "B"}),
+                                    ("people", None)])
+            self.assertTrue(b.await_(3))
+            self.assertEqual([p["topic"] for p in b.publishes],
+                             ["dwp/api/live", "dwp/api/live", "dwp/api/people"])
+            self.assertEqual([p["body"].get("session") for p in b.publishes[:2]], ["A", "B"])
             self.assertEqual(len(b.connects), 1)
             self.assertNotEqual(b.publishes[0]["pid"], b.publishes[1]["pid"])
+        finally:
+            b.close()
+
+    def test_two_runs_in_one_drain_are_both_published(self):
+        """The payload is the news now, so nothing may be coalesced away."""
+        b = Broker()
+        n = self.nudger(b)
+        try:
+            n.nudge("live", {"event": "started", "session": "A"})
+            n.nudge("live", {"event": "started", "session": "B"})
+            self.assertTrue(b.await_(2))
+            self.assertEqual(sorted(p["body"].get("session") for p in b.publishes), ["A", "B"])
         finally:
             b.close()
 

@@ -100,6 +100,7 @@ CAM_TOPICS = ("weather/conditions/+",)
 # when something it acts on changed, so it asks then instead of polling.
 API_TOPICS = ("dwp/api/+",)
 API_KINDS = ("uploads", "exports", "people", "live")
+NUDGE_KEPT = 200  # unacted nudges kept per kind: more than a slow drainer will lose
 TOPICS = ("weather/+",) + RATING_TOPICS + CAM_TOPICS  # Weather's default
 GO, TIE = 1.5, 0.4  # the rec node's: a side worth going, and too close to call
 
@@ -130,7 +131,7 @@ class Weather:
         self.rating = None  # the latest rating message, as published
         self.cams = {}  # site -> the latest cam reading, with "t" when it arrived
         self.motion = {}  # site -> the latest cam water-motion reading, likewise
-        self.api = set()  # dwp-api nudge kinds not yet acted on (API_TOPICS)
+        self.api = {}  # dwp-api nudge kind -> the facts of its unacted nudges, oldest first
 
     def start(self):
         threading.Thread(target=self.run, name="mqtt", daemon=True).start()
@@ -185,20 +186,28 @@ class Weather:
                         s.sendall(_packet(0x40, struct.pack(">H", pid)))
                     self.take(topic, rest)
 
-    def nudged(self, *kinds):
+    def nudged(self, *kinds, facts=None):
         with self.lock:
-            self.api.update(kinds)
+            for k in kinds:
+                got = self.api.setdefault(k, [])
+                got.append(facts)
+                del got[:-NUDGE_KEPT]  # a drainer that fell behind keeps the newest
 
     def nudges(self, *kinds):
-        """Which of kinds dwp-api has nudged since the last call, cleared."""
+        """The nudges for kinds since the last call, cleared: a list of facts
+        per kind, oldest first. A None in one is a nudge that carried no
+        facts, so there is nothing to act on but the kind itself."""
         with self.lock:
-            got = self.api & set(kinds)
-            self.api -= got
-        return got
+            return {k: self.api.pop(k) for k in self.api.keys() & set(kinds)}
 
     def take(self, topic, payload):
         if topic.startswith("dwp/api/"):
-            self.nudged(topic.rsplit("/", 1)[-1])
+            kind = topic.rsplit("/", 1)[-1]
+            try:
+                facts = json.loads(payload)
+            except ValueError:
+                facts = None
+            self.nudged(kind, facts=facts)
             return
         if topic in RATING_TOPICS:
             try:
