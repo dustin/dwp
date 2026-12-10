@@ -27,6 +27,10 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
     POST /v1/live            live points and quick messages from the watch
                              or phone, signed (app_live.py) -> {last, messages,
                              near: riders within 10 km when the batch asks}
+    POST /v1/live/replay     {session, rider, spot, started, replay: {of,
+                             started}, points: [[t, lat, lon, spd, hr]],
+                             dest: {name, lat, lon}, ended} (token):
+                             dwp-live-replay's batches, into the same feed
     GET  /v1/live?riders=a,b&after=T  who's live now, for the follow page;
                              public, any origin
     GET  /v1/live/started?since=T  sessions started since T (token), for
@@ -82,6 +86,7 @@ import feed  # noqa: E402
 import run_events  # noqa: E402
 
 RATE = 60  # POSTs per minute per address, plenty for an outbox flush
+REPLAYER = "replay"  # the person on a replay's session; no device has it (dwp-live-replay)
 
 
 def log(msg):
@@ -245,6 +250,8 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 return self.uploads_post(path)
             if path == "/v1/live":
                 return self.live_post()
+            if path == "/v1/live/replay":
+                return self.replay_post()
             if path == "/v1/push":
                 return self.push_post()
             if path.startswith("/v1/exports"):
@@ -266,6 +273,8 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 self.reply(200, run_events.accept(db(), body, self.headers.get("X-Signature")))
             except run_events.Refused as e:
                 return self.reply(400, {"error": str(e)})
+            if b'"devices"' in body:  # a phone vouched for its devices: their rider may have changed
+                live.load_riders(db())
             if b'"claim"' in body:  # a device asked for a name: the bot posts it
                 nudger.nudge("people")
 
@@ -309,6 +318,40 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 self.reply(200, out)
             except run_events.Refused as e:
                 return self.reply(400, {"error": str(e)})
+
+        def replay_post(self):
+            """dwp-live-replay's batches. They go through the feed like an
+            app's, so the follow page, the apps, the bot and the log all see
+            them; the log alone is read only at startup."""
+            if reads_only or not self.authorized():
+                return self.reply(401, {"error": "token"})
+            body = self.body(app_live.MAX_BODY)
+            if body is None:
+                return
+            try:
+                req = json.loads(body)
+                if not isinstance(req, dict):
+                    raise ValueError
+                sid, rider = str(req["session"]), str(req["rider"])
+                rows = [(float(t), float(lat), float(lon), None if spd is None else float(spd),
+                         None if hr is None else int(hr)) for t, lat, lon, spd, hr in req.get("points") or []]
+                dest = req.get("dest")
+                extras = {"dest": str(dest["name"]), "dest_lat": float(dest["lat"]),
+                          "dest_lon": float(dest["lon"])} if dest else {}
+                rp = req.get("replay") or {}
+                replay = (str(rp["of"]), float(rp["started"])) if rp.get("of") else None
+                batch = app_live.Batch(sid=sid, person=REPLAYER, spot=req.get("spot"),
+                                       started=float(req["started"]), rows=rows, msgs=[],
+                                       extras=extras, escort=None, ended=bool(req.get("ended")),
+                                       near_after=None, now=time.time())
+            except (KeyError, TypeError, ValueError):
+                return self.reply(400, {"error": "body is {session, rider, spot, started, replay, points, dest, ended}"})
+            try:
+                ses, edges = live.apply(batch, rider, replay=replay)
+            except run_events.Refused as e:
+                return self.reply(400, {"error": str(e)})
+            effects.post(edges)
+            self.reply(200, {"last": ses.last})
 
         def exports_post(self, path):
             if path in ("/v1/exports", "/v1/exports/status"):
@@ -370,6 +413,7 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                                                   req.get("rider"), req.get("note")))
             except run_events.Refused as e:
                 return self.reply(400, {"error": str(e)})
+            live.load_riders(db())  # a link or unlink names that device's next run
             nudger.nudge("people")
 
     return Handler

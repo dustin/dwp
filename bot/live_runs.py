@@ -37,7 +37,6 @@ class Starts:
         self.seen = set(s.get("seen", []))
         self.open = s.get("open", {})  # announced, not yet ended: session -> started
         self.msg_since = s.get("msg_since", time.time() - FIRST_LOOK)  # received time of the last message posted
-        self.lasts = {}  # open session -> its last point, as of the last look
 
     def save(self):
         with open(self.path + ".tmp", "w") as f:
@@ -66,19 +65,13 @@ class Starts:
                 changed = True
                 if s.get("ended") is None and now - (s.get("last") or s["started"]) < QUIET:
                     self.open[sid] = s["started"]
-                    self.lasts[sid] = s.get("last") or s["started"]
                     broadcast(message(s))
                 continue
             if sid in self.open and (s.get("ended") is not None or now - (s.get("last") or s["started"]) >= QUIET):
                 del self.open[sid]
-                self.lasts.pop(sid, None)
                 changed = True
                 broadcast(ended(s))
                 continue
-            if sid in self.open:
-                self.lasts[sid] = s.get("last") or s["started"]
-        for sid in self.open.keys() - heard:
-            self.lasts[sid] = float("inf")  # not on the server: no quiet end to wait for
         for sid in [k for k, t in self.open.items() if k not in heard and now - t > 86400]:
             del self.open[sid]  # gone from the server
             changed = True
@@ -128,7 +121,6 @@ class Starts:
             self.since = max(self.since, fact["started"])
             if fact.get("ended") is None and now - (fact.get("last") or fact["started"]) < QUIET:
                 self.open[sid] = fact["started"]
-                self.lasts[sid] = fact.get("last") or fact["started"]
                 broadcast(message(fact))
                 return True
             return False
@@ -136,14 +128,8 @@ class Starts:
         if sid not in self.open:
             return False
         del self.open[sid]
-        self.lasts.pop(sid, None)
         broadcast(ended(fact))
         return True
-
-    def due(self):
-        """When an open run would have gone quiet for QUIET, so the bot looks
-        then; inf with none open."""
-        return min((self.lasts.get(sid, 0) + QUIET + 30 for sid in self.open), default=float("inf"))
 
 
 def replayed(s):

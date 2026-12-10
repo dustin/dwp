@@ -224,6 +224,50 @@ class FeedTest(unittest.TestCase):
         finally:
             effects.halt()
 
+    def test_a_batch_during_the_write_is_not_lost(self):
+        """What a write takes is handed over in one step: a batch applied
+        while it runs is written by the next tick, not cleared unwritten."""
+        self.post(self.a, range(10), T0 + 10)
+        taken = self.f.take()
+        self.post(self.a, range(10, 20), T0 + 20)  # arrives mid-write
+        self.assertEqual(len(taken[0][2]["points"]), 10)
+        fd.persist(self.path)(self.f, fd.Tick())
+        self.assertEqual(self.db.execute("SELECT count(*) FROM live_points").fetchone()[0], 10)
+
+    def test_a_failed_write_goes_again(self):
+        self.post(self.a, range(10), T0 + 10)
+        (sid, _, pend), = self.f.take()
+        self.post(self.a, range(10, 12), T0 + 12)
+        self.f.untake(sid, pend)
+        fd.persist(self.path)(self.f, fd.Tick())
+        self.assertEqual(self.db.execute("SELECT count(*) FROM live_points").fetchone()[0], 12)
+
+    def test_an_idle_tick_writes_nothing(self):
+        self.post(self.a, range(3), T0 + 3)
+        fd.persist(self.path)(self.f, fd.Tick())
+        again = fd.Feed()
+        again.load(self.db, now=T0 + 3)
+        self.assertEqual(again.take(), [])  # a restart has nothing to rewrite
+
+    def test_old_sessions_are_pruned(self):
+        self.post(self.a, range(3), T0 + 3)
+        fd.persist(self.path, prune_every=0)(self.f, fd.Tick())
+        self.f.prune(now=T0 + lv.LIVE_KEEP + 10)
+        self.assertEqual(self.f.sessions, {})
+
+    def test_a_new_link_names_the_next_run(self):
+        b = Device()
+        self.assertNotEqual(self.f.rider_for(rv.person_of(b.key)[0]), "walter")
+        link(self.db, b, "walter")
+        self.f.load_riders(self.db)
+        self.assertEqual(self.f.rider_for(rv.person_of(b.key)[0]), "walter")
+
+    def test_a_replay_is_never_a_went(self):
+        body, sig = batch(self.a, [0, rv.WENT_AFTER])
+        b = lv.parse(body, sig, now=T0 + rv.WENT_AFTER)
+        self.f.apply(b._replace(person="replay"), "dustin", replay=("gpx:x.gpx", T0 - 86400))
+        self.assertEqual([x for x in self.f.due(now=T0 + rv.WENT_AFTER) if x.kind == fd.WENT_DUE], [])
+
 
 if __name__ == "__main__":
     unittest.main()

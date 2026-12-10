@@ -26,8 +26,11 @@ run, marked as a replay everywhere (app_live.py, `replay`).
                       several runs. A change mid-run notifies like one
                       from the app (to devices that take replays).
 
-It writes straight into the log (--db, by default dwp-api's on aws1), at the
-run's own pace. Ctrl-C ends the replay there.
+It sends the run to dwp-api (--api, POST /v1/live/replay with the bearer
+token in --token-file) at the run's own pace, so it goes into the live feed
+like an app's batches; dwp-api writes the log behind it. `list` and session
+ids read the log (--db, by default dwp-api's on aws1). Ctrl-C ends the replay
+there.
 """
 
 import argparse
@@ -35,6 +38,7 @@ import csv
 import gzip
 import math
 import re
+import urllib.error
 import urllib.parse
 import urllib.request
 import os
@@ -51,7 +55,7 @@ import json  # noqa: E402
 import run_events  # noqa: E402
 
 DB = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "dwp-api", "events.sqlite")
-REPLAYER = "replay"  # the person on a replay's session; no device has it
+API = os.environ.get("DWP_API", "http://127.0.0.1:8484")
 TICK = 1.0
 # Runs on downwind.pro: a rider's run page, and where its track is published (db/publish).
 RUN_PAGE = re.compile(r"^https?://(?:([a-z][a-z0-9-]*)\.)?downwind\.pro/run(?:\.html)?\?(.*)$")
@@ -191,19 +195,38 @@ def guess_spot(pts):
     return "maliko" if lat > 20.85 else "kihei"
 
 
-def set_dest(db, sid, b, change):
-    """Point session sid at beach b; a change mid-run counts up dest_seq,
-    which app_push notifies on, as app_live.accept does."""
-    db.execute("UPDATE live_sessions SET dest = ?, dest_lat = ?, dest_lon = ?" +
-               (", dest_seq = coalesce(dest_seq, 0) + 1, dest_at = ?" if change else "") + " WHERE id = ?",
-               (b["name"], b["lat"], b["lon"], *((time.time(),) if change else ()), sid))
+class Api:
+    """dwp-api's POST /v1/live/replay. The live feed is held in dwp-api's
+    memory and the log is only read at its startup, so a replay goes
+    through dwp-api like an app's batches, never straight into the log."""
+
+    def __init__(self, url, token):
+        self.url, self.token = url.rstrip("/") + "/v1/live/replay", token
+        self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # dwp-api is local
+
+    def __call__(self, body):
+        req = urllib.request.Request(self.url, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": f"Bearer {self.token}"})
+        try:
+            with self.opener.open(req, timeout=10) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            sys.exit(f"dwp-live-replay: dwp-api said {e.code}: {e.read().decode(errors='replace')}")
+        except OSError as e:
+            sys.exit(f"dwp-live-replay: can't reach dwp-api at {self.url}: {e}")
 
 
-def play(db, tracks, speed=1.0, skip=0.0, plan=None):
+def where(b):
+    return {"name": b["name"], "lat": b["lat"], "lon": b["lon"]}
+
+
+def play(send, tracks, speed=1.0, skip=0.0, plan=None):
     """Replay tracks [(rider, spot, of, orig_started, pts)] together on one
     clock: the earliest point is now, and every run keeps its place against
     the others, so runs ridden together look as they did live. A run that
-    started later shows up later. Returns the new session ids."""
+    started later shows up later. send(body) posts one batch to dwp-api.
+    Returns the new session ids."""
     t0 = min(pts[0][0] for *_, pts in tracks) + skip
     tracks = [(r, sp, of, orig, [p for p in pts if p[0] >= t0]) for r, sp, of, orig, pts in tracks]
     tracks = [t for t in tracks if t[4]]
@@ -212,60 +235,68 @@ def play(db, tracks, speed=1.0, skip=0.0, plan=None):
     now0 = time.time()
     at = lambda t: now0 + (t - t0) / speed  # noqa: E731
     runs = []
-    with db:
-        db.execute("BEGIN IMMEDIATE")
-        for rider, spot, of, orig, pts in tracks:
-            sid = str(uuid.uuid4()).upper()
-            db.execute("INSERT INTO live_sessions(id, person, rider, spot, started, replay_of, replay_started)"
-                       " VALUES (?, ?, ?, ?, ?, ?, ?)", (sid, REPLAYER, rider, spot, at(pts[0][0]), of, orig))
-            # Destinations by when in the run: what's due by the first point is there from the start.
-            todo = [(orig + m * 60, b) for m, b in (plan or {}).get(rider, [])]
-            while todo and todo[0][0] <= pts[0][0]:
-                set_dest(db, sid, todo.pop(0)[1], change=False)
-            runs.append({"sid": sid, "rider": rider, "pts": pts, "i": 0, "dests": todo})
+    for rider, spot, of, orig, pts in tracks:
+        # Destinations by when in the run: what's due by the first point is there from the start.
+        todo = [(orig + m * 60, b) for m, b in (plan or {}).get(rider, [])]
+        dest = None
+        while todo and todo[0][0] <= pts[0][0]:
+            dest = todo.pop(0)[1]
+        runs.append({"sid": str(uuid.uuid4()).upper(), "rider": rider, "spot": spot, "pts": pts, "i": 0,
+                     "dests": todo, "dest": dest, "started": at(pts[0][0]),
+                     "replay": {"of": of, "started": orig}, "sent": False})
     end = max(r["pts"][-1][0] for r in runs)
     riders = ",".join(dict.fromkeys(r["rider"] for r in runs))
     for (rider, _, of, orig, pts), r in zip(tracks, runs):
         print(f"  {rider:<10} {of} ({hst(orig)}), {len(pts)} points, starts {(pts[0][0] - t0) / speed / 60:.0f} min in, as {r['sid']}")
     print(f"Replaying over {(end - t0) / speed / 60:.0f} min. Follow: https://downwind.pro/live.html?riders={riders}", flush=True)
+
+    def post(r, points, ended=False):
+        body = {"session": r["sid"], "rider": r["rider"], "spot": r["spot"], "started": r["started"],
+                "replay": r["replay"], "points": points, "ended": ended}
+        if r["dest"]:
+            body["dest"] = where(r["dest"])
+        send(body)
+        r["sent"] = True
+
     try:
         while any(r["i"] < len(r["pts"]) for r in runs):
             due = t0 + (time.time() - now0) * speed
-            with db:
-                db.execute("BEGIN IMMEDIATE")
-                for r in runs:
-                    pts, batch = r["pts"], []
-                    while r["i"] < len(pts) and pts[r["i"]][0] <= due:
-                        t, lat, lon, spd, hr = pts[r["i"]]
-                        batch.append((r["sid"], at(t), lat, lon, spd, hr))
-                        r["i"] += 1
-                    while r["dests"] and r["dests"][0][0] <= due and r["i"] < len(pts):
-                        b = r["dests"].pop(0)[1]
-                        set_dest(db, r["sid"], b, change=True)
-                        print(f"  {r['rider']} now heading to {b['name']}", flush=True)
-                    if batch:
-                        db.executemany("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr)"
-                                       " VALUES (?, ?, ?, ?, ?, ?)", batch)
-                        db.execute("UPDATE live_sessions SET last = ? WHERE id = ?", (batch[-1][1], r["sid"]))
-                    if r["i"] == len(pts) and not r.get("ended"):
-                        # Each run ends where it ended, not when the last one does.
-                        db.execute("UPDATE live_sessions SET ended = ? WHERE id = ?", (time.time(), r["sid"]))
-                        r["ended"] = True
+            for r in runs:
+                pts, batch = r["pts"], []
+                if r.get("ended"):
+                    continue
+                while r["i"] < len(pts) and pts[r["i"]][0] <= due:
+                    t, lat, lon, spd, hr = pts[r["i"]]
+                    batch.append([at(t), lat, lon, spd, hr])
+                    r["i"] += 1
+                moved = False
+                while r["dests"] and r["dests"][0][0] <= due and r["i"] < len(pts):
+                    r["dest"] = r["dests"].pop(0)[1]
+                    moved = True
+                    print(f"  {r['rider']} now heading to {r['dest']['name']}", flush=True)
+                # Each run ends where it ended, not when the last one does.
+                done = r["i"] == len(pts)
+                if batch or moved or done:
+                    post(r, batch, ended=done)
+                    r["ended"] = done
             if any(r["i"] < len(r["pts"]) for r in runs):
                 time.sleep(TICK)
     except KeyboardInterrupt:
         print("\nStopped early.")
     finally:
-        with db:
-            for r in runs:
-                db.execute("UPDATE live_sessions SET ended = coalesce(ended, ?) WHERE id = ?", (time.time(), r["sid"]))
+        for r in runs:
+            if r["sent"] and not r.get("ended"):
+                post(r, [], ended=True)
     print("Replay ended.")
     return [r["sid"] for r in runs]
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--db", default=DB)
+    ap.add_argument("--db", default=DB, help="dwp-api's log, read for list and session ids")
+    ap.add_argument("--api", default=API, help="dwp-api, where the replay is sent")
+    ap.add_argument("--token-file", default=os.environ.get("DWP_API_TOKEN_FILE"),
+                    help="dwp-api's bearer token (services.dwp-api.tokenFile)")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     pl = sub.add_parser("play")
@@ -314,7 +345,12 @@ def main(argv=None):
     seen = [t[0] for t in tracks]
     if len(set(seen)) < len(seen):
         sys.exit("dwp-live-replay: one run per rider (the follow page shows a rider's latest run only)")
-    play(db, tracks, a.speed, a.skip * 60, dests(a.dest, seen))
+    if not a.token_file:
+        sys.exit("dwp-live-replay: --token-file (dwp-api's bearer token) is needed to play")
+    with open(a.token_file) as f:
+        send = Api(a.api, f.read().strip())
+    db.close()
+    play(send, tracks, a.speed, a.skip * 60, dests(a.dest, seen))
 
 
 if __name__ == "__main__":

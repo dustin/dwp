@@ -37,12 +37,15 @@ let
         ${lib.optionalString (cfg.fcm.keyFile != null) "--fcm-key-file ${lib.escapeShellArg cfg.fcm.keyFile}"} "$@"
     '';
   };
-  # Plays a recent live session or a GPX again as a marked replay.
+  # Plays a recent live session or a GPX again as a marked replay, through
+  # dwp-api (POST /v1/live/replay, needs tokenFile): the live feed is in its memory.
   replay = pkgs.writeShellApplication {
     name = "dwp-live-replay";
     runtimeInputs = [ python ];
     text = ''
-      exec python3 ${src}/dwp-live-replay --db ${lib.escapeShellArg db} "$@"
+      exec python3 ${src}/dwp-live-replay --db ${lib.escapeShellArg db} \
+        --api ${lib.escapeShellArg "http://${cfg.listen}"} \
+        ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} "$@"
     '';
   };
   backup = pkgs.writeShellApplication {

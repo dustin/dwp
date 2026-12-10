@@ -1,5 +1,5 @@
 """feed.py: the live feed in memory, with the request path reduced to
-applying a batch and telling the observers. Sketch — nothing imports this.
+applying a batch and telling the observers. dwp-api serves /v1/live from it.
 
 The shape:
 
@@ -14,10 +14,14 @@ The shape:
               requests posted, and on each tick re-checks the conditions
               that are true of the state rather than of a moment.
     the observers
-              persist   write what's pending to SQLite
+              persist   write what's pending to SQLite, and prune
               went      the run event a recorded run adds (run_events.went)
-              push      hand notifications to app_push's own thread
               nudge     the MQTT nudges for the bot (api_nudge)
+
+Everything that changes a live session comes through apply(): the apps'
+signed batches, and dwp-live-replay's (POST /v1/live/replay). The log is
+written behind the feed and read only at startup, so a writer that went
+straight to SQLite would never be seen.
 
 Went belongs to an observer and not to a request: the request path
 shouldn't have to know that a ten-minute run at a spot counts as went.
@@ -25,8 +29,7 @@ shouldn't have to know that a ten-minute run at a spot counts as went.
 Reads never leave here either: snapshot(), escorts(), eta() and near() are
 the same shapes app_live computes from SQLite, from these structures.
 
-An ack now means "in memory", not "on disk" — dwp-api's docstring says
-otherwise, and the apps drop from their outbox on the ack.
+An ack means "in memory", not "on disk"; the log follows within a tick.
 """
 
 import json
@@ -94,7 +97,6 @@ class Feed:
         self.person_rider = {}  # person -> rider, from the people table
         self.pending = {}       # sid -> what a session has taken but not written
         self.quiet = set()      # sids already told went quiet; cleared when they speak again
-        self.now = now
 
     # -- boot ----------------------------------------------------------
 
@@ -123,10 +125,18 @@ class Feed:
                 self.msgs[ses.id] = {m["id"]: Message(m["id"], m["t"], m["text"], m["urgent"], m["received"])
                                          for m in db.execute("SELECT * FROM live_messages WHERE session = ?"
                                                               " AND received >= ?", (ses.id, edge))}
-                # Anything taken but not written when we last went down.
-                self.pending[ses.id] = {"points": {}, "messages": {}, "session": True}
-            for p in db.execute("SELECT person, rider FROM people WHERE rider IS NOT NULL"):
-                self.person_rider[p["person"]] = p["rider"]
+                if ses.ended is None and ses.last is not None and now - ses.last >= FINISH_SHOWN:
+                    self.quiet.add(ses.id)  # long gone: no news to the bot after a restart
+        self.load_riders(db)
+
+    def load_riders(self, db):
+        """person -> rider from the people table. dwp-api calls this after
+        anything that can change a link (a claim, a pairing, the bot's
+        !link), so a new session gets the right name without a restart."""
+        riders = {p["person"]: p["rider"] for p in
+                  db.execute("SELECT person, rider FROM people WHERE rider IS NOT NULL")}
+        with self.lock:
+            self.person_rider = riders
 
     def set_rider(self, person, rider):
         """The people path calls this when a claim or a link changes."""
@@ -142,10 +152,12 @@ class Feed:
 
     # -- the write path -------------------------------------------------
 
-    def apply(self, batch, rider, now=None):
+    def apply(self, batch, rider, now=None, replay=None):
         """Apply a parsed batch and return (session, the edges it made).
         Mirrors app_live.accept's refusals and dedup. Nothing here acts on
-        the edges: the observers do, on their own thread."""
+        the edges: the observers do, on their own thread. replay is
+        (of, started) for a session dwp-live-replay begins, set before the
+        started edge goes out so every observer sees it as a replay."""
         now = now if now is not None else batch.now
         sid, person = batch.sid, batch.person
         with self.lock:
@@ -163,6 +175,8 @@ class Feed:
                     setattr(ses, k, None)
                 ses.id, ses.person, ses.rider = sid, person, rider
                 ses.spot, ses.started = batch.spot, batch.started
+                if replay:
+                    ses.replay_of, ses.replay_started = replay
                 self.sessions[sid] = ses
                 self.points[sid] = {}
                 self.msgs[sid] = {}
@@ -229,7 +243,7 @@ class Feed:
             for ses in self.sessions.values():
                 if ses.escort is not None:
                     continue
-                if ses.went is None and ses.spot and (ses.last or 0) - ses.started >= WENT_AFTER:
+                if ses.went is None and ses.replay_of is None and ses.spot and (ses.last or 0) - ses.started >= WENT_AFTER:
                     out.append(Edge(WENT_DUE, ses, now))
                 if (ses.ended is None and ses.last is not None and ses.id not in self.quiet
                         and now - ses.last >= ACTIVE):
@@ -455,18 +469,29 @@ class Feed:
 
     # -- what a session has taken but not written -----------------------
 
-    def dirty(self):
+    def take(self):
+        """What's pending, handed over and cleared in one step, with each
+        session's row as it stands: [(sid, row or None, pend)]. A batch
+        applied while the write runs lands in a fresh pending of its own,
+        so nothing is cleared that wasn't written."""
         with self.lock:
-            return list(self.pending.items())
+            if not self.pending:
+                return []
+            out = []
+            for sid, pend in self.pending.items():
+                ses = self.sessions.get(sid)
+                row = tuple(getattr(ses, k) for k in SESSION_COLUMNS) if ses is not None else None
+                out.append((sid, row, pend))
+            self.pending = {}
+            return out
 
-    def written(self, sid, pend):
-        """Called by the persistence observer once the rows are in."""
+    def untake(self, sid, pend):
+        """Put back what a failed write took, under anything newer."""
         with self.lock:
-            pend["points"].clear()
-            pend["messages"].clear()
-            pend["session"] = False
-            if not any(pend.values()):
-                self.pending.pop(sid, None)
+            now = self.pending.setdefault(sid, {"points": {}, "messages": {}, "session": False})
+            now["points"] = {**pend["points"], **now["points"]}
+            now["messages"] = {**pend["messages"], **now["messages"]}
+            now["session"] = now["session"] or pend["session"]
 
 
 
@@ -542,38 +567,62 @@ _INSERT_SESSION = ("INSERT OR REPLACE INTO live_sessions"
                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
 
 
-def persist(db_path):
+PRUNE_EVERY = 600  # seconds between prunes of the feed and the log
+
+
+def persist(db_path, prune_every=PRUNE_EVERY):
     """An observer that writes what's pending, on the POSTs that made it.
     Idempotent on the same primary keys the request path deduped on, so a
-    failure can be retried in full. Bound to the log at construction."""
+    failure can be retried in full. A tick with nothing pending touches
+    nothing: the connection is opened once, on the first write. Every
+    prune_every it also forgets what's older than LIVE_KEEP, in the feed
+    and in the log (what app_live.accept's _prune did on every batch)."""
+    import app_live
     import run_events
+    state = {"db": None, "pruned": time.time()}
+
+    def conn():
+        if state["db"] is None:
+            state["db"] = run_events.connect(db_path)
+        return state["db"]
 
     def observer(feed, edge):
         if edge.kind != PERSIST:
             return
-        db = run_events.connect(db_path)
-        try:
-            for sid, pend in feed.dirty():
-                ses = feed.sessions.get(sid)
-                if ses is None:
-                    feed.pending.pop(sid, None)
-                    continue
+        now = time.time()
+        if now - state["pruned"] >= prune_every:
+            state["pruned"] = now
+            feed.prune(now)
+            db = conn()
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                app_live._prune(db, now)
+        taken = feed.take()
+        for i, (sid, row, pend) in enumerate(taken):
+            if row is None:
+                continue  # pruned since
+            try:
+                db = conn()
                 with db:
                     db.execute("BEGIN IMMEDIATE")
                     if pend["session"]:
-                        db.execute(_INSERT_SESSION, tuple(getattr(ses, k) for k in SESSION_COLUMNS))
+                        db.execute(_INSERT_SESSION, row)
                     if pend["points"]:
                         db.executemany("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr)"
                                        " VALUES (?, ?, ?, ?, ?, ?)",
-                                       [(sid, t, *row) for t, row in pend["points"].items()])
+                                       [(sid, t, *p) for t, p in pend["points"].items()])
                     if pend["messages"]:
                         db.executemany("INSERT OR IGNORE INTO live_messages(session, id, t, text, urgent, received)"
                                        " VALUES (?, ?, ?, ?, ?, ?)",
                                        [(sid, m.id, m.t, m.text, int(m.urgent), m.received)
                                         for m in pend["messages"].values()])
-                feed.written(sid, pend)
-        finally:
-            db.close()
+            except Exception:
+                for s, _, p in taken[i:]:  # the rest goes again next tick
+                    feed.untake(s, p)
+                if state["db"] is not None:
+                    state["db"].close()
+                    state["db"] = None
+                raise
 
     return observer
 
@@ -598,7 +647,7 @@ def went_observer(db_path):
         ses = feed.sessions.get(edge.sid)
         if ses is None or ses.went is not None:
             return
-        db = run_events.connect(db_path)
+        db = run_events.connect(db_path)  # rare: once per run
         try:
             with db:
                 db.execute("BEGIN IMMEDIATE")

@@ -1271,8 +1271,8 @@ class Bot:
     def phone_uploads(self):
         """Import GPX files shared to the phone app (phone_uploads.py) and
         announce runs starting with live tracking (live_runs.py), in the
-        background. With MQTT, only what dwp-api nudged (and a live run's
-        quiet end when it's due); without, everything every UPLOAD_EVERY
+        background. With MQTT, only what dwp-api nudged (a start, an end,
+        a quiet end, a message); without, everything every UPLOAD_EVERY
         seconds."""
         if not phone_uploads.enabled():
             return
@@ -1282,9 +1282,7 @@ class Bot:
             self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
         if nudged():
             self.sweep()
-            kinds = WEATHER.nudges("uploads", "exports", "live")
-            if time.time() >= self.starts.due():
-                kinds.setdefault("live", []).append(None)  # a quiet end due, with no nudge to carry it
+            kinds = WEATHER.nudges("uploads", "exports", "live")  # dwp-api nudges a quiet end too
             if not kinds:
                 return
         else:

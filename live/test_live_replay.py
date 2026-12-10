@@ -14,7 +14,25 @@ spec = importlib.util.spec_from_loader("replay", loader)
 rp = importlib.util.module_from_spec(spec)
 loader.exec_module(rp)
 import app_live as lv  # noqa: E402
+import feed as fd  # noqa: E402
 import run_events as rv  # noqa: E402
+import threading  # noqa: E402
+from http.server import ThreadingHTTPServer  # noqa: E402
+
+aloader = importlib.machinery.SourceFileLoader("dwp_api", os.path.join(HERE, "dwp-api"))
+aspec = importlib.util.spec_from_loader("dwp_api", aloader)
+api = importlib.util.module_from_spec(aspec)
+aloader.exec_module(api)
+
+
+class Edges:
+    """Stands in for feed.Effects: keeps what the replay's batches made."""
+
+    def __init__(self):
+        self.edges = []
+
+    def post(self, edges):
+        self.edges += edges
 
 GPX = """<?xml version="1.0"?>
 <gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
@@ -31,8 +49,21 @@ class ReplayTest(unittest.TestCase):
         self.gpx = os.path.join(self.dir.name, "run.gpx")
         with open(self.gpx, "w") as f:
             f.write(GPX)
+        self.token = os.path.join(self.dir.name, "token")
+        with open(self.token, "w") as f:
+            f.write("sekrit\n")
+        # The real dwp-api handler, on a real port, in front of the feed.
+        rv.connect(self.path).close()
+        self.feed, self.effects = fd.Feed(), Edges()
+        self.feed.load(rv.connect(self.path))
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), api.handler(
+            self.path, "sekrit", api.Limiter(), live=self.feed, effects=self.effects))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
 
     def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
         self.dir.cleanup()
 
     def run_tool(self, *args):
@@ -40,7 +71,8 @@ class ReplayTest(unittest.TestCase):
             # Each tick moves the clock on 1 s per call, so the loop finishes without waiting.
             clock = iter(range(10**6))
             with mock.patch.object(rp.time, "time", lambda: 1_800_000_000 + next(clock)):
-                rp.main(["--db", self.path, *args])
+                rp.main(["--db", self.path, "--api", self.url, "--token-file", self.token, *args])
+        fd.persist(self.path)(self.feed, fd.Tick())  # what the effects thread does behind it
 
     def test_gpx_then_its_replay(self):
         self.run_tool("play", self.gpx, "--rider", "Dustin", "--speed", "2")
@@ -61,6 +93,26 @@ class ReplayTest(unittest.TestCase):
         self.assertEqual(again["replay"], {"of": "gpx:run.gpx", "started": orig})
         live = lv.live(db, now=again["last"] + 1)["riders"][0]
         self.assertEqual(live["replay"]["of"], "gpx:run.gpx")
+
+    def test_a_replay_is_in_the_live_feed(self):
+        """The feed is what /v1/live, the apps and the bot read: a replay that
+        only reached the log would never show (the log is read at startup)."""
+        self.run_tool("play", self.gpx, "--rider", "dustin")
+        (r,) = self.feed.snapshot(now=self.feed.sessions[next(iter(self.feed.sessions))].last + 1)["riders"]
+        self.assertEqual((r["rider"], r["replay"]["of"], len(r["points"])), ("dustin", "gpx:run.gpx", 10))
+        kinds = [e.kind for e in self.effects.edges]
+        self.assertEqual(kinds, [fd.STARTED, fd.ENDED])
+        started = self.feed.facts(self.effects.edges[0])
+        self.assertEqual(started["replay"]["of"], "gpx:run.gpx")  # the bot says ▶️, not 🟢
+        ses = next(iter(self.feed.sessions.values()))
+        self.assertEqual([e for e in self.feed.due(now=ses.last + 1) if e.kind == fd.WENT_DUE], [])
+
+    def test_a_replay_needs_the_token(self):
+        with open(self.token, "w") as f:
+            f.write("wrong")
+        with self.assertRaises(SystemExit):
+            self.run_tool("play", self.gpx, "--rider", "dustin")
+        self.assertEqual(self.feed.sessions, {})
 
     def test_destinations_and_a_change(self):
         self.run_tool("play", self.gpx, "--rider", "dustin", "--dest", "wailea", "--dest", "Ulua@0.1")
