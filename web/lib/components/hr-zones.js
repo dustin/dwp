@@ -125,14 +125,16 @@ const pct = v => `${Math.round(100 * v)}%`;
 const runLabel = r => `${fmt.date(r.date)} ${r.start_beach ?? ''}${r.end_beach && r.end_beach !== r.start_beach ? ` → ${r.end_beach}` : ''}`;
 const runHref = d => `/run.html?id=${d.run.id}`;
 
-// Each run as a 100% bar of its zones in date order (zone 5 on top), with
-// a line at the boundary of zones 4-5 averaged over 7 runs.
+// Each run as a 100% bar of its zones in date order, zone 5 at the
+// bottom, with a line at the share in zones 4-5 averaged over 7 runs, so
+// it follows the top of the orange.
 export function zoneMixChart(rz, width) {
   const cells = rz.flatMap(d => {
     let y = 0;
-    return d.secs.map((s, z) => ({...d, z, y1: y, y2: (y += 100 * s / d.total)}));
+    return d.secs.map((s, z) => ({...d, z, s})).reverse()
+      .map(c => ({...c, y1: y, y2: (y += 100 * c.s / d.total)}));
   });
-  const trend = rz.map((d, k) => ({i: d.i + 0.5, y: 100 * (1 - d3.mean(rz.slice(Math.max(0, k - 6), k + 1), e => e.hard))}));
+  const trend = rz.map((d, k) => ({i: d.i + 0.5, y: 100 * d3.mean(rz.slice(Math.max(0, k - 6), k + 1), e => e.hard)}));
   // A tick at the first run of each month (or year, when there are many).
   const years = new Set(rz.map(d => fmt.date(d.run.date).slice(0, 4))).size;
   const key = d => fmt.date(d.run.date).slice(0, years > 2 ? 4 : 7);
@@ -140,7 +142,7 @@ export function zoneMixChart(rz, width) {
   const every = Math.ceil(ticks.length / Math.max(2, Math.floor(width / 70)));
   return Plot.plot({
     title: 'Zone mix per run',
-    subtitle: 'Each run is one bar, in date order. The line follows the share in zones 4–5, averaged over 7 runs.',
+    subtitle: 'Each run is one bar, in date order, zone 5 at the bottom. The line is the share in zones 4–5, averaged over 7 runs.',
     width,
     height: 300,
     x: {domain: [0, rz.length], ticks: ticks.filter((_, k) => k % every === 0).map(d => d.i), tickFormat: i => key(rz[Math.floor(i)]), label: null},
@@ -149,7 +151,7 @@ export function zoneMixChart(rz, width) {
       Plot.rect(cells, {
         x1: 'i', x2: d => d.i + (rz.length > 150 ? 1 : 0.85), y1: 'y1', y2: 'y2',
         fill: d => ZONE_COLORS[d.z], href: runHref, target: '_self',
-        title: d => `${runLabel(d.run)}\n${d.secs.map((s, z) => `Zone ${z + 1}: ${pct(s / d.total)}`).reverse().join('\n')}`,
+        title: d => `${runLabel(d.run)}\n${d.secs.map((s, z) => `Zone ${z + 1}: ${pct(s / d.total)}`).join('\n')}`,
       }),
       Plot.line(trend, {x: 'i', y: 'y', stroke: 'var(--theme-foreground)', strokeWidth: 2, curve: 'monotone-x'}),
     ],
