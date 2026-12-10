@@ -1,4 +1,5 @@
 import CryptoKit
+import DwpFeed
 import Foundation
 import HealthKit
 import UIKit
