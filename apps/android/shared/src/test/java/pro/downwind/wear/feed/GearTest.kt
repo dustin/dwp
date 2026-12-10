@@ -68,11 +68,37 @@ class GearTest {
 
     @Test
     fun runWindows() {
-        val w = RunWindows.fromCsv("id,ts,duration_sec,foil\na,1000,3600,585\nb,\"x\",10,585\n")
-        assertEquals(listOf(listOf(1000.0, 4600.0)), w.spans)
+        val w = RunWindows.fromCsv(
+            "id,ts,duration_sec,start_beach,end_beach,health_source\na,1000,3600,Green Church,Maluaka,Workout\nb,\"x\",10,,,\nc,20000,600,,,\n",
+        )
+        assertEquals(listOf(RunSpan(1000.0, 4600.0, "Green Church → Maluaka", true), RunSpan(20000.0, 20600.0)), w.runs)
         assertTrue(w.covers(1200.0, 4000.0))
         assertTrue(w.covers(4600.0 + 500, 9000.0))
         assertFalse(w.covers(4600.0 + 700, 9000.0))
-        assertEquals(emptyList<List<Double>>(), RunWindows.fromCsv("id,foil\n").spans)
+        assertEquals(20000.0, w.run(19900.0, 20500.0)?.start)
+        assertEquals(emptyList<RunSpan>(), RunWindows.fromCsv("id,foil\n").runs)
+    }
+
+    @Test
+    fun healthLog() {
+        fun item(id: String, t: Double, wanted: Boolean = true, hash: String = "h") =
+            HealthLog.Item(id, t, t + 3000, "Workout", emptyList(), hash, null, wanted)
+        val runs = RunWindows(listOf(RunSpan(1000.0, 4600.0, "A → B", true), RunSpan(100_000.0, 103_000.0)))
+        var log = HealthLog().take(item("on", 1000.0)).markSent("on", "h")
+            .take(item("wait", 100_000.0)).markSent("wait", "h")
+            .take(item("send", 100_000.0, hash = "new"))
+            .take(item("none", 50_000.0, wanted = false, hash = ""))
+        assertEquals(HealthLog.State.ON_RUN, HealthLog.state(log.items["on"]!!, runs))
+        assertEquals(HealthLog.State.WAITING_FOR_SITE, HealthLog.state(log.items["wait"]!!, runs))
+        assertEquals(HealthLog.State.TO_SEND, HealthLog.state(log.items["send"]!!, runs))
+        assertEquals(HealthLog.State.NO_RUN, HealthLog.state(log.items["none"]!!, runs))
+        log = log.take(item("on", 1000.0, hash = "h2"))
+        assertEquals("h", log.items["on"]?.sent)
+        assertEquals(2, log.counts(runs)[HealthLog.State.TO_SEND])
+        val months = HealthLog()
+            .take(item("dec", 1_796_868_000.0)).take(item("nov", 1_795_000_000.0)).take(item("nov2", 1_794_900_000.0))
+            .months(RunWindows(), java.time.ZoneId.of("Pacific/Honolulu"))
+        assertEquals(listOf("2026-12", "2026-11"), months.map { it.month })
+        assertEquals(listOf("nov", "nov2"), months[1].items.map { it.id })
     }
 }

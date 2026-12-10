@@ -11,6 +11,8 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import kotlinx.serialization.Serializable
 import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.HealthLog
+import pro.downwind.wear.feed.RunSpan
 import pro.downwind.wear.feed.RunWindows
 import pro.downwind.wear.feed.UploadState
 import pro.downwind.wear.feed.recJson
@@ -20,6 +22,7 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
+import kotlin.math.roundToInt
 
 /**
  * Health extras per water workout from Health Connect, sent to dwp-api
@@ -64,44 +67,134 @@ object HealthExtras {
     private data class Problem(val error: String? = null)
 
     private var notLinkedUntil = 0L
+    private const val BATCH = 25
 
-    /** Send what changed. Quietly does nothing without Health Connect or its permission. */
+    private lateinit var file: java.io.File
+    private val state = kotlinx.coroutines.flow.MutableStateFlow(HealthLog())
+    /** Every workout seen and where it stands: the You page draws from this. */
+    val log: kotlinx.coroutines.flow.StateFlow<HealthLog> = state
+    private val runsState = kotlinx.coroutines.flow.MutableStateFlow(RunWindows())
+    /** The rider's published runs, for "on run" in the list. */
+    val runs: kotlinx.coroutines.flow.StateFlow<RunWindows> = runsState
+    private val workingState = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val working: kotlinx.coroutines.flow.StateFlow<Boolean> = workingState
+
+    fun init(ctx: Context) {
+        file = java.io.File(ctx.filesDir, "health-log.json")
+        state.value = runCatching { recJson.decodeFromString(HealthLog.serializer(), file.readText()) }.getOrNull() ?: HealthLog()
+        runCatching { ctx.getSharedPreferences("health-extras", Context.MODE_PRIVATE).getString("windows", null) }
+            .getOrNull()?.let { runCatching { recJson.decodeFromString(RunWindows.serializer(), it) }.getOrNull() }
+            ?.let { runsState.value = it }
+    }
+
+    private fun save() {
+        if (::file.isInitialized) runCatching { file.writeText(recJson.encodeToString(HealthLog.serializer(), state.value)) }
+    }
+
+    /** Send sessions from `days` back (null: all of them) that go with a run, a batch at a time; resumes if stopped. */
+    fun sendOlder(days: Int?) {
+        val since = days?.let { Instant.now().minus(it.toLong(), ChronoUnit.DAYS).epochSecond.toDouble() } ?: 0.0
+        state.value = state.value.copy(backfill = HealthLog.Backfill(since))
+        save()
+        Health.refresh()
+    }
+
+    fun cancelOlder() {
+        state.value = state.value.copy(backfill = null)
+        save()
+    }
+
+    /** One pass: the last LOOKBACK_DAYS, then Send older workouts if one is going. Quietly does nothing without permission. */
     suspend fun step(ctx: Context, c: HealthConnectClient, granted: Set<String>, rider: String?) {
         if (!granted.contains(HealthPermission.getReadPermission(ExerciseSessionRecord::class))) return
         if (System.currentTimeMillis() < notLinkedUntil) return
+        workingState.value = true
+        try {
+            pass(ctx, c, granted, rider ?: return)
+        } finally {
+            workingState.value = false
+            save()
+        }
+    }
+
+    private suspend fun pass(ctx: Context, c: HealthConnectClient, granted: Set<String>, rider: String) {
         val prefs = ctx.getSharedPreferences("health-extras", Context.MODE_PRIVATE)
         val now = Instant.now()
-        val sessions = runCatching {
-            c.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class,
-                TimeRangeFilter.between(now.minus(LOOKBACK_DAYS, ChronoUnit.DAYS), now))).records
-        }.getOrNull() ?: return
-        val published = runWindows(prefs, rider ?: return) ?: return
+        val recentStart = now.minus(LOOKBACK_DAYS, ChronoUnit.DAYS)
+        val published = runWindows(prefs, rider) ?: return
+        runsState.value = published
         // Runs the app has (recorded or shared), imported or not yet.
-        val windows = published.copy(spans = published.spans + Uploads.log.value.uploads.mapNotNull { u ->
+        val windows = published.copy(runs = published.runs + Uploads.log.value.uploads.mapNotNull { u ->
             val st = u.summary?.start
             val en = u.summary?.end
-            if (u.state == UploadState.FAILED || st == null || en == null) null else listOf(st, en)
+            if (u.state == UploadState.FAILED || st == null || en == null) null else RunSpan(st, en)
         })
-        val water = sessions.filter { it.exerciseType in WATER }
-        val latest = water.maxByOrNull { it.endTime }
+        val recent = sessions(c, recentStart, now) ?: return
+        val latest = recent.maxByOrNull { it.endTime }
             ?.takeIf { it.endTime.toEpochMilli() > System.currentTimeMillis() - FRESH_MS }?.metadata?.id
-        val changed = mutableListOf<Pair<Workout, String>>()
-        for (s in water.filter {
-            it.metadata.id == latest || windows.covers(it.startTime.epochSecond.toDouble(), it.endTime.epochSecond.toDouble())
-        }) {
-            val w = Workout(
-                id = s.metadata.id, start = s.startTime.toString(), end = s.endTime.toString(),
-                source = s.metadata.dataOrigin.packageName.takeIf { it != ctx.packageName } ?: "Downwind Pro",
+        if (!process(ctx, c, granted, recent, windows, latest)) return
+        state.value = state.value.copy(checked = System.currentTimeMillis())
+        save()
+        while (true) {
+            val b = state.value.backfill ?: break
+            val older = sessions(c, Instant.ofEpochSecond(b.since.toLong()), recentStart)?.sortedBy { it.startTime } ?: return
+            val next = older.drop(b.done).take(BATCH)
+            if (next.isEmpty()) {
+                state.value = state.value.copy(backfill = null)
+                save()
+                break
+            }
+            if (!process(ctx, c, granted, next, windows, null)) return
+            state.value = state.value.copy(backfill = b.copy(total = older.size, done = b.done + next.size))
+            save()
+        }
+    }
+
+    /** Water sessions from `from` to `to`, every page. */
+    private suspend fun sessions(c: HealthConnectClient, from: Instant, to: Instant): List<ExerciseSessionRecord>? {
+        val out = mutableListOf<ExerciseSessionRecord>()
+        var token: String? = null
+        do {
+            val r = runCatching {
+                c.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(from, to), pageToken = token))
+            }.getOrNull() ?: return null
+            out += r.records.filter { it.exerciseType in WATER }
+            token = r.pageToken
+        } while (token != null)
+        return out
+    }
+
+    /** Note each session in the log and send those that go with a run and changed. false: try again later. */
+    private suspend fun process(
+        ctx: Context, c: HealthConnectClient, granted: Set<String>,
+        sessions: List<ExerciseSessionRecord>, windows: RunWindows, latest: String?,
+    ): Boolean {
+        val changed = mutableListOf<Workout>()
+        for (s in sessions) {
+            val st = s.startTime.epochSecond.toDouble()
+            val en = s.endTime.epochSecond.toDouble()
+            val wanted = s.metadata.id == latest || windows.covers(st, en)
+            val source = s.metadata.dataOrigin.packageName.takeIf { it != ctx.packageName } ?: "Downwind Pro"
+            val w = if (wanted) Workout(
+                id = s.metadata.id, start = s.startTime.toString(), end = s.endTime.toString(), source = source,
                 extras = Extras(resting(c, s, granted), kcal(c, s, granted)),
+            ) else null
+            val hash = w?.let {
+                MessageDigest.getInstance("SHA-256")
+                    .digest(recJson.encodeToString(Workout.serializer(), it).toByteArray()).joinToString("") { b -> "%02x".format(b) }
+            } ?: ""
+            val chips = listOfNotNull(
+                w?.extras?.resting_hr?.let { "Resting ${it.roundToInt()}" },
+                w?.extras?.active_kcal?.let { "${it.roundToInt()} kcal" },
             )
-            val hash = MessageDigest.getInstance("SHA-256")
-                .digest(recJson.encodeToString(Workout.serializer(), w).toByteArray()).joinToString("") { "%02x".format(it) }
-            if (prefs.getString(w.id, null) != hash) changed += w to hash
+            state.value = state.value.take(HealthLog.Item(s.metadata.id, st, en, source, chips, hash, null, wanted))
+            if (w != null && state.value.items[w.id]?.sent != hash) changed += w
         }
-        for (chunk in changed.chunked(25)) {
-            if (!send(ctx, chunk.map { it.first })) break
-            prefs.edit().apply { chunk.forEach { (w, h) -> putString(w.id, h) } }.apply()
+        for (chunk in changed.chunked(BATCH)) {
+            if (!send(ctx, chunk)) return false
+            chunk.forEach { w -> state.value = state.value.markSent(w.id, state.value.items[w.id]?.hash ?: "") }
         }
+        return true
     }
 
     /** The rider's runs (runs.csv on the CDN), or the last copy when it can't be fetched. */
@@ -109,10 +202,10 @@ object HealthExtras {
         val r = Net.get("${RunPrefs.BASE}rider=$rider/runs.csv", 10_000)
         if (r != null && r.status == 200) {
             val w = RunWindows.fromCsv(r.body)
-            prefs.edit().putString("windows/$rider", recJson.encodeToString(RunWindows.serializer(), w)).apply()
+            prefs.edit().putString("windows", recJson.encodeToString(RunWindows.serializer(), w)).apply()
             return w
         }
-        return prefs.getString("windows/$rider", null)
+        return prefs.getString("windows", null)
             ?.let { runCatching { recJson.decodeFromString(RunWindows.serializer(), it) }.getOrNull() }
     }
 

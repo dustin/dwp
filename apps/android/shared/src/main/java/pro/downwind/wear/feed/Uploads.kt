@@ -475,16 +475,24 @@ object Csv {
     }
 }
 
+/** One of the rider's runs (epoch seconds), where it went, and whether dwp has a workout's Health extras on it. */
+@Serializable
+data class RunSpan(val start: Double, val end: Double, val label: String? = null, val health: Boolean = false)
+
 /**
- * The rider's runs as time spans (epoch seconds), from their runs.csv (ts,
- * duration_sec), so the phone sends Health extras only for workouts that go
- * with a run dwp has. Same as apps/apple RunWindows.
+ * The rider's runs, from their runs.csv (ts, duration_sec, start_beach,
+ * end_beach, health_source), so the phone sends Health extras only for
+ * workouts that go with a run, and can say which run each went on. Same as
+ * apps/apple RunWindows.
  */
 @Serializable
-data class RunWindows(val spans: List<List<Double>> = emptyList()) {
-    /** Whether a workout from start to end (epoch seconds) overlaps any run, with SLACK either side. */
-    fun covers(start: Double, end: Double): Boolean =
-        spans.any { it.size == 2 && start < it[1] + SLACK && end > it[0] - SLACK }
+data class RunWindows(val runs: List<RunSpan> = emptyList()) {
+    /** The run a workout from start to end (epoch seconds) overlaps most, with SLACK either side. */
+    fun run(start: Double, end: Double): RunSpan? =
+        runs.filter { start < it.end + SLACK && end > it.start - SLACK }
+            .maxByOrNull { minOf(end, it.end) - maxOf(start, it.start) }
+
+    fun covers(start: Double, end: Double): Boolean = run(start, end) != null
 
     companion object {
         const val SLACK = 10 * 60.0
@@ -494,10 +502,69 @@ data class RunWindows(val spans: List<List<Double>> = emptyList()) {
             val head = rows.firstOrNull() ?: return RunWindows()
             val ts = head.indexOf("ts").takeIf { it >= 0 } ?: return RunWindows()
             val dur = head.indexOf("duration_sec").takeIf { it >= 0 } ?: return RunWindows()
+            fun text(r: List<String>, name: String) =
+                head.indexOf(name).takeIf { it >= 0 }?.let { r.getOrNull(it)?.trim() }?.takeIf { it.isNotEmpty() }
             return RunWindows(rows.drop(1).mapNotNull { r ->
                 val t = r.getOrNull(ts)?.toDoubleOrNull() ?: return@mapNotNull null
-                listOf(t, t + (r.getOrNull(dur)?.toDoubleOrNull() ?: 0.0))
+                val label = listOfNotNull(text(r, "start_beach"), text(r, "end_beach")).joinToString(" → ")
+                RunSpan(t, t + (r.getOrNull(dur)?.toDoubleOrNull() ?: 0.0), label.ifEmpty { null }, text(r, "health_source") != null)
             })
+        }
+    }
+}
+
+/**
+ * What the phone knows about the rider's water workouts and their Health
+ * extras, saved so the You page draws from it alone, never from Health
+ * Connect itself. Same as apps/apple HealthLog.
+ */
+@Serializable
+data class HealthLog(
+    val items: Map<String, Item> = emptyMap(),
+    val checked: Long? = null,
+    val backfill: Backfill? = null,
+) {
+    @Serializable
+    data class Item(
+        val id: String, val start: Double, val end: Double, val source: String? = null,
+        val chips: List<String> = emptyList(), val hash: String = "", val sent: String? = null, val wanted: Boolean = false,
+    )
+
+    /** Sending workouts older than the usual look back, from `since` (epoch seconds), in batches. */
+    @Serializable
+    data class Backfill(val since: Double, val total: Int = 0, val done: Int = 0)
+
+    enum class State { ON_RUN, WAITING_FOR_SITE, TO_SEND, NO_RUN }
+
+    val sorted: List<Item> get() = items.values.sortedByDescending { it.start }
+
+    fun take(i: Item): HealthLog {
+        val next = items + (i.id to i.copy(sent = items[i.id]?.sent))
+        val kept = if (next.size > CAP) next.values.sortedByDescending { it.start }.take(CAP).associateBy { it.id } else next
+        return copy(items = kept)
+    }
+
+    fun markSent(id: String, hash: String) = items[id]?.let { copy(items = items + (id to it.copy(sent = hash))) } ?: this
+
+    fun counts(runs: RunWindows): Map<State, Int> = items.values.groupingBy { state(it, runs) }.eachCount()
+
+    /** By month ("2026-08", in `zone`), newest first, with how many are in each state. */
+    fun months(runs: RunWindows, zone: java.time.ZoneId = java.time.ZoneId.systemDefault()): List<Month> =
+        sorted.groupBy {
+            val d = java.time.Instant.ofEpochMilli((it.start * 1000).toLong()).atZone(zone)
+            String.format(java.util.Locale.US, "%04d-%02d", d.year, d.monthValue)
+        }.map { (m, items) -> Month(m, items, items.groupingBy { state(it, runs) }.eachCount()) }
+
+    data class Month(val month: String, val items: List<Item>, val counts: Map<State, Int>)
+
+    companion object {
+        const val CAP = 3000
+
+        fun state(i: Item, runs: RunWindows): State = when {
+            !i.wanted -> State.NO_RUN
+            i.sent != i.hash -> State.TO_SEND
+            runs.run(i.start, i.end)?.health == true -> State.ON_RUN
+            else -> State.WAITING_FOR_SITE
         }
     }
 }

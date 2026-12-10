@@ -58,6 +58,7 @@ object Health {
 
     fun init(context: Context) {
         ctx = context.applicationContext
+        HealthExtras.init(ctx)
         refresh()
     }
 

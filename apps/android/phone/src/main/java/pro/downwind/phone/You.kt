@@ -211,6 +211,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit) {
         }
         item { Panel { LiveAlertsCard() } }
         item { Panel { HealthCard() } }
+        if (rider != null) item { Panel { HealthExtrasCard() } }
         item { Heading("UPLOADS") }
         if (uploads.uploads.isEmpty()) {
             item {
