@@ -740,9 +740,12 @@ def gather(cutoff):
         "manifest_count": "select count(*) as n from publish_manifest",
         "images": "select key, file from cam_images where file is not null",
         "riders": "select rider, name, hub, versus, compare, together, max_hr from riders order by rider",
-        "runs": """select l.rider, l.id::varchar as id, l.date::varchar as date, hash(l)::varchar as h,
+        # A run's health extras (run_health) count as a change to it.
+        "runs": """select l.rider, l.id::varchar as id, l.date::varchar as date,
+                          hash(l)::varchar || coalesce('/' || m.seq, '') as h,
                           b.region as region
                    from dwlist l left join beaches b on b.id = l.start_pos
+                   left join run_health_match m on m.dwid = l.id
                    where l.rider is not null""",
     }
     for t in TABLES:

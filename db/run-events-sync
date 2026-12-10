@@ -11,9 +11,11 @@ Asks for the events after the database's max(id), in pages, and inserts
 them; an id the database already has is skipped, so it's safe to rerun and
 catches up after any gap. The log on aws1 is never pruned, so a restored
 database just pulls again. Then replaces rider_devices with dwp-api's
-people (linked riders, claims, hidden). It never creates or changes
-tables: run_events and rider_devices must already exist (schema.sql). Run
-it with the conditions job.
+people (linked riders, claims, hidden), and copies the phones' health
+extras per workout (live/app_health.py) changed since the database's
+max(seq) into run_health, replacing a workout's row. It never creates or
+changes tables: run_events, rider_devices and run_health must already
+exist (schema.sql). Run it with the conditions job.
 """
 
 import json
@@ -57,6 +59,38 @@ def sync_devices(token):
     return len(rows)
 
 
+HEALTH_COLS = [("rider", "VARCHAR"), ("workout", "VARCHAR"), ("start_ts", "TIMESTAMPTZ"),
+               ("end_ts", "TIMESTAMPTZ"), ("source", "VARCHAR"), ("resting_hr", "DOUBLE"),
+               ("hr_recovery", "DOUBLE"), ("active_kcal", "DOUBLE"), ("water_temp_c", "DOUBLE"),
+               ("effort", "DOUBLE"), ("zones", "VARCHAR"), ("received", "TIMESTAMPTZ"), ("seq", "BIGINT")]
+EXTRAS = ("resting_hr", "hr_recovery", "active_kcal", "water_temp_c", "effort")
+
+
+def health_row(w):
+    x = w["extras"]
+    return (w["rider"], w["workout"], w["start"], w["end"], w["source"], *(x.get(k) for k in EXTRAS),
+            json.dumps(x["zones"]) if x.get("zones") else None, w["received"], w["seq"])
+
+
+def sync_health(token):
+    """Workouts' health extras changed since the database's last seq."""
+    last = duckdb("select coalesce(max(seq), 0) as last from run_health;", json_out=True)[0]["last"]
+    total = 0
+    while True:
+        workouts = get(f"/v1/health/extras?after={last}&limit={PAGE}", token)["workouts"]
+        if not workouts:
+            break
+        rows = [health_row(w) for w in workouts]
+        duckdb(temp_table("new_health", HEALTH_COLS, rows) + """
+            insert or replace into run_health by name select * from new_health;
+            """, what="run_health upsert")
+        total += len(rows)
+        last = rows[-1][-1]
+        if len(workouts) < PAGE:
+            break
+    return total
+
+
 def fetch(after, token):
     req = urllib.request.Request(f"{API}/v1/events?after={after}&limit={PAGE}",
                                  headers={"Authorization": f"Bearer {token}"} if token else {})
@@ -90,7 +124,8 @@ def main():
         last = rows[-1][0]
         if len(events) < PAGE:
             break
-    print(f"run-events-sync: {total} new events, up to id {last}; {sync_devices(token)} devices")
+    print(f"run-events-sync: {total} new events, up to id {last}; {sync_devices(token)} devices; "
+          f"{sync_health(token)} workouts' health extras")
 
 
 if __name__ == "__main__":

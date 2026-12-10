@@ -12,7 +12,7 @@ import {responsiveSplitsTable} from "./components/splits-table.js";
 import {lazy, lazyResize} from "./components/lazy.js";
 import {LIVE_BUOYS, REGION_BUOYS} from "./components/buoy-map.js";
 import {FOIL_THRESHOLD_KPH} from "./components/color.js";
-import {zonesCard, zonesChart} from "./components/hr-zones.js";
+import {zonesCard, zonesChart, zoneBounds, workoutBounds} from "./components/hr-zones.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import {summarizeSwellPartition, formatPrimaryLine, formatComponentLine, formatIndividualSwells as formatSwells, representativeSwellReading, primarySwell, PAUWELA_BUOY} from "./components/swell.js";
 import {renderSpectrumHistogram, readingNear} from "./components/spectrum.js";
@@ -572,16 +572,32 @@ lazyResize((width) => {
 }</div>
 
 ```js
-// Heart rate zones from the rider's max heart rate (riders.csv): theirs
-// from the bot's !maxhr, else worked out from their runs.
+// Heart rate zones: the ones the run's workout was recorded with (Apple
+// Health, sent by the phone) when there are some, else from the rider's
+// max heart rate (riders.csv): theirs from the bot's !maxhr, else worked
+// out from their runs.
 const hrRider = (await fetchRiders()).find(r => r.rider === (runMeta.rider ?? rider));
 const maxHr = hrRider?.maxHr;
-const maxHrSource = hrRider?.maxHrSet ? "set with the bot's !maxhr" : "the highest in a year of runs, unless set with the bot's !maxhr";
+const appleBounds = workoutBounds(runMeta.hr_zones);
+const hrBounds = appleBounds ?? (maxHr ? zoneBounds(maxHr) : null);
+const hrNote = appleBounds
+  ? "Zones from Apple Health, as the workout was recorded with them."
+  : `Zones from a max heart rate of ${maxHr} bpm (${hrRider?.maxHrSet ? "set with the bot's !maxhr" : "the highest in a year of runs, unless set with the bot's !maxhr"}): Z1 under 60%, Z2 60–70%, Z3 70–80%, Z4 80–90%, Z5 90% and up.`;
 const hasHr = !noTrack && runCsv.some(d => d.hr != null);
+// The phone's health extras for the run, those it has.
+const extras = [
+  ["Resting heart rate that day", runMeta.resting_hr, v => fmt.hr(v)],
+  ["Heart rate recovery", runMeta.hr_recovery, v => `${Math.round(v)} bpm in 1 min`],
+  ["Active energy", runMeta.active_kcal, v => `${Math.round(v)} kcal`],
+  ["Water temperature", runMeta.water_temp_c, v => `${v.toFixed(1)} °C`],
+  ["Effort", runMeta.effort, v => `${Math.round(v)} / 10`],
+].filter(([, v]) => v != null && !Number.isNaN(v));
 ```
 
-<div>${!hasHr || !maxHr ? "" : html`<div class="card">${zonesCard(runCsv, maxHr, {source: maxHrSource})}</div>
-<div class="card">${lazyResize(width => zonesChart(runCsv, maxHr, width))}</div>`}</div>
+<div>${!hasHr || !hrBounds ? "" : html`<div class="card">${zonesCard(runCsv, hrBounds, hrNote)}</div>
+<div class="card">${lazyResize(width => zonesChart(runCsv, hrBounds, width))}</div>`}</div>
+
+<div class="grid grid-cols-4">${extras.map(([label, v, f]) => html`<div class="card"><h2>${label}</h2><span class="big">${f(v)}</span></div>`)}</div>
 
 <div class="grid grid-cols-4">
     <div class="card">

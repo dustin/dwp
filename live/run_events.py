@@ -140,6 +140,8 @@ def connect(path, readonly=False):
         db.executescript(app_push.SCHEMA)
         import app_exports
         db.executescript(app_exports.SCHEMA)
+        import app_health
+        db.executescript(app_health.SCHEMA)
         have = {r[1] for r in db.execute("PRAGMA table_info(uploads)")}
         for col, kind in UPLOAD_COLUMNS.items():
             if col not in have:

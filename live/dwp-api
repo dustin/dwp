@@ -52,6 +52,11 @@ into an append-only SQLite log, behind nginx at api.downwind.pro.
                              ended, messages, help, replays}, signed: live run notifications for this
                              device (app_push.py); with --apns-key-file
                              and/or --fcm-key-file a thread sends them
+    POST /v1/health/extras   {key, workouts: [{id, start, end, source,
+                             extras}]}, signed: Apple Health / Health Connect
+                             extras per workout (app_health.py) -> {stored}
+    GET  /v1/health/extras?after=N  workouts changed after seq N, for the
+                             sync (token)
     GET  /v1/health          ok
 
 With --mqtt, changes the bot acts on also publish dwp/api/<kind> there
@@ -87,6 +92,7 @@ import app_exports  # noqa: E402
 import app_live  # noqa: E402
 import app_push  # noqa: E402
 import app_uploads  # noqa: E402
+import app_health  # noqa: E402
 import api_nudge  # noqa: E402
 import feed  # noqa: E402
 import run_events  # noqa: E402
@@ -180,6 +186,19 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
             self.end_headers()
             self.wfile.write(data)
 
+        def health_post(self):
+            if reads_only:
+                return self.reply(405, {"error": "reads only"})
+            if not limiter.ok(self.client()):
+                return self.reply(429, {"error": "slow down"})
+            body = self.body(app_health.MAX_BODY)
+            if body is None:
+                return
+            try:
+                self.reply(200, app_health.accept(db(), body, self.headers.get("X-Signature")))
+            except run_events.Refused as e:
+                self.reply(400, {"error": str(e)})
+
         def uploads_post(self, path):
             if path in ("/v1/uploads", "/v1/uploads/status", "/v1/uploads/gear"):
                 if reads_only:
@@ -227,6 +246,16 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
             url = urlparse(self.path)
             if url.path == "/v1/health":
                 return self.reply(200, {"ok": True})
+            if url.path == "/v1/health/extras":
+                if not reads_only and not self.authorized():
+                    return self.reply(401, {"error": "token"})
+                q = parse_qs(url.query)
+                try:
+                    last = int(q.get("after", ["0"])[0])
+                    limit = min(5000, int(q.get("limit", ["1000"])[0]))
+                except ValueError:
+                    return self.reply(400, {"error": "after and limit are integers"})
+                return self.reply(200, {"workouts": app_health.after(db(), last, limit)})
             if url.path.startswith("/v1/uploads"):
                 return self.uploads_get(url.path)
             if url.path.startswith("/v1/live"):
@@ -269,6 +298,8 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 return self.push_post()
             if path.startswith("/v1/exports"):
                 return self.exports_post(path)
+            if path == "/v1/health/extras":
+                return self.health_post()
             if reads_only:
                 return self.reply(405, {"error": "reads only"})
             if path != "/v1/events":

@@ -396,6 +396,37 @@ CREATE TABLE rider_devices(
   vouched_by VARCHAR  -- the phone whose link this watch follows
 );
 
+-- Health extras per workout from the phone apps (live/app_health.py,
+-- synced by db/run-events-sync): what Apple Health / Health Connect knows
+-- that a GPX doesn't, some of it only after the run. Keyed by the
+-- workout, not the run: run_health_match finds each run's.
+CREATE TABLE run_health(
+  rider VARCHAR,
+  workout VARCHAR,          -- the workout's id on the phone
+  start_ts TIMESTAMP WITH TIME ZONE,
+  end_ts TIMESTAMP WITH TIME ZONE,
+  source VARCHAR,           -- what recorded it: "Workout", "Downwind Pro", ...
+  resting_hr DOUBLE,        -- that day's resting heart rate
+  hr_recovery DOUBLE,       -- bpm dropped in the minute after
+  active_kcal DOUBLE,
+  water_temp_c DOUBLE,
+  effort DOUBLE,            -- effort score, 1-10
+  zones VARCHAR,            -- JSON [{lower, upper, seconds}]: the heart rate zones it was recorded with
+  received TIMESTAMP WITH TIME ZONE,
+  seq BIGINT,               -- dwp-api's change counter; the sync reads after max(seq)
+  PRIMARY KEY (rider, workout)
+);
+
+-- Each run's health extras: the rider's workout that overlaps it most.
+CREATE VIEW run_health_match AS
+SELECT l.id AS dwid, h.* EXCLUDE (rider)
+FROM dwlist l
+JOIN run_health h ON h.rider = l.rider
+  AND h.start_ts < to_timestamp(l.ts + l.duration_sec)
+  AND h.end_ts > to_timestamp(l.ts)
+QUALIFY row_number() OVER (PARTITION BY l.id ORDER BY
+  least(epoch(h.end_ts), l.ts + l.duration_sec) - greatest(epoch(h.start_ts), l.ts) DESC, h.workout) = 1;
+
 -- Each person's latest state per run: plan (going/not-going), outcome
 -- (went/didnt-go) and rating, as the apps' counts see them. A latest
 -- clear-outcome / clear-rate means they took it back: nothing of that kind.

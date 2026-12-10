@@ -178,8 +178,18 @@ ORDER BY
     wind_stats.max_wavg,
     wind_stats.avg_wgust,
     wind_stats.max_wgust,
-    wind_stats.avg_wdir
+    wind_stats.avg_wdir,
+    -- The phone's health extras for the run's workout, if any
+    -- (run_health_match): zones are the ones it was recorded with.
+    rh.resting_hr,
+    rh.hr_recovery,
+    rh.active_kcal,
+    rh.water_temp_c,
+    rh.effort,
+    rh.zones AS hr_zones,
+    rh.source AS health_source
   FROM dwlist_resolved dr
+  LEFT JOIN run_health_match rh ON rh.dwid = dr.id
   -- Left joins: a run away from any known beach has none (run-stats.sql).
   LEFT JOIN beaches bs ON bs.id = dr.start_pos
   LEFT JOIN beaches be ON be.id = dr.end_pos
