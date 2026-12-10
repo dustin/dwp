@@ -739,7 +739,7 @@ def gather(cutoff):
             if cutoff else ""),
         "manifest_count": "select count(*) as n from publish_manifest",
         "images": "select key, file from cam_images where file is not null",
-        "riders": "select rider, name, hub, versus, compare, together from riders order by rider",
+        "riders": "select rider, name, hub, versus, compare, together, max_hr from riders order by rider",
         "runs": """select l.rider, l.id::varchar as id, l.date::varchar as date, hash(l)::varchar as h,
                           b.region as region
                    from dwlist l left join beaches b on b.id = l.start_pos
@@ -934,19 +934,28 @@ def list_bucket():
     return out
 
 
-RIDERS_CSV = "v3: the riders table, runs count"
+RIDERS_CSV = "v4: the riders table, runs count, max heart rate"
 
 
 def riders_sql(path):
     """CLI script writing runs/riders.csv to path: every rider in the riders
     table, those with runs first in the order they started, with how many
-    runs they have (0 for a new rider)."""
+    runs they have (0 for a new rider) and their max heart rate for the
+    web's heart rate zones: max_hr_set (riders.max_hr, bot !maxhr) or else
+    max_hr_auto, the highest of their runs' 99th-percentile heart rates
+    over the last year (a percentile, so one spike doesn't count)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return to_csv(path) + """
   with d as (select rider, min(ts) as first_ts, count(*) as runs
-             from dwlist where rider is not null group by rider)
-  select rider, r.name, r.hub, r.versus, r.compare, r.together, coalesce(d.runs, 0) as runs
-  from riders r left join d using (rider)
+             from dwlist where rider is not null group by rider),
+  h as (select l.rider, quantile_disc(p.hr, 0.99) as p99
+        from dws p join dwlist l on l.id = p.dwid
+        where p.hr between 40 and 240 and p.ts >= now() - interval 365 days
+        group by l.rider, p.dwid),
+  a as (select rider, max(p99)::int as max_hr_auto from h group by rider)
+  select rider, r.name, r.hub, r.versus, r.compare, r.together, coalesce(d.runs, 0) as runs,
+         coalesce(r.max_hr, a.max_hr_auto) as max_hr, r.max_hr as max_hr_set, a.max_hr_auto
+  from riders r left join d using (rider) left join a using (rider)
   order by d.first_ts nulls last, rider;""" + CSV_END
 
 

@@ -115,7 +115,9 @@ export const rider = (() => {
 // how many runs they have (0 for a rider who has none yet). A blank flag
 // means yes. hub: listed on the hub's pages; versus: offered on
 // versus.html; compare: a rider on compare.html; together: shown beside
-// other riders on a ride they shared.
+// other riders on a ride they shared. maxHr is their max heart rate for
+// heart rate zones (maxHrSet when they gave it with the bot's !maxhr,
+// else worked out from their runs); null in older files.
 const FLAGS = ['hub', 'versus', 'compare', 'together'];
 let ridersP = null;
 export function fetchRiders() {
@@ -127,6 +129,8 @@ export function fetchRiders() {
       name: r.name || r.rider[0].toUpperCase() + r.rider.slice(1),
       // Older riders.csv files list only riders with runs and no count.
       runs: r.runs ?? null,
+      maxHr: r.max_hr ?? null,
+      maxHrSet: r.max_hr_set != null,
       ...Object.fromEntries(FLAGS.map(f => [f, r[f] !== false])),
     })));
   return ridersP;

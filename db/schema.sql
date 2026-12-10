@@ -40,7 +40,8 @@ CREATE TABLE riders(
   versus BOOLEAN,
   compare BOOLEAN,
   together BOOLEAN,
-  matrix VARCHAR -- their Matrix user id (@dustin:sallings.org): the bot imports their GPX files as this rider
+  matrix VARCHAR, -- their Matrix user id (@dustin:sallings.org): the bot imports their GPX files as this rider
+  max_hr INTEGER -- their max heart rate for heart rate zones (bot !maxhr); null = worked out from their runs (db/dwp_publish.py riders_sql)
 );
 
 CREATE TABLE dwlist(

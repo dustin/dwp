@@ -12,6 +12,7 @@ import {responsiveSplitsTable} from "./components/splits-table.js";
 import {lazy, lazyResize} from "./components/lazy.js";
 import {LIVE_BUOYS, REGION_BUOYS} from "./components/buoy-map.js";
 import {FOIL_THRESHOLD_KPH} from "./components/color.js";
+import {zonesCard, zonesChart} from "./components/hr-zones.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import {summarizeSwellPartition, formatPrimaryLine, formatComponentLine, formatIndividualSwells as formatSwells, representativeSwellReading, primarySwell, PAUWELA_BUOY} from "./components/swell.js";
 import {renderSpectrumHistogram, readingNear} from "./components/spectrum.js";
@@ -19,7 +20,7 @@ import {partitionReading, spectralPartitions} from "./components/spectral-partit
 import {renderPartitionBubbles, renderPartitionCompass} from "./components/partitions.js";
 import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
-import {fetchMeta, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport} from "./components/data.js";
+import {fetchMeta, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport} from "./components/data.js";
 
 const allRuns = await fetchMeta(() => riderFile('runs.csv'));
 
@@ -569,6 +570,18 @@ lazyResize((width) => {
   });
 })
 }</div>
+
+```js
+// Heart rate zones from the rider's max heart rate (riders.csv): theirs
+// from the bot's !maxhr, else worked out from their runs.
+const hrRider = (await fetchRiders()).find(r => r.rider === (runMeta.rider ?? rider));
+const maxHr = hrRider?.maxHr;
+const maxHrSource = hrRider?.maxHrSet ? "set with the bot's !maxhr" : "the highest in a year of runs, unless set with the bot's !maxhr";
+const hasHr = !noTrack && runCsv.some(d => d.hr != null);
+```
+
+<div>${!hasHr || !maxHr ? "" : html`<div class="card">${zonesCard(runCsv, maxHr, {source: maxHrSource})}</div>
+<div class="card">${lazyResize(width => zonesChart(runCsv, maxHr, width))}</div>`}</div>
 
 <div class="grid grid-cols-4">
     <div class="card">

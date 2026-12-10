@@ -125,6 +125,8 @@ site) first to work on another one.
 | `!unsplit <run link>` | Join a split run back up (give the first half) |
 | `!delete <run link>` | Delete that run for good; react 👍 to confirm |
 | `!export` | A zip of all your data: a database file, a GPX per run, and a summary. The link works for 7 days |
+| `!maxhr` | Your max heart rate, for the heart rate zones on your run pages. Without one set, it's the highest from your past year of runs |
+| `!maxhr 182` | Set it; `!maxhr auto` goes back to working it out from your runs |
 
 ## Ask in plain English
 
@@ -155,6 +157,7 @@ Admins can do everything above for any rider by naming them first:
 | `!split walter 12:45` | Split another rider's latest run |
 | `!ask walter ...` | Ask about, or change, another rider's runs |
 | `!export walter` | A zip of another rider's data |
+| `!maxhr walter 182` | Set another rider's max heart rate |
 | `!publish` | Publish whatever changed (`--dry-run` to just look) |
 
 ### The apps' people
