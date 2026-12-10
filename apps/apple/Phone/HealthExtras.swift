@@ -11,7 +11,10 @@ import UIKit
 /// heart rate recovery, active energy, water temperature and the effort
 /// score. Any workout counts, whatever recorded it (this app's watch,
 /// Apple's Workout app, HealthFit), so runs the app didn't record get them
-/// too.
+/// too. Only workouts that overlap one of the rider's runs (their
+/// published runs.csv, RunWindows) are sent: nothing about other workouts
+/// leaves the phone. A run imported after its workout is picked up on a
+/// later pass, once it's published.
 ///
 /// Some of it only turns up after the run (recovery a minute or two later,
 /// the effort when the rider rates it, resting heart rate later in the
@@ -98,8 +101,9 @@ final class HealthExtras {
         }
         defer { UIApplication.shared.endBackgroundTask(bg) }
 
+        guard let windows = await runWindows() else { return }
         var changed: [(Workout, String)] = []
-        for w in await recentWorkouts() {
+        for w in await recentWorkouts() where windows.covers(start: w.startDate, end: w.endDate) {
             let out = await extras(w)
             guard let data = try? JSONEncoder.sorted.encode(out) else { continue }
             let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -113,6 +117,24 @@ final class HealthExtras {
         let keep = Set((await recentWorkouts()).map { $0.uuid.uuidString })
         sent = sent.filter { keep.contains($0.key) }
         if let data = try? JSONEncoder().encode(sent) { try? data.write(to: file, options: .atomic) }
+    }
+
+    /// The rider's runs (runs.csv on the CDN), or the last copy when it
+    /// can't be fetched; nil when there's neither or the phone isn't linked.
+    private func runWindows() async -> RunWindows? {
+        guard let a = Runs.shared.log.account, a.status == "linked", let rider = a.name else { return nil }
+        let cache = file.deletingLastPathComponent().appendingPathComponent("run-windows-\(rider).json")
+        let url = GearStore.base.appendingPathComponent("rider=\(rider)").appendingPathComponent("runs.csv")
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10
+        if let (data, resp) = try? await URLSession.shared.data(for: req),
+           (resp as? HTTPURLResponse)?.statusCode == 200,
+           let text = String(data: data, encoding: .utf8) {
+            let w = RunWindows.from(csv: text)
+            try? JSONEncoder().encode(w).write(to: cache, options: .atomic)
+            return w
+        }
+        return try? JSONDecoder().decode(RunWindows.self, from: Data(contentsOf: cache))
     }
 
     private func recentWorkouts() async -> [HKWorkout] {

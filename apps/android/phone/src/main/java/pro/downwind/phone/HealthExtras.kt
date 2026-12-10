@@ -11,7 +11,9 @@ import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import kotlinx.serialization.Serializable
 import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.RunWindows
 import pro.downwind.wear.feed.recJson
+import pro.downwind.wear.record.RunPrefs
 import pro.downwind.wear.record.Net
 import java.security.MessageDigest
 import java.time.Instant
@@ -27,6 +29,9 @@ import java.time.temporal.ChronoUnit
  * LOOKBACK days of sessions, whatever recorded them, and sends those whose
  * extras changed since last sent. Runs with Health.refresh, in the
  * foreground; a phone not linked to a rider yet keeps them until it is.
+ * Only sessions that overlap one of the rider's runs (their published
+ * runs.csv, RunWindows) are sent: nothing about other workouts leaves the
+ * phone.
  */
 object HealthExtras {
     const val API = "https://api.downwind.pro/v1/health/extras"
@@ -57,7 +62,7 @@ object HealthExtras {
     private var notLinkedUntil = 0L
 
     /** Send what changed. Quietly does nothing without Health Connect or its permission. */
-    suspend fun step(ctx: Context, c: HealthConnectClient, granted: Set<String>) {
+    suspend fun step(ctx: Context, c: HealthConnectClient, granted: Set<String>, rider: String?) {
         if (!granted.contains(HealthPermission.getReadPermission(ExerciseSessionRecord::class))) return
         if (System.currentTimeMillis() < notLinkedUntil) return
         val prefs = ctx.getSharedPreferences("health-extras", Context.MODE_PRIVATE)
@@ -66,8 +71,11 @@ object HealthExtras {
             c.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class,
                 TimeRangeFilter.between(now.minus(LOOKBACK_DAYS, ChronoUnit.DAYS), now))).records
         }.getOrNull() ?: return
+        val windows = runWindows(prefs, rider ?: return) ?: return
         val changed = mutableListOf<Pair<Workout, String>>()
-        for (s in sessions.filter { it.exerciseType in WATER }) {
+        for (s in sessions.filter {
+            it.exerciseType in WATER && windows.covers(it.startTime.epochSecond.toDouble(), it.endTime.epochSecond.toDouble())
+        }) {
             val w = Workout(
                 id = s.metadata.id, start = s.startTime.toString(), end = s.endTime.toString(),
                 source = s.metadata.dataOrigin.packageName.takeIf { it != ctx.packageName } ?: "Downwind Pro",
@@ -81,6 +89,18 @@ object HealthExtras {
             if (!send(ctx, chunk.map { it.first })) break
             prefs.edit().apply { chunk.forEach { (w, h) -> putString(w.id, h) } }.apply()
         }
+    }
+
+    /** The rider's runs (runs.csv on the CDN), or the last copy when it can't be fetched. */
+    private suspend fun runWindows(prefs: android.content.SharedPreferences, rider: String): RunWindows? {
+        val r = Net.get("${RunPrefs.BASE}rider=$rider/runs.csv", 10_000)
+        if (r != null && r.status == 200) {
+            val w = RunWindows.fromCsv(r.body)
+            prefs.edit().putString("windows/$rider", recJson.encodeToString(RunWindows.serializer(), w)).apply()
+            return w
+        }
+        return prefs.getString("windows/$rider", null)
+            ?.let { runCatching { recJson.decodeFromString(RunWindows.serializer(), it) }.getOrNull() }
     }
 
     private suspend fun resting(c: HealthConnectClient, s: ExerciseSessionRecord, granted: Set<String>): Double? {

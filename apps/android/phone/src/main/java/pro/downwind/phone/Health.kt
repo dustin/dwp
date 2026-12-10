@@ -82,7 +82,8 @@ object Health {
             // Health extras for recent workouts (HealthExtras.kt).
             client()?.let { c ->
                 val granted = runCatching { c.permissionController.getGrantedPermissions() }.getOrNull().orEmpty()
-                lock.withLock { HealthExtras.step(ctx, c, granted) }
+                val rider = pro.downwind.wear.Runs.get(ctx).log.value.account?.takeIf { it.status == "linked" }?.name
+                lock.withLock { HealthExtras.step(ctx, c, granted, rider) }
             }
         }
     }

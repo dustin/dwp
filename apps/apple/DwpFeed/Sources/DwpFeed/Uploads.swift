@@ -529,3 +529,33 @@ public struct GPXSummary: Codable, Sendable, Equatable {
         }
     }
 }
+
+// MARK: - When the rider's runs were, for Health extras
+
+/// The rider's runs as time spans, from their runs.csv (ts and
+/// duration_sec, epoch seconds), so the phone sends Health extras
+/// (Phone/HealthExtras.swift) only for workouts that go with a run dwp has.
+public struct RunWindows: Codable, Sendable, Equatable {
+    /// [start, end] in epoch seconds.
+    public var spans: [[Double]]
+    /// Slack around a run, for watches and phones that start or stop apart.
+    public static let slack: Double = 10 * 60
+
+    public init(spans: [[Double]] = []) { self.spans = spans }
+
+    public static func from(csv: String) -> RunWindows {
+        let rows = CSV.parse(csv)
+        guard let head = rows.first, let ts = head.firstIndex(of: "ts"),
+              let dur = head.firstIndex(of: "duration_sec") else { return RunWindows() }
+        return RunWindows(spans: rows.dropFirst().compactMap { r in
+            guard r.count > max(ts, dur), let t = Double(r[ts]) else { return nil }
+            return [t, t + (Double(r[dur]) ?? 0)]
+        })
+    }
+
+    /// Whether a workout from start to end overlaps any run.
+    public func covers(start: Date, end: Date) -> Bool {
+        let s = start.timeIntervalSince1970, e = end.timeIntervalSince1970
+        return spans.contains { $0.count == 2 && s < $0[1] + Self.slack && e > $0[0] - Self.slack }
+    }
+}

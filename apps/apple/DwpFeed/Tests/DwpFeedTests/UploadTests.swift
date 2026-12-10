@@ -153,4 +153,14 @@ final class UploadTests: XCTestCase {
         log.release(now: t0 + 23600 + UploadLog.holdFor + 1)
         XCTAssertEqual(log["p3"]?.state, .accepted)  // no watch copy came: it goes
     }
+
+    func testRunWindows() {
+        let w = RunWindows.from(csv: "id,ts,duration_sec,foil\na,1000,3600,585\nb,\"x\",10,585\n")
+        XCTAssertEqual(w.spans, [[1000, 4600]])
+        let d = { (t: Double) in Date(timeIntervalSince1970: t) }
+        XCTAssertTrue(w.covers(start: d(1200), end: d(4000)))
+        XCTAssertTrue(w.covers(start: d(4600 + 500), end: d(9000)))  // within the slack
+        XCTAssertFalse(w.covers(start: d(4600 + 700), end: d(9000)))
+        XCTAssertEqual(RunWindows.from(csv: "id,foil\n").spans, [])
+    }
 }

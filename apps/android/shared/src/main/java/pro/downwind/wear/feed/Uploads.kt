@@ -474,3 +474,30 @@ object Csv {
         return rows
     }
 }
+
+/**
+ * The rider's runs as time spans (epoch seconds), from their runs.csv (ts,
+ * duration_sec), so the phone sends Health extras only for workouts that go
+ * with a run dwp has. Same as apps/apple RunWindows.
+ */
+@Serializable
+data class RunWindows(val spans: List<List<Double>> = emptyList()) {
+    /** Whether a workout from start to end (epoch seconds) overlaps any run, with SLACK either side. */
+    fun covers(start: Double, end: Double): Boolean =
+        spans.any { it.size == 2 && start < it[1] + SLACK && end > it[0] - SLACK }
+
+    companion object {
+        const val SLACK = 10 * 60.0
+
+        fun fromCsv(csv: String): RunWindows {
+            val rows = Csv.parse(csv)
+            val head = rows.firstOrNull() ?: return RunWindows()
+            val ts = head.indexOf("ts").takeIf { it >= 0 } ?: return RunWindows()
+            val dur = head.indexOf("duration_sec").takeIf { it >= 0 } ?: return RunWindows()
+            return RunWindows(rows.drop(1).mapNotNull { r ->
+                val t = r.getOrNull(ts)?.toDoubleOrNull() ?: return@mapNotNull null
+                listOf(t, t + (r.getOrNull(dur)?.toDoubleOrNull() ?: 0.0))
+            })
+        }
+    }
+}

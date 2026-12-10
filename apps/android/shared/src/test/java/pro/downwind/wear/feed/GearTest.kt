@@ -65,4 +65,14 @@ class GearTest {
         assertEquals(Trip(Destination("Maluaka", 20.64, -156.44), 300.0), g.trips["Ohukai Rd"])
         assertEquals(1, g.trips.size)
     }
+
+    @Test
+    fun runWindows() {
+        val w = RunWindows.fromCsv("id,ts,duration_sec,foil\na,1000,3600,585\nb,\"x\",10,585\n")
+        assertEquals(listOf(listOf(1000.0, 4600.0)), w.spans)
+        assertTrue(w.covers(1200.0, 4000.0))
+        assertTrue(w.covers(4600.0 + 500, 9000.0))
+        assertFalse(w.covers(4600.0 + 700, 9000.0))
+        assertEquals(emptyList<List<Double>>(), RunWindows.fromCsv("id,foil\n").spans)
+    }
 }
