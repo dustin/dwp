@@ -99,6 +99,8 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [pro.downwind.app.uploads]
         # Health extras per workout (Phone/HealthExtras.swift).
         NSHealthShareUsageDescription: Heart rate zones, resting heart rate, recovery, water temperature and effort from your water workouts go on your runs.
+        # Required with the HealthKit entitlement even though the phone writes nothing.
+        NSHealthUpdateUsageDescription: The phone app doesn't write to Health; your watch saves runs there.
     entitlements:
       path: Phone/DwpPhone.entitlements
       properties:
