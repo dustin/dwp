@@ -87,3 +87,95 @@ export function zonesChart(points, bounds, width) {
     ],
   });
 }
+
+// Seconds in each zone from a runs.csv hr_hist ("bpm:seconds ..."), or
+// null when the run has no heart rate.
+export function histZones(hist, bounds) {
+  if (!hist) return null;
+  const secs = Array(bounds.length + 1).fill(0);
+  for (const pair of String(hist).split(' ')) {
+    const [b, s] = pair.split(':').map(Number);
+    if (s > 0) secs[zoneOf(b, bounds)] += s;
+  }
+  return d3.sum(secs) ? secs : null;
+}
+
+// Each run with heart rate as {run, i, secs, total, hard}: its seconds per
+// zone (its own workout's zones, else maxHr's) and the share of it in the
+// top two zones, oldest first.
+export function runZones(runs, maxHr) {
+  const fallback = maxHr ? zoneBounds(maxHr) : null;
+  return runs
+    .map(run => {
+      const bounds = workoutBounds(run.hr_zones) ?? fallback;
+      const secs = bounds && histZones(run.hr_hist, bounds);
+      if (!secs) return null;
+      // Zones counted from the top, so a workout with fewer than five
+      // still puts its top two in 4 and 5.
+      const five = [...Array(5 - secs.length).fill(0), ...secs];
+      const total = d3.sum(five);
+      return {run, secs: five, total, hard: (five[3] + five[4]) / total};
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.run.ts - b.run.ts)
+    .map((d, i) => ({...d, i}));
+}
+
+const pct = v => `${Math.round(100 * v)}%`;
+const runLabel = r => `${fmt.date(r.date)} ${r.start_beach ?? ''}${r.end_beach && r.end_beach !== r.start_beach ? ` → ${r.end_beach}` : ''}`;
+const runHref = d => `/run.html?id=${d.run.id}`;
+
+// Each run as a 100% bar of its zones in date order (zone 5 on top), with
+// a line at the boundary of zones 4-5 averaged over 7 runs.
+export function zoneMixChart(rz, width) {
+  const cells = rz.flatMap(d => {
+    let y = 0;
+    return d.secs.map((s, z) => ({...d, z, y1: y, y2: (y += 100 * s / d.total)}));
+  });
+  const trend = rz.map((d, k) => ({i: d.i + 0.5, y: 100 * (1 - d3.mean(rz.slice(Math.max(0, k - 6), k + 1), e => e.hard))}));
+  // A tick at the first run of each month (or year, when there are many).
+  const years = new Set(rz.map(d => fmt.date(d.run.date).slice(0, 4))).size;
+  const key = d => fmt.date(d.run.date).slice(0, years > 2 ? 4 : 7);
+  const ticks = rz.filter((d, k) => k === 0 || key(d) !== key(rz[k - 1]));
+  const every = Math.ceil(ticks.length / Math.max(2, Math.floor(width / 70)));
+  return Plot.plot({
+    title: 'Zone mix per run',
+    subtitle: 'Each run is one bar, in date order. The line follows the share in zones 4–5, averaged over 7 runs.',
+    width,
+    height: 300,
+    x: {domain: [0, rz.length], ticks: ticks.filter((_, k) => k % every === 0).map(d => d.i), tickFormat: i => key(rz[Math.floor(i)]), label: null},
+    y: {domain: [0, 100], label: '%', tickFormat: d => d},
+    marks: [
+      Plot.rect(cells, {
+        x1: 'i', x2: d => d.i + (rz.length > 150 ? 1 : 0.85), y1: 'y1', y2: 'y2',
+        fill: d => ZONE_COLORS[d.z], href: runHref, target: '_self',
+        title: d => `${runLabel(d.run)}\n${d.secs.map((s, z) => `Zone ${z + 1}: ${pct(s / d.total)}`).reverse().join('\n')}`,
+      }),
+      Plot.line(trend, {x: 'i', y: 'y', stroke: 'var(--theme-foreground)', strokeWidth: 2, curve: 'monotone-x'}),
+    ],
+  });
+}
+
+// Share of each run in zones 4-5 against its average wind.
+export function hardVsWindChart(rz, width, regionColor) {
+  const pts = rz.filter(d => d.run.avg_wavg != null);
+  return Plot.plot({
+    title: 'Hard effort vs wind',
+    subtitle: 'Share of each run in zones 4–5 against its average wind.',
+    width,
+    height: 300,
+    grid: true,
+    x: {label: 'Average wind (kn)'},
+    y: {domain: [0, 100], label: '% in zones 4–5'},
+    color: regionColor ? {...regionColor, legend: true} : undefined,
+    marks: [
+      Plot.dot(pts, {
+        x: d => d.run.avg_wavg, y: d => 100 * d.hard, r: 4,
+        fill: regionColor ? d => d.run.region : ZONE_COLORS[4], fillOpacity: 0.7,
+        href: runHref, target: '_self',
+        title: d => `${runLabel(d.run)}\n${Math.round(d.run.avg_wavg)} kn · ${pct(d.hard)} in zones 4–5`,
+      }),
+      Plot.linearRegressionY(pts, {x: d => d.run.avg_wavg, y: d => 100 * d.hard, stroke: 'var(--theme-foreground-muted)'}),
+    ],
+  });
+}

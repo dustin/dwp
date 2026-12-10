@@ -187,9 +187,36 @@ ORDER BY
     rh.water_temp_c,
     rh.effort,
     rh.zones AS hr_zones,
-    rh.source AS health_source
+    rh.source AS health_source,
+    hh.hr_hist
   FROM dwlist_resolved dr
   LEFT JOIN run_health_match rh ON rh.dwid = dr.id
+  -- Seconds at each heart rate, "bpm:seconds bpm:seconds ...", so the
+  -- rider page can show time in zones for every run (hr-zones.js
+  -- histZones) without each track. A reading holds until the next one, at
+  -- most 10 s, as on the run page (timeInZones).
+  LEFT JOIN (
+    SELECT dwid, string_agg(concat(hr, ':', secs), ' ' ORDER BY hr) AS hr_hist
+    FROM (
+      SELECT dwid, hr, round(sum(dt))::int AS secs
+      FROM (
+        SELECT d.dwid, d.hr,
+          least(10, greatest(0, lead(d.tsi) OVER (PARTITION BY d.dwid ORDER BY d.tsi) - d.tsi)) AS dt
+        -- dws with run_points' trims, not run_points itself: a semi-join
+        -- doesn't reach below its windows, and its synthesized points have
+        -- no heart rate.
+        FROM dws d
+        LEFT JOIN run_trims t ON t.dwid = d.dwid
+        WHERE d.dwid IN (SELECT id FROM dwlist WHERE rider = getvariable('rider'))
+          AND (t.start_ts IS NULL OR d.ts >= t.start_ts)
+          AND (t.end_ts IS NULL OR d.ts <= t.end_ts)
+      )
+      WHERE hr BETWEEN 30 AND 250
+      GROUP BY dwid, hr
+    )
+    WHERE secs > 0
+    GROUP BY dwid
+  ) AS hh ON hh.dwid = dr.id
   -- Left joins: a run away from any known beach has none (run-stats.sql).
   LEFT JOIN beaches bs ON bs.id = dr.start_pos
   LEFT JOIN beaches be ON be.id = dr.end_pos

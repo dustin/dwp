@@ -722,7 +722,7 @@ def list_fingerprints(riders_rows, runs, tracks):
     for rider, hs in by_rider.items():
         if not RIDER.fullmatch(rider):
             continue
-        own = digest(hs, tracks_by_rider.get(rider, []))
+        own = digest(LISTS_FORMAT, hs, tracks_by_rider.get(rider, []))
         for n in LISTS:
             out[f"runs/rider={rider}/{n}.csv"] = digest(all_runs, riders_fp) if n == "together" else own
     return out
@@ -938,6 +938,9 @@ def list_bucket():
 
 
 RIDERS_CSV = "v4: the riders table, runs count, max heart rate"
+# Like RIDERS_CSV for the rider lists (export-lists.sql): a new column sends
+# every rider's lists out again.
+LISTS_FORMAT = "v2: runs.csv hr_hist"
 
 
 def riders_sql(path):

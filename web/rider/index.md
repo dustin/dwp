@@ -418,6 +418,23 @@ const outings = d3.rollups(runCsv,
   }</div>
 </div>
 
+```js
+import {fetchRiders, rider as riderName} from "./components/data.js";
+import {runZones, zoneMixChart, hardVsWindChart, ZONE_COLORS, ZONE_NAMES} from "./components/hr-zones.js";
+const zoneRider = (await fetchRiders()).find(r => r.rider === riderName);
+const runZoneMix = runZones(runCsv, zoneRider?.maxHr);
+```
+
+```js
+if (runZoneMix.length >= 2) display(html`<h2 id="heart-rate-zones">Heart Rate Zones</h2>
+<div>${Plot.legend({color: {domain: ZONE_NAMES, range: ZONE_COLORS}, swatchSize: 12})}</div>
+<div class="grid grid-cols-2" style="grid-auto-rows: auto;">
+  <div class="card">${lazyResize(width => zoneMixChart(runZoneMix, width))}</div>
+  <div class="card">${lazyResize(width => hardVsWindChart(runZoneMix, width, regionColorSpec))}</div>
+</div>
+<p class="muted">A run's zones are the ones its workout was recorded with when the phone sent them, else from a max heart rate of ${zoneRider?.maxHr} bpm (Z4 from 80%, Z5 from 90%). Tap a run to open it.</p>`);
+```
+
 ## Calendar
 
 <div class="card">
