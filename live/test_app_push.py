@@ -356,6 +356,14 @@ class PushTest(unittest.TestCase):
         self.tick(T0 + 20)
         self.assertEqual([t for _, t in self.sent], ["Replay: Walter's run at Maliko"])
 
+    def test_a_replay_s_person_is_not_a_device(self):
+        """#74: a replay's person is "replay", which isn't a key hash."""
+        self.register(self.fan, replays=True)
+        self.live(self.walter, range(0, 10))
+        self.db.execute("UPDATE live_sessions SET replay_of = 'gpx:run.gpx', person = 'replay'")
+        self.tick(T0 + 20)
+        self.assertEqual([t for _, t in self.sent], ["Replay: Walter's run at Maliko"])
+
     def test_replays_skip_the_restart_rule(self):
         self.register(self.fan, replays=True)
         self.live(self.walter, range(0, 10), ended=True)

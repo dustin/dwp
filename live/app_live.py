@@ -77,6 +77,7 @@ started: when the original run started}, null for a real run, so the
 page, the apps and the bot can say it's a replay.
 """
 
+import hashlib
 import json
 import math
 import re
@@ -369,8 +370,13 @@ GUEST_WORDS = (
 
 def guest_name(person):
     """A name for a device not linked to a rider, from its person hash
-    (hex): adjective-animal, the same every time."""
-    n = int(person[:8], 16)
+    (hex): adjective-animal, the same every time. A person that isn't hex
+    (a replay's "replay") is hashed first, so nothing asking it a name
+    fails (#74)."""
+    try:
+        n = int(person[:8], 16)
+    except ValueError:
+        n = int(hashlib.sha256(person.encode()).hexdigest()[:8], 16)
     adj, animal = GUEST_WORDS
     return f"{adj[n % len(adj)]}-{animal[(n // len(adj)) % len(animal)]}".replace("'", "")
 

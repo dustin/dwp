@@ -414,7 +414,7 @@ def recipients(db, n):
             continue
         if s["replay_of"] is not None and not d["replays"]:
             continue
-        if s["rider"] == guest_name(s["person"]):  # an unknown rider: only if asked for, whatever riders says
+        if s["replay_of"] is None and s["rider"] == guest_name(s["person"]):  # an unknown rider: only if asked for, whatever riders says
             if not d["guests"]:
                 continue
         elif d["riders"] is not None and s["rider"] not in json.loads(d["riders"]):
