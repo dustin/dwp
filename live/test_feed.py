@@ -28,13 +28,18 @@ def batch(dev, pts, sid=SID, **kw):
 
 
 class FakeNudger:
-    """Stands in for api_nudge.Nudger: it takes a kind and moves on."""
+    """Stands in for api_nudge.Nudger: it takes a kind and the facts, and
+    moves on."""
 
     def __init__(self):
-        self.kinds = []
+        self.nudged = []  # (kind, facts)
 
-    def nudge(self, kind):
-        self.kinds.append(kind)
+    def nudge(self, kind, facts=None):
+        self.nudged.append((kind, facts))
+
+    @property
+    def kinds(self):
+        return [k for k, _ in self.nudged]
 
 
 class FeedTest(unittest.TestCase):
@@ -166,6 +171,9 @@ class FeedTest(unittest.TestCase):
                     break
                 time.sleep(0.01)
             self.assertEqual(n.kinds, ["live"])
+            (_, facts), = n.nudged  # the run's facts ride along, not just a stamp
+            self.assertEqual((facts["event"], facts["rider"], facts["session"]),
+                             ("started", "dustin", SID))
         finally:
             effects.halt()
 

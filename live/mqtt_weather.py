@@ -30,6 +30,8 @@ from zoneinfo import ZoneInfo
 HST = ZoneInfo("Pacific/Honolulu")
 KEEP = 24 * 3600  # seconds of readings kept per station (the live object's span)
 KEEPALIVE = 60
+CLIENT = "dwp-matrix-bot"  # stable, so the broker can keep a session for us
+CLIENT_FLAGS = 0x00  # MQTT 3.1.1 Connect Flags: clean session (bit 6) off
 TIDE = re.compile(r"(\d{2})(\d{2})([HL])(-?[\d.]+)")
 
 
@@ -149,14 +151,16 @@ class Weather:
 
     def listen(self):
         with socket.create_connection((self.host, self.port), timeout=KEEPALIVE / 2) as s:
-            client = f"dwp-matrix-bot-{int(time.time())}"
-            s.sendall(_packet(0x10, _str("MQTT") + bytes([4, 0x02]) +
-                              struct.pack(">H", KEEPALIVE) + _str(client)))
+            # Clean session off and a stable client id: the broker keeps our
+            # subscriptions and queues QoS 1 messages for us while away,
+            # rather than dropping what a nudge carried.
+            s.sendall(_packet(0x10, _str("MQTT") + bytes([4, CLIENT_FLAGS]) +
+                              struct.pack(">H", KEEPALIVE) + _str(CLIENT)))
             kind, body = _next(s)
             if kind >> 4 != 2 or body[1] != 0:
                 raise ConnectionError(f"connect refused ({body[1:2].hex()})")
             s.sendall(_packet(0x82, struct.pack(">H", 1) +
-                              b"".join(_str(t) + b"\0" for t in self.topics)))
+                              b"".join(_str(t) + b"\1" for t in self.topics)))
             log(f"subscribed to {', '.join(self.topics)} on {self.host}")
             if any(t in API_TOPICS for t in self.topics):
                 self.nudged(*API_KINDS)  # whatever was missed while not connected
@@ -173,7 +177,12 @@ class Weather:
                 if kind >> 4 == 3:
                     n = struct.unpack(">H", body[:2])[0]
                     topic = body[2:2 + n].decode()
+                    # QoS 1 carries a packet identifier we must acknowledge,
+                    # or the broker sends it again.
+                    pid = struct.unpack(">H", body[2 + n:2 + n + 2])[0] if kind & 0x06 else 0
                     rest = body[2 + n + (2 if kind & 0x06 else 0):]
+                    if pid:
+                        s.sendall(_packet(0x40, struct.pack(">H", pid)))
                     self.take(topic, rest)
 
     def nudged(self, *kinds):

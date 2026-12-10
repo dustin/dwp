@@ -433,6 +433,23 @@ class Feed:
                      "after_urgent": self.after_urgent(sid, m.t, m.id)}
                     for _, _, sid, ses, m in found]
 
+    def facts(self, edge):
+        """What the bot needs about a session that changed: the fields
+        started() gives it, so a nudge need not be followed by a question.
+        A hint, not the record — the bot may still ask."""
+        with self.lock:
+            ses = self.sessions.get(edge.sid)
+            if ses is None:
+                return {"event": edge.kind, "session": edge.sid}
+            out = {"event": edge.kind, "session": ses.id, "rider": ses.rider, "spot": ses.spot,
+                   "started": ses.started, "last": ses.last, "ended": ses.ended,
+                   "replay": {"of": ses.replay_of, "started": ses.replay_started}
+                   if ses.replay_of else None}
+            if edge.message is not None:
+                out["message"] = {"id": edge.message.id, "t": edge.message.t, "text": edge.message.text,
+                                  "urgent": bool(edge.message.urgent)}
+            return out
+
     # -- what a session has taken but not written -----------------------
 
     def dirty(self):
@@ -566,7 +583,7 @@ def nudge_observer(nudger):
     and a broker that's down never slows the request that posted."""
     def observer(feed, edge):
         if edge.escort is None:
-            nudger.nudge("live")
+            nudger.nudge("live", feed.facts(edge))
     return observer
 
 
