@@ -33,6 +33,7 @@ let
     "--homeserver" cfg.homeserver
     "--token-file" cfg.tokenFile
     "--mqtt" cfg.mqtt
+    "--api-mqtt" cfg.apiMqtt
   ]
   ++ lib.optional (!cfg.live) "--no-live"
   ++ lib.optionals (cfg.ollama != null) [ "--ollama" cfg.ollama ]
@@ -85,6 +86,11 @@ in
       default = "mqtt";
       example = "bee1:1883";
       description = "HOST[:PORT] of the broker with the weather/+ station feed (\"\" for none).";
+    };
+    apiMqtt = mkOption {
+      type = types.str;
+      default = "100.119.138.16";
+      description = "HOST[:PORT] of dwp-api's broker on aws1 (tailnet): its work for the bot comes and goes there directly (\"\" for none).";
     };
     live = mkOption {
       type = types.bool;

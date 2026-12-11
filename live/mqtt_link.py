@@ -1,6 +1,6 @@
 """A durable MQTT 3.1.1 link between dwp-api and the bot (API.md, MQTT):
-QoS 1 both ways, nothing lost while either side, the broker or the bee1
-bridge is down. Standard library only, like the rest of dwp's Python.
+QoS 1 both ways, nothing lost while either side, or the broker
+is down. Standard library only, like the rest of dwp's Python.
 
 Sending: publish() puts the message in an outbox table in a SQLite file
 first, and a row leaves the outbox only on the broker's PUBACK. Rows are

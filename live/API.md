@@ -9,7 +9,7 @@ to the Matrix bot only over MQTT.
 | `/public`  | the live map, hub, anyone    | none, any origin (CORS `*`)   | internet              |
 | `/app`     | watch and phone apps         | Ed25519 signature per request | internet              |
 | `/backend` | pitrick sync, bot, replays   | bearer token                  | tailnet               |
-| MQTT       | the bot                      | the broker's                  | aws1 broker, bee1 bridge |
+| MQTT       | the bot                      | the broker's                  | aws1 broker (tailnet) |
 
 Rules that hold everywhere:
 
@@ -84,11 +84,11 @@ bulky for MQTT messages.
 
 ## MQTT: the bot
 
-Topics on aws1's broker; bee1's bridge carries `dwp/api/+` home and
-`dwp/bot/+` to aws1. All QoS 1. Each side publishes from a durable outbox,
+Topics on aws1's broker; the bot connects to it directly over the tailnet
+(no bridge). All QoS 1. Each side publishes from a durable outbox,
 dropping a message only on its PUBACK, and subscribes with a persistent
 session (stable client id, clean session off), so nothing is lost while
-either side or the bridge is down. Every message is JSON with an `id`; the
+either side is down. Every message is JSON with an `id`; the
 receiver treats a repeated id as done.
 
 ### dwp-api → bot: `dwp/api/<kind>`

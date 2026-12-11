@@ -2009,6 +2009,8 @@ def main(argv=None):
                     help="the Ollama model !ask uses")
     ap.add_argument("--mqtt", default="mqtt", metavar="HOST[:PORT]",
                     help="broker with the weather/+ station feed (\"\" for none)")
+    ap.add_argument("--api-mqtt", default="100.119.138.16", metavar="HOST[:PORT]",
+                    help="dwp-api's broker on aws1 (tailnet), for its work (\"\" for none)")
     ap.add_argument("--no-live", dest="live", action="store_false",
                     help=f"don't write {LIVE_KEY} (live/live-wind does, on aws1)")
     ap.add_argument("--export-upload", metavar="URL",
@@ -2033,8 +2035,9 @@ def main(argv=None):
         WEATHER.start()
         if args.live:
             threading.Thread(target=write_live, args=(WEATHER,), name="live", daemon=True).start()
-        if app_people.enabled():
-            bot.start_api(host, int(port or 1883))
+    if args.api_mqtt and app_people.enabled():
+        host, _, port = args.api_mqtt.partition(":")
+        bot.start_api(host, int(port or 1883))
 
     me = mx.call("GET", "/_matrix/client/v3/account/whoami")["user_id"]
     bot.rider_of(me)  # loads riders.matrix
