@@ -43,7 +43,7 @@ dependencies:
   - effectful-core >= 2.3
   - effectful-th
   - http-types
-  - memory
+  - ram
   - net-mqtt >= 0.8
   - network-uri
   - scotty >= 0.22

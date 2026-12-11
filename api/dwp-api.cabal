@@ -67,9 +67,9 @@ library
     , effectful-core >=2.3
     , effectful-th
     , http-types
-    , memory
     , net-mqtt >=0.8
     , network-uri
+    , ram
     , scotty >=0.22
     , stm
     , text
@@ -122,9 +122,9 @@ executable dwp-api
     , effectful-core >=2.3
     , effectful-th
     , http-types
-    , memory
     , net-mqtt >=0.8
     , network-uri
+    , ram
     , scotty >=0.22
     , stm
     , text
@@ -186,9 +186,9 @@ test-suite test
     , effectful-th
     , hspec
     , http-types
-    , memory
     , net-mqtt >=0.8
     , network-uri
+    , ram
     , scotty >=0.22
     , stm
     , text
