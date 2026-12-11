@@ -232,10 +232,13 @@ struct LiveMapView: View {
                 }
             }
             Spacer(minLength: 0)
-            NavigationLink(value: t.rider) {
-                Pointer(bearing: bearing, heading: out.heading, color: color).frame(width: 40, height: 40)
+            VStack(spacing: 6) {
+                NavigationLink(value: t.rider) {
+                    Pointer(bearing: bearing, heading: out.heading, color: color).frame(width: 40, height: 40)
+                }
+                .accessibilityLabel("Which way to \(t.rider.capitalized)")
+                if !t.isReplay { ArrivalBell(rider: t.rider, showMinutes: true) }  // #75
             }
-            .accessibilityLabel("Which way to \(t.rider.capitalized)")
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(t.message?.urgent == true ? Color.red.opacity(0.18)

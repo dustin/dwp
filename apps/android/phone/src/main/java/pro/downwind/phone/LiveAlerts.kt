@@ -73,12 +73,34 @@ object LiveAlerts {
         val replays: Boolean = false,
         /** Unknown riders (devices not linked, live under a made-up name) notify too: off unless asked for. */
         val guests: Boolean = false,
-        /** Minutes: a rider that close to their destination notifies (#67); 0 off. */
-        val arriving: Int = 0,
+        /** "Tell me when they're close" (#67, #75): per rider, today or every run. */
+        val asks: List<Ask> = emptyList(),
         /** Riders saying they're going to a run (and moving or taking it back). */
         val going: Boolean = false,
     ) {
-        val on: Boolean get() = started || ended || going || arriving > 0
+        val on: Boolean get() = started || ended || going || asks.isNotEmpty()
+        /** Following riders (the Riders choice applies; asks name their own rider). */
+        val follows: Boolean get() = started || ended || going
+    }
+
+    /** One rider this phone wants to hear is nearly there: day (HST YYYY-MM-DD) for today only, at most once; null for every run. */
+    @Serializable
+    data class Ask(val rider: String, val minutes: Int, val day: String? = null) {
+        val every: Boolean get() = day == null
+        val label: String get() = "$minutes min · " + if (every) "every run" else "today"
+    }
+
+    val minuteChoices = listOf(5, 10, 15, 20, 30)
+
+    fun today(): String = java.time.LocalDate.now(java.time.ZoneId.of("Pacific/Honolulu")).toString()
+
+    /** The standing ask about a rider: every run, or today's. */
+    fun ask(p: Prefs, rider: String): Ask? = p.asks.firstOrNull { it.rider == rider && (it.every || it.day == today()) }
+
+    /** Ask about a rider (or change the ask); minutes null stops it. */
+    fun setAsk(rider: String, minutes: Int?, every: Boolean) = update { p ->
+        val rest = p.asks.filter { it.rider != rider }
+        p.copy(asks = (rest + listOfNotNull(minutes?.let { Ask(rider, it, if (every) null else today()) })).sortedBy { it.rider })
     }
 
     /** What dwp-api last took: resend only when it changes. */
@@ -141,6 +163,8 @@ object LiveAlerts {
 
     /** The app came to the screen, or a switch changed: fetch the token if wanted, then tell dwp-api if anything changed. */
     fun refresh() {
+        val current = prefsState.value.asks.filter { it.every || it.day == today() } // yesterday's are done
+        if (current != prefsState.value.asks) return update { it.copy(asks = current) }
         deniedState.value = !NotificationManagerCompat.from(ctx).areNotificationsEnabled()
         val p = prefsState.value
         if (!p.on && sent?.token == null) return
@@ -197,7 +221,19 @@ object LiveAlerts {
                 put("ended", p.ended)
                 put("replays", p.replays)
                 put("guests", p.guests)
-                put("arriving", p.arriving)
+                put(
+                    "arriving",
+                    JsonArray(
+                        p.asks.map { a ->
+                            buildJsonObject {
+                                put("rider", a.rider)
+                                put("minutes", a.minutes)
+                                put("every", a.every)
+                                a.day?.let { put("day", it) }
+                            }
+                        },
+                    ),
+                )
                 put("going", p.going)
             }.toString().toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT)

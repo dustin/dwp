@@ -108,7 +108,7 @@ final class RunLogTests: XCTestCase {
     }
 
     func testSyncedFromOtherDevices() {
-        // #70: going said on the phone, the server's went, my unsent rating on top
+        // #75: going said on the phone, the server's went, my unsent rating on top
         var log = RunLog()
         log.record(.rate, run: run, score: 8, seq: 1, now: now)
         log.synced([RunState(run: run, cmd: "going", at: "10:30"), RunState(run: run, cmd: "went"),

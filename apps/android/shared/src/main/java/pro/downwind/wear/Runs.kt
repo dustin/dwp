@@ -41,7 +41,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Going / went / ratings (feed/Runs.kt): taps change local state at once and
- * go out later; each ack brings back what all my devices said (#70). The outbox is a file, sent after each change, when the app
+ * go out later; each ack brings back what all my devices said (#75). The outbox is a file, sent after each change, when the app
  * comes to the screen and on daytime complication updates; an event leaves
  * it only once dwp-api says it's stored. Mirrors apps/apple/Shared/Runs.swift.
  *
@@ -196,7 +196,7 @@ class Runs private constructor(context: Context) {
                 state.value = state.value.prune(Instant.now())
                 save()
             }
-            var asked = false // one send per flush even with nothing to say: the name, and mine (#70)
+            var asked = false // one send per flush even with nothing to say: the name, and mine (#75)
             while (true) {
                 val id = identity.load() ?: return
                 val batch = state.value.batch

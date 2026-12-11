@@ -21,9 +21,12 @@ struct LiveAlertsView: View {
         Toggle("When someone starts a run", isOn: $alerts.prefs.started)
         Toggle("When they finish", isOn: $alerts.prefs.ended)
         Toggle("Their messages from the water", isOn: $alerts.prefs.messages)
-        Picker("When they're nearly there", selection: $alerts.prefs.arriving) {
-            Text("Off").tag(0)
-            ForEach([5, 10, 15, 20, 30], id: \.self) { Text("\($0) min out").tag($0) }
+        NavigationLink {
+            NearlyThere()
+        } label: {
+            let asked = alerts.prefs.asks.filter { $0.every || $0.day == LiveAlerts.today }
+            LabeledContent("When they're nearly there",
+                           value: asked.isEmpty ? "Nobody" : asked.map(\.rider.capitalized).joined(separator: ", "))
         }
         if alerts.prefs.follows {
             NavigationLink {
@@ -47,6 +50,113 @@ struct LiveAlertsView: View {
                 }
             }
             .font(.footnote)
+        }
+    }
+}
+
+/// "When they're nearly there" (#75): each rider with their own bell.
+private struct NearlyThere: View {
+    @ObservedObject private var alerts = LiveAlerts.shared
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(choices, id: \.self) { r in
+                    HStack {
+                        Text(r.capitalized)
+                        Spacer()
+                        if let a = alerts.ask(r) {
+                            Text(ArrivalBell.label(a)).font(.subheadline).foregroundStyle(.tint)
+                        }
+                        ArrivalBell(rider: r)
+                    }
+                }
+            } header: {
+                Text("Tell me when they're close")
+            } footer: {
+                Text("Only you are told. It needs a destination set on the run. \"Today\" is once, and ends at midnight.")
+            }
+        }
+        .navigationTitle("Nearly there")
+        .onAppear { alerts.loadRiders() }
+    }
+
+    private var choices: [String] { Array(Set(alerts.riders + alerts.prefs.asks.map(\.rider))).sorted() }
+}
+
+/// The bell on a rider (live map cards, Nearly there): blue once asked;
+/// tap for the sheet.
+struct ArrivalBell: View {
+    @ObservedObject private var alerts = LiveAlerts.shared
+    let rider: String
+    var showMinutes = false
+    @State private var editing = false
+
+    var body: some View {
+        let a = alerts.ask(rider)
+        Button { editing = true } label: {
+            VStack(spacing: 1) {
+                Image(systemName: a == nil ? "bell" : "bell.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(a == nil ? Color.secondary : Color.white)
+                    .frame(width: 34, height: 34)
+                    .background(Circle().fill(a == nil ? Color(.tertiarySystemFill) : Color.accentColor))
+                if showMinutes, let a {
+                    Text("\(a.minutes) min").font(.caption2.bold()).foregroundStyle(.tint)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(a == nil ? "Tell me when \(rider.capitalized)'s close" : "Nearly there: " + Self.label(a!))
+        .sheet(isPresented: $editing) { ArrivalSheet(rider: rider) }
+    }
+
+    static func label(_ a: LiveAlerts.Ask) -> String { "\(a.minutes) min · " + (a.every ? "every run" : "today") }
+}
+
+/// Minutes out, today or every run.
+private struct ArrivalSheet: View {
+    @ObservedObject private var alerts = LiveAlerts.shared
+    @Environment(\.dismiss) private var dismiss
+    let rider: String
+    @State private var minutes = 15
+    @State private var every = false
+
+    var body: some View {
+        let asked = alerts.ask(rider)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Tell me when \(rider.capitalized)'s close").font(.title3.bold())
+            Text("How far out, by the ETA to the destination set on the run. Only you are told.")
+                .font(.subheadline).foregroundStyle(.secondary)
+            Picker("Minutes", selection: $minutes) {
+                ForEach(LiveAlerts.minuteChoices, id: \.self) { Text("\($0)").tag($0) }
+            }
+            .pickerStyle(.segmented)
+            Text("minutes").font(.caption).foregroundStyle(.secondary)
+            Picker("When", selection: $every) {
+                Text("Today").tag(false)
+                Text("Every run").tag(true)
+            }
+            .pickerStyle(.segmented)
+            Button {
+                alerts.setAsk(rider, minutes: minutes, every: every)
+                dismiss()
+            } label: {
+                Text(asked == nil ? "Notify me" : "Update").bold().frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            if asked != nil {
+                Button("Stop telling me", role: .destructive) {
+                    alerts.setAsk(rider, minutes: nil, every: false)
+                    dismiss()
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(20)
+        .presentationDetents([.medium])
+        .onAppear {
+            if let a = asked { minutes = a.minutes; every = a.every }
         }
     }
 }

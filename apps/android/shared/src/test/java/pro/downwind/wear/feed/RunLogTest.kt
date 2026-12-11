@@ -134,7 +134,7 @@ class RunLogTest {
 
     @Test
     fun syncedFromOtherDevices() {
-        // #70: going said on the phone, the server's went, my unsent rating on top
+        // #75: going said on the phone, the server's went, my unsent rating on top
         var log = RunLog().record(RunCmd.RATE, run, score = 8, seq = 1, now = now)
         log = log.synced(listOf(RunState(run, "going", at = "10:30"), RunState(run, "went"), RunState("2026-12-01/kihei/14", "not-going")))
         assertEquals(mapOf(run to MyRun(run, at = "10:30", outcome = RunCmd.WENT, score = 8)), log.mine)

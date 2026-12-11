@@ -118,7 +118,7 @@ final class Runs: ObservableObject {
         defer { sending = false }
         log.prune(now: Date())
         save()
-        var asked = false // one send per flush even with nothing to say: the name, and mine (#70)
+        var asked = false // one send per flush even with nothing to say: the name, and mine (#75)
         while !log.pending.isEmpty || !asked, var id = Identity.load() {
             asked = true
             let batch = log.batch

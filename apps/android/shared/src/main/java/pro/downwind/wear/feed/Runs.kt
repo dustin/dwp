@@ -109,7 +109,7 @@ data class Account(val name: String? = null, val status: String? = null, val why
 data class Ack(val acked: Int, val account: Account? = null, val mine: List<RunState>? = null)
 
 /**
- * One of the rider's states from an ack's `mine` (#70): what any of their
+ * One of the rider's states from an ack's `mine` (#75): what any of their
  * devices said, or a went the server inferred from a recorded run (#71).
  */
 @Serializable
@@ -232,7 +232,7 @@ data class RunLog(
     }
 
     /**
-     * What the rider's devices said, from an ack (#70): it becomes my runs,
+     * What the rider's devices said, from an ack (#75): it becomes my runs,
      * with what's still waiting to go on top. null (an older server) keeps
      * my own.
      */

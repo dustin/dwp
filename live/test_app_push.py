@@ -52,7 +52,7 @@ class PushTest(unittest.TestCase):
     def test_register_and_unregister(self):
         self.assertEqual(self.register(self.fan, riders=["Walter"]),
                          {"ok": True, "riders": ["walter"], "started": True, "ended": True, "messages": False,
-                          "help": True, "replays": False, "guests": False, "arriving": 0,
+                          "help": True, "replays": False, "guests": False, "arriving": [],
                           "going": False})
         self.assertEqual(self.db.execute("SELECT count(*) FROM push_devices").fetchone()[0], 1)
         self.register(self.fan, token=None)
@@ -269,8 +269,11 @@ class PushTest(unittest.TestCase):
 
     def test_arriving_soon(self):
         fan, other = rv.person_of(self.fan.key)[0], rv.person_of(self.dustin.key)[0]
-        self.register(self.fan, started=False, ended=False, arriving=10)
-        self.register(self.dustin, started=False, ended=False, arriving=5)
+        today = ap.datetime.fromtimestamp(T0, ap.HST).date().isoformat()
+        # Follows nobody, but asked about Walter by name: that's enough.
+        self.register(self.fan, started=False, ended=False, help=False, riders=[],
+                      arriving=[{"rider": "Walter", "minutes": 10, "day": today}])
+        self.register(self.dustin, started=False, ended=False, arriving=[{"rider": "walter", "minutes": 5, "every": True}])
         # Heading north at 11 m/s; the beach 5.5 km on: about 8 min.
         dest = {"name": "Ka'a", "lat": 20.9199 + 0.05, "lon": -156.3}
         self.live(self.walter, range(0, 200), destination=dest)
@@ -278,8 +281,22 @@ class PushTest(unittest.TestCase):
         self.assertEqual(self.sent, [(fan, "Walter is about 8 min from Ka'a")])
         self.tick(T0 + 202)
         self.assertEqual(self.sent, [])  # once
-        with self.assertRaises(rv.Refused):
-            self.register(self.fan, arriving=-1)
+        self.assertEqual(self.db.execute("SELECT fired FROM push_arrivals WHERE person = ?", (fan,)).fetchone()[0], today)
+        # Sending the same request again keeps it used; another day's doesn't count today.
+        self.register(self.fan, started=False, ended=False, help=False, riders=[],
+                      arriving=[{"rider": "walter", "minutes": 10, "day": today}])
+        self.assertEqual(self.db.execute("SELECT fired FROM push_arrivals WHERE person = ?", (fan,)).fetchone()[0], today)
+        self.register(self.walter, started=False, ended=False, arriving=[{"rider": "dustin", "minutes": 30, "day": "2026-01-01"}])
+        self.live(self.dustin, range(0, 200), sid=S2, destination=dest)
+        self.tick(T0 + 203)
+        self.assertEqual(self.sent, [])
+        # Dropping every request (and every switch) unregisters.
+        self.register(self.fan, started=False, ended=False, help=False)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM push_arrivals WHERE person = ?", (fan,)).fetchone()[0], 0)
+        self.assertEqual(self.register(self.fan, arriving=5)["arriving"], [])  # the old app's number: ignored
+        for bad in ([{"rider": "walter", "minutes": 0}], [{"rider": "walter", "minutes": 5, "day": "soon"}], "x"):
+            with self.assertRaises(rv.Refused):
+                self.register(self.fan, arriving=bad)
 
     def test_help_reaches_everyone_and_so_does_the_answer(self):
         fan, other = rv.person_of(self.fan.key)[0], rv.person_of(self.dustin.key)[0]

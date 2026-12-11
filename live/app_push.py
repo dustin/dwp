@@ -9,7 +9,8 @@ when a live session (app_live.py) starts or ends.
 Signed with the device's key like the run events. platform is "apns",
 "apns-sandbox" (a debug build) or "fcm" (Android, dwp #48), app the bundle
 id the token belongs to (the iPhone or the watch app; pro.downwind.app on
-Android), riders "all" or a list of rider names,
+Android), riders "all" or a list of rider names (whose runs start, end,
+messages and plans come through; arriving has its own riders),
 started / ended / messages whether to notify on each (messages: the
 quick messages riders send from a run, app_live.py), help whether urgent
 messages ("Need help") from anyone come through (on unless it says
@@ -18,7 +19,13 @@ replays whether replays (live/dwp-live-replay) count too (off unless asked
 for), guests whether unknown riders (devices not linked to a rider, which
 go live under a made-up name, app_live.guest_name) count too (off unless
 asked for, Dustin 2026-12-05; their help requests reach everyone anyway),
-going whether riders saying they're going to a run (run_events.py) count. token null (or every switch off) unregisters the device. Any device can register; it needn't be
+going whether riders saying they're going to a run (run_events.py) count,
+arriving the riders this device wants to hear are nearly there (dwp #75):
+[{rider, minutes, every}], every true for every run, else `day` (the HST
+date it was asked on; it lapses at that day's end and fires at most once).
+Only this device hears it, and the rider is never told who asked. A number
+there (the old app's setting for everyone) counts as none. token null (or
+every switch off and no arriving) unregisters the device. Any device can register; it needn't be
 linked to a rider.
 
 What gets sent, checked every TICK seconds by the sender thread in dwp-api:
@@ -39,10 +46,11 @@ What gets sent, checked every TICK seconds by the sender thread in dwp-api:
   (dwp #62), to the same devices as a plain message, with the ETA when
   there is one. Only the latest change; ended runs send none, and a replay's
   (dwp-live-replay --dest) goes to devices that take replays.
-- arriving: a live rider is within the device's `arriving` minutes of
-  their destination (dwp #67), by the ETA over both the last 30 s and
-  ARRIVE_STEADY s, so a burst of speed isn't enough. Once per session,
-  destination and threshold; a new destination can notify again.
+- arriving: a live rider is within the minutes a device asked for of
+  their destination (dwp #67, #75: push_arrivals, per rider), by the ETA
+  over both the last 30 s and ARRIVE_STEADY s, so a burst of speed isn't
+  enough. Once per session, destination and threshold; a new destination
+  can notify again, except a today-only request, which is used up.
 - going: a rider says they're going to a run (the apps' Going, run_events.py),
   moves their start time, or takes it back ("not going" only after a
   "going" was handled). A rider's devices count once, hidden people never,
@@ -83,6 +91,7 @@ RESTART = 5 * 60   # a new session this soon after the last one carries the run 
 LATE = 30 * 60     # older news than this is never sent
 ARRIVE_STEADY = 120  # the longer window the arriving ETA must agree with
 MAX_ARRIVING = 120   # minutes a device may ask for
+MAX_ASKS = 50        # riders one device may ask about
 TICK = 15
 SETTLE = 60        # a plan must stand this long before it notifies
 PLAN_DAYS = 2      # plans received this recently are looked at (run_events.MAX_AGE)
@@ -111,6 +120,14 @@ CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (
   arriving INTEGER NOT NULL DEFAULT 0,     -- minutes: a rider that close to their destination (0: off)
   going INTEGER NOT NULL DEFAULT 0         -- 1: riders saying they're going to a run
 );
+CREATE TABLE IF NOT EXISTS push_arrivals(  -- "tell me when they're close" (dwp #75), one per device and rider
+  person TEXT NOT NULL,                    -- the device asking (push_devices.person)
+  rider TEXT NOT NULL,
+  minutes INTEGER NOT NULL,
+  day TEXT,                                -- HST date a today-only request is for; null: every run
+  fired TEXT,                              -- HST date a today-only request was used
+  PRIMARY KEY(person, rider)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS push_sent(      -- each (session, kind) is handled once
   session TEXT NOT NULL,                   -- a live session, or plan:<run>:<rider or device>
   kind TEXT NOT NULL,                      -- started, ended, message:<id>, plan:<event id>
@@ -153,11 +170,12 @@ def register(db, body, sig_b64, now=None):
     token, started, ended = req.get("token"), req.get("started") is True, req.get("ended") is True
     messages, help_ = req.get("messages") is True, req.get("help") is not False
     going = req.get("going") is True
-    arriving = req.get("arriving") or 0
-    if token is None or not (started or ended or messages or help_ or going or arriving):
+    asks = _asks(req.get("arriving"))
+    if token is None or not (started or ended or messages or help_ or going or asks):
         db.execute("DELETE FROM push_devices WHERE person = ?", (person,))
+        db.execute("DELETE FROM push_arrivals WHERE person = ?", (person,))
         return {"ok": True, "riders": None, "started": False, "ended": False, "messages": False, "help": False,
-                "replays": False, "guests": False, "arriving": 0, "going": False}
+                "replays": False, "guests": False, "arriving": [], "going": False}
     platform, app, token = target(req)
     riders = req.get("riders", "all")
     if riders != "all":
@@ -166,8 +184,6 @@ def register(db, body, sig_b64, now=None):
             raise Refused(f'riders is "all" or a list of at most {MAX_RIDERS} names')
         riders = sorted({r.lower() for r in riders})
     replays, guests = req.get("replays") is True, req.get("guests") is True
-    if not isinstance(arriving, int) or isinstance(arriving, bool) or not 0 <= arriving <= MAX_ARRIVING:
-        raise Refused(f"arriving is minutes, 0 (off) to {MAX_ARRIVING}")
     db.execute("INSERT INTO push_devices(person, platform, app, token, riders, started, ended, updated, replays,"
                " messages, help, guests, arriving, going) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                " ON CONFLICT(person) DO UPDATE SET"
@@ -176,10 +192,40 @@ def register(db, body, sig_b64, now=None):
                " replays = excluded.replays, messages = excluded.messages, help = excluded.help, guests = excluded.guests,"
                " arriving = excluded.arriving, going = excluded.going",
                (person, platform, app, token, None if riders == "all" else json.dumps(riders),
-                int(started), int(ended), now, int(replays), int(messages), int(help_), int(guests), arriving,
+                int(started), int(ended), now, int(replays), int(messages), int(help_), int(guests), 0,
                 int(going)))
+    db.execute("DELETE FROM push_arrivals WHERE person = ? AND rider NOT IN (%s)" % ",".join("?" * len(asks)),
+               (person, *[a["rider"] for a in asks]))
+    for a in asks:  # a changed request can fire again; the same one sent again keeps what it used
+        db.execute("INSERT INTO push_arrivals(person, rider, minutes, day) VALUES (?, ?, ?, ?)"
+                   " ON CONFLICT(person, rider) DO UPDATE SET minutes = excluded.minutes, day = excluded.day,"
+                   " fired = CASE WHEN minutes = excluded.minutes AND day IS excluded.day THEN fired END",
+                   (person, a["rider"], a["minutes"], a["day"]))
     return {"ok": True, "riders": riders, "started": started, "ended": ended, "messages": messages, "help": help_,
-            "replays": replays, "guests": guests, "arriving": arriving, "going": going}
+            "replays": replays, "guests": guests, "arriving": asks, "going": going}
+
+
+def _asks(v):
+    """A registration's arriving requests: [{rider, minutes, day}], day
+    null for every run. Raises Refused."""
+    if v is None or (isinstance(v, int) and not isinstance(v, bool)):
+        return []  # the old app's one setting for everyone: dropped (dwp #75)
+    if not isinstance(v, list) or len(v) > MAX_ASKS:
+        raise Refused(f"arriving is a list of at most {MAX_ASKS} {{rider, minutes, every}}")
+    out = {}
+    for a in v:
+        r, m = a.get("rider") if isinstance(a, dict) else None, a.get("minutes") if isinstance(a, dict) else None
+        if not isinstance(r, str) or not 0 < len(r) <= 40 or not isinstance(m, int) or isinstance(m, bool) \
+                or not 0 < m <= MAX_ARRIVING:
+            raise Refused(f"each arriving is {{rider, minutes (1 to {MAX_ARRIVING}), every}}")
+        day = None if a.get("every") is True else a.get("day")
+        if day is not None:
+            try:
+                day = datetime.strptime(day, "%Y-%m-%d").date().isoformat()
+            except (TypeError, ValueError) as e:
+                raise Refused("a today-only arriving has its day, YYYY-MM-DD") from e
+        out[r.lower()] = {"rider": r.lower(), "minutes": m, "day": day}
+    return sorted(out.values(), key=lambda a: a["rider"])
 
 
 def _chain_start(db, s):
@@ -238,21 +284,25 @@ def due(db, now=None):
                            " AND p.kind = 'destination:' || s.dest_seq)").fetchall():
         out.append({"kind": "destination", "s": sess, "at": sess["dest_at"],
                     "skip": sess["ended"] is not None or sess["dest_at"] < now - LATE})
-    asked = [r[0] for r in db.execute("SELECT DISTINCT arriving FROM push_devices WHERE arriving > 0 ORDER BY 1")]
-    if asked:
-        for sess in db.execute("SELECT * FROM live_sessions WHERE ended IS NULL AND dest IS NOT NULL AND last >= ?",
-                               (now - ACTIVE,)).fetchall():
-            dest = {"name": sess["dest"], "lat": sess["dest_lat"], "lon": sess["dest_lon"]}
-            quick, steady = eta(db, sess["id"], dest), eta(db, sess["id"], dest, window=ARRIVE_STEADY)
-            if not quick or quick["minutes"] is None or steady["minutes"] is None:
-                continue
-            mins = max(quick["minutes"], steady["minutes"])
-            for n in asked:
-                kind = f"arriving:{sess['dest_seq'] or 0}:{n}"
-                if mins <= n and not db.execute("SELECT 1 FROM push_sent WHERE session = ? AND kind = ?",
-                                                (sess["id"], kind)).fetchone():
-                    out.append({"kind": "arriving", "s": sess, "n": n, "eta": quick | {"minutes": mins},
-                                "at": now, "skip": False})
+    today = datetime.fromtimestamp(now, HST).date().isoformat()
+    for sess in db.execute("SELECT * FROM live_sessions WHERE ended IS NULL AND dest IS NOT NULL AND last >= ?",
+                           (now - ACTIVE,)).fetchall():
+        asked = [r[0] for r in db.execute(
+            "SELECT DISTINCT minutes FROM push_arrivals WHERE rider = ? AND (day IS NULL OR"
+            " (day = ? AND fired IS NULL)) ORDER BY 1", (sess["rider"], today))]
+        if not asked:
+            continue
+        dest = {"name": sess["dest"], "lat": sess["dest_lat"], "lon": sess["dest_lon"]}
+        quick, steady = eta(db, sess["id"], dest), eta(db, sess["id"], dest, window=ARRIVE_STEADY)
+        if not quick or quick["minutes"] is None or steady["minutes"] is None:
+            continue
+        mins = max(quick["minutes"], steady["minutes"])
+        for n in asked:
+            kind = f"arriving:{sess['dest_seq'] or 0}:{n}"
+            if mins <= n and not db.execute("SELECT 1 FROM push_sent WHERE session = ? AND kind = ?",
+                                            (sess["id"], kind)).fetchone():
+                out.append({"kind": "arriving", "s": sess, "n": n, "eta": quick | {"minutes": mins},
+                            "at": now, "skip": False, "day": today})
     out.extend(_plans(db, now))
     return out
 
@@ -408,9 +458,15 @@ def recipients(db, n):
             out.append(dict(d))  # help requests (and their answer) reach everyone, whatever they follow
             continue
         if kind == "arriving":
-            if d["arriving"] != n["n"]:
+            if not db.execute("SELECT 1 FROM push_arrivals WHERE person = ? AND rider = ? AND minutes = ? AND"
+                              " (day IS NULL OR (day = ? AND fired IS NULL))",
+                              (d["person"], s["rider"], n["n"], n["day"])).fetchone():
                 continue
-        elif not d["messages" if kind in ("message", "destination") else "going" if kind in ("going", "not-going")
+            if s["replay_of"] is not None and not d["replays"]:
+                continue
+            out.append(dict(d))  # asked about this rider by name: riders and guests don't matter
+            continue
+        if not d["messages" if kind in ("message", "destination") else "going" if kind in ("going", "not-going")
                    else kind] or (m and m["urgent"]):
             continue
         if s["replay_of"] is not None and not d["replays"]:
@@ -439,6 +495,9 @@ def tick(db, send, now=None):
                     sent += 1
                 elif r == "gone":
                     db.execute("DELETE FROM push_devices WHERE person = ? AND token = ?", (d["person"], d["token"]))
+                if n["kind"] == "arriving":  # a today-only request is used, whatever the send did
+                    db.execute("UPDATE push_arrivals SET fired = ? WHERE person = ? AND rider = ? AND day = ?",
+                               (n["day"], d["person"], n["s"]["rider"], n["day"]))
         db.execute("INSERT OR IGNORE INTO push_sent(session, kind, at, sent) VALUES (?, ?, ?, ?)",
                    (n["s"]["id"], _kind(n), now, sent))
         done.append((n["s"]["id"], _kind(n), sent))

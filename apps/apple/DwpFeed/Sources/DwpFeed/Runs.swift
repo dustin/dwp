@@ -12,7 +12,7 @@ import Foundation
 // Went is automatic (dwp #71): a recorded run marks it (the app at the end
 // of the run, and the server from the live session), so nobody taps Went
 // or Didn't any more. Every ack carries `mine`, what any of the rider's
-// devices said (#70), and the app shows that, with its own unsent taps on
+// devices said (#75), and the app shows that, with its own unsent taps on
 // top.
 
 // MARK: - The feed's counts
@@ -256,7 +256,7 @@ public struct RunLog: Codable, Sendable {
         runs[run] = m.empty ? nil : m
     }
 
-    /// What the rider's devices said, from an ack (#70): it becomes my runs,
+    /// What the rider's devices said, from an ack (#75): it becomes my runs,
     /// with what's still waiting to go on top. nil (an older server) keeps
     /// my own.
     public mutating func synced(_ states: [RunState]?) {

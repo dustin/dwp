@@ -18,6 +18,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -43,23 +46,43 @@ fun LiveAlertsCard() {
             ask.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-    LaunchedEffect(p.on, p.everyone) { if (p.on && !p.everyone) LiveAlerts.loadRiders() }
+    LaunchedEffect(p.follows, p.everyone) { if (p.follows && !p.everyone) LiveAlerts.loadRiders() }
 
     Text("NOTIFY ME", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
     Toggle("When someone says they're going", p.going) { v -> set { it.copy(going = v) } }
     Toggle("When someone starts a run", p.started) { v -> set { it.copy(started = v) } }
     Toggle("When they finish", p.ended) { v -> set { it.copy(ended = v) } }
-    // When they're nearly there (#67): a tap steps through the choices.
-    val steps = listOf(0, 5, 10, 15, 20, 30)
+    // When they're nearly there (#75): a bell per rider, in a list that opens here.
+    var nearly by remember { mutableStateOf(false) }
+    val asked = p.asks.filter { LiveAlerts.ask(p, it.rider) != null }
     Row(
-        Modifier.fillMaxWidth().clickable { set { it.copy(arriving = steps[(steps.indexOf(it.arriving) + 1) % steps.size]) } }
-            .padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().clickable { nearly = !nearly; if (nearly) LiveAlerts.loadRiders() }.padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("When they're nearly there", fontSize = 15.sp, modifier = Modifier.weight(1f))
-        Text(if (p.arriving == 0) "Off" else "${p.arriving} min out", fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+        Text(
+            if (asked.isEmpty()) "Nobody" else asked.joinToString(", ") { a -> a.rider.replaceFirstChar { it.uppercase() } },
+            fontSize = 15.sp, color = MaterialTheme.colorScheme.primary,
+        )
     }
-    if (p.on) {
+    if (nearly) {
+        val choices = (riders + p.asks.map { it.rider }).toSortedSet().toList()
+        if (choices.isEmpty()) Text("Loading riders…", fontSize = 14.sp, color = Secondary)
+        choices.forEach { r ->
+            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(r.replaceFirstChar { it.uppercase() }, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                LiveAlerts.ask(p, r)?.let {
+                    Text(it.label, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
+                }
+                ArrivalBell(r)
+            }
+        }
+        Text(
+            "Only you are told. It needs a destination set on the run. \"Today\" is once, and ends at midnight.",
+            fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
+        )
+    }
+    if (p.follows) {
         Toggle("Everyone", p.everyone) { v -> set { it.copy(everyone = v) } }
         if (!p.everyone) {
             // The published riders, plus any picked before (so one can be unpicked).
@@ -73,6 +96,8 @@ fun LiveAlertsCard() {
         }
         Toggle("Replays too", p.replays) { v -> set { it.copy(replays = v) } }
         Toggle("Unknown riders too", p.guests) { v -> set { it.copy(guests = v) } }
+    }
+    if (p.on) {
         if (denied) {
             Text(
                 "Notifications are off for Downwind Pro. Turn them on in Settings.",

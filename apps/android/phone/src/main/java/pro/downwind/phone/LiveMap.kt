@@ -473,8 +473,11 @@ private fun RiderCard(
                 )
             }
         }
-        Box(Modifier.size(44.dp).clickable { openRider(t.rider, t.session) }) {
-            Pointer(bearing, heading, color, Modifier.fillMaxSize())
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Box(Modifier.size(44.dp).clickable { openRider(t.rider, t.session) }) {
+                Pointer(bearing, heading, color, Modifier.fillMaxSize())
+            }
+            if (!t.isReplay) ArrivalBell(t.rider, showMinutes = true) // #75
         }
     }
 }
