@@ -1,14 +1,15 @@
 """Data exports (dwp #42): db/export builds a rider's zip, which goes to
 copyparty's /export on bee2 (gone after LIFETIME), and the link comes back.
 !export in the rooms uses build(); the apps' You page asks dwp-api
-(live/app_exports.py), and process() takes those every half minute or so,
-like phone_uploads.py, and reports each link back for the app.
+(live/app_exports.py), which tells the bot over MQTT (api_link.py); Exports
+builds each and reports the link back for the app.
 
 Needs --export-upload and --export-link (where to PUT, and the public
 address of the same place); the app's exports also need DWP_API_TOKEN_FILE.
 """
 
 import http.client
+import json
 import os
 import secrets
 import shutil
@@ -17,7 +18,6 @@ import time
 import urllib.parse
 from datetime import datetime
 
-from app_people import Trouble, _call
 from common import DB_DIR, HST, last_line, log, run
 
 LIFETIME = 7 * 86400  # copyparty's lifetime flag on /export (nixos-configs hosts/bee2)
@@ -65,31 +65,56 @@ def build(rider, upload, link, tmp_dir=None):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def process(upload, link, tmp_dir=None):
-    """Build every export the apps are waiting for."""
-    try:
-        waiting = _call("/v1/exports")["exports"]
-    except Trouble as e:
-        log(f"app exports: {e}")
-        return
-    for x in waiting:
-        eid = x["id"]
+class Exports:
+    """The bot's half of an export's state machine, driven by dwp-api's
+    export messages (api_link.py), the way Uploads (phone_uploads.py) is:
+    take a queued one, build the one taken, report it; one left building by
+    a restart is reported interrupted."""
+
+    def __init__(self, path, command, upload, link, tmp_dir=None):
+        self.path, self.command = path, command
+        self.upload, self.link, self.tmp_dir = upload, link, tmp_dir
         try:
-            if x["state"] == "building":  # taken long ago and never finished
-                _call(f"/v1/exports/{eid}", {"state": "failed", "why": "It was interrupted. Try again."})
-                continue
-            _call(f"/v1/exports/{eid}", {"state": "building"})
-        except Trouble as e:
-            log(f"app export {eid}: {e}")
-            continue
-        log(f"app export {eid}: {x['rider']}")
-        try:
-            r = build(x["rider"], upload, link, tmp_dir)
-            report = {"state": "done", **{k: r[k] for k in ("url", "expires", "runs", "size")}}
-        except Exception as e:  # the app hears about it rather than waiting forever
-            log(f"app export {eid} failed: {e!r}")
-            report = {"state": "failed", "why": f"The export didn't work: {e}"}
-        try:
-            _call(f"/v1/exports/{eid}", report)
-        except Trouble as e:  # it stays building, and comes back as interrupted
-            log(f"app export {eid}: couldn't report: {e}")
+            with open(path) as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            st = {}
+        self.taking = set(st.get("taking", []))
+        self.finished = st.get("finished", [])
+        self.started = set()
+
+    def save(self):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"taking": sorted(self.taking), "finished": self.finished[-200:]}, f)
+        os.replace(tmp, self.path)
+
+    def on(self, msg):
+        x = msg["export"]
+        eid, state = x["id"], x["state"]
+        if eid in self.finished:
+            return
+        if state == "queued" and eid not in self.taking:
+            self.taking.add(eid)
+            self.save()
+            self.command("export", {"export": eid, "state": "building"})
+        elif state == "building" and eid in self.taking:
+            self.taking.discard(eid)
+            self.started.add(eid)
+            self.save()
+            log(f"app export {eid}: {x['rider']}")
+            try:
+                r = build(x["rider"], self.upload, self.link, self.tmp_dir)
+                report = {"state": "done", **{k: r[k] for k in ("url", "expires", "runs", "size")}}
+            except Exception as e:  # the app hears about it rather than waiting forever
+                log(f"app export {eid} failed: {e!r}")
+                report = {"state": "failed", "why": f"The export didn't work: {e}"}
+            self.finish(eid, report)
+        elif state == "building" and eid not in self.started:  # taken before a restart
+            self.finish(eid, {"state": "failed", "why": "It was interrupted. Try again."})
+
+    def finish(self, eid, report):
+        self.started.discard(eid)
+        self.finished.append(eid)
+        self.save()
+        self.command("export", {"export": eid, **report})

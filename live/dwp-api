@@ -15,8 +15,9 @@ log follows within a tick, and a SIGTERM drains before going. Every other
 write acks on disk (WAL, synchronous=FULL), so the apps drop it from their
 outbox only then.
 
-With --mqtt, changes the bot acts on also publish dwp/api/<kind> there
-(api_nudge.py), so the bot needn't poll.
+With --mqtt, everything the bot acts on goes to it as messages on
+dwp/api/<kind>, and its commands come back on dwp/bot/<kind> (api_bus.py,
+mqtt_link.py), so the bot polls nothing.
 """
 
 import argparse
@@ -40,7 +41,6 @@ import app_push  # noqa: E402
 import app_uploads  # noqa: E402
 import app_health  # noqa: E402
 import api_bus  # noqa: E402
-import api_nudge  # noqa: E402
 import mqtt_link  # noqa: E402
 import feed  # noqa: E402
 import run_events  # noqa: E402
@@ -112,15 +112,7 @@ ROUTES = [
     ("POST", r"/v1/health/extras", "app", "health_extras_post"),
     ("GET", r"/v1/events", "read", "events_get"),
     ("GET", r"/v1/people", "read", "people_get"),
-    ("POST", r"/v1/people", "token", "people_post"),
     ("GET", r"/v1/health/extras", "read", "health_extras_get"),
-    ("GET", r"/v1/uploads", "read", "uploads_get"),
-    ("GET", r"/v1/uploads/([^/]+)/gpx", "read", "upload_gpx"),
-    ("POST", r"/v1/uploads/([^/]+)", "token", "upload_move"),
-    ("GET", r"/v1/exports", "token", "exports_get"),
-    ("POST", r"/v1/exports/([^/]+)", "write", "export_move"),
-    ("GET", r"/v1/live/started", "read", "live_started"),
-    ("GET", r"/v1/live/messages", "read", "live_messages"),
     ("POST", r"/v1/live/replay", "write", "replay_post"),
 ]
 COMPILED = [(m, re.compile(p + r"\Z"), auth, name) for m, p, auth, name in ROUTES]
@@ -139,7 +131,7 @@ def route(method, path):
     return (None, None, ()) if other else None
 
 
-def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), live=None, effects=None,
+def handler(db_path, token, limiter, reads_only=False, live=None, effects=None,
             waker=None, streams=None, bus=api_bus.Off()):
     local = threading.local()
     poke = waker.poke if waker else (lambda: None)
@@ -307,7 +299,6 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 if b'"going"' in body or b'"not-going"' in body:
                     poke()  # a plan: push looks once it has settled
                 if b'"claim"' in body:  # a device asked for a name: the bot posts it
-                    nudger.nudge("people")
                     bus.person(db(), app_state.person(body))
 
             self.signed(run_events.MAX_BODY, accept, after)
@@ -328,15 +319,12 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
 
         def uploads_post(self):
             def after(_, out):
-                nudger.nudge("uploads")
                 bus.upload(db(), out["id"])
 
             self.signed(app_uploads.MAX_BODY, app_uploads.accept, after)
 
         def uploads_gear(self):
             def after(_, out):
-                if out["gearPending"]:
-                    nudger.nudge("uploads")
                 bus.upload(db(), out["id"])
 
             self.signed(app_uploads.MAX_STATUS_BODY, app_uploads.gear, after)
@@ -350,7 +338,6 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
 
         def exports_post(self):
             def after(_, out):
-                nudger.nudge("exports")
                 bus.export(db(), out["export"]["id"])
 
             self.signed(app_exports.MAX_BODY, app_exports.request, after)
@@ -405,7 +392,7 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
             effects.post(edges)
             self.reply(200, {"last": ses.last})
 
-        # -- /v1 token routes: the sync and the bot, until they move (API.md)
+        # -- /v1 token routes: the sync, until it moves to /backend/sync (API.md); people_get is also !people
 
         def after_limit(self):
             """(after, limit) from the query, or None (having replied)."""
@@ -435,68 +422,6 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
             run_events.expire(db())
             self.reply(200, {"people": run_events.people(db(), None if days <= 0 else since)})
 
-        def people_post(self):
-            req = self.json_body(4096, "{person, action, rider, note}")
-            if req is None:
-                return
-            try:
-                p = run_events.change(db(), str(req.get("person") or ""), req.get("action"),
-                                      req.get("rider"), req.get("note"))
-            except run_events.Refused as e:
-                return self.reply(400, {"error": str(e)})
-            self.reply(200, p)
-            live.load_riders(db())  # a link or unlink names that device's next run
-            nudger.nudge("people")
-            bus.person(db(), p["person"])
-
-        def uploads_get(self):
-            self.reply(200, {"uploads": app_uploads.waiting(db()), "regear": app_uploads.regear(db())})
-
-        def upload_move(self, uid):
-            req = self.json_body(16 * 1024, "{state, report}")
-            if req is None:
-                return
-            try:
-                if "gear" in req:
-                    out = app_uploads.geared(db(), uid, req["gear"], req.get("why"))
-                else:
-                    out = app_uploads.move(db(), uid, req.get("state"), req.get("report"))
-            except run_events.Refused as e:
-                return self.reply(400, {"error": str(e)})
-            self.reply(200, out)
-            bus.upload(db(), uid)
-
-        def exports_get(self):
-            self.reply(200, {"exports": app_exports.waiting(db())})
-
-        def export_move(self, eid):
-            req = self.json_body(16 * 1024, "{state, ...}")
-            if req is None:
-                return
-            try:
-                self.reply(200, app_exports.move(db(), eid, req.get("state"), req))
-            except run_events.Refused as e:
-                return self.reply(400, {"error": str(e)})
-            poke()  # done or failed: push tells the device
-            bus.export(db(), eid)
-
-        def live_started(self):
-            since = self.since()
-            if since is not None:
-                self.reply(200, {"started": live.started(since)})
-
-        def live_messages(self):
-            since = self.since()
-            if since is not None:
-                self.reply(200, {"messages": live.messages(since)})
-
-        def since(self):
-            try:
-                return float(self.query().get("since", ["0"])[0])
-            except ValueError:
-                self.reply(400, {"error": "since is a number"})
-                return None
-
     return Handler
 
 
@@ -516,16 +441,15 @@ def main(argv=None):
     ap.add_argument("--apns-key-id", help="the key's 10-character id")
     ap.add_argument("--apns-team-id", help="the Apple developer team id")
     ap.add_argument("--mqtt", metavar="HOST[:PORT]",
-                    help="publish dwp/api/<kind> nudges for the bot here (api_nudge.py)")
+                    help="the broker for the bot's messages (api_bus.py)")
     ap.add_argument("--fcm-key-file", help="Firebase service account key (JSON): live run notifications on Android")
     args = ap.parse_args(argv)
     token = open(args.token_file).read().strip() if args.token_file else None
-    nudger, bus = api_nudge.Off(), api_bus.Off()
+    bus = api_bus.Off()
     if args.mqtt:
         mhost, _, mport = args.mqtt.partition(":")
-        nudger = api_nudge.Nudger(mhost, int(mport or 1883), log=log)
         link = mqtt_link.Link(mhost, int(mport or 1883), "dwp-api-bus", args.db, log=log)
-        log(f"dwp-api nudges the bot on {args.mqtt}")
+        log(f"dwp-api talks to the bot on {args.mqtt}")
     if args.apns_key_file and not (args.apns_key_id and args.apns_team_id):
         ap.error("--apns-key-file needs --apns-key-id and --apns-team-id")
     run_events.connect(args.db).close()  # create the schema up front
@@ -549,7 +473,6 @@ def main(argv=None):
     effects.on(feed.PERSIST, feed.persist(args.db, written=waker and waker.poke))
     effects.on(feed.WENT_DUE, feed.went_observer(args.db))
     for kind in (feed.STARTED, feed.ENDED, feed.MESSAGE, feed.QUIET):  # the bot's posts
-        effects.on(kind, feed.nudge_observer(nudger))
         effects.on(kind, feed.nudge_observer(bus))
     effects.start()
     log("dwp-api holds the live feed in memory")
@@ -566,7 +489,7 @@ def main(argv=None):
     if args.reads_listen:
         rhost, rport = args.reads_listen.rsplit(":", 1)
         reads = ThreadingHTTPServer((rhost, int(rport)),
-                                    handler(args.db, token, None, reads_only=True, nudger=nudger,
+                                    handler(args.db, token, None, reads_only=True,
                                             live=live, effects=effects, waker=waker, streams=streams,
                                             bus=bus))
         threading.Thread(target=reads.serve_forever, daemon=True).start()
@@ -576,7 +499,7 @@ def main(argv=None):
         log("dwp-api sends live run notifications")
     host, port = args.listen.rsplit(":", 1)
     server = ThreadingHTTPServer((host, int(port)),
-                                 handler(args.db, token, Limiter(), nudger=nudger, live=live, effects=effects,
+                                 handler(args.db, token, Limiter(), live=live, effects=effects,
                                          waker=waker, streams=streams, bus=bus))
     log(f"dwp-api on {args.listen}, log {args.db}")
     server.serve_forever()

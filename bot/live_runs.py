@@ -3,8 +3,7 @@ watch app, live/app_live.py), with a link to follow them on
 downwind.pro/live.html, and again when it ends: the watch said so, or
 nothing came for QUIET. Rooms with "live" on get both, and each quick
 message a rider sends from the run ("Going to be a while", "Need help").
-
-Needs DWP_API_TOKEN_FILE, like app_people.py.
+dwp-api sends each as a live message over MQTT (api_link.py).
 """
 
 import json
@@ -12,13 +11,12 @@ import os
 import time
 from datetime import datetime, timedelta, timezone
 
-from app_people import Trouble, _call
 from common import escape, log
 
 HST = timezone(timedelta(hours=-10))
 FOLLOW = "https://downwind.pro/live.html"
 SPOTS = {"kihei": "Kīhei", "maliko": "Maliko"}
-FIRST_LOOK = 15 * 60  # on a fresh start, runs that started this recently
+FIRST_LOOK = 15 * 60  # on a fresh start, messages received this recently
 QUIET = 15 * 60       # nothing for this long: the run is over (app_live.ACTIVE)
 
 
@@ -33,73 +31,24 @@ class Starts:
                 s = json.load(f)
         except (OSError, ValueError):
             s = {}
-        self.since = s.get("since", time.time() - FIRST_LOOK)
         self.seen = set(s.get("seen", []))
         self.open = s.get("open", {})  # announced, not yet ended: session -> started
         self.msg_since = s.get("msg_since", time.time() - FIRST_LOOK)  # received time of the last message posted
 
     def save(self):
         with open(self.path + ".tmp", "w") as f:
-            json.dump({"since": self.since, "seen": sorted(self.seen)[-200:], "open": self.open,
+            json.dump({"seen": sorted(self.seen)[-200:], "open": self.open,
                        "msg_since": self.msg_since}, f)
         os.replace(self.path + ".tmp", self.path)
 
-    def check(self, broadcast, now=None):
-        """Announce runs started and ended since the last look;
-        broadcast(content)."""
+    def on(self, fact, broadcast, now=None):
+        """Announce what a live message from dwp-api says (api_link.py):
+        a start, an end, a quiet end, a quick message; broadcast(content)."""
         now = now if now is not None else time.time()
-        since = min([self.since, *self.open.values()]) - 600
-        try:
-            sessions = _call(f"/v1/live/started?since={since:.0f}")["started"]
-        except Trouble as e:
-            log(f"live runs: {e}")
-            return
-        changed = False
-        heard = set()
-        for s in sessions:
-            sid = s["session"]
-            heard.add(sid)
-            if sid not in self.seen:
-                self.seen.add(sid)
-                self.since = max(self.since, s["started"])
-                changed = True
-                if s.get("ended") is None and now - (s.get("last") or s["started"]) < QUIET:
-                    self.open[sid] = s["started"]
-                    broadcast(message(s))
-                continue
-            if sid in self.open and (s.get("ended") is not None or now - (s.get("last") or s["started"]) >= QUIET):
-                del self.open[sid]
-                changed = True
-                broadcast(ended(s))
-                continue
-        for sid in [k for k, t in self.open.items() if k not in heard and now - t > 86400]:
-            del self.open[sid]  # gone from the server
+        changed = self._say(fact, broadcast, now)
+        for sid in [k for k, t in self.open.items() if now - t > 86400]:
+            del self.open[sid]  # an end we never heard of
             changed = True
-        try:
-            msgs = _call(f"/v1/live/messages?since={self.msg_since}")["messages"]
-        except Trouble as e:
-            log(f"live messages: {e}")
-            msgs = []
-        for m in msgs:
-            self.msg_since = max(self.msg_since, m["received"])
-            changed = True
-            if not m.get("replay"):
-                broadcast(said(m))
-        if changed:
-            self.save()
-
-    def apply(self, facts, broadcast, now=None):
-        """Announce what these nudges carry. A nudge that carried none — the
-        MQTT (re)connect, a restart — means dwp-api has something it hasn't said,
-        so ask for it."""
-        now = now if now is not None else time.time()
-        told = [f for f in facts if f]
-        changed = False
-        for f in told:
-            if self._say(f, broadcast, now):
-                changed = True
-        if len(told) != len(facts):
-            self.check(broadcast, now)
         if changed:
             self.save()
 
@@ -118,7 +67,6 @@ class Starts:
             if sid in self.seen:
                 return False
             self.seen.add(sid)
-            self.since = max(self.since, fact["started"])
             if fact.get("ended") is None and now - (fact.get("last") or fact["started"]) < QUIET:
                 self.open[sid] = fact["started"]
                 broadcast(message(fact))

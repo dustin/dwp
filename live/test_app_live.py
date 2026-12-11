@@ -262,12 +262,6 @@ class ServerTest(unittest.TestCase):
                 r = urllib.request.urlopen(base + "/live?riders=dustin")
                 self.assertEqual(r.headers["Access-Control-Allow-Origin"], "*")
                 self.assertEqual(json.load(r)["riders"][0]["points"][0][1:], [20.75, -156.45, 6.1, 130])
-                with self.assertRaises(urllib.error.HTTPError):
-                    urllib.request.urlopen(base + "/live/started?since=0")
-                ok = urllib.request.Request(base + "/live/started?since=0", headers={"Authorization": "Bearer sekrit"})
-                self.assertEqual(json.load(urllib.request.urlopen(ok))["started"][0]["rider"], "dustin")
-                okm = urllib.request.Request(base + "/live/messages?since=0", headers={"Authorization": "Bearer sekrit"})
-                self.assertEqual(json.load(urllib.request.urlopen(okm)), {"messages": []})
             finally:
                 p.terminate()
                 p.wait()

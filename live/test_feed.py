@@ -28,7 +28,7 @@ def batch(dev, pts, sid=SID, **kw):
 
 
 class FakeNudger:
-    """Stands in for api_nudge.Nudger: it takes a kind and the facts, and
+    """Stands in for api_bus.Bus: it takes a kind and the facts, and
     moves on."""
 
     def __init__(self):

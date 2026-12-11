@@ -35,7 +35,7 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(api.route("POST", "/app/events"), ("app", "events_post", ()))
         self.assertEqual(api.route("GET", "/backend/uploads/abc-123/gpx"), ("token", "upload_gpx", ("abc-123",)))
         self.assertEqual(api.route("POST", "/v1/uploads/status"), ("app", "uploads_status", ()))
-        self.assertEqual(api.route("POST", "/v1/uploads/abc-123"), ("token", "upload_move", ("abc-123",)))
+        self.assertIsNone(api.route("POST", "/v1/uploads/abc-123"))  # the bot's: MQTT now
 
     def test_wrong_method_and_unknown(self):
         self.assertEqual(api.route("POST", "/public/live"), (None, None, ()))

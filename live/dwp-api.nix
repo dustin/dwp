@@ -19,7 +19,7 @@ let
   cfg = config.services.dwp-api;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./dwp-api ./dwp-live-replay ./beaches.json ./run_events.py ./app_uploads.py ./app_live.py ./app_push.py ./app_exports.py ./app_health.py ./app_state.py ./api_nudge.py ./api_bus.py ./mqtt_link.py ./feed.py ];
+    fileset = lib.fileset.unions [ ./dwp-api ./dwp-live-replay ./beaches.json ./run_events.py ./app_uploads.py ./app_live.py ./app_push.py ./app_exports.py ./app_health.py ./app_state.py ./api_bus.py ./mqtt_link.py ./feed.py ];
   };
   python = pkgs.python3.withPackages (ps: [ ps.cryptography ps.httpx ps.h2 ]);
   db = "${cfg.stateDir}/events.sqlite";
@@ -87,7 +87,7 @@ in
     mqtt = mkOption {
       type = types.str;
       default = "localhost";
-      description = "HOST[:PORT] of the broker for dwp/api/<kind> nudges (api_nudge.py), which bee1's bridge carries to the bot. \"\" for none.";
+      description = "HOST[:PORT] of the broker for the bot's messages (dwp/api/+ out, dwp/bot/+ in: api_bus.py), which bee1's bridge carries to and from the bot. \"\" for none.";
     };
     apns = {
       keyFile = mkOption {

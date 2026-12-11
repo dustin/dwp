@@ -16,7 +16,7 @@ The shape:
     the observers
               persist   write what's pending to SQLite, and prune
               went      the run event a recorded run adds (run_events.went)
-              nudge     the MQTT nudges for the bot (api_nudge)
+              nudge     the bot's live messages over MQTT (api_bus)
 
 Everything that changes a live session comes through apply(): the apps'
 signed batches, and dwp-live-replay's (POST /v1/live/replay). The log is

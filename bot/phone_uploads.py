@@ -1,23 +1,25 @@
 """GPX files shared to the phone app, imported the way a GPX sent to the
 room is (importing.py): the app sends the file with its foil and board to
-dwp-api (live/app_uploads.py), and every half minute or so the bot takes
-what's waiting, runs add-run, publishes, writes the report back for the
-app, and tells the rooms with "runs" on, like a synced run.
+dwp-api (live/app_uploads.py), which tells the bot over MQTT (api_link.py,
+live/API.md); the bot takes it, fetches the GPX, runs add-run, publishes,
+reports back for the app, and tells the rooms with "runs" on, like a
+synced run.
 
 The app can change an upload's foil and board at any time. The bot
 imports with the gear the upload has when it takes it; a change made
-while it's importing or after is listed by dwp-api (regear), and the bot
-puts it on the run, the way !foil and !board do.
+while it's importing or after comes as a done upload with newer gear,
+and the bot puts it on the run, the way !foil and !board do.
 
-Needs DWP_API_TOKEN_FILE, like app_people.py.
+Needs DWP_API_TOKEN_FILE for the GPX fetch, like app_people.py.
 """
 
+import json
 import os
 import tempfile
 import urllib.error
 import urllib.request
 
-from app_people import API, Trouble, _call
+from app_people import API, Trouble
 from common import DWP_DB_DIR, achievements, escape, latest, log, run, runs, sql_str, summary, tail
 from importing import SYNC_LOCK, add_run_cmd, foil_lookup_failed, publish_timed, unspecified
 from run_edits import resolve_gear
@@ -32,16 +34,12 @@ def enabled():
 
 def _gpx(uid):
     token = open(os.environ["DWP_API_TOKEN_FILE"]).read().strip()
-    req = urllib.request.Request(f"{API}/v1/uploads/{uid}/gpx", headers={"Authorization": f"Bearer {token}"})
+    req = urllib.request.Request(f"{API}/backend/uploads/{uid}/gpx", headers={"Authorization": f"Bearer {token}"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.read()
     except (urllib.error.URLError, OSError) as e:
         raise Trouble(f"can't fetch the GPX: {e}") from e
-
-
-def _move(uid, state, report=None):
-    return _call(f"/v1/uploads/{uid}", {"state": state, **({"report": report} if report is not None else {})})
 
 
 def import_upload(u, tmp):
@@ -78,25 +76,57 @@ def import_upload(u, tmp):
     return "done", report, (room_text, room_html)
 
 
-def process(broadcast):
-    """Import everything waiting; broadcast(content) tells the rooms."""
-    try:
-        waiting = _call("/v1/uploads")["uploads"]
-    except Trouble as e:
-        log(f"phone uploads: {e}")
-        return
-    for u in waiting:
-        uid = u["id"]
+class Uploads:
+    """The bot's half of an upload's state machine, driven by dwp-api's
+    upload messages (api_link.py): a queued one is taken, an importing one
+    the bot took is imported, a done one with newer gear gets it. Which
+    uploads this bot took, and which it finished, is kept in a state file,
+    so a restart neither imports twice nor leaves one hanging: an importing
+    upload the bot didn't take (or took before a restart) is reported
+    interrupted."""
+
+    KEEP = 200  # finished ids remembered, against a late resend
+
+    def __init__(self, path, command, broadcast):
+        self.path, self.command, self.broadcast = path, command, broadcast
         try:
-            if u["state"] == "importing":  # taken long ago and never finished
-                _move(uid, "failed", {"why": INTERRUPTED})
-                continue
-            took = _move(uid, "importing")
-            # The gear as it is now, in case the app changed it since the list.
-            u = {**u, "foil": took.get("foil", u["foil"]), "board": took.get("board", u["board"])}
-        except Trouble as e:
-            log(f"phone upload {uid}: {e}")
-            continue
+            with open(path) as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            st = {}
+        self.taking = set(st.get("taking", []))  # asked for importing, not yet started
+        self.finished = st.get("finished", [])
+        self.started = set()  # importing in this process
+
+    def save(self):
+        tmp = self.path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"taking": sorted(self.taking), "finished": self.finished[-self.KEEP:]}, f)
+        os.replace(tmp, self.path)
+
+    def on(self, msg):
+        u = msg["upload"]
+        uid, state = u["id"], u["state"]
+        if uid in self.finished and state in ("queued", "importing"):
+            return  # a resend from before we reported it
+        if state == "queued":
+            if uid not in self.taking:
+                self.taking.add(uid)
+                self.save()
+                self.command("upload", {"upload": uid, "state": "importing"})
+        elif state == "importing":
+            if uid in self.taking:
+                self.taking.discard(uid)
+                self.started.add(uid)
+                self.save()
+                self.run(u)
+            elif uid not in self.started:  # taken before a restart, never finished
+                self.finish(uid, "failed", {"why": INTERRUPTED})
+        elif state == "done" and u["seq"] > u["done"]:
+            regear([u], self.command)
+
+    def run(self, u):
+        uid = u["id"]
         log(f"phone upload {uid}: {u['rider']} {u['name']} foil {u['foil']!r} board {u['board']!r}")
         try:
             with tempfile.TemporaryDirectory(prefix="dwp-upload-") as tmp:
@@ -104,22 +134,16 @@ def process(broadcast):
         except Exception as e:  # the app hears about it rather than waiting forever
             log(f"phone upload {uid} failed: {e!r}")
             state, report, said = "failed", {"why": f"the import broke: {e}"}, None
-        try:
-            _move(uid, state, report)
-        except Trouble as e:  # it stays importing, and comes back as interrupted
-            log(f"phone upload {uid}: couldn't report {state}: {e}")
+        self.finish(uid, state, report)
         if said:
-            broadcast({"msgtype": "m.notice", "body": said[0],
-                       "format": "org.matrix.custom.html", "formatted_body": said[1]})
-    # Gear the app changed on runs imported already (or just now, while
-    # they were importing).
-    try:
-        changes = _call("/v1/uploads").get("regear") or []
-    except Trouble as e:
-        log(f"phone uploads: {e}")
-        return
-    if changes:
-        regear(changes)
+            self.broadcast({"msgtype": "m.notice", "body": said[0],
+                            "format": "org.matrix.custom.html", "formatted_body": said[1]})
+
+    def finish(self, uid, state, report):
+        self.started.discard(uid)
+        self.finished.append(uid)
+        self.save()
+        self.command("upload", {"upload": uid, "state": state, "report": report})
 
 
 def _gear_sql(u):
@@ -137,7 +161,7 @@ def _gear_sql(u):
             f"and rider = {sql_str(u['rider'])};"), None
 
 
-def regear(changes):
+def regear(changes, command):
     """Put the app's gear changes on runs already imported, then publish
     once; each is reported back so the app stops showing it pending."""
     done = []
@@ -151,7 +175,7 @@ def regear(changes):
             if not ok:
                 why = f"couldn't change the run: {tail(out, 3)}"
         if why:
-            _gear_reply(u, why)
+            command("upload", {"upload": u["id"], "gear": u["seq"], "why": why})
         else:
             done.append(u)
     if not done:
@@ -160,11 +184,4 @@ def regear(changes):
     if failed:  # the change is in the database; the next publish shows it
         log(f"phone uploads: publish after gear changes failed: {failed}")
     for u in done:
-        _gear_reply(u, None)
-
-
-def _gear_reply(u, why):
-    try:
-        _call(f"/v1/uploads/{u['id']}", {"gear": u["seq"], "why": why})
-    except Trouble as e:  # listed again next time
-        log(f"phone upload {u['id']}: couldn't report its gear: {e}")
+        command("upload", {"upload": u["id"], "gear": u["seq"]})

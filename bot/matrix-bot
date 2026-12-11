@@ -140,12 +140,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(BOT_DIR), "live"))  # mqtt_weath
 sys.path.insert(0, DB_DIR)  # dwp_publish, shared with publish and add-run
 import dwp_publish  # noqa: E402
 import spectrum_svg  # noqa: E402
-from mqtt_weather import API_KINDS, API_TOPICS, TOPICS as WEATHER_TOPICS, Weather, tides  # noqa: E402
+from mqtt_weather import TOPICS as WEATHER_TOPICS, Weather, tides  # noqa: E402
 import run_alerts  # noqa: E402
 import sources  # noqa: E402
 import ask  # noqa: E402
 import forecast  # noqa: E402
 import importing  # noqa: E402
+import api_link  # noqa: E402
 import app_people  # noqa: E402
 import live_runs  # noqa: E402
 import phone_uploads  # noqa: E402
@@ -162,7 +163,6 @@ WATCH_EVERY = 2 * 60  # how often the bot checks its data sources (sources.py)
 WATCH_GRACE = 10 * 60  # after starting, so the live feed has a chance to arrive
 SYNC_HOURS = (16, 18, 23)  # Hawaii hours the bot syncs every Drive by itself
 G = 9.80665  # for the kJ shares, as in web/lib/components/spectral-partitions.js
-UPLOAD_EVERY = 30  # seconds between looks for phone app uploads, without MQTT
 PENDING_TTL = 30 * 60  # how long an uncaptioned GPX waits for its foil
 RETRY_TTL = 24 * 3600  # how long a GPX that failed to import waits for !retry
 ASK_TTL = 24 * 3600  # how long an !ask change waits for a room admin's ✅
@@ -526,10 +526,6 @@ def when(epoch):
 
 WEATHER = None  # a Weather once main starts it: live readings over MQTT
 
-
-def nudged():
-    """Whether dwp-api's MQTT nudges drive the bot's looks at it."""
-    return WEATHER is not None and API_TOPICS[0] in WEATHER.topics
 LIVE_KEY = "live/wind.json"  # outside publish's prefixes, so orphans leaves it be
 LIVE_EVERY = 30  # at most one write of it per this many seconds
 LIVE_HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
@@ -1170,27 +1166,49 @@ class Bot:
             if self.on(room, key):
                 self.mx.send(room, content)
 
-    def link_requests(self, force=False):
-        """Post each name an app claims to the main room, and settle the
-        ones that were answered or expired (app_people.Requests). With
-        MQTT, only when dwp-api nudges "people" or a request expires."""
-        if not app_people.enabled():
-            return
-        if not hasattr(self, "requests"):
-            self.requests = app_people.Requests(os.path.join(self.args.state_dir, "link-requests.json"))
-        if nudged() and not force:
-            if not WEATHER.nudges("people") and time.time() < self.requests.due():
-                return
-            force = True
+    def start_api(self, host, port):
+        """dwp-api's work over MQTT (api_link.py, live/API.md): link
+        requests, phone uploads, app exports and live runs, as dwp-api sends
+        them; nothing is polled."""
+        self.requests = app_people.Requests(os.path.join(self.args.state_dir, "link-requests.json"))
+        self.api_lock = threading.RLock()  # the requests, between the API thread and the room's
+        handlers = {"person": self.on_person,
+                    "live": lambda msg: self.starts.on(msg, lambda content: self.broadcast(content, "live"))}
+        self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
+        self.api = api_link.ApiLink(host, port, self.args.state_dir, handlers, log=log)
+        uploads = phone_uploads.Uploads(os.path.join(self.args.state_dir, "app-uploads.json"), self.api.command,
+                                        lambda content: self.broadcast(content, "runs"))
+        handlers["upload"] = uploads.on
+        if self.args.export_upload and self.args.export_link:
+            exports = app_exports.Exports(os.path.join(self.args.state_dir, "app-exports.json"), self.api.command,
+                                          self.args.export_upload, self.args.export_link, self.tmp)
+            handlers["export"] = exports.on
+        self.api.handlers.update(handlers)
+        self.api.start()
+
+    def on_person(self, msg):
         room = self.rooms[0]
-        self.requests.check(lambda text: self.mx.notice(room, text),
-                            lambda mid, text: self.mx.edit(room, mid, text), force=force)
+        with self.api_lock:
+            self.requests.on_person(msg["person"], lambda text: self.mx.notice(room, text),
+                                    lambda mid, text: self.mx.edit(room, mid, text))
+
+    def expire_requests(self):
+        """Say so on link requests nobody answered in 24 h."""
+        if not hasattr(self, "requests"):
+            return
+        room = self.rooms[0]
+        with self.api_lock:
+            self.requests.expire(lambda mid, text: self.mx.edit(room, mid, text))
 
     def request_for(self, room, event_id):
         reqs = getattr(self, "requests", None)
         return room == self.rooms[0] and reqs is not None and event_id in reqs.open
 
     def answer_request(self, room, ev):
+        with getattr(self, "api_lock", threading.RLock()):
+            return self._answer_request(room, ev)
+
+    def _answer_request(self, room, ev):
         """A reply to a link request: a rider, or "new <name>", from a room
         admin. Whether ev was one."""
         c = ev.get("content", {})
@@ -1210,18 +1228,11 @@ class Bot:
         """Link, or ask before adding a new rider, or say what's wrong."""
         kind, what = self.requests.plan(target, words, self.riders())
         if kind == "link":
-            self.mx.notice(room, self.requests.link(target, what, sender), reply_to=reply_to)
-            self.settle_requests()
+            self.mx.notice(room, self.requests.link(target, what, sender, self.api.command), reply_to=reply_to)
         elif kind == "new":
             self.requests.ask_new(target, what, lambda text: self.mx.notice(room, text, reply_to=target))
         else:
             self.mx.notice(room, what, reply_to=reply_to)
-
-    def settle_requests(self):
-        try:
-            self.link_requests(force=True)  # edit the request to say how it ended
-        except Exception as e:
-            log(f"link requests failed: {e!r}")
 
     def add_rider(self, name):
         """A riders row for a new rider; an error string, or None."""
@@ -1230,6 +1241,10 @@ class Bot:
         return None if ok else tail(out)
 
     def deny_request(self, room, ev):
+        with getattr(self, "api_lock", threading.RLock()):
+            return self._deny_request(room, ev)
+
+    def _deny_request(self, room, ev):
         """Reactions on link requests and their new-rider questions: a room
         admin's ✅ on a request takes the name it asked for (asking first if
         that's a new rider), 👎 refuses it; ✅ on the question adds the
@@ -1247,61 +1262,18 @@ class Bot:
             del reqs.confirms[target]
             reqs.save()
             if approves(key) and confirm["req"] in reqs.open:
-                self.mx.notice(room, reqs.link(confirm["req"], confirm["name"], ev["sender"], self.add_rider),
-                               reply_to=target)
-                self.settle_requests()
+                self.mx.notice(room, reqs.link(confirm["req"], confirm["name"], ev["sender"], self.api.command,
+                                               self.add_rider), reply_to=target)
             elif not approves(key):
                 self.mx.notice(room, f"OK, not adding {confirm['name']}.", reply_to=target)
             return True
         if approves(key):
             self.act_on_request(room, target, [reqs.open[target]["claim"]], ev["sender"], target)
         else:
-            trouble = reqs.deny(target, ev["sender"])
+            trouble = reqs.deny(target, ev["sender"], self.api.command)
             if trouble:
                 self.mx.notice(room, trouble, reply_to=target)
-            self.settle_requests()
         return True
-
-    def phone_uploads(self):
-        """Import GPX files shared to the phone app (phone_uploads.py) and
-        announce runs starting with live tracking (live_runs.py), in the
-        background. With MQTT, only what dwp-api nudged (a start, an end,
-        a quiet end, a message); without, everything every UPLOAD_EVERY
-        seconds."""
-        if not phone_uploads.enabled():
-            return
-        if getattr(self, "uploading", None) and self.uploading.is_alive():
-            return  # nudges wait for the next time round
-        if not hasattr(self, "starts"):
-            self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
-        if nudged():
-            kinds = WEATHER.nudges("uploads", "exports", "live")  # dwp-api nudges a quiet end too
-            if not kinds:
-                return
-        else:
-            if time.monotonic() - getattr(self, "uploads_at", -UPLOAD_EVERY) < UPLOAD_EVERY:
-                return
-            self.uploads_at = time.monotonic()
-            kinds = {"uploads": [None], "exports": [None], "live": [None]}
-
-        def work():
-            if "live" in kinds:
-                try:
-                    self.starts.apply(kinds["live"], lambda content: self.broadcast(content, "live"))
-                except Exception as e:
-                    log(f"live runs failed: {e!r}")
-            if "uploads" in kinds:
-                try:
-                    phone_uploads.process(lambda content: self.broadcast(content, "runs"))
-                except Exception as e:
-                    log(f"phone uploads failed: {e!r}")
-            if "exports" in kinds and self.args.export_upload and self.args.export_link:
-                try:
-                    app_exports.process(self.args.export_upload, self.args.export_link, self.tmp)
-                except Exception as e:
-                    log(f"app exports failed: {e!r}")
-        self.uploading = threading.Thread(target=work, name="phone-uploads", daemon=True)
-        self.uploading.start()
 
     def announce_ratings(self):
         """Tell the room when a run's getting good (see run_alerts.py), as
@@ -1476,7 +1448,14 @@ class Bot:
                 self.mx.notice(room, "Only room admins can see or change the apps' people.", reply_to=eid)
             else:
                 words = text.split()
-                self.mx.notice(room, app_people.command(words[0], words[1:], self.riders()), reply_to=eid)
+                api = getattr(self, "api", None)
+                if api is None and words[0] != "!people":
+                    self.mx.notice(room, "❌ I'm not connected to dwp-api (MQTT).", reply_to=eid)
+                    return
+                said = app_people.command(words[0], words[1:], self.riders(), api and api.command,
+                                          lambda t: self.mx.notice(room, t, reply_to=eid))
+                if said:
+                    self.mx.notice(room, said, reply_to=eid)
             return
         if not rider:
             if text.split()[:1] and text.split()[0] in RIDER_COMMANDS:
@@ -2046,7 +2025,7 @@ def main(argv=None):
     if args.mqtt:
         global WEATHER
         host, _, port = args.mqtt.partition(":")
-        WEATHER = Weather(host, int(port or 1883), topics=WEATHER_TOPICS + API_TOPICS)
+        WEATHER = Weather(host, int(port or 1883), topics=WEATHER_TOPICS)
         try:
             seed_weather(WEATHER)
         except Exception as e:  # live wind without history beats none
@@ -2054,6 +2033,8 @@ def main(argv=None):
         WEATHER.start()
         if args.live:
             threading.Thread(target=write_live, args=(WEATHER,), name="live", daemon=True).start()
+        if app_people.enabled():
+            bot.start_api(host, int(port or 1883))
 
     me = mx.call("GET", "/_matrix/client/v3/account/whoami")["user_id"]
     bot.rider_of(me)  # loads riders.matrix
@@ -2130,13 +2111,9 @@ def main(argv=None):
         except Exception as e:
             log(f"scheduled sync failed: {e!r}")
         try:
-            bot.link_requests()
+            bot.expire_requests()
         except Exception as e:
             log(f"link requests failed: {e!r}")
-        try:
-            bot.phone_uploads()
-        except Exception as e:
-            log(f"phone uploads failed: {e!r}")
         try:
             bot.refresh_status()
         except Exception as e:  # the pinned conditions are nice to have

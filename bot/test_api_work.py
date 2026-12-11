@@ -1,0 +1,111 @@
+"""The bot's work from dwp-api's messages (api_link.py): uploads, exports,
+link requests.  cd bot && python3 -m unittest test_api_work.py"""
+
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import app_exports  # noqa: E402
+import app_people  # noqa: E402
+import phone_uploads  # noqa: E402
+
+
+def upload(state, **kw):
+    return {"id": "x", "upload": {"id": "u1", "person": "p", "rider": "dustin", "name": "r.gpx", "foil": "F4",
+                                  "board": "Gator", "state": state, "taken": None, "report": None, "seq": 0,
+                                  "done": 0, "run": None, **kw}}
+
+
+class Work(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.commands, self.posts = [], []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def command(self, kind, body, on_result=None):
+        self.commands.append((kind, body))
+
+
+class UploadsTest(Work):
+    def uploads(self):
+        return phone_uploads.Uploads(os.path.join(self.dir.name, "u.json"), self.command, self.posts.append)
+
+    def test_take_import_report_once(self):
+        u = self.uploads()
+        u.on(upload("queued"))
+        u.on(upload("queued"))  # a resend
+        self.assertEqual(self.commands, [("upload", {"upload": "u1", "state": "importing"})])
+        with mock.patch.object(phone_uploads, "import_upload",
+                               return_value=("done", {"text": "ok"}, ("t", "<b>t</b>"))) as imp:
+            u.on(upload("importing"))
+            u.on(upload("importing"))  # a resend: not imported twice
+        self.assertEqual(imp.call_count, 1)
+        self.assertEqual(self.commands[1], ("upload", {"upload": "u1", "state": "done", "report": {"text": "ok"}}))
+        self.assertEqual(len(self.posts), 1)
+        self.uploads().on(upload("queued"))  # after a restart, a late resend
+        self.assertEqual(len(self.commands), 2)
+
+    def test_taken_before_a_restart_is_interrupted(self):
+        self.uploads().on(upload("importing"))
+        self.assertEqual(self.commands, [("upload", {"upload": "u1", "state": "failed",
+                                                     "report": {"why": phone_uploads.INTERRUPTED}})])
+
+    def test_asked_before_a_restart_still_imports(self):
+        self.uploads().on(upload("queued"))
+        with mock.patch.object(phone_uploads, "import_upload", return_value=("done", {}, None)) as imp:
+            self.uploads().on(upload("importing"))
+        self.assertEqual(imp.call_count, 1)
+
+    def test_new_gear(self):
+        with mock.patch.object(phone_uploads, "regear") as rg:
+            self.uploads().on(upload("done", seq=2, done=1, run=7))
+            self.uploads().on(upload("done", seq=2, done=2, run=7))
+        self.assertEqual(rg.call_count, 1)
+
+
+class ExportsTest(Work):
+    def test_take_build_report(self):
+        x = app_exports.Exports(os.path.join(self.dir.name, "x.json"), self.command, "up", "link")
+        msg = {"id": "m", "export": {"id": "e1", "rider": "dustin", "state": "queued"}}
+        x.on(msg)
+        with mock.patch.object(app_exports, "build", return_value={"url": "https://x", "expires": 1, "runs": 2,
+                                                                   "size": 3}):
+            x.on({"id": "m", "export": {"id": "e1", "rider": "dustin", "state": "building"}})
+        self.assertEqual(self.commands, [("export", {"export": "e1", "state": "building"}),
+                                         ("export", {"export": "e1", "state": "done", "url": "https://x",
+                                                     "expires": 1, "runs": 2, "size": 3})])
+
+
+class RequestsTest(Work):
+    def test_claim_posted_once_then_settled(self):
+        r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
+        edits = []
+        post = lambda text: self.posts.append(text) or f"$m{len(self.posts)}"  # noqa: E731
+        p = {"person": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00", "n": 3,
+             "last": None, "rider": None}
+        r.on_person(p, post, lambda mid, t: edits.append((mid, t)))
+        r.on_person(p, post, lambda mid, t: edits.append((mid, t)))
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(r.link("$m1", "walter", "@d", self.command), "✅ abcdef01 is walter.")
+        self.assertEqual(self.commands, [("people", {"person": "abcdef0123", "action": "link", "rider": "walter"})])
+        r.on_person({**p, "claim": None, "rider": "walter"}, post, lambda mid, t: edits.append((mid, t)))
+        self.assertEqual(edits, [("$m1", "📱 Device abcdef01 asked to be walter. ✅ Linked to walter by @d.")])
+        self.assertEqual(r.open, {})
+
+    def test_expires(self):
+        r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
+        r.open["$m"] = {"person": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}
+        edits = []
+        r.expire(lambda mid, t: edits.append(mid), now=1_000_000_000)
+        self.assertEqual(edits, [])
+        r.expire(lambda mid, t: edits.append(mid), now=3_000_000_000)
+        self.assertEqual((edits, r.open), (["$m"], {}))
+
+
+if __name__ == "__main__":
+    unittest.main()

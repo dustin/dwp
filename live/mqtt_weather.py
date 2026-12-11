@@ -96,11 +96,9 @@ RATING_TOPICS = ("conditions/rating", "weather/conditions/rating")
 #  "scattered whitecaps" | "many whitecaps", "shorebreak": "none" | "small" |
 #  "big", "daylight": true, "image": optional URL of the frame}
 CAM_TOPICS = ("weather/conditions/+",)
-# dwp-api's nudges (live/api_nudge.py), for the bot only: dwp/api/<kind>
-# when something it acts on changed, so it asks then instead of polling.
-API_TOPICS = ("dwp/api/+",)
-API_KINDS = ("uploads", "exports", "people", "live")
-NUDGE_KEPT = 200  # unacted nudges kept per kind: more than a slow drainer will lose
+# dwp-api's messages to the bot have their own client now (bot/api_link.py);
+# this one dropped them, and unsubscribes the session it kept for them.
+OLD_TOPICS = ("dwp/api/+",)
 TOPICS = ("weather/+",) + RATING_TOPICS + CAM_TOPICS  # Weather's default
 GO, TIE = 1.5, 0.4  # the rec node's: a side worth going, and too close to call
 
@@ -131,7 +129,6 @@ class Weather:
         self.rating = None  # the latest rating message, as published
         self.cams = {}  # site -> the latest cam reading, with "t" when it arrived
         self.motion = {}  # site -> the latest cam water-motion reading, likewise
-        self.api = {}  # dwp-api nudge kind -> the facts of its unacted nudges, oldest first
 
     def start(self):
         threading.Thread(target=self.run, name="mqtt", daemon=True).start()
@@ -153,8 +150,7 @@ class Weather:
     def listen(self):
         with socket.create_connection((self.host, self.port), timeout=KEEPALIVE / 2) as s:
             # Clean session off and a stable client id: the broker keeps our
-            # subscriptions and queues QoS 1 messages for us while away,
-            # rather than dropping what a nudge carried.
+            # subscriptions and queues QoS 1 messages for us while away.
             s.sendall(_packet(0x10, _str("MQTT") + bytes([4, CLIENT_FLAGS]) +
                               struct.pack(">H", KEEPALIVE) + _str(CLIENT)))
             kind, body = _next(s)
@@ -162,9 +158,8 @@ class Weather:
                 raise ConnectionError(f"connect refused ({body[1:2].hex()})")
             s.sendall(_packet(0x82, struct.pack(">H", 1) +
                               b"".join(_str(t) + b"\1" for t in self.topics)))
+            s.sendall(_packet(0xA2, struct.pack(">H", 2) + b"".join(_str(t) for t in OLD_TOPICS)))
             log(f"subscribed to {', '.join(self.topics)} on {self.host}")
-            if any(t in API_TOPICS for t in self.topics):
-                self.nudged(*API_KINDS)  # whatever was missed while not connected
             heard = time.time()
             while True:
                 try:
@@ -186,29 +181,9 @@ class Weather:
                         s.sendall(_packet(0x40, struct.pack(">H", pid)))
                     self.take(topic, rest)
 
-    def nudged(self, *kinds, facts=None):
-        with self.lock:
-            for k in kinds:
-                got = self.api.setdefault(k, [])
-                got.append(facts)
-                del got[:-NUDGE_KEPT]  # a drainer that fell behind keeps the newest
-
-    def nudges(self, *kinds):
-        """The nudges for kinds since the last call, cleared: a list of facts
-        per kind, oldest first. A None in one is a nudge that carried no
-        facts, so there is nothing to act on but the kind itself."""
-        with self.lock:
-            return {k: self.api.pop(k) for k in self.api.keys() & set(kinds)}
-
     def take(self, topic, payload):
         if topic.startswith("dwp/api/"):
-            kind = topic.rsplit("/", 1)[-1]
-            try:
-                facts = json.loads(payload)
-            except ValueError:
-                facts = None
-            self.nudged(kind, facts=facts)
-            return
+            return  # queued for the old subscription before it went
         if topic in RATING_TOPICS:
             try:
                 m = json.loads(payload)

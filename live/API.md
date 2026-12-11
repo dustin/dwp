@@ -130,9 +130,9 @@ The bot's only HTTP left is on demand, never polling: `GET
 
 ## Migration from `/v1`
 
-The old flat `/v1` routes keep working until the app builds that use the new
-paths are out; then they go. Until the bot moves to MQTT, its `/v1` token
-routes stay too.
+The old flat `/v1` app and sync routes keep working until the app builds
+and the sync that use the new paths are out; then they go. The bot's `/v1`
+routes are gone: it's on MQTT.
 
 | `/v1` route | New |
 |-------------|-----|
@@ -143,10 +143,11 @@ routes stay too.
 | `POST /v1/uploads`, `/v1/uploads/gear` | `/app/uploads`, `/app/uploads/gear` |
 | `POST /v1/uploads/status`, `/v1/exports/status` | gone: `state` in every reply |
 | `POST /v1/push`, `/v1/exports`, `/v1/health/extras` | `/app/push`, `/app/exports`, `/app/health-extras` |
-| `GET /v1/events`, `/v1/health/extras`, `/v1/people` (sync) | `GET /backend/sync` |
-| `GET /v1/uploads/<id>/gpx` | `GET /backend/uploads/<id>/gpx` |
+| `GET /v1/events`, `/v1/health/extras` (sync) | `GET /backend/sync` |
+| `GET /v1/uploads/<id>/gpx` | gone: `GET /backend/uploads/<id>/gpx` |
 | `POST /v1/live/replay` | `POST /backend/live/replay` |
-| `GET /v1/uploads`, `/v1/exports`, `/v1/live/started`, `/v1/live/messages`, `/v1/people` (bot) | MQTT `dwp/api/*` |
-| `POST /v1/people`, `/v1/uploads/<id>`, `/v1/exports/<id>` | MQTT `dwp/bot/*` |
+| `GET /v1/uploads`, `/v1/exports`, `/v1/live/started`, `/v1/live/messages` (bot) | gone: MQTT `dwp/api/*` |
+| `POST /v1/people`, `/v1/uploads/<id>`, `/v1/exports/<id>` (bot) | gone: MQTT `dwp/bot/*` |
+| `GET /v1/people` | sync: `GET /backend/sync`; `!people`: `GET /backend/people` |
 | `GET /v1/uploads?state=trial`, trial uploads | gone |
 | tokenless reads listener (`--reads-listen`) | gone: pitrick sends the token |

@@ -1,5 +1,5 @@
 """Room admins' commands for the apps' people (devices), through dwp-api
-(live/dwp-api, /v1/people): who's been saying they're going, linking a
+(live/API.md): who's been saying they're going, linking a
 device to a rider, hiding one from the public counts.
 
     !people [days]               people with events or changes in the last
@@ -16,10 +16,10 @@ Link requests (Requests): each name an app claims is posted to the main
 room as its own message. A room admin replies with a rider to link it,
 "new <name>" to add a new rider, reacts ✅ to take the name asked for, or
 👎 to refuse it. Adding a new rider asks once more (a ✅ on the bot's ➕
-question); dwp-api expires it after 24 h. The message is edited to say how
-it ended. Needs
-DWP_API_TOKEN_FILE (dwp-api's bearer token); DWP_API is the server
-(default https://api.downwind.pro, or the tailnet reads listener).
+question); requests expire after 24 h. The message is edited to say how it
+ended. Claims arrive, and links and refusals go, over MQTT (api_link.py);
+!people reads GET /backend/people, which needs DWP_API_TOKEN_FILE (dwp-api's
+bearer token); DWP_API is the server (default https://api.downwind.pro).
 """
 
 import json
@@ -88,14 +88,15 @@ def people_text(words):
         days = float(words[0]) if words else 7
     except ValueError:
         return "!people takes a number of days, like !people 30"
-    people = _call(f"/v1/people?days={days:g}")["people"]
+    people = _call(f"/backend/people?days={days:g}")["people"]
     if not people:
         return f"Nobody in the apps in the last {days:g} days."
     return "\n".join(describe(p) for p in people)
 
 
-def change_text(cmd, words, riders):
-    """Run !link and friends; returns the reply."""
+def change_text(cmd, words, riders, send, reply):
+    """Run !link and friends: send(kind, body, on_result) the command to
+    dwp-api, and reply(text) once it answers. Returns a reply now, or None."""
     action = ACTIONS[cmd]
     if not words or (action == "link" and len(words) != 2) or (action not in ("link", "hide") and len(words) != 1):
         return f"Use {USAGE[action]} (the person is 4+ characters of a hash from !people)."
@@ -107,23 +108,29 @@ def change_text(cmd, words, riders):
         body["rider"] = rider
     if action == "hide" and len(words) > 1:
         body["note"] = " ".join(words[1:])
-    p = _call("/v1/people", body)
-    done = {"link": f"now {p['rider']}", "unlink": "unlinked", "refuse": "claim refused",
+    done = {"link": f"now {body.get('rider')}", "unlink": "unlinked", "refuse": "claim refused",
             "hide": "hidden from the counts", "unhide": "counted again"}[action]
-    return f"✅ {p['person'][:8]} {done}; the apps catch up within a minute.\n{describe(p)}"
+
+    def answered(r):
+        if r.get("ok"):
+            reply(f"✅ {r['value']['person'][:8]} {done}; the apps catch up within a minute.")
+        else:
+            reply(f"❌ {r.get('why')}")
+    send("people", body, answered)
+    return None
 
 
-def command(cmd, words, riders):
-    """The reply to a people command, problems included."""
+def command(cmd, words, riders, send, reply):
+    """A people command: the reply now (or None), and later replies through
+    reply(text). Problems are replies too."""
     try:
-        return people_text(words) if cmd == "!people" else change_text(cmd, words, riders)
+        return people_text(words) if cmd == "!people" else change_text(cmd, words, riders, send, reply)
     except Trouble as e:
         return f"❌ {e}"
 
 
 # --- Link requests ---------------------------------------------------------
 
-REQUESTS_EVERY = 60  # seconds between looks for new claims
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,19}$")
 DENY = {"👎", "❌", "🚫"}
 
@@ -182,7 +189,6 @@ class Requests:
             state = {}
         self.open = state.get("open", {})
         self.confirms = state.get("confirms", {})
-        self.at = -REQUESTS_EVERY
 
     def save(self):
         tmp = self.path + ".tmp"
@@ -190,36 +196,39 @@ class Requests:
             json.dump({"open": self.open, "confirms": self.confirms}, f)
         os.replace(tmp, self.path)
 
-    def due(self):
-        """When the oldest open request expires (dwp-api expires it lazily,
-        on the next look), or inf."""
-        def expires(req):
-            try:
-                return (datetime.fromisoformat(req["claimed"]) + timedelta(hours=24)).timestamp() + 60
-            except (KeyError, TypeError, ValueError):
-                return 0
-        return min((expires(r) for r in self.open.values()), default=float("inf"))
-
-    def check(self, post, edit, force=False):
-        """Post new claims and settle finished ones; post(text) returns the
-        message id, edit(message id, text) rewrites it. At most every
-        REQUESTS_EVERY seconds unless forced."""
-        if not force and time.monotonic() - self.at < REQUESTS_EVERY:
-            return
-        self.at = time.monotonic()
-        people = {p["person"]: p for p in _call("/v1/people?days=3")["people"]}
+    def on_person(self, p, post, edit):
+        """A person as dwp-api now has it (its person message): post a new
+        claim, settle a request it answers. post(text) returns the message
+        id, edit(message id, text) rewrites it."""
         for mid, req in list(self.open.items()):
-            text = outcome_text(req, people.get(req["person"]), req.get("by"))
+            if req["person"] != p["person"]:
+                continue
+            text = outcome_text(req, p, req.get("by"))
             if text:
                 edit(mid, text)
                 del self.open[mid]
         self.confirms = {q: c for q, c in self.confirms.items() if c["req"] in self.open}
         asked = {(r["person"], r["claimed"]) for r in self.open.values()}
-        for p in people.values():
-            if p.get("claim") and (p["person"], p["claimed"]) not in asked:
-                mid = post(request_text(p))
-                if mid:
-                    self.open[mid] = {"person": p["person"], "claim": p["claim"], "claimed": p["claimed"]}
+        if p.get("claim") and (p["person"], p["claimed"]) not in asked:
+            mid = post(request_text(p))
+            if mid:
+                self.open[mid] = {"person": p["person"], "claim": p["claim"], "claimed": p["claimed"]}
+        self.save()
+
+    def expire(self, edit, now=None):
+        """Edit the requests past 24 h (dwp-api expires them too, by the
+        same clock, the next time it's asked)."""
+        now = now if now is not None else time.time()
+        for mid, req in list(self.open.items()):
+            try:
+                ends = (datetime.fromisoformat(req["claimed"]) + timedelta(hours=24)).timestamp()
+            except (KeyError, TypeError, ValueError):
+                ends = 0
+            if ends <= now:
+                edit(mid, f"📱 Device {req['person'][:8]} asked to be {req['claim']}. ⌛ Expired: "
+                          "nobody answered in 24 h.")
+                del self.open[mid]
+        self.confirms = {q: c for q, c in self.confirms.items() if c["req"] in self.open}
         self.save()
 
     def plan(self, mid, words, riders):
@@ -248,10 +257,11 @@ class Requests:
             self.confirms[qid] = {"req": mid, "name": name}
             self.save()
 
-    def link(self, mid, name, sender, add_rider=None):
+    def link(self, mid, name, sender, send, add_rider=None):
         """Link request mid's device to rider name, adding the rider first
         when add_rider is given (it returns an error string or None).
-        Returns the bot's reply."""
+        send(kind, body) sends dwp-api the command; the request is settled
+        by the person message that follows. Returns the bot's reply."""
         req = self.open[mid]
         note = ""
         if add_rider:
@@ -259,22 +269,14 @@ class Requests:
             if trouble:
                 return f"❌ couldn't add {name}: {trouble}"
             note = f" Their page is {name}.downwind.pro after the next publish."
-        try:
-            _call("/v1/people", {"person": req["person"], "action": "link", "rider": name})
-        except Trouble as e:
-            return f"❌ {e}"
+        send("people", {"person": req["person"], "action": "link", "rider": name})
         req["by"] = sender
-        self.at = -REQUESTS_EVERY  # settle it on the next look
         self.save()
         return f"✅ {req['person'][:8]} is {name}." + note
 
-    def deny(self, mid, sender):
+    def deny(self, mid, sender, send):
         req = self.open[mid]
-        try:
-            _call("/v1/people", {"person": req["person"], "action": "refuse"})
-        except Trouble as e:
-            return f"❌ {e}"
+        send("people", {"person": req["person"], "action": "refuse"})
         req["by"] = sender
-        self.at = -REQUESTS_EVERY
         self.save()
         return None

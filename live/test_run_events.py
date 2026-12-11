@@ -303,14 +303,9 @@ class ServerTest(unittest.TestCase):
                                                                   method="POST"))
                 self.assertEqual(e.exception.code, 405)
                 pa = rv.person_of(a.key)[0]
-                change = json.dumps({"person": pa[:6], "action": "link", "rider": "dustin"}).encode()
-                for url, headers, code in ((reads, {}, 401), (base, {"Authorization": "Bearer nope"}, 401)):
-                    with self.assertRaises(urllib.error.HTTPError) as e:
-                        urllib.request.urlopen(urllib.request.Request(url + "/people", change, headers, method="POST"))
-                    self.assertEqual(e.exception.code, code)
-                got = json.load(urllib.request.urlopen(urllib.request.Request(
-                    reads + "/people", change, {"Authorization": "Bearer sekrit"}, method="POST")))
-                self.assertEqual((got["person"], got["rider"]), (pa, "dustin"))
+                db = rv.connect(os.path.join(d, "e.sqlite"))  # the bot's !link comes over MQTT (test_api_bus.py)
+                rv.change(db, pa[:6], "link", "dustin")
+                db.close()
                 listed = json.load(urllib.request.urlopen(reads + "/people?days=1"))["people"]
                 self.assertEqual([(p["person"], p["rider"], p["n"]) for p in listed], [(pa, "dustin", 1)])
                 with self.assertRaises(urllib.error.HTTPError) as e:

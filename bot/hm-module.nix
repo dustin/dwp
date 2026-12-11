@@ -13,7 +13,7 @@
 #   };
 #
 # bot/matrix-bot, and the db/ commands it runs (add-run, publish,
-# drive-sync), come from this source (bot/, db/, live/mqtt_weather.py and web/lib/, which the
+# drive-sync), come from this source (bot/, db/, live/mqtt_weather.py, live/mqtt_link.py and web/lib/, which the
 # import replies' achievements and !forecast read), so a dwp bump updates
 # the bot. Set checkout to run a dwp checkout's instead, where edits take
 # effect on the bot's next restart.
@@ -23,7 +23,7 @@ let
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.difference
-      (lib.fileset.unions [ ../bot ../live/mqtt_weather.py ../db ../web/lib ])
+      (lib.fileset.unions [ ../bot ../live/mqtt_weather.py ../live/mqtt_link.py ../db ../web/lib ])
       (lib.fileset.fileFilter (f: f.hasExt "pyc") ../.);
   };
   root = if cfg.checkout == null then "${src}" else cfg.checkout;

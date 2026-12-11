@@ -193,29 +193,21 @@ class ServerTest(unittest.TestCase):
                                                                                    method="POST")))
                 body, sig = upload(a)
                 self.assertEqual(post(base + "/uploads", body, {"X-Signature": sig})["state"], "queued")
+                gpx = f"http://127.0.0.1:{port}/backend/uploads/{UID}/gpx"
                 with self.assertRaises(urllib.error.HTTPError) as e:
-                    urllib.request.urlopen(base + "/uploads")
-                self.assertEqual(e.exception.code, 401)
-                self.assertEqual([u["id"] for u in json.load(urllib.request.urlopen(reads + "/uploads"))["uploads"]],
-                                 [UID])
-                self.assertEqual(urllib.request.urlopen(reads + f"/uploads/{UID}/gpx").read(), GPX)
-                move = json.dumps({"state": "importing"}).encode()
-                with self.assertRaises(urllib.error.HTTPError) as e:
-                    post(reads + f"/uploads/{UID}", move, {})
+                    urllib.request.urlopen(gpx)
                 self.assertEqual(e.exception.code, 401)
                 auth = {"Authorization": "Bearer sekrit"}
-                self.assertEqual(post(reads + f"/uploads/{UID}", move, auth)["state"], "importing")
-                done = json.dumps({"state": "done", "report": {"text": "ok"}}).encode()
-                post(reads + f"/uploads/{UID}", done, auth)
+                self.assertEqual(urllib.request.urlopen(urllib.request.Request(gpx, headers=auth)).read(), GPX)
+                db = rv.connect(dbp)  # the bot's moves come over MQTT (test_api_bus.py)
+                up.move(db, UID, "importing")
+                up.move(db, UID, "done", {"text": "ok"})
+                db.close()
                 st, sig = signed(a, {"ids": [UID]})
                 got = post(base + "/uploads/status", st, {"X-Signature": sig})["uploads"]
                 self.assertEqual([(u["state"], u["report"]) for u in got], [("done", {"text": "ok"})])
                 gb, gsig = signed(a, {"id": UID, "foil": "unspecified", "board": None})
                 self.assertTrue(post(base + "/uploads/gear", gb, {"X-Signature": gsig})["gearPending"])
-                listed = json.load(urllib.request.urlopen(reads + "/uploads"))
-                self.assertEqual((listed["uploads"], [g["seq"] for g in listed["regear"]]), ([], [1]))
-                ack = json.dumps({"gear": 1}).encode()
-                self.assertFalse(post(reads + f"/uploads/{UID}", ack, auth)["gearPending"])
                 with self.assertRaises(urllib.error.HTTPError) as e:
                     post(reads + "/uploads", body, {"X-Signature": sig})
                 self.assertEqual(e.exception.code, 405)
