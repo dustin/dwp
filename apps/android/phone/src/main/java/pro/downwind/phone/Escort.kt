@@ -46,7 +46,7 @@ import java.util.UUID
  * shore shares where they are, so riders and followers see them on the
  * live map, the radar and Who's out. Started from the live map; records
  * and uploads nothing. Every 10 s the points since the last batch that got
- * through go to POST /v1/live with `escort` {label (its name), for}, signed like
+ * through go to POST /app/live with `escort` {label (its name), for}, signed like
  * a run's. A foreground service (EscortService) keeps it going with the
  * screen off. Stops by itself after MAX_S, or when a run starts. Mirrors
  * apps/apple/Phone/Escort.swift.

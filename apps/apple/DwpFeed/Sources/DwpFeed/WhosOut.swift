@@ -1,12 +1,12 @@
 import Foundation
 
-// Who's out: the riders live now (dwp-api GET /v1/live, the follow page's
+// Who's out: the riders live now (dwp-api GET /public/live, the follow page's
 // data), how far and which way from here, and where along the coast
 // ("passing Ka'a"), from the beaches in db/beaches.kml (apps/apple/beaches-json
 // writes Resources/beaches.json). The watch app polls and draws it
 // (App/WhosOut.swift); this part is the data and the geometry.
 
-/// GET /v1/live: {now, riders: [{rider, session, spot, started, last, ended,
+/// GET /public/live: {now, riders: [{rider, session, spot, started, last, ended,
 /// points: [[t, lat, lon, spd, hr], ...], replay, message}]}. `replay` is
 /// null for a real run, else {of, started}: a run played again
 /// (dwp-live-replay), with the original's start. `message` is the rider's

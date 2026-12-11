@@ -307,9 +307,3 @@ extension Recorder: CLLocationManagerDelegate {
     }
 }
 
-enum RecordedRuns {
-    /// Like the watch's (RunUploads.trial): off since 2026-12-02 (Dustin),
-    /// so recorded runs import like any other upload. true keeps them on the
-    /// server for comparison only.
-    static let trial = false
-}

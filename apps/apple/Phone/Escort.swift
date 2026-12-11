@@ -6,7 +6,7 @@ import SwiftUI
 /// shore shares where they are, so riders and followers can see them on
 /// the live map, the radar and Who's out. Started from the live map; it
 /// records nothing and uploads nothing. Every 10 s the points since the
-/// last batch that got through go to POST /v1/live with `escort` {label
+/// last batch that got through go to POST /app/live with `escort` {label
 /// (its name), for}, signed like a run's; ones that don't get through go with
 /// the next. Location as the phone's run recorder gets it
 /// (CLLocationUpdate.liveUpdates under a CLBackgroundActivitySession), so

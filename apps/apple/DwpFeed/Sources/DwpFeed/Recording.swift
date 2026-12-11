@@ -437,9 +437,9 @@ extension Spot {
     }
 }
 
-// MARK: - Live batches (POST /v1/live)
+// MARK: - Live batches (POST /app/live)
 
-/// One point as dwp-api's /v1/live takes it: whole seconds, speed in m/s.
+/// One point as dwp-api's /app/live takes it: whole seconds, speed in m/s.
 public struct LivePoint: Codable, Sendable, Equatable {
     public var t: Int
     public var lat: Double
@@ -501,7 +501,7 @@ public struct LiveBody: Codable, Sendable {
 }
 
 /// A quick message sent from a live run (live/app_live.py): in a batch, and
-/// a rider's latest in GET /v1/live. t is epoch seconds.
+/// a rider's latest in GET /public/live. t is epoch seconds.
 public struct LiveMessage: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var t: Double

@@ -14,7 +14,7 @@ import Security
 @MainActor
 final class Runs: ObservableObject {
     static let shared = Runs()
-    static let api = URL(string: "https://api.downwind.pro/v1/events")!
+    static let api = AppAPI.app("events")
     /// Posted when this device's name turns linked: uploads held for it go.
     static let linked = Notification.Name("pro.downwind.linked")
 
@@ -63,16 +63,14 @@ final class Runs: ObservableObject {
         record(.going, run: run, at: at, now: now)
     }
 
-    /// A recording ended (#71): a run long enough at a spot is a went, for
-    /// the run I said I'd go to (as the server works it out from the live
-    /// session, which also covers a run with live off). Returns the run, for
-    /// the end screen's rating, or nil when there's nothing to rate.
+    /// A recording ended (#71): a run long enough at a spot is the run to
+    /// rate, the one I said I'd go to. Returns it for the end screen's
+    /// rating, or nil when there's nothing to rate. The went itself is the
+    /// server's, from the live session; it comes back in mine.
     @discardableResult
     func recorded(spot: Spot?, start: Date, end: Date) -> String? {
         guard let spot, end.timeIntervalSince(start) >= Self.wentAfter else { return nil }
-        let run = log.run(spot: spot, start: start)
-        if log.mine[run]?.outcome != .went { record(.went, run: run, now: end) }
-        return run
+        return log.run(spot: spot, start: start)
     }
 
     /// As the server's WENT_AFTER (live/run_events.py).
@@ -138,7 +136,7 @@ final class Runs: ObservableObject {
             case 200:
                 guard let ack = try? JSONDecoder().decode(Ack.self, from: data) else { return }
                 let wasLinked = log.account?.status == "linked"
-                log.heard(ack.account)
+                log.heard(ack.state.account)
                 if !wasLinked, log.account?.status == "linked" {
                     NotificationCenter.default.post(name: Self.linked, object: nil)
                 }
@@ -151,7 +149,7 @@ final class Runs: ObservableObject {
                     id.seq = issued
                     _ = id.save()
                 }
-                log.synced(ack.mine)
+                log.synced(ack.state.mine)
             case 400, 413:
                 log.refused(batch) // wrong in itself: resending won't help
             default:
@@ -167,8 +165,12 @@ final class Runs: ObservableObject {
 
     private struct Ack: Decodable {
         var acked: Int
-        var account: Account?
-        var mine: [RunState]?
+        var state: Mine
+
+        struct Mine: Decodable {
+            var account: Account?
+            var mine: [RunState]?
+        }
     }
 }
 

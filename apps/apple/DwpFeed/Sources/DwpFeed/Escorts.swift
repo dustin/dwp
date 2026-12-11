@@ -1,7 +1,7 @@
 import Foundation
 
 // Escorts (dwp #68): someone not riding, on a support boat say, sharing
-// their position from the phone app (live/app_live.py). GET /v1/live and a
+// their position from the phone app (live/app_live.py). GET /public/live and a
 // live batch's `near` reply list them apart from riders, under `escorts`.
 // Shown with an icon and a short tail: never a rider's colour or numbers.
 // For now everyone sees every escort; `for` (the riders they're with) is
@@ -132,7 +132,7 @@ extension LiveTrails {
     }
 }
 
-/// What an escort's batch says about it (POST /v1/live `escort`).
+/// What an escort's batch says about it (POST /app/live `escort`).
 public struct EscortInfo: Codable, Sendable, Equatable {
     /// The escort's name.
     public var label: String?

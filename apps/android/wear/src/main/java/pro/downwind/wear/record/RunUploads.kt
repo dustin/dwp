@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
+import pro.downwind.wear.AppApi
 import pro.downwind.wear.Pairing
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.GearName
@@ -22,7 +23,7 @@ import pro.downwind.wear.feed.RunRecord
 import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.UploadLog
 import pro.downwind.wear.feed.UploadState
-import pro.downwind.wear.feed.UploadStatus
+import pro.downwind.wear.feed.UploadReply
 import pro.downwind.wear.feed.UploadStatuses
 import pro.downwind.wear.feed.recJson
 import java.io.File
@@ -30,7 +31,7 @@ import java.io.File
 /**
  * Recorded runs on their way to downwind.pro (feed/Uploads.kt has the
  * states). At Stop the run's GPX is saved on the watch, then goes straight
- * to POST /v1/uploads, and a copy goes to the phone app when there is one
+ * to POST /app/uploads, and a copy goes to the phone app when there is one
  * (Pairing.sendRun: same id, so the server keeps one). Every
  * step is saved first and retried in the background: after Stop, when the
  * app opens, and on daytime complication updates. The GPX and journal stay
@@ -39,10 +40,8 @@ import java.io.File
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object RunUploads : RunSink {
-    const val API = "https://api.downwind.pro/v1/uploads"
+    val API = AppApi.app("uploads")
 
-    /** Recorded runs are imported for real (Dustin, 2026-12-03); true would keep them on the server for comparison only. */
-    const val TRIAL = false
     const val KEEP_DAYS = 7.0
 
     private lateinit var ctx: Context
@@ -82,7 +81,7 @@ object RunUploads : RunSink {
         }
         val u = Upload(
             id = id, fileName = rec.fileName, foil = rec.header.foil ?: GearName.UNSPECIFIED, board = rec.header.board,
-            summary = rec.summary(), created = rec.header.started, source = rec.header.app, trial = TRIAL,
+            summary = rec.summary(), created = rec.header.started, source = rec.header.app,
         )
         state.update { it.accept(u) }
         save()
@@ -120,7 +119,6 @@ object RunUploads : RunSink {
         val board: String? = null,
         val gpx: String,
         val source: String? = null,
-        val trial: Boolean? = null,
     )
 
     @Serializable
@@ -131,12 +129,12 @@ object RunUploads : RunSink {
         val g = runCatching { gpx(u.id).readBytes() }.getOrNull() ?: return
         val body = recJson.encodeToString(
             Body.serializer(),
-            Body(signer.publicKey, u.id, u.fileName, u.foil, u.board, Base64.encodeToString(g, Base64.NO_WRAP), u.source, u.trial),
+            Body(signer.publicKey, u.id, u.fileName, u.foil, u.board, Base64.encodeToString(g, Base64.NO_WRAP), u.source),
         ).toByteArray()
         val r = Net.post(API, body, signer.sign(body), 30_000) ?: return retryLater()
         val now = System.currentTimeMillis() / 1000.0
         when (r.status) {
-            200 -> runCatching { recJson.decodeFromString(UploadStatus.serializer(), r.body) }.getOrNull()
+            200 -> runCatching { recJson.decodeFromString(UploadReply.serializer(), r.body).upload }.getOrNull()
                 ?.let { s -> state.update { it.heard(s, now) } }
             400, 413 -> {
                 val why = runCatching { recJson.decodeFromString(Problem.serializer(), r.body).error }.getOrNull() ?: ""
@@ -160,20 +158,14 @@ object RunUploads : RunSink {
         }
     }
 
-    @Serializable
-    private data class StatusAsk(val key: String, val ids: List<String>)
-
-    /** The server's word on everything not settled. */
+    /** The server's word on everything not settled: the uploads in the device's state. */
     private suspend fun ask() {
         val signer = Runs.get(ctx).signer() ?: return
-        val ids = (state.value.unsent + state.value.waiting).map { it.id }
+        val ids = (state.value.unsent + state.value.waiting).map { it.id }.toSet()
         if (ids.isEmpty()) return
-        val body = recJson.encodeToString(StatusAsk.serializer(), StatusAsk(signer.publicKey, ids)).toByteArray()
-        val r = Net.post("$API/status", body, signer.sign(body), 8_000) ?: return
-        if (r.status != 200) return
-        val got = runCatching { recJson.decodeFromString(UploadStatuses.serializer(), r.body) }.getOrNull() ?: return
+        val got = AppApi.state(signer, UploadStatuses.serializer()) ?: return
         val now = System.currentTimeMillis() / 1000.0
-        state.update { l -> got.uploads.fold(l) { acc, s -> acc.heard(s, now) } }
+        state.update { l -> got.uploads.filter { it.id in ids }.fold(l) { acc, s -> acc.heard(s, now) } }
         if (state.value.waiting.isNotEmpty()) retryLater()
     }
 

@@ -9,13 +9,13 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// Who's out: the riders live now (dwp-api GET /v1/live, the follow page's
+// Who's out: the riders live now (dwp-api GET /public/live, the follow page's
 // data), how far and which way from here, and where along the coast
 // ("passing Ka'a"), from the beaches in db/beaches.kml (the same
 // beaches.json the Apple Watch package ships). Mirrors
 // apps/apple/DwpFeed/Sources/DwpFeed/WhosOut.swift.
 
-/** GET /v1/live: {now, riders: [{rider, session, spot, started, last, ended, points: [[t, lat, lon, spd, hr], ...]}]}. */
+/** GET /public/live: {now, riders: [{rider, session, spot, started, last, ended, points: [[t, lat, lon, spd, hr], ...]}]}. */
 @Serializable
 data class LiveFeed(
     val now: Double,

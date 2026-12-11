@@ -51,7 +51,7 @@ import javax.crypto.spec.GCMParameterSpec
  */
 class Runs private constructor(context: Context) {
     companion object {
-        const val API = "https://api.downwind.pro/v1/events"
+        val API = AppApi.app("events")
 
         /** As the server's WENT_AFTER (live/run_events.py). */
         const val WENT_AFTER_S = 10 * 60L
@@ -138,9 +138,7 @@ class Runs private constructor(context: Context) {
      */
     fun recorded(spot: Spot?, start: Instant, end: Instant): String? {
         if (spot == null || java.time.Duration.between(start, end).seconds < WENT_AFTER_S) return null
-        val run = state.value.run(spot, start)
-        if (state.value.mine[run]?.outcome != RunCmd.WENT) scope.launch { record(RunCmd.WENT, run, now = end) }
-        return run
+        return state.value.run(spot, start)  // the went is the server's, from the live session: it comes back in mine
     }
 
     /** The same, for a recording's header and when it ended (epoch seconds). */
@@ -213,8 +211,8 @@ class Runs private constructor(context: Context) {
                             val ack = runCatching { runJson.decodeFromString(Ack.serializer(), text) }.getOrNull()
                                 ?: return
                             val cur = identity.load() ?: return
-                            val (log, issued) = state.value.heard(ack.account).acked(ack.acked, cur.seq)
-                            state.value = log.vouched(vouching).synced(ack.mine)
+                            val (log, issued) = state.value.heard(ack.state.account).acked(ack.acked, cur.seq)
+                            state.value = log.vouched(vouching).synced(ack.state.mine)
                             if (vouching != null) prefs.edit().putStringSet("vouched", vouched() + vouching).apply()
                             if (issued != cur.seq) identity.save(cur.copy(seq = issued))
                         }

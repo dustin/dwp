@@ -12,7 +12,7 @@ import UserNotifications
 @MainActor
 final class Uploads: ObservableObject {
     static let shared = Uploads()
-    static let api = URL(string: "https://api.downwind.pro/v1/uploads")!
+    static let api = AppAPI.app("uploads")
     static let refreshTask = "pro.downwind.app.uploads"
     /// A long run's GPX on a slow connection; nothing waits on it.
     static let sendTimeout: TimeInterval = 60
@@ -71,7 +71,7 @@ final class Uploads: ObservableObject {
         ICloudRuns.save(data, name: run.name)
         guard log[run.id] == nil else { return }
         let u = Upload(watchRun: run.id, fileName: run.name, foil: run.foil, board: run.board,
-                       summary: GPXSummary.read(data), source: run.source, trial: run.trial, created: run.created)
+                       summary: GPXSummary.read(data), source: run.source, trial: false, created: run.created)
         guard (try? data.write(to: path(u.id), options: .atomic)) != nil else { return }
         log.accept(u)
         log.supersede(by: u)  // the phone's own copy of this run stays a backup
@@ -92,7 +92,7 @@ final class Uploads: ObservableObject {
         ICloudRuns.save(data, name: rec.fileName.replacingOccurrences(of: ".gpx", with: " phone.gpx"))
         var u = Upload(watchRun: id, fileName: rec.fileName, foil: rec.header.foil ?? GearName.unspecified,
                        board: rec.header.board, summary: GPXSummary.read(data), source: rec.header.app,
-                       trial: RecordedRuns.trial, created: Date(timeIntervalSince1970: rec.header.started))
+                       trial: false, created: Date(timeIntervalSince1970: rec.header.started))
         if sawWatch { u.state = .held }
         guard (try? data.write(to: path(id), options: .atomic)) != nil else { return false }
         log.accept(u)
@@ -140,8 +140,7 @@ final class Uploads: ObservableObject {
         for u in log.gearUnsent {
             if !(await sendGear(u)) { failed = true }
         }
-        if !log.waiting.isEmpty || !log.trials.isEmpty,
-           !(await ask((log.waiting + log.trials).map(\.id))) {
+        if !log.waiting.isEmpty, !(await ask(log.waiting.map(\.id))) {
             failed = true
         }
         tell()
@@ -185,7 +184,6 @@ final class Uploads: ObservableObject {
         var board: String?
         var gpx: String
         var source: String?
-        var trial: Bool?
     }
 
     private struct Problem: Decodable {
@@ -200,12 +198,12 @@ final class Uploads: ObservableObject {
             return true
         }
         let body = Body(key: id.publicKey, id: u.id, name: u.fileName, foil: u.foil, board: u.board,
-                        gpx: data.base64EncodedString(), source: u.source, trial: u.trial)
+                        gpx: data.base64EncodedString(), source: u.source)
         guard let (status, reply) = await post(Self.api, body, id, timeout: Self.sendTimeout) else { return false }
         switch status {
         case 200:
             log.sentWith(u.id, foil: u.foil, board: u.board)
-            if let s = try? JSONDecoder().decode(UploadStatus.self, from: reply) { log.heard(s) }
+            if let r = try? JSONDecoder().decode(Reply.self, from: reply) { log.heard(r.upload) }
             if log[u.id]?.state == .done { try? FileManager.default.removeItem(at: path(u.id)) }
             return true
         case 400, 413:
@@ -237,8 +235,8 @@ final class Uploads: ObservableObject {
                                                  timeout: FeedClient.timeout) else { return false }
         switch status {
         case 200:
-            if let s = try? JSONDecoder().decode(UploadStatus.self, from: reply) {
-                log.gearSent(s, foil: u.foil, board: u.board)
+            if let r = try? JSONDecoder().decode(Reply.self, from: reply) {
+                log.gearSent(r.upload, foil: u.foil, board: u.board)
             }
             return true
         case 400:  // the server doesn't know it (an old upload): keep it here
@@ -252,23 +250,21 @@ final class Uploads: ObservableObject {
         }
     }
 
-    private struct StatusAsk: Encodable {
-        var key: String
-        var ids: [String]
+    /// POST /app/uploads' and /app/uploads/gear's reply (its `state` is
+    /// the device's, unused here).
+    private struct Reply: Decodable {
+        var upload: UploadStatus
     }
 
-    private struct StatusReply: Decodable {
+    private struct Mine: Decodable {
         var uploads: [UploadStatus]
     }
 
+    /// The server's word on these, from the uploads in the device's state
+    /// (the rider's latest). false: try again later.
     private func ask(_ ids: [String]) async -> Bool {
-        guard let id = Identity.load() else { return false }
-        let body = StatusAsk(key: id.publicKey, ids: ids)
-        guard let (status, reply) = await post(Self.api.appendingPathComponent("status"), body, id,
-                                                 timeout: FeedClient.timeout),
-              status == 200,
-              let got = try? JSONDecoder().decode(StatusReply.self, from: reply) else { return false }
-        for s in got.uploads {
+        guard let got = await AppAPI.state(Mine.self) else { return false }
+        for s in got.uploads where ids.contains(s.id) {
             log.heard(s)
             if s.state == .done { try? FileManager.default.removeItem(at: path(s.id)) }
         }
@@ -322,7 +318,11 @@ final class NotificationRelay: NSObject, UNUserNotificationCenterDelegate {
     // crashed ("Call must be made on main thread").
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        DispatchQueue.main.async { completionHandler([.banner, .sound]) }
+        let export = notification.request.content.userInfo["kind"] as? String == "export"
+        DispatchQueue.main.async {
+            if export { MainActor.assumeIsolated { DataExport.shared.refresh() } }  // the link, on the You page
+            completionHandler([.banner, .sound])
+        }
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
@@ -336,6 +336,7 @@ final class NotificationRelay: NSObject, UNUserNotificationCenterDelegate {
         DispatchQueue.main.async {
             MainActor.assumeIsolated {
                 if export {
+                    DataExport.shared.refresh()
                     DataExport.shared.opened = true  // the link is on the You page
                 } else if let rider {
                     LiveAlerts.shared.opened = rider

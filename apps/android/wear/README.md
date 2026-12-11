@@ -30,7 +30,7 @@ takes its gear and run screen, and hands it each recorded run
   Today's pick. `feed/Runs.kt` holds the state and outbox logic (tested);
   `Runs.kt` signs batches with the watch's own Ed25519 key (Tink), kept
   with its seq counter encrypted under an Android Keystore key, and posts
-  them to `api.downwind.pro/v1/events` after each tap, while the app is
+  them to `api.downwind.pro/app/events` after each tap, while the app is
   open and on daytime complication updates.
 - The last page is your name: saving it asks dwp-api (as `claim` with the
   next send, or one eventless send) to know this watch by that name, and
@@ -45,16 +45,15 @@ takes its gear and run screen, and hands it each recorded run
   restarts, or opening the app resumes the run; a journal left unfinished
   for 10 minutes is saved as the run). The run pages are
   `feed/RunScreen.kt`'s standard screen; swipe right to Stop and hold 2 s.
-  Live points go to `api.downwind.pro/v1/live` every 10 s
+  Live points go to `api.downwind.pro/app/live` every 10 s
   (`LiveSender.kt`); at Stop the GPX with heart rate goes to
-  `/v1/uploads` and is imported (`RunUploads.kt`; `TRIAL` would keep it
-  for comparison only), a copy goes to the phone app if there is one, and
+  `/app/uploads` and is imported (`RunUploads.kt`), a copy goes to the phone app if there is one, and
   the run pages are the phone's run screen setup once it has sent one
   (else the standard two). The name page
   lists the last 10 runs with their state. Use the watch's touch lock
   against splashes.
 - Who's out is the page after Today's pick: riders live now from
-  `GET /v1/live`, nearest first, with an arrow from here (turned by the
+  `GET /public/live`, nearest first, with an arrow from here (turned by the
   compass) and place names from the Apple Watch package's `beaches.json`
   (`feed/WhosOut.kt`, tested; `record/OutNow.kt`, `ui/WhosOutPage.kt`).
 - The whole feature list, kept in step with the Apple Watch app, is in

@@ -35,6 +35,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import pro.downwind.wear.AppApi
 import pro.downwind.wear.Runs
 import pro.downwind.wear.record.Net
 
@@ -42,7 +43,7 @@ import pro.downwind.wear.record.Net
  * Live run notifications (dwp #41, #48), as on iPhone (apps/apple/Shared/LiveAlerts.swift):
  * when someone starts or finishes a live run, dwp-api (live/app_push.py)
  * sends an FCM message to the devices that asked. The settings are the
- * You page's "Notify me"; they go to POST /v1/push signed with this
+ * You page's "Notify me"; they go to POST /app/push signed with this
  * phone's key, in the background and retried, only when they (or the
  * token) change. Notification permission is asked only when a switch is
  * turned on. A tapped alert opens the live map on that rider.
@@ -55,7 +56,7 @@ import pro.downwind.wear.record.Net
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object LiveAlerts {
-    private const val API = "https://api.downwind.pro/v1/push"
+    private val API = AppApi.app("push")
     private const val RIDERS = "https://d2qwe1xndvncw9.cloudfront.net/runs/riders.csv"
     const val CHANNEL = "live"
     const val EXTRA_RIDER = "liveRider"

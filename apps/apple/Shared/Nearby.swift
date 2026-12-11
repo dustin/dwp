@@ -11,7 +11,7 @@ import SwiftUI
 /// - During a Live run there are no requests of its own: LiveSender's batch
 ///   (every 10 s anyway) asks for `near` and the reply carries everyone
 ///   live within 10 km (live/app_live.py).
-/// - Without Live, it reads GET /v1/live every 15 s, only while the radar
+/// - Without Live, it reads GET /public/live every 15 s, only while the radar
 ///   or Near field is on screen.
 /// - Wrist down, or the run over: nothing.
 @MainActor

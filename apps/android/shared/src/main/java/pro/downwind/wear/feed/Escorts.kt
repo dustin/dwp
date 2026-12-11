@@ -4,7 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 // Escorts (dwp #68): someone not riding, on a support boat say, sharing
-// their position from the phone app (live/app_live.py). GET /v1/live and a
+// their position from the phone app (live/app_live.py). GET /public/live and a
 // live batch's `near` reply list them apart from riders, under `escorts`.
 // Shown with an icon and a short tail: never a rider's colour or numbers.
 // For now everyone sees every escort; `for` (the riders they're with) is
@@ -97,7 +97,7 @@ data class EscortTrail(val escort: Escort, val points: List<OutRider.Pt> = empty
 val LiveTrails.escortsShown: List<EscortTrail>
     get() = escorts.values.filter { it.points.isNotEmpty() }.sortedBy { it.escort.title }
 
-/** What an escort's batch says about it (POST /v1/live `escort`). */
+/** What an escort's batch says about it (POST /app/live `escort`). */
 @Serializable
 data class EscortInfo(
     val label: String? = null,

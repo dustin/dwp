@@ -5,7 +5,7 @@ import HealthKit
 import UIKit
 
 /// What Apple Health knows about the rider's recent water workouts that a
-/// GPX doesn't carry, sent to dwp-api (POST /v1/health/extras,
+/// GPX doesn't carry, sent to dwp-api (POST /app/health-extras,
 /// live/app_health.py), which puts it on the run the workout overlaps: the
 /// heart rate zones it was recorded with, that day's resting heart rate,
 /// heart rate recovery, active energy, water temperature and the effort
@@ -28,7 +28,7 @@ import UIKit
 @MainActor
 final class HealthExtras: ObservableObject {
     static let shared = HealthExtras()
-    static let api = URL(string: "https://api.downwind.pro/v1/health/extras")!
+    static let api = AppAPI.app("health-extras")
     static let lookback: TimeInterval = 14 * 86400
     /// The latest workout is sent if it ended this recently, run or not yet.
     static let fresh: TimeInterval = 12 * 3600

@@ -3,7 +3,7 @@ package pro.downwind.wear.feed
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-// Runs recorded on the watch go to dwp-api's /v1/uploads (live/app_uploads.py)
+// Runs recorded on the watch go to dwp-api's /app/uploads (live/app_uploads.py)
 // and the Matrix bot imports them. Mirrors the state machine in
 // apps/apple/DwpFeed/Sources/DwpFeed/Uploads.swift:
 //
@@ -28,7 +28,7 @@ import kotlinx.serialization.Serializable
 // The foil and board can be changed at any time, whatever the state, the
 // last change winning (UploadLog.setGear). Before the upload is on the
 // server the change only needs saving; after, it goes to dwp-api too
-// (POST /v1/uploads/gear), which puts it on the run itself once the run is
+// (POST /app/uploads/gear), which puts it on the run itself once the run is
 // imported (gearPending until then).
 
 /**
@@ -192,7 +192,7 @@ data class Upload(
     }
 }
 
-/** The server's word on an upload (the reply to the upload and to /v1/uploads/status). */
+/** The server's word on an upload (`upload` in the reply to it, and each of `state.uploads` in every /app reply). */
 @Serializable
 data class UploadStatus(
     val id: String,
@@ -206,6 +206,10 @@ data class UploadStatus(
 
 @Serializable
 data class UploadStatuses(val uploads: List<UploadStatus> = emptyList())
+
+/** POST /app/uploads' and /app/uploads/gear's reply (its `state` is the device's). */
+@Serializable
+data class UploadReply(val upload: UploadStatus)
 
 /** All of this watch's runs, newest first, saved as one file. */
 @Serializable

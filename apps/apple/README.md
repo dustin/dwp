@@ -85,7 +85,7 @@ written down: when a feature changes in one app, change it in the other
   (crown); before it I can change it or say not going, after it "Did you
   go?" (Went / Didn't), then "How was it?" 0–10. "I went" logs an
   unannounced run. Taps show at once and wait in an outbox until dwp-api
-  stores them (`live/run_events.py`, `api.downwind.pro/v1/events`); no
+  stores them (`live/run_events.py`, `api.downwind.pro/app/events`); no
   sign-in, each install signs with its own Ed25519 key. Logic and tests in
   `DwpFeed/Runs.swift`, sending in `Shared/Runs.swift`.
 
@@ -138,14 +138,13 @@ same tests, and the same journal lines.
   dead battery), the next launch saves the journal as the run once it's
   10 min old.
 - Live: every 10 s the points since the server's `last` go to
-  `POST /v1/live` (signed, ≤900 points a batch, GPS speed in m/s, heart
+  `POST /app/live` (signed, ≤900 points a batch, GPS speed in m/s, heart
   rate), oldest first after a gap; at Stop the last batch says `ended`
   at once. `Shared/LiveSender.swift`, `apps/android/shared/.../record/LiveSender.kt`.
 - At Stop the run becomes a GPX (heart rate as Garmin
   TrackPointExtension) uploaded with `source: watch/<version>` (Wear OS:
   `wear/<version>`) and imported like any other upload, replacing a run
-  already there (the `trial` flag that kept them for comparison only is
-  off since 2026-12-02: `RunUploads.trial`). It goes straight from
+  already there. It goes straight from
   the watch; a summary shows distance, time, top speed, average heart
   rate and where the upload stands. The name page lists the last 10 runs
   recorded on the watch with their state. Journal and GPX stay on the
@@ -171,7 +170,7 @@ same tests, and the same journal lines.
   Kahului Harbor", speed, heart rate, minutes out and the last point's age.
   A replay (dwp-live-replay) says "Replay of 2026-12-02 14:05", dimmed,
   after the real riders.
-- Data: dwp-api `GET /v1/live?after=T` every 10 s while the page is on
+- Data: dwp-api `GET /public/live?after=T` every 10 s while the page is on
   screen (everything first, then only newer points), last poll cached.
   Place names are the beaches in `db/beaches.kml`; after changing the KML,
   run `apps/apple/beaches-json` to refresh `DwpFeed/.../Resources/beaches.json`
@@ -204,7 +203,7 @@ Data Layer instead of WatchConnectivity.
   going with the screen locked (`CLLocationUpdate.liveUpdates` under a
   background activity session); the same journal, live sending
   (`Shared/LiveSender.swift`) and upload path as the watch, source
-  `phone/<version>`, imported like the watch's (`RecordedRuns.trial` off). No heart rate. Run pages are the same
+  `phone/<version>`, imported like the watch's. No heart rate. Run pages are the same
   setup as the watch's, bigger; Hold to stop. `Phone/Recorder.swift`,
   `Phone/RunScreens.swift`.
 - Recording on both: while the watch records it tells the phone (Pairing).

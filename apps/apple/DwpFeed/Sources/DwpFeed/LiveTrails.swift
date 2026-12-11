@@ -2,7 +2,7 @@ import Foundation
 
 // The phone's live map (Phone/LiveMap.swift), like downwind.pro/live.html
 // (web/lib/components/live-map.js): every rider live now with their whole
-// trail, kept up to date from GET /v1/live polls. This part is the data:
+// trail, kept up to date from GET /public/live polls. This part is the data:
 // merging polls, the trail's line pieces and a rider's numbers. Keep it in
 // step with live-map.js.
 

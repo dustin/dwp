@@ -7,7 +7,7 @@ import WatchKit
 /// states). At Stop the run's GPX is saved on the watch and then goes two
 /// ways, with the same id:
 ///
-/// - straight to POST /v1/uploads from the watch (Wi-Fi, cellular or the
+/// - straight to POST /app/uploads from the watch (Wi-Fi, cellular or the
 ///   phone's connection), in a background URL session so it carries on
 ///   with the app off screen;
 /// - to the phone over WatchConnectivity (queued until they're in range),
@@ -20,12 +20,8 @@ import WatchKit
 @MainActor
 final class RunUploads: NSObject, ObservableObject {
     static let shared = RunUploads()
-    static let api = URL(string: "https://api.downwind.pro/v1/uploads")!
+    static let api = AppAPI.app("uploads")
     static let sessionId = "pro.downwind.app.watch.uploads"
-    /// Off since 2026-12-02 (Dustin): recorded runs import like any other
-    /// upload (and replace a run already there). true keeps them on the
-    /// server for comparison only, never imported.
-    static let trial = false
     static let keepDays = 7.0
 
     @Published private(set) var log: UploadLog
@@ -86,7 +82,7 @@ final class RunUploads: NSObject, ObservableObject {
         try? data.write(to: gpxURL(id), options: .atomic)
         let u = Upload(watchRun: id, fileName: rec.fileName, foil: rec.header.foil ?? GearName.unspecified,
                        board: rec.header.board, summary: GPXSummary.read(data),
-                       source: rec.header.app, trial: Self.trial,
+                       source: rec.header.app, trial: false,
                        created: Date(timeIntervalSince1970: rec.header.started))
         log.accept(u)
         save()
@@ -105,7 +101,7 @@ final class RunUploads: NSObject, ObservableObject {
         if (notLinkedUntil ?? .distantPast) < Date() {
             for u in log.unsent where !running.contains(u.id) { send(u) }
         }
-        if !log.waiting.isEmpty || !log.unsent.isEmpty || !log.trials.isEmpty { await ask() }
+        if !log.waiting.isEmpty || !log.unsent.isEmpty { await ask() }
         prune()
         save()
     }
@@ -120,13 +116,12 @@ final class RunUploads: NSObject, ObservableObject {
         var board: String?
         var gpx: String
         var source: String?
-        var trial: Bool?
     }
 
     private func send(_ u: Upload) {
         guard let id = Identity.load(), let gpx = try? Data(contentsOf: gpxURL(u.id)) else { return }
         let body = Body(key: id.publicKey, id: u.id, name: u.fileName, foil: u.foil, board: u.board,
-                        gpx: gpx.base64EncodedString(), source: u.source, trial: u.trial)
+                        gpx: gpx.base64EncodedString(), source: u.source)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else { return }
         let bodyFile = bodies.appendingPathComponent("\(u.id).json")
         guard (try? data.write(to: bodyFile, options: .atomic)) != nil else { return }
@@ -143,7 +138,7 @@ final class RunUploads: NSObject, ObservableObject {
         try? FileManager.default.removeItem(at: bodies.appendingPathComponent("\(uid).json"))
         switch status {
         case 200:
-            if let s = try? JSONDecoder().decode(UploadStatus.self, from: reply) { log.heard(s) }
+            if let r = try? JSONDecoder().decode(Reply.self, from: reply) { log.heard(r.upload) }
         case 400, 413:
             struct Problem: Decodable { var error: String }
             let why = (try? JSONDecoder().decode(Problem.self, from: reply))?.error ?? ""
@@ -175,34 +170,24 @@ final class RunUploads: NSObject, ObservableObject {
 
     // MARK: - Asking how it went
 
-    private struct StatusAsk: Encodable {
-        var key: String
-        var ids: [String]
+    /// POST /app/uploads' reply (its `state` is the device's, unused here).
+    private struct Reply: Decodable {
+        var upload: UploadStatus
     }
 
-    private struct StatusReply: Decodable {
+    private struct Mine: Decodable {
         var uploads: [UploadStatus]
     }
 
     /// The server's word on everything not settled (it may have the run
-    /// already, from the phone).
+    /// already, from the phone): the uploads in the device's state.
     private func ask() async {
-        guard !asking, let id = Identity.load() else { return }
+        guard !asking else { return }
         asking = true
         defer { asking = false }
-        let ids = (log.unsent + log.waiting + log.trials).map(\.id)
-        guard !ids.isEmpty, let body = try? JSONEncoder().encode(StatusAsk(key: id.publicKey, ids: ids)),
-              let sig = try? id.key.signature(for: body) else { return }
-        var req = URLRequest(url: Self.api.appendingPathComponent("status"))
-        req.httpMethod = "POST"
-        req.httpBody = body
-        req.timeoutInterval = FeedClient.timeout
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let got = try? JSONDecoder().decode(StatusReply.self, from: data) else { return }
-        for s in got.uploads { log.heard(s) }
+        let ids = Set((log.unsent + log.waiting).map(\.id))
+        guard !ids.isEmpty, let got = await AppAPI.state(Mine.self) else { return }
+        for s in got.uploads where ids.contains(s.id) { log.heard(s) }
         if !log.waiting.isEmpty { retryLater() }
     }
 
@@ -222,7 +207,6 @@ final class RunUploads: NSObject, ObservableObject {
                                    "created": u.created.timeIntervalSince1970]
         if let b = u.board { meta["board"] = b }
         if let s = u.source { meta["source"] = s }
-        if let t = u.trial { meta["trial"] = t }
         s.transferFile(gpxURL(u.id), metadata: meta)
     }
 

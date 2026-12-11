@@ -106,7 +106,11 @@ data class RunBatch(
 data class Account(val name: String? = null, val status: String? = null, val why: String? = null)
 
 @Serializable
-data class Ack(val acked: Int, val account: Account? = null, val mine: List<RunState>? = null)
+data class Ack(val acked: Int, val state: Mine = Mine()) {
+    /** The parts of the reply's `state` (live/API.md) runs care about. */
+    @Serializable
+    data class Mine(val account: Account? = null, val mine: List<RunState>? = null)
+}
 
 /**
  * One of the rider's states from an ack's `mine` (#75): what any of their

@@ -90,7 +90,6 @@ object Pairing {
                 req.dataMap.putString("foil", u.foil)
                 u.board?.let { req.dataMap.putString("board", it) }
                 req.dataMap.putString("source", u.source ?: "wear")
-                req.dataMap.putBoolean("trial", u.trial ?: false)
                 req.dataMap.putDouble("created", u.created)
                 Wearable.getDataClient(ctx).putDataItem(req.asPutDataRequest().setUrgent()).await()
             }

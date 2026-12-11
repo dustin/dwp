@@ -32,7 +32,7 @@ import pro.downwind.wear.feed.recJson
  * fetched unless one of them is on screen with the screen on (`show`):
  * during a Live run LiveSender's batch (every 10 s anyway) asks for `near`
  * and the reply carries everyone live within 10 km; without Live it reads
- * GET /v1/live every 15 s while showing. Mirrors apps/apple/Shared/Nearby.swift.
+ * GET /public/live every 15 s while showing. Mirrors apps/apple/Shared/Nearby.swift.
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object Nearby {

@@ -10,6 +10,7 @@ import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
 import kotlinx.serialization.Serializable
+import pro.downwind.wear.AppApi
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.HealthLog
 import pro.downwind.wear.feed.RunSpan
@@ -26,7 +27,7 @@ import kotlin.math.roundToInt
 
 /**
  * Health extras per water workout from Health Connect, sent to dwp-api
- * (POST /v1/health/extras, live/app_health.py), which puts them on the run
+ * (POST /app/health-extras, live/app_health.py), which puts them on the run
  * the workout overlaps, like the iPhone's (apps/apple Phone/HealthExtras.swift).
  * Health Connect has less than Apple Health: that day's resting heart rate
  * and the session's active calories. Every pass looks at the last
@@ -40,7 +41,7 @@ import kotlin.math.roundToInt
  * leaves the phone.
  */
 object HealthExtras {
-    const val API = "https://api.downwind.pro/v1/health/extras"
+    val API = AppApi.app("health-extras")
     private const val LOOKBACK_DAYS = 14L
     private const val FRESH_MS = 12 * 3_600_000L
     val PERMISSIONS = setOf(

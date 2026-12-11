@@ -15,6 +15,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
+import pro.downwind.wear.AppApi
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Live
 import pro.downwind.wear.feed.LiveBody
@@ -24,7 +25,7 @@ import pro.downwind.wear.feed.recJson
 
 /**
  * Live position for followers: every 10 s while a run records, the points
- * since the server's `last` go to POST /v1/live (live/app_live.py), signed
+ * since the server's `last` go to POST /app/live (live/app_live.py), signed
  * like run events. Anything that doesn't get through stays in the journal
  * and goes with the next batch, oldest first, so the trail fills in. The
  * last batch says `ended`. Nothing on screen waits on it. Shared by the
@@ -33,7 +34,7 @@ import pro.downwind.wear.feed.recJson
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object LiveSender {
-    const val API = "https://api.downwind.pro/v1/live"
+    val API = AppApi.app("live")
     const val TIMEOUT_MS = 8_000
 
     data class State(

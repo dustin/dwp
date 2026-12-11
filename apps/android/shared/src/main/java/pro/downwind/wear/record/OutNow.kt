@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import pro.downwind.wear.AppApi
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.LiveTrails
@@ -35,7 +36,7 @@ import pro.downwind.wear.feed.recJson
 import java.io.File
 
 /**
- * Who's out: polls GET /v1/live every 10 s while its page is on screen,
+ * Who's out: polls GET /public/live every 10 s while its page is on screen,
  * keeps where this watch is and which way it faces, and makes each rider's
  * row (feed/WhosOut.kt). The last poll is kept on disk, so the page opens
  * with something (and its age) at once. Mirrors apps/apple/Shared/WhosOut.swift.
@@ -44,7 +45,7 @@ import java.io.File
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object OutNow {
-    const val API = "https://api.downwind.pro/v1/live"
+    val API = AppApi.everyone("live")
 
     data class State(
         val board: OutBoard = OutBoard(),

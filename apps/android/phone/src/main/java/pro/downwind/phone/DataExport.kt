@@ -25,7 +25,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,13 +41,11 @@ import androidx.compose.ui.unit.sp
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -58,6 +55,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import pro.downwind.wear.AppApi
 import pro.downwind.wear.Runs
 import pro.downwind.wear.record.Net
 import java.time.Instant
@@ -69,12 +67,13 @@ import java.time.format.DateTimeFormatter
  * (apps/apple/Phone/DataExport.swift): dwp-api (live/app_exports.py) queues
  * it, the server builds the zip, and an FCM message says when it's ready;
  * tapping it opens the You page, where the link is to copy. The last answer
- * is kept, so the page shows it at once, then asks for news in the
- * background while one is being built.
+ * is kept, so the page shows it at once; the device's state (AppApi)
+ * brings news when the page shows and when the FCM message comes. Nothing
+ * polls.
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object DataExport {
-    private const val API = "https://api.downwind.pro/v1/exports"
+    private val API = AppApi.app("exports")
     const val CHANNEL = "exports"
     const val EXTRA_EXPORT = "dataExport"
     private const val TIMEOUT = 10_000
@@ -100,7 +99,6 @@ object DataExport {
     private val json = Json { ignoreUnknownKeys = true }
     private lateinit var ctx: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private var polling: Job? = null
 
     private val exportState = MutableStateFlow<Export?>(null)
     val export: StateFlow<Export?> = exportState.asStateFlow()
@@ -130,32 +128,25 @@ object DataExport {
             try {
                 // A token for the "ready" notification; without one it still works.
                 val token = runCatching { withTimeoutOrNull(5_000) { FirebaseMessaging.getInstance().token.await() } }.getOrNull()
-                if (call(API, token)) poll()
+                call(API, token)
             } finally {
                 askingState.value = false
             }
         }
     }
 
-    /** The You page is showing: fresh news, and more while it's being built. */
+    /** The You page is showing, or the "ready" message came: fresh news from the device's state. */
     fun refresh() {
-        scope.launch { if (call("$API/status", null)) poll() }
-    }
-
-    fun stop() {
-        polling?.cancel()
-        polling = null
-    }
-
-    private fun poll() {
-        if (exportState.value?.working != true || polling?.isActive == true) return
-        polling = scope.launch {
-            while (isActive) {
-                delay(10_000)
-                call("$API/status", null)
-                if (exportState.value?.working != true) break
-            }
+        if (!::ctx.isInitialized) return
+        scope.launch {
+            val signer = Runs.get(ctx).signer() ?: return@launch
+            AppApi.state(signer, Reply.serializer())?.let { keep(it.export) }
         }
+    }
+
+    private fun keep(e: Export?) {
+        exportState.value = e
+        store.edit().putString("export", e?.let { json.encodeToString(Export.serializer(), it) }).apply()
     }
 
     /** POST a signed body; true when the server answered with an export. */
@@ -180,13 +171,13 @@ object DataExport {
             return false
         }
         val e = runCatching { json.decodeFromString(Reply.serializer(), r.body) }.getOrNull() ?: return false
-        exportState.value = e.export
-        store.edit().putString("export", e.export?.let { json.encodeToString(Export.serializer(), it) }).apply()
+        keep(e.export)
         return true
     }
 
     /** "Your export is ready" from dwp-api: a notification that opens the You page. Runs on FCM's thread. */
     fun show(context: Context, data: Map<String, String>) {
+        refresh()
         val c = context.applicationContext
         val open = Intent(c, MainActivity::class.java)
             .putExtra(EXTRA_EXPORT, true)
@@ -228,10 +219,7 @@ fun DataExportCard() {
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) ask.launch(Manifest.permission.POST_NOTIFICATIONS) else DataExport.request()
     }
-    DisposableEffect(Unit) {
-        DataExport.refresh()
-        onDispose { DataExport.stop() }
-    }
+    LaunchedEffect(Unit) { DataExport.refresh() }
     LaunchedEffect(copied) { if (copied) { delay(2_000); copied = false } }
 
     Text("YOUR DATA", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)

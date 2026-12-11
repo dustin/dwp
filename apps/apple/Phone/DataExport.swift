@@ -5,12 +5,13 @@ import UIKit
 /// "Export my data" on the You page (dwp #42): dwp-api (live/app_exports.py)
 /// queues it, the server builds the zip, and a notification says when it's
 /// ready; tapping it opens the You page, where the link is to copy. The
-/// last answer is kept, so the page shows it at once, then asks for news
-/// in the background while one is being built.
+/// last answer is kept, so the page shows it at once; the device's state
+/// (AppAPI) brings news when the page shows and when the notification
+/// comes. Nothing polls.
 @MainActor
 final class DataExport: ObservableObject {
     static let shared = DataExport()
-    static let api = URL(string: "https://api.downwind.pro/v1/exports")!
+    static let api = AppAPI.app("exports")
 
     struct Export: Codable, Equatable {
         var id: String
@@ -36,8 +37,6 @@ final class DataExport: ObservableObject {
     /// A tapped "export ready" notification: open the You page.
     @Published var opened = false
 
-    private var polling: Task<Void, Never>?
-
     private init() {
         export = UserDefaults.standard.data(forKey: "dataExport").flatMap { try? JSONDecoder().decode(Export.self, from: $0) }
     }
@@ -53,30 +52,16 @@ final class DataExport: ObservableObject {
             let push = await LiveAlerts.shared.pushTarget()
             var body: [String: String] = [:]
             if let push { body = ["platform": push.platform, "app": push.app, "token": push.token] }
-            if await call(Self.api, body) { poll() }
+            _ = await call(Self.api, body)
         }
     }
 
-    /// The You page is showing: fresh news, and more while it's being built.
+    private struct Mine: Decodable { var export: Export? }
+
+    /// The You page is showing, or the "ready" notification came: fresh news.
     func refresh() {
-        Task { if await call(Self.api.appendingPathComponent("status"), [:]) { poll() } }
-    }
-
-    func stop() {
-        polling?.cancel()
-        polling = nil
-    }
-
-    private func poll() {
-        guard export?.working == true, polling == nil else { return }
-        polling = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
-                guard let self, !Task.isCancelled else { return }
-                _ = await self.call(Self.api.appendingPathComponent("status"), [:])
-                if self.export?.working != true { break }
-            }
-            self?.polling = nil
+        Task {
+            if let got = await AppAPI.state(Mine.self) { export = got.export }
         }
     }
 
@@ -152,7 +137,6 @@ struct DataExportView: View {
             }
         }
         .onAppear { exporter.refresh() }
-        .onDisappear { exporter.stop() }
     }
 
     private func exportButton(_ title: String) -> some View {

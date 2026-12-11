@@ -2,7 +2,7 @@ import DwpFeed
 import Foundation
 
 /// Live position for followers: every 10 s while a run records, the points
-/// since the server's `last` go to POST /v1/live (live/app_live.py), signed
+/// since the server's `last` go to POST /app/live (live/app_live.py), signed
 /// like run events. Anything that doesn't get through stays in the journal
 /// and goes with the next batch, oldest first, so the trail fills in. The
 /// last batch says `ended`. Nothing on screen waits on it.
@@ -22,7 +22,7 @@ import Foundation
 @MainActor
 final class LiveSender: ObservableObject {
     static let shared = LiveSender()
-    static let api = URL(string: "https://api.downwind.pro/v1/live")!
+    static let api = AppAPI.app("live")
     static let every: Duration = .seconds(10)
     static let timeout: TimeInterval = 8
 

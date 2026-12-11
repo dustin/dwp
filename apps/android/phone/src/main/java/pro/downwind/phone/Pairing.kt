@@ -106,7 +106,6 @@ object Pairing {
                         foil = m.getString("foil") ?: GearName.UNSPECIFIED,
                         board = m.getString("board"),
                         source = m.getString("source") ?: "wear",
-                        trial = m.getBoolean("trial", false),
                         created = m.getDouble("created", System.currentTimeMillis() / 1000.0),
                     ),
                     data,

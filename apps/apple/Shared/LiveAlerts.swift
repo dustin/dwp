@@ -10,7 +10,7 @@ import WatchKit
 /// Live run notifications (dwp #41, #46): when someone starts or finishes a
 /// live run, dwp-api (live/app_push.py) sends an APNs alert to the devices
 /// that asked for it. The settings live here and on the You page; they go
-/// to POST /v1/push signed with the device's key (Runs' Identity), in the
+/// to POST /app/push signed with the device's key (Runs' Identity), in the
 /// background and retried, never in anyone's way. Permission is asked when
 /// a switch is on: "Help requests from other riders" (urgent quick
 /// messages, from anyone) is on unless turned off, so a new install asks
@@ -24,7 +24,7 @@ import WatchKit
 @MainActor
 final class LiveAlerts: ObservableObject {
     static let shared = LiveAlerts()
-    static let api = URL(string: "https://api.downwind.pro/v1/push")!
+    static let api = AppAPI.app("push")
     static let ridersURL = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/runs/riders.csv")!
 
     struct Prefs: Codable, Equatable {
@@ -306,7 +306,7 @@ final class LiveAlerts: ObservableObject {
     }
 }
 
-/// POST /v1/push. riders null: everyone.
+/// POST /app/push. riders null: everyone.
 private struct PushRegistration: Encodable {
     var key: String
     var platform: String
@@ -343,7 +343,7 @@ private struct PushRegistration: Encodable {
     enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, messages, help, replays, guests, arriving, going }
 }
 
-/// One of POST /v1/push's arriving: {rider, minutes, every, day}.
+/// One of POST /app/push's arriving: {rider, minutes, every, day}.
 private struct ArrivalAsk: Encodable {
     var rider: String
     var minutes: Int

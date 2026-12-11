@@ -3,7 +3,7 @@ import DwpFeed
 import SwiftUI
 
 /// Who's out (mockup: "Who's out on the watch" artifact; the phone's is the
-/// live map, Phone/LiveMap.swift): polls GET /v1/live
+/// live map, Phone/LiveMap.swift): polls GET /public/live
 /// every 10 s while its page is on screen, keeps where this device is and
 /// which way it faces, and draws each rider's distance, direction and place.
 /// The last poll is kept on disk, so the page opens with something (and its
@@ -11,7 +11,7 @@ import SwiftUI
 @MainActor
 final class WhosOut: NSObject, ObservableObject {
     static let shared = WhosOut()
-    static let api = URL(string: "https://api.downwind.pro/v1/live")!
+    static let api = AppAPI.everyone("live")
 
     @Published private(set) var board: OutBoard
     @Published private(set) var here: CLLocation?
@@ -38,7 +38,7 @@ final class WhosOut: NSObject, ObservableObject {
         countedAt = Date()
     }
 
-    /// Just who's live: GET /v1/live with `after` in the future lists the
+    /// Just who's live: GET /public/live with `after` in the future lists the
     /// sessions with no points, a few hundred bytes. Short timeout; a
     /// failure keeps the last count.
     func count() async {

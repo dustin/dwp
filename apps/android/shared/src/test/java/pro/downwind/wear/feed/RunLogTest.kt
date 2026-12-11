@@ -70,8 +70,8 @@ class RunLogTest {
         // Claim and account survive recording an event.
         val kept = RunLog().claimName("walter").record(RunCmd.WENT, run, seq = 1, now = now).prune(now)
         assertEquals("walter", kept.claim)
-        val ack = runJson.decodeFromString(Ack.serializer(), """{"acked":3,"account":{"name":"walter","status":"pending"}}""")
-        assertEquals("pending", ack.account?.status)
+        val ack = runJson.decodeFromString(Ack.serializer(), """{"acked":3,"state":{"account":{"name":"walter","status":"pending"}}}""")
+        assertEquals("pending", ack.state.account?.status)
     }
 
     @Test
@@ -139,8 +139,8 @@ class RunLogTest {
         log = log.synced(listOf(RunState(run, "going", at = "10:30"), RunState(run, "went"), RunState("2026-12-01/kihei/14", "not-going")))
         assertEquals(mapOf(run to MyRun(run, at = "10:30", outcome = RunCmd.WENT, score = 8)), log.mine)
         assertEquals(8, log.synced(null).mine[run]?.score) // an older server: keep what I have
-        val ack = runJson.decodeFromString(Ack.serializer(), """{"acked":1,"account":{},"mine":[{"run":"$run","cmd":"went","at":null,"score":null}]}""")
-        assertEquals(listOf(RunState(run, "went")), ack.mine)
+        val ack = runJson.decodeFromString(Ack.serializer(), """{"acked":1,"state":{"account":{},"mine":[{"run":"$run","cmd":"went","at":null,"score":null}],"uploads":[],"export":null}}""")
+        assertEquals(listOf(RunState(run, "went")), ack.state.mine)
     }
 
     @Test

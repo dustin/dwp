@@ -413,9 +413,9 @@ fun spotNear(lat: Double, lon: Double): Spot? =
     Spot.entries.map { s -> s to centers.getValue(s).let { RunStats.meters(lat, lon, it.first, it.second) } }
         .filter { it.second < 15_000 }.minByOrNull { it.second }?.first
 
-// Live batches (POST /v1/live)
+// Live batches (POST /app/live)
 
-/** One point as dwp-api's /v1/live takes it: whole seconds, speed in m/s. */
+/** One point as dwp-api's /app/live takes it: whole seconds, speed in m/s. */
 @Serializable
 data class LivePoint(val t: Long, val lat: Double, val lon: Double, val spd: Double? = null, val hr: Int? = null)
 

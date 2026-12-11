@@ -17,8 +17,8 @@ import FoundationXML
 //   importing  the bot is on it
 //   done       imported; the report is the bot's summary
 //   failed     the report says why; "Try again" makes a new upload
-//   trial      kept on the server for comparison, never imported (runs
-//              recorded by the watch app while it's on trial)
+//   trial      kept on the server for comparison, never imported: only in
+//              logs from before trials went (2026-12); nothing makes one now
 //   held       recorded on the phone while the watch recorded too: kept
 //              until the watch's run arrives (it has heart rate), or sent
 //              after `UploadLog.holdFor` if it never does
@@ -32,7 +32,7 @@ import FoundationXML
 // The foil and board can be changed at any time, whatever the state, and
 // the last change wins (`UploadLog.setGear`). Before the upload is on the
 // server the change only needs saving here; after, it goes to dwp-api too
-// (POST /v1/uploads/gear), which puts it on the run itself once the run is
+// (POST /app/uploads/gear), which puts it on the run itself once the run is
 // imported (`gearPending` until then).
 
 /// Foil and board names as the apps send them: a known name, "new <name>"
@@ -137,8 +137,8 @@ public struct Upload: Codable, Sendable, Identifiable, Equatable {
     }
 }
 
-/// The server's word on an upload (dwp-api's reply to the upload and to
-/// /v1/uploads/status).
+/// The server's word on an upload (`upload` in dwp-api's reply to it, and
+/// each of `state.uploads` in every /app reply).
 public struct UploadStatus: Codable, Sendable {
     public var id: String
     public var state: UploadState
