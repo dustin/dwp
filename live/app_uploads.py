@@ -10,12 +10,9 @@ run events (run_events.SCHEMA):
     importing  the bot took it (POST /v1/uploads/<id> {state: importing})
     done       imported; report {text, url, run}
     failed     report {why}; the app can send it again as a new upload
-    trial      the watch app's runs while it's on trial next to the rider's
-               usual recorder: kept for comparing (db/compare-tracks), never
-               imported, so it can't replace the usual track
-
-An upload may say where it came from (source, "watch/1.0") and ask to be a
-trial (trial: true).
+An upload may say where it came from (source, "watch/1.0"). Trial uploads
+(trial: true, from old watch builds) are no longer kept: they're stored
+failed, without the GPX, so they're never imported.
 
 Foil and board are each a known name (any piece of one, as add-run takes
 it), "new <name>" for one never ridden before, or "unspecified": the run
@@ -50,7 +47,7 @@ MAX_BODY = 12 << 20  # base64 of a long run's GPX, with room to spare
 MAX_STATUS_BODY = 16 * 1024
 STALE = timedelta(minutes=30)
 ID = re.compile(r"^[0-9A-Za-z-]{8,64}$")
-STATES = ("queued", "importing", "done", "failed", "trial")
+STATES = ("queued", "importing", "done", "failed")
 MOVES = {"importing": ("queued",), "done": ("importing",), "failed": ("queued", "importing")}
 
 
@@ -129,11 +126,18 @@ def accept(db, body, sig_b64, now=None):
         raise Refused("gpx is base64") from e
     if b"<gpx" not in gpx[:4096]:
         raise Refused("that isn't a GPX file")
+    when = _now(now)
     with db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("INSERT OR IGNORE INTO uploads(id, person, rider, received, name, foil, board, gpx, state, source)"
-                   " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                   (uid, person, p["rider"], _now(now), name, foil, board, gpx, "trial" if trial else "queued", source))
+        if trial:
+            db.execute("INSERT OR IGNORE INTO uploads(id, person, rider, received, name, foil, board, state, source,"
+                       " finished, report) VALUES (?, ?, ?, ?, ?, ?, ?, 'failed', ?, ?, ?)",
+                       (uid, person, p["rider"], when, name, foil, board, source, when,
+                        json.dumps({"why": "trial runs are no longer kept"})))
+        else:
+            db.execute("INSERT OR IGNORE INTO uploads(id, person, rider, received, name, foil, board, gpx, state,"
+                       " source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)",
+                       (uid, person, p["rider"], when, name, foil, board, gpx, source))
     return shown(db.execute("SELECT * FROM uploads WHERE id = ?", (uid,)).fetchone())
 
 
@@ -167,7 +171,7 @@ def gear(db, body, sig_b64):
         if not r or not _mine(db, person, r):
             raise Refused("no such upload")
         # Queued: the bot takes the gear as it is then. Importing or done:
-        # it waits to be put on the run. Failed or trial: nothing to do.
+        # it waits to be put on the run. Failed: nothing to do.
         done = "gear_done" if r["state"] in ("queued", "importing", "done") else "gear_seq + 1"
         db.execute(f"UPDATE uploads SET foil = ?, board = ?, gear_seq = gear_seq + 1, gear_done = {done},"
                    " gear_error = NULL WHERE id = ?", (foil, board, uid))
@@ -211,13 +215,6 @@ def waiting(db, now=None):
     return [{k: r[k] for k in ("id", "person", "rider", "received", "name", "foil", "board", "state", "taken")}
             for r in db.execute("SELECT * FROM uploads WHERE state IN ('queued', 'importing') ORDER BY received")
             if r["state"] == "queued" or datetime.fromisoformat(r["taken"]) < stale]
-
-
-def trials(db, rider=None):
-    """Trial uploads, newest first, without the GPX: for the comparison."""
-    return [{k: r[k] for k in ("id", "rider", "received", "name", "foil", "board", "source")}
-            for r in db.execute("SELECT * FROM uploads WHERE state = 'trial' AND (? IS NULL OR rider = ?)"
-                                " ORDER BY received DESC", (rider, rider))]
 
 
 def gpx(db, uid):

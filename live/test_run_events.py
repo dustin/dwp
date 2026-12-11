@@ -50,14 +50,13 @@ class EventsTest(unittest.TestCase):
         self.assertEqual(rv.accept(self.db, *a.batch(a.ev("going", run, at="10:30")), now=NOW),
                          {"acked": 1, "account": {}, "mine": [{"run": run, "cmd": "going", "at": "10:30", "score": None}]})
         rv.accept(self.db, *b.batch(b.ev("going", run, at="10:30")), now=NOW)
-        rv.accept(self.db, *a.batch(a.ev("going", run, at="11:00"), a.ev("went", run),
-                                    a.ev("rate", run, score=8)), now=NOW)
+        rv.accept(self.db, *a.batch(a.ev("going", run, at="11:00"), a.ev("rate", run, score=8)), now=NOW)
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "maliko")["runs"]
         self.assertEqual(len(c), 1)
         self.assertEqual((c[0]["going"], c[0]["went"]), ([], 0))  # nobody's linked: all unknown
         u = c[0]["unknown"]
         self.assertEqual(u["going"], [{"at": "10:30", "n": 1}, {"at": "11:00", "n": 1}])
-        self.assertEqual((u["went"], u["rated"]), (1, {"n": 1, "avg": 8.0}))
+        self.assertEqual((u["went"], u["rated"]), (0, {"n": 1, "avg": 8.0}))
         self.assertEqual(rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei"), {"runs": []})
 
     def test_resend_and_out_of_order(self):
@@ -70,23 +69,26 @@ class EventsTest(unittest.TestCase):
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"]
         self.assertEqual(c[0]["unknown"]["going"], [])
 
-    def test_didnt_go(self):
+    def test_device_outcomes_drain_unkept(self):
+        # Old builds still send went, didnt-go and clear-outcome: acked, not kept
         a = Device()
         run = "2026-12-01/kihei/13"
-        rv.accept(self.db, *a.batch(a.ev("going", run, at="13:00"), a.ev("didnt-go", run)), now=NOW)
+        got = rv.accept(self.db, *a.batch(a.ev("going", run, at="13:00"), a.ev("didnt-go", run),
+                                          a.ev("went", run), a.ev("clear-outcome", run)), now=NOW)
+        self.assertEqual(got["acked"], 4)
+        self.assertEqual([r[0] for r in self.db.execute("SELECT cmd FROM events")], ["going"])
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"][0]["unknown"]
-        self.assertEqual((c["going"], c["didntGo"], c["went"]), ([{"at": "13:00", "n": 1}], 1, 0))
+        self.assertEqual((c["going"], c["didntGo"], c["went"]), ([{"at": "13:00", "n": 1}], 0, 0))
 
     def test_undo(self):
         a = Device()
         run = "2026-12-01/kihei/13"
-        rv.accept(self.db, *a.batch(a.ev("went", run), a.ev("rate", run, score=7), a.ev("clear-outcome", run),
-                                    a.ev("clear-rate", run)), now=NOW)
+        rv.accept(self.db, *a.batch(a.ev("rate", run, score=7), a.ev("clear-rate", run)), now=NOW)
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"][0]["unknown"]
-        self.assertEqual((c["went"], c["didntGo"], c["rated"]), (0, 0, None))
-        rv.accept(self.db, *a.batch(a.ev("didnt-go", run)), now=NOW)  # and say something again
+        self.assertEqual(c["rated"], None)
+        rv.accept(self.db, *a.batch(a.ev("rate", run, score=6)), now=NOW)  # and say something again
         c = rv.counts(rv.current(self.db, "2026-12-01/%"), "kihei")["runs"][0]["unknown"]
-        self.assertEqual(c["didntGo"], 1)
+        self.assertEqual(c["rated"], {"n": 1, "avg": 6.0})
 
     def test_refusals(self):
         a, b = Device(), Device()
@@ -104,7 +106,8 @@ class EventsTest(unittest.TestCase):
 
     def test_after(self):
         a = Device()
-        rv.accept(self.db, *a.batch(*[a.ev("went", f"2026-12-01/kihei/{h:02}") for h in range(8, 12)]), now=NOW)
+        rv.accept(self.db, *a.batch(*[a.ev("rate", f"2026-12-01/kihei/{h:02}", score=5) for h in range(8, 12)]),
+                  now=NOW)
         self.assertEqual([e["id"] for e in rv.after(self.db, 2)], [3, 4])
 
     def send(self, dev, *events, claim=None, devices=None):
@@ -248,10 +251,10 @@ class EventsTest(unittest.TestCase):
         self.assertIn({"run": "2026-12-01/kihei/07", "cmd": "went", "at": None, "score": None}, mine)
         self.assertIn({"run": "2026-12-01/maliko/07", "cmd": "went", "at": None, "score": None}, mine)
         self.assertEqual(self.public()[0]["unknown"]["went"], 1)
-        # the watch's own counter is untouched, and a later tap of its own still wins
+        # the watch's own counter is untouched, and its own didnt-go no longer overrides the server
         self.assertEqual(self.send(watch)["acked"], 0)
         self.send(watch, {**watch.ev("didnt-go", "2026-12-01/kihei/07"), "ts": (NOW + timedelta(minutes=5)).isoformat()})
-        self.assertEqual(self.public()[0]["unknown"]["went"], 0)
+        self.assertEqual(self.public()[0]["unknown"]["went"], 1)
 
     def test_public_without_people_table(self):
         path = os.path.join(self.dir.name, "old.sqlite")

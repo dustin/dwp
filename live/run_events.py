@@ -32,8 +32,8 @@ has a spot and has gone on for WENT_AFTER, the server adds a went of its
 own for the run its rider said they were going to that day at that spot
 (the plan nearest the start), or else the run of the hour it started. It's
 stored as the device's event with a negative seq, so it never meets the
-device's own counter; the apps send went and didnt-go no more, though old
-builds still may.
+device's own counter. A device's went, didnt-go and clear-outcome are
+acked and dropped (IGNORED), so old builds' outboxes still drain.
 
 One rider, many devices (dwp #70): a device's group is its rider, or else
 the phone that vouched for it, or else itself. The public counts count a
@@ -55,6 +55,9 @@ SPOTS = ("kihei", "maliko")
 # (the apps' Undo): the person said nothing of that kind, so no count has it.
 KIND = {"going": "plan", "not-going": "plan", "went": "outcome", "didnt-go": "outcome", "rate": "rate",
         "clear-outcome": "outcome", "clear-rate": "rate"}
+# Outcomes are the server's alone now (went is inferred from live runs):
+# from a device these are acked, so old builds' outboxes drain, and not kept.
+IGNORED = ("went", "didnt-go", "clear-outcome")
 RUN = re.compile(r"^(\d{4}-\d{2}-\d{2})/(" + "|".join(SPOTS) + r")/(\d{2})$")
 CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MAX_AGE = timedelta(days=2)  # older signed events are refused
@@ -100,7 +103,7 @@ CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_up
                                          -- "unspecified" for none; changed by POST /v1/uploads/gear
   board TEXT,
   gpx BLOB,                              -- dropped once imported
-  state TEXT NOT NULL,                   -- queued, importing, done, failed, trial
+  state TEXT NOT NULL,                   -- queued, importing, done, failed (old rows: trial)
   taken TEXT,                            -- when the bot started importing it
   finished TEXT,
   report TEXT                            -- JSON: {text, url, run} or {why}
@@ -237,6 +240,8 @@ def accept(db, body, sig_b64, now=None):
     with db:
         db.execute("BEGIN IMMEDIATE")
         for seq, ts, cmd, run, at, score in rows:
+            if cmd in IGNORED:
+                continue
             db.execute("INSERT OR IGNORE INTO events(person, seq, ts, received, cmd, run, at, score)"
                        " VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (person, seq, ts, received, cmd, run, at, score))
         if claim is not None:
@@ -245,7 +250,8 @@ def accept(db, body, sig_b64, now=None):
             _vouch(db, person, d, received)
     expire(db, now)
     acked = db.execute("SELECT max(seq) FROM events WHERE person = ? AND seq > 0", (person,)).fetchone()[0]
-    return {"acked": acked or 0, "account": account(db, person), "mine": mine(db, person, now)}
+    acked = max([acked or 0] + [r[0] for r in rows if r[2] in IGNORED])
+    return {"acked": acked, "account": account(db, person), "mine": mine(db, person, now)}
 
 
 def devices(db, person):

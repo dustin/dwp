@@ -82,12 +82,11 @@ class UploadsTest(unittest.TestCase):
         watch = Device()
         link(self.db, watch, "dustin")
         got = up.accept(self.db, *upload(watch, source="watch/1.0", trial=True), now=NOW)
-        self.assertEqual(got["state"], "trial")
+        self.assertEqual((got["state"], got["report"]), ("failed", {"why": "trial runs are no longer kept"}))
+        self.assertIsNone(up.gpx(self.db, UID))
         self.assertEqual(up.accept(self.db, *upload(self.a, source="watch/1.0", trial=True), now=NOW)["id"], UID)
         self.assertEqual([u["id"] for u in up.status(self.db, *signed(self.a, {"ids": [UID]}))["uploads"]], [UID])
         self.assertEqual(up.waiting(self.db, now=NOW), [])  # never imported
-        self.assertEqual([(t["id"], t["source"]) for t in up.trials(self.db, "dustin")], [(UID, "watch/1.0")])
-        self.assertEqual(up.trials(self.db, "walter"), [])
         with self.assertRaisesRegex(rv.Refused, "trial"):
             up.accept(self.db, *upload(self.a, uid="0F6C2A4E-2222-4222-8333-944455556666", trial="yes"), now=NOW)
 

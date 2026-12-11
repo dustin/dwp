@@ -1,84 +1,29 @@
 #!/usr/bin/env python3
-"""dwp-api: takes the watch and phone apps' signed run events (run_events.py)
-into an append-only SQLite log, behind nginx at api.downwind.pro.
+"""dwp-api: the API behind api.downwind.pro for the watch and phone apps,
+the live map, the bot and the sync into the dwp database. API.md is the
+spec: three surfaces (/public, /app, /backend), MQTT for the bot, and the
+old /v1 routes kept until everything has moved. ROUTES below lists them all.
 
-    POST /v1/events          {key, events: [...]}, X-Signature: Ed25519 of
-                             the body -> {"acked": highest seq stored}
-    GET  /v1/events?after=N  events after id N, oldest first, for the sync
-                             into the dwp database; needs the bearer token
-    GET  /v1/people?days=N   app people (devices): events, linked rider,
-                             claim, hidden; same token as the events
-    POST /v1/people          {person (4+ chars of the hash), action: hide |
-                             unhide | link | unlink | refuse, rider, note}
-                             -> the person; the bot's !hide / !link. Always
-                             needs the bearer token, on either listener.
-    POST /v1/uploads         a GPX from the phone app, signed like the events
-                             (app_uploads.py) -> how it stands
-    POST /v1/uploads/status  {key, ids}, signed -> {uploads: [...]}
-    POST /v1/uploads/gear    {key, id, foil, board}, signed: change an
-                             upload's gear, whatever state it's in
-    GET  /v1/uploads         uploads waiting for the bot, and gear changes
-                             for runs already imported (regear) (token)
-    GET  /v1/uploads/<id>/gpx  the file (token)
-    POST /v1/uploads/<id>    {state, report}: the bot moves it on, or
-                             {gear: seq, why}: it changed the run's gear. Always
-                             needs the bearer token, on either listener.
-    GET  /v1/uploads?state=trial  the watch's trial runs (token)
-    POST /v1/live            live points and quick messages from the watch
-                             or phone, signed (app_live.py) -> {last, messages,
-                             near: riders within 10 km when the batch asks}
-    POST /v1/live/replay     {session, rider, spot, started, replay: {of,
-                             started}, points: [[t, lat, lon, spd, hr]],
-                             dest: {name, lat, lon}, ended} (token):
-                             dwp-live-replay's batches, into the same feed
-    GET  /v1/live?riders=a,b&after=T  who's live now, for the follow page;
-                             public, any origin
-    GET  /v1/live/stream?riders=a,b  the same, as Server-Sent Events: a
-                             full snapshot, then each batch's new points as
-                             they land (snapshot seq), and the state every
-                             PING s anyway; public, any origin. Closes after
-                             STREAM_FOR (EventSource reconnects); at most
-                             STREAMS at once, else 503 and the page polls
-    GET  /v1/live/started?since=T  sessions started since T (token), for
-                             the bot's "started a run" post
-    GET  /v1/live/messages?since=T  quick messages received since T (token),
-                             for the bot's posts
-    POST /v1/exports         {key, platform, app, token}, signed: a data
-                             export for the device's rider (app_exports.py);
-                             POST /v1/exports/status {key} its latest;
-                             GET /v1/exports and POST /v1/exports/<id> for
-                             the bot (token)
-    POST /v1/push            {key, platform, app, token, riders, started,
-                             ended, messages, help, replays}, signed: live run notifications for this
-                             device (app_push.py); with --apns-key-file
-                             and/or --fcm-key-file a thread sends them
-    POST /v1/health/extras   {key, workouts: [{id, start, end, source,
-                             extras}]}, signed: Apple Health / Health Connect
-                             extras per workout (app_health.py) -> {stored}
-    GET  /v1/health/extras?after=N  workouts changed after seq N, for the
-                             sync (token)
-    GET  /v1/health          ok
+Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
+second listener serves the token GETs with no token (and token POSTs with
+it): bind it where only the tailnet reaches, for the sync on pitrick.
+
+/app/live is held in memory (feed.py): a batch is applied to the feed and
+answered from it, and the observers write the log and infer the run's went
+behind it. An ack there means the points are in memory, not on disk; the
+log follows within a tick, and a SIGTERM drains before going. Every other
+write acks on disk (WAL, synchronous=FULL), so the apps drop it from their
+outbox only then.
 
 With --mqtt, changes the bot acts on also publish dwp/api/<kind> there
 (api_nudge.py), so the bot needn't poll.
-
-Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
-second listener serves the GETs with no token (and POST /v1/people with it): bind it where only the
-tailnet reaches (aws1's firewall trusts tailscale0 and nothing else on that
-port), for the sync on pitrick.
-
-/v1/live is held in memory (feed.py): a batch is applied to the feed and
-answered from it, and the observers write the log and infer the run's went
-behind it. An ack there means the points are in memory, not on disk; the
-log follows within a tick, and a SIGTERM drains before going. Everything
-else still acks on disk (WAL, synchronous=FULL), so those apps drop from
-their outbox only then. The same goes for an upload.
 """
 
 import argparse
 import hmac
 import json
 import os
+import re
 import signal
 import sys
 import threading
@@ -89,6 +34,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import app_exports  # noqa: E402
+import app_state  # noqa: E402
 import app_live  # noqa: E402
 import app_push  # noqa: E402
 import app_uploads  # noqa: E402
@@ -122,6 +68,74 @@ class Limiter:
             return len(hits) <= RATE
 
 
+# Routes, by surface (API.md). Each is (method, path pattern, auth, handler
+# method name); a pattern's groups are passed to the handler. Auth:
+#   public  anyone, any origin
+#   app     a signed device call (the handler verifies it), rate limited;
+#           not on the reads listener
+#   read    bearer token, or none on the tailnet reads listener
+#   token   bearer token on either listener
+#   write   bearer token, not on the reads listener
+# /public, /app and /backend are the API; /v1 is the old flat one, kept
+# until the apps and the bot have moved (API.md, Migration).
+ROUTES = [
+    ("GET", r"/public/health", "public", "health"),
+    ("GET", r"/public/live", "public", "live_snapshot"),
+    ("GET", r"/public/live/stream", "public", "live_stream"),
+
+    ("POST", r"/app/events", "app", "events_post"),
+    ("POST", r"/app/live", "app", "live_post"),
+    ("POST", r"/app/uploads", "app", "uploads_post"),
+    ("POST", r"/app/uploads/gear", "app", "uploads_gear"),
+    ("POST", r"/app/push", "app", "push_post"),
+    ("POST", r"/app/exports", "app", "exports_post"),
+    ("POST", r"/app/health-extras", "app", "health_extras_post"),
+
+    ("GET", r"/backend/uploads/([^/]+)/gpx", "token", "upload_gpx"),
+    ("POST", r"/backend/live/replay", "write", "replay_post"),
+
+    # /v1, the old API
+    ("GET", r"/v1/health", "public", "health"),
+    ("GET", r"/v1/live", "public", "live_snapshot"),
+    ("GET", r"/v1/live/stream", "public", "live_stream"),
+    ("POST", r"/v1/events", "app", "events_post"),
+    ("POST", r"/v1/live", "app", "live_post"),
+    ("POST", r"/v1/uploads", "app", "uploads_post"),
+    ("POST", r"/v1/uploads/gear", "app", "uploads_gear"),
+    ("POST", r"/v1/uploads/status", "app", "uploads_status"),
+    ("POST", r"/v1/push", "app", "push_post"),
+    ("POST", r"/v1/exports", "app", "exports_post"),
+    ("POST", r"/v1/exports/status", "app", "exports_status"),
+    ("POST", r"/v1/health/extras", "app", "health_extras_post"),
+    ("GET", r"/v1/events", "read", "events_get"),
+    ("GET", r"/v1/people", "read", "people_get"),
+    ("POST", r"/v1/people", "token", "people_post"),
+    ("GET", r"/v1/health/extras", "read", "health_extras_get"),
+    ("GET", r"/v1/uploads", "read", "uploads_get"),
+    ("GET", r"/v1/uploads/([^/]+)/gpx", "read", "upload_gpx"),
+    ("POST", r"/v1/uploads/([^/]+)", "token", "upload_move"),
+    ("GET", r"/v1/exports", "token", "exports_get"),
+    ("POST", r"/v1/exports/([^/]+)", "write", "export_move"),
+    ("GET", r"/v1/live/started", "read", "live_started"),
+    ("GET", r"/v1/live/messages", "read", "live_messages"),
+    ("POST", r"/v1/live/replay", "write", "replay_post"),
+]
+COMPILED = [(m, re.compile(p + r"\Z"), auth, name) for m, p, auth, name in ROUTES]
+
+
+def route(method, path):
+    """(auth, handler name, groups) for a request, or None. A path that
+    exists for another method gives (None, None, ())."""
+    other = False
+    for m, rx, auth, name in COMPILED:
+        hit = rx.match(path)
+        if hit:
+            if m == method:
+                return auth, name, hit.groups()
+            other = True
+    return (None, None, ()) if other else None
+
+
 def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), live=None, effects=None,
             waker=None, streams=None):
     local = threading.local()
@@ -135,6 +149,8 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "dwp-api"
+
+        # -- plumbing
 
         def log_message(self, fmt, *args):
             log(f"{self.client()} {fmt % args}")
@@ -168,188 +184,84 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                 return None
             return self.rfile.read(n)
 
-        def uploads_get(self, path):
-            if not reads_only and not self.authorized():
-                return self.reply(401, {"error": "token"})
-            if path == "/v1/uploads":
-                q = parse_qs(urlparse(self.path).query)
-                if q.get("state") == ["trial"]:
-                    return self.reply(200, {"uploads": app_uploads.trials(db(), (q.get("rider") or [None])[0])})
-                return self.reply(200, {"uploads": app_uploads.waiting(db()), "regear": app_uploads.regear(db())})
-            uid = path.removeprefix("/v1/uploads/").removesuffix("/gpx")
-            data = app_uploads.gpx(db(), uid) if path.endswith("/gpx") else None
-            if data is None:
-                return self.reply(404, {"error": "no such upload"})
-            self.send_response(200)
-            self.send_header("Content-Type", "application/gpx+xml")
-            self.send_header("Content-Length", str(len(data)))
-            self.end_headers()
-            self.wfile.write(data)
+        def json_body(self, limit, shape):
+            """A token caller's JSON object body, or None (having replied)."""
+            body = self.body(limit)
+            if body is None:
+                return None
+            try:
+                req = json.loads(body)
+                if isinstance(req, dict):
+                    return req
+            except ValueError:
+                pass
+            self.reply(400, {"error": f"body is {shape}"})
+            return None
 
-        def health_post(self):
-            if reads_only:
-                return self.reply(405, {"error": "reads only"})
-            if not limiter.ok(self.client()):
-                return self.reply(429, {"error": "slow down"})
-            body = self.body(app_health.MAX_BODY)
+        def query(self):
+            return parse_qs(self.url.query)
+
+        def signed(self, limit, accept, after=None):
+            """A signed device call: accept(db, body, signature) -> reply.
+            On /app the reply carries the device's state (app_state.py).
+            after(body, reply) runs once it's answered."""
+            body = self.body(limit)
             if body is None:
                 return
             try:
-                self.reply(200, app_health.accept(db(), body, self.headers.get("X-Signature")))
+                out = accept(db(), body, self.headers.get("X-Signature"))
+                if self.url.path.startswith("/app/"):
+                    out = {**out, "state": app_state.of(db(), app_state.person(body))}
             except run_events.Refused as e:
-                self.reply(400, {"error": str(e)})
+                return self.reply(400, {"error": str(e)})
+            self.reply(200, out)
+            if after:
+                after(body, out)
 
-        def uploads_post(self, path):
-            if path in ("/v1/uploads", "/v1/uploads/status", "/v1/uploads/gear"):
+        def dispatch(self, method):
+            self.url = urlparse(self.path)
+            found = route(method, self.url.path)
+            if found is None:
+                return self.reply(404, {"error": "not found"})
+            auth, name, args = found
+            if auth is None:
+                return self.reply(405, {"error": "method"})
+            if auth == "app":
                 if reads_only:
                     return self.reply(405, {"error": "reads only"})
                 if not limiter.ok(self.client()):
                     return self.reply(429, {"error": "slow down"})
-                status = path.endswith("/status")
-                small = status or path.endswith("/gear")
-                body = self.body(app_uploads.MAX_STATUS_BODY if small else app_uploads.MAX_BODY)
-                if body is None:
-                    return
-                sig = self.headers.get("X-Signature")
-                try:
-                    if status:
-                        return self.reply(200, app_uploads.status(db(), body, sig))
-                    if small:
-                        out = app_uploads.gear(db(), body, sig)
-                        self.reply(200, out)
-                        return nudger.nudge("uploads") if out["gearPending"] else None
-                    out = app_uploads.accept(db(), body, sig)
-                    self.reply(200, out)
-                    return nudger.nudge("uploads")
-                except run_events.Refused as e:
-                    return self.reply(400, {"error": str(e)})
-            if not self.authorized():
+            elif auth == "read" and not reads_only and not self.authorized():
                 return self.reply(401, {"error": "token"})
-            body = self.body(16 * 1024)
-            if body is None:
-                return
-            try:
-                req = json.loads(body)
-                if not isinstance(req, dict):
-                    raise ValueError
-            except ValueError:
-                return self.reply(400, {"error": "body is {state, report}"})
-            uid = path.removeprefix("/v1/uploads/")
-            try:
-                if "gear" in req:
-                    return self.reply(200, app_uploads.geared(db(), uid, req["gear"], req.get("why")))
-                self.reply(200, app_uploads.move(db(), uid, req.get("state"), req.get("report")))
-            except run_events.Refused as e:
-                self.reply(400, {"error": str(e)})
+            elif auth == "token" and not self.authorized():
+                return self.reply(401, {"error": "token"})
+            elif auth == "write" and (reads_only or not self.authorized()):
+                return self.reply(401, {"error": "token"})
+            getattr(self, name)(*args)
 
         def do_GET(self):
-            url = urlparse(self.path)
-            if url.path == "/v1/health":
-                return self.reply(200, {"ok": True})
-            if url.path == "/v1/health/extras":
-                if not reads_only and not self.authorized():
-                    return self.reply(401, {"error": "token"})
-                q = parse_qs(url.query)
-                try:
-                    last = int(q.get("after", ["0"])[0])
-                    limit = min(5000, int(q.get("limit", ["1000"])[0]))
-                except ValueError:
-                    return self.reply(400, {"error": "after and limit are integers"})
-                return self.reply(200, {"workouts": app_health.after(db(), last, limit)})
-            if url.path.startswith("/v1/uploads"):
-                return self.uploads_get(url.path)
-            if url.path.startswith("/v1/live"):
-                return self.live_get(url)
-            if url.path == "/v1/exports":
-                if not self.authorized():
-                    return self.reply(401, {"error": "token"})
-                return self.reply(200, {"exports": app_exports.waiting(db())})
-            if url.path not in ("/v1/events", "/v1/people"):
-                return self.reply(404, {"error": "not found"})
-            if not reads_only and not self.authorized():
-                return self.reply(401, {"error": "token"})
-            q = parse_qs(url.query)
-            if url.path == "/v1/people":
-                try:
-                    days = float(q.get("days", ["7"])[0])
-                except ValueError:
-                    return self.reply(400, {"error": "days is a number"})
-                since = (datetime.now(run_events.HST) - timedelta(days=days)).isoformat(timespec="seconds")
-                run_events.expire(db())
-                return self.reply(200, {"people": run_events.people(db(), None if days <= 0 else since)})
-            try:
-                last = int(q.get("after", ["0"])[0])
-                limit = min(5000, int(q.get("limit", ["1000"])[0]))
-            except ValueError:
-                return self.reply(400, {"error": "after and limit are integers"})
-            self.reply(200, {"events": run_events.after(db(), last, limit)})
+            self.dispatch("GET")
 
         def do_POST(self):
-            path = urlparse(self.path).path
-            if path == "/v1/people":
-                return self.people()
-            if path.startswith("/v1/uploads"):
-                return self.uploads_post(path)
-            if path == "/v1/live":
-                return self.live_post()
-            if path == "/v1/live/replay":
-                return self.replay_post()
-            if path == "/v1/push":
-                return self.push_post()
-            if path.startswith("/v1/exports"):
-                return self.exports_post(path)
-            if path == "/v1/health/extras":
-                return self.health_post()
-            if reads_only:
-                return self.reply(405, {"error": "reads only"})
-            if path != "/v1/events":
-                return self.reply(404, {"error": "not found"})
-            if not limiter.ok(self.client()):
-                return self.reply(429, {"error": "slow down"})
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-            except ValueError:
-                n = -1
-            if not 0 < n <= run_events.MAX_BODY:
-                return self.reply(413, {"error": "body size"})
-            body = self.rfile.read(n)
-            try:
-                self.reply(200, run_events.accept(db(), body, self.headers.get("X-Signature")))
-            except run_events.Refused as e:
-                return self.reply(400, {"error": str(e)})
-            if b'"devices"' in body:  # a phone vouched for its devices: their rider may have changed
-                live.load_riders(db())
-            if b'"going"' in body or b'"not-going"' in body:
-                poke()  # a plan: push looks once it has settled
-            if b'"claim"' in body:  # a device asked for a name: the bot posts it
-                nudger.nudge("people")
+            self.dispatch("POST")
 
-        def live_get(self, url):
-            q = parse_qs(url.query)
+        # -- public
+
+        def health(self):
+            self.reply(200, {"ok": True})
+
+        def live_snapshot(self):
+            q = self.query()
             try:
                 after = float(q.get("after", ["0"])[0])
-                since = float(q.get("since", ["0"])[0])
             except ValueError:
-                return self.reply(400, {"error": "after and since are numbers"})
-            if url.path == "/v1/live/started":
-                if not reads_only and not self.authorized():
-                    return self.reply(401, {"error": "token"})
-                return self.reply(200, {"started": live.started(since)})
-            if url.path == "/v1/live/messages":
-                if not reads_only and not self.authorized():
-                    return self.reply(401, {"error": "token"})
-                return self.reply(200, {"messages": live.messages(since)})
-            if url.path == "/v1/live/stream":
-                return self.live_stream(q)
-            if url.path != "/v1/live":
-                return self.reply(404, {"error": "not found"})
-            riders = {r for r in ",".join(q.get("riders", [])).split(",") if r} or None
-            self.reply(200, live.snapshot(riders, after), public=True)
+                return self.reply(400, {"error": "after is a number"})
+            self.reply(200, live.snapshot(riders_of(q), after), public=True)
 
-        def live_stream(self, q):
+        def live_stream(self):
             """Server-Sent Events from the feed: no polls, and each batch's
             points as soon as it's applied (whatever their times)."""
-            riders = {r for r in ",".join(q.get("riders", [])).split(",") if r} or None
+            riders = riders_of(self.query())
             if not streams.acquire(blocking=False):
                 return self.reply(503, {"error": "busy, poll instead"}, public=True)
             try:
@@ -377,16 +289,28 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
             finally:
                 streams.release()
 
+        # -- app (signed)
+
+        def events_post(self):
+            def accept(d, body, sig):
+                out = run_events.accept(d, body, sig)
+                if self.url.path.startswith("/app/"):  # account and mine are in state
+                    return {"acked": out["acked"]}
+                return out
+
+            def after(body, _):
+                if b'"devices"' in body:  # a phone vouched for its devices: their rider may have changed
+                    live.load_riders(db())
+                if b'"going"' in body or b'"not-going"' in body:
+                    poke()  # a plan: push looks once it has settled
+                if b'"claim"' in body:  # a device asked for a name: the bot posts it
+                    nudger.nudge("people")
+
+            self.signed(run_events.MAX_BODY, accept, after)
+
         def live_post(self):
-            if reads_only:
-                return self.reply(405, {"error": "reads only"})
-            if not limiter.ok(self.client()):
-                return self.reply(429, {"error": "slow down"})
-            body = self.body(app_live.MAX_BODY)
-            if body is None:
-                return
-            try:
-                batch = app_live.parse(body, self.headers.get("X-Signature"))
+            def accept(d, body, sig):
+                batch = app_live.parse(body, sig)
                 ses, edges = live.apply(batch, live.rider_for(batch.person))
                 effects.post(edges)  # the observers act on their own thread
                 out = {"last": ses.last}
@@ -394,16 +318,49 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
                     out["messages"] = [m[0] for m in batch.msgs]
                 if batch.near_after is not None:
                     out["near"] = live.near(batch.sid, batch.near_after)
-                self.reply(200, out)
-            except run_events.Refused as e:
-                return self.reply(400, {"error": str(e)})
+                return out
+
+            self.signed(app_live.MAX_BODY, accept)
+
+        def uploads_post(self):
+            self.signed(app_uploads.MAX_BODY, app_uploads.accept, lambda *_: nudger.nudge("uploads"))
+
+        def uploads_gear(self):
+            self.signed(app_uploads.MAX_STATUS_BODY, app_uploads.gear,
+                        lambda _, out: nudger.nudge("uploads") if out["gearPending"] else None)
+
+        def uploads_status(self):  # /v1 only: on /app it's in state
+            self.signed(app_uploads.MAX_STATUS_BODY, app_uploads.status)
+
+        def push_post(self):
+            # a new device, or new switches: what's due may have changed
+            self.signed(app_push.MAX_BODY, app_push.register, lambda *_: poke())
+
+        def exports_post(self):
+            self.signed(app_exports.MAX_BODY, app_exports.request, lambda *_: nudger.nudge("exports"))
+
+        def exports_status(self):  # /v1 only: on /app it's in state
+            self.signed(app_exports.MAX_BODY, app_exports.status)
+
+        def health_extras_post(self):
+            self.signed(app_health.MAX_BODY, app_health.accept)
+
+        # -- backend (token)
+
+        def upload_gpx(self, uid):
+            data = app_uploads.gpx(db(), uid)
+            if data is None:
+                return self.reply(404, {"error": "no such upload"})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/gpx+xml")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
         def replay_post(self):
             """dwp-live-replay's batches. They go through the feed like an
             app's, so the follow page, the apps, the bot and the log all see
             them; the log alone is read only at startup."""
-            if reads_only or not self.authorized():
-                return self.reply(401, {"error": "token"})
             body = self.body(app_live.MAX_BODY)
             if body is None:
                 return
@@ -432,63 +389,40 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
             effects.post(edges)
             self.reply(200, {"last": ses.last})
 
-        def exports_post(self, path):
-            if path in ("/v1/exports", "/v1/exports/status"):
-                if reads_only:
-                    return self.reply(405, {"error": "reads only"})
-                if not limiter.ok(self.client()):
-                    return self.reply(429, {"error": "slow down"})
-                body = self.body(app_exports.MAX_BODY)
-                if body is None:
-                    return
-                sig = self.headers.get("X-Signature")
-                try:
-                    if path.endswith("/status"):
-                        return self.reply(200, app_exports.status(db(), body, sig))
-                    self.reply(200, app_exports.request(db(), body, sig))
-                    return nudger.nudge("exports")
-                except run_events.Refused as e:
-                    return self.reply(400, {"error": str(e)})
-            if reads_only or not self.authorized():
-                return self.reply(401, {"error": "token"})
-            body = self.body(16 * 1024)
-            if body is None:
-                return
-            try:
-                req = json.loads(body)
-                if not isinstance(req, dict):
-                    raise ValueError
-                self.reply(200, app_exports.move(db(), path.removeprefix("/v1/exports/"), req.get("state"), req))
-                poke()  # done or failed: push tells the device
-            except ValueError:
-                self.reply(400, {"error": "body is {state, ...}"})
-            except run_events.Refused as e:
-                self.reply(400, {"error": str(e)})
+        # -- /v1 token routes: the sync and the bot, until they move (API.md)
 
-        def push_post(self):
-            if reads_only:
-                return self.reply(405, {"error": "reads only"})
-            if not limiter.ok(self.client()):
-                return self.reply(429, {"error": "slow down"})
-            body = self.body(app_push.MAX_BODY)
-            if body is None:
-                return
+        def after_limit(self):
+            """(after, limit) from the query, or None (having replied)."""
+            q = self.query()
             try:
-                self.reply(200, app_push.register(db(), body, self.headers.get("X-Signature")))
-                poke()  # a new device, or new switches: what's due may have changed
-            except run_events.Refused as e:
-                self.reply(400, {"error": str(e)})
-
-        def people(self):
-            if not self.authorized():
-                return self.reply(401, {"error": "token"})
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-                req = json.loads(self.rfile.read(n)) if 0 < n <= 4096 else None
-                if not isinstance(req, dict):
-                    raise ValueError
+                return int(q.get("after", ["0"])[0]), min(5000, int(q.get("limit", ["1000"])[0]))
             except ValueError:
-                return self.reply(400, {"error": "body is {person, action, rider, note}"})
+                self.reply(400, {"error": "after and limit are integers"})
+                return None
+
+        def events_get(self):
+            got = self.after_limit()
+            if got:
+                self.reply(200, {"events": run_events.after(db(), *got)})
+
+        def health_extras_get(self):
+            got = self.after_limit()
+            if got:
+                self.reply(200, {"workouts": app_health.after(db(), *got)})
+
+        def people_get(self):
+            try:
+                days = float(self.query().get("days", ["7"])[0])
+            except ValueError:
+                return self.reply(400, {"error": "days is a number"})
+            since = (datetime.now(run_events.HST) - timedelta(days=days)).isoformat(timespec="seconds")
+            run_events.expire(db())
+            self.reply(200, {"people": run_events.people(db(), None if days <= 0 else since)})
+
+        def people_post(self):
+            req = self.json_body(4096, "{person, action, rider, note}")
+            if req is None:
+                return
             try:
                 self.reply(200, run_events.change(db(), str(req.get("person") or ""), req.get("action"),
                                                   req.get("rider"), req.get("note")))
@@ -497,7 +431,56 @@ def handler(db_path, token, limiter, reads_only=False, nudger=api_nudge.Off(), l
             live.load_riders(db())  # a link or unlink names that device's next run
             nudger.nudge("people")
 
+        def uploads_get(self):
+            self.reply(200, {"uploads": app_uploads.waiting(db()), "regear": app_uploads.regear(db())})
+
+        def upload_move(self, uid):
+            req = self.json_body(16 * 1024, "{state, report}")
+            if req is None:
+                return
+            try:
+                if "gear" in req:
+                    return self.reply(200, app_uploads.geared(db(), uid, req["gear"], req.get("why")))
+                self.reply(200, app_uploads.move(db(), uid, req.get("state"), req.get("report")))
+            except run_events.Refused as e:
+                self.reply(400, {"error": str(e)})
+
+        def exports_get(self):
+            self.reply(200, {"exports": app_exports.waiting(db())})
+
+        def export_move(self, eid):
+            req = self.json_body(16 * 1024, "{state, ...}")
+            if req is None:
+                return
+            try:
+                self.reply(200, app_exports.move(db(), eid, req.get("state"), req))
+            except run_events.Refused as e:
+                return self.reply(400, {"error": str(e)})
+            poke()  # done or failed: push tells the device
+
+        def live_started(self):
+            since = self.since()
+            if since is not None:
+                self.reply(200, {"started": live.started(since)})
+
+        def live_messages(self):
+            since = self.since()
+            if since is not None:
+                self.reply(200, {"messages": live.messages(since)})
+
+        def since(self):
+            try:
+                return float(self.query().get("since", ["0"])[0])
+            except ValueError:
+                self.reply(400, {"error": "since is a number"})
+                return None
+
     return Handler
+
+
+def riders_of(q):
+    """?riders=a,b (or repeated) as a set, or None for everyone."""
+    return {r for r in ",".join(q.get("riders", [])).split(",") if r} or None
 
 
 def main(argv=None):
