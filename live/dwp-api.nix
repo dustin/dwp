@@ -3,17 +3,18 @@
 # systemd user service on aws1 behind nginx at api.downwind.pro. Imported by
 # live/hm-module.nix. Also points live-wind at the log for the counts in
 # live/watch/*.json, and backs the log up hourly with rclone. tokenFile is
-# also what the bot's !people / !hide / !link need (POST /v1/people).
+# what /backend needs (pitrick's sync, the bot's imports and !people, replays).
 #
 #   services.dwp-api = {
 #     enable = true;
-#     readsListen = "0.0.0.0:8485";  # the sync on pitrick, over the tailnet
+#     backendListen = "0.0.0.0:8485";  # /backend for pitrick, over the tailnet
 #     rcloneConfig = config.my.secrets.rclone-config.extra.dwp-live.path;
 #     backupDest = "s3-dwp-live:db.downwind.pro/live/...";
 #   };
 #
-# haproxy (system config): api.downwind.pro /v1/ -> 127.0.0.1:8484, setting
-# X-Real-IP to the client's address.
+# haproxy (system config): api.downwind.pro /public/, /app/ and /v1/ ->
+# 127.0.0.1:8484, setting X-Real-IP to the client's address. /backend is
+# never on the internet: only backendListen, with the token.
 { config, lib, pkgs, ... }:
 let
   cfg = config.services.dwp-api;
@@ -32,13 +33,13 @@ let
         --listen ${lib.escapeShellArg cfg.listen} \
         ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} \
         ${lib.optionalString (cfg.mqtt != "") "--mqtt ${lib.escapeShellArg cfg.mqtt}"} \
-        ${lib.optionalString (cfg.readsListen != null) "--reads-listen ${lib.escapeShellArg cfg.readsListen}"} \
+        ${lib.optionalString (cfg.backendListen != null) "--backend-listen ${lib.escapeShellArg cfg.backendListen}"} \
         ${lib.optionalString (cfg.apns.keyFile != null) "--apns-key-file ${lib.escapeShellArg cfg.apns.keyFile} --apns-key-id ${lib.escapeShellArg cfg.apns.keyId} --apns-team-id ${lib.escapeShellArg cfg.apns.teamId}"} \
         ${lib.optionalString (cfg.fcm.keyFile != null) "--fcm-key-file ${lib.escapeShellArg cfg.fcm.keyFile}"} "$@"
     '';
   };
   # Plays a recent live session or a GPX again as a marked replay, through
-  # dwp-api (POST /v1/live/replay, needs tokenFile): the live feed is in its memory.
+  # dwp-api (POST /backend/live/replay, needs tokenFile): the live feed is in its memory.
   replay = pkgs.writeShellApplication {
     name = "dwp-live-replay";
     runtimeInputs = [ python ];
@@ -76,18 +77,18 @@ in
     tokenFile = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "Bearer token for GET /v1/events and /v1/people on the public listener, and for POST /v1/people (the bot's !hide / !link) on either. Null: those are refused.";
+      description = "Bearer token for /backend (pitrick's sync, the bot, replays). Null: /backend is refused.";
     };
-    readsListen = mkOption {
+    backendListen = mkOption {
       type = types.nullOr types.str;
       default = null;
       example = "0.0.0.0:8485";
-      description = "HOST:PORT serving GET /v1/events with no token, for the sync. Only where the firewall keeps it to the tailnet.";
+      description = "HOST:PORT serving /backend alone (with the token), for pitrick. Only where the firewall keeps it to the tailnet.";
     };
     mqtt = mkOption {
       type = types.str;
       default = "localhost";
-      description = "HOST[:PORT] of the broker for the bot's messages (dwp/api/+ out, dwp/bot/+ in: api_bus.py), which bee1's bridge carries to and from the bot. \"\" for none.";
+      description = "HOST[:PORT] of the broker for the bot's messages (dwp/api/+ out, dwp/bot/+ in: api_bus.py), which the bot connects to directly over the tailnet. \"\" for none.";
     };
     apns = {
       keyFile = mkOption {

@@ -26,7 +26,7 @@ run, marked as a replay everywhere (app_live.py, `replay`).
                       several runs. A change mid-run notifies like one
                       from the app (to devices that take replays).
 
-It sends the run to dwp-api (--api, POST /v1/live/replay with the bearer
+It sends the run to dwp-api (--api, POST /backend/live/replay with the bearer
 token in --token-file) at the run's own pace, so it goes into the live feed
 like an app's batches; dwp-api writes the log behind it. `list` and session
 ids read the log (--db, by default dwp-api's on aws1). Ctrl-C ends the replay
@@ -196,12 +196,12 @@ def guess_spot(pts):
 
 
 class Api:
-    """dwp-api's POST /v1/live/replay. The live feed is held in dwp-api's
+    """dwp-api's POST /backend/live/replay. The live feed is held in dwp-api's
     memory and the log is only read at its startup, so a replay goes
     through dwp-api like an app's batches, never straight into the log."""
 
     def __init__(self, url, token):
-        self.url, self.token = url.rstrip("/") + "/v1/live/replay", token
+        self.url, self.token = url.rstrip("/") + "/backend/live/replay", token
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # dwp-api is local
 
     def __call__(self, body):

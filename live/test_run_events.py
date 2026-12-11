@@ -274,7 +274,7 @@ class ServerTest(unittest.TestCase):
             port = 18000 + os.getpid() % 1000
             p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "dwp-api"),
                                   "--db", os.path.join(d, "e.sqlite"), "--listen", f"127.0.0.1:{port}",
-                                  "--token-file", tok, "--reads-listen", f"127.0.0.1:{port + 1}"],
+                                  "--token-file", tok, "--backend-listen", f"127.0.0.1:{port + 1}"],
                                  stderr=subprocess.DEVNULL)
             try:
                 base = f"http://127.0.0.1:{port}/v1"
@@ -290,27 +290,32 @@ class ServerTest(unittest.TestCase):
                 body, sig = a.batch(ev)
                 req = urllib.request.Request(base + "/events", body, {"X-Signature": sig}, method="POST")
                 self.assertEqual(json.load(urllib.request.urlopen(req)), {"acked": 1, "account": {}, "mine": []})
-                bad = urllib.request.Request(base + "/events?after=0")
+                backend = f"http://127.0.0.1:{port + 1}/backend"
+                auth = {"Authorization": "Bearer sekrit"}
+
+                def get(url, headers=auth):
+                    return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=headers)))
                 with self.assertRaises(urllib.error.HTTPError) as e:
-                    urllib.request.urlopen(bad)
+                    get(backend + "/sync", {})
                 self.assertEqual(e.exception.code, 401)
-                ok = urllib.request.Request(base + "/events?after=0", headers={"Authorization": "Bearer sekrit"})
-                self.assertEqual(len(json.load(urllib.request.urlopen(ok))["events"]), 1)
-                reads = f"http://127.0.0.1:{port + 1}/v1"
-                self.assertEqual(len(json.load(urllib.request.urlopen(reads + "/events?after=0"))["events"]), 1)
-                with self.assertRaises(urllib.error.HTTPError) as e:
-                    urllib.request.urlopen(urllib.request.Request(reads + "/events", body, {"X-Signature": sig},
-                                                                  method="POST"))
-                self.assertEqual(e.exception.code, 405)
+                got = get(backend + "/sync?events=0&health=0")
+                self.assertEqual((len(got["events"]), got["workouts"], got["people"]), (1, [], []))
+                self.assertEqual(get(backend + f"/sync?events={got['events'][0]['id']}")["events"], [])
+                with self.assertRaises(urllib.error.HTTPError) as e:  # /backend only there
+                    urllib.request.urlopen(urllib.request.Request(backend.removesuffix("/backend") + "/v1/events",
+                                                                  body, {"X-Signature": sig}, method="POST"))
+                self.assertEqual(e.exception.code, 404)
                 pa = rv.person_of(a.key)[0]
                 db = rv.connect(os.path.join(d, "e.sqlite"))  # the bot's !link comes over MQTT (test_api_bus.py)
                 rv.change(db, pa[:6], "link", "dustin")
                 db.close()
-                listed = json.load(urllib.request.urlopen(reads + "/people?days=1"))["people"]
+                self.assertEqual([(p["person"], p["rider"]) for p in get(backend + "/sync")["people"]],
+                                 [(pa, "dustin")])
+                listed = get(backend + "/people?days=1")["people"]
                 self.assertEqual([(p["person"], p["rider"], p["n"]) for p in listed], [(pa, "dustin", 1)])
                 with self.assertRaises(urllib.error.HTTPError) as e:
-                    urllib.request.urlopen(base + "/people")
-                self.assertEqual(e.exception.code, 401)
+                    urllib.request.urlopen(f"http://127.0.0.1:{port}/v1/people")  # gone
+                self.assertEqual(e.exception.code, 404)
             finally:
                 p.terminate()
                 p.wait()

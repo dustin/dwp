@@ -30,7 +30,12 @@ in
       type = types.nullOr types.str;
       default = null;
       example = "http://aws1:8485";
-      description = "DWP_API: dwp-api's reads listener, for the run events sync (run-events-sync). Null skips it.";
+      description = "DWP_API: dwp-api's /backend listener (tailnet), for the run events sync (run-events-sync). Null skips it.";
+    };
+    apiTokenFile = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = "DWP_API_TOKEN_FILE: dwp-api's bearer token, which /backend needs. Null skips the sync.";
     };
     onCalendar = mkOption {
       type = types.str;
@@ -45,7 +50,8 @@ in
       Service = {
         Type = "oneshot";
         ExecStart = lib.getExe' cfg.package "dwp-update-buoys";
-        Environment = [ "DWP_DB=${cfg.db}" ] ++ lib.optional (cfg.api != null) "DWP_API=${cfg.api}";
+        Environment = [ "DWP_DB=${cfg.db}" ] ++ lib.optional (cfg.api != null) "DWP_API=${cfg.api}"
+          ++ lib.optional (cfg.apiTokenFile != null) "DWP_API_TOKEN_FILE=${cfg.apiTokenFile}";
         TimeoutStartSec = "25min";
       };
     };

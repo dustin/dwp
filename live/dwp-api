@@ -4,9 +4,10 @@ the live map, the bot and the sync into the dwp database. API.md is the
 spec: three surfaces (/public, /app, /backend), MQTT for the bot, and the
 old /v1 routes kept until everything has moved. ROUTES below lists them all.
 
-Listens on localhost only; haproxy terminates TLS. With --reads-listen, a
-second listener serves the token GETs with no token (and token POSTs with
-it): bind it where only the tailnet reaches, for the sync on pitrick.
+Listens on localhost only; haproxy terminates TLS and passes /public and
+/app. With --backend-listen, a second listener serves /backend alone (with
+the token): bind it where only the tailnet reaches, for pitrick's sync and
+the bot.
 
 /app/live is held in memory (feed.py): a batch is applied to the feed and
 answered from it, and the observers write the log and infer the run's went
@@ -73,13 +74,11 @@ class Limiter:
 # Routes, by surface (API.md). Each is (method, path pattern, auth, handler
 # method name); a pattern's groups are passed to the handler. Auth:
 #   public  anyone, any origin
-#   app     a signed device call (the handler verifies it), rate limited;
-#           not on the reads listener
-#   read    bearer token, or none on the tailnet reads listener
-#   token   bearer token on either listener
-#   write   bearer token, not on the reads listener
-# /public, /app and /backend are the API; /v1 is the old flat one, kept
-# until the apps and the bot have moved (API.md, Migration).
+#   app     a signed device call (the handler verifies it), rate limited
+#   token   bearer token
+# The backend listener serves only /backend. /public, /app and /backend
+# are the API; /v1 is the old flat one, kept until the app builds that use
+# the new paths are out (API.md, Migration).
 ROUTES = [
     ("GET", r"/public/health", "public", "health"),
     ("GET", r"/public/live", "public", "live_snapshot"),
@@ -93,9 +92,10 @@ ROUTES = [
     ("POST", r"/app/exports", "app", "exports_post"),
     ("POST", r"/app/health-extras", "app", "health_extras_post"),
 
+    ("GET", r"/backend/sync", "token", "sync_get"),
     ("GET", r"/backend/uploads/([^/]+)/gpx", "token", "upload_gpx"),
     ("GET", r"/backend/people", "token", "people_get"),
-    ("POST", r"/backend/live/replay", "write", "replay_post"),
+    ("POST", r"/backend/live/replay", "token", "replay_post"),
 
     # /v1, the old API
     ("GET", r"/v1/health", "public", "health"),
@@ -110,10 +110,6 @@ ROUTES = [
     ("POST", r"/v1/exports", "app", "exports_post"),
     ("POST", r"/v1/exports/status", "app", "exports_status"),
     ("POST", r"/v1/health/extras", "app", "health_extras_post"),
-    ("GET", r"/v1/events", "read", "events_get"),
-    ("GET", r"/v1/people", "read", "people_get"),
-    ("GET", r"/v1/health/extras", "read", "health_extras_get"),
-    ("POST", r"/v1/live/replay", "write", "replay_post"),
 ]
 COMPILED = [(m, re.compile(p + r"\Z"), auth, name) for m, p, auth, name in ROUTES]
 
@@ -131,7 +127,7 @@ def route(method, path):
     return (None, None, ()) if other else None
 
 
-def handler(db_path, token, limiter, reads_only=False, live=None, effects=None,
+def handler(db_path, token, limiter, backend_only=False, live=None, effects=None,
             waker=None, streams=None, bus=api_bus.Off()):
     local = threading.local()
     poke = waker.poke if waker else (lambda: None)
@@ -216,21 +212,14 @@ def handler(db_path, token, limiter, reads_only=False, live=None, effects=None,
         def dispatch(self, method):
             self.url = urlparse(self.path)
             found = route(method, self.url.path)
-            if found is None:
+            if found is None or (backend_only and not self.url.path.startswith("/backend/")):
                 return self.reply(404, {"error": "not found"})
             auth, name, args = found
             if auth is None:
                 return self.reply(405, {"error": "method"})
-            if auth == "app":
-                if reads_only:
-                    return self.reply(405, {"error": "reads only"})
-                if not limiter.ok(self.client()):
-                    return self.reply(429, {"error": "slow down"})
-            elif auth == "read" and not reads_only and not self.authorized():
-                return self.reply(401, {"error": "token"})
-            elif auth == "token" and not self.authorized():
-                return self.reply(401, {"error": "token"})
-            elif auth == "write" and (reads_only or not self.authorized()):
+            if auth == "app" and not limiter.ok(self.client()):
+                return self.reply(429, {"error": "slow down"})
+            if auth == "token" and not self.authorized():
                 return self.reply(401, {"error": "token"})
             getattr(self, name)(*args)
 
@@ -392,26 +381,23 @@ def handler(db_path, token, limiter, reads_only=False, live=None, effects=None,
             effects.post(edges)
             self.reply(200, {"last": ses.last})
 
-        # -- /v1 token routes: the sync, until it moves to /backend/sync (API.md); people_get is also !people
-
-        def after_limit(self):
-            """(after, limit) from the query, or None (having replied)."""
+        def sync_get(self):
+            """pitrick's sync into the dwp database: events after one id and
+            workouts' health extras after one seq, at most limit of each,
+            oldest first, and everyone something was said about (a small
+            table, sent whole). The caller asks again with the last id and
+            seq it got until both lists come back short."""
             q = self.query()
             try:
-                return int(q.get("after", ["0"])[0]), min(5000, int(q.get("limit", ["1000"])[0]))
+                events, health = int(q.get("events", ["0"])[0]), int(q.get("health", ["0"])[0])
+                limit = max(1, min(5000, int(q.get("limit", ["1000"])[0])))
             except ValueError:
-                self.reply(400, {"error": "after and limit are integers"})
-                return None
-
-        def events_get(self):
-            got = self.after_limit()
-            if got:
-                self.reply(200, {"events": run_events.after(db(), *got)})
-
-        def health_extras_get(self):
-            got = self.after_limit()
-            if got:
-                self.reply(200, {"workouts": app_health.after(db(), *got)})
+                return self.reply(400, {"error": "events, health and limit are integers"})
+            run_events.expire(db())
+            self.reply(200, {"events": run_events.after(db(), events, limit),
+                             "workouts": app_health.after(db(), health, limit),
+                             "people": [p for p in run_events.people(db()) if p["changed"]],
+                             "limit": limit})
 
         def people_get(self):
             try:
@@ -434,9 +420,9 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--db", required=True, help="the SQLite event log")
     ap.add_argument("--listen", default="127.0.0.1:8484", metavar="HOST:PORT")
-    ap.add_argument("--token-file", help="bearer token for GET /v1/events and /v1/people, and POST /v1/people (the bot)")
-    ap.add_argument("--reads-listen", metavar="HOST:PORT",
-                    help="also serve the GETs here with no token (tailnet only)")
+    ap.add_argument("--token-file", help="bearer token for /backend (refused without one)")
+    ap.add_argument("--backend-listen", metavar="HOST:PORT",
+                    help="also serve /backend here, and only that (tailnet only)")
     ap.add_argument("--apns-key-file", help="APNs auth key (.p8): send live run notifications")
     ap.add_argument("--apns-key-id", help="the key's 10-character id")
     ap.add_argument("--apns-team-id", help="the Apple developer team id")
@@ -486,14 +472,14 @@ def main(argv=None):
         bus.resync(run_events.connect(args.db))  # the bot hears again of everything still open
         link.start()
     streams = threading.BoundedSemaphore(STREAMS)  # both listeners together
-    if args.reads_listen:
-        rhost, rport = args.reads_listen.rsplit(":", 1)
-        reads = ThreadingHTTPServer((rhost, int(rport)),
-                                    handler(args.db, token, None, reads_only=True,
-                                            live=live, effects=effects, waker=waker, streams=streams,
-                                            bus=bus))
-        threading.Thread(target=reads.serve_forever, daemon=True).start()
-        log(f"dwp-api reads on {args.reads_listen}")
+    if args.backend_listen:
+        bhost, bport = args.backend_listen.rsplit(":", 1)
+        backend = ThreadingHTTPServer((bhost, int(bport)),
+                                      handler(args.db, token, None, backend_only=True,
+                                              live=live, effects=effects, waker=waker, streams=streams,
+                                              bus=bus))
+        threading.Thread(target=backend.serve_forever, daemon=True).start()
+        log(f"dwp-api /backend on {args.backend_listen}")
     if send:
         threading.Thread(target=app_push.run, args=(args.db, send, log, waker), daemon=True).start()
         log("dwp-api sends live run notifications")

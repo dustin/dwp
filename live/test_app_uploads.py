@@ -177,10 +177,10 @@ class ServerTest(unittest.TestCase):
             db.close()
             p = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(__file__), "dwp-api"),
                                   "--db", dbp, "--listen", f"127.0.0.1:{port}",
-                                  "--token-file", tok, "--reads-listen", f"127.0.0.1:{port + 1}"],
+                                  "--token-file", tok, "--backend-listen", f"127.0.0.1:{port + 1}"],
                                  stderr=subprocess.DEVNULL)
             try:
-                base, reads = f"http://127.0.0.1:{port}/v1", f"http://127.0.0.1:{port + 1}/v1"
+                base, backend = f"http://127.0.0.1:{port}/v1", f"http://127.0.0.1:{port + 1}"
                 for _ in range(50):
                     try:
                         urllib.request.urlopen(base + "/health")
@@ -199,6 +199,8 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual(e.exception.code, 401)
                 auth = {"Authorization": "Bearer sekrit"}
                 self.assertEqual(urllib.request.urlopen(urllib.request.Request(gpx, headers=auth)).read(), GPX)
+                there = urllib.request.Request(f"{backend}/backend/uploads/{UID}/gpx", headers=auth)
+                self.assertEqual(urllib.request.urlopen(there).read(), GPX)
                 db = rv.connect(dbp)  # the bot's moves come over MQTT (test_api_bus.py)
                 up.move(db, UID, "importing")
                 up.move(db, UID, "done", {"text": "ok"})
@@ -208,9 +210,9 @@ class ServerTest(unittest.TestCase):
                 self.assertEqual([(u["state"], u["report"]) for u in got], [("done", {"text": "ok"})])
                 gb, gsig = signed(a, {"id": UID, "foil": "unspecified", "board": None})
                 self.assertTrue(post(base + "/uploads/gear", gb, {"X-Signature": gsig})["gearPending"])
-                with self.assertRaises(urllib.error.HTTPError) as e:
-                    post(reads + "/uploads", body, {"X-Signature": sig})
-                self.assertEqual(e.exception.code, 405)
+                with self.assertRaises(urllib.error.HTTPError) as e:  # /backend only there
+                    post(backend + "/app/uploads", body, {"X-Signature": sig})
+                self.assertEqual(e.exception.code, 404)
             finally:
                 p.terminate()
                 p.wait()

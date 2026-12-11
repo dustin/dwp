@@ -19,7 +19,7 @@ The shape:
               nudge     the bot's live messages over MQTT (api_bus)
 
 Everything that changes a live session comes through apply(): the apps'
-signed batches, and dwp-live-replay's (POST /v1/live/replay). The log is
+signed batches, and dwp-live-replay's (POST /backend/live/replay). The log is
 written behind the feed and read only at startup, so a writer that went
 straight to SQLite would never be seen.
 

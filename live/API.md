@@ -8,7 +8,7 @@ to the Matrix bot only over MQTT.
 |------------|------------------------------|-------------------------------|-----------------------|
 | `/public`  | the live map, hub, anyone    | none, any origin (CORS `*`)   | internet              |
 | `/app`     | watch and phone apps         | Ed25519 signature per request | internet              |
-| `/backend` | pitrick sync, bot, replays   | bearer token                  | tailnet               |
+| `/backend` | pitrick sync, bot, replays   | bearer token                  | tailnet listener only |
 | MQTT       | the bot                      | the broker's                  | aws1 broker (tailnet) |
 
 Rules that hold everywhere:
@@ -72,12 +72,13 @@ are refused.
 
 ## `/backend`: bulk reads on the tailnet
 
-Bearer token (`services.dwp-api.tokenFile`). Only for data too big or too
-bulky for MQTT messages.
+Bearer token (`services.dwp-api.tokenFile`), on the tailnet listener
+(`--backend-listen`, aws1 :8485), which serves nothing else; haproxy never
+passes `/backend`. Only for data too big or too bulky for MQTT messages.
 
 | Route | Caller | Returns |
 |-------|--------|---------|
-| `GET /backend/sync?after=N&limit=L` | `db/run-events-sync` on pitrick | `{changes: [{seq, kind, ...}], last}`: one append-only change log of events, people changes and health extras, oldest first |
+| `GET /backend/sync?events=N&health=M&limit=L` | `db/run-events-sync` on pitrick | `{events, workouts, people, limit}`: up to `limit` events after id N and workouts' health extras after seq M, oldest first, plus every device something was said about (small, sent whole). Ask again from the last id and seq until both lists are short |
 | `GET /backend/uploads/<id>/gpx` | bot import | the GPX file |
 | `GET /backend/people?days=N` | bot `!people` | `{people: [...]}`, devices with events or changes in the last N days |
 | `POST /backend/live/replay` | `dwp-live-replay` | `{last}`; replay batches into the live feed |
@@ -130,9 +131,9 @@ The bot's only HTTP left is on demand, never polling: `GET
 
 ## Migration from `/v1`
 
-The old flat `/v1` app and sync routes keep working until the app builds
-and the sync that use the new paths are out; then they go. The bot's `/v1`
-routes are gone: it's on MQTT.
+The old flat `/v1` app and public routes keep working until the app builds
+and web that use the new paths are out; then they go. The bot's and the
+sync's `/v1` routes are gone: the bot is on MQTT, the sync on `/backend`.
 
 | `/v1` route | New |
 |-------------|-----|
@@ -143,11 +144,11 @@ routes are gone: it's on MQTT.
 | `POST /v1/uploads`, `/v1/uploads/gear` | `/app/uploads`, `/app/uploads/gear` |
 | `POST /v1/uploads/status`, `/v1/exports/status` | gone: `state` in every reply |
 | `POST /v1/push`, `/v1/exports`, `/v1/health/extras` | `/app/push`, `/app/exports`, `/app/health-extras` |
-| `GET /v1/events`, `/v1/health/extras` (sync) | `GET /backend/sync` |
+| `GET /v1/events`, `/v1/health/extras` (sync) | gone: `GET /backend/sync` |
 | `GET /v1/uploads/<id>/gpx` | gone: `GET /backend/uploads/<id>/gpx` |
-| `POST /v1/live/replay` | `POST /backend/live/replay` |
+| `POST /v1/live/replay` | gone: `POST /backend/live/replay` |
 | `GET /v1/uploads`, `/v1/exports`, `/v1/live/started`, `/v1/live/messages` (bot) | gone: MQTT `dwp/api/*` |
 | `POST /v1/people`, `/v1/uploads/<id>`, `/v1/exports/<id>` (bot) | gone: MQTT `dwp/bot/*` |
-| `GET /v1/people` | sync: `GET /backend/sync`; `!people`: `GET /backend/people` |
+| `GET /v1/people` | gone: sync `GET /backend/sync`; `!people` `GET /backend/people` |
 | `GET /v1/uploads?state=trial`, trial uploads | gone |
 | tokenless reads listener (`--reads-listen`) | gone: pitrick sends the token |

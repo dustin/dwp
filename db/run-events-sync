@@ -2,20 +2,20 @@
 """Copy the watch and phone apps' run events (dwp-api's SQLite log on
 aws1, live/run_events.py) into run_events in the dwp database.
 
-    ./run-events-sync     # DWP_API (default https://api.downwind.pro) and
-                          # DWP_API_TOKEN_FILE (the bearer token) from the env,
-                          # or DWP_API at dwp-api's tailnet reads listener
-                          # (http://aws1:8485), which needs no token
+    ./run-events-sync     # DWP_API (dwp-api's /backend listener on the
+                          # tailnet, e.g. http://aws1:8485) and
+                          # DWP_API_TOKEN_FILE (the bearer token) from the env
 
-Asks for the events after the database's max(id), in pages, and inserts
-them; an id the database already has is skipped, so it's safe to rerun and
-catches up after any gap. The log on aws1 is never pruned, so a restored
-database just pulls again. Then replaces rider_devices with dwp-api's
-people (linked riders, claims, hidden), and copies the phones' health
-extras per workout (live/app_health.py) changed since the database's
-max(seq) into run_health, replacing a workout's row. It never creates or
-changes tables: run_events, rider_devices and run_health must already
-exist (schema.sql). Run it with the conditions job.
+Asks GET /backend/sync (live/API.md) for the events after the database's
+max(id) and the phones' health extras per workout (live/app_health.py)
+changed after its max(seq), a page at a time until both come back short.
+Events are inserted (an id the database already has is skipped, so it's
+safe to rerun and catches up after any gap; the log on aws1 is never pruned,
+so a restored database just pulls again), workouts replace their row in
+run_health, and rider_devices is replaced with dwp-api's people (linked
+riders, claims, hidden). It never creates or changes tables: run_events,
+rider_devices and run_health must already exist (schema.sql). Run it with
+the conditions job.
 """
 
 import json
@@ -27,7 +27,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwp_publish import duckdb, temp_table  # noqa: E402
 
-API = os.environ.get("DWP_API", "https://api.downwind.pro").rstrip("/")
+API = os.environ.get("DWP_API", "").rstrip("/")
 PAGE = 1000
 COLS = [("id", "BIGINT"), ("person", "VARCHAR"), ("seq", "BIGINT"), ("ts", "TIMESTAMPTZ"),
         ("received", "TIMESTAMPTZ"), ("cmd", "VARCHAR"), ("run", "VARCHAR"), ("day", "DATE"),
@@ -40,13 +40,12 @@ DEVICE_COLS = [("person", "VARCHAR"), ("rider", "VARCHAR"), ("claim", "VARCHAR")
 
 
 def get(path, token):
-    req = urllib.request.Request(f"{API}{path}", headers={"Authorization": f"Bearer {token}"} if token else {})
+    req = urllib.request.Request(f"{API}{path}", headers={"Authorization": f"Bearer {token}"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
 
 
-def sync_devices(token):
-    people = get("/v1/people?days=0", token)["people"]
+def save_devices(people):
     rows = [(p["person"], p["rider"], p["claim"], p["refused"], bool(p["hidden"]), p["note"], p["changed"],
              p.get("vouched_by"))
             for p in people if p["changed"]]  # only those with something said about them
@@ -72,30 +71,12 @@ def health_row(w):
             json.dumps(x["zones"]) if x.get("zones") else None, w["received"], w["seq"])
 
 
-def sync_health(token):
-    """Workouts' health extras changed since the database's last seq."""
-    last = duckdb("select coalesce(max(seq), 0) as last from run_health;", json_out=True)[0]["last"]
-    total = 0
-    while True:
-        workouts = get(f"/v1/health/extras?after={last}&limit={PAGE}", token)["workouts"]
-        if not workouts:
-            break
-        rows = [health_row(w) for w in workouts]
-        duckdb(temp_table("new_health", HEALTH_COLS, rows) + """
-            insert or replace into run_health by name select * from new_health;
-            """, what="run_health upsert")
-        total += len(rows)
-        last = rows[-1][-1]
-        if len(workouts) < PAGE:
-            break
-    return total
-
-
-def fetch(after, token):
-    req = urllib.request.Request(f"{API}/v1/events?after={after}&limit={PAGE}",
-                                 headers={"Authorization": f"Bearer {token}"} if token else {})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.load(r)["events"]
+def save_health(workouts):
+    rows = [health_row(w) for w in workouts]
+    duckdb(temp_table("new_health", HEALTH_COLS, rows) + """
+        insert or replace into run_health by name select * from new_health;
+        """, what="run_health upsert")
+    return rows[-1][-1]
 
 
 def row(e):
@@ -104,28 +85,36 @@ def row(e):
             day, spot, int(hour), e["at"], e["score"])
 
 
+def save_events(events):
+    rows = [row(e) for e in events]
+    duckdb(temp_table("new_events", COLS, rows) + """
+        insert into run_events by name
+        select * from new_events where id not in (select id from run_events);
+        """, what="run_events insert")
+    return rows[-1][0]
+
+
 def main():
     token_file = os.environ.get("DWP_API_TOKEN_FILE")
-    if not token_file and "DWP_API" not in os.environ:
-        sys.exit("run-events-sync: set DWP_API_TOKEN_FILE, or DWP_API to the reads listener")
-    token = open(token_file).read().strip() if token_file else None
+    if not (API and token_file):
+        sys.exit("run-events-sync: set DWP_API (dwp-api's /backend listener) and DWP_API_TOKEN_FILE")
+    token = open(token_file).read().strip()
     last = duckdb("select coalesce(max(id), 0) as last from run_events;", json_out=True)[0]["last"]
-    total = 0
+    seq = duckdb("select coalesce(max(seq), 0) as last from run_health;", json_out=True)[0]["last"]
+    n_events = n_health = 0
     while True:
-        events = fetch(last, token)
-        if not events:
+        got = get(f"/backend/sync?events={last}&health={seq}&limit={PAGE}", token)
+        if got["events"]:
+            last = save_events(got["events"])
+            n_events += len(got["events"])
+        if got["workouts"]:
+            seq = save_health(got["workouts"])
+            n_health += len(got["workouts"])
+        if len(got["events"]) < got["limit"] and len(got["workouts"]) < got["limit"]:
             break
-        rows = [row(e) for e in events]
-        duckdb(temp_table("new_events", COLS, rows) + """
-            insert into run_events by name
-            select * from new_events where id not in (select id from run_events);
-            """, what="run_events insert")
-        total += len(rows)
-        last = rows[-1][0]
-        if len(events) < PAGE:
-            break
-    print(f"run-events-sync: {total} new events, up to id {last}; {sync_devices(token)} devices; "
-          f"{sync_health(token)} workouts' health extras")
+    devices = save_devices(got["people"])
+    print(f"run-events-sync: {n_events} new events, up to id {last}; {devices} devices; "
+          f"{n_health} workouts' health extras")
 
 
 if __name__ == "__main__":
