@@ -54,10 +54,10 @@ def _read(sock, n):
 
 
 def connect_flags(clean=True):
-    """MQTT 3.1.1 Connect Flags. Clean session is bit 6; with it clear the
-    broker keeps a session for the client id, which is what queues for a
-    subscriber that is away."""
-    return 0x40 if clean else 0x00
+    """MQTT 3.1.1 Connect Flags. Clean session is bit 1 (bit 6 is the
+    password flag, which mosquitto 2 refuses without a username); with it
+    clear the broker keeps a session for the client id."""
+    return 0x02 if clean else 0x00
 
 
 class Nudger:

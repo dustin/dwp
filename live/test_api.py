@@ -1,6 +1,8 @@
 """The route table and the /public, /app and /backend surfaces (API.md)."""
 
 import base64
+import queue
+import shutil
 import importlib.machinery
 import importlib.util
 import json
@@ -18,6 +20,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import run_events as rv  # noqa: E402
 from test_app_uploads import GPX, link, signed  # noqa: E402
 from test_run_events import Device  # noqa: E402
+import mqtt_link  # noqa: E402
+from test_mqtt_link import BROKER, free_port  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 _loader = importlib.machinery.SourceFileLoader("dwp_api", os.path.join(HERE, "dwp-api"))
@@ -119,6 +123,88 @@ class ServerTest(unittest.TestCase):
             finally:
                 p.terminate()
                 p.wait()
+
+
+@unittest.skipUnless(BROKER, "no mosquitto")
+class BusTest(unittest.TestCase):
+    """dwp-api and a stand-in bot over a real broker (API.md, MQTT)."""
+
+    def test_upload_round_trip_and_resync(self):
+        with tempfile.TemporaryDirectory() as d:
+            mport = free_port()
+            conf = os.path.join(d, "m.conf")
+            with open(conf, "w") as f:
+                f.write(f"listener {mport} 127.0.0.1\nallow_anonymous true\n")
+            broker = subprocess.Popen([BROKER, "-c", conf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            db = os.path.join(d, "e.sqlite")
+            a = Device()
+            c = rv.connect(db)
+            link(c, a, "dustin")
+            c.close()
+            port = free_port()
+            got = queue.Queue()
+            bot = mqtt_link.Link("127.0.0.1", mport, "test-bot", os.path.join(d, "bot.sqlite"),
+                                 subscribe=["dwp/api/+"], on_message=lambda t, o: got.put((t, o)),
+                                 log=lambda m: None)
+            p = None
+            try:
+                time.sleep(0.3)
+                bot.start()
+                self.assertTrue(bot.connected.wait(10))
+                p = subprocess.Popen([sys.executable, os.path.join(HERE, "dwp-api"), "--db", db,
+                                      "--listen", f"127.0.0.1:{port}", "--mqtt", f"127.0.0.1:{mport}"],
+                                     stderr=subprocess.DEVNULL)
+                base = f"http://127.0.0.1:{port}"
+                for _ in range(50):
+                    try:
+                        urllib.request.urlopen(base + "/public/health")
+                        break
+                    except OSError:
+                        time.sleep(0.1)
+
+                skipped = []
+
+                def next_of(kind):
+                    for i, (topic, msg) in enumerate(skipped):
+                        if topic == "dwp/api/" + kind:
+                            return skipped.pop(i)[1]
+                    while True:
+                        topic, msg = got.get(timeout=10)
+                        if topic == "dwp/api/" + kind:
+                            return msg
+                        skipped.append((topic, msg))
+
+                # the startup resync: dustin's claim was linked, so nothing open
+                uid = "0F6C2A4E-1111-4111-8111-922233334444"
+                body, sig = signed(a, {"id": uid, "name": "r.gpx", "foil": "F4", "board": "Gator",
+                                       "gpx": base64.b64encode(GPX).decode()})
+                urllib.request.urlopen(urllib.request.Request(base + "/app/uploads", body, {"X-Signature": sig},
+                                                              method="POST"))
+                u = next_of("upload")["upload"]
+                self.assertEqual((u["id"], u["state"], u["rider"], u["foil"]), (uid, "queued", "dustin", "F4"))
+
+                bot.publish("dwp/bot/upload", {"id": "cmd1", "upload": uid, "state": "importing"})
+                r = next_of("result")
+                self.assertEqual((r["re"], r["ok"]), ("cmd1", True))
+                self.assertEqual(next_of("upload")["upload"]["state"], "importing")
+                bot.publish("dwp/bot/upload", {"id": "cmd2", "upload": uid, "state": "queued"})
+                r = next_of("result")
+                self.assertEqual((r["re"], r["ok"]), ("cmd2", False))
+
+                # a restart sends what's still open again
+                p.terminate()
+                p.wait()
+                p = subprocess.Popen([sys.executable, os.path.join(HERE, "dwp-api"), "--db", db,
+                                      "--listen", f"127.0.0.1:{port}", "--mqtt", f"127.0.0.1:{mport}"],
+                                     stderr=subprocess.DEVNULL)
+                self.assertEqual(next_of("upload")["upload"]["state"], "importing")
+            finally:
+                if p:
+                    p.terminate()
+                    p.wait()
+                bot.stop()
+                broker.terminate()
+                broker.wait()
 
 
 if __name__ == "__main__":

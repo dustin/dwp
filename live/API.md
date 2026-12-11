@@ -79,6 +79,7 @@ bulky for MQTT messages.
 |-------|--------|---------|
 | `GET /backend/sync?after=N&limit=L` | `db/run-events-sync` on pitrick | `{changes: [{seq, kind, ...}], last}`: one append-only change log of events, people changes and health extras, oldest first |
 | `GET /backend/uploads/<id>/gpx` | bot import | the GPX file |
+| `GET /backend/people?days=N` | bot `!people` | `{people: [...]}`, devices with events or changes in the last N days |
 | `POST /backend/live/replay` | `dwp-live-replay` | `{last}`; replay batches into the live feed |
 
 ## MQTT: the bot
@@ -92,28 +93,33 @@ receiver treats a repeated id as done.
 
 ### dwp-api → bot: `dwp/api/<kind>`
 
+State messages: each carries the whole item as it now stands, so a repeat
+or a late one settles the same way, and the bot never asks. At startup
+dwp-api sends everything still open again (open claims, uploads not done or
+with gear pending, exports not finished). Shapes are in `api_bus.py`.
+
 | Kind | Body | Bot does |
 |------|------|----------|
-| `claim` | `{id, person, name, at}` | posts the link request in the main room |
-| `claim-expired` | `{id, person}` | marks the request expired |
-| `upload` | `{id, upload, rider, name, foil, board}` | fetches the GPX, imports, answers `upload-result` |
-| `regear` | `{id, upload, run, foil, board, seq}` | updates the run's gear, answers `regear-done` |
-| `export` | `{id, export, rider}` | builds the export, answers `export-result` |
-| `run-started` | `{id, session, rider, spot, started, replay}` | posts to rooms with live on |
-| `run-ended` | `{id, session, rider, spot, state, ended, replay}` | posts the end |
-| `message` | `{id, session, rider, text, urgent, t}` | posts the quick message |
-| `result` | `{id, re, ok, why?}` | answers the admin who sent message `re` |
+| `person` | `{id, person: {person, claim, claimed, rider, refused, why, hidden, note, n, last, ...}}` | posts a new claim in the main room; edits it once linked, refused or expired |
+| `upload` | `{id, upload: {id, person, rider, name, foil, board, state, taken, report, seq, done, run}}` | queued: takes it (`importing`), fetches the GPX, imports, reports `done`/`failed`. done with `seq > done`: puts the new gear on the run |
+| `export` | `{id, export: {id, rider, state, requested, taken}}` | queued: takes it (`building`), builds, reports |
+| `live` | `{id, event: started|ended|quiet|message, session, rider, spot, started, last, ended, km, replay, message?}` | posts to rooms with live on |
+| `result` | `{id, re, ok, why?, value?}` | answers the admin who sent command `re` |
 
 ### bot → dwp-api: `dwp/bot/<kind>`
 
+Commands, each answered with `result` and, when it changed something, the
+item's new state message.
+
 | Kind | Body |
 |------|------|
-| `people` | `{id, person, action: link|unlink|hide|unhide|refuse|new, rider?, note?}` |
-| `upload-result` | `{id, upload, state: importing|done|failed, report}` |
-| `regear-done` | `{id, upload, seq, why?}` |
-| `export-result` | `{id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}` |
+| `people` | `{id, person (4+ chars of the hash), action: link|unlink|hide|unhide|refuse, rider?, note?}` |
+| `upload` | `{id, upload, state: importing|done|failed, report?}` or `{id, upload, gear: seq, why?}` |
+| `export` | `{id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}` |
 
-Each is answered with `dwp/api/result`.
+The bot's only HTTP left is on demand, never polling: `GET
+/backend/uploads/<id>/gpx` for an import, and `GET /backend/people` for
+`!people`.
 
 ## Inside dwp-api, no route
 
