@@ -306,17 +306,25 @@ def handler(db_path, token, limiter, backend_only=False, live=None, effects=None
 
             self.signed(app_live.MAX_BODY, accept)
 
+        def upload_reply(self, accept):
+            """On /app the upload is under `upload`: its own `state` would
+            clash with the device's."""
+            def wrapped(d, body, sig):
+                out = accept(d, body, sig)
+                return {"upload": out} if self.url.path.startswith("/app/") else out
+            return wrapped
+
         def uploads_post(self):
             def after(_, out):
-                bus.upload(db(), out["id"])
+                bus.upload(db(), out.get("upload", out)["id"])
 
-            self.signed(app_uploads.MAX_BODY, app_uploads.accept, after)
+            self.signed(app_uploads.MAX_BODY, self.upload_reply(app_uploads.accept), after)
 
         def uploads_gear(self):
             def after(_, out):
-                bus.upload(db(), out["id"])
+                bus.upload(db(), out.get("upload", out)["id"])
 
-            self.signed(app_uploads.MAX_STATUS_BODY, app_uploads.gear, after)
+            self.signed(app_uploads.MAX_STATUS_BODY, self.upload_reply(app_uploads.gear), after)
 
         def uploads_status(self):  # /v1 only: on /app it's in state
             self.signed(app_uploads.MAX_STATUS_BODY, app_uploads.status)

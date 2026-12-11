@@ -92,6 +92,7 @@ class ServerTest(unittest.TestCase):
                                                        "foil": "F4", "board": "Gator",
                                                        "gpx": base64.b64encode(GPX).decode()}))
                 self.assertEqual(up["state"]["uploads"][0]["state"], "queued")
+                self.assertEqual((up["upload"]["id"], up["upload"]["state"]), ("0F6C2A4E-1111-4111-8111-922233334444", "queued"))
                 self.assertEqual(up["state"]["account"]["status"], "linked")
                 now = datetime.now(timezone.utc)
                 run = f"{now.astimezone(rv.HST).date()}/kihei/10"
