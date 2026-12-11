@@ -1,6 +1,6 @@
 # dwp-api (Haskell)
 
-A rewrite of `live/dwp-api` (Python), built the way dustin/loaner is: effectful
+A rewrite of `live/dwp-api` (Python), built on effectful
 for the effects, scotty for HTTP, net-mqtt for the link to the bot. It serves
 the same API that `API.md` describes (`/public`, `/app`, `/backend`, and the
 `dwp/api/*` and `dwp/bot/*` topics), so the apps, the web and the bot don't change

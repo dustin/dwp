@@ -1,5 +1,5 @@
 -- | Runtime configuration, read once at startup ('loadConfig' is the only
--- place the environment is read), as in dustin/loaner.
+-- place the environment is read).
 module Config
   ( Config (..)
   , loadConfig
