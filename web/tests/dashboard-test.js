@@ -58,6 +58,16 @@ function isOptionalDataRequest(url) {
   );
 }
 
+// NOAA's tide API sometimes errors without CORS headers, so the browser
+// reports a CORS block and a failed fetch. The tide cards already show
+// that as unavailable; it's NOAA's outage, not a site error.
+const FLAKY_THIRD_PARTY = /^https:\/\/api\.tidesandcurrents\.noaa\.gov\//;
+
+function isFlakyThirdPartyNoise(text) {
+  return /https:\/\/api\.tidesandcurrents\.noaa\.gov\//.test(text) &&
+    /CORS policy|Failed to load resource/.test(text);
+}
+
 function isMissingDataNoise(text) {
   return /Failed to load resource:.*\b404\b/.test(text);
 }
@@ -93,6 +103,10 @@ function attachErrorListeners(pg, bucket) {
       excusedPending--;
       return;
     }
+    if (isFlakyThirdPartyNoise(msg.text()) || FLAKY_THIRD_PARTY.test(msg.location().url ?? '')) {
+      console.log(`  (ignoring flaky third-party error: ${msg.text().slice(0, 120)})`);
+      return;
+    }
     const location = msg.location();
     bucket.push(
       `Console error: ${msg.text()} (at ${location.url}:${location.lineNumber}:${location.columnNumber})`
@@ -109,6 +123,10 @@ function attachErrorListeners(pg, bucket) {
     // re-renders or the page closes; that isn't a site error.
     if (reason === 'net::ERR_ABORTED' && !request.url().startsWith(BASE_URL)) {
       console.log(`  (ignoring aborted third-party request: ${request.url()})`);
+      return;
+    }
+    if (FLAKY_THIRD_PARTY.test(request.url())) {
+      console.log(`  (ignoring flaky third-party request: ${request.url()})`);
       return;
     }
     bucket.push(`Request failed (${reason}): ${request.url()}`);
@@ -207,7 +225,10 @@ async function runTests() {
     let pageLinks = [];
 
     try {
-      await linkPage.goto(link, { waitUntil: 'networkidle', timeout: 10000 });
+      // Pages with a live stream (live.html's EventSource) never go network
+      // idle, so wait for load and then give idle a bounded chance.
+      await linkPage.goto(link, { waitUntil: 'load', timeout: 10000 });
+      await linkPage.waitForLoadState('networkidle', { timeout: 5000 }).catch(() => {});
       await linkPage.waitForTimeout(2000);
       await renderLazySections(linkPage);
 
