@@ -17,7 +17,7 @@ display(surfAlertLines(surfNow));
 // Anyone recording with live tracking on right now, linking to the follow
 // page. Checked every minute while the page is visible; says nothing when
 // nobody's out or the live feed can't be reached.
-const LIVE_API = "https://api.downwind.pro/v1/live";
+const LIVE_API = "https://api.downwind.pro/public/live";
 const liveNow = (async function* () {
   while (true) {
     const data = await fetch(LIVE_API, {signal: AbortSignal.timeout(4000)}).then(r => r.ok ? r.json() : null).catch(() => null);

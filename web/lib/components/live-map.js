@@ -1,7 +1,7 @@
 // Live tracking: everyone recording a run with the Downwind Pro watch app,
 // on one map (hub live.html). The watch posts its points to dwp-api every
-// 10 s (live/app_live.py); this follows GET /v1/live/stream (Server-Sent
-// Events: each batch as it lands), and polls GET /v1/live, which is public,
+// 10 s (live/app_live.py); this follows GET /public/live/stream (Server-Sent
+// Events: each batch as it lands), and polls GET /public/live, which is public,
 // only while the stream is down or refused.
 //
 // Many riders at once, each in their own color: by their place in the
@@ -20,7 +20,7 @@ import { FileAttachment } from 'observablehq:stdlib';
 import * as hst from './hst.js';
 import { mapboxgl, mapStyle, setAccessToken, whenStyleReady } from './gl-map.js';
 
-export const LIVE_API = 'https://api.downwind.pro/v1/live';
+export const LIVE_API = 'https://api.downwind.pro/public/live';
 const POLL_MS = 10e3;
 const FULL_EVERY = 12; // every 2 min, reload whole trails to fill in catch-up batches
 const STREAM_STALE_MS = 45e3; // no stream message this long (the server sends one every 20 s): poll
