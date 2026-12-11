@@ -1,0 +1,22 @@
+module Main (main) where
+
+import Spec.CommandsSpec qualified as Commands
+import Spec.FeedSpec qualified as Feed
+import Spec.HandlerSpec qualified as Handler
+import Spec.JsonSpec qualified as Json
+import Spec.RulesSpec qualified as Rules
+import Spec.SignedSpec qualified as Signed
+import System.IO (hSetEncoding, stderr, stdout, utf8)
+import Test.Hspec (describe, hspec)
+
+main :: IO ()
+main = do
+  -- Spec names say Hawaiʻi; don't trip on a C locale.
+  mapM_ (`hSetEncoding` utf8) [stdout, stderr]
+  hspec do
+    describe "JSON shapes" Json.spec
+    describe "Rules" Rules.spec
+    describe "Signed calls" Signed.spec
+    describe "Live feed" Feed.spec
+    describe "HTTP handler" Handler.spec
+    describe "Bot commands" Commands.spec

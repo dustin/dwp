@@ -1,0 +1,202 @@
+cabal-version: 1.12
+
+-- This file has been generated from package.yaml by hpack version 0.35.2.
+--
+-- see: https://github.com/sol/hpack
+
+name:           dwp-api
+version:        0.1.0.0
+synopsis:       downwind.pro's API server (live/API.md), in Haskell
+author:         Dustin
+maintainer:     Dustin
+license:        BSD3
+build-type:     Simple
+extra-source-files:
+    README.md
+
+library
+  exposed-modules:
+      API.Handler
+      API.Rules
+      API.Signed
+      API.Types
+      Bus.Commands
+      Bus.MQTT
+      Config
+      FX.Bus
+      FX.Clock
+      FX.Feed
+      FX.Store
+      Store.Memory
+  other-modules:
+      Paths_dwp_api
+  hs-source-dirs:
+      src
+  default-extensions:
+      BlockArguments
+      ConstraintKinds
+      DataKinds
+      DeriveGeneric
+      DerivingStrategies
+      DuplicateRecordFields
+      FlexibleContexts
+      GADTs
+      GeneralizedNewtypeDeriving
+      ImportQualifiedPost
+      LambdaCase
+      NamedFieldPuns
+      NoFieldSelectors
+      NumericUnderscores
+      OverloadedRecordDot
+      OverloadedStrings
+      RankNTypes
+      RecordWildCards
+      ScopedTypeVariables
+      TupleSections
+      TypeApplications
+      TypeOperators
+  ghc-options: -Wall -Wno-name-shadowing
+  build-depends:
+      aeson >=2.1
+    , async
+    , base >=4.16 && <5
+    , base64-bytestring
+    , bytestring
+    , containers
+    , crypton
+    , effectful-core >=2.3
+    , effectful-th
+    , http-types
+    , memory
+    , net-mqtt >=0.8
+    , network-uri
+    , scotty >=0.22
+    , stm
+    , text
+    , time
+    , transformers
+    , uuid
+    , wai
+    , warp
+  default-language: Haskell2010
+
+executable dwp-api
+  main-is: Main.hs
+  other-modules:
+      Paths_dwp_api
+  hs-source-dirs:
+      app
+  default-extensions:
+      BlockArguments
+      ConstraintKinds
+      DataKinds
+      DeriveGeneric
+      DerivingStrategies
+      DuplicateRecordFields
+      FlexibleContexts
+      GADTs
+      GeneralizedNewtypeDeriving
+      ImportQualifiedPost
+      LambdaCase
+      NamedFieldPuns
+      NoFieldSelectors
+      NumericUnderscores
+      OverloadedRecordDot
+      OverloadedStrings
+      RankNTypes
+      RecordWildCards
+      ScopedTypeVariables
+      TupleSections
+      TypeApplications
+      TypeOperators
+  ghc-options: -Wall -Wno-name-shadowing -threaded -rtsopts -with-rtsopts=-N
+  build-depends:
+      aeson >=2.1
+    , async
+    , base >=4.16 && <5
+    , base64-bytestring
+    , bytestring
+    , containers
+    , crypton
+    , dwp-api
+    , effectful-core >=2.3
+    , effectful-th
+    , http-types
+    , memory
+    , net-mqtt >=0.8
+    , network-uri
+    , scotty >=0.22
+    , stm
+    , text
+    , time
+    , transformers
+    , uuid
+    , wai
+    , warp
+  default-language: Haskell2010
+
+test-suite test
+  type: exitcode-stdio-1.0
+  main-is: Spec.hs
+  other-modules:
+      Spec.CommandsSpec
+      Spec.FeedSpec
+      Spec.HandlerSpec
+      Spec.JsonSpec
+      Spec.RulesSpec
+      Spec.SignedSpec
+      Spec.World
+      Paths_dwp_api
+  hs-source-dirs:
+      test
+  default-extensions:
+      BlockArguments
+      ConstraintKinds
+      DataKinds
+      DeriveGeneric
+      DerivingStrategies
+      DuplicateRecordFields
+      FlexibleContexts
+      GADTs
+      GeneralizedNewtypeDeriving
+      ImportQualifiedPost
+      LambdaCase
+      NamedFieldPuns
+      NoFieldSelectors
+      NumericUnderscores
+      OverloadedRecordDot
+      OverloadedStrings
+      RankNTypes
+      RecordWildCards
+      ScopedTypeVariables
+      TupleSections
+      TypeApplications
+      TypeOperators
+  ghc-options: -Wall -Wno-name-shadowing -threaded
+  build-depends:
+      aeson >=2.1
+    , async
+    , base >=4.16 && <5
+    , base64-bytestring
+    , bytestring
+    , containers
+    , crypton
+    , dwp-api
+    , effectful-core >=2.3
+    , effectful-th
+    , hspec
+    , http-types
+    , memory
+    , net-mqtt >=0.8
+    , network-uri
+    , scotty >=0.22
+    , stm
+    , text
+    , time
+    , transformers
+    , uuid
+    , vector
+    , wai
+    , wai-extra
+    , warp
+  default-language: Haskell2010

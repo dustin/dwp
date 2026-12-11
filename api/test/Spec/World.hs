@@ -1,0 +1,126 @@
+-- | A whole dwp-api in memory for the handler tests: the real routes over
+-- the memory Store, the STM feed, a Bus that collects and a pinned clock.
+module Spec.World
+  ( World (..)
+  , newWorld
+  , t0
+  , secretA
+  , secretB
+  , keyOf
+  , personFor
+  , get
+  , getOn
+  , getAuth
+  , signedPost
+  , rawPost
+  , runIn
+  , sentMessages
+  , jsonBody
+  , at
+  ) where
+
+import API.Handler (app)
+import API.Signed (signBody)
+import API.Types (ApiMessage, Person)
+import API.Signed qualified as Signed
+import Data.Aeson (Value, object, (.=))
+import Data.Aeson qualified as A
+import Data.Aeson.Key qualified as K
+import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
+import Data.ByteString.Base64 qualified as B64
+import Data.ByteString.Lazy qualified as LBS
+import Data.IORef (IORef, newIORef, readIORef)
+import Data.Maybe (fromJust)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Vector qualified as V
+import Text.Read (readMaybe)
+import Data.Text.Encoding qualified as TE
+import Data.Time (UTCTime (..), fromGregorian)
+import Effectful (Eff, IOE, runEff)
+import FX.Bus (Bus, runBusMemory)
+import FX.Clock (Clock, runClockFixed)
+import FX.Feed (Feed, newFeedState, runFeedSTM)
+import FX.Store (Store)
+import Network.HTTP.Types (Header, Method, methodGet, methodPost)
+import Network.Wai (Application, defaultRequest, requestHeaders, requestMethod)
+import Network.Wai.Test (SRequest (..), SResponse, runSession, setPath, simpleBody, srequest)
+import Store.Memory (newMem, runStoreMemory)
+import Web.Scotty.Trans (defaultOptions, scottyAppT)
+
+data World = World
+  { application :: Application
+  , sent :: IORef [ApiMessage]
+  , clock :: IORef UTCTime
+  , run :: forall a. Eff '[Store, Feed, Bus, Clock, IOE] a -> IO a
+  }
+
+-- | 2026-12-01 10:00 HST.
+t0 :: UTCTime
+t0 = UTCTime (fromGregorian 2026 12 1) (20 * 3600)
+
+newWorld :: IO World
+newWorld = do
+  mem <- newMem
+  feed <- newFeedState
+  sent <- newIORef []
+  ids <- newIORef 0
+  clock <- newIORef t0
+  let run :: Eff '[Store, Feed, Bus, Clock, IOE] a -> IO a
+      run = runEff . runClockFixed clock . runBusMemory sent ids . runFeedSTM feed . runStoreMemory mem
+  application <- scottyAppT defaultOptions run (app "sekrit")
+  pure World {application, sent, clock, run}
+
+-- | (A rank-n field can't be read with a dot.)
+runIn :: World -> Eff '[Store, Feed, Bus, Clock, IOE] a -> IO a
+runIn (World _ _ _ r) = r
+
+-- | What went to the bot, oldest first.
+sentMessages :: World -> IO [ApiMessage]
+sentMessages w = reverse <$> readIORef w.sent
+
+-- | Two devices' secrets. A's is the one live/test vectors use (bytes 0..31).
+secretA, secretB :: ByteString
+secretA = BS.pack [0 .. 31]
+secretB = BS.pack [100 .. 131]
+
+keyOf :: ByteString -> Text
+keyOf s = TE.decodeUtf8 (fst (fromJust (signBody s "")))
+
+personFor :: ByteString -> Person
+personFor s = Signed.personOf (either error id (B64.decode (TE.encodeUtf8 (keyOf s))))
+
+request :: Method -> [Header] -> ByteString -> LBS.ByteString -> Application -> IO SResponse
+request method headers path body =
+  runSession (srequest (SRequest (setPath defaultRequest {requestMethod = method, requestHeaders = headers} path) body))
+
+get :: World -> ByteString -> IO SResponse
+get w path = request methodGet [] path "" w.application
+
+getOn :: Application -> ByteString -> IO SResponse
+getOn a path = request methodGet [] path "" a
+
+getAuth :: World -> ByteString -> IO SResponse
+getAuth w path = request methodGet [("Authorization", "Bearer sekrit")] path "" w.application
+
+-- | POST fields as device s, with its key added and the body signed.
+signedPost :: World -> ByteString -> ByteString -> [(Text, Value)] -> IO SResponse
+signedPost w s path fields = do
+  let body = LBS.toStrict (A.encode (object (("key" .= keyOf s) : [K.fromText k .= v | (k, v) <- fields])))
+      sig = snd (fromJust (signBody s body))
+  request methodPost [("X-Signature", sig), ("Content-Type", "application/json")] path (LBS.fromStrict body) w.application
+
+rawPost :: World -> [Header] -> ByteString -> LBS.ByteString -> IO SResponse
+rawPost w headers path body = request methodPost headers path body w.application
+
+jsonBody :: SResponse -> Value
+jsonBody r = fromJust (A.decode (simpleBody r))
+
+-- | A path into a JSON value: object keys, and array indexes as numbers.
+at :: [Text] -> Value -> Maybe Value
+at [] v = Just v
+at (k : ks) (A.Object o) = KM.lookup (K.fromText k) o >>= at ks
+at (k : ks) (A.Array a) = readMaybe (T.unpack k) >>= (a V.!?) >>= at ks
+at _ _ = Nothing
