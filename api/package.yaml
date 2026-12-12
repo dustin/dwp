@@ -30,7 +30,7 @@ default-extensions:
   - TypeApplications
   - TypeOperators
 
-ghc-options: -Wall -Wno-name-shadowing
+ghc-options: -Wall
 
 dependencies:
   - base >= 4.16 && < 5

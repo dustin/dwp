@@ -26,11 +26,12 @@ module FX.Feed
   ) where
 
 import API.Types
+import Control.Applicative ((<|>))
 import Control.Concurrent.STM (STM, TVar, atomically, check, newTVarIO, readTVar, readTVarIO, stateTVar)
 import Data.List (sortOn)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
-import Data.Maybe (isNothing)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Ord (Down (..))
 import Data.Text (Text)
 import Effectful (Eff, Effect, IOE, liftIO, (:>))
@@ -98,50 +99,51 @@ view now after s =
 -- | A batch into the sessions: points kept once per time, messages once per
 -- id, gear and destination from the latest batch that has them.
 apply :: Rider -> LiveBatch -> Double -> Map Text Session -> ((Double, [LiveEdge]), Map Text Session)
-apply who b now sessions =
-  let old = M.lookup b.session sessions
-      base = case old of
-        Just s -> s
-        Nothing -> Session who b.session b.spot b.started M.empty False Nothing Nothing Nothing Nothing []
-      fresh = [m | m <- b.messages, m.id `notElem` base.heard]
-      s =
-        Session
-          { rider = who
-          , session = base.session
-          , spot = maybe base.spot Just b.spot
-          , started = base.started
-          , points = M.union base.points (M.fromList [(p.t, p) | p <- b.points])
-          , ended = base.ended || b.ended
-          , foil = maybe base.foil Just b.foil
-          , board = maybe base.board Just b.board
-          , destination = maybe base.destination Just b.destination
-          , message = case reverse (sortOn (.t) fresh) of m : _ -> Just m; [] -> base.message
-          , heard = map (.id) fresh <> base.heard
-          }
-      v = view now 0 s
-      edges =
-        [Started v | isNothing old]
-          <> [Said v m | m <- fresh]
-          <> [EndedRun v | s.ended, maybe True (not . (.ended)) old]
-   in ((lastOf s, edges), M.insert b.session s sessions)
+apply who b now sessions = ((lastOf s, edges), M.insert b.session s sessions)
+  where
+    old = M.lookup b.session sessions
+    base = fromMaybe (Session who b.session b.spot b.started M.empty False Nothing Nothing Nothing Nothing []) old
+    fresh = [m | m <- b.messages, m.id `notElem` base.heard]
+    s =
+      Session
+        { rider = who
+        , session = base.session
+        , spot = maybe base.spot Just b.spot
+        , started = base.started
+        , points = M.union base.points (M.fromList [(p.t, p) | p <- b.points])
+        , ended = base.ended || b.ended
+        , foil = maybe base.foil Just b.foil
+        , board = maybe base.board Just b.board
+        , destination = maybe base.destination Just b.destination
+        , message = listToMaybe (reverse (sortOn (.t) fresh)) <|> base.message
+        , heard = map (.id) fresh <> base.heard
+        }
+    v = view now 0 s
+    edges =
+      [Started v | isNothing old]
+        <> [Said v m | m <- fresh]
+        <> [EndedRun v | s.ended, maybe True (not . (.ended)) old]
 
 -- | Each rider's latest session still worth showing.
 snapshot :: Int -> Maybe [Rider] -> Double -> Double -> Map Text Session -> Snapshot
 snapshot n wanted now after sessions =
-  let shown s = now - lastOf s <= finishShown && maybe True (s.rider `elem`) wanted
-      latest = M.elems (M.fromListWith newer [(s.rider, s) | s <- M.elems sessions, shown s])
-      newer a b = if a.started >= b.started then a else b
-   in Snapshot {now, seq = n, riders = map (view now after) (sortOn (Down . lastOf) latest)}
+  Snapshot {now, seq = n, riders = map (view now after) (sortOn (Down . lastOf) latest)}
+  where
+    shown s = now - lastOf s <= finishShown && maybe True (s.rider `elem`) wanted
+    latest = M.elems (M.fromListWith newer [(s.rider, s) | s <- M.elems sessions, shown s])
+    newer a b = if a.started >= b.started then a else b
 
 runFeedSTM :: IOE :> es => TVar FeedState -> Eff (Feed : es) a -> Eff es a
 runFeedSTM var = interpret \_ -> \case
-  ApplyBatch who b now -> liftIO . atomically . stateTVar var $ \st ->
-    let (out, sessions) = apply who b now st.sessions
-     in (out, FeedState (st.seq + 1) sessions)
+  ApplyBatch who b now -> liftIO . atomically . stateTVar var $ applied who b now
   SnapshotOf wanted now after -> liftIO do
     st <- readTVarIO var
     pure (snapshot st.seq wanted now after st.sessions)
   WaitFor n _secs -> liftIO (atomically (waitSeq var n))
+
+-- | A batch into the state: what 'apply' says, and the next sequence number.
+applied :: Rider -> LiveBatch -> Double -> FeedState -> ((Double, [LiveEdge]), FeedState)
+applied who b now st = FeedState (st.seq + 1) <$> apply who b now st.sessions
 
 -- TODO: give up after the seconds (registerDelay), for the stream's pings.
 waitSeq :: TVar FeedState -> Int -> STM ()

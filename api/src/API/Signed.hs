@@ -9,7 +9,7 @@ module API.Signed
   ) where
 
 import API.Types (Person (..), Refusal (..))
-import Crypto.Error (CryptoFailable (..))
+import Crypto.Error (maybeCryptoError)
 import Crypto.Hash (SHA256 (..), hashWith)
 import Crypto.PubKey.Ed25519 qualified as Ed
 import Data.Aeson qualified as A
@@ -30,21 +30,19 @@ verifySigned body sigHeader = do
   keyText <- maybe (Left (Refusal "body must be a JSON object with the device's key")) Right do
     o <- A.decodeStrict body
     A.parseMaybe (A..: "key") o
-  raw <- either (const (Left (Refusal "key must be a 32-byte Ed25519 public key"))) Right
-    (B64.decode (TE.encodeUtf8 keyText))
-  pk <- case Ed.publicKey raw of
-    CryptoPassed pk -> Right pk
-    CryptoFailed _ -> Left (Refusal "key must be a 32-byte Ed25519 public key")
-  sig <- case B64.decode <$> sigHeader of
-    Just (Right s) | CryptoPassed sig <- Ed.signature s -> Right sig
-    _ -> Left (Refusal "bad signature")
-  if Ed.verify pk body sig then Right (personOf raw) else Left (Refusal "bad signature")
+  raw <- either (const (Left badKey)) Right (B64.decode (TE.encodeUtf8 keyText))
+  pk <- maybe (Left badKey) Right (maybeCryptoError (Ed.publicKey raw))
+  sig <- maybe (Left badSig) Right (sigHeader >>= either (const Nothing) Just . B64.decode >>= maybeCryptoError . Ed.signature)
+  if Ed.verify pk body sig then Right (personOf raw) else Left badSig
+  where
+    badKey = Refusal "key must be a 32-byte Ed25519 public key"
+    badSig = Refusal "bad signature"
 
 -- | The @X-Signature@ for a body, for tests and tools: (public key base64,
 -- signature base64) from a 32-byte secret.
 signBody :: ByteString -> ByteString -> Maybe (ByteString, ByteString)
-signBody secret body = case Ed.secretKey secret of
-  CryptoPassed sk ->
-    let pk = Ed.toPublic sk
-     in Just (B64.encode (BA.convert pk), B64.encode (BA.convert (Ed.sign sk pk body)))
-  CryptoFailed _ -> Nothing
+signBody secret body = signWith <$> maybeCryptoError (Ed.secretKey secret)
+  where
+    signWith sk = (B64.encode (BA.convert pk), B64.encode (BA.convert (Ed.sign sk pk body)))
+      where
+        pk = Ed.toPublic sk

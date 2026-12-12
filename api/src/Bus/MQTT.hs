@@ -42,5 +42,5 @@ runLink uri cid outbox onCommand say = forever do
     received _ t m _ = onCommand (T.takeWhileEnd (/= '/') (unTopic t)) m
     sender c = forever do
       m <- atomically (readTQueue outbox)
-      let t = fromMaybe (error "topic") (mkTopic (topicFor m))
-      publishq c t (A.encode m) False QoS1 []
+      publishq c (topicOf m) (A.encode m) False QoS1 []
+    topicOf m = fromMaybe (error "topic") (mkTopic (topicFor m))

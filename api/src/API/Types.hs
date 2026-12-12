@@ -76,6 +76,7 @@ import Data.Text qualified as T
 import Data.Time (Day, UTCTime)
 import Data.Time.Format.ISO8601 (iso8601ParseM)
 import GHC.Generics (Generic)
+import Text.Read (readMaybe)
 
 -- * Identity
 
@@ -105,7 +106,7 @@ parseRunKey t = case T.splitOn "/" t of
   [d, s, h]
     | T.length h == 2, T.all isDigit h, Just day <- iso8601ParseM (T.unpack d)
     , not (T.null s), T.all (\c -> isAsciiLower c || c == '_') s
-    , let hour = read (T.unpack h), hour < 24 -> Just RunKey {day, spot = s, hour}
+    , Just hour <- readMaybe (T.unpack h), hour < 24 -> Just RunKey {day, spot = s, hour}
   _ -> Nothing
 
 instance ToJSON RunKey where
@@ -573,8 +574,7 @@ parseCommand kind = parseEither \v -> case kind of
   "people" -> flip (withObject "people") v \o ->
     People <$> o .: "id" <*> o .: "person" <*> (o .: "action" >>= action) <*> o .:? "rider" <*> o .:? "note"
   "upload" -> flip (withObject "upload") v \o -> do
-    gear <- o .:? "gear"
-    case gear of
+    o .:? "gear" >>= \case
       Just g -> Geared <$> o .: "id" <*> o .: "upload" <*> pure g <*> o .:? "why"
       Nothing -> MoveUpload <$> o .: "id" <*> o .: "upload" <*> o .: "state" <*> o .:? "report"
   "export" -> flip (withObject "export") v \o ->

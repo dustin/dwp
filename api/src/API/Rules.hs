@@ -89,7 +89,9 @@ acked stored evs = maximum (stored : map (.seq) evs)
 
 -- | The days whose runs are in 'DeviceState' mine: today and yesterday.
 recentDays :: UTCTime -> [Day]
-recentDays now = let d = hstDay now in [addDays (-1) d, d]
+recentDays now = [addDays (-1) d, d]
+  where
+    d = hstDay now
 
 check :: Bool -> Text -> Either Refusal ()
 check ok why = if ok then Right () else Left (Refusal why)

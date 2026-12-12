@@ -31,20 +31,17 @@ spec = do
       (decode "\"bogus\"" :: Maybe Cmd) `shouldBe` Nothing
 
   it "reads an event as the apps send it (offset times)" do
-    let e = decode "{\"seq\":3,\"ts\":\"2026-12-01T09:59:00-10:00\",\"cmd\":\"going\",\"run\":\"2026-12-01/maliko/10\",\"at\":\"10:30\"}"
-    e `shouldBe` Just (Event 3 (UTCTime (fromGregorian 2026 12 1) (19 * 3600 + 59 * 60)) Going run10 (Just "10:30") Nothing)
+    decode "{\"seq\":3,\"ts\":\"2026-12-01T09:59:00-10:00\",\"cmd\":\"going\",\"run\":\"2026-12-01/maliko/10\",\"at\":\"10:30\"}"
+      `shouldBe` Just (Event 3 (UTCTime (fromGregorian 2026 12 1) (19 * 3600 + 59 * 60)) Going run10 (Just "10:30") Nothing)
 
   describe "device state" do
     it "has every part, and account {} for a device that never claimed" do
       toJSON emptyState `shouldBe` object ["account" .= object [], "mine" .= ([] :: [Value]), "uploads" .= ([] :: [Value]), "export" .= A.Null]
       decode (encode emptyState) `shouldBe` Just emptyState
     it "round-trips an account" do
-      let s = DeviceState (Just (Account "walter" Pending Nothing)) [] [] Nothing
-      decode (encode s) `shouldBe` Just s
+      decode (encode walterPending) `shouldBe` Just walterPending
 
   it "puts an upload under upload, beside the device's state" do
-    let u = UploadView "u1" Queued (UTCTime (fromGregorian 2026 12 1) 0) Nothing Nothing (Just "f") Nothing False Nothing
-        v = toJSON (Replied (UploadReply u) emptyState)
     (v `at'` "upload" >>= (`at'` "state")) `shouldBe` Just (A.String "queued")
     isJust (v `at'` "state" >>= (`at'` "mine") :: Maybe A.Value) `shouldBe` True
 
@@ -53,7 +50,6 @@ spec = do
 
   describe "bot commands" do
     it "reads each kind" do
-      let cmd k b = A.parseEither A.parseJSON b >>= parseCommand k
       cmd "people" (object ["id" .= ("c1" :: String), "person" .= ("abcd" :: String), "action" .= ("link" :: String), "rider" .= ("walter" :: String)])
         `shouldBe` Right (People (MsgId "c1") "abcd" Link (Just (Rider "walter")) Nothing)
       cmd "upload" (object ["id" .= ("c2" :: String), "upload" .= ("u1" :: String), "gear" .= (3 :: Int)])
@@ -63,5 +59,9 @@ spec = do
     it "refuses an unknown kind" do
       (A.parseEither A.parseJSON (object []) >>= parseCommand "nope") `shouldSatisfy` either (const True) (const False)
   where
+    walterPending = DeviceState (Just (Account "walter" Pending Nothing)) [] [] Nothing
+    v = toJSON (Replied (UploadReply queued) emptyState)
+    queued = UploadView "u1" Queued (UTCTime (fromGregorian 2026 12 1) 0) Nothing Nothing (Just "f") Nothing False Nothing
+    cmd k b = A.parseEither A.parseJSON b >>= parseCommand k
     at' (A.Object o) k = A.parseMaybe (A..: k) o
     at' _ _ = Nothing

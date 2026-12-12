@@ -92,8 +92,9 @@ refuse st (Refusal why) = do
 bearer :: IOE :> es => Text -> Action es ()
 bearer token = do
   given <- lookup "Authorization" . Wai.requestHeaders <$> request
-  let want = TE.encodeUtf8 ("Bearer " <> token)
   unless (not (T.null token) && maybe False (BA.constEq want) given) $ refuse status401 (Refusal "token")
+  where
+    want = TE.encodeUtf8 ("Bearer " <> token)
 
 -- | A signed device call: the signer and the body, once the signature checks out.
 signed :: (FromJSON a, Api es) => Int -> Action es (Person, a)
@@ -126,9 +127,12 @@ liveSnapshot = do
   riders <- queryParamMaybe "riders"
   after <- fromMaybe 0 <$> queryParamMaybe "after"
   t <- lift now
-  let wanted = map Rider . filter (not . T.null) . T.splitOn "," <$> riders
-  snap <- lift (snapshotOf wanted (epoch t) after)
+  snap <- lift (snapshotOf (ridersParam <$> riders) (epoch t) after)
   public snap
+
+-- | @riders=a,b@: the riders asked for.
+ridersParam :: Text -> [Rider]
+ridersParam = map Rider . filter (not . T.null) . T.splitOn ","
 
 -- * /app
 
@@ -153,8 +157,13 @@ livePost = do
   lift (mapM_ (\e -> send (`LiveMsg` e)) edges)
   -- TODO: only those within NEAR_M of the session's latest point
   near <- lift (traverse (snapshotOf Nothing (epoch t)) batch.near)
-  let stored = [m.id | m <- batch.messages]
-  withState who (LiveReply lastT (if null stored then Nothing else Just stored) near)
+  withState who (LiveReply lastT (storedIds batch) near)
+
+-- | The ids of the batch's messages, now kept; none is no list.
+storedIds :: LiveBatch -> Maybe [Text]
+storedIds batch = case [m.id | m <- batch.messages] of
+  [] -> Nothing
+  ids -> Just ids
 
 -- | A device that isn't linked shows as a made-up name from its key.
 -- TODO: the same name as live/app_live.py's guest_name, so it doesn't
@@ -224,9 +233,14 @@ peopleGet :: Api es => Action es ()
 peopleGet = do
   days <- fromMaybe (7 :: Double) <$> queryParamMaybe "days"
   t <- lift now
-  let since = if days <= 0 then Nothing else Just (addUTCTime (realToFrac (negate days * 86400)) t)
-  people <- lift (listPeople since)
+  people <- lift (listPeople (daysBefore days t))
   json (object ["people" .= people])
+
+-- | @days@ before @t@; none at all (0 or less) is everyone.
+daysBefore :: Double -> UTCTime -> Maybe UTCTime
+daysBefore days t
+  | days <= 0 = Nothing
+  | otherwise = Just (addUTCTime (realToFrac (negate days * 86400)) t)
 
 -- | TODO: dwp-live-replay's batches, through the feed like an app's.
 replayPost :: Api es => Action es ()

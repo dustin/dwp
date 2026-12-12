@@ -23,8 +23,7 @@ spec = do
   it "sends the new state, then the result" do
     w <- newWorld
     _ <- signedPost w secretA "/app/events" [("events", Array mempty), ("claim", "walter")]
-    let Person h = personFor secretA
-    _ <- command w "people" [("id", "c2"), ("person", String h), ("action", "link"), ("rider", "walter")]
+    _ <- command w "people" [("id", "c2"), ("person", String deviceA), ("action", "link"), ("rider", "walter")]
     sent <- drop 1 <$> sentMessages w -- the claim's own message first
     map apiKind sent `shouldBe` ["person", "result"]
     [p.rider | PersonMsg _ p <- sent] `shouldBe` [Just (Rider "walter")]
@@ -33,3 +32,5 @@ spec = do
     w <- newWorld
     r <- command w "people" [("id", "c3")]
     r `shouldSatisfy` either (const True) (const False)
+  where
+    Person deviceA = personFor secretA

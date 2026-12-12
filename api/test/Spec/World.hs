@@ -42,20 +42,23 @@ import Data.Time (UTCTime (..), fromGregorian)
 import Effectful (Eff, IOE, runEff)
 import FX.Bus (Bus, runBusMemory)
 import FX.Clock (Clock, runClockFixed)
-import FX.Feed (Feed, newFeedState, runFeedSTM)
+import Control.Concurrent.STM (TVar)
+import FX.Feed (Feed, FeedState, newFeedState, runFeedSTM)
 import FX.Store (Store)
 import Network.HTTP.Types (Header, Method, methodGet, methodPost)
 import Network.Wai (Application, defaultRequest, requestHeaders, requestMethod)
 import Network.Wai.Test (SRequest (..), SResponse, runSession, setPath, simpleBody, srequest)
-import Store.Memory (newMem, runStoreMemory)
+import Store.Memory (Mem, newMem, runStoreMemory)
 import Web.Scotty.Trans (defaultOptions, scottyAppT)
 
 data World = World
   { application :: Application
   , sent :: IORef [ApiMessage]
   , clock :: IORef UTCTime
-  , run :: forall a. Eff '[Store, Feed, Bus, Clock, IOE] a -> IO a
+  , run :: forall a. Eff Stack a -> IO a
   }
+
+type Stack = '[Store, Feed, Bus, Clock, IOE]
 
 -- | 2026-12-01 10:00 HST.
 t0 :: UTCTime
@@ -68,13 +71,15 @@ newWorld = do
   sent <- newIORef []
   ids <- newIORef 0
   clock <- newIORef t0
-  let run :: Eff '[Store, Feed, Bus, Clock, IOE] a -> IO a
-      run = runEff . runClockFixed clock . runBusMemory sent ids . runFeedSTM feed . runStoreMemory mem
-  application <- scottyAppT defaultOptions run (app "sekrit")
-  pure World {application, sent, clock, run}
+  application <- scottyAppT defaultOptions (runner mem feed sent ids clock) (app "sekrit")
+  pure World {application, sent, clock, run = runner mem feed sent ids clock}
+
+-- | The memory interpreters, over the world's state.
+runner :: IORef Mem -> TVar FeedState -> IORef [ApiMessage] -> IORef Int -> IORef UTCTime -> Eff Stack a -> IO a
+runner mem feed sent ids clock = runEff . runClockFixed clock . runBusMemory sent ids . runFeedSTM feed . runStoreMemory mem
 
 -- | (A rank-n field can't be read with a dot.)
-runIn :: World -> Eff '[Store, Feed, Bus, Clock, IOE] a -> IO a
+runIn :: World -> Eff Stack a -> IO a
 runIn (World _ _ _ r) = r
 
 -- | What went to the bot, oldest first.
@@ -107,10 +112,11 @@ getAuth w path = request methodGet [("Authorization", "Bearer sekrit")] path "" 
 
 -- | POST fields as device s, with its key added and the body signed.
 signedPost :: World -> ByteString -> ByteString -> [(Text, Value)] -> IO SResponse
-signedPost w s path fields = do
-  let body = LBS.toStrict (A.encode (object (("key" .= keyOf s) : [K.fromText k .= v | (k, v) <- fields])))
-      sig = snd (fromJust (signBody s body))
+signedPost w s path fields =
   request methodPost [("X-Signature", sig), ("Content-Type", "application/json")] path (LBS.fromStrict body) w.application
+  where
+    body = LBS.toStrict (A.encode (object (("key" .= keyOf s) : [K.fromText k .= v | (k, v) <- fields])))
+    sig = snd (fromJust (signBody s body))
 
 rawPost :: World -> [Header] -> ByteString -> LBS.ByteString -> IO SResponse
 rawPost w headers path body = request methodPost headers path body w.application

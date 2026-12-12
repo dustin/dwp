@@ -55,7 +55,7 @@ library
       TupleSections
       TypeApplications
       TypeOperators
-  ghc-options: -Wall -Wno-name-shadowing
+  ghc-options: -Wall
   build-depends:
       aeson >=2.1
     , async
@@ -109,7 +109,7 @@ executable dwp-api
       TupleSections
       TypeApplications
       TypeOperators
-  ghc-options: -Wall -Wno-name-shadowing -threaded -rtsopts -with-rtsopts=-N
+  ghc-options: -Wall -threaded -rtsopts -with-rtsopts=-N
   build-depends:
       aeson >=2.1
     , async
@@ -172,7 +172,7 @@ test-suite test
       TupleSections
       TypeApplications
       TypeOperators
-  ghc-options: -Wall -Wno-name-shadowing -threaded
+  ghc-options: -Wall -threaded
   build-depends:
       aeson >=2.1
     , async

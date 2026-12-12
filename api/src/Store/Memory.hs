@@ -102,23 +102,20 @@ runStoreMemory ref = interpret \_ -> \case
 -- * Run events
 
 acceptEventsM :: Person -> EventBatch -> UTCTime -> Mem -> (Mem, Either Refusal Int)
-acceptEventsM who b now m = case checkBatch now b *> traverse checkName b.claim of
-  Left r -> (m, Left r)
-  Right claim ->
-    let mine = [e | e <- m.mEvents, e.person == who]
-        have = map (.seq) mine
-        nextId = maybe 1 ((+ 1) . (.id)) (listToMaybe m.mEvents)
-        kept = [e | e <- b.events, e.seq `notElem` have, not (ignored e.cmd)]
-        stored = zipWith (stored1 now who) [nextId ..] kept
-        p0 = M.findWithDefault blankP who m.mPeople
-        p1 = case claim of
-          Just c | p0.pRider /= Just (Rider c) -> p0 {pClaim = Just c, pClaimed = Just now, pRefused = Nothing, pChanged = Just now}
-          _ -> p0
-        vouch ps d = M.alter (Just . (\p -> p {pVouchedBy = Just who}) . fromMaybe blankP) d ps
-        people = foldl vouch (M.insert who p1 m.mPeople) (concat b.devices)
-        ack = acked (maximum (0 : have)) b.events
-     in (m {mEvents = reverse stored <> m.mEvents, mPeople = people}, Right ack)
+acceptEventsM who b now m = either ((m,) . Left) accepted (checkBatch now b *> traverse checkName b.claim)
   where
+    accepted claim = (m {mEvents = reverse stored <> m.mEvents, mPeople = people claim}, Right ack)
+    have = [e.seq | e <- m.mEvents, e.person == who]
+    nextId = maybe 1 ((+ 1) . (.id)) (listToMaybe m.mEvents)
+    kept = [e | e <- b.events, e.seq `notElem` have, not (ignored e.cmd)]
+    stored = zipWith (stored1 now who) [nextId ..] kept
+    p0 = M.findWithDefault blankP who m.mPeople
+    claimed = \case
+      Just c | p0.pRider /= Just (Rider c) -> p0 {pClaim = Just c, pClaimed = Just now, pRefused = Nothing, pChanged = Just now}
+      _ -> p0
+    vouch ps d = M.alter (Just . (\p -> p {pVouchedBy = Just who}) . fromMaybe blankP) d ps
+    people claim = foldl vouch (M.insert who (claimed claim) m.mPeople) (concat b.devices)
+    ack = acked (maximum (0 : have)) b.events
     ignored = \case Ignored _ -> True; _ -> False
 
 stored1 :: UTCTime -> Person -> Int -> Event -> StoredEvent
@@ -191,12 +188,13 @@ botUpload u =
 
 personView :: Mem -> Person -> PersonView
 personView m who =
-  let p = M.findWithDefault blankP who m.mPeople
-      evs = [e | e <- m.mEvents, e.person == who]
-   in PersonView
-        { person = who, rider = p.pRider, claim = p.pClaim, claimed = p.pClaimed, refused = p.pRefused
-        , hidden = p.pHidden, note = p.pNote, changed = p.pChanged, vouchedBy = p.pVouchedBy
-        , n = length evs, last = (.received) <$> listToMaybe evs }
+  PersonView
+    { person = who, rider = p.pRider, claim = p.pClaim, claimed = p.pClaimed, refused = p.pRefused
+    , hidden = p.pHidden, note = p.pNote, changed = p.pChanged, vouchedBy = p.pVouchedBy
+    , n = length evs, last = (.received) <$> listToMaybe evs }
+  where
+    p = M.findWithDefault blankP who m.mPeople
+    evs = [e | e <- m.mEvents, e.person == who]
 
 -- * Uploads
 
@@ -210,18 +208,29 @@ acceptUploadM who b now m = either ((m,) . Left) id do
   bytes <- either (const (Left (Refusal "gpx is base64"))) Right (B64.decode (TE.encodeUtf8 b.gpx))
   pure case M.lookup b.id m.mUploads of
     Just u -> (m, Right (uploadView u, botUpload u)) -- a resend: the one already here
-    Nothing ->
-      let u = URow b.id who (Just r) b.name b.foil b.board Queued now Nothing Nothing Nothing 0 0 Nothing
-       in (m {mUploads = M.insert b.id u m.mUploads, mGpx = M.insert b.id bytes m.mGpx}, Right (uploadView u, botUpload u))
+    Nothing -> added (URow b.id who (Just r) b.name b.foil b.board Queued now Nothing Nothing Nothing 0 0 Nothing) bytes
+  where
+    added u bytes = (m {mUploads = M.insert b.id u m.mUploads, mGpx = M.insert b.id bytes m.mGpx}, Right (uploadView u, botUpload u))
 
 setGearM :: Person -> GearBody -> UTCTime -> Mem -> (Mem, Either Refusal (UploadView, BotUpload))
 setGearM who b _now m = either ((m,) . Left) id do
   r <- linked who m
-  u0 <- maybe (Left (Refusal "no such upload")) Right (M.lookup b.id m.mUploads)
+  u0 <- findUpload b.id m
   unless (u0.uRider == Just r) (Left (Refusal "no such upload"))
-  let bump = if u0.uState `elem` [Importing, Done] then 1 else 0
-      u = u0 {uFoil = b.foil, uBoard = b.board, uGearSeq = u0.uGearSeq + bump, uGearError = Nothing}
-  pure (m {mUploads = M.insert b.id u m.mUploads}, Right (uploadView u, botUpload u))
+  pure (uploadChanged (regear b u0) m (uploadView, botUpload))
+
+-- | New gear for an upload; one the bot has taken is due again.
+regear :: GearBody -> URow -> URow
+regear b u = u {uFoil = b.foil, uBoard = b.board, uGearSeq = u.uGearSeq + bump, uGearError = Nothing}
+  where
+    bump = if u.uState `elem` [Importing, Done] then 1 else 0
+
+findUpload :: Text -> Mem -> Either Refusal URow
+findUpload uid m = maybe (Left (Refusal "no such upload")) Right (M.lookup uid m.mUploads)
+
+-- | An upload put back, and the answer made from it.
+uploadChanged :: URow -> Mem -> (URow -> a, URow -> b) -> (Mem, Either Refusal (a, b))
+uploadChanged u m (f, g) = (m {mUploads = M.insert u.uId u m.mUploads}, Right (f u, g u))
 
 -- * Exports
 
@@ -230,24 +239,29 @@ requestExportM who _b now m = either ((m,) . Left) id do
   r <- linked who m
   pure case [e | e <- m.mExports, e.eRider == r, e.eView.state `elem` [ExQueued, ExBuilding]] of
     e : _ -> (m, Right (e.eView, botExport e))
-    [] ->
-      let t = realToFrac (utcTimeToPOSIXSeconds now)
-          v = ExportView ("x" <> T.pack (show (length m.mExports + 1))) ExQueued t Nothing Nothing Nothing Nothing Nothing Nothing
-          e = ERow v r Nothing
-       in (m {mExports = e : m.mExports}, Right (v, botExport e))
+    [] -> queued (ERow (ExportView exportId ExQueued (epochOf now) Nothing Nothing Nothing Nothing Nothing Nothing) r Nothing)
+  where
+    exportId = "x" <> T.pack (show (length m.mExports + 1))
+    queued e = (m {mExports = e : m.mExports}, Right (e.eView, botExport e))
 
 botExport :: ERow -> BotExport
 botExport e = BotExport e.eView.id e.eRider e.eView.state e.eView.requested e.eTaken
 
+findExport :: Text -> Mem -> Either Refusal ERow
+findExport x m = maybe (Left (Refusal "no such export")) Right (listToMaybe [e | e <- m.mExports, e.eView.id == x])
+
+epochOf :: UTCTime -> Double
+epochOf = realToFrac . utcTimeToPOSIXSeconds
+
 -- * Health
 
 storeHealthM :: Person -> [Workout] -> UTCTime -> Mem -> (Mem, Either Refusal Int)
-storeHealthM who ws _now m = case linked who m of
-  Left r -> (m, Left r)
-  Right r ->
-    let step (n, acc) w = (n + 1, M.insert w.id (n + 1, w, r) acc)
+storeHealthM who ws _now m = either ((m,) . Left) stored (linked who m)
+  where
+    stored r = (m {mWorkouts = kept, mHealthSeq = sq}, Right (length ws))
+      where
         (sq, kept) = foldl step (m.mHealthSeq, m.mWorkouts) ws
-     in (m {mWorkouts = kept, mHealthSeq = sq}, Right (length ws))
+        step (n, acc) w = (n + 1, M.insert w.id (n + 1, w, r) acc)
 
 -- * Backend
 
@@ -277,45 +291,61 @@ commandM :: BotCommand -> UTCTime -> Mem -> (Mem, Either Refusal (Value, [StateC
 commandM c now m = either ((m,) . Left) id case c of
   People {person = prefix, action, rider, note} -> do
     when (T.length prefix < 4) (Left (Refusal "give at least 4 characters of the device"))
-    who <- case [p | p@(Person h) <- M.keys m.mPeople, prefix `T.isPrefixOf` h] of
-      [p] -> Right p
-      [] -> Left (Refusal ("no device " <> prefix))
-      _ -> Left (Refusal (prefix <> " matches more than one device"))
-    let p0 = M.findWithDefault blankP who m.mPeople
-    p <- case action of
-      Link -> do
-        r <- maybe (Left (Refusal "link needs a rider")) Right rider
-        pure p0 {pRider = Just r, pClaim = Nothing, pRefused = Nothing}
-      Unlink -> pure p0 {pRider = Nothing}
-      Hide -> pure p0 {pHidden = True, pNote = note}
-      Unhide -> pure p0 {pHidden = False}
-      Refuse -> pure p0 {pRefused = p0.pClaim, pClaim = Nothing}
-    let m' = m {mPeople = M.insert who p {pChanged = Just now} m.mPeople}
+    who <- findDevice prefix m
+    p <- peopleAction rider note (M.findWithDefault blankP who m.mPeople) action
+    pure (personChanged who p {pChanged = Just now})
+  MoveUpload {upload, to, report} ->
+    uploadMoved . moveUpload to report now <$> findUpload upload m
+  Geared {upload, gear, why} ->
+    uploadMoved . geared gear why <$> findUpload upload m
+  MoveExport {export, toExport, url, expires, runs, size, why} ->
+    exportChanged . moveExport toExport url expires runs size why now <$> findExport export m
+  where
+    personChanged who p = (m', Right (object ["person" .= h], [ChangedPerson (personView m' who)]))
+      where
+        m' = m {mPeople = M.insert who p m.mPeople}
         Person h = who
-    pure (m', Right (object ["person" .= h], [ChangedPerson (personView m' who)]))
-  MoveUpload {upload, to, report} -> do
-    u0 <- maybe (Left (Refusal "no such upload")) Right (M.lookup upload m.mUploads)
-    let u = u0
-          { uState = to
-          , uReport = maybe u0.uReport Just report
-          , uTaken = if to == Importing then Just now else u0.uTaken
-          , uFinished = if to `elem` [Done, Failed] then Just now else u0.uFinished
-          }
-    pure (m {mUploads = M.insert upload u m.mUploads}, Right (object ["upload" .= upload], [ChangedUpload (botUpload u)]))
-  Geared {upload, gear, why} -> do
-    u0 <- maybe (Left (Refusal "no such upload")) Right (M.lookup upload m.mUploads)
-    let u = u0 {uGearDone = max u0.uGearDone gear, uGearError = why}
-    pure (m {mUploads = M.insert upload u m.mUploads}, Right (object ["upload" .= upload], [ChangedUpload (botUpload u)]))
-  MoveExport {export, toExport, url, expires, runs, size, why} -> do
-    e0 <- maybe (Left (Refusal "no such export")) Right (listToMaybe [e | e <- m.mExports, e.eView.id == export])
-    let t = realToFrac (utcTimeToPOSIXSeconds now)
-        v0 = e0.eView
-        v = ExportView v0.id toExport v0.requested
-              (if toExport `elem` [ExDone, ExFailed] then Just t else v0.finished)
-              url expires runs size why
-        e = e0 {eView = v, eTaken = if toExport == ExBuilding then Just t else e0.eTaken}
-        exports = map (\x -> if x.eView.id == export then e else x) m.mExports
-    pure (m {mExports = exports}, Right (object ["export" .= export], [ChangedExport (botExport e)]))
+    exportChanged e =
+      ( m {mExports = map (\x -> if x.eView.id == e.eView.id then e else x) m.mExports}
+      , Right (object ["export" .= e.eView.id], [ChangedExport (botExport e)]) )
+    uploadMoved u = uploadChanged u m (\x -> object ["upload" .= x.uId], \x -> [ChangedUpload (botUpload x)])
+
+-- | The one device whose id starts with the prefix.
+findDevice :: Text -> Mem -> Either Refusal Person
+findDevice prefix m = case [p | p@(Person h) <- M.keys m.mPeople, prefix `T.isPrefixOf` h] of
+  [p] -> Right p
+  [] -> Left (Refusal ("no device " <> prefix))
+  _ -> Left (Refusal (prefix <> " matches more than one device"))
+
+peopleAction :: Maybe Rider -> Maybe Text -> PRow -> PeopleAction -> Either Refusal PRow
+peopleAction rider note p = \case
+  Link -> maybe (Left (Refusal "link needs a rider")) (\r -> Right p {pRider = Just r, pClaim = Nothing, pRefused = Nothing}) rider
+  Unlink -> Right p {pRider = Nothing}
+  Hide -> Right p {pHidden = True, pNote = note}
+  Unhide -> Right p {pHidden = False}
+  Refuse -> Right p {pRefused = p.pClaim, pClaim = Nothing}
+
+moveUpload :: UploadState -> Maybe Value -> UTCTime -> URow -> URow
+moveUpload to report now u =
+  u
+    { uState = to
+    , uReport = maybe u.uReport Just report
+    , uTaken = if to == Importing then Just now else u.uTaken
+    , uFinished = if to `elem` [Done, Failed] then Just now else u.uFinished
+    }
+
+geared :: Int -> Maybe Text -> URow -> URow
+geared gear why u = u {uGearDone = max u.uGearDone gear, uGearError = why}
+
+moveExport :: ExportState -> Maybe Text -> Maybe Double -> Maybe Int -> Maybe Int -> Maybe Text -> UTCTime -> ERow -> ERow
+moveExport to url expires runs size why now e =
+  e {eView = v, eTaken = if to == ExBuilding then Just t else e.eTaken}
+  where
+    t = epochOf now
+    v0 = e.eView
+    v = ExportView v0.id to v0.requested
+          (if to `elem` [ExDone, ExFailed] then Just t else v0.finished)
+          url expires runs size why
 
 unRider :: Rider -> Text
 unRider (Rider r) = r

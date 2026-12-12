@@ -81,12 +81,11 @@ spec = do
 
     it "holds an upload until the device is linked, then queues it for the bot" do
       w <- newWorld
-      let up = [("id", String uploadId), ("name", "r.gpx"), ("foil", "f"), ("gpx", String gpx)]
-      r1 <- signedPost w secretA "/app/uploads" up
+      r1 <- signedPost w secretA "/app/uploads" upload
       (code r1, at ["error"] (jsonBody r1)) `shouldBe` (400, Just (String "not linked"))
       _ <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
       link w (personFor secretA)
-      r2 <- signedPost w secretA "/app/uploads" up
+      r2 <- signedPost w secretA "/app/uploads" upload
       code r2 `shouldBe` 200
       at ["upload", "state"] (jsonBody r2) `shouldBe` Just (String "queued")
       at ["state", "uploads", "0", "id"] (jsonBody r2) `shouldBe` Just (String uploadId)
@@ -113,17 +112,18 @@ spec = do
       w <- newWorld
       _ <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
       link w (personFor secretA)
-      _ <- signedPost w secretA "/app/uploads" [("id", String uploadId), ("name", "r.gpx"), ("foil", "f"), ("gpx", String gpx)]
+      _ <- signedPost w secretA "/app/uploads" upload
       r <- getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx")
       (code r, simpleBody r) `shouldBe` (200, "<gpx/>")
 
     it "is all the tailnet listener serves" do
       w <- newWorld
-      let only = backendOnly :: Middleware
       r <- getOn (only w.application) "/public/health"
       code r `shouldBe` 404
       r2 <- getOn (only w.application) "/backend/sync"
       code r2 `shouldBe` 401
   where
+    upload = [("id", String uploadId), ("name", "r.gpx"), ("foil", "f"), ("gpx", String gpx)]
+    only = backendOnly :: Middleware
     toJSONList :: [Value] -> Value
     toJSONList = Array . foldr (\x v -> pure x <> v) mempty

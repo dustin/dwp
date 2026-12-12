@@ -24,12 +24,11 @@ data Config = Config
 -- DWP_API_TOKEN_FILE, DWP_API_MQTT (mqtt://localhost/), DWP_API_DB.
 loadConfig :: IO Config
 loadConfig = do
-  listen <- hostPort . fromMaybe "127.0.0.1:8484" <$> lookupEnv "DWP_API_LISTEN"
+  (listenHost, listenPort) <- fromMaybe ("127.0.0.1", 8484) . (>>= hostPort) <$> lookupEnv "DWP_API_LISTEN"
   backend <- (>>= hostPort) <$> lookupEnv "DWP_API_BACKEND_LISTEN"
   tokenFile <- lookupEnv "DWP_API_TOKEN_FILE"
   mqtt <- (>>= parseURI) <$> lookupEnv "DWP_API_MQTT"
   dbPath <- fromMaybe "events.sqlite" <$> lookupEnv "DWP_API_DB"
-  let (listenHost, listenPort) = fromMaybe ("127.0.0.1", 8484) listen
   pure Config {listenHost, listenPort, backendListen = backend, tokenFile, mqtt, mqttClient = "dwp-api-bus", dbPath}
   where
     hostPort s = case break (== ':') (reverse s) of
