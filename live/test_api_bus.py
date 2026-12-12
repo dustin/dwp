@@ -98,6 +98,11 @@ class BusTest(unittest.TestCase):
         self.bus.resync(self.db)
         self.assertEqual([k for k, _ in self.link.sent], ["person", "upload", "export"])
 
+    def test_hello_resyncs(self):
+        up.accept(self.db, *upload(self.a))
+        self.assertTrue(self.command("hello")["ok"])
+        self.assertEqual([k for k, _ in self.link.sent], ["upload", "result"])
+
     def test_unknown_command(self):
         self.assertFalse(self.command("nope")["ok"])
 

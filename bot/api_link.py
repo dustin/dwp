@@ -11,7 +11,10 @@ go back on dwp/bot/<kind> through the link's outbox.
 
 handlers maps a kind (person, upload, export, live) to a function of the
 message; results go to the command's on_result. A handler that raises is logged and the message dropped:
-dwp-api resends whatever is still open when it restarts.
+dwp-api resends whatever is still open when it restarts, and when the bot
+says hello, which it does on every connect: the broker only keeps what
+came after the bot's first subscribe, so anything sent before that (or
+while the session was gone) would otherwise wait for a dwp-api restart.
 """
 
 import json
@@ -43,7 +46,7 @@ class ApiLink:
         self.waiting = {}  # command id -> what to do with its result (this process only)
         self.wake = {False: threading.Condition(), True: threading.Condition()}
         self.link = mqtt_link.Link(host, port, CLIENT, self.path, subscribe=["dwp/api/+"],
-                                   on_message=self.take, log=log)
+                                   on_message=self.take, log=log, on_connect=self.hello)
         db = self._db()
         db.executescript(INBOX)
         db.close()
@@ -68,6 +71,11 @@ class ApiLink:
             self.waiting[cid] = on_result
         self.link.publish(f"dwp/bot/{kind}", {"id": cid, **body})
         return cid
+
+    def hello(self):
+        """On the link's thread, at each connect: dwp-api sends again
+        everything still open (repeats are dropped as usual)."""
+        self.command("hello", {})
 
     def result(self, msg):
         then = self.waiting.pop(msg.get("re"), None)

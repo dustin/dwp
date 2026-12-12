@@ -14,6 +14,10 @@ thread, and acknowledged only once it returns: if the process dies first,
 the broker sends it again. Receivers must take a message they've seen
 before as done (every message carries an id for that).
 
+A persistent session only holds what came after its first subscribe, so
+on_connect(), if given, runs on every (re)connect, once subscribed: the
+bot uses it to ask dwp-api for everything still open (hello).
+
     link = Link("localhost", 1883, "dwp-api", "/var/lib/dwp/events.sqlite",
                 subscribe=["dwp/bot/+"], on_message=handle).start()
     link.publish("dwp/api/upload", {"id": ..., ...})
@@ -74,9 +78,11 @@ def _next(sock):
 
 
 class Link:
-    def __init__(self, host, port, client, outbox_path, subscribe=(), on_message=None, log=print):
+    def __init__(self, host, port, client, outbox_path, subscribe=(), on_message=None, log=print,
+                 on_connect=None):
         self.host, self.port, self.client = host, port, client
         self.path, self.topics, self.on_message, self.log = outbox_path, list(subscribe), on_message, log
+        self.on_connect = on_connect
         self.wake = threading.Event()   # a new row in the outbox
         self.connected = threading.Event()
         self.stopping = threading.Event()
@@ -163,6 +169,8 @@ class Link:
                 raise ConnectionError(f"connect refused ({body[1:2].hex()})")
             if self.topics:
                 send(_packet(0x82, struct.pack(">H", 1) + b"".join(_str(t) + b"\1" for t in self.topics)))
+            if self.on_connect:
+                self.on_connect()  # after the subscribe: answers to it reach us
             self.connected.set()
             sender = threading.Thread(target=self.sender, args=(send, inflight, dead), daemon=True)
             sender.start()

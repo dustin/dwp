@@ -74,6 +74,15 @@ class LinkTest(unittest.TestCase):
             time.sleep(0.1)
         self.assertEqual(api.pending(), 0)
 
+    def test_on_connect_runs_once_subscribed(self):
+        self.start()
+        got, hellos = queue.Queue(), []
+        bot = self.link("bot", ["dwp/api/+"], got)
+        bot.on_connect = lambda: (hellos.append(1), bot.publish("dwp/api/hello", {"id": f"h{len(hellos)}"}))
+        bot.start()
+        self.assertEqual(got.get(timeout=10)[1]["id"], "h1")  # subscribed before it ran
+        self.assertEqual(hellos, [1])
+
     def test_subscriber_away_gets_it_on_return(self):
         self.start()
         got = queue.Queue()

@@ -20,9 +20,11 @@ when it changed something, the item's new state message:
     upload  {id, upload, state: importing|done|failed, report?}
             {id, upload, gear: seq, why?}
     export  {id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}
+    hello   {id}   the bot (re)connected: resync
 
-At startup everything still open is sent again (resync): open claims,
-uploads not yet done or with gear pending, exports not yet finished.
+At startup, and on the bot's hello, everything still open is sent again
+(resync): open claims, uploads not yet done or with gear pending, exports
+not yet finished.
 """
 
 import json
@@ -164,4 +166,7 @@ class Bus(Off):
             if msg.get("state") in ("done", "failed"):
                 self.export_finished()
             return {"export": eid}
+        if kind == "hello":
+            self.resync(db)
+            return {}
         raise Refused(f"no such command {kind}")

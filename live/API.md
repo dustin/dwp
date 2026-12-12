@@ -95,8 +95,8 @@ receiver treats a repeated id as done.
 ### dwp-api → bot: `dwp/api/<kind>`
 
 State messages: each carries the whole item as it now stands, so a repeat
-or a late one settles the same way, and the bot never asks. At startup
-dwp-api sends everything still open again (open claims, uploads not done or
+or a late one settles the same way, and the bot never asks. At startup,
+and on the bot's `hello`, dwp-api sends everything still open again (open claims, uploads not done or
 with gear pending, exports not finished). Shapes are in `api_bus.py`.
 
 | Kind | Body | Bot does |
@@ -117,6 +117,7 @@ item's new state message.
 | `people` | `{id, person (4+ chars of the hash), action: link|unlink|hide|unhide|refuse, rider?, note?}` |
 | `upload` | `{id, upload, state: importing|done|failed, report?}` or `{id, upload, gear: seq, why?}` |
 | `export` | `{id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}` |
+| `hello` | `{id}`: sent by the bot on every connect; dwp-api sends everything still open again, as at its startup. The broker's session only holds what came after the bot's first subscribe, so this covers a bot that was never (or no longer) subscribed. |
 
 The bot's only HTTP left is on demand, never polling: `GET
 /backend/uploads/<id>/gpx` for an import, and `GET /backend/people` for

@@ -57,7 +57,8 @@ In the order I'd take them:
 
 1. `Store.SQLite` (or DuckDB) over the Python server's tables, so it can run
    beside the Python server on a copy of its data and the replies can be compared.
-2. A durable MQTT outbox in the store, and the resync on connect.
+2. A durable MQTT outbox in the store, and the resync on connect and on
+   the bot's `hello` command (live/API.md; the Python server has it).
 3. `/public/live/stream` (SSE from `Feed.waitFor`, with a timeout for pings).
 4. `/backend/live/replay`, near filtering on `/app/live`, and the same guest
    names as `live/app_live.py`.
