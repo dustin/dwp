@@ -1,18 +1,42 @@
--- | The push tables (live/app_push.py): who wants alerts, and about what.
+-- | The push tables (live/app_push.py): who wants alerts and about what,
+-- what's due, and what was handled (push_sent).
 module Store.Push
   ( register
+  , pushDue
+  , nextPushDue
+  , pushDevices
+  , dropDevice
+  , fireArrival
+  , markPushed
+  , prunePushed
+  , takeFinishedExports
   ) where
 
+import API.Events (checkRun, runDay)
+import API.Exports (ExportRow (..))
+import API.Live (guestName)
 import API.Push
-import API.Types (Device)
-import API.Units (Timestamp)
+import API.Time (hst, hstDay, hstIso, isoUtc)
+import API.Types (Device (..), Rider (..))
+import API.Units (Timestamp, later, timestamp, utcTime)
+import Control.Applicative ((<|>))
 import Data.Aeson qualified as A
 import Data.ByteString.Lazy qualified as LBS
-import Data.Foldable (for_)
+import Data.Foldable (for_, foldl')
+import Data.Int (Int64)
+import Data.List (sort)
+import Data.Map.Strict qualified as M
+import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
-import Data.Time (showGregorian)
+import Data.Time (Day, addUTCTime, defaultTimeLocale, localTimeToUTC, nominalDay, parseTimeM, showGregorian)
+import Database.SQLite3 (SQLData)
+import Live.Feed (Eta (..), Message (..), Session (..), active, etaOf, etaOver)
+import Push.Notice
 import Store.Db
+import Store.Exports (markNotified, unnotified)
+import Store.Live (messageOf, sessionRow, withPoints)
 
 -- | Store (or drop) a device's registration. An arriving ask that changed
 -- can fire again; the same one sent again keeps what it used.
@@ -41,3 +65,292 @@ register c who reg now = case reg of
       \ ON CONFLICT(person, rider) DO UPDATE SET minutes = excluded.minutes, day = excluded.day,\
       \ fired = CASE WHEN minutes = excluded.minutes AND day IS excluded.day THEN fired END"
       [toField who, toField a.rider, toField a.minutes, toField (T.pack . showGregorian <$> a.day)]
+
+-- * What's due (app_push.due)
+
+-- | The notifications to send now, each once: runs started and ended,
+-- quick messages, new destinations, riders nearly there, and plans.
+-- Marks nothing.
+pushDue :: Conn -> Timestamp -> IO [Notice]
+pushDue c now = concat <$> sequence [runs c now, said c now, heading c now, nearlyThere c now, plans c now]
+
+-- | Started and ended. A rider who starts again within 'restart' of their
+-- last session ending is carrying on: no second started, and the first
+-- one's end waits to see.
+runs :: Conn -> Timestamp -> IO [Notice]
+runs c now = do
+  rows <- query c
+    "SELECT s.* FROM live_sessions s WHERE s.last IS NOT NULL AND s.escort IS NULL AND\
+    \ (NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'started')\
+    \  OR NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'ended'))\
+    \ ORDER BY s.started" []
+  concat <$> traverse (each . sessionRow) rows
+  where
+    each s = do
+      handled <- map (col "kind") <$> query c "SELECT kind FROM push_sent WHERE session = ?" [toField s.id]
+      st <- if "started" `elem` (handled :: [Text]) then pure [] else started s
+      en <- if "ended" `elem` handled then pure [] else ended s
+      pure (st <> en)
+    replay s = isJust s.replay
+    started s = do
+      carries <- if replay s then pure False else exists c
+        "SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND replay_of IS NULL AND started < ?\
+        \ AND coalesce(ended, last, started) >= ?"
+        [toField s.rider, toField s.id, toField s.started, toField (later (negate restart) s.started)]
+      pure [Notice s.id "started" s.started (carries || stale s.started) (Started s)]
+    ended s = case endOf s of
+      Just end | now >= later (if replay s then 0 else restart) end -> do
+        carried <- if replay s then pure False else exists c
+          "SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND replay_of IS NULL AND started > ? AND started <= ?"
+          [toField s.rider, toField s.id, toField s.started, toField (later restart end)]
+        let skip = carried || stale end
+        about <- if skip then pure (Ended s s.started) else Ended <$> withPoints c s <*> chainStart c s
+        pure [Notice s.id "ended" end skip about]
+      -- still going, or waiting to see whether it carries on
+      _ -> pure []
+    -- the app ended it, or it went quiet
+    endOf s = s.ended <|> (s.last >>= \l -> if l < later (negate active) now then Just l else Nothing)
+    stale t = t < later (negate late) now
+
+-- | When the run a session carries on began: back through the rider's
+-- sessions that each started within 'restart' of the last one ending.
+chainStart :: Conn -> Session -> IO Timestamp
+chainStart c s
+  | isJust s.replay = pure s.started
+  | otherwise = go [s.id] s.started
+  where
+    go seen start = queryOne c
+      ( "SELECT id, started FROM live_sessions WHERE rider = ? AND replay_of IS NULL AND id NOT IN (" <> marks seen
+          <> ") AND started < ? AND coalesce(ended, last, started) >= ? ORDER BY started DESC LIMIT 1" )
+      ([toField s.rider] <> map toField seen <> [toField start, toField (later (negate restart) start)])
+      >>= \case
+        Nothing -> pure start
+        Just r -> go (col "id" r : seen) (col "started" r)
+
+-- | Each quick message once; replays send none.
+said :: Conn -> Timestamp -> IO [Notice]
+said c now = do
+  rows <- query c
+    "SELECT * FROM live_messages m WHERE NOT EXISTS (SELECT 1 FROM push_sent p\
+    \ WHERE p.session = m.session AND p.kind = 'message:' || m.id) ORDER BY received, t" []
+  concat <$> traverse each rows
+  where
+    each r = sessionById c (col "session" r) >>= \case
+      Nothing -> pure []
+      Just s -> do
+        after <- exists c
+          "SELECT 1 FROM (SELECT urgent FROM live_messages WHERE session = ? AND (t < ? OR (t = ? AND id != ?))\
+          \ ORDER BY t DESC LIMIT 1) WHERE urgent"
+          [toField s.id, toField m.t, toField m.t, toField m.id]
+        s' <- if not skip && m.urgent then withPoints c s else pure s
+        pure [Notice s.id ("message:" <> m.id) m.received skip (Said s' m after)]
+        where
+          skip = isJust s.replay || m.received < later (negate late) now
+      where
+        m = messageOf r
+
+-- | A destination set or changed during a run: the latest change only,
+-- none once the run has ended.
+heading :: Conn -> Timestamp -> IO [Notice]
+heading c now = do
+  rows <- query c
+    "SELECT * FROM live_sessions s WHERE dest_seq IS NOT NULL AND dest IS NOT NULL AND NOT EXISTS\
+    \ (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'destination:' || s.dest_seq)" []
+  traverse (each . sessionRow) rows
+  where
+    each s = do
+      s' <- if skip then pure s else withPoints c s
+      pure (Notice s.id ("destination:" <> maybe "" tshow s.destSeq) at skip (Heading s'))
+      where
+        at = fromMaybe s.started s.destAt
+        skip = isJust s.ended || at < later (negate late) now
+
+-- | Live riders within the minutes someone asked for of their destination,
+-- by the ETA over both the usual window and 'arriveSteady' (so a burst of
+-- speed isn't enough): once per session, destination and minutes.
+nearlyThere :: Conn -> Timestamp -> IO [Notice]
+nearlyThere c now = do
+  rows <- query c "SELECT * FROM live_sessions WHERE ended IS NULL AND dest IS NOT NULL AND last >= ?"
+    [toField (later (negate active) now)]
+  concat <$> traverse (each . sessionRow) rows
+  where
+    today = hstDay (utcTime now)
+    each s = do
+      asked <- map (col "minutes") <$> query c
+        "SELECT DISTINCT minutes FROM push_arrivals WHERE rider = ? AND (day IS NULL OR\
+        \ (day = ? AND fired IS NULL)) ORDER BY 1"
+        [toField s.rider, toField (T.pack (showGregorian today))]
+      if null asked then pure [] else do
+        s' <- withPoints c s
+        case s'.destination of
+          Nothing -> pure []
+          Just d -> case (etaOf s' d, etaOver arriveSteady s' d) of
+            (Just quick, Just steady)
+              | Just q <- quick.minutes, Just st <- steady.minutes ->
+                  concat <$> traverse (notice s' quick (max q st)) asked
+            _ -> pure []
+    notice s quick mins n = do
+      done <- exists c "SELECT 1 FROM push_sent WHERE session = ? AND kind = ?" [toField s.id, toField kind]
+      pure [Notice s.id kind now False (Arriving s n (Eta quick.km quick.kmh (Just mins)) today) | mins <= n, not done]
+      where
+        kind = "arriving:" <> tshow (fromMaybe 0 s.destSeq) <> ":" <> tshow n
+
+-- | Going and not going: each rider's (or unlinked device's) latest plan
+-- per run, once it has stood for 'settle'. A quick undo, or a few taps on
+-- the time, sends one or none; nothing once its start has passed.
+plans :: Conn -> Timestamp -> IO [Notice]
+plans c now = do
+  rows <- query c
+    "SELECT e.*, p.rider, p.vouched_by FROM events e LEFT JOIN people p USING (person)\
+    \ WHERE e.cmd IN ('going', 'not-going') AND e.received >= ? AND NOT coalesce(p.hidden, 0)\
+    \ ORDER BY e.person, e.seq"
+    [toField (hstIso (addUTCTime (negate (fromInteger planDays * nominalDay)) (utcTime now)))]
+  concat <$> traverse each (M.toList (foldl' keep M.empty rows))
+  where
+    who r = fromMaybe (col "person" r) (col "rider" r <|> col "vouched_by" r) :: Text
+    -- within a device the highest seq, between devices the latest ts
+    keep m r = M.alter (Just . maybe r (\old -> if col "person" old == (col "person" r :: Text) || ts r >= ts old then r else old)) (who r, col "run" r :: Text) m
+    ts r = isoUtc (col "ts" r)
+    each ((whom, run), e) = case isoUtc (col "received" e) of
+      Just recv | checkRun run, timestamp recv <= later (negate settle) now -> do
+        done <- exists c "SELECT 1 FROM push_sent WHERE session = ? AND kind = ?" [toField sid, toField kind]
+        if done then pure [] else do
+          prev <- queryOne c
+            "SELECT e.cmd, e.at FROM push_sent s JOIN events e ON s.kind = 'plan:' || e.id\
+            \ WHERE s.session = ? ORDER BY s.at DESC, e.id DESC LIMIT 1" [toField sid]
+          noticeFor (timestamp recv) (prev >>= \p -> if col "cmd" p == ("going" :: Text) then col "at" p else Nothing)
+      _ -> pure []
+      where
+        sid = "plan:" <> run <> ":" <> whom
+        kind = "plan:" <> tshow (col "id" e :: Int64)
+        device = col "person" e :: Device
+        rider = fromMaybe (guestName device) (col "rider" e)
+        going = col "cmd" e == ("going" :: Text)
+        -- what it was before (a going's time), and what it is now
+        noticeFor received was = do
+          also <- if going && not skip then alsoGoing c run rider device else pure Nothing
+          pure [ Notice sid kind received skip
+                   (Plan PlanNote {rider, device, run, going, clock = fromMaybe "" at, moved = going && isJust was, also}) ]
+          where
+            at = if going then col "at" e else was
+            -- the same plan again from another device, or nothing to take back
+            quiet = if going then at == was else isNothing was
+            skip = quiet || received < later (negate late) now || maybe True (< now) (at >>= startOf run)
+
+-- | When a run's plan starts: its HST day at HH:MM.
+startOf :: Text -> Text -> Maybe Timestamp
+startOf run clock =
+  timestamp . localTimeToUTC hst <$> parseTimeM False defaultTimeLocale "%Y-%m-%dT%H:%M" (T.unpack (runDay run <> "T" <> clock))
+
+-- | Who else is going to a run, for the body: "Dustin, Walter and 2 more".
+-- Hidden people never; a group's devices count once.
+alsoGoing :: Conn -> Text -> Rider -> Device -> IO (Maybe Text)
+alsoGoing c run rider device = do
+  rows <- query c
+    "SELECT coalesce(p.rider, p.vouched_by, e.person) AS who, p.rider IS NOT NULL AS known,\
+    \ e.person AS device, e.seq, e.ts, e.cmd FROM events e LEFT JOIN people p USING (person)\
+    \ WHERE e.run = ? AND e.cmd IN ('going', 'not-going') AND NOT coalesce(p.hidden, 0) ORDER BY e.person, e.seq"
+    [toField run]
+  pure (names [r | r <- M.elems (foldl' keep M.empty rows), col "cmd" r == ("going" :: Text), col "who" r `notElem` mine])
+  where
+    mine = [riderText rider, deviceText device]
+    keep m r = M.alter (Just . maybe r (\old -> if replaces old r then r else old)) (col "who" r :: Text) m
+    replaces old r
+      | col "device" old == (col "device" r :: Text) && col "seq" old > (0 :: Int) && col "seq" r > (0 :: Int) = True
+      | otherwise = isoUtc (col "ts" r) >= isoUtc (col "ts" old)
+    names rs = case sort [titleCase (col "who" r) | r <- rs, col "known" r] <> [tshow others <> " more" | others > 0] of
+      [] -> Nothing
+      [one] -> Just one
+      ns -> Just (T.intercalate ", " (init ns) <> " and " <> last ns)
+      where
+        others = length [() | r <- rs, not (col "known" r)]
+
+-- | When something already in the log comes due by the clock alone: a
+-- run's end once 'restart' has passed, a plan once it has stood for
+-- 'settle'. Arrivals come with the batches that move riders closer.
+nextPushDue :: Conn -> Timestamp -> IO (Maybe Timestamp)
+nextPushDue c now = do
+  ends <- query c
+    "SELECT s.ended, s.last, s.replay_of FROM live_sessions s WHERE s.last IS NOT NULL AND s.escort IS NULL\
+    \ AND NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'ended')" []
+  planned <- query c "SELECT received FROM events WHERE cmd IN ('going', 'not-going') AND received >= ?"
+    [toField (hstIso (utcTime (later (negate (settle + 60)) now)))]
+  pure case filter (> now) (mapMaybe endAt ends <> mapMaybe planAt planned) of
+    [] -> Nothing
+    -- a tick just ran: what was due then is handled
+    ts -> Just (later 1 (minimum ts))
+  where
+    endAt r = case (col "ended" r, col "last" r) of
+      (Just e, _) -> fresh (later (if isJust (col "replay_of" r :: Maybe Text) then 0 else restart) e)
+      (Nothing, Just l) -> fresh (later active l)
+      _ -> Nothing
+    fresh t = if t >= later (negate late) now then Just t else Nothing
+    planAt r = later settle . timestamp <$> isoUtc (col "received" r)
+
+-- * Who hears it
+
+-- | Every registered device, with its rider and its arriving asks.
+pushDevices :: Conn -> IO [PushDevice]
+pushDevices c = do
+  asks <- M.fromListWith (flip (<>)) . map (\r -> (col "person" r :: Device, [askOf r])) <$> query c "SELECT * FROM push_arrivals" []
+  rows <- query c "SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN people p USING (person)" []
+  pure (mapMaybe (deviceOf asks) rows)
+  where
+    askOf r = AskRow {rider = col "rider" r, minutes = col "minutes" r, day = col "day" r >>= dayOf, fired = col "fired" r >>= dayOf}
+    dayOf = parseTimeM False defaultTimeLocale "%Y-%m-%d" . T.unpack
+    deviceOf asks r = do
+      platform <- parsePlatform (col "platform" r)
+      pure PushDevice
+        { device = col "person" r
+        , target = Target {platform, app = col "app" r, token = col "token" r}
+        , riders = col "riders" r >>= A.decodeStrict . TE.encodeUtf8
+        , started = col "started" r, ended = col "ended" r, messages = col "messages" r, help = col "help" r
+        , replays = col "replays" r, guests = col "guests" r, going = col "going" r
+        , own = col "own" r
+        , asks = M.findWithDefault [] (col "person" r) asks }
+
+-- | A token the push service says is gone.
+dropDevice :: Conn -> Device -> Text -> IO ()
+dropDevice c who token = execute c "DELETE FROM push_devices WHERE person = ? AND token = ?" [toField who, toField token]
+
+-- | A today-only arriving ask is used, whatever the send did.
+fireArrival :: Conn -> Device -> Rider -> Day -> IO ()
+fireArrival c who rider day =
+  execute c "UPDATE push_arrivals SET fired = ? WHERE person = ? AND rider = ? AND day = ?"
+    [toField d, toField who, toField rider, toField d]
+  where
+    d = T.pack (showGregorian day)
+
+-- | Handled: sent to this many devices (0: skipped).
+markPushed :: Conn -> Notice -> Int -> Timestamp -> IO ()
+markPushed c n sent now =
+  execute c "INSERT OR IGNORE INTO push_sent(session, kind, at, sent) VALUES (?, ?, ?, ?)"
+    [toField n.session, toField n.kind, toField now, toField sent]
+
+-- | Forget what was handled a week ago.
+prunePushed :: Conn -> Timestamp -> IO ()
+prunePushed c now = execute c "DELETE FROM push_sent WHERE at < ?" [toField (later (negate (7 * nominalDay)) now)]
+
+-- | Finished exports nobody has told yet, marked told.
+takeFinishedExports :: Conn -> IO [ExportRow]
+takeFinishedExports c = do
+  rows <- unnotified c
+  rows <$ for_ rows (\e -> markNotified c e.id)
+
+sessionById :: Conn -> Text -> IO (Maybe Session)
+sessionById c sid = fmap sessionRow <$> queryOne c "SELECT * FROM live_sessions WHERE id = ?" [toField sid]
+
+exists :: Conn -> Text -> [SQLData] -> IO Bool
+exists c sql params = isJust <$> queryOne c sql params
+
+marks :: [a] -> Text
+marks xs = T.intercalate ", " ("?" <$ xs)
+
+tshow :: Show a => a -> Text
+tshow = T.pack . show
+
+riderText :: Rider -> Text
+riderText (Rider r) = r
+
+deviceText :: Device -> Text
+deviceText (Device d) = d

@@ -4,6 +4,7 @@
 module API.Units
   ( Timestamp (..)
   , timestamp
+  , utcTime
   , elapsed
   , later
   , Latitude (..)
@@ -13,7 +14,7 @@ module API.Units
 
 import Data.Aeson (FromJSON, ToJSON)
 import Data.Time (NominalDiffTime, UTCTime)
-import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 
 -- | A moment as Unix epoch seconds (fractions allowed): the live feed's
 -- point and message times, a session's start, an export's times. The
@@ -24,6 +25,9 @@ newtype Timestamp = Timestamp Double
 
 timestamp :: UTCTime -> Timestamp
 timestamp = Timestamp . realToFrac . utcTimeToPOSIXSeconds
+
+utcTime :: Timestamp -> UTCTime
+utcTime (Timestamp t) = posixSecondsToUTCTime (realToFrac t)
 
 -- | How long from the first to the second.
 elapsed :: Timestamp -> Timestamp -> NominalDiffTime

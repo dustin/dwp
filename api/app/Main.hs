@@ -14,6 +14,9 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Effectful (Eff, IOE, runEff)
 import FX.Bus (Bus)
+import FX.Wake (Wake, Waker, newWaker, runWake)
+import Push.Loop (pushLoop)
+import Push.Senders (senderFor)
 import FX.Clock (Clock, runClockIO)
 import FX.Live (FeedHandle, Live, newFeedHandle, runLiveSTM, setRiders)
 import FX.Store (Store, linkedRiders, loadFeed)
@@ -31,7 +34,7 @@ import System.IO (hPutStrLn, stderr)
 import Web.Scotty.Trans (defaultOptions, scottyAppT)
 
 -- | The effects the server runs in.
-type Stack = '[Store, Live, Bus, Clock, IOE]
+type Stack = '[Store, Live, Bus, Wake, Clock, IOE]
 
 main :: IO ()
 main = do
@@ -42,24 +45,31 @@ main = do
   -- the feed is in memory; the log is read only here, to rebuild it
   feed <- newFeedHandle =<< runEff (runStoreSQLite db (loadFeed t))
   outbox <- newOutbox db
-  runner db feed outbox (linkedRiders >>= setRiders >> resend)
+  waker <- newWaker
+  let run :: Eff Stack a -> IO a
+      run = runner db feed outbox waker
+  run (linkedRiders >>= setRiders >> resend)
+  sender <- senderFor say cfg.push
   -- on SIGTERM, stop serving and write what the feed has taken: an ack
   -- means it's in memory
   me <- myThreadId
   _ <- installHandler sigTERM (Catch (throwTo me ExitSuccess)) Nothing
-  serveAll cfg token outbox feed (runner db feed outbox) `finally` runner db feed outbox (flush feed)
+  serveAll cfg token outbox feed run (for_ sender \send -> run (pushLoop send waker say)) `finally` run (flush feed)
+  where
+    say = hPutStrLn stderr
 
 -- | The interpreters, for real.
-runner :: Db -> FeedHandle -> Outbox -> Eff Stack a -> IO a
-runner db feed outbox = runEff . runClockIO . runBusOutbox outbox . runLiveSTM feed . runStoreSQLite db
+runner :: Db -> FeedHandle -> Outbox -> Waker -> Eff Stack a -> IO a
+runner db feed outbox waker = runEff . runClockIO . runWake waker . runBusOutbox outbox . runLiveSTM feed . runStoreSQLite db
 
--- | Both listeners (the public one rate limited, with the live stream), the live feed's observers and the bot's link, until
--- one of them stops.
-serveAll :: Config -> Text -> Outbox -> FeedHandle -> (forall a. Eff Stack a -> IO a) -> IO ()
-serveAll cfg token outbox feed run = do
+-- | Both listeners (the public one rate limited, with the live stream),
+-- the live feed's observers, the push sender and the bot's link, until one
+-- of them stops.
+serveAll :: Config -> Text -> Outbox -> FeedHandle -> (forall a. Eff Stack a -> IO a) -> IO () -> IO ()
+serveAll cfg token outbox feed run pusher = do
   limiter <- newLimiter
   streams <- newStreams streamLimits
-  link `concurrently_` observers `concurrently_` backend
+  link `concurrently_` observers `concurrently_` pusher `concurrently_` backend
     `concurrently_` serve cfg.listenHost cfg.listenPort (rateLimit limiter . liveStream streams run)
   where
     say = hPutStrLn stderr

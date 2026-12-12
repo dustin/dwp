@@ -40,8 +40,16 @@ library
       FX.Clock
       FX.Live
       FX.Store
+      FX.Wake
       Live.Effects
       Live.Feed
+      Push.Http
+      Push.Jwt
+      Push.Keys
+      Push.Loop
+      Push.Notice
+      Push.Replies
+      Push.Senders
       Store.Commands
       Store.Db
       Store.Events
@@ -89,10 +97,14 @@ library
     , bytestring
     , containers
     , crypton
+    , crypton-x509
+    , crypton-x509-store
     , direct-sqlite >=2.3
     , effectful-core >=2.3
     , effectful-th
     , http-types
+    , http2 >=5
+    , http2-tls >=0.4
     , net-mqtt >=0.8
     , network-uri
     , ram
@@ -146,11 +158,15 @@ executable dwp-api
     , bytestring
     , containers
     , crypton
+    , crypton-x509
+    , crypton-x509-store
     , direct-sqlite >=2.3
     , dwp-api
     , effectful-core >=2.3
     , effectful-th
     , http-types
+    , http2 >=5
+    , http2-tls >=0.4
     , net-mqtt >=0.8
     , network-uri
     , ram
@@ -177,6 +193,7 @@ test-suite test
       Spec.JsonSpec
       Spec.LiveLogSpec
       Spec.OutboxSpec
+      Spec.PushSpec
       Spec.SignedSpec
       Spec.StoreEventsSpec
       Spec.StreamSpec
@@ -216,6 +233,8 @@ test-suite test
     , bytestring
     , containers
     , crypton
+    , crypton-x509
+    , crypton-x509-store
     , direct-sqlite >=2.3
     , directory
     , dwp-api
@@ -223,6 +242,8 @@ test-suite test
     , effectful-th
     , hspec
     , http-types
+    , http2 >=5
+    , http2-tls >=0.4
     , net-mqtt >=0.8
     , network-uri
     , ram

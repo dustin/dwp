@@ -31,6 +31,10 @@ module Live.Feed
   , near
   , LiveFacts (..)
   , facts
+  , etaOf
+  , etaOver
+  , trackKm
+  , pointNear
     -- * Times
   , active
   , finishShown
@@ -357,7 +361,7 @@ row after now s =
   RiderRow
     { rider = s.rider, session = s.id, spot = s.spot, started = s.started, last = s.last, ended = s.ended
     , state = st, replay = s.replay, message = latest now s, foil = s.foil, board = s.board, destination = dest
-    , eta = if st == "live" then dest >>= eta s else Nothing
+    , eta = if st == "live" then dest >>= etaOf s else Nothing
     , points = if full then thin pts else pts }
   where
     st = stateOf now s
@@ -389,8 +393,12 @@ latest now s = case sortOn (\m -> Down (m.t, m.received)) (M.elems s.messages) o
 
 -- | km to go from the latest point, and how fast they closed on it over
 -- 'etaWindow' (minutes only while they're getting closer).
-eta :: Session -> Destination -> Maybe Eta
-eta s d = etaFrom <$> lastPoint s <*> (lastPoint s >>= \l -> fst . snd <$> M.lookupGE (later (negate etaWindow) l.t) s.points)
+etaOf :: Session -> Destination -> Maybe Eta
+etaOf = etaOver etaWindow
+
+-- | 'etaOf' over another window.
+etaOver :: NominalDiffTime -> Session -> Destination -> Maybe Eta
+etaOver window s d = etaFrom <$> lastPoint s <*> (lastPoint s >>= \l -> fst . snd <$> M.lookupGE (later (negate window) l.t) s.points)
   where
     etaFrom lastP firstP = Eta {km = round2 (toGo / 1000), kmh, minutes}
       where
@@ -487,9 +495,13 @@ trackKm s = round2 (sum (zipWith (\a b -> metres (a.lat, a.lon) (b.lat, b.lon)) 
 
 -- | Where the rider was at a time: the point nearest before it, else the first after.
 position :: Session -> Timestamp -> [Pair]
-position s t = case fmap (fst . snd) (M.lookupLE t s.points) <|> fmap (fst . snd) (M.lookupMin s.points) of
+position s t = case pointNear s t of
   Just p -> ["lat" .= p.lat, "lon" .= p.lon]
   Nothing -> ["lat" .= (Nothing :: Maybe Double), "lon" .= (Nothing :: Maybe Double)]
+
+-- | The point nearest before a time, else the first after.
+pointNear :: Session -> Timestamp -> Maybe LivePoint
+pointNear s t = fmap (fst . snd) (M.lookupLE t s.points) <|> fmap (fst . snd) (M.lookupMin s.points)
 
 -- | Great-circle metres.
 metres :: (Latitude, Longitude) -> (Latitude, Longitude) -> Double

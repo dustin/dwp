@@ -40,10 +40,14 @@ dependencies:
   - bytestring
   - containers
   - crypton
+  - crypton-x509
+  - crypton-x509-store
   - direct-sqlite >= 2.3
   - effectful-core >= 2.3
   - effectful-th
   - http-types
+  - http2 >= 5
+  - http2-tls >= 0.4
   - ram
   - scientific
   - net-mqtt >= 0.8

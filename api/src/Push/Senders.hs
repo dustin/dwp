@@ -1,0 +1,139 @@
+-- | The push services (live/app_push.py's APNs, FCM and Senders): each
+-- device's alert goes by its platform's sender; a platform with no sender
+-- set up fails, and the device stays registered.
+module Push.Senders
+  ( senderFor
+  ) where
+
+import API.Push (Platform (..), Target (..))
+import API.Types (Device (..))
+import Config (PushKeys (..))
+import Control.Exception (SomeException, try)
+import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
+import Crypto.PubKey.RSA qualified as RSA
+import Data.Aeson (Value (..), decodeStrict, encode, object, (.=))
+import Data.Aeson.Key qualified as K
+import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString qualified as BS
+import Data.ByteString.Char8 qualified as BC
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import GHC.Clock (getMonotonicTime)
+import Data.Time.Clock.POSIX (getPOSIXTime)
+import Network.HTTP.Types (renderSimpleQuery)
+import Network.URI (URI (..), URIAuth (..), parseURI)
+import Control.Monad ((>=>))
+import Data.Maybe (fromMaybe)
+import Push.Http (post)
+import Push.Jwt (es256, rs256)
+import Push.Keys (readEcKey, readRsaKey)
+import Push.Loop (Sender)
+import Push.Notice (apnsBody, collapseKey, fcmBody)
+import Push.Replies (Outcome (..), apnsOutcome, fcmOutcome)
+
+-- | A sender for the keys there are; Nothing with none (no push at all).
+senderFor :: (String -> IO ()) -> PushKeys -> IO (Maybe Sender)
+senderFor say keys = do
+  apns <- traverse (readKey readEcKey >=> apnsSender say keys.apnsKeyId keys.apnsTeamId) keys.apnsKeyFile
+  fcm <- traverse (\f -> BS.readFile f >>= fcmSender say) keys.fcmKeyFile
+  pure case (apns, fcm) of
+    (Nothing, Nothing) -> Nothing
+    _ -> Just \who t msg -> case (t.platform, apns, fcm) of
+      (Fcm, _, Just send) -> send who t msg
+      (Apns, Just send, _) -> send who t msg
+      (ApnsSandbox, Just send, _) -> send who t msg
+      _ -> pure Failed
+  where
+    readKey parse f = BS.readFile f >>= either (ioError . userError . ((f <> ": ") <>)) pure . parse
+
+-- * APNs
+
+-- | Token-based auth (a .p8 key): a JWT kept for 40 minutes (Apple wants
+-- a new one at most every 20, at least every 60).
+apnsSender :: (String -> IO ()) -> Text -> Text -> ECDSA.PrivateKey -> IO Sender
+apnsSender say keyId teamId key = do
+  cached <- newIORef Nothing
+  pure \who t msg -> do
+    jwt <- token cached
+    r <- try @SomeException $ post (host t.platform) ("/3/device/" <> TE.encodeUtf8 t.token)
+      [ ("authorization", "bearer " <> TE.encodeUtf8 jwt), ("apns-topic", TE.encodeUtf8 t.app)
+      , ("apns-push-type", "alert"), ("apns-priority", "10"), ("apns-collapse-id", TE.encodeUtf8 (collapseKey msg)) ]
+      (encode (apnsBody msg))
+    outcome say who apnsOutcome r
+  where
+    host = \case
+      ApnsSandbox -> "api.sandbox.push.apple.com"
+      _ -> "api.push.apple.com"
+    token cached = do
+      t <- getMonotonicTime
+      readIORef cached >>= \case
+        Just (jwt, made) | t - made < 40 * 60 -> pure jwt
+        _ -> do
+          iat <- (floor <$> getPOSIXTime) :: IO Integer
+          jwt <- es256 key (object ["alg" .= ("ES256" :: Text), "kid" .= keyId]) (object ["iss" .= teamId, "iat" .= iat])
+          jwt <$ writeIORef cached (Just (jwt, t))
+
+-- * FCM
+
+-- | FCM HTTP v1 with a Firebase service account key (the JSON file): an
+-- OAuth token from Google, kept until five minutes before it ends.
+fcmSender :: (String -> IO ()) -> BS.ByteString -> IO Sender
+fcmSender say file = case decodeStrict file of
+  Just (Object sa)
+    | Just email <- str "client_email" sa
+    , Just project <- str "project_id" sa
+    , Just pem <- str "private_key" sa
+    , Right key <- readRsaKey (TE.encodeUtf8 pem)
+    , tokenUri <- fromMaybe "https://oauth2.googleapis.com/token" (str "token_uri" sa)
+    , Just uri <- parseURI (T.unpack tokenUri)
+    , Just auth <- uriAuthority uri -> do
+        access <- newIORef Nothing
+        pure (send access (accessToken access email key tokenUri (uriRegName auth) (uriPath uri)) project)
+  _ -> ioError (userError "the FCM key file isn't a service account key")
+  where
+    str k o = case KM.lookup (K.fromText k) o of
+      Just (String s) -> Just s
+      _ -> Nothing
+    send access token project who t msg = do
+      r <- try @SomeException do
+        bearer <- token
+        post "fcm.googleapis.com" ("/v1/projects/" <> TE.encodeUtf8 project <> "/messages:send")
+          [("authorization", "Bearer " <> TE.encodeUtf8 bearer), ("content-type", "application/json")]
+          (encode (fcmBody t.token msg))
+      -- a 401: take a new access token next time
+      case r of
+        Right (401, _) -> writeIORef access Nothing
+        _ -> pure ()
+      outcome say who fcmOutcome r
+
+-- | The access token, bought with a signed assertion when there's none.
+accessToken :: IORef (Maybe (Text, Double)) -> Text -> RSA.PrivateKey -> Text -> String -> String -> IO Text
+accessToken cached email key tokenUri host path = do
+  t <- realToFrac <$> getPOSIXTime
+  readIORef cached >>= \case
+    Just (bearer, until_) | t < until_ -> pure bearer
+    _ -> do
+      assertion <- rs256 key (object ["alg" .= ("RS256" :: Text), "typ" .= ("JWT" :: Text)])
+        (object ["iss" .= email, "scope" .= scope, "aud" .= tokenUri, "iat" .= (floor t :: Integer), "exp" .= (floor t + 3600 :: Integer)])
+        >>= either (ioError . userError) pure
+      (status, reply) <- post host (BC.pack path) [("content-type", "application/x-www-form-urlencoded")]
+        (BS.fromStrict (renderSimpleQuery False [("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer"), ("assertion", TE.encodeUtf8 assertion)]))
+      case decodeStrict reply of
+        Just (Object o) | status == 200, Just (String bearer) <- KM.lookup "access_token" o ->
+          bearer <$ writeIORef cached (Just (bearer, t + expiresIn o - 300))
+        _ -> ioError (userError ("token: " <> show status))
+  where
+    expiresIn o = case KM.lookup "expires_in" o of
+      Just (Number n) -> realToFrac n
+      _ -> 3600
+    scope = "https://www.googleapis.com/auth/firebase.messaging" :: Text
+
+-- | Log a failure; network trouble loses this one, and the next tick goes on.
+outcome :: (String -> IO ()) -> Device -> (Int -> BS.ByteString -> (Outcome, Text)) -> Either SomeException (Int, BS.ByteString) -> IO Outcome
+outcome say (Device who) judge = \case
+  Left e -> Failed <$ say ("push to " <> T.unpack (T.take 8 who) <> " failed: " <> show e)
+  Right (status, reply) -> case judge status reply of
+    (Delivered, _) -> pure Delivered
+    (o, why) -> o <$ say (T.unpack (T.strip ("push to " <> T.take 8 who <> ": " <> T.pack (show status) <> " " <> why)))

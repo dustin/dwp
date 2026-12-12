@@ -33,6 +33,14 @@ module FX.Store
   , writeSession
   , pruneLog
   , addWent
+  , pushDue
+  , nextPushDue
+  , pushDevices
+  , dropDevice
+  , fireArrival
+  , markPushed
+  , prunePushed
+  , takeFinishedExports
   , SyncPage (..)
   ) where
 
@@ -51,10 +59,11 @@ import Data.ByteString (ByteString)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Text (Text)
-import Data.Time (UTCTime)
+import Data.Time (Day, UTCTime)
 import Effectful (Effect)
 import Effectful.TH (makeEffect)
 import Live.Feed (Feed, Pending, Session)
+import Push.Notice (Notice, PushDevice)
 
 -- | GET /backend/sync: events after an id and workouts after a seq, at
 -- most @limit@ of each, and every device with a people row.
@@ -96,5 +105,21 @@ data Store :: Effect where
   PruneLog :: Timestamp -> Store m ()
   -- | The went a recorded run adds: its event's id, 0 if there was one.
   AddWent :: Session -> Store m Int64
+  -- | The push notifications due now (each once).
+  PushDue :: Timestamp -> Store m [Notice]
+  -- | When something in the log comes due by the clock alone.
+  NextPushDue :: Timestamp -> Store m (Maybe Timestamp)
+  -- | Every device registered for push.
+  PushDevices :: Store m [PushDevice]
+  -- | A device whose token the push service says is gone.
+  DropDevice :: Device -> Text -> Store m ()
+  -- | A today-only arriving ask, used.
+  FireArrival :: Device -> Rider -> Day -> Store m ()
+  -- | A notification handled, and how many devices it went to.
+  MarkPushed :: Notice -> Int -> Timestamp -> Store m ()
+  -- | Forget notifications handled long ago.
+  PrunePushed :: Timestamp -> Store m ()
+  -- | Exports finished that nobody has told yet, marked told.
+  TakeFinishedExports :: Store m [ExportRow]
 
 makeEffect ''Store

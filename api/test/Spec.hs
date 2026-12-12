@@ -6,6 +6,7 @@ import Spec.HandlerSpec qualified as Handler
 import Spec.JsonSpec qualified as Json
 import Spec.LiveLogSpec qualified as LiveLog
 import Spec.OutboxSpec qualified as Outbox
+import Spec.PushSpec qualified as Push
 import Spec.SignedSpec qualified as Signed
 import Spec.StreamSpec qualified as Stream
 import Spec.StoreEventsSpec qualified as StoreEvents
@@ -25,4 +26,5 @@ main = do
     describe "Public listener" Stream.spec
     describe "Bot commands" Commands.spec
     describe "MQTT outbox" Outbox.spec
+    describe "Push notifications" Push.spec
     describe "Run events in SQLite" StoreEvents.spec

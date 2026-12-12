@@ -17,12 +17,13 @@ import Effectful (Eff, (:>))
 import FX.Bus (Bus, send)
 import Control.Monad (when)
 import FX.Clock (Clock, now)
+import FX.Wake (Wake, wakePush)
 import FX.Live (Live, setRiders)
 import FX.Store (Store, applyCommand, linkedRiders, resync)
 
 -- | A command's topic level and body. A body that isn't a JSON object has
 -- no id to answer: Left says so, for the log.
-handleCommand :: (Store :> es, Live :> es, Bus :> es, Clock :> es) => Text -> LBS.ByteString -> Eff es (Either String ())
+handleCommand :: (Store :> es, Live :> es, Bus :> es, Wake :> es, Clock :> es) => Text -> LBS.ByteString -> Eff es (Either String ())
 handleCommand kind raw = case parseCommand kind raw of
   Nothing -> pure (Left "not a JSON object")
   Just c -> do
@@ -34,6 +35,8 @@ handleCommand kind raw = case parseCommand kind raw of
         send \i -> Result i c.re (Right v)
         -- a link or unlink: the live feed's riders follow
         when (c.kind == "people") $ linkedRiders >>= setRiders
+        -- an export done or failed: push tells its device
+        when (c.kind == "export") wakePush
     pure (Right ())
 
 -- | Everything still open, to the bot again: at startup, since what was

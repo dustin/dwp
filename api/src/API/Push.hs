@@ -1,8 +1,7 @@
 -- | Push registrations (live/app_push.py): a device says where its alerts
 -- go (a push token) and what it wants to hear about. Any device can
--- register; it needn't be linked to a rider.
---
--- The sending side (what's due, APNs and FCM) comes next.
+-- register; it needn't be linked to a rider. The sending side is
+-- "Push.Loop".
 module API.Push
   ( -- * Where an alert goes
     Platform (..)

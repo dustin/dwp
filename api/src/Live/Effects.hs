@@ -5,7 +5,8 @@
 -- a tick.
 --
 -- The observers: the bot's posts (started, ended, a message, quiet; never
--- for an escort), the went a recorded run adds, and the log.
+-- for an escort), the went a recorded run adds, and the log (then push
+-- looks).
 module Live.Effects
   ( observe
   , tick
@@ -18,7 +19,7 @@ import API.Units (Timestamp, elapsed, timestamp)
 import Control.Concurrent.STM (atomically, flushTQueue, readTQueue, readTVar, readTVarIO, registerDelay, stateTVar)
 import Control.Concurrent.STM qualified as STM
 import Control.Exception (SomeException)
-import Control.Monad (when)
+import Control.Monad (unless, when)
 import Data.Foldable (for_)
 import Data.Map.Strict qualified as M
 import Data.Time (NominalDiffTime)
@@ -26,6 +27,7 @@ import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Exception (throwIO, try)
 import FX.Bus (Bus, send)
 import FX.Clock (Clock, now)
+import FX.Wake (Wake, wakePush)
 import FX.Live (FeedHandle (..))
 import FX.Store (Store, addWent, pruneLog, writeSession)
 import Live.Feed (Edge (..), EdgeKind (..), Feed (..), Session (..), due, facts, markWent, prune, take_, untake)
@@ -34,7 +36,7 @@ import Live.Feed (Edge (..), EdgeKind (..), Feed (..), Session (..), due, facts,
 pruneEvery :: NominalDiffTime
 pruneEvery = 600
 
-type Observers es = (Store :> es, Bus :> es, Clock :> es, IOE :> es)
+type Observers es = (Store :> es, Bus :> es, Wake :> es, Clock :> es, IOE :> es)
 
 -- | Observe forever, a tick a second. A tick that fails is logged, and
 -- the next one finds what it didn't do: went and the log are found again
@@ -66,10 +68,12 @@ tick h secs pruned = do
 
 -- | Write what's pending. A failed write puts back what it took, so the
 -- next tick tries it again.
-flush :: (Store :> es, IOE :> es) => FeedHandle -> Eff es ()
+flush :: (Store :> es, Wake :> es, IOE :> es) => FeedHandle -> Eff es ()
 flush h = do
   taken <- liftIO (atomically (stateTVar h.feed take_))
   write [(sid, s, p) | (sid, Just s, p) <- taken]
+  -- what push sends about may have changed
+  unless (null taken) wakePush
   where
     write = \case
       [] -> pure ()

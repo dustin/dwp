@@ -1,0 +1,194 @@
+-- | Live run notifications (live/test_app_push.py): what's due, who hears
+-- it, what it says, and what the push services' answers mean.
+module Spec.PushSpec (spec) where
+
+import API.Types (Device)
+import API.Units (Timestamp (..), later, timestamp)
+import Bus.Commands (handleCommand)
+import Control.Monad (void)
+import Crypto.Hash.Algorithms (SHA256 (..))
+import Crypto.Number.Serialize (os2ip)
+import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
+import Crypto.PubKey.ECC.Generate (generate)
+import Crypto.PubKey.ECC.Types (CurveName (..), getCurveByName)
+import Data.Aeson (Value (..), encode, object, toJSONList, (.=))
+import Data.Aeson.KeyMap qualified as KM
+import Data.Aeson.Types (Pair)
+import Data.ByteString (ByteString)
+import Data.ByteString qualified as BS
+import Data.ByteString.Base64.URL qualified as B64
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Data.Time (addUTCTime)
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import FX.Store (pushDevices)
+import FX.Wake (waitWoken)
+import Push.Jwt (es256)
+import Push.Loop (Sender, pushTick, tellExports)
+import Push.Notice
+import Push.Replies (Outcome (..), apnsOutcome, fcmOutcome)
+import Spec.World
+import Test.Hspec
+
+spec :: Spec
+spec = do
+  describe "runs" do
+    it "tells followers a run started and finished, once, never the rider" do
+      w <- newWorld
+      walter w secretA
+      register w fan []
+      register w secretA []
+      live w secretA [-60, -30] []
+      ticks w now0 `shouldReturn` [(deviceFor fan, "Walter started a run at Maliko")]
+      ticks w now0 `shouldReturn` []
+      live w secretA [-10] [("ended", Bool True)]
+      -- waits to see whether he carries on
+      ticks w now0 `shouldReturn` []
+      ticks w (later restart now0) `shouldReturn` [(deviceFor fan, "Walter finished a run at Maliko")]
+
+    it "skips news older than half an hour" do
+      w <- newWorld
+      walter w secretA
+      register w fan []
+      live w secretA [-60, -30] []
+      ticks w (later 3600 now0) `shouldReturn` []
+
+  describe "plans" do
+    it "tells who follows plans once a going has settled, once" do
+      w <- newWorld
+      walter w secretA
+      register w fan [("started", Bool False), ("ended", Bool False), ("going", Bool True)]
+      plan w "going" "14:30"
+      ticks w (later 10 now0) `shouldReturn` []
+      ticks w (later 61 now0) `shouldReturn` [(deviceFor fan, "Walter is going to Kīhei at 14:30")]
+      ticks w (later 90 now0) `shouldReturn` []
+
+    it "wakes the sender" do
+      w <- newWorld
+      walter w secretA
+      _ <- waitWoken w.waker (Just 0)
+      plan w "going" "14:30"
+      waitWoken w.waker (Just 0) `shouldReturn` True
+      waitWoken w.waker (Just 0) `shouldReturn` False
+
+  describe "messages" do
+    it "lets a call for help reach everyone with help on, time sensitive" do
+      w <- newWorld
+      walter w secretA
+      register w fan [("started", Bool False), ("ended", Bool False), ("riders", toJSONList ["dustin" :: Text])]
+      live w secretA [-60] [("messages", toJSONList [object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .= ("Need help" :: Text), "urgent" .= True]])]
+      alerts <- sending w (later 1 now0)
+      map (\(_, a) -> a.title) alerts `shouldBe` ["Walter: Need help"]
+      case alerts of
+        [(_, a)] -> do
+          a.urgent `shouldBe` True
+          T.isPrefixOf "09:59 at Maliko. Last position 20.90000, -156.20000." a.body `shouldBe` True
+          apnsBody a `shouldSatisfy` \case
+            Object o -> fmap (\case Object aps -> KM.lookup "interruption-level" aps; _ -> Nothing) (KM.lookup "aps" o) == Just (Just (String "time-sensitive"))
+            _ -> False
+        _ -> expectationFailure "one alert"
+
+  describe "devices" do
+    it "drops a device whose token is gone" do
+      w <- newWorld
+      walter w secretA
+      register w fan []
+      live w secretA [-60] []
+      observeOnce w
+      void (runIn w (pushTick (\_ _ _ -> pure Gone) now0))
+      length <$> runIn w pushDevices `shouldReturn` 0
+
+    it "tells a finished export's device, once" do
+      w <- newWorld
+      walter w secretA
+      r <- signedPost w secretA "/app/exports" [("platform", "apns"), ("app", "pro.downwind.app"), ("token", "ABCDEF0123")]
+      Just (String eid) <- pure (at ["export", "id"] (jsonBody r))
+      bot w "export" ["export" .= eid, "state" .= ("building" :: Text)]
+      bot w "export" ["export" .= eid, "state" .= ("done" :: Text), "url" .= ("https://x/e.zip" :: Text), "expires" .= (2e9 :: Double), "runs" .= (1234 :: Int), "size" .= (2_500_000 :: Int)]
+      got <- newIORef []
+      runIn w (tellExports (collect got)) `shouldReturn` 1
+      map (\(_, a) -> (a.title, a.body)) <$> readIORef got
+        `shouldReturn` [("Your data export is ready", "1,234 runs, 2.5 MB. Open the You page to copy the download link.")]
+      runIn w (tellExports (collect got)) `shouldReturn` 0
+
+  describe "text" do
+    it "rounds as Python formats, and title-cases names" do
+      map (fixed 1) [1.25, 1.35, 0.05, -0.04] `shouldBe` ["1.2", "1.4", "0.1", "0.0"]
+      fixed 5 (-156.2) `shouldBe` "-156.20000"
+      titleCase "quiet-mahi" `shouldBe` "Quiet-Mahi"
+
+    it "sends FCM data only, as strings" do
+      fcmBody "tok" (Alert "T" "B" (KM.fromList [("kind", String "started"), ("session", String "s1"), ("replay", Bool False)]) False)
+        `shouldBe` object
+          [ "message" .= object
+              [ "token" .= ("tok" :: Text)
+              , "data" .= object ["title" .= ("T" :: Text), "body" .= ("B" :: Text), "kind" .= ("started" :: Text), "session" .= ("s1" :: Text), "replay" .= ("0" :: Text)]
+              , "android" .= object ["priority" .= ("high" :: Text), "ttl" .= ("1800s" :: Text), "collapse_key" .= ("s1-started" :: Text)] ] ]
+
+  describe "the services' answers" do
+    it "drops gone tokens and keeps the rest" do
+      fst (apnsOutcome 200 "") `shouldBe` Delivered
+      apnsOutcome 400 "{\"reason\":\"BadDeviceToken\"}" `shouldBe` (Gone, "BadDeviceToken")
+      fst (apnsOutcome 410 "") `shouldBe` Gone
+      fst (apnsOutcome 500 "{\"reason\":\"InternalServerError\"}") `shouldBe` Failed
+      fcmOutcome 404 (body "NOT_FOUND" "Requested entity was not found." [object ["errorCode" .= ("UNREGISTERED" :: Text)]])
+        `shouldBe` (Gone, "UNREGISTERED Requested entity was not found.")
+      fst (fcmOutcome 400 (body "INVALID_ARGUMENT" "The registration token is not a valid FCM registration token" [])) `shouldBe` Gone
+      fst (fcmOutcome 400 (body "INVALID_ARGUMENT" "Invalid JSON payload" [])) `shouldBe` Failed
+
+    it "signs an ES256 token that verifies" do
+      (public, private) <- generate (getCurveByName SEC_p256r1)
+      jwt <- es256 private (object ["alg" .= ("ES256" :: Text)]) (object ["iss" .= ("TEAM" :: Text)])
+      case T.splitOn "." jwt of
+        [h, c, s] | Right sig <- B64.decodeUnpadded (TE.encodeUtf8 s), BS.length sig == 64 ->
+          ECDSA.verify SHA256 public (ECDSA.Signature (os2ip (BS.take 32 sig)) (os2ip (BS.drop 32 sig))) (TE.encodeUtf8 (h <> "." <> c))
+            `shouldBe` True
+        _ -> expectationFailure (T.unpack jwt)
+  where
+    fan = BS.pack [200 .. 231]
+    now0 = timestamp t0
+    body status message details = BS.toStrict (encode (object ["error" .= object ["status" .= (status :: Text), "message" .= (message :: Text), "details" .= (details :: [Value])]]))
+
+-- | Each alert's device and title, from a tick at a time (the log written first).
+ticks :: World -> Timestamp -> IO [(Device, Text)]
+ticks w t = map (\(d, a) -> (d, a.title)) <$> sending w t
+
+sending :: World -> Timestamp -> IO [(Device, Alert)]
+sending w t = do
+  observeOnce w
+  got <- newIORef []
+  void (runIn w (pushTick (collect got) t))
+  readIORef got
+
+collect :: IORef [(Device, Alert)] -> Sender
+collect got who _ a = Delivered <$ modifyIORef' got (<> [(who, a)])
+
+-- | Device s is walter: it claims, the bot links it.
+walter :: World -> ByteString -> IO ()
+walter w s = do
+  _ <- signedPost w s "/app/events" [("events", toJSONList ([] :: [Value])), ("claim", "walter")]
+  bot w "people" ["person" .= deviceFor s, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)]
+
+bot :: World -> Text -> [Pair] -> IO ()
+bot w kind fields = runIn w (handleCommand kind (encode (object (("id" .= ("c1" :: Text)) : fields)))) `shouldReturn` Right ()
+
+-- | Device s wants started and ended for everyone, unless the fields say.
+register :: World -> ByteString -> [(Text, Value)] -> IO ()
+register w s fields = void $ signedPost w s "/app/push" $
+  [("platform", "apns"), ("app", "pro.downwind.app"), ("token", String (T.replicate 32 "ab")), ("started", Bool True), ("ended", Bool True)] <> fields
+
+-- | Points at seconds from t0, in one session at Maliko.
+live :: World -> ByteString -> [Double] -> [(Text, Value)] -> IO ()
+live w s ts extra = void $ signedPost w s "/app/live" $
+  [ ("session", "s1-00000000"), ("spot", "maliko"), ("started", "2026-12-01T09:50:00-10:00")
+  , ("points", toJSONList [object ["t" .= epoch dt, "lat" .= (20.9 :: Double), "lon" .= (-156.2 :: Double)] | dt <- ts]) ] <> extra
+
+-- | Walter's plan for 14:00 at Kīhei today.
+plan :: World -> Text -> Text -> IO ()
+plan w cmd clock = void $ signedPost w secretA "/app/events"
+  [ ("events", toJSONList [object ["seq" .= (1 :: Int), "ts" .= addUTCTime (-60) t0, "cmd" .= cmd, "run" .= ("2026-12-01/kihei/14" :: Text), "at" .= clock]]) ]
+
+epoch :: Double -> Value
+epoch dt = Number (realToFrac (utcTimeToPOSIXSeconds t0) + realToFrac dt)

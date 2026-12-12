@@ -45,6 +45,7 @@ import Data.Time (UTCTime, addUTCTime)
 import Effectful (Eff, IOE, liftIO, (:>))
 import FX.Bus (Bus, send)
 import FX.Clock (Clock, now)
+import FX.Wake (Wake, wakePush)
 import FX.Live (Live, applyBatch, nearOf, setRiders, snapshotOf)
 import Live.Feed (After (..), Session (..))
 import FX.Store
@@ -53,7 +54,7 @@ import Network.Wai qualified as Wai
 import Text.Read (readMaybe)
 import Web.Scotty.Trans (ActionT, RoutePattern, ScottyT, addroute, bodyReader, finish, json, matchAny, notFound, pathParam, queryParamMaybe, queryParams, raw, request, setHeader, status)
 
-type Api es = (Store :> es, Live :> es, Bus :> es, Clock :> es, IOE :> es)
+type Api es = (Store :> es, Live :> es, Bus :> es, Wake :> es, Clock :> es, IOE :> es)
 
 type Action es = ActionT (Eff es)
 
@@ -196,6 +197,8 @@ eventsPost = do
   acked <- lift (acceptEvents who batch t)
   -- a phone vouched for its devices: their rider may have changed
   unless (null batch.devices) $ lift (linkedRiders >>= setRiders)
+  -- a plan: push looks once it has settled
+  when (any ((== Events.Plan) . Events.kindOf . (.cmd)) batch.events) $ lift wakePush
   -- a device asked for a name: the bot posts it
   when (batch.claim /= Nothing) $ lift do
     deviceInfo who >>= mapM_ (tell . DeviceChanged)
@@ -235,8 +238,7 @@ pushPost = do
   (who, o) <- signed Push.maxBody withKey
   reg <- checked (parseRegistration o)
   t <- lift now
-  lift (registerPush who reg t)
-  -- TODO: wake the push loop: what's due may have changed
+  lift (registerPush who reg t >> wakePush)
   withState who (pairsOf (registrationReply reg))
 
 exportsPost :: Api es => Action es ()

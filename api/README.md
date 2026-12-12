@@ -34,6 +34,10 @@ store module (`Store.*`: its SQL, on the Python server's tables).
 | `Live.Effects` | The feed's observers, off the request path: the bot's posts, the went, the log |
 | `FX.Bus` | Messages to the bot (`dwp/api/*`) |
 | `FX.Clock` | The time, so tests can fix it |
+| `FX.Wake` | Waking the push sender when something it sends about changes |
+| `Push.Notice` | Notifications, pure: what's due, who hears it, what it says |
+| `Push.Loop` | The push sender: send what's due, mark it, drop gone tokens, tell finished exports |
+| `Push.Senders`, `Push.Http`, `Push.Jwt`, `Push.Keys`, `Push.Replies` | APNs (ES256 JWT) and FCM (OAuth from a service account) over HTTP/2 |
 | `Store.Db`, `Store.Schema` | The SQLite connection, transactions, and the Python server's schema |
 | `Store.SQLite` | `FX.Store` on SQLite |
 | `Store.Events`, `Store.Uploads`, `Store.Exports`, `Store.Health`, `Store.Push`, `Store.Live`, `Store.State`, `Store.Commands` | Each part's SQL |
@@ -41,7 +45,7 @@ store module (`Store.*`: its SQL, on the Python server's tables).
 | `Bus.MQTT` | The net-mqtt link: QoS 1, a persistent session, reconnects |
 | `Bus.Outbox` | The durable outbox (`mqtt_outbox`): a message stays until the broker has it |
 | `Config` | Settings from the environment (the same names as the hm module's) |
-| `app/Main.hs` | Wires the interpreters and runs both listeners and the link |
+| `app/Main.hs` | Wires the interpreters and runs both listeners, the observers, the push sender and the link |
 
 `Api es = (Store :> es, Live :> es, Bus :> es, Clock :> es, IOE :> es)` is all
 the handler knows. Main runs it with `runStoreSQLite`, `runLiveSTM`,
@@ -65,9 +69,5 @@ CI: `.github/workflows/haskell-api.yml`, on changes under `api/`.
 
 ## Not done yet
 
-In order:
-
-1. Push notifications (`live/app_push.py`).
-
-Then: run it on aws1 on another port, compare it with the Python server, and
+Run it on aws1 on another port, compare it with the Python server, and
 switch haproxy over.

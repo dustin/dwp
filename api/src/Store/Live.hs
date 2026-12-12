@@ -6,12 +6,16 @@ module Store.Live
   , writeSession
   , pruneLog
   , addWent
+  , sessionRow
+  , withPoints
+  , messageOf
   ) where
 
 import API.Live (Destination (..), Escort (..), LivePoint (..), Replay (..), escortIcon, liveKeep)
 import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..), elapsed, later)
 import Data.Aeson qualified as A
 import Data.ByteString.Lazy qualified as LBS
+import Control.Monad ((<=<))
 import Data.Foldable (for_)
 import Data.Int (Int64)
 import Data.Map.Strict qualified as M
@@ -34,37 +38,48 @@ loadFeed c now = do
     "SELECT * FROM live_sessions WHERE coalesce(last, started) >= ?\
     \ OR EXISTS (SELECT 1 FROM live_messages m WHERE m.session = live_sessions.id AND m.urgent = 1 AND m.received >= ?)"
     [toField edge, toField edge]
-  sessions <- traverse session rows
+  sessions <- traverse (withMessages <=< withPoints c . sessionRow) rows
   pure emptyFeed
     { sessions = M.fromList [(s.id, s) | s <- sessions]
     , quiet = S.fromList [s.id | s <- sessions, Nothing <- [s.ended], Just l <- [s.last], elapsed l now >= finishShown]
     }
   where
     edge = later (negate liveKeep) now
-    session r = do
-      points <- map pointOf <$> query c "SELECT t, lat, lon, spd, hr FROM live_points WHERE session = ? ORDER BY t" [toField sid]
-      messages <- map messageOf <$> query c "SELECT * FROM live_messages WHERE session = ? AND received >= ?" [toField sid, toField edge]
-      pure
-        Session
-          { id = sid, device = col "person" r, rider = col "rider" r, spot = col "spot" r, started = col "started" r
-          , last = col "last" r, ended = col "ended" r, went = col "went" r
-          , replay = Replay <$> col "replay_of" r <*> col "replay_started" r
-          , foil = col "foil" r, board = col "board" r
-          , destination = case (col "dest" r, col "dest_lat" r, col "dest_lon" r) of
-              (name, Just lat, Just lon) -> Just (Destination name (Latitude lat) (Longitude lon))
-              _ -> Nothing
-          , destSeq = col "dest_seq" r, destAt = col "dest_at" r
-          , escort = escortOf <$> col "escort" r <*> pure (col "escort_label" r) <*> pure (col "escort_for" r)
-          , points = M.fromList [(p.t, (p, 0)) | p <- points]
-          , messages = M.fromList [(m.id, m) | m <- messages]
-          }
-      where
-        sid = col "id" r :: Text
-    pointOf r = LivePoint (col "t" r) (Latitude (col "lat" r)) (Longitude (col "lon" r)) (Speed <$> col "spd" r) (col "hr" r)
-    messageOf r = Message (col "id" r) (col "t" r) (col "text" r) (col "urgent" r) (col "received" r)
+    withMessages s = do
+      messages <- map messageOf <$> query c "SELECT * FROM live_messages WHERE session = ? AND received >= ?" [toField s.id, toField edge]
+      pure s {messages = M.fromList [(m.id, m) | m <- messages]}
+
+-- | A live_sessions row, without its points or messages.
+sessionRow :: Row -> Session
+sessionRow r =
+  Session
+    { id = col "id" r, device = col "person" r, rider = col "rider" r, spot = col "spot" r, started = col "started" r
+    , last = col "last" r, ended = col "ended" r, went = col "went" r
+    , replay = Replay <$> col "replay_of" r <*> col "replay_started" r
+    , foil = col "foil" r, board = col "board" r
+    , destination = case (col "dest" r, col "dest_lat" r, col "dest_lon" r) of
+        (name, Just lat, Just lon) -> Just (Destination name (Latitude lat) (Longitude lon))
+        _ -> Nothing
+    , destSeq = col "dest_seq" r, destAt = col "dest_at" r
+    , escort = escortOf <$> col "escort" r <*> pure (col "escort_label" r) <*> pure (col "escort_for" r)
+    , points = M.empty
+    , messages = M.empty
+    }
+  where
     -- an old row's icon column says "escort"
     escortOf icon label for =
       Escort (if icon == "escort" then escortIcon else icon) label (fromMaybe [] (for >>= A.decodeStrict . TE.encodeUtf8))
+
+-- | A session with its track from the log.
+withPoints :: Conn -> Session -> IO Session
+withPoints c s = do
+  points <- map pointOf <$> query c "SELECT t, lat, lon, spd, hr FROM live_points WHERE session = ? ORDER BY t" [toField s.id]
+  pure s {points = M.fromList [(p.t, (p, 0)) | p <- points]}
+  where
+    pointOf r = LivePoint (col "t" r) (Latitude (col "lat" r)) (Longitude (col "lon" r)) (Speed <$> col "spd" r) (col "hr" r)
+
+messageOf :: Row -> Message
+messageOf r = Message (col "id" r) (col "t" r) (col "text" r) (col "urgent" r) (col "received" r)
 
 -- | Write what a session has taken: its row as it stands, and the points
 -- and messages new since the last write. Repeatable: the keys are the

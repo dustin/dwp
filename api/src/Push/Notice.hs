@@ -1,0 +1,363 @@
+-- | Live run notifications (live/app_push.py), the pure part: what's due
+-- ('Notice'), who hears it ('wants') and what it says ('alert'). The store
+-- finds the notices ("Store.Push"); "Push.Loop" sends them.
+--
+-- Each (session, kind) is handled once, whatever the sends do. Never for
+-- escorts, never to the rider's own devices; replays say they're replays.
+module Push.Notice
+  ( -- * What's due
+    Notice (..)
+  , About (..)
+  , PlanNote (..)
+  , noticeKind
+    -- * Who hears it
+  , PushDevice (..)
+  , AskRow (..)
+  , wants
+    -- * What it says
+  , Alert (..)
+  , alert
+  , exportAlert
+  , apnsBody
+  , fcmBody
+  , collapseKey
+    -- * Rules
+  , restart
+  , late
+  , arriveSteady
+  , settle
+  , planDays
+  , tickEvery
+    -- * Text
+  , titleCase
+  , fixed
+  ) where
+
+import API.Events (runDay, runSpot)
+import API.Exports (ExportRow (..), ExportState (..))
+import API.Live (Destination (..), LivePoint (..), guestName)
+import API.Push (Target (..))
+import API.Time (hst, hstDay)
+import API.Types (Device (..), Rider (..))
+import API.Units (Latitude (..), Longitude (..), Timestamp (..), elapsed, utcTime)
+import Data.Aeson (Object, Value (..), encode, object, (.=))
+import Data.Aeson.Key qualified as K
+import Data.Aeson.KeyMap qualified as KM
+import Data.ByteString.Lazy qualified as LBS
+import Data.Char (isAlpha, toLower, toUpper)
+import Data.List (intercalate)
+import Data.Maybe (fromMaybe, isJust, isNothing)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Data.Time (Day, NominalDiffTime, addDays, defaultTimeLocale, formatTime, showGregorian, utcToLocalTime)
+import Live.Feed (Eta (..), Message (..), Session (..), etaOf, pointNear, trackKm)
+
+-- | A new session this soon after the rider's last one carries the run on.
+restart :: NominalDiffTime
+restart = 5 * 60
+
+-- | Older news than this is never sent (and an FCM message expires then).
+late :: NominalDiffTime
+late = 30 * 60
+
+-- | The longer window the arriving ETA must agree with.
+arriveSteady :: NominalDiffTime
+arriveSteady = 120
+
+-- | A plan must stand this long before it notifies.
+settle :: NominalDiffTime
+settle = 60
+
+-- | Plans received this recently are looked at.
+planDays :: Integer
+planDays = 2
+
+-- | How often the sender looks with nothing to wake it.
+tickEvery :: NominalDiffTime
+tickEvery = 15
+
+-- | Something to tell, or (skip) to mark handled without telling.
+data Notice = Notice
+  { session :: Text -- ^ push_sent's session: a live session, or @plan:<run>:<who>@
+  , kind :: Text -- ^ push_sent's kind: started, ended, message:<id>, …
+  , at :: Timestamp -- ^ when it happened
+  , skip :: Bool
+  , about :: About
+  }
+
+data About
+  = Started Session
+  | Ended Session Timestamp -- ^ when the run it ends began (sessions that carried it on)
+  | Said Session Message Bool -- ^ and whether the message before it was urgent
+  | Heading Session -- ^ a new destination
+  | Arriving Session Int Eta Day -- ^ within the minutes asked, by this ETA, on this HST day
+  | Plan PlanNote
+
+-- | A rider's (or an unlinked device's) going or not going.
+data PlanNote = PlanNote
+  { rider :: Rider
+  , device :: Device
+  , run :: Text
+  , going :: Bool -- ^ False: not going any more
+  , clock :: Text -- ^ HH:MM they're going at (or were, for not going)
+  , moved :: Bool -- ^ a going that changes the time
+  , also :: Maybe Text -- ^ who else is going: "Dustin, Walter and 2 more"
+  }
+
+-- | The kind the data and push_sent's kind start with.
+noticeKind :: About -> Text
+noticeKind = \case
+  Started _ -> "started"
+  Ended {} -> "ended"
+  Said {} -> "message"
+  Heading _ -> "destination"
+  Arriving {} -> "arriving"
+  Plan p -> if p.going then "going" else "not-going"
+
+-- | A push_devices row, with the rider it's linked to and its arriving asks.
+data PushDevice = PushDevice
+  { device :: Device
+  , target :: Target
+  , riders :: Maybe [Rider] -- ^ Nothing: everyone
+  , started :: Bool
+  , ended :: Bool
+  , messages :: Bool
+  , help :: Bool
+  , replays :: Bool
+  , guests :: Bool
+  , going :: Bool
+  , own :: Maybe Rider
+  , asks :: [AskRow]
+  }
+
+-- | A push_arrivals row: a today-only ask (day) is used once fired.
+data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired :: Maybe Day}
+
+-- | Whether a device asked for this, as app_push.recipients: never the
+-- rider's own; help (and the message after it) reaches everyone with help
+-- on; an arriving goes to who asked about that rider by name; the rest by
+-- the device's switches, riders, replays and guests.
+wants :: Notice -> PushDevice -> Bool
+wants n d
+  | d.own == Just rider || d.device == whose = False
+  | Said _ m after <- n.about, d.help && (m.urgent || after) = True
+  | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks && (not replay || d.replays)
+  | not switched || urgent = False
+  | replay && not d.replays = False
+  | not replay && rider == guestName whose = d.guests
+  | otherwise = maybe True (rider `elem`) d.riders
+  where
+    (rider, whose, replay) = subject n.about
+    switched = case n.about of
+      Started _ -> d.started
+      Ended {} -> d.ended
+      Said {} -> d.messages
+      Heading _ -> d.messages
+      Plan _ -> d.going
+      Arriving {} -> False
+    urgent = case n.about of
+      Said _ m _ -> m.urgent
+      _ -> False
+    asked minutes day a = a.rider == rider && a.minutes == minutes && maybe True (\d' -> d' == day && isNothing a.fired) a.day
+
+-- | Whose news it is: the rider, their device, and whether it's a replay.
+subject :: About -> (Rider, Device, Bool)
+subject = \case
+  Plan p -> (p.rider, p.device, False)
+  Started s -> of_ s
+  Ended s _ -> of_ s
+  Said s _ _ -> of_ s
+  Heading s -> of_ s
+  Arriving s _ _ _ -> of_ s
+  where
+    of_ s = (s.rider, s.device, isJust s.replay)
+
+-- | What a notification says, and the data the apps act on.
+data Alert = Alert {title :: Text, body :: Text, data_ :: Object, urgent :: Bool}
+
+spotNames :: [(Text, Text)]
+spotNames = [("kihei", "Kīhei"), ("maliko", "Maliko")]
+
+follow :: Text
+follow = "https://downwind.pro/live.html"
+
+-- | As app_push.message.
+alert :: Notice -> Alert
+alert n = case n.about of
+  Plan p -> planAlert n.session n.at p
+  Started s
+    | isJust s.replay -> plain s ("Replay: " <> who s <> "'s run" <> where_ s) "Playing again now. Tap to watch."
+    | otherwise -> plain s (who s <> " started a run" <> where_ s) "Tap to follow live."
+  Ended s began -> plain s (endTitle s) (if isJust s.replay || isJust s.ended then how s began else "No signal for 15 min (" <> how s began <> ").")
+  Said s m after ->
+    (base s [("text", String m.text), ("urgent", Bool m.urgent)])
+      { title = who s <> ": " <> m.text
+      , body = hhmm m.t <> where_ s <> "." <> said s m after <> " Tap for the map."
+      , urgent = m.urgent }
+  Heading s ->
+    (base s [("destination", toText (s.destination >>= (.name)))])
+      { title = replayed s <> who s <> " is heading to " <> destName s
+      , body = maybe "" hhmm s.destAt <> where_ s <> "." <> heading s <> " Tap for the map." }
+  Arriving s minutes e _ ->
+    (base s [("destination", toText (s.destination >>= (.name)))])
+      { title = replayed s <> who s <> " is about " <> tshow (max 1 (fromMaybe minutes e.minutes)) <> " min from " <> destName s
+      , body = fixed 1 e.km <> " km to go at " <> fixed 1 (fromMaybe 0 e.kmh) <> " km/h. Tap for the map." }
+  where
+    plain s title body = (base s []) {title, body}
+    base s extra = Alert {title = "", body = "", data_ = common s <> KM.fromList extra, urgent = False}
+    common s = KM.fromList
+      [ ("kind", String (noticeKind n.about)), ("rider", String (riderText s.rider)), ("session", String s.id)
+      , ("replay", Bool (isJust s.replay)), ("url", String (follow <> "?riders=" <> riderText s.rider)) ]
+    endTitle s
+      | isJust s.replay = "Replay of " <> who s <> "'s run" <> where_ s <> " ended"
+      | isJust s.ended = who s <> " finished a run" <> where_ s
+      | otherwise = who s <> "'s run" <> where_ s <> " went quiet"
+    -- how long and how far, from the run's first session
+    how s began = if km > 0 then took <> ", " <> fixed 1 km <> " km" else took
+      where
+        end = maybe s.started (\l -> maybe l (min l) s.ended) s.last
+        mins = max 0 (round (realToFrac (elapsed began end) / 60 :: Double)) :: Int
+        took
+          | mins >= 60 = tshow (mins `div` 60) <> " h " <> T.justifyRight 2 '0' (tshow (mins `mod` 60)) <> " min"
+          | otherwise = tshow mins <> " min"
+        km = trackKm s
+    said s m after
+      | m.urgent, Just p <- pointNear s m.t = " Last position " <> fixed 5 (lat p.lat) <> ", " <> fixed 5 (lon p.lon) <> "."
+      | after = " After asking for help."
+      | otherwise = ""
+    heading s = case s.destination >>= etaOf s of
+      Just e | Just m <- e.minutes -> " " <> fixed 1 e.km <> " km, about " <> tshow m <> " min at the current speed."
+      Just e -> " " <> fixed 1 e.km <> " km away."
+      Nothing -> ""
+    replayed s = if isJust s.replay then "Replay: " else ""
+    destName s = fromMaybe "" (s.destination >>= (.name))
+    lat (Latitude x) = x
+    lon (Longitude x) = x
+
+-- | A going or not going, as app_push.message.
+planAlert :: Text -> Timestamp -> PlanNote -> Alert
+planAlert sid received p =
+  Alert
+    { title = if p.going
+        then who' <> " is going to " <> spotName <> " " <> (if p.moved then "now " else "") <> when
+        else who' <> " isn't going to " <> spotName <> " " <> when <> " anymore"
+    , body = case p.also of
+        Just too | p.going -> "Also going: " <> too <> "."
+        _ -> "Tap to see who's going."
+    , data_ = KM.fromList
+        [ ("kind", String (if p.going then "going" else "not-going")), ("rider", String (riderText p.rider))
+        , ("session", String sid), ("replay", Bool False), ("url", String ("https://downwind.pro/" <> spot <> ".html"))
+        , ("spot", String spot), ("run", String p.run), ("at", String p.clock) ]
+    , urgent = False }
+  where
+    who' = titleCase (riderText p.rider)
+    spot = runSpot p.run
+    spotName = fromMaybe spot (lookup spot spotNames)
+    day = runDay p.run
+    today = hstDay (utcTime received)
+    when
+      | day == T.pack (showGregorian today) = "at " <> p.clock
+      | day == T.pack (showGregorian (addDays 1 today)) = "tomorrow at " <> p.clock
+      | otherwise = "on " <> day <> " at " <> p.clock
+
+-- | A finished export, to the device that asked (app_exports.message).
+exportAlert :: ExportRow -> Alert
+exportAlert e = case e.state of
+  ExDone ->
+    Alert
+      { title = "Your data export is ready"
+      , body = runs <> "Open the You page to copy the download link."
+      , data_ = dat "done", urgent = False }
+  _ ->
+    Alert
+      { title = "Your data export didn't work"
+      , body = T.take 200 (fromMaybe "Try again from the You page." (e.why >>= nonEmpty))
+      , data_ = dat "failed", urgent = False }
+  where
+    dat st = KM.fromList [("kind", String "export"), ("session", String e.id), ("state", String st)]
+    size = case e.size of
+      Just b | b /= 0 -> ", " <> fixed 1 (fromIntegral b / 1e6) <> " MB"
+      _ -> ""
+    runs = case e.runs of
+      Just r | r /= 0 -> thousands r <> " runs" <> size <> ". "
+      _ -> ""
+    nonEmpty t = if T.null t then Nothing else Just t
+
+-- | The APNs payload: the alert, the thread (the session) and the data.
+apnsBody :: Alert -> Value
+apnsBody a = Object (KM.insert "aps" aps a.data_)
+  where
+    aps = object $
+      [ "alert" .= object ["title" .= a.title, "body" .= a.body], "sound" .= ("default" :: Text)
+      , "thread-id" .= KM.lookup "session" a.data_ ]
+        <> ["interruption-level" .= ("time-sensitive" :: Text) | a.urgent]
+
+-- | The FCM v1 message: data only (strings), high priority, gone once
+-- it's old news. The Android app builds the alert itself.
+fcmBody :: Text -> Alert -> Value
+fcmBody token a =
+  object
+    [ "message" .= object
+        [ "token" .= token
+        , "data" .= Object (KM.insert "title" (String a.title) (KM.insert "body" (String a.body) (KM.map asString a.data_)))
+        , "android" .= object
+            [ "priority" .= ("high" :: Text), "ttl" .= (tshow (round late :: Int) <> "s")
+            , "collapse_key" .= collapseKey a ] ] ]
+  where
+    asString = \case
+      Bool b -> String (if b then "1" else "0")
+      String s -> String s
+      v -> String (TE.decodeUtf8 (LBS.toStrict (encode v)))
+
+-- | One alert per session and kind on a device's screen.
+collapseKey :: Alert -> Text
+collapseKey a = T.take 40 (str "session") <> "-" <> str "kind"
+  where
+    str k = case KM.lookup (K.fromText k) a.data_ of
+      Just (String s) -> s
+      _ -> ""
+
+-- * Text
+
+-- | Python's str.title: each run of letters capitalised.
+titleCase :: Text -> Text
+titleCase = T.pack . go False . T.unpack
+  where
+    go _ [] = []
+    go inWord (c : cs)
+      | isAlpha c = (if inWord then toLower c else toUpper c) : go True cs
+      | otherwise = c : go False cs
+
+-- | Python's @f"{x:.Nf}"@: the double's exact value, rounded half to even.
+fixed :: Int -> Double -> Text
+fixed n x = sign <> T.pack (show whole) <> (if n > 0 then "." <> T.justifyRight n '0' (T.pack (show frac)) else "")
+  where
+    scaled = round (abs (toRational x) * 10 ^ n) :: Integer
+    (whole, frac) = scaled `divMod` (10 ^ n)
+    sign = if x < 0 && scaled /= 0 then "-" else ""
+
+-- | Python's @f"{n:,}"@.
+thousands :: Int -> Text
+thousands n = (if n < 0 then "-" else "") <> T.pack (intercalate "," (reverse (map reverse (chunks (reverse (show (abs n)))))))
+  where
+    chunks [] = []
+    chunks s = take 3 s : chunks (drop 3 s)
+
+tshow :: Show a => a -> Text
+tshow = T.pack . show
+
+riderText :: Rider -> Text
+riderText (Rider r) = r
+
+who :: Session -> Text
+who s = titleCase (riderText s.rider)
+
+where_ :: Session -> Text
+where_ s = maybe "" (" at " <>) (s.spot >>= (`lookup` spotNames))
+
+toText :: Maybe Text -> Value
+toText = maybe Null String
+
+hhmm :: Timestamp -> Text
+hhmm t = T.pack (formatTime defaultTimeLocale "%H:%M" (utcToLocalTime hst (utcTime t)))

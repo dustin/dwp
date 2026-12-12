@@ -48,6 +48,7 @@ import Data.Time (UTCTime (..), fromGregorian)
 import Effectful (Eff, IOE, runEff)
 import FX.Bus (Bus, runBusMemory)
 import FX.Clock (Clock, now, runClockFixed)
+import FX.Wake (Wake, Waker, newWaker, runWake)
 import FX.Live (FeedHandle, Live, newFeedHandle, runLiveSTM)
 import API.Units (timestamp)
 import Control.Monad (void)
@@ -68,10 +69,11 @@ data World = World
   , feed :: FeedHandle
   , sent :: IORef [ApiMessage]
   , clock :: IORef UTCTime
+  , waker :: Waker
   , run :: forall a. Eff Stack a -> IO a
   }
 
-type Stack = '[Store, Live, Bus, Clock, IOE]
+type Stack = '[Store, Live, Bus, Wake, Clock, IOE]
 
 -- | 2026-12-01 10:00 HST.
 t0 :: UTCTime
@@ -84,19 +86,20 @@ newWorld = do
   sent <- newIORef []
   ids <- newIORef 0
   clock <- newIORef t0
+  waker <- newWaker
   limiter <- newLimiter
   -- one snapshot a stream, then it closes
   streams <- newStreams streamLimits {lasting = 0, gap = 0}
-  routes <- scottyAppT defaultOptions (runner db feed sent ids clock) (app "sekrit")
-  pure World {application = rateLimit limiter (liveStream streams (runner db feed sent ids clock) routes), db, feed, sent, clock, run = runner db feed sent ids clock}
+  routes <- scottyAppT defaultOptions (runner db feed sent ids clock waker) (app "sekrit")
+  pure World {application = rateLimit limiter (liveStream streams (runner db feed sent ids clock waker) routes), db, feed, sent, clock, waker, run = runner db feed sent ids clock waker}
 
 -- | The interpreters, over the world's state.
-runner :: Db -> FeedHandle -> IORef [ApiMessage] -> IORef Int -> IORef UTCTime -> Eff Stack a -> IO a
-runner db feed sent ids clock = runEff . runClockFixed clock . runBusMemory sent ids . runLiveSTM feed . runStoreSQLite db
+runner :: Db -> FeedHandle -> IORef [ApiMessage] -> IORef Int -> IORef UTCTime -> Waker -> Eff Stack a -> IO a
+runner db feed sent ids clock waker = runEff . runClockFixed clock . runWake waker . runBusMemory sent ids . runLiveSTM feed . runStoreSQLite db
 
 -- | (A rank-n field can't be read with a dot.)
 runIn :: World -> Eff Stack a -> IO a
-runIn (World _ _ _ _ _ r) = r
+runIn (World _ _ _ _ _ _ r) = r
 
 -- | One turn of the live feed's observers, without waiting.
 -- (No prune: it last pruned now.)
