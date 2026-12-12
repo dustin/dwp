@@ -37,6 +37,6 @@ spec = do
     w <- newWorld
     r <- runIn w (handleCommand "people" "[1, 2]")
     r `shouldBe` Left "not a JSON object"
-    sentMessages w `shouldReturn` []
+    map apiKind <$> sentMessages w `shouldReturn` []
   where
     Device deviceA = deviceFor secretA

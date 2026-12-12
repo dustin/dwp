@@ -22,12 +22,14 @@ store module (`Store.*`: its SQL, on the Python server's tables).
 | `API.Time` | ISO times as the database keeps them, and Hawaiʻi days |
 | `API.Check` | Reading a JSON body field by field, as the Python server did |
 | `API.Signed` | Ed25519 check of a signed `/app` POST, and the device id (person) from its key |
-| `API.Events`, `API.Uploads`, `API.Exports`, `API.Health`, `API.Push` | Each part's requests, checks and rows |
+| `API.Events`, `API.Uploads`, `API.Exports`, `API.Health`, `API.Push`, `API.Live` | Each part's requests, checks and rows |
 | `API.State` | The device's state on every `/app` reply |
 | `API.Bus` | Messages to the bot and its commands |
 | `API.Handler` | The scotty app: every route, written against the effects only |
 | `FX.Store` | The data, as one effect |
-| `FX.Feed` | Live sessions: apply a rider's batch, take a snapshot, wait for change |
+| `FX.Live` | The live feed as an effect: apply a batch, read the board, wait for change |
+| `Live.Feed` | The live feed itself, pure: sessions, edges, the board, near, ETA |
+| `Live.Effects` | The feed's observers, off the request path: the bot's posts |
 | `FX.Bus` | Messages to the bot (`dwp/api/*`) |
 | `FX.Clock` | The time, so tests can fix it |
 | `Store.Db`, `Store.Schema` | The SQLite connection, transactions, and the Python server's schema |
@@ -38,8 +40,8 @@ store module (`Store.*`: its SQL, on the Python server's tables).
 | `Config` | Settings from the environment (the same names as the hm module's) |
 | `app/Main.hs` | Wires the interpreters and runs both listeners and the link |
 
-`Api es = (Store :> es, Feed :> es, Bus :> es, Clock :> es, IOE :> es)` is all
-the handler knows. Main runs it with `runStoreSQLite`, `runFeedSTM`,
+`Api es = (Store :> es, Live :> es, Bus :> es, Clock :> es, IOE :> es)` is all
+the handler knows. Main runs it with `runStoreSQLite`, `runLiveSTM`,
 `runBusQueue` and `runClockIO`. The tests run the same app on an in-memory
 database, with a fixed clock and a bus that keeps what was sent.
 
@@ -51,7 +53,7 @@ database, with a fixed clock and a bus that keeps what was sent.
   they send.
 - **Signed calls**: the Python server's own test vectors, so a device's id and
   signatures match.
-- **Live feed**: sessions, quiet, finished, and each message said once.
+- **Live feed**: sessions, edges, the board, escorts, near, ETA and guest names.
 - **HTTP handler**: each surface through `Network.Wai.Test`, with signed POSTs.
 - **Bot commands**: apply, state then result, and refusals.
 - **Run events in SQLite**: the cases of `live/test_run_events.py`.
@@ -62,10 +64,9 @@ CI: `.github/workflows/haskell-api.yml`, on changes under `api/`.
 
 In order:
 
-1. The live feed as `live/feed.py` and `live/app_live.py` have it, and the
-   live log behind it.
+1. The live log behind the feed (write, went, prune, rebuild at startup).
 2. A durable MQTT outbox, and the resync at startup.
-3. `/public/live/stream` (SSE), `/backend/live/replay`, the rate limit.
+3. `/public/live/stream` (SSE) and the rate limit.
 4. Push notifications (`live/app_push.py`).
 
 Then: run it on aws1 on another port, compare it with the Python server, and

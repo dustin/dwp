@@ -17,6 +17,7 @@ module Spec.World
   , chunkedPost
   , runIn
   , sentMessages
+  , observeOnce
   , jsonBody
   , at
   ) where
@@ -45,8 +46,9 @@ import Data.Time (UTCTime (..), fromGregorian)
 import Effectful (Eff, IOE, runEff)
 import FX.Bus (Bus, runBusMemory)
 import FX.Clock (Clock, runClockFixed)
-import Control.Concurrent.STM (TVar)
-import FX.Feed (Feed, FeedState, newFeedState, runFeedSTM)
+import FX.Live (FeedHandle, Live, newFeedHandle, runLiveSTM)
+import Live.Effects (tick)
+import Live.Feed (emptyFeed)
 import FX.Store (Store)
 import Network.HTTP.Types (Header, Method, methodGet, methodPost)
 import Network.Wai (Application, RequestBodyLength (..), defaultRequest, requestBodyLength, requestHeaders, requestMethod)
@@ -59,12 +61,13 @@ import Web.Scotty.Trans (defaultOptions, scottyAppT)
 data World = World
   { application :: Application
   , db :: Db
+  , feed :: FeedHandle
   , sent :: IORef [ApiMessage]
   , clock :: IORef UTCTime
   , run :: forall a. Eff Stack a -> IO a
   }
 
-type Stack = '[Store, Feed, Bus, Clock, IOE]
+type Stack = '[Store, Live, Bus, Clock, IOE]
 
 -- | 2026-12-01 10:00 HST.
 t0 :: UTCTime
@@ -73,20 +76,24 @@ t0 = UTCTime (fromGregorian 2026 12 1) (20 * 3600)
 newWorld :: IO World
 newWorld = do
   db <- openStore ":memory:"
-  feed <- newFeedState
+  feed <- newFeedHandle emptyFeed
   sent <- newIORef []
   ids <- newIORef 0
   clock <- newIORef t0
   application <- scottyAppT defaultOptions (runner db feed sent ids clock) (app "sekrit")
-  pure World {application, db, sent, clock, run = runner db feed sent ids clock}
+  pure World {application, db, feed, sent, clock, run = runner db feed sent ids clock}
 
 -- | The interpreters, over the world's state.
-runner :: Db -> TVar FeedState -> IORef [ApiMessage] -> IORef Int -> IORef UTCTime -> Eff Stack a -> IO a
-runner db feed sent ids clock = runEff . runClockFixed clock . runBusMemory sent ids . runFeedSTM feed . runStoreSQLite db
+runner :: Db -> FeedHandle -> IORef [ApiMessage] -> IORef Int -> IORef UTCTime -> Eff Stack a -> IO a
+runner db feed sent ids clock = runEff . runClockFixed clock . runBusMemory sent ids . runLiveSTM feed . runStoreSQLite db
 
 -- | (A rank-n field can't be read with a dot.)
 runIn :: World -> Eff Stack a -> IO a
-runIn (World _ _ _ _ r) = r
+runIn (World _ _ _ _ _ r) = r
+
+-- | One turn of the live feed's observers, without waiting.
+observeOnce :: World -> IO ()
+observeOnce w = runIn w (tick w.feed 0)
 
 -- | What went to the bot, oldest first.
 sentMessages :: World -> IO [ApiMessage]

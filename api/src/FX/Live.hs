@@ -1,0 +1,74 @@
+{-# LANGUAGE GADTs #-}
+{-# LANGUAGE TemplateHaskell #-}
+{-# LANGUAGE TypeFamilies #-}
+
+-- | The live feed, as an effect: handlers apply batches and read the board
+-- from memory ("Live.Feed"), never the disk. Each batch is one STM
+-- transaction, so a reader never sees half of one, and its edges go on a
+-- queue for the observers ("Live.Effects"), so a batch never waits on them.
+module FX.Live
+  ( Live (..)
+  , applyBatch
+  , snapshotOf
+  , nearOf
+  , waitFor
+  , setRiders
+  , FeedHandle (..)
+  , newFeedHandle
+  , runLiveSTM
+  ) where
+
+import API.Check (Check)
+import API.Live (LiveBatch (..), Replay)
+import API.Types (Device, Rider)
+import API.Units (Timestamp)
+import Control.Concurrent.STM (TQueue, TVar, atomically, check, modifyTVar', newTQueueIO, newTVarIO, orElse, readTVar, readTVarIO, registerDelay, writeTQueue, writeTVar)
+import Data.Map.Strict (Map)
+import Data.Maybe (fromMaybe)
+import Data.Text (Text)
+import Data.Time (NominalDiffTime)
+import Effectful (Eff, Effect, IOE, liftIO, (:>))
+import Effectful.Dispatch.Dynamic (interpret)
+import Effectful.TH (makeEffect)
+import Live.Feed (After, Edge, Feed (..), Session, Snapshot, apply, near, riderFor, snapshot)
+
+data Live :: Effect where
+  -- | Apply a batch at a time, as the device's rider (or as the one given,
+  -- for a replay): the session as it now stands.
+  ApplyBatch :: Maybe Rider -> Maybe Replay -> LiveBatch -> Timestamp -> Live m (Check Session)
+  -- | The board for these riders (everyone for Nothing).
+  SnapshotOf :: Maybe [Rider] -> After -> Timestamp -> Live m Snapshot
+  -- | The others near a session, points after a time.
+  NearOf :: Text -> Timestamp -> Timestamp -> Live m Snapshot
+  -- | Block until a batch after this seq is applied, or the time runs out:
+  -- the seq now.
+  WaitFor :: Int -> NominalDiffTime -> Live m Int
+  -- | Linked devices' riders changed.
+  SetRiders :: Map Device Rider -> Live m ()
+
+makeEffect ''Live
+
+-- | The feed and the queue of edges its observers drain.
+data FeedHandle = FeedHandle {feed :: TVar Feed, edges :: TQueue Edge}
+
+newFeedHandle :: Feed -> IO FeedHandle
+newFeedHandle f = FeedHandle <$> newTVarIO f <*> newTQueueIO
+
+runLiveSTM :: IOE :> es => FeedHandle -> Eff (Live : es) a -> Eff es a
+runLiveSTM h = interpret \_ -> liftIO . \case
+  ApplyBatch rider replay b now -> atomically do
+    f <- readTVar h.feed
+    case apply (fromMaybe (riderFor f b.device) rider) replay now b f of
+      Left why -> pure (Left why)
+      Right (s, es, f') -> do
+        writeTVar h.feed f'
+        mapM_ (writeTQueue h.edges) es
+        pure (Right s)
+  SnapshotOf wanted after now -> snapshot wanted after now <$> readTVarIO h.feed
+  NearOf sid after now -> near sid after now <$> readTVarIO h.feed
+  WaitFor n secs -> do
+    timeout <- registerDelay (round (realToFrac secs * 1_000_000 :: Double))
+    atomically do
+      ((readTVar h.feed >>= \f -> check (f.seq /= n)) `orElse` (readTVar timeout >>= check))
+      (.seq) <$> readTVar h.feed
+  SetRiders rs -> atomically (modifyTVar' h.feed \f -> f {riders = rs})

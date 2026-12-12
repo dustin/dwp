@@ -5,6 +5,7 @@ import API.Check (Check)
 import API.Events (Account (..), AccountStatus (..), DeviceRow (..))
 import API.Exports (ExportRow (..), ExportState (..), ExportView (..))
 import API.Health (WorkoutReq (..), parseWorkouts)
+import API.Live (LivePoint (..))
 import API.Push (Registration (..), parseRegistration)
 import API.State (DeviceState (..))
 import API.Types
@@ -100,7 +101,7 @@ spec = do
         , "claimed" .= Null, "why" .= Null, "changed" .= Null ] ]
 
   it "sends a live point as an array" do
-    toJSON (Point (Timestamp 1) (Latitude 20.5) (Longitude (-156.4)) (Just (Speed 3)) Nothing) `shouldBe` toJSON [Number 1, Number 20.5, Number (-156.4), Number 3, Null]
+    toJSON (LivePoint (Timestamp 1) (Latitude 20.5) (Longitude (-156.4)) (Just (Speed 3)) Nothing) `shouldBe` toJSON [Number 1, Number 20.5, Number (-156.4), Number 3, Null]
   where
     t0 = UTCTime (fromGregorian 2026 12 1) (20 * 3600)
     start = "2026-12-01T08:00:00-10:00" :: Text

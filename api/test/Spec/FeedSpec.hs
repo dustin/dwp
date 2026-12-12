@@ -1,60 +1,126 @@
+-- | The live feed's pure parts: the cases of live/test_feed.py and
+-- test_app_live.py that are about the feed rather than the HTTP.
 module Spec.FeedSpec (spec) where
 
+import API.Live
 import API.Types
 import API.Units
 import Data.Map.Strict qualified as M
-import FX.Feed (apply, finishShown, quietAfter, snapshot)
+import Data.Maybe (listToMaybe)
+import Data.Text (Text)
+import Live.Feed
 import Test.Hspec
 
-walter :: Rider
+walter, dustin :: Rider
 walter = Rider "walter"
+dustin = Rider "dustin"
 
 -- | Seconds into the test's epoch.
 sec :: Double -> Timestamp
 sec = Timestamp
 
-batch :: [Double] -> Bool -> [QuickMessage] -> LiveBatch
-batch ts ended msgs =
-  LiveBatch "k" "s1" (Just "maliko") (sec 1000) [Point (sec t) (Latitude 20.9) (Longitude (-156.2)) (Just (Speed 4)) Nothing | t <- ts] msgs Nothing Nothing Nothing Nothing ended
+pointAt :: Double -> Double -> LivePoint
+pointAt t lat = LivePoint (sec t) (Latitude lat) (Longitude (-156.2)) (Just (Speed 4)) Nothing
 
-isStarted, isEnded, isSaid :: LiveEdge -> Bool
-isStarted = \case Started _ -> True; _ -> False
-isEnded = \case EndedRun _ -> True; _ -> False
-isSaid = \case Said _ _ -> True; _ -> False
+batch :: Text -> [Double] -> Bool -> [QuickMessage] -> LiveBatch
+batch sid ts = batchOf sid (Device ("d-" <> sid)) [pointAt t 20.9 | t <- ts] noExtras Nothing
+
+-- | A batch with everything given. (Built whole: a record update here
+-- would be ambiguous between the batch and the session.)
+batchOf :: Text -> Device -> [LivePoint] -> Extras -> Maybe Escort -> Bool -> [QuickMessage] -> LiveBatch
+batchOf sid who points extras escort ended msgs =
+  LiveBatch
+    { session = sid, device = who, spot = Just "maliko", started = sec 1000
+    , points, messages = msgs, extras, escort, ended, near = Nothing }
+
+-- | Apply batches in turn, as walter unless the batch says another
+-- device; the feed and each batch's edges.
+run :: [(Rider, Timestamp, LiveBatch)] -> (Feed, [[EdgeKind]])
+run = foldl step (emptyFeed, [])
+  where
+    step (f, out) (r, t, b) = case apply r Nothing t b f of
+      Right (_, es, f') -> (f', out <> [map (.kind) es])
+      Left why -> error (show why)
 
 spec :: Spec
 spec = do
-  it "starts a session once and keeps a point once per time" startsOnce
-  it "says each message once, and the end once" saysOnce
-  it "shows points after T, quiet runs as quiet, and drops finished ones" showsRecent
+  it "starts a session once and keeps a point once per time" do
+    given (run [(walter, sec 1010, batch "s1" [1000, 1010] False []), (walter, sec 1020, batch "s1" [1010, 1020] False [])]) \(f, es) -> do
+      es `shouldBe` [[Started], []]
+      map (\r -> length r.points) (snapshot Nothing (PointsAfter (sec 0)) (sec 1020) f).riders `shouldBe` [3]
+      map (\r -> length r.points) (snapshot Nothing (PointsAfter (sec 1010)) (sec 1020) f).riders `shouldBe` [1]
 
-startsOnce :: Expectation
-startsOnce = do
-  (l1, l2) `shouldBe` (sec 1010, sec 1020)
-  map isStarted e1 `shouldBe` [True]
-  e2 `shouldBe` []
-  map (\r -> length r.points) (snapshot 2 Nothing (sec 1020) Nothing s2).riders `shouldBe` [3]
-  where
-    ((l1, e1), s1) = apply walter (batch [1000, 1010] False []) (sec 1010) M.empty
-    ((l2, e2), s2) = apply walter (batch [1010, 1020] False []) (sec 1020) s1
+  it "says each message once, and the end once" do
+    given (run [(walter, sec 1010, batch "s1" [1010] False [m]), (walter, sec 1020, batch "s1" [1020] True [m, m2]), (walter, sec 1030, batch "s1" [] True [])]) \(_, es) ->
+      es `shouldBe` [[Started, Said (said m 1010)], [Said (said m2 1020), Ended], []]
 
-saysOnce :: Expectation
-saysOnce = do
-  (filter isSaid e1, filter isEnded e1) `shouldSatisfy` \(a, b) -> length a == 1 && null b
-  (filter isSaid e2, filter isEnded e2) `shouldSatisfy` \(a, b) -> null a && length b == 1
-  e3 `shouldBe` []
+  it "refuses a session another device has, and a run turning escort" do
+    given (run [(walter, sec 1010, batch "s1" [1010] False [])]) \(f, _) -> do
+      fmap (const ()) (apply walter Nothing (sec 1020) (batchOf "s1" (Device "other") [] noExtras Nothing False []) f) `shouldBe` Left (Refusal "that session is taken")
+      fmap (const ()) (apply walter Nothing (sec 1020) (batchOf "s1" (Device "d-s1") [] noExtras (Just (Escort escortIcon Nothing [])) False []) f)
+        `shouldBe` Left (Refusal "a run can't become an escort, or an escort a run")
+
+  it "shows a run live, then quiet, then ended, and drops it after an hour" do
+    given (run [(walter, sec 1020, batch "s1" [1000, 1010, 1020] False [])]) \(f, _) -> do
+      map (.state) (riders f (sec 1020)) `shouldBe` ["live"]
+      map (.state) (riders f (later (active + 1) (sec 1020))) `shouldBe` ["quiet"]
+      riders f (later (finishShown + 1) (sec 1020)) `shouldBe` []
+      (snapshot (Just [dustin]) (PointsAfter (sec 0)) (sec 1020) f).riders `shouldBe` []
+
+  it "keeps a rider asking for help listed, and drops a plain message after a while" do
+    given (run [(walter, sec 1010, batch "s1" [1010] False [help]), (dustin, sec 1010, batch "s2" [1010] False [m])]) \(f, _) -> do
+      map (.rider) (riders f (later (2 * 3600) (sec 1010))) `shouldBe` [walter]
+      map (fmap (.text) . (.message)) (riders f (later 600 (sec 1010))) `shouldBe` [Just "Going to be a while", Just "Need help"]
+      map (fmap (.text) . (.message)) (riders f (later 1000 (sec 1010))) `shouldBe` [Nothing, Just "Need help"]
+
+  it "shows each rider's latest session only" do
+    given (run [(walter, sec 1010, batch "s1" [1010] True []), (walter, sec 1100, batchOf "s2" (Device "d-s1") [pointAt 1100 20.9] noExtras Nothing False [])]) \(f, _) ->
+      map (.session) (riders f (sec 1100)) `shouldBe` ["s2"]
+
+  it "thins a first load to the trail, keeping the last point" do
+    given (run [(walter, sec 3000, batch "s1" [1 .. 3001] False [])]) \(f, _) -> do
+      map (\r -> (length r.points, (.t) <$> lastOf r.points)) (riders f (sec 3001)) `shouldBe` [(1001, Just (sec 3001))]
+
+  it "counts a destination changed during the run, and gives its ETA" do
+    given (run [ (walter, sec 1000, batchOf "s1" (Device "d-s1") [pointAt 1000 20.9] (dest "Kanaha" 20.95) Nothing False [])
+              , (walter, sec 1060, batchOf "s1" (Device "d-s1") [pointAt 1040 20.91, pointAt 1060 20.92] (dest "Kahului" 21.0) Nothing False []) ]) \(f, es) -> do
+      es `shouldBe` [[Started], [DestinationChanged]]
+      map (\r -> ((.name) <$> r.destination, r.eta)) (riders f (sec 1060))
+        `shouldBe` [(Just (Just "Kahului"), Just (Eta {km = 8.9, kmh = Just 200.2, minutes = Just 3}))]
+
+  it "lists escorts apart, and finds who's near" do
+    given (run [ (walter, sec 1000, batch "s1" [1000] False [])
+              , (dustin, sec 1000, batchOf "s2" (Device "d-s2") [pointAt 1000 21.0] noExtras Nothing False [])
+              , (Rider "boat", sec 1000, batchOf "e1" (Device "d-e1") [pointAt 1000 20.9] noExtras (Just (Escort "⛵" (Just "Support") ["walter"])) False []) ]) \(f, _) -> do
+      map (.rider) (riders f (sec 1000)) `shouldBe` [dustin, walter]
+      map (\e -> (e.icon, e.label)) (snapshot Nothing (PointsAfter (sec 0)) (sec 1000) f).escorts `shouldBe` [("⛵", Just "Support")]
+      given (near "s1" (sec 2000) (sec 1000) f) \n ->
+        (map (.rider) n.riders, map (.session) n.escorts) `shouldBe` ([], ["e1"])
+      map (\r -> length r.points) (near "s2" (sec 2000) (sec 1000) f).riders `shouldBe` []
+
+  it "finds a run gone quiet once, and one long enough for its went" do
+    given (run [(walter, sec 1700, batch "s1" [1000, 1700] False [])]) \(f, _) -> do
+      given (due (later active (sec 1700)) f) \(es, f') -> do
+        map (.kind) es `shouldBe` [WentDue, WentQuiet]
+        map (.kind) (fst (due (later active (sec 1800)) f')) `shouldBe` [WentDue]
+        map (.kind) (fst (due (later active (sec 1800)) (markWent "s1" 7 f'))) `shouldBe` []
+
+  it "takes what's pending once, and forgets old sessions" do
+    given (run [(walter, sec 1000, batch "s1" [1000, 1010] False [m])]) \(f, _) -> do
+      given (take_ f) \(taken, f') -> do
+        map (\(sid, _, p) -> (sid, M.size p.newPoints, M.size p.newMessages)) taken `shouldBe` [("s1", 2, 1)]
+        map (\(sid, _, _) -> sid) (fst (take_ f')) `shouldBe` []
+      M.keys (prune (later (liveKeep + 1) (sec 1010)) f).sessions `shouldBe` []
+
+  it "names a guest as the Python server does" do
+    map guestName [Device "56475aa75463474c0285df5dbf2bcab7", Device "replay", Device "0000000a"]
+      `shouldBe` [Rider "quiet-mahi", Rider "zippy-ulua", Rider "brave-honu"]
   where
     m = QuickMessage "q1" (sec 1015) "Going to be a while" False
-    ((_, e1), s1) = apply walter (batch [1010] False [m]) (sec 1010) M.empty
-    ((_, e2), s2) = apply walter (batch [1020] True [m]) (sec 1020) s1
-    ((_, e3), _) = apply walter (batch [] True []) (sec 1030) s2
-
-showsRecent :: Expectation
-showsRecent = do
-  map (\r -> length r.points) (riders (sec 1020) (Just (sec 1010))) `shouldBe` [1]
-  map (.state) (riders (later (quietAfter + 1) (sec 1020)) Nothing) `shouldBe` [Quiet]
-  riders (later (finishShown + 1) (sec 1020)) Nothing `shouldBe` []
-  (snapshot 1 (Just [Rider "dustin"]) (sec 1020) Nothing s).riders `shouldBe` []
-  where
-    (_, s) = apply walter (batch [1000, 1010, 1020] False []) (sec 1020) M.empty
-    riders t since = (snapshot 1 Nothing t since s).riders
+    m2 = QuickMessage "q2" (sec 1016) "I'm OK" False
+    help = QuickMessage "q3" (sec 1010) "Need help" True
+    said q at = Message q.id q.t q.text q.urgent (sec at)
+    riders f t = (snapshot Nothing (PointsAfter (sec 0)) t f).riders
+    dest name lat = Extras Nothing Nothing (Just (Just (Destination (Just name) (Latitude lat) (Longitude (-156.2)))))
+    lastOf = listToMaybe . reverse
+    given x k = k x

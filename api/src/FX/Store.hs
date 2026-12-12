@@ -28,6 +28,7 @@ module FX.Store
   , uploadGpx
   , applyCommand
   , resync
+  , linkedRiders
   , SyncPage (..)
   ) where
 
@@ -42,6 +43,7 @@ import API.Types (Device, Rider)
 import API.Uploads (GearReq, UploadReq, UploadRow)
 import Data.Aeson (ToJSON (..), Value, object, (.=))
 import Data.ByteString (ByteString)
+import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Effectful (Effect)
@@ -77,5 +79,7 @@ data Store :: Effect where
   ApplyCommand :: BotCommand -> UTCTime -> Store m (Check (Value, [Change]))
   -- | Everything still open, for the bot to hear again.
   Resync :: Store m [Change]
+  -- | Every linked device's rider, for the live feed.
+  LinkedRiders :: Store m (Map Device Rider)
 
 makeEffect ''Store

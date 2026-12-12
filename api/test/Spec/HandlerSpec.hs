@@ -11,13 +11,14 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import API.Types
 import Bus.Commands (handleCommand)
-import Data.Aeson (Value (..), encode, object, (.=))
+import Data.Aeson (Value (..), encode, object, toJSON, (.=))
+import Data.Scientific (Scientific)
 import Data.Aeson.Types (Pair)
 import Data.ByteString.Base64 qualified as B64
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import Data.Time (addUTCTime)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
 import Network.HTTP.Types (statusCode)
 import Network.Wai (Middleware)
 import Network.Wai.Test (SResponse, simpleBody, simpleHeaders, simpleStatus)
@@ -68,13 +69,46 @@ spec = do
     it "shows a live rider from memory, and tells the bot they started" do
       w <- newWorld
       r <- signedPost w secretA "/app/live"
-        [ ("session", "s1"), ("spot", "maliko"), ("started", Number 1000)
-        , ("points", toJSONList [object ["t" .= (1000 :: Int), "lat" .= (20.9 :: Double), "lon" .= (-156.2 :: Double)]]) ]
-      code r `shouldBe` 200
-      at ["last"] (jsonBody r) `shouldBe` Just (Number 1000)
+        [ ("session", "s1-00000000"), ("spot", "maliko"), ("started", "2026-12-01T09:50:00-10:00")
+        , ("points", toJSONList [object ["t" .= epoch (-60), "lat" .= (20.9 :: Double), "lon" .= (-156.2 :: Double)]])
+        , ("messages", toJSONList [object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-60), "text" .= ("Going to be a while" :: Text)]]) ]
+      (code r, at ["error"] (jsonBody r)) `shouldBe` (200, Nothing)
+      at ["last"] (jsonBody r) `shouldBe` Just (Number (epochN (-60)))
+      at ["messages"] (jsonBody r) `shouldBe` Just (toJSONList [String "m1-00000000"])
       at ["state", "account"] (jsonBody r) `shouldBe` Just (object [])
+      s <- get w "/public/live?riders=nobody,other"
+      at ["riders"] (jsonBody s) `shouldBe` Just (toJSONList [])
+      s2 <- get w "/public/live"
+      at ["riders", "0", "rider"] (jsonBody s2) `shouldBe` Just (String "quiet-mahi")
+      at ["riders", "0", "state"] (jsonBody s2) `shouldBe` Just (String "live")
+      at ["riders", "0", "message", "text"] (jsonBody s2) `shouldBe` Just (String "Going to be a while")
+      at ["riders", "0", "points", "0", "1"] (jsonBody s2) `shouldBe` Just (Number 20.9)
+      map apiKind <$> sentMessages w `shouldReturn` []
+      observeOnce w
       sent <- sentMessages w
-      [() | LiveMsg _ (Started _) <- sent] `shouldBe` [()]
+      map apiKind sent `shouldBe` ["live", "live"]
+      [at ["event"] (toJSON m) | m@LiveMsg {} <- sent] `shouldBe` [Just (String "started"), Just (String "message")]
+
+    it "refuses a batch in Python's words, and a session another device has" do
+      w <- newWorld
+      r <- signedPost w secretA "/app/live" [("session", "s1-00000000"), ("started", "2026-12-01T09:50:00-10:00"), ("points", toJSONList [])]
+      code r `shouldBe` 200
+      r2 <- signedPost w secretB "/app/live" [("session", "s1-00000000"), ("started", "2026-12-01T09:50:00-10:00"), ("points", toJSONList [])]
+      at ["error"] (jsonBody r2) `shouldBe` Just (String "that session is taken")
+      r3 <- signedPost w secretB "/app/live" [("session", "s2-00000000"), ("started", "2026-12-01T09:50:00-10:00"), ("points", toJSONList [object ["t" .= epoch (-3 * 86400)]])]
+      at ["error"] (jsonBody r3) `shouldBe` Just (String "t out of range")
+
+    it "replays a run through the feed" do
+      w <- newWorld
+      r <- rawPost w [("Authorization", "Bearer sekrit")] "/backend/live/replay" $ encode $ object
+        [ "session" .= ("r1" :: Text), "rider" .= ("walter" :: Text), "spot" .= ("maliko" :: Text), "started" .= epoch 0
+        , "replay" .= object ["of" .= ("s0" :: Text), "started" .= (1000 :: Int)]
+        , "points" .= [[epoch 60, Number 20.9, Number (-156.2), Null, Null]] ]
+      at ["last"] (jsonBody r) `shouldBe` Just (Number (epochN 60))
+      s <- get w "/public/live"
+      at ["riders", "0", "replay", "of"] (jsonBody s) `shouldBe` Just (String "s0")
+      r2 <- rawPost w [("Authorization", "Bearer sekrit")] "/backend/live/replay" (encode (object []))
+      at ["error"] (jsonBody r2) `shouldBe` Just (String "body is {session, rider, spot, started, replay, points, dest, ended}")
 
   describe "/app" do
     it "takes a signed batch, acks it and answers with the device's state" do
@@ -252,6 +286,9 @@ spec = do
       r2 <- getOn (only w.application) "/backend/sync"
       code r2 `shouldBe` 401
   where
+    epochN :: Double -> Scientific
+    epochN dt = realToFrac (utcTimeToPOSIXSeconds t0) + realToFrac dt
+    epoch = Number . epochN
     workout = object
       [ "id" .= ("W-0000001" :: Text), "start" .= ("2026-12-01T08:00:00-10:00" :: Text), "end" .= ("2026-12-01T09:00:00-10:00" :: Text)
       , "extras" .= object ["effort" .= (7 :: Int), "nonsense" .= True, "zones" .= [object ["upper" .= (120 :: Int), "seconds" .= (300 :: Int)]]] ]

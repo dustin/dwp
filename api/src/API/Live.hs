@@ -1,0 +1,268 @@
+-- | Live tracking from the apps (live/app_live.py): while a run records,
+-- the app posts the points since the server's @last@ every 10 s, signed,
+-- and the follow page reads who's live. This module is the batch as it
+-- arrives and its checks, with the Python server's refusals.
+--
+-- A batch may carry quick messages (@messages@: short texts picked on the
+-- watch or phone, one urgent: "Need help"), gear (@foil@, @board@) and a
+-- @destination@, each kept from the latest batch that has the key; @near@,
+-- the newest point time the app has of the riders around it; or @escort@,
+-- for someone sharing their position from a support boat, who sends no
+-- messages, gear or destination and never shows among the riders.
+module API.Live
+  ( -- * A batch
+    LivePoint (..)
+  , QuickMessage (..)
+  , Destination (..)
+  , Escort (..)
+  , Extras (..)
+  , noExtras
+  , LiveBatch (..)
+  , parseLive
+  , Replay (..)
+    -- * Names
+  , guestName
+  , replayer
+    -- * Limits
+  , maxBody
+  , maxPoints
+  , liveKeep
+  , maxAhead
+  , escortIcon
+  , spots
+  ) where
+
+import API.Check
+import API.Time (parseIso)
+import API.Types (Device (..), Rider (..))
+import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..), later)
+import Crypto.Hash (SHA256 (..), hashWith)
+import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
+import Control.Applicative ((<|>))
+import Control.Monad ((>=>))
+import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
+import Data.Containers.ListUtils (nubOrd)
+import Data.Maybe (fromMaybe, isJust)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Text.Encoding qualified as TE
+import Data.Time (LocalTime, NominalDiffTime, nominalDay, utc, zonedTimeToUTC)
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import Data.Time.Format.ISO8601 (iso8601ParseM)
+import Data.Time.LocalTime (localTimeToUTC)
+import Numeric (readHex)
+
+maxBody, maxPoints, maxMessages, maxText, maxName, maxIcon, maxFor :: Int
+maxBody = 256 * 1024
+maxPoints = 900
+maxMessages = 20
+maxText = 40
+maxName = 100
+maxIcon = 16
+maxFor = 20
+
+-- | Points are dropped after this; a batch's points must be newer.
+liveKeep :: NominalDiffTime
+liveKeep = 2 * nominalDay
+
+-- | Device clocks run a little fast.
+maxAhead :: NominalDiffTime
+maxAhead = 120
+
+-- | An escort that picked no icon.
+escortIcon :: Text
+escortIcon = "🛥️"
+
+spots :: [Text]
+spots = ["kihei", "maliko"]
+
+-- * A batch
+
+-- | Epoch seconds, degrees, m/s, bpm. On the wire, going out, an array
+-- @[t, lat, lon, spd, hr]@.
+data LivePoint = LivePoint {t :: Timestamp, lat :: Latitude, lon :: Longitude, spd :: Maybe Speed, hr :: Maybe Int}
+  deriving stock (Eq, Show)
+
+instance ToJSON LivePoint where
+  toJSON p = toJSON (p.t, p.lat, p.lon, p.spd, p.hr)
+
+data QuickMessage = QuickMessage {id :: Text, t :: Timestamp, text :: Text, urgent :: Bool}
+  deriving stock (Eq, Show)
+
+-- | Where a rider means to finish.
+data Destination = Destination {name :: Maybe Text, lat :: Latitude, lon :: Longitude}
+  deriving stock (Eq, Show)
+
+instance ToJSON Destination where
+  toJSON d = object ["name" .= d.name, "lat" .= d.lat, "lon" .= d.lon]
+
+-- | Someone sharing their position, not riding: a name, an emoji, and the
+-- riders they're with.
+data Escort = Escort {icon :: Text, label :: Maybe Text, for :: [Text]}
+  deriving stock (Eq, Show)
+
+-- | Gear and destination, for the keys the batch has: Nothing for a key
+-- it doesn't, @Just Nothing@ for one it clears.
+data Extras = Extras {foil :: Maybe (Maybe Text), board :: Maybe (Maybe Text), destination :: Maybe (Maybe Destination)}
+  deriving stock (Eq, Show)
+
+noExtras :: Extras
+noExtras = Extras Nothing Nothing Nothing
+
+-- | A checked batch, from a device or from dwp-live-replay.
+data LiveBatch = LiveBatch
+  { session :: Text
+  , device :: Device
+  , spot :: Maybe Text
+  , started :: Timestamp
+  , points :: [LivePoint]
+  , messages :: [QuickMessage]
+  , extras :: Extras
+  , escort :: Maybe Escort
+  , ended :: Bool
+  , near :: Maybe Timestamp -- ^ the riders around me, points after this
+  }
+  deriving stock (Eq, Show)
+
+-- | A replay plays again a session (or a GPX file, @gpx:<name>@) that
+-- started at @started@.
+data Replay = Replay {of_ :: Text, started :: Timestamp}
+  deriving stock (Eq, Show)
+
+instance ToJSON Replay where
+  toJSON r = object ["of" .= r.of_, "started" .= r.started]
+
+-- | A signed @POST /app/live@ body, at a time, checked in the Python
+-- server's order: all or nothing.
+parseLive :: Timestamp -> Device -> Object -> Check LiveBatch
+parseLive now who o = do
+  session <- orRefuse "session is a UUID" (field "session" o >>= asText >>= keep uuidLike)
+  spot <- case field "spot" o of
+    Nothing -> Right Nothing
+    Just v -> Just <$> orRefuse ("spot is one of " <> T.intercalate ", " spots <> " or null") (asText v >>= keep (`elem` spots))
+  started <- orRefuse "started is an ISO time with its offset" (field "started" o >>= asText >>= epochOf)
+  ps <- orRefuse ("points is a list of at most " <> tshow maxPoints) (field "points" o >>= asList >>= keep ((<= maxPoints) . length))
+  points <- traverse (point now) ps
+  ms <- orRefuse ("messages is a list of at most " <> tshow maxMessages)
+    (maybe (Just []) (asList >=> keep ((<= maxMessages) . length)) (lookupRaw "messages"))
+  messages <- traverse (message now) ms
+  extras <- extrasOf o
+  escort <- traverse escortOf (field "escort" o)
+  require (not (isJust escort && (not (null messages) || extras /= noExtras))) "an escort sends no messages, gear or destination"
+  near <- traverse (\v -> Timestamp <$> number 0 (unstamp (later maxAhead now)) "near" (Just v)) (field "near" o)
+  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, ended = isTrue (field "ended" o), near}
+  where
+    -- Python's req.get("messages", []): a null is refused
+    lookupRaw k = if has k o then Just (fromMaybe Null (field k o)) else Nothing
+
+-- | An ISO time as epoch seconds. One with no offset counts as UTC (the
+-- Python server read it in the server's zone, which is UTC).
+epochOf :: Text -> Maybe Timestamp
+epochOf t = case parseIso t of
+  Right z -> Just (stamp (zonedTimeToUTC z))
+  Left _ -> stamp . localTimeToUTC utc <$> (iso8601ParseM (T.unpack t) :: Maybe LocalTime)
+  where
+    stamp = Timestamp . realToFrac . utcTimeToPOSIXSeconds
+
+point :: Timestamp -> Value -> Check LivePoint
+point now v = do
+  p <- orRefuse "a point is an object" (asObject v)
+  t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "t" (field "t" p)
+  hr <- nullable 20 250 "hr" (field "hr" p)
+  lat <- number (-90) 90 "lat" (field "lat" p)
+  lon <- number (-180) 180 "lon" (field "lon" p)
+  spd <- nullable 0 60 "spd" (field "spd" p)
+  pure LivePoint {t = Timestamp t, lat = Latitude lat, lon = Longitude lon, spd = Speed <$> spd, hr = truncate <$> hr}
+
+message :: Timestamp -> Value -> Check QuickMessage
+message now v = do
+  m <- orRefuse "a message is an object" (asObject v)
+  mid <- orRefuse "a message's id is a UUID" (field "id" m >>= asText >>= keep uuidLike)
+  text <- orRefuse ("a message's text is 1 to " <> tshow maxText <> " characters on one line")
+    (field "text" m >>= asText >>= keep (\x -> not (T.null (T.strip x)) && T.length (T.strip x) <= maxText && not (T.any control x)))
+  t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "message t" (field "t" m)
+  pure QuickMessage {id = mid, t = Timestamp t, text = T.strip text, urgent = isTrue (field "urgent" m)}
+  where
+    control c = ord c < 32 || (ord c >= 0x7f && ord c < 0xa0)
+
+-- | The gear and destination keys the batch has.
+extrasOf :: Object -> Check Extras
+extrasOf o = do
+  foil <- whenHas "foil" (name "foil")
+  board <- whenHas "board" (name "board")
+  destination <- whenHas "destination" \case
+    Nothing -> Right Nothing
+    Just d -> case asObject d of
+      Nothing -> refuse "destination is {name, lat, lon} or null"
+      Just x -> do
+        n <- name "destination name" (field "name" x)
+        lat <- number (-90) 90 "destination lat" (field "lat" x)
+        lon <- number (-180) 180 "destination lon" (field "lon" x)
+        pure (Just Destination {name = n, lat = Latitude lat, lon = Longitude lon})
+  pure Extras {foil, board, destination}
+  where
+    whenHas :: Text -> (Maybe Value -> Check a) -> Check (Maybe a)
+    whenHas k f = if has k o then Just <$> f (field k o) else Right Nothing
+    name what = \case
+      Nothing -> Right Nothing
+      Just v -> Just . T.strip <$> orRefuse (what <> " is a name of at most " <> tshow maxName <> " characters, or null")
+        (asText v >>= keep (\x -> not (T.null (T.strip x)) && T.length (T.strip x) <= maxName))
+
+escortOf :: Value -> Check Escort
+escortOf v = do
+  e <- orRefuse "escort is {label, icon, for}" (asObject v)
+  icon <- traverse (orRefuse "an escort's icon is an emoji, or null" . (asText >=> keep iconOk)) (field "icon" e)
+  label <- traverse (orRefuse ("an escort's label is 1 to " <> tshow maxText <> " characters, or null") . (asText >=> keep labelOk)) (field "label" e)
+  who <- orRefuse ("an escort's for is a list of at most " <> tshow maxFor <> " rider names")
+    (maybe (Just []) (asList >=> keep ((<= maxFor) . length) >=> traverse (asText >=> keep (\r -> T.length r > 0 && T.length r <= maxText))) (field "for" e))
+  pure Escort {icon = maybe escortIcon T.strip icon, label = T.strip <$> label, for = nubOrd who}
+  where
+    iconOk i = T.length (T.strip i) > 0 && T.length (T.strip i) <= maxIcon && T.all ((>= 128) . ord) (T.strip i)
+    labelOk l = T.length (T.strip l) > 0 && T.length (T.strip l) <= maxText && not (T.any ((< 32) . ord) l)
+
+-- | A finite number in a range.
+number :: Double -> Double -> Text -> Maybe Value -> Check Double
+number lo hi what v = orRefuse (what <> " out of range") (v >>= asNumber >>= keep (\x -> not (isNaN x || isInfinite x) && lo <= x && x <= hi))
+
+-- | The same, or nothing for a null.
+nullable :: Double -> Double -> Text -> Maybe Value -> Check (Maybe Double)
+nullable lo hi what = maybe (Right Nothing) (fmap Just . number lo hi what . Just)
+
+-- | 8 to 64 letters, digits and hyphens: a UUID, or near enough.
+uuidLike :: Text -> Bool
+uuidLike t = T.length t >= 8 && T.length t <= 64 && T.all (\c -> c == '-' || isAsciiUpper c || isAsciiLower c || isDigit c) t
+
+require :: Bool -> Text -> Check ()
+require ok why = if ok then Right () else refuse why
+
+unstamp :: Timestamp -> Double
+unstamp (Timestamp x) = x
+
+tshow :: Show a => a -> Text
+tshow = T.pack . show
+
+-- * Names
+
+-- | dwp-live-replay's batches come from this device.
+replayer :: Device
+replayer = Device "replay"
+
+-- | A name for a device not linked to a rider: adjective-animal from its
+-- hash, the same every time, and with a hyphen no real rider's name has.
+guestName :: Device -> Rider
+guestName (Device h) = Rider (T.filter (/= '\'') (pick adjectives n <> "-" <> pick animals (n `div` 32)))
+  where
+    -- a device that isn't hex (the replayer) is hashed first
+    n = fromMaybe 0 (hexPrefix h <|> hexPrefix (T.pack (show (hashWith SHA256 (TE.encodeUtf8 h)))))
+    hexPrefix t = case readHex (T.unpack (T.take 8 t)) of
+      [(x, "")] -> Just (x :: Int)
+      _ -> Nothing
+    pick xs i = xs !! (i `mod` length xs)
+    adjectives =
+      [ "swift", "salty", "lucky", "sunny", "breezy", "steady", "bold", "quiet", "happy", "wild", "brave", "calm"
+      , "eager", "flying", "gliding", "rolling", "misty", "golden", "silver", "teal", "coral", "sandy", "stormy", "windy"
+      , "zippy", "jolly", "clever", "nimble", "plucky", "mellow", "frothy", "glassy" ]
+    animals =
+      [ "honu", "nai'a", "mano", "kohola", "ulua", "opihi", "iwa", "nene", "pueo", "moa", "heron", "tern"
+      , "petrel", "gull", "otter", "seal", "dolphin", "orca", "marlin", "tuna", "wahoo", "mahi", "squid", "crab"
+      , "ray", "eel", "shark", "whale", "puffin", "pelican", "albatross", "osprey" ]

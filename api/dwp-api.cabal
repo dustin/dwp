@@ -22,6 +22,7 @@ library
       API.Exports
       API.Handler
       API.Health
+      API.Live
       API.Push
       API.Signed
       API.State
@@ -34,8 +35,10 @@ library
       Config
       FX.Bus
       FX.Clock
-      FX.Feed
+      FX.Live
       FX.Store
+      Live.Effects
+      Live.Feed
       Store.Commands
       Store.Db
       Store.Events

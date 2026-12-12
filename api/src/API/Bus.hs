@@ -18,12 +18,12 @@ module API.Bus
 import API.Check (Check)
 import API.Events (DeviceRow)
 import API.Exports (ExportRow)
-import API.Types (LiveEdge (..), Refusal (..), RiderView (..))
+import API.Types (Refusal (..))
 import API.Uploads (UploadRow)
+import Live.Feed (LiveFacts)
 import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
 import Data.Aeson qualified as A
 import Data.Aeson.KeyMap qualified as KM
-import Data.Aeson.Types (Pair)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
 
@@ -42,9 +42,8 @@ data Change
 -- | dwp-api → bot.
 data ApiMessage
   = Changed MsgId Change
-  | LiveMsg MsgId LiveEdge
+  | LiveMsg MsgId LiveFacts -- ^ a run started, ended, said something or went quiet
   | Result MsgId (Maybe Value) (Check Value) -- ^ the command's id, as it sent it
-  deriving stock (Eq, Show)
 
 -- | The topic's last level.
 apiKind :: ApiMessage -> Text
@@ -63,19 +62,11 @@ instance ToJSON ApiMessage where
     Changed i (DeviceChanged p) -> object ["id" .= i, "person" .= p]
     Changed i (UploadChanged u) -> object ["id" .= i, "upload" .= u]
     Changed i (ExportChanged e) -> object ["id" .= i, "export" .= e]
-    LiveMsg i e -> object (("id" .= i) : edge e)
+    LiveMsg i f -> case toJSON f of
+      Object o -> Object (KM.insert "id" (toJSON i) o)
+      v -> v
     Result i re (Left (Refusal why)) -> object ["id" .= i, "re" .= re, "ok" .= False, "why" .= why]
     Result i re (Right v) -> object ["id" .= i, "re" .= re, "ok" .= True, "value" .= v]
-    where
-      edge = \case
-        Started r -> ride "started" r
-        EndedRun r -> ride "ended" r
-        WentQuiet r -> ride "quiet" r
-        Said r m -> ("message" .= m) : ride "message" r
-      ride :: Text -> RiderView -> [Pair]
-      ride ev r =
-        [ "event" .= ev, "session" .= r.session, "rider" .= r.rider, "spot" .= r.spot
-        , "started" .= r.started, "last" .= r.last ]
 
 -- | bot → dwp-api: the topic's last level and the body, read as the
 -- Python server read it (each command checks its own fields).

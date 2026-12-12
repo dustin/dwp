@@ -11,30 +11,32 @@ module API.Handler
   , readCapped
   ) where
 
-import API.Bus (ApiMessage (..), Change (..), changeMessage)
-import API.Check (Check, field)
+import API.Bus (Change (..), changeMessage)
+import API.Check (Check, asList, asNumber, asObject, asText, field, isTrue)
 import API.Events (EventBatch (..), parseBatch)
 import API.Events qualified as Events
 import API.Exports (ExportView (..))
 import API.Exports qualified as Exports
 import API.Health (parseWorkouts)
 import API.Health qualified as Health
+import API.Live (Destination (..), LiveBatch (..), LivePoint (..), Replay (..), noExtras, parseLive, replayer)
+import API.Live qualified as Live
 import API.Push (parseRegistration, registrationReply, pushTarget)
 import API.Push qualified as Push
 import API.Signed (verifySigned)
 import API.Types
-import API.Units (Timestamp (..), timestamp)
+import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..), timestamp)
 import API.Uploads (UploadView (..), parseGear, parseUpload, uploadId)
 import API.Uploads qualified as Uploads
-import Control.Monad (unless, when)
+import Control.Monad (unless, when, (>=>))
 import Control.Monad.Trans.Class (lift)
-import Data.Aeson (FromJSON (..), Object, ToJSON (..), Value (..), object, (.=))
+import Data.Aeson (Object, ToJSON (..), Value (..), decodeStrict, object, (.=))
 import Data.Aeson.KeyMap qualified as KM
-import Data.Aeson.Types (Pair, parseEither)
+import Data.Aeson.Types (Pair)
 import Data.ByteArray qualified as BA
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
-import Data.Maybe (fromMaybe, maybeToList)
+import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
@@ -42,14 +44,15 @@ import Data.Time (UTCTime, addUTCTime)
 import Effectful (Eff, IOE, liftIO, (:>))
 import FX.Bus (Bus, send)
 import FX.Clock (Clock, now)
-import FX.Feed (Feed, applyBatch, snapshotOf)
+import FX.Live (Live, applyBatch, nearOf, setRiders, snapshotOf)
+import Live.Feed (After (..), Session (..))
 import FX.Store
-import Network.HTTP.Types (Status, hContentType, status200, status400, status401, status404, status413, status501, status503)
+import Network.HTTP.Types (Status, hContentType, status200, status400, status401, status404, status413, status503)
 import Network.Wai qualified as Wai
 import Text.Read (readMaybe)
-import Web.Scotty.Trans (ActionT, ScottyT, bodyReader, finish, get, json, notFound, pathParam, post, queryParamMaybe, raw, request, setHeader, status)
+import Web.Scotty.Trans (ActionT, ScottyT, bodyReader, finish, get, json, notFound, pathParam, post, queryParamMaybe, queryParams, raw, request, setHeader, status)
 
-type Api es = (Store :> es, Feed :> es, Bus :> es, Clock :> es, IOE :> es)
+type Api es = (Store :> es, Live :> es, Bus :> es, Clock :> es, IOE :> es)
 
 type Action es = ActionT (Eff es)
 
@@ -117,17 +120,22 @@ bearer token = do
   where
     want = TE.encodeUtf8 ("Bearer " <> token)
 
--- | A signed device call's signer and body. The body must say its length,
--- and no more than @limit@ (a 413 otherwise, before any of it is read);
--- @shape@ is the refusal for a body that isn't an object with a key.
+-- | A signed device call's signer and body ('bounded'); @shape@ is the
+-- refusal for a body that isn't an object with a key.
 signed :: Api es => Int -> Text -> Action es (Device, Object)
 signed limit shape = do
+  body <- bounded limit
+  sig <- lookup "X-Signature" . Wai.requestHeaders <$> request
+  checked (verifySigned shape body sig)
+
+-- | The body, which must say its length, and no more than @limit@ (a 413
+-- otherwise, before any of it is read).
+bounded :: IOE :> es => Int -> Action es BS.ByteString
+bounded limit = do
   declared <- Wai.requestBodyLength <$> request
   unless (fits declared) $ refuse status413 "body size"
   next <- bodyReader
-  body <- liftIO (readCapped limit next) >>= maybe (refuse status413 "body size") pure
-  sig <- lookup "X-Signature" . Wai.requestHeaders <$> request
-  checked (verifySigned shape body sig)
+  liftIO (readCapped limit next) >>= maybe (refuse status413 "body size") pure
   where
     fits = \case
       Wai.KnownLength n -> n > 0 && n <= fromIntegral limit
@@ -163,16 +171,19 @@ tell = send . changeMessage
 
 liveSnapshot :: Api es => Action es ()
 liveSnapshot = do
-  riders <- queryParamMaybe "riders"
-  after <- queryParamMaybe "after" >>= traverse \a ->
-    maybe (refuse status400 "after is a number") (pure . Timestamp) (readMaybe (T.unpack a))
+  riders <- ridersParam
+  after <- numberParam "after" 0 "after is a number"
   t <- lift now
-  snap <- lift (snapshotOf (ridersParam <$> riders) (timestamp t) after)
+  snap <- lift (snapshotOf riders (PointsAfter (Timestamp after)) (timestamp t))
   public snap
 
--- | @riders=a,b@: the riders asked for.
-ridersParam :: Text -> [Rider]
-ridersParam = map Rider . filter (not . T.null) . T.splitOn ","
+-- | @riders=a,b@ (or repeated): the riders asked for; none is everyone.
+ridersParam :: IOE :> es => Action es (Maybe [Rider])
+ridersParam = do
+  given <- map snd . filter ((== "riders") . fst) <$> queryParams
+  pure case concatMap (filter (not . T.null) . T.splitOn ",") given of
+    [] -> Nothing
+    rs -> Just (map Rider rs)
 
 -- * /app
 
@@ -182,6 +193,8 @@ eventsPost = do
   t <- lift now
   batch <- checked (parseBatch t (Object o))
   acked <- lift (acceptEvents who batch t)
+  -- a phone vouched for its devices: their rider may have changed
+  unless (null batch.devices) $ lift (linkedRiders >>= setRiders)
   -- a device asked for a name: the bot posts it
   when (batch.claim /= Nothing) $ lift do
     deviceInfo who >>= mapM_ (tell . DeviceChanged)
@@ -189,26 +202,15 @@ eventsPost = do
 
 livePost :: Api es => Action es ()
 livePost = do
-  (who, o) <- signed liveMaxBody withKey
-  batch :: LiveBatch <- either (refuse status400 . T.pack) pure (parseEither parseJSON (Object o))
-  t <- lift now
-  -- TODO: keep the rider map in the feed (it changes only on a link), so a
-  -- batch never waits on the store; and write the points to the log behind.
-  rider <- lift (fromMaybe (guestName who) <$> riderOf who)
-  (lastT, edges) <- lift (applyBatch rider batch (timestamp t))
-  lift (mapM_ (\e -> send (`LiveMsg` e)) edges)
-  -- TODO: only those within NEAR_M of the session's latest point
-  near <- lift (traverse (snapshotOf Nothing (timestamp t) . Just) batch.near)
-  withState who (["last" .= lastT] <> ["messages" .= ids | ids <- [kept batch], not (null ids)] <> map ("near" .=) (maybeToList near))
-  where
-    liveMaxBody = 256 * 1024
-    kept batch = [m.id | m <- batch.messages]
-
--- | A device that isn't linked shows as a made-up name from its key.
--- TODO: the same name as live/app_live.py's guest_name, so it doesn't
--- change when the server does.
-guestName :: Device -> Rider
-guestName (Device h) = Rider ("guest-" <> T.take 6 h)
+  (who, o) <- signed Live.maxBody withKey
+  t <- timestamp <$> lift now
+  batch <- checked (parseLive t who o)
+  ses <- orRefuse (applyBatch Nothing Nothing batch t)
+  near <- lift (traverse (\after -> nearOf batch.session after t) batch.near)
+  withState who $
+    ["last" .= ses.last]
+      <> ["messages" .= map (.id) batch.messages | not (null batch.messages)]
+      <> map ("near" .=) (maybeToList near)
 
 uploadsPost :: Api es => Action es ()
 uploadsPost = do
@@ -311,6 +313,43 @@ daysBefore days t
   | days <= 0 = Nothing
   | otherwise = Just (addUTCTime (realToFrac (negate days * 86400)) t)
 
--- | TODO: dwp-live-replay's batches, through the feed like an app's.
+-- | dwp-live-replay's batches: through the feed like an app's, so the
+-- follow page, the apps, the bot and the log all see them.
 replayPost :: Api es => Action es ()
-replayPost = refuse status501 "not yet"
+replayPost = do
+  body <- bounded Live.maxBody
+  t <- timestamp <$> lift now
+  (rider, replay, batch) <- maybe (refuse status400 shape) pure (decodeStrict body >>= asObject >>= replayBatch)
+  ses <- orRefuse (applyBatch (Just rider) replay batch t)
+  json (object ["last" .= ses.last])
+  where
+    shape = "body is {session, rider, spot, started, replay, points, dest, ended}"
+
+-- | A replay's batch: points as arrays, a destination, what it replays.
+replayBatch :: Object -> Maybe (Rider, Maybe Replay, LiveBatch)
+replayBatch o = do
+  session <- field "session" o >>= asText
+  rider <- field "rider" o >>= asText
+  started <- field "started" o >>= asNumber
+  points <- maybe (Just []) (asList >=> traverse pointOf) (field "points" o)
+  dest <- traverse destOf (field "dest" o)
+  replay <- traverse replayOf (field "replay" o >>= asObject >>= \r -> r <$ field "of" r)
+  pure
+    ( Rider rider
+    , replay
+    , LiveBatch
+        { session, device = replayer, spot = field "spot" o >>= asText, started = Timestamp started, points
+        , messages = [], extras = noExtras {Live.destination = Just <$> dest}, escort = Nothing
+        , ended = isTrue (field "ended" o), near = Nothing } )
+  where
+    pointOf v = asList v >>= \case
+      [t, lat, lon, spd, hr] -> do
+        t' <- asNumber t
+        la <- asNumber lat
+        lo <- asNumber lon
+        pure LivePoint {t = Timestamp t', lat = Latitude la, lon = Longitude lo, spd = Speed <$> asNumber spd, hr = round <$> asNumber hr}
+      _ -> Nothing
+    destOf v = do
+      d <- asObject v
+      Destination <$> fmap Just (field "name" d >>= asText) <*> fmap Latitude (field "lat" d >>= asNumber) <*> fmap Longitude (field "lon" d >>= asNumber)
+    replayOf r = Replay <$> (field "of" r >>= asText) <*> fmap Timestamp (field "started" r >>= asNumber)

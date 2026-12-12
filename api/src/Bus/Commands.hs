@@ -14,12 +14,14 @@ import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
 import Effectful (Eff, (:>))
 import FX.Bus (Bus, send)
+import Control.Monad (when)
 import FX.Clock (Clock, now)
-import FX.Store (Store, applyCommand)
+import FX.Live (Live, setRiders)
+import FX.Store (Store, applyCommand, linkedRiders)
 
 -- | A command's topic level and body. A body that isn't a JSON object has
 -- no id to answer: Left says so, for the log.
-handleCommand :: (Store :> es, Bus :> es, Clock :> es) => Text -> LBS.ByteString -> Eff es (Either String ())
+handleCommand :: (Store :> es, Live :> es, Bus :> es, Clock :> es) => Text -> LBS.ByteString -> Eff es (Either String ())
 handleCommand kind raw = case parseCommand kind raw of
   Nothing -> pure (Left "not a JSON object")
   Just c -> do
@@ -29,4 +31,6 @@ handleCommand kind raw = case parseCommand kind raw of
       Right (v, changes) -> do
         mapM_ (send . changeMessage) changes
         send \i -> Result i c.re (Right v)
+        -- a link or unlink: the live feed's riders follow
+        when (c.kind == "people") $ linkedRiders >>= setRiders
     pure (Right ())

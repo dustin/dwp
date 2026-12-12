@@ -17,6 +17,7 @@ module Store.Events
   , people
   , deviceRow
   , riderOf
+  , linkedRiders
   ) where
 
 import API.Check (Check, refuse)
@@ -289,3 +290,7 @@ deviceRowOf r =
 -- | The rider a device is linked to.
 riderOf :: Conn -> Device -> IO (Maybe Rider)
 riderOf c who = fmap Rider . (>>= col "rider") <$> queryOne c "SELECT rider FROM people WHERE person = ?" [toField who]
+
+-- | Every linked device's rider.
+linkedRiders :: Conn -> IO (M.Map Device Rider)
+linkedRiders c = M.fromList . map (\r -> (col "person" r, col "rider" r)) <$> query c "SELECT person, rider FROM people WHERE rider IS NOT NULL" []

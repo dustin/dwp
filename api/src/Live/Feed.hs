@@ -1,0 +1,504 @@
+-- | The live feed in memory (live/feed.py), as pure functions on 'Feed':
+-- a batch is applied here and answered from here, so a request never waits
+-- on the disk, and the follow page's reads never touch it. What changed
+-- comes back as 'Edge's, for the observers ("Live.Effects") to act on off
+-- the request path: the bot's posts, the went a recorded run adds, and the
+-- log written behind.
+module Live.Feed
+  ( -- * The state
+    Feed (..)
+  , emptyFeed
+  , Session (..)
+  , Message (..)
+  , Pending (..)
+  , riderFor
+    -- * Changes
+  , Edge (..)
+  , EdgeKind (..)
+  , apply
+  , due
+  , markWent
+  , prune
+  , take_
+  , untake
+    -- * Reads
+  , After (..)
+  , Snapshot (..)
+  , RiderRow (..)
+  , EscortRow (..)
+  , Eta (..)
+  , snapshot
+  , near
+  , LiveFacts (..)
+  , facts
+    -- * Times
+  , active
+  , finishShown
+  , helpShown
+  , messageShown
+  , wentAfter
+  , nearMetres
+  , trail
+  ) where
+
+import API.Check (Check, refuse)
+import API.Live
+import API.Types (Device, Rider (..))
+import API.Units (Latitude (..), Longitude (..), Timestamp (..), elapsed, later)
+import Control.Applicative ((<|>))
+import Data.Aeson (ToJSON (..), Value, object, (.=))
+import Data.Aeson.Types (Pair)
+import Data.Containers.ListUtils (nubOrdOn)
+import Data.Int (Int64)
+import Data.List (sortOn)
+import Data.Map.Strict (Map)
+import Data.Map.Strict qualified as M
+import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe, maybeToList)
+import Data.Ord (Down (..))
+import Data.Set (Set)
+import Data.Set qualified as S
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Time (NominalDiffTime)
+
+-- * Times
+
+-- | No point for this long: not live any more.
+active :: NominalDiffTime
+active = 15 * 60
+
+-- | An ended or quiet run stays on the page this long.
+finishShown :: NominalDiffTime
+finishShown = 60 * 60
+
+-- | A rider whose latest message is urgent stays listed this long.
+helpShown :: NominalDiffTime
+helpShown = 12 * 3600
+
+-- | A plain quick message shows this long; an urgent one stays.
+messageShown :: NominalDiffTime
+messageShown = 15 * 60
+
+-- | A recorded run at a spot this long counts as went.
+wentAfter :: NominalDiffTime
+wentAfter = 10 * 60
+
+-- | Seconds of track the ETA's closing speed comes from.
+etaWindow :: NominalDiffTime
+etaWindow = 30
+
+-- | Seconds of an escort's track in a first load.
+escortTail :: NominalDiffTime
+escortTail = 10 * 60
+
+-- | Riders this close come back with a batch that asks for @near@.
+nearMetres :: Double
+nearMetres = 10_000
+
+-- | Points in a first load.
+trail :: Int
+trail = 1500
+
+-- * The state
+
+data Message = Message {id :: Text, t :: Timestamp, text :: Text, urgent :: Bool, received :: Timestamp}
+  deriving stock (Eq, Show)
+
+-- | One live_sessions row, with its points (each with the feed seq of the
+-- batch that brought it; 0 for one loaded from the log) and messages.
+data Session = Session
+  { id :: Text
+  , device :: Device
+  , rider :: Rider
+  , spot :: Maybe Text
+  , started :: Timestamp
+  , last :: Maybe Timestamp
+  , ended :: Maybe Timestamp
+  , went :: Maybe Int64 -- ^ the went event it added, 0 when there was one
+  , replay :: Maybe Replay
+  , foil :: Maybe Text
+  , board :: Maybe Text
+  , destination :: Maybe Destination
+  , destSeq :: Maybe Int -- ^ counts changes of destination during the run
+  , destAt :: Maybe Timestamp
+  , escort :: Maybe Escort
+  , points :: Map Timestamp (LivePoint, Int)
+  , messages :: Map Text Message
+  }
+  deriving stock (Eq, Show)
+
+-- | What a session has taken that the log doesn't have yet.
+data Pending = Pending {newPoints :: Map Timestamp LivePoint, newMessages :: Map Text Message, rowChanged :: Bool}
+  deriving stock (Eq, Show)
+
+instance Semigroup Pending where
+  -- the newer (left) wins
+  a <> b = Pending (M.union a.newPoints b.newPoints) (M.union a.newMessages b.newMessages) (a.rowChanged || b.rowChanged)
+
+instance Monoid Pending where
+  mempty = Pending M.empty M.empty False
+
+data Feed = Feed
+  { seq :: Int -- ^ counts batches applied: what a stream has seen
+  , sessions :: Map Text Session
+  , riders :: Map Device Rider -- ^ linked devices, from the people table
+  , pending :: Map Text Pending
+  , quiet :: Set Text -- ^ told went quiet; cleared when they speak again
+  }
+
+emptyFeed :: Feed
+emptyFeed = Feed 0 M.empty M.empty M.empty S.empty
+
+-- | A device's rider, or its guest name.
+riderFor :: Feed -> Device -> Rider
+riderFor feed who = fromMaybe (guestName who) (M.lookup who feed.riders)
+
+-- * Changes
+
+data EdgeKind = Started | Ended | Said Message | DestinationChanged | WentDue | WentQuiet
+  deriving stock (Eq, Show)
+
+-- | Something that became true of a session.
+data Edge = Edge {kind :: EdgeKind, session :: Text, escorting :: Bool}
+  deriving stock (Eq, Show)
+
+-- | Apply a checked batch as a rider at a time: the session as it now
+-- stands, and the edges it made. A replay is marked before its started
+-- edge goes out. A point is kept once per time, a message once per id.
+apply :: Rider -> Maybe Replay -> Timestamp -> LiveBatch -> Feed -> Check (Session, [Edge], Feed)
+apply rider replay now b feed = case M.lookup b.session feed.sessions of
+  Just old
+    | old.device /= b.device -> refuse "that session is taken"
+    | isJust old.escort /= isJust b.escort -> refuse "a run can't become an escort, or an escort a run"
+  old -> Right (ses, edges, feed')
+    where
+      n = feed.seq + 1
+      base = fromMaybe (fresh rider replay b) old
+      added = [p | p <- b.points, not (M.member p.t base.points)]
+      -- in the batch's order, the first of an id
+      said = [Message m.id m.t m.text m.urgent now | m <- nubOrdOn (.id) b.messages, not (M.member m.id base.messages)]
+      new = M.fromList [(m.id, m) | m <- said]
+      points = M.union base.points (M.fromList [(p.t, (p, n)) | p <- added])
+      ex = b.extras
+      newDest = ex.destination >>= \d -> d >>= (.name)
+      changed = isJust newDest && isJust (base.destination >>= (.name)) && newDest /= (base.destination >>= (.name))
+      ses =
+        Session
+          { id = base.id, device = base.device, rider = base.rider, started = base.started, went = base.went
+          , replay = base.replay
+          , last = fst <$> M.lookupMax points
+          , spot = maybe base.spot Just b.spot
+          , ended = if b.ended && isNothing base.ended then Just now else base.ended
+          , escort = maybe base.escort Just b.escort
+          , foil = fromMaybe base.foil ex.foil
+          , board = fromMaybe base.board ex.board
+          , destination = fromMaybe base.destination ex.destination
+          , destAt = if ex == noExtras then base.destAt else Just now
+          , destSeq = if changed then Just (maybe 1 (+ 1) base.destSeq) else base.destSeq
+          , points
+          , messages = M.union base.messages new
+          }
+      edge k = Edge k b.session (isJust ses.escort)
+      edges =
+        [edge Started | isNothing old]
+          <> [edge (Said m) | m <- said]
+          <> [edge Ended | b.ended, maybe True (isNothing . (.ended)) old]
+          <> [edge DestinationChanged | changed]
+      pend = Pending (M.fromList [(p.t, p) | p <- added]) new True
+      feed' =
+        feed
+          { seq = n
+          , sessions = M.insert b.session ses feed.sessions
+          , pending = M.insertWith (<>) b.session pend feed.pending
+          , quiet = if null added then feed.quiet else S.delete b.session feed.quiet
+          }
+
+-- | A session a batch begins.
+fresh :: Rider -> Maybe Replay -> LiveBatch -> Session
+fresh rider replay b =
+  Session
+    { id = b.session, device = b.device, rider, spot = b.spot, started = b.started, last = Nothing, ended = Nothing
+    , went = Nothing, replay, foil = Nothing, board = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
+    , escort = Nothing, points = M.empty, messages = M.empty }
+
+-- | The conditions true of the state, found on each tick: a run that has
+-- gone on long enough at a spot for its went (until it has one), and a
+-- run gone quiet (once, until it speaks again).
+due :: Timestamp -> Feed -> ([Edge], Feed)
+due now feed = (wents <> quiets, feed {quiet = S.union feed.quiet (S.fromList (map (.session) quiets))})
+  where
+    runs = filter (isNothing . (.escort)) (M.elems feed.sessions)
+    wents =
+      [ Edge WentDue s.id False | s <- runs, isNothing s.went, isNothing s.replay, isJust s.spot
+      , elapsed s.started (fromMaybe (Timestamp 0) s.last) >= wentAfter ]
+    quiets =
+      [ Edge WentQuiet s.id False | s <- runs, isNothing s.ended, Just l <- [s.last]
+      , not (S.member s.id feed.quiet), elapsed l now >= active ]
+
+markWent :: Text -> Int64 -> Feed -> Feed
+markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
+  where
+    withWent s =
+      Session
+        { id = s.id, device = s.device, rider = s.rider, spot = s.spot, started = s.started, last = s.last
+        , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board
+        , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
+        , points = s.points, messages = s.messages }
+
+-- | Forget sessions nobody has heard from for 'liveKeep'.
+prune :: Timestamp -> Feed -> Feed
+prune now feed =
+  feed
+    { sessions = M.withoutKeys feed.sessions gone
+    , pending = M.withoutKeys feed.pending gone
+    , quiet = S.difference feed.quiet gone
+    }
+  where
+    gone = M.keysSet (M.filter (\s -> fromMaybe s.started s.last < later (negate liveKeep) now) feed.sessions)
+
+-- | What's pending, handed over and cleared in one step, with each
+-- session as it stands (Nothing once pruned).
+take_ :: Feed -> ([(Text, Maybe Session, Pending)], Feed)
+take_ feed = ([(sid, M.lookup sid feed.sessions, p) | (sid, p) <- M.toList feed.pending], feed {pending = M.empty})
+
+-- | Put back what a failed write took, under anything newer.
+untake :: [(Text, Pending)] -> Feed -> Feed
+untake back feed = feed {pending = M.unionWith (<>) feed.pending (M.fromList back)}
+
+-- * Reads
+
+-- | Which points a reader wants: those timed after a time (0: the whole
+-- trail, thinned), or those that came in batches after a seq (the stream;
+-- 0 likewise).
+data After = PointsAfter Timestamp | BatchesAfter Int
+  deriving stock (Eq, Show)
+
+data Eta = Eta {km :: Double, kmh :: Maybe Double, minutes :: Maybe Int}
+  deriving stock (Eq, Show)
+
+instance ToJSON Eta where
+  toJSON e = object ["km" .= e.km, "kmh" .= e.kmh, "minutes" .= e.minutes]
+
+-- | A rider on the follow page.
+data RiderRow = RiderRow
+  { rider :: Rider
+  , session :: Text
+  , spot :: Maybe Text
+  , started :: Timestamp
+  , last :: Maybe Timestamp
+  , ended :: Maybe Timestamp
+  , state :: Text -- ^ live, ended or quiet
+  , replay :: Maybe Replay
+  , message :: Maybe Message
+  , foil :: Maybe Text
+  , board :: Maybe Text
+  , destination :: Maybe Destination
+  , eta :: Maybe Eta
+  , points :: [LivePoint]
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON RiderRow where
+  toJSON r = object
+    [ "rider" .= r.rider, "session" .= r.session, "spot" .= r.spot, "started" .= r.started, "last" .= r.last
+    , "ended" .= r.ended, "state" .= r.state, "replay" .= r.replay, "message" .= fmap messageJson r.message
+    , "foil" .= r.foil, "board" .= r.board, "destination" .= r.destination, "eta" .= r.eta, "points" .= r.points ]
+
+messageJson :: Message -> Value
+messageJson m = object ["id" .= m.id, "t" .= m.t, "text" .= m.text, "urgent" .= m.urgent]
+
+-- | Someone escorting: their points have no heart rate.
+data EscortRow = EscortRow
+  { name :: Rider
+  , session :: Text
+  , label :: Maybe Text
+  , icon :: Text
+  , for :: [Text]
+  , last :: Maybe Timestamp
+  , points :: [LivePoint]
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON EscortRow where
+  toJSON e = object
+    [ "name" .= e.name, "session" .= e.session, "label" .= e.label, "icon" .= e.icon, "for" .= e.for
+    , "last" .= e.last, "points" .= [(p.t, p.lat, p.lon, p.spd) | p <- e.points] ]
+
+-- | GET /public/live, a @near@ reply, a stream event (with its seq).
+data Snapshot = Snapshot {now :: Timestamp, riders :: [RiderRow], escorts :: [EscortRow], seq :: Maybe Int}
+  deriving stock (Eq, Show)
+
+instance ToJSON Snapshot where
+  toJSON s = object (["now" .= s.now, "riders" .= s.riders, "escorts" .= s.escorts] <> ["seq" .= n | Just n <- [s.seq]])
+
+-- | Each rider's latest session still worth showing: live, finished within
+-- 'finishShown', or with an urgent message within 'helpShown'.
+snapshot :: Maybe [Rider] -> After -> Timestamp -> Feed -> Snapshot
+snapshot wanted after now feed =
+  Snapshot
+    { now
+    , riders = pick [] (sortOn (\s -> (s.rider, Down (fromMaybe s.started s.last))) (filter (isNothing . (.escort)) (M.elems feed.sessions)))
+    , escorts = escorts (case after of PointsAfter t -> t; BatchesAfter _ -> Timestamp 0) False now feed
+    , seq = case after of BatchesAfter _ -> Just feed.seq; PointsAfter _ -> Nothing
+    }
+  where
+    -- a rider's latest session only: once one is listed, the rest are skipped
+    pick out [] = reverse out
+    pick out (s : rest)
+      | Just r <- listToMaybe out, r.rider == s.rider = pick out rest
+      | not (shown s) || maybe False (s.rider `notElem`) wanted = pick out rest
+      | otherwise = pick (row after now s : out) rest
+    shown s =
+      max (fromMaybe (Timestamp 0) s.last) (fromMaybe (Timestamp 0) s.ended) >= later (negate finishShown) now
+        || any (\m -> m.urgent && m.received >= later (negate helpShown) now) (M.elems s.messages)
+
+row :: After -> Timestamp -> Session -> RiderRow
+row after now s =
+  RiderRow
+    { rider = s.rider, session = s.id, spot = s.spot, started = s.started, last = s.last, ended = s.ended
+    , state = st, replay = s.replay, message = latest now s, foil = s.foil, board = s.board, destination = dest
+    , eta = if st == "live" then dest >>= eta s else Nothing
+    , points = if full then thin pts else pts }
+  where
+    st = stateOf now s
+    dest = s.destination >>= \d -> d.name >> Just d
+    (pts, full) = case after of
+      PointsAfter t -> ([p | (p, _) <- M.elems s.points, p.t > t], t == Timestamp 0)
+      BatchesAfter n -> ([p | (p, k) <- M.elems s.points, n == 0 || k > n], n == 0)
+
+stateOf :: Timestamp -> Session -> Text
+stateOf now s
+  | isJust s.ended = "ended"
+  | fromMaybe (Timestamp 0) s.last >= later (negate active) now = "live"
+  | otherwise = "quiet"
+
+-- | At most 'trail' points: every step-th, and the last.
+thin :: [a] -> [a]
+thin pts
+  | n <= trail = pts
+  | otherwise = [p | (i, p) <- zip [0 :: Int ..] pts, i `mod` step == 0] <> [p | (n - 1) `mod` step /= 0, p <- take 1 (reverse pts)]
+  where
+    n = length pts
+    step = (n + trail - 1) `div` trail
+
+-- | The latest message; a plain one past 'messageShown' is gone.
+latest :: Timestamp -> Session -> Maybe Message
+latest now s = case sortOn (\m -> Down (m.t, m.received)) (M.elems s.messages) of
+  m : _ | m.urgent || m.t >= later (negate messageShown) now -> Just m
+  _ -> Nothing
+
+-- | km to go from the latest point, and how fast they closed on it over
+-- 'etaWindow' (minutes only while they're getting closer).
+eta :: Session -> Destination -> Maybe Eta
+eta s d = etaFrom <$> lastPoint s <*> (lastPoint s >>= \l -> fst . snd <$> M.lookupGE (later (negate etaWindow) l.t) s.points)
+  where
+    etaFrom lastP firstP = Eta {km = round2 (toGo / 1000), kmh, minutes}
+      where
+        toGo = metres (lastP.lat, lastP.lon) (d.lat, d.lon)
+        span_ = realToFrac (elapsed firstP.t lastP.t) :: Double
+        closing = (metres (firstP.lat, firstP.lon) (d.lat, d.lon) - toGo) / span_
+        kmh = if span_ >= 15 then Just (round1 (closing * 3.6)) else Nothing
+        minutes = if span_ >= 15 && closing > 0.3 then Just (round (toGo / closing / 60)) else Nothing
+
+-- | Live escorts, one per device (its latest), points after a time (0: the
+-- last 'escortTail'); with @latestToo@, one with none after it still
+-- comes with its latest point.
+escorts :: Timestamp -> Bool -> Timestamp -> Feed -> [EscortRow]
+escorts after latestToo now feed =
+  sortOn (\e -> T.toLower (fromMaybe (riderText e.name) e.label)) (go S.empty (sortOn (Down . (.last)) live))
+  where
+    live = [s | s <- M.elems feed.sessions, isJust s.escort, isNothing s.ended, maybe False (>= later (negate active) now) s.last]
+    go _ [] = []
+    go seen (s : rest)
+      | S.member s.device seen = go seen rest
+      | otherwise = escortRow s : go (S.insert s.device seen) rest
+    escortRow s =
+      EscortRow
+        { name = s.rider, session = s.id, label = s.escort >>= (.label), icon = maybe escortIcon (.icon) s.escort
+        , for = maybe [] (.for) s.escort, last = s.last, points = if null pts && latestToo then maybeToList (lastPoint s) else pts }
+      where
+        from = if after == Timestamp 0 then maybe after (later (negate escortTail)) s.last else after
+        pts = [p | (p, _) <- M.elems s.points, p.t > from]
+    riderText (Rider r) = r
+
+lastPoint :: Session -> Maybe LivePoint
+lastPoint s = fst . snd <$> M.lookupMax s.points
+
+-- | The others within 'nearMetres' of a session's latest point, live or
+-- asking for help: their points after a time, or just their latest.
+near :: Text -> Timestamp -> Timestamp -> Feed -> Snapshot
+near sid after now feed = case (M.lookup sid feed.sessions, M.lookup sid feed.sessions >>= lastPoint) of
+  (Just me, Just here) ->
+    Snapshot
+      { now
+      , riders = mapMaybe (close me here) (snapshot Nothing (PointsAfter after) now feed).riders
+      , escorts = [e | e <- escorts after True now feed, e.session /= sid, Just p <- [lastOf e.points], within here p]
+      , seq = Nothing }
+  _ -> Snapshot now [] [] Nothing
+  where
+    close me here r
+      | r.rider == me.rider = Nothing
+      | not (r.state == "live" || maybe False (.urgent) r.message) = Nothing
+      | otherwise = do
+          r' <- if null r.points then withPoint r <$> (M.lookup r.session feed.sessions >>= lastPoint) else Just r
+          p <- lastOf r'.points
+          if within here p then Just r' else Nothing
+    withPoint r p =
+      RiderRow
+        { rider = r.rider, session = r.session, spot = r.spot, started = r.started, last = r.last, ended = r.ended
+        , state = r.state, replay = r.replay, message = r.message, foil = r.foil, board = r.board
+        , destination = r.destination, eta = r.eta, points = [p] }
+    within a b = metres (a.lat, a.lon) (b.lat, b.lon) <= nearMetres
+    lastOf = listToMaybe . reverse
+
+-- | What the bot hears of a run (the MQTT @live@ message).
+data LiveFacts = LiveFacts {event :: Text, session :: Text, ses :: Maybe Session, km :: Double, message :: Maybe Message}
+
+instance ToJSON LiveFacts where
+  toJSON f = case f.ses of
+    Nothing -> object ["event" .= f.event, "session" .= f.session]
+    Just s -> object $
+      [ "event" .= f.event, "session" .= s.id, "rider" .= s.rider, "spot" .= s.spot, "started" .= s.started
+      , "last" .= s.last, "ended" .= s.ended, "km" .= f.km, "replay" .= s.replay ]
+        <> [ "message" .= object
+               ([ "rider" .= s.rider, "session" .= s.id, "spot" .= s.spot, "id" .= m.id, "t" .= m.t, "text" .= m.text
+                , "urgent" .= m.urgent, "received" .= m.received, "replay" .= s.replay ]
+                  <> position s m.t)
+           | Just m <- [f.message] ]
+
+-- | An edge's facts, from the session as it stands.
+facts :: Edge -> Feed -> LiveFacts
+facts e feed = LiveFacts {event, session = e.session, ses, km = maybe 0 trackKm ses, message = case e.kind of Said m -> Just m; _ -> Nothing}
+  where
+    ses = M.lookup e.session feed.sessions
+    event = case e.kind of
+      Started -> "started"
+      Ended -> "ended"
+      Said _ -> "message"
+      DestinationChanged -> "destination"
+      WentDue -> "went-due"
+      WentQuiet -> "quiet"
+
+-- | How far the run has gone: its track's length.
+trackKm :: Session -> Double
+trackKm s = round2 (sum (zipWith (\a b -> metres (a.lat, a.lon) (b.lat, b.lon)) ps (drop 1 ps)) / 1000)
+  where
+    ps = map fst (M.elems s.points)
+
+-- | Where the rider was at a time: the point nearest before it, else the first after.
+position :: Session -> Timestamp -> [Pair]
+position s t = case fmap (fst . snd) (M.lookupLE t s.points) <|> fmap (fst . snd) (M.lookupMin s.points) of
+  Just p -> ["lat" .= p.lat, "lon" .= p.lon]
+  Nothing -> ["lat" .= (Nothing :: Maybe Double), "lon" .= (Nothing :: Maybe Double)]
+
+-- | Great-circle metres.
+metres :: (Latitude, Longitude) -> (Latitude, Longitude) -> Double
+metres (Latitude la1', Longitude lo1) (Latitude la2', Longitude lo2) = 2 * 6371e3 * asin (sqrt h)
+  where
+    la1 = la1' * pi / 180
+    la2 = la2' * pi / 180
+    h = sin ((la2 - la1) / 2) ^ (2 :: Int) + cos la1 * cos la2 * sin ((lo2 - lo1) * pi / 180 / 2) ^ (2 :: Int)
+
+round1, round2 :: Double -> Double
+round1 x = fromIntegral (round (x * 10) :: Integer) / 10
+round2 x = fromIntegral (round (x * 100) :: Integer) / 100
