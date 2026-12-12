@@ -12,6 +12,7 @@ module API.Handler
 
 import API.Signed (verifySigned)
 import API.Types
+import API.Units (Timestamp (..), timestamp)
 import Control.Monad (unless, when)
 import Control.Monad.Trans.Class (lift)
 import Data.Aeson (FromJSON, ToJSON, object, (.=))
@@ -24,7 +25,6 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (UTCTime, addUTCTime)
-import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Effectful (Eff, IOE, (:>))
 import FX.Bus (Bus, send)
 import FX.Clock (Clock, now)
@@ -117,17 +117,14 @@ withState who a = do
   s <- lift (stateOf who t)
   json (Replied a s)
 
-epoch :: UTCTime -> Double
-epoch = realToFrac . utcTimeToPOSIXSeconds
-
 -- * /public
 
 liveSnapshot :: Api es => Action es ()
 liveSnapshot = do
   riders <- queryParamMaybe "riders"
-  after <- fromMaybe 0 <$> queryParamMaybe "after"
+  after <- fmap Timestamp <$> queryParamMaybe "after"
   t <- lift now
-  snap <- lift (snapshotOf (ridersParam <$> riders) (epoch t) after)
+  snap <- lift (snapshotOf (ridersParam <$> riders) (timestamp t) after)
   public snap
 
 -- | @riders=a,b@: the riders asked for.
@@ -153,10 +150,10 @@ livePost = do
   -- TODO: keep the rider map in the feed (it changes only on a link), so a
   -- batch never waits on the store; and write the points to the log behind.
   rider <- lift (fromMaybe (guestName who) <$> riderOf who)
-  (lastT, edges) <- lift (applyBatch rider batch (epoch t))
+  (lastT, edges) <- lift (applyBatch rider batch (timestamp t))
   lift (mapM_ (\e -> send (`LiveMsg` e)) edges)
   -- TODO: only those within NEAR_M of the session's latest point
-  near <- lift (traverse (snapshotOf Nothing (epoch t)) batch.near)
+  near <- lift (traverse (snapshotOf Nothing (timestamp t) . Just) batch.near)
   withState who (LiveReply lastT (storedIds batch) near)
 
 -- | The ids of the batch's messages, now kept; none is no list.

@@ -26,6 +26,7 @@ module FX.Feed
   ) where
 
 import API.Types
+import API.Units (Timestamp, elapsed)
 import Control.Applicative ((<|>))
 import Control.Concurrent.STM (STM, TVar, atomically, check, newTVarIO, readTVar, readTVarIO, stateTVar)
 import Data.List (sortOn)
@@ -34,6 +35,7 @@ import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 import Data.Ord (Down (..))
 import Data.Text (Text)
+import Data.Time (NominalDiffTime)
 import Effectful (Eff, Effect, IOE, liftIO, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
 import Effectful.TH (makeEffect)
@@ -41,28 +43,28 @@ import Effectful.TH (makeEffect)
 data Feed :: Effect where
   -- | Apply a device's batch as rider at time now: the session's last
   -- point time, and what changed that the bot posts about.
-  ApplyBatch :: Rider -> LiveBatch -> Double -> Feed m (Double, [LiveEdge])
-  -- | The board for these riders (all for Nothing), points after t.
-  SnapshotOf :: Maybe [Rider] -> Double -> Double -> Feed m Snapshot
+  ApplyBatch :: Rider -> LiveBatch -> Timestamp -> Feed m (Timestamp, [LiveEdge])
+  -- | The board for these riders (all for Nothing), points after t (all for Nothing).
+  SnapshotOf :: Maybe [Rider] -> Timestamp -> Maybe Timestamp -> Feed m Snapshot
   -- | Block until the feed's seq passes this one (or the seconds run out).
-  WaitFor :: Int -> Double -> Feed m ()
+  WaitFor :: Int -> NominalDiffTime -> Feed m ()
 
 makeEffect ''Feed
 
 -- | A finished or quiet run stays on the board this long after its last point.
-finishShown :: Double
+finishShown :: NominalDiffTime
 finishShown = 2 * 3600
 
 -- | No point for this long and a live run shows as quiet.
-quietAfter :: Double
+quietAfter :: NominalDiffTime
 quietAfter = 120
 
 data Session = Session
   { rider :: Rider
   , session :: Text
   , spot :: Maybe Text
-  , started :: Double
-  , points :: Map Double Point
+  , started :: Timestamp
+  , points :: Map Timestamp Point
   , ended :: Bool
   , foil :: Maybe Text
   , board :: Maybe Text
@@ -77,10 +79,10 @@ data FeedState = FeedState {seq :: Int, sessions :: Map Text Session}
 newFeedState :: IO (TVar FeedState)
 newFeedState = newTVarIO (FeedState 0 M.empty)
 
-lastOf :: Session -> Double
+lastOf :: Session -> Timestamp
 lastOf s = maybe s.started fst (M.lookupMax s.points)
 
-view :: Double -> Double -> Session -> RiderView
+view :: Timestamp -> Maybe Timestamp -> Session -> RiderView
 view now after s =
   RiderView
     { rider = s.rider
@@ -88,17 +90,17 @@ view now after s =
     , spot = s.spot
     , started = s.started
     , last = lastOf s
-    , state = if s.ended then Ended else if now - lastOf s > quietAfter then Quiet else Live
+    , state = if s.ended then Ended else if elapsed (lastOf s) now > quietAfter then Quiet else Live
     , foil = s.foil
     , board = s.board
     , destination = s.destination
     , message = s.message
-    , points = M.elems (snd (M.split after s.points))
+    , points = M.elems (maybe s.points (\t -> snd (M.split t s.points)) after)
     }
 
 -- | A batch into the sessions: points kept once per time, messages once per
 -- id, gear and destination from the latest batch that has them.
-apply :: Rider -> LiveBatch -> Double -> Map Text Session -> ((Double, [LiveEdge]), Map Text Session)
+apply :: Rider -> LiveBatch -> Timestamp -> Map Text Session -> ((Timestamp, [LiveEdge]), Map Text Session)
 apply who b now sessions = ((lastOf s, edges), M.insert b.session s sessions)
   where
     old = M.lookup b.session sessions
@@ -118,18 +120,18 @@ apply who b now sessions = ((lastOf s, edges), M.insert b.session s sessions)
         , message = listToMaybe (reverse (sortOn (.t) fresh)) <|> base.message
         , heard = map (.id) fresh <> base.heard
         }
-    v = view now 0 s
+    v = view now Nothing s
     edges =
       [Started v | isNothing old]
         <> [Said v m | m <- fresh]
         <> [EndedRun v | s.ended, maybe True (not . (.ended)) old]
 
 -- | Each rider's latest session still worth showing.
-snapshot :: Int -> Maybe [Rider] -> Double -> Double -> Map Text Session -> Snapshot
+snapshot :: Int -> Maybe [Rider] -> Timestamp -> Maybe Timestamp -> Map Text Session -> Snapshot
 snapshot n wanted now after sessions =
   Snapshot {now, seq = n, riders = map (view now after) (sortOn (Down . lastOf) latest)}
   where
-    shown s = now - lastOf s <= finishShown && maybe True (s.rider `elem`) wanted
+    shown s = elapsed (lastOf s) now <= finishShown && maybe True (s.rider `elem`) wanted
     latest = M.elems (M.fromListWith newer [(s.rider, s) | s <- M.elems sessions, shown s])
     newer a b = if a.started >= b.started then a else b
 
@@ -142,7 +144,7 @@ runFeedSTM var = interpret \_ -> \case
   WaitFor n _secs -> liftIO (atomically (waitSeq var n))
 
 -- | A batch into the state: what 'apply' says, and the next sequence number.
-applied :: Rider -> LiveBatch -> Double -> FeedState -> ((Double, [LiveEdge]), FeedState)
+applied :: Rider -> LiveBatch -> Timestamp -> FeedState -> ((Timestamp, [LiveEdge]), FeedState)
 applied who b now st = FeedState (st.seq + 1) <$> apply who b now st.sessions
 
 -- TODO: give up after the seconds (registerDelay), for the stream's pings.

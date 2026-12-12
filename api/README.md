@@ -14,6 +14,7 @@ real store and has passed the same checks.
 | Module | What it holds |
 | --- | --- |
 | `API.Types` | Every body, reply and message on the wire, with the JSON the Python server uses |
+| `API.Units` | What the plain numbers mean: `Timestamp` (epoch seconds), `Latitude`, `Longitude`, `Speed` |
 | `API.Rules` | Pure rules: batch and event checks, names, ack lists, Hawaiʻi days |
 | `API.Signed` | Ed25519 check of a signed `/app` POST, and the device id (person) from its key |
 | `API.Handler` | The scotty app: every route, written against the effects only |

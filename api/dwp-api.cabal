@@ -20,6 +20,7 @@ library
       API.Rules
       API.Signed
       API.Types
+      API.Units
       Bus.Commands
       Bus.MQTT
       Config

@@ -9,6 +9,7 @@ module Store.Memory
 
 import API.Rules
 import API.Types
+import API.Units (Timestamp, timestamp)
 import Control.Monad (unless, when)
 import Data.Aeson (Value, object, (.=))
 import Data.ByteString (ByteString)
@@ -23,7 +24,6 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (UTCTime, addUTCTime)
-import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Data.UUID qualified as UUID
 import Effectful (Eff, IOE, liftIO, (:>))
 import Effectful.Dispatch.Dynamic (interpret)
@@ -62,7 +62,7 @@ data URow = URow
   , uGearError :: Maybe Text
   }
 
-data ERow = ERow {eView :: ExportView, eRider :: Rider, eTaken :: Maybe Double}
+data ERow = ERow {eView :: ExportView, eRider :: Rider, eTaken :: Maybe Timestamp}
 
 data Mem = Mem
   { mEvents :: [StoredEvent] -- newest first
@@ -239,7 +239,7 @@ requestExportM who _b now m = either ((m,) . Left) id do
   r <- linked who m
   pure case [e | e <- m.mExports, e.eRider == r, e.eView.state `elem` [ExQueued, ExBuilding]] of
     e : _ -> (m, Right (e.eView, botExport e))
-    [] -> queued (ERow (ExportView exportId ExQueued (epochOf now) Nothing Nothing Nothing Nothing Nothing Nothing) r Nothing)
+    [] -> queued (ERow (ExportView exportId ExQueued (timestamp now) Nothing Nothing Nothing Nothing Nothing Nothing) r Nothing)
   where
     exportId = "x" <> T.pack (show (length m.mExports + 1))
     queued e = (m {mExports = e : m.mExports}, Right (e.eView, botExport e))
@@ -249,9 +249,6 @@ botExport e = BotExport e.eView.id e.eRider e.eView.state e.eView.requested e.eT
 
 findExport :: Text -> Mem -> Either Refusal ERow
 findExport x m = maybe (Left (Refusal "no such export")) Right (listToMaybe [e | e <- m.mExports, e.eView.id == x])
-
-epochOf :: UTCTime -> Double
-epochOf = realToFrac . utcTimeToPOSIXSeconds
 
 -- * Health
 
@@ -337,11 +334,11 @@ moveUpload to report now u =
 geared :: Int -> Maybe Text -> URow -> URow
 geared gear why u = u {uGearDone = max u.uGearDone gear, uGearError = why}
 
-moveExport :: ExportState -> Maybe Text -> Maybe Double -> Maybe Int -> Maybe Int -> Maybe Text -> UTCTime -> ERow -> ERow
+moveExport :: ExportState -> Maybe Text -> Maybe Timestamp -> Maybe Int -> Maybe Int -> Maybe Text -> UTCTime -> ERow -> ERow
 moveExport to url expires runs size why now e =
   e {eView = v, eTaken = if to == ExBuilding then Just t else e.eTaken}
   where
-    t = epochOf now
+    t = timestamp now
     v0 = e.eView
     v = ExportView v0.id to v0.requested
           (if to `elem` [ExDone, ExFailed] then Just t else v0.finished)

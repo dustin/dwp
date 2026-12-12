@@ -67,6 +67,7 @@ module API.Types
   , parseCommand
   ) where
 
+import API.Units (Latitude, Longitude, Speed, Timestamp)
 import Data.Aeson (FromJSON (..), ToJSON (..), Value, object, withObject, withText, (.:), (.:?), (.=))
 import Data.Aeson qualified as A
 import Data.Aeson.Types (Pair, Parser, parseEither)
@@ -254,10 +255,10 @@ instance FromJSON ExportState where
 data ExportView = ExportView
   { id :: Text
   , state :: ExportState
-  , requested :: Double
-  , finished :: Maybe Double
+  , requested :: Timestamp
+  , finished :: Maybe Timestamp
   , url :: Maybe Text
-  , expires :: Maybe Double
+  , expires :: Maybe Timestamp
   , runs :: Maybe Int
   , size :: Maybe Int
   , why :: Maybe Text
@@ -376,7 +377,7 @@ newtype HealthReply = HealthReply {stored :: Int}
 
 -- | A live point: epoch seconds, degrees, m/s, bpm. An object coming in, an
 -- array @[t, lat, lon, spd, hr]@ going out in the feed (smaller).
-data Point = Point {t :: Double, lat :: Double, lon :: Double, spd :: Maybe Double, hr :: Maybe Int}
+data Point = Point {t :: Timestamp, lat :: Latitude, lon :: Longitude, spd :: Maybe Speed, hr :: Maybe Int}
   deriving stock (Eq, Show)
 
 instance FromJSON Point where
@@ -385,11 +386,11 @@ instance FromJSON Point where
 instance ToJSON Point where
   toJSON p = toJSON (toJSON p.t, toJSON p.lat, toJSON p.lon, toJSON p.spd, toJSON p.hr)
 
-data QuickMessage = QuickMessage {id :: Text, t :: Double, text :: Text, urgent :: Bool}
+data QuickMessage = QuickMessage {id :: Text, t :: Timestamp, text :: Text, urgent :: Bool}
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
-data Destination = Destination {name :: Text, lat :: Double, lon :: Double}
+data Destination = Destination {name :: Text, lat :: Latitude, lon :: Longitude}
   deriving stock (Eq, Show, Generic)
   deriving anyclass (FromJSON, ToJSON)
 
@@ -398,13 +399,13 @@ data LiveBatch = LiveBatch
   { key :: Text
   , session :: Text
   , spot :: Maybe Text
-  , started :: Double
+  , started :: Timestamp
   , points :: [Point]
   , messages :: [QuickMessage]
   , foil :: Maybe Text
   , board :: Maybe Text
   , destination :: Maybe Destination
-  , near :: Maybe Double
+  , near :: Maybe Timestamp -- ^ riders near me, points after this
   , ended :: Bool
   }
   deriving stock (Eq, Show)
@@ -416,7 +417,7 @@ instance FromJSON LiveBatch where
       <*> (concat <$> o .:? "messages") <*> o .:? "foil" <*> o .:? "board" <*> o .:? "destination"
       <*> o .:? "near" <*> (or <$> o .:? "ended")
 
-data LiveReply = LiveReply {last :: Double, messages :: Maybe [Text], near :: Maybe Snapshot}
+data LiveReply = LiveReply {last :: Timestamp, messages :: Maybe [Text], near :: Maybe Snapshot}
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)
 
@@ -438,8 +439,8 @@ data RiderView = RiderView
   { rider :: Rider
   , session :: Text
   , spot :: Maybe Text
-  , started :: Double
-  , last :: Double
+  , started :: Timestamp
+  , last :: Timestamp
   , state :: LiveState
   , foil :: Maybe Text
   , board :: Maybe Text
@@ -452,7 +453,7 @@ data RiderView = RiderView
 
 -- | GET /public/live: from memory, never the disk. @seq@ moves on with
 -- every change, for the stream.
-data Snapshot = Snapshot {now :: Double, seq :: Int, riders :: [RiderView]}
+data Snapshot = Snapshot {now :: Timestamp, seq :: Int, riders :: [RiderView]}
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)
 
@@ -507,7 +508,7 @@ data BotUpload = BotUpload
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)
 
-data BotExport = BotExport {id :: Text, rider :: Rider, state :: ExportState, requested :: Double, taken :: Maybe Double}
+data BotExport = BotExport {id :: Text, rider :: Rider, state :: ExportState, requested :: Timestamp, taken :: Maybe Timestamp}
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)
 
@@ -565,7 +566,7 @@ data BotCommand
   = People {id :: MsgId, person :: Text, action :: PeopleAction, rider :: Maybe Rider, note :: Maybe Text}
   | MoveUpload {id :: MsgId, upload :: Text, to :: UploadState, report :: Maybe Value}
   | Geared {id :: MsgId, upload :: Text, gear :: Int, why :: Maybe Text}
-  | MoveExport {id :: MsgId, export :: Text, toExport :: ExportState, url :: Maybe Text, expires :: Maybe Double, runs :: Maybe Int, size :: Maybe Int, why :: Maybe Text}
+  | MoveExport {id :: MsgId, export :: Text, toExport :: ExportState, url :: Maybe Text, expires :: Maybe Timestamp, runs :: Maybe Int, size :: Maybe Int, why :: Maybe Text}
   deriving stock (Eq, Show)
 
 -- | A command from its topic's last level and its body.

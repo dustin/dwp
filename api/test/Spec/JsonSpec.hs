@@ -1,6 +1,7 @@
 module Spec.JsonSpec (spec) where
 
 import API.Types
+import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..))
 import Data.Aeson (Value, decode, encode, object, toJSON, (.=))
 import Data.Aeson qualified as A
 import Data.Aeson.Types qualified as A
@@ -46,7 +47,7 @@ spec = do
     isJust (v `at'` "state" >>= (`at'` "mine") :: Maybe A.Value) `shouldBe` True
 
   it "sends a live point as an array" do
-    toJSON (Point 1 20.5 (-156.4) (Just 3) Nothing) `shouldBe` toJSON [A.Number 1, A.Number 20.5, A.Number (-156.4), A.Number 3, A.Null]
+    toJSON (Point (Timestamp 1) (Latitude 20.5) (Longitude (-156.4)) (Just (Speed 3)) Nothing) `shouldBe` toJSON [A.Number 1, A.Number 20.5, A.Number (-156.4), A.Number 3, A.Null]
 
   describe "bot commands" do
     it "reads each kind" do
