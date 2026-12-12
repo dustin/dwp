@@ -170,6 +170,21 @@ spec = do
     _ <- admin db (hex phone) Unlink Nothing
     accountOf db watch `shouldReturn` Nothing
 
+  it "forgets a device: no name, no claim, no push, its watch on its own, its events kept" do
+    db <- newDb
+    _ <- send db phone [ev 1 "going" run10 [at' "10:30"]] [("claim", "dustin"), ("devices", toJSON [hex watch])]
+    _ <- admin db (hex phone) Link (Just "dustin")
+    writing db (\c -> execute c "INSERT INTO push_devices(person, platform, app, token, started, ended, updated) VALUES (?, 'apns', 'a', 't', 1, 1, 0)" [toField phone])
+    accountOf db watch `shouldReturn` linked "dustin"
+    refusal <$> admin db (hex phone) Forget Nothing `shouldReturn` Nothing
+    accountOf db phone `shouldReturn` Nothing
+    accountOf db watch `shouldReturn` Nothing
+    reading db (`riderOf` watch) `shouldReturn` Nothing
+    reading db (\c -> length <$> query c "SELECT 1 FROM push_devices" []) `shouldReturn` 0
+    reading db (\c -> length <$> query c "SELECT 1 FROM events WHERE person = ?" [toField phone]) `shouldReturn` 1
+    -- it can ask again
+    claimAs db phone "walter" `shouldReturn` waiting "walter"
+
   it "links a watch at once when the phone already is" do
     db <- newDb
     _ <- send db phone [] [("claim", "dustin")]

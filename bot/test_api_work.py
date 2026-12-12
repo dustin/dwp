@@ -97,6 +97,14 @@ class RequestsTest(Work):
         self.assertEqual(edits, [("$m1", "📱 Device abcdef01 asked to be walter. ✅ Linked to walter by @d.")])
         self.assertEqual(r.open, {})
 
+    def test_forgotten(self):
+        r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
+        r.open["$m"] = {"person": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}
+        edits = []
+        r.on_person({"person": "abcdef0123", "n": 0, "claim": None, "refused": None, "rider": None},
+                    lambda t: None, lambda mid, t: edits.append((mid, t)))
+        self.assertEqual((edits, r.open), ([("$m", "📱 Device abcdef01 asked to be walter. 🗑 Forgotten.")], {}))
+
     def test_expires(self):
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
         r.open["$m"] = {"person": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}

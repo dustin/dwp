@@ -9,6 +9,8 @@ device to a rider, hiding one from the public counts.
     !refuse <person>             turn down the name it claimed
     !hide <person> [note]        leave it out of the counts everyone sees
     !unhide <person>
+    !forget <person>             start the device again: no name, claim
+                                 or notifications (its events stay)
 
 <person> is 4 or more characters of the hash !people shows.
 
@@ -31,9 +33,10 @@ import urllib.request
 from datetime import datetime, timedelta
 
 API = os.environ.get("DWP_API", "https://api.downwind.pro").rstrip("/")
-ACTIONS = {"!link": "link", "!unlink": "unlink", "!refuse": "refuse", "!hide": "hide", "!unhide": "unhide"}
+ACTIONS = {"!link": "link", "!unlink": "unlink", "!refuse": "refuse", "!hide": "hide", "!unhide": "unhide", "!forget": "forget"}
 USAGE = {"link": "!link <person> <rider>", "unlink": "!unlink <person>", "refuse": "!refuse <person>",
-         "hide": "!hide <person> [note]", "unhide": "!unhide <person>"}
+         "hide": "!hide <person> [note]", "unhide": "!unhide <person>",
+         "forget": "!forget <person>"}
 
 
 class Trouble(Exception):
@@ -109,7 +112,8 @@ def change_text(cmd, words, riders, send, reply):
     if action == "hide" and len(words) > 1:
         body["note"] = " ".join(words[1:])
     done = {"link": f"now {body.get('rider')}", "unlink": "unlinked", "refuse": "claim refused",
-            "hide": "hidden from the counts", "unhide": "counted again"}[action]
+            "hide": "hidden from the counts", "unhide": "counted again",
+            "forget": "forgotten"}[action]
 
     def answered(r):
         if r.get("ok"):
@@ -168,6 +172,8 @@ def outcome_text(req, p, by=None):
         return None
     if p.get("rider"):
         return f"{head}. ✅ Linked to {p['rider']}" + (f" by {by}." if by else ".")
+    if not p.get("claim") and not p.get("refused"):
+        return f"{head}. 🗑 Forgotten."
     if p.get("why") == "expired" and p.get("refused") == req["claim"]:
         return f"{head}. ⌛ Expired: nobody answered in 24 h."
     if p.get("refused") == req["claim"]:

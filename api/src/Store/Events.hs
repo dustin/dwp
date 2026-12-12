@@ -226,19 +226,30 @@ change c prefix action rider note now
         _ -> pure (refuse (T.pack (show (length found)) <> " people match " <> pyQuote prefix))
   where
     at = hstIso now
-    apply who = do
-      execute c "INSERT OR IGNORE INTO people(person, changed) VALUES (?, ?)" [toField who, toField at]
-      execute c ("UPDATE people SET " <> sets <> ", note = coalesce(?, note), changed = ? WHERE person = ?")
-        (setParams <> [toField note, toField at, toField who])
-      when (action `elem` [Link, Unlink]) $
-        execute c "UPDATE people SET rider = ?, claim = NULL, refused = NULL, changed = ? WHERE vouched_by = ?"
-          [toField (if action == Link then rider else Nothing), toField at, toField who]
-    (sets, setParams) = case action of
-      Hide -> ("hidden = 1", [])
-      Unhide -> ("hidden = 0", [])
-      Link -> ("rider = ?, claim = NULL, refused = NULL, why = NULL", [toField rider])
-      Unlink -> ("rider = NULL", [])
-      Refuse -> ("refused = coalesce(claim, refused), claim = NULL, why = 'not approved'", [])
+    apply who = case sets of
+      Nothing -> forget who
+      Just (set, setParams) -> do
+        execute c "INSERT OR IGNORE INTO people(person, changed) VALUES (?, ?)" [toField who, toField at]
+        execute c ("UPDATE people SET " <> set <> ", note = coalesce(?, note), changed = ? WHERE person = ?")
+          (setParams <> [toField note, toField at, toField who])
+        when (action `elem` [Link, Unlink]) $
+          execute c "UPDATE people SET rider = ?, claim = NULL, refused = NULL, changed = ? WHERE vouched_by = ?"
+            [toField (if action == Link then rider else Nothing), toField at, toField who]
+    sets = case action of
+      Hide -> Just ("hidden = 1", [])
+      Unhide -> Just ("hidden = 0", [])
+      Link -> Just ("rider = ?, claim = NULL, refused = NULL, why = NULL", [toField rider])
+      Unlink -> Just ("rider = NULL", [])
+      Refuse -> Just ("refused = coalesce(claim, refused), claim = NULL, why = 'not approved'", [])
+      Forget -> Nothing
+    -- the device starts again: no name, claim, note or push registration
+    -- (its events stay in the log), and the watches that followed it are
+    -- on their own
+    forget who = do
+      execute c "DELETE FROM people WHERE person = ?" [toField who]
+      execute c "UPDATE people SET vouched_by = NULL, rider = NULL, changed = ? WHERE vouched_by = ?" [toField at, toField who]
+      execute c "DELETE FROM push_devices WHERE person = ?" [toField who]
+      execute c "DELETE FROM push_arrivals WHERE person = ?" [toField who]
     pyQuote t = "'" <> t <> "'"
 
 -- * Reads

@@ -283,13 +283,13 @@ instance ToJSON DeviceRow where
     , "vouched_by" .= p.vouchedBy, "claimed" .= p.claimed, "why" .= p.why, "changed" .= p.changed ]
 
 -- | What a room admin can do to a device (the bot's people command).
-data PeopleAction = Hide | Unhide | Link | Unlink | Refuse
+data PeopleAction = Hide | Unhide | Link | Unlink | Refuse | Forget
   deriving stock (Eq, Show, Enum, Bounded)
 
 parseAction :: Maybe Value -> Check PeopleAction
-parseAction v = orRefuse "action is one of hide, unhide, link, unlink, refuse" (v >>= asText >>= (`lookup` names))
+parseAction v = orRefuse "action is one of hide, unhide, link, unlink, refuse, forget" (v >>= asText >>= (`lookup` names))
   where
-    names = [("hide", Hide), ("unhide", Unhide), ("link", Link), ("unlink", Unlink), ("refuse", Refuse)]
+    names = [("hide", Hide), ("unhide", Unhide), ("link", Link), ("unlink", Unlink), ("refuse", Refuse), ("forget", Forget)]
 
 tshow :: Show a => a -> Text
 tshow = T.pack . show

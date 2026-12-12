@@ -22,7 +22,7 @@ spec = do
     command w "nope" [("id", Number 3)] `shouldReturn` Right ()
     sent <- sentMessages w
     [(re, why) | Result _ re (Left (Refusal why)) <- sent] `shouldBe`
-      [ (Just "c1", "0 people match 'abcd'"), (Just "c2", "action is one of hide, unhide, link, unlink, refuse")
+      [ (Just "c1", "0 people match 'abcd'"), (Just "c2", "action is one of hide, unhide, link, unlink, refuse, forget")
       , (Just (Number 3), "no such command nope") ]
 
   it "sends the new state, then the result" do

@@ -11,7 +11,7 @@ import API.Events (DeviceRow (..), parseAction)
 import API.Units (timestamp)
 import Data.Aeson (Value, object, (.=))
 import Data.Aeson.Key qualified as K
-import Data.Maybe (fromMaybe, maybeToList)
+import Data.Maybe (fromMaybe)
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Store.Db
@@ -31,8 +31,9 @@ applyCommand c cmd now = case cmd.kind of
     Right action -> change c (text "person") action (field "rider" o >>= asText) (field "note" o >>= asText) now >>= \case
       Left why -> pure (Left why)
       Right who -> do
-        row <- deviceRow c who
-        pure (Right (object ["person" .= who], DeviceChanged <$> maybeToList row))
+        -- a forgotten device with no events has no row: the bot still hears it's gone
+        row <- fromMaybe (blank who) <$> deviceRow c who
+        pure (Right (object ["person" .= who], [DeviceChanged row]))
   "upload" -> fmap (done "upload" (text "upload") . UploadChanged) <$>
     if has "gear" o
       then gearDone c (text "upload") (field "gear" o) (field "why" o)
@@ -44,6 +45,9 @@ applyCommand c cmd now = case cmd.kind of
     o = cmd.body
     -- Python's str(msg.get(k) or "")
     text k = fromMaybe "" (field k o >>= asText)
+    blank who = DeviceRow
+      { device = who, first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, note = Nothing, rider = Nothing
+      , claim = Nothing, refused = Nothing, vouchedBy = Nothing, claimed = Nothing, why = Nothing, changed = Nothing }
     done :: Text -> Text -> Change -> (Value, [Change])
     done k i ch = (object [K.fromText k .= i], [ch])
 

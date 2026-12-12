@@ -114,7 +114,7 @@ item's new state message.
 
 | Kind | Body |
 |------|------|
-| `people` | `{id, person (4+ chars of the hash), action: link|unlink|hide|unhide|refuse, rider?, note?}` |
+| `people` | `{id, person (4+ chars of the hash), action: link|unlink|hide|unhide|refuse|forget (Haskell server only), rider?, note?}` |
 | `upload` | `{id, upload, state: importing|done|failed, report?}` or `{id, upload, gear: seq, why?}` |
 | `export` | `{id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}` |
 | `hello` | `{id}`: sent by the bot on every connect; dwp-api sends everything still open again, as at its startup. The broker's session only holds what came after the bot's first subscribe, so this covers a bot that was never (or no longer) subscribed. |

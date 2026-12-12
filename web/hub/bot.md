@@ -175,6 +175,7 @@ own plans but nobody else counts it.
 | `!refuse 2924ab` | Turn down the name it asked for |
 | `!hide 2924ab app review` | Leave it out of what everyone else sees |
 | `!unhide 2924ab` | Count it again |
+| `!forget 2924ab` | Start that device again: no name, claim or notifications (its events stay) |
 
 When an app asks for a name, the bot posts it in the main room as its own
 📱 request. React ✅ to accept the name it asked for, reply with a rider's
