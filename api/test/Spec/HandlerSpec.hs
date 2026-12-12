@@ -1,16 +1,23 @@
 module Spec.HandlerSpec (spec) where
 
-import API.Handler (backendOnly, maxBody, readCapped)
+import API.Bus (ApiMessage (..), Change (..), apiKind)
+import API.Uploads (UploadRow (..))
+import API.Events qualified as Events
+import API.Handler (backendOnly, readCapped)
+import API.Uploads (UploadState (..))
+import Data.ByteString (ByteString)
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
-import Data.IORef (atomicModifyIORef', newIORef, readIORef)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
 import API.Types
 import Bus.Commands (handleCommand)
 import Data.Aeson (Value (..), encode, object, (.=))
+import Data.Aeson.Types (Pair)
 import Data.ByteString.Base64 qualified as B64
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import Data.Time (addUTCTime)
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Network.HTTP.Types (statusCode)
 import Network.Wai (Middleware)
 import Network.Wai.Test (SResponse, simpleBody, simpleHeaders, simpleStatus)
@@ -31,11 +38,22 @@ uploadId = "0F6C2A4E-1111-4111-8111-922233334444"
 gpx :: Text
 gpx = TE.decodeUtf8 (B64.encode "<gpx/>")
 
--- | Link device s to walter, as the bot's !link does.
-link :: World -> Device -> IO ()
-link w (Device h) = do
-  r <- runIn w (handleCommand "people" (encode (object ["id" .= ("c1" :: Text), "person" .= h, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)])))
-  r `shouldBe` Right ()
+-- | A bot command, as it comes over MQTT.
+bot :: World -> Text -> [Pair] -> IO ()
+bot w kind fields = runIn w (handleCommand kind (encode (object (("id" .= ("c1" :: Text)) : fields)))) `shouldReturn` Right ()
+
+-- | Device s asks to be walter, and the bot's !link says yes. (The bot
+-- finds only a device that has said something.)
+link :: World -> ByteString -> IO ()
+link w s = do
+  _ <- signedPost w s "/app/events" [("events", Array mempty), ("claim", "walter")]
+  bot w "people" ["person" .= h, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)]
+  where
+    Device h = deviceFor s
+
+-- | The results the bot was sent: ok, or why not.
+results :: World -> IO [Either Text Value]
+results w = (\ms -> [either (\(Refusal why) -> Left why) Right r | Result _ _ r <- ms]) <$> sentMessages w
 
 spec :: Spec
 spec = do
@@ -77,10 +95,15 @@ spec = do
 
     it "refuses a body past the limit before reading it all" do
       w <- newWorld
-      r <- rawPost w [("X-Signature", "AAAA")] "/app/events" (LBS.replicate (fromIntegral maxBody + 1) 32)
-      (code r, at ["error"] (jsonBody r)) `shouldBe` (413, Just (String "too big"))
+      r <- rawPost w [("X-Signature", "AAAA")] "/app/events" (LBS.replicate (fromIntegral Events.maxBody + 1) 32)
+      (code r, at ["error"] (jsonBody r)) `shouldBe` (413, Just (String "body size"))
 
-    it "stops reading a body with no length at the limit" do
+    it "refuses a body that doesn't say its length" do
+      w <- newWorld
+      r <- chunkedPost w "/app/events"
+      (code r, at ["error"] (jsonBody r)) `shouldBe` (413, Just (String "body size"))
+
+    it "stops reading a body at the limit, whatever it said" do
       chunks <- newIORef (replicate 5 (BS.replicate 10 32))
       readCapped 25 (nextChunk chunks) `shouldReturn` Nothing
       length <$> readIORef chunks `shouldReturn` 2 -- nothing read past the chunk that went over
@@ -92,20 +115,112 @@ spec = do
       r <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
       at ["state", "account", "status"] (jsonBody r) `shouldBe` Just (String "pending")
       sent <- sentMessages w
-      [p.claim | DeviceMsg _ p <- sent] `shouldBe` [Just "walter"]
+      [p.claim | Changed _ (DeviceChanged p) <- sent] `shouldBe` [Just "walter"]
 
     it "holds an upload until the device is linked, then queues it for the bot" do
       w <- newWorld
       r1 <- signedPost w secretA "/app/uploads" upload
-      (code r1, at ["error"] (jsonBody r1)) `shouldBe` (400, Just (String "not linked"))
-      _ <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
-      link w (deviceFor secretA)
+      (code r1, at ["error"] (jsonBody r1)) `shouldBe` (400, Just (String "this device isn't linked to a rider yet"))
+      link w secretA
       r2 <- signedPost w secretA "/app/uploads" upload
       code r2 `shouldBe` 200
       at ["upload", "state"] (jsonBody r2) `shouldBe` Just (String "queued")
       at ["state", "uploads", "0", "id"] (jsonBody r2) `shouldBe` Just (String uploadId)
       sent <- sentMessages w
-      [u.state | UploadMsg _ u <- sent] `shouldBe` [Queued]
+      [u.state | Changed _ (UploadChanged u) <- sent] `shouldBe` [Queued]
+
+    it "moves an upload on with the bot, and shows gear changed since as waiting" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      results w `shouldReturn` [Right (object ["person" .= deviceText secretA]), Right (object ["upload" .= uploadId]), Left "it's importing, not queued"]
+      r <- signedPost w secretA "/app/uploads/gear" [("id", String uploadId), ("foil", "  new kujira  "), ("board", Null)]
+      at ["upload", "foil"] (jsonBody r) `shouldBe` Just (String "new kujira")
+      at ["upload", "gearPending"] (jsonBody r) `shouldBe` Just (Bool True)
+      bot w "upload" ["upload" .= uploadId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r1" :: Text)]]
+      sent <- sentMessages w
+      last [(u.state, u.gearSeq, u.gearDone) | Changed _ (UploadChanged u) <- sent] `shouldBe` (Done, 1, 0)
+      bot w "upload" ["upload" .= uploadId, "gear" .= (1 :: Int)]
+      r2 <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      at ["state", "uploads", "0", "gearPending"] (jsonBody r2) `shouldBe` Just (Bool False)
+      at ["state", "uploads", "0", "report", "run"] (jsonBody r2) `shouldBe` Just (String "r1")
+      code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 404
+
+    it "answers a resent upload with the first, from any of the rider's devices" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      r <- signedPost w secretB "/app/uploads" upload
+      (code r, at ["error"] (jsonBody r)) `shouldBe` (400, Just (String "that id is taken"))
+      link w secretB
+      r2 <- signedPost w secretB "/app/uploads" [("id", String uploadId)]
+      at ["upload", "state"] (jsonBody r2) `shouldBe` Just (String "queued")
+      r3 <- signedPost w secretB "/app/uploads" [("id", "1234567890"), ("name", "r.gpx"), ("foil", "f"), ("gpx", String (TE.decodeUtf8 (B64.encode "<kml/>")))]
+      at ["error"] (jsonBody r3) `shouldBe` Just (String "that isn't a GPX file")
+
+    it "takes an export request, and shows the link once the bot is done" do
+      w <- newWorld
+      r0 <- signedPost w secretA "/app/exports" []
+      at ["error"] (jsonBody r0) `shouldBe` Just (String "this device isn't linked to a rider yet")
+      link w secretA
+      r1 <- signedPost w secretA "/app/exports" [("platform", "apns"), ("app", "pro.downwind.app"), ("token", "ABCDEF0123")]
+      at ["export", "state"] (jsonBody r1) `shouldBe` Just (String "queued")
+      r1' <- signedPost w secretA "/app/exports" [("platform", "nope"), ("token", "ABCDEF0123")]
+      at ["error"] (jsonBody r1') `shouldBe` Just (String "platform is one of apns, apns-sandbox, fcm")
+      Just (String eid) <- pure (at ["export", "id"] (jsonBody r1))
+      bot w "export" ["export" .= eid, "state" .= ("done" :: Text)]
+      bot w "export" ["export" .= eid, "state" .= ("building" :: Text)]
+      bot w "export" ["export" .= eid, "state" .= ("done" :: Text), "url" .= ("http://x" :: Text), "expires" .= (2e9 :: Double)]
+      bot w "export" ["export" .= eid, "state" .= ("done" :: Text), "url" .= ("https://x/e.zip" :: Text), "expires" .= (1.8e9 :: Double), "runs" .= (12 :: Int)]
+      drop 1 <$> results w `shouldReturn`
+        [Left "it's queued, so it can't be done", Right (object ["export" .= eid]), Left "url is the https link", Right (object ["export" .= eid])]
+      r2 <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      at ["state", "export", "url"] (jsonBody r2) `shouldBe` Just (String "https://x/e.zip")
+      at ["state", "export", "runs"] (jsonBody r2) `shouldBe` Just (Number 12)
+      writeIORef w.clock (posixSecondsToUTCTime 1.8e9)
+      r3 <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      (at ["state", "export", "state"] (jsonBody r3), at ["state", "export", "url"] (jsonBody r3)) `shouldBe` (Just (String "expired"), Just Null)
+
+    it "stores health extras once, and the sync reads them after a seq" do
+      w <- newWorld
+      link w secretA
+      r <- signedPost w secretA "/app/health-extras" [("workouts", toJSONList [workout])]
+      at ["stored"] (jsonBody r) `shouldBe` Just (toJSONList [String "W-0000001"])
+      _ <- signedPost w secretA "/app/health-extras" [("workouts", toJSONList [workout])]
+      s1 <- getAuth w "/backend/sync?health=0"
+      at ["workouts", "0", "extras"] (jsonBody s1) `shouldBe` Just (object ["effort" .= (7 :: Int), "zones" .= [object ["lower" .= Null, "upper" .= (120 :: Int), "seconds" .= (300 :: Int)]]])
+      at ["workouts", "0", "start"] (jsonBody s1) `shouldBe` Just (String "2026-12-01T08:00:00-10:00")
+      at ["workouts", "1"] (jsonBody s1) `shouldBe` Nothing
+      s2 <- getAuth w "/backend/sync?health=1"
+      at ["workouts"] (jsonBody s2) `shouldBe` Just (toJSONList [])
+      bad <- signedPost w secretA "/app/health-extras" [("workouts", toJSONList [object ["id" .= ("W-0000002" :: Text), "start" .= ("2026-12-01T08:00:00" :: Text)]])]
+      at ["error"] (jsonBody bad) `shouldBe` Just (String "start needs an offset")
+
+    it "registers for push, and drops a device with nothing switched on" do
+      w <- newWorld
+      r <- signedPost w secretA "/app/push"
+        [ ("platform", "apns"), ("app", "pro.downwind.app"), ("token", "ABCDEF0123"), ("started", Bool True)
+        , ("riders", toJSONList ["Walter", "dustin", "walter"])
+        , ("arriving", toJSONList [object ["rider" .= ("Walter" :: Text), "minutes" .= (10 :: Int), "every" .= True]]) ]
+      at ["riders"] (jsonBody r) `shouldBe` Just (toJSONList ["dustin", "walter"])
+      at ["arriving"] (jsonBody r) `shouldBe` Just (toJSONList [object ["rider" .= ("walter" :: Text), "minutes" .= (10 :: Int), "day" .= Null]])
+      at ["help"] (jsonBody r) `shouldBe` Just (Bool True)
+      at ["state", "account"] (jsonBody r) `shouldBe` Just (object [])
+      r2 <- signedPost w secretA "/app/push" [("token", Null)]
+      (at ["ok"] (jsonBody r2), at ["riders"] (jsonBody r2)) `shouldBe` (Just (Bool True), Just Null)
+
+  describe "the bot's hello" do
+    it "hears again of open claims, uploads and exports" do
+      w <- newWorld
+      _ <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
+      link w secretB
+      _ <- signedPost w secretB "/app/uploads" upload
+      _ <- signedPost w secretB "/app/exports" []
+      earlier <- length <$> sentMessages w
+      bot w "hello" []
+      map apiKind . drop earlier <$> sentMessages w `shouldReturn` ["person", "upload", "export", "result"]
 
   describe "/backend" do
     it "wants the token" do
@@ -125,8 +240,7 @@ spec = do
 
     it "serves an upload's GPX to the bot" do
       w <- newWorld
-      _ <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
-      link w (deviceFor secretA)
+      link w secretA
       _ <- signedPost w secretA "/app/uploads" upload
       r <- getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx")
       (code r, simpleBody r) `shouldBe` (200, "<gpx/>")
@@ -138,6 +252,10 @@ spec = do
       r2 <- getOn (only w.application) "/backend/sync"
       code r2 `shouldBe` 401
   where
+    workout = object
+      [ "id" .= ("W-0000001" :: Text), "start" .= ("2026-12-01T08:00:00-10:00" :: Text), "end" .= ("2026-12-01T09:00:00-10:00" :: Text)
+      , "extras" .= object ["effort" .= (7 :: Int), "nonsense" .= True, "zones" .= [object ["upper" .= (120 :: Int), "seconds" .= (300 :: Int)]]] ]
+    deviceText s' = case deviceFor s' of Device h -> h
     upload = [("id", String uploadId), ("name", "r.gpx"), ("foil", "f"), ("gpx", String gpx)]
     only = backendOnly :: Middleware
     nextChunk ref = atomicModifyIORef' ref \case [] -> ([], ""); c : cs -> (cs, c)

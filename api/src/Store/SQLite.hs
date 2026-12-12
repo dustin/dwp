@@ -1,0 +1,57 @@
+-- | The 'Store' on SQLite: the Python server's file, tables and formats,
+-- so either server can run on it.
+module Store.SQLite
+  ( runStoreSQLite
+  , openStore
+  ) where
+
+import API.Events (DeviceRow (..))
+import API.Time (hstIso)
+import API.Units (timestamp)
+import Data.Maybe (isJust)
+import Data.Text (Text)
+import Effectful (Eff, IOE, liftIO, (:>))
+import Effectful.Dispatch.Dynamic (interpret)
+import FX.Store
+import Store.Commands qualified as Commands
+import Store.Db
+import Store.Events qualified as Events
+import Store.Exports qualified as Exports
+import Store.Health qualified as Health
+import Store.Push qualified as Push
+import Store.Schema (migrate)
+import Store.State qualified as State
+import Store.Uploads qualified as Uploads
+
+-- | Open the file (":memory:" for a database of its own) and bring its
+-- tables up to date.
+openStore :: Text -> IO Db
+openStore path = do
+  db <- openDb path
+  db <$ writing db migrate
+
+runStoreSQLite :: IOE :> es => Db -> Eff (Store : es) a -> Eff es a
+runStoreSQLite db = interpret \_ -> liftIO . \case
+  AcceptEvents who batch now -> writing db \c -> Events.acceptEvents c who batch now
+  StateOf who now -> reading db \c -> State.stateOf c who now
+  DeviceInfo who -> reading db \c -> Events.deviceRow c who
+  RiderOf who -> reading db \c -> Events.riderOf c who
+  AcceptUpload who uid req now -> transaction db \c -> Uploads.acceptUpload c who uid req now
+  SetGear who g -> transaction db \c -> Uploads.setGear c who g
+  RequestExport who push now -> transaction db \c -> Exports.requestExport c who push (timestamp now)
+  StoreWorkouts who ws now -> transaction db \c -> Health.storeWorkouts c who ws now
+  RegisterPush who reg now -> writing db \c -> Push.register c who reg (timestamp now)
+  Sync events health limit now -> writing db \c -> do
+    -- a claim nobody answered expires here too, so the sync sees it
+    Events.expire c now
+    SyncPage
+      <$> Events.after c events limit
+      <*> Health.workoutsAfter c health limit
+      <*> (filter (isJust . (.changed)) <$> Events.people c Nothing)
+      <*> pure limit
+  ListPeople since now -> writing db \c -> do
+    Events.expire c now
+    Events.people c (hstIso <$> since)
+  UploadGpx uid -> reading db \c -> Uploads.uploadGpx c uid
+  ApplyCommand cmd now -> transaction db \c -> Commands.applyCommand c cmd now
+  Resync -> reading db Commands.resync

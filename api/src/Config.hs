@@ -17,7 +17,7 @@ data Config = Config
   , tokenFile :: Maybe FilePath -- ^ the bearer token for /backend
   , mqtt :: Maybe URI -- ^ the broker for the bot's messages
   , mqttClient :: String -- ^ stable, for the persistent session
-  , dbPath :: FilePath -- ^ the SQLite log (Store.SQLite, next)
+  , dbPath :: FilePath -- ^ the SQLite file, shared with the Python server's format
   }
 
 -- | DWP_API_LISTEN (127.0.0.1:8484), DWP_API_BACKEND_LISTEN (host:port),

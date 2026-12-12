@@ -23,6 +23,7 @@ module API.Events
   , Event (..)
   , EventBatch (..)
   , parseBatch
+  , maxBody
   , maxBatch
   , maxDevices
   , maxAge
@@ -117,6 +118,10 @@ runDay :: Text -> Text
 runDay = T.take 10
 
 -- * A batch
+
+-- | A signed batch's body.
+maxBody :: Int
+maxBody = 64 * 1024
 
 maxBatch, maxDevices :: Int
 maxBatch = 100

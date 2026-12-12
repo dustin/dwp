@@ -6,65 +6,67 @@ the same API that `API.md` describes (`/public`, `/app`, `/backend`, and the
 `dwp/api/*` and `dwp/bot/*` topics), so the apps, the web and the bot don't change
 when it replaces the Python server.
 
-It isn't deployed. The Python server stays the live one until this one has a
-real store and has passed the same checks.
+It isn't deployed. The Python server stays the live one until this one has the
+whole API and has passed the same checks.
 
 ## Layout
 
+Each part of the API has a pure module (`API.*`: its shapes, and the checks
+on what comes in, with the Python server's refusals word for word) and a
+store module (`Store.*`: its SQL, on the Python server's tables).
+
 | Module | What it holds |
 | --- | --- |
-| `API.Types` | Every body, reply and message on the wire, with the JSON the Python server uses |
+| `API.Types` | Who a device is, a refusal, and the live feed's shapes |
 | `API.Units` | What the plain numbers mean: `Timestamp` (epoch seconds), `Latitude`, `Longitude`, `Speed` |
-| `API.Rules` | Pure rules: batch and event checks, names, ack lists, Hawaiʻi days |
+| `API.Time` | ISO times as the database keeps them, and Hawaiʻi days |
+| `API.Check` | Reading a JSON body field by field, as the Python server did |
 | `API.Signed` | Ed25519 check of a signed `/app` POST, and the device id (person) from its key |
+| `API.Events`, `API.Uploads`, `API.Exports`, `API.Health`, `API.Push` | Each part's requests, checks and rows |
+| `API.State` | The device's state on every `/app` reply |
+| `API.Bus` | Messages to the bot and its commands |
 | `API.Handler` | The scotty app: every route, written against the effects only |
-| `FX.Store` | The data: events, people, uploads, exports, health, push, sync, bot commands |
+| `FX.Store` | The data, as one effect |
 | `FX.Feed` | Live sessions: apply a rider's batch, take a snapshot, wait for change |
 | `FX.Bus` | Messages to the bot (`dwp/api/*`) |
 | `FX.Clock` | The time, so tests can fix it |
-| `Store.Memory` | The store over an `IORef`, for tests and for trying things out |
+| `Store.Db`, `Store.Schema` | The SQLite connection, transactions, and the Python server's schema |
+| `Store.SQLite` | `FX.Store` on SQLite |
+| `Store.Events`, `Store.Uploads`, `Store.Exports`, `Store.Health`, `Store.Push`, `Store.State`, `Store.Commands` | Each part's SQL |
 | `Bus.Commands` | A `dwp/bot/*` command: apply it, send the new state, then the result |
 | `Bus.MQTT` | The net-mqtt link: QoS 1, a persistent session, reconnects |
 | `Config` | Settings from the environment (the same names as the hm module's) |
 | `app/Main.hs` | Wires the interpreters and runs both listeners and the link |
 
 `Api es = (Store :> es, Feed :> es, Bus :> es, Clock :> es, IOE :> es)` is all
-the handler knows. Main runs it with `runStoreMemory`, `runFeedSTM`, `runBusQueue`
-and `runClockIO`. The tests run the same app with a fixed clock and a bus that
-keeps what was sent.
-
-The handler owns the HTTP parts: auth, status codes, and wrapping a reply in
-`{…, "state": …}`. The store owns the data rules: dedupe by `seq`, claims and
-vouching, uploads only after a link. Pure rules live in `API.Rules`, so they're
-tested without either one.
+the handler knows. Main runs it with `runStoreSQLite`, `runFeedSTM`,
+`runBusQueue` and `runClockIO`. The tests run the same app on an in-memory
+database, with a fixed clock and a bus that keeps what was sent.
 
 ## Tests
 
 `cabal test` runs hspec:
 
-- **JSON shapes**: the bodies the apps send and the replies they read.
-- **Rules**: the event checks and the batch limits.
+- **JSON shapes**: what the apps and the bot read, and the checks on what
+  they send.
 - **Signed calls**: the Python server's own test vectors, so a device's id and
   signatures match.
 - **Live feed**: sessions, quiet, finished, and each message said once.
 - **HTTP handler**: each surface through `Network.Wai.Test`, with signed POSTs.
 - **Bot commands**: apply, state then result, and refusals.
+- **Run events in SQLite**: the cases of `live/test_run_events.py`.
 
 CI: `.github/workflows/haskell-api.yml`, on changes under `api/`.
 
 ## Not done yet
 
-In the order I'd take them:
+In order:
 
-1. `Store.SQLite` (or DuckDB) over the Python server's tables, so it can run
-   beside the Python server on a copy of its data and the replies can be compared.
-2. A durable MQTT outbox in the store, and the resync on connect and on
-   the bot's `hello` command (live/API.md; the Python server has it).
-3. `/public/live/stream` (SSE from `Feed.waitFor`, with a timeout for pings).
-4. `/backend/live/replay`, near filtering on `/app/live`, and the same guest
-   names as `live/app_live.py`.
-5. Dedupe of redelivered bot commands, and waking the push loop.
-6. Push notifications (`live/app_push.py`, a loop beside the Python server).
+1. The live feed as `live/feed.py` and `live/app_live.py` have it, and the
+   live log behind it.
+2. A durable MQTT outbox, and the resync at startup.
+3. `/public/live/stream` (SSE), `/backend/live/replay`, the rate limit.
+4. Push notifications (`live/app_push.py`).
 
 Then: run it on aws1 on another port, compare it with the Python server, and
 switch haproxy over.

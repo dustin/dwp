@@ -1,5 +1,7 @@
 module Spec.CommandsSpec (spec) where
 
+import API.Bus (ApiMessage (..), Change (..), apiKind)
+import API.Events (DeviceRow (..))
 import API.Types
 import Bus.Commands (handleCommand)
 import Data.Aeson (Value (..), encode, object)
@@ -13,12 +15,15 @@ command w kind fields = runIn w (handleCommand kind (encode (object [(Data.Aeson
 
 spec :: Spec
 spec = do
-  it "answers a command it can't apply with ok false" do
+  it "answers a command it can't apply with ok false, in Python's words" do
     w <- newWorld
-    r <- command w "people" [("id", "c1"), ("person", "abcd"), ("action", "link"), ("rider", "walter")]
-    r `shouldBe` Right ()
+    command w "people" [("id", "c1"), ("person", "abcd"), ("action", "link"), ("rider", "walter")] `shouldReturn` Right ()
+    command w "people" [("id", "c2"), ("person", "abcd"), ("action", "wave")] `shouldReturn` Right ()
+    command w "nope" [("id", Number 3)] `shouldReturn` Right ()
     sent <- sentMessages w
-    [why | ResultMsg _ (MsgId "c1") (Left (Refusal why)) <- sent] `shouldBe` ["no device abcd"]
+    [(re, why) | Result _ re (Left (Refusal why)) <- sent] `shouldBe`
+      [ (Just "c1", "0 people match 'abcd'"), (Just "c2", "action is one of hide, unhide, link, unlink, refuse")
+      , (Just (Number 3), "no such command nope") ]
 
   it "sends the new state, then the result" do
     w <- newWorld
@@ -26,11 +31,12 @@ spec = do
     _ <- command w "people" [("id", "c2"), ("person", String deviceA), ("action", "link"), ("rider", "walter")]
     sent <- drop 1 <$> sentMessages w -- the claim's own message first
     map apiKind sent `shouldBe` ["person", "result"]
-    [p.rider | DeviceMsg _ p <- sent] `shouldBe` [Just (Rider "walter")]
+    [p.rider | Changed _ (DeviceChanged p) <- sent] `shouldBe` [Just (Rider "walter")]
 
   it "says why a body can't be read" do
     w <- newWorld
-    r <- command w "people" [("id", "c3")]
-    r `shouldSatisfy` either (const True) (const False)
+    r <- runIn w (handleCommand "people" "[1, 2]")
+    r `shouldBe` Left "not a JSON object"
+    sentMessages w `shouldReturn` []
   where
     Device deviceA = deviceFor secretA

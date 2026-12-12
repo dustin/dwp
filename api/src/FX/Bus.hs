@@ -13,7 +13,7 @@ module FX.Bus
   , runBusMemory
   ) where
 
-import API.Types (ApiMessage, MsgId (..))
+import API.Bus (ApiMessage, MsgId (..))
 import Control.Concurrent.STM (TQueue, atomically, writeTQueue)
 import Data.IORef (IORef, modifyIORef', readIORef)
 import Data.Text qualified as T

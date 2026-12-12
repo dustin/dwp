@@ -1,72 +1,121 @@
 module Spec.JsonSpec (spec) where
 
+import API.Bus (ApiMessage (..), Change (..), MsgId (..))
+import API.Check (Check)
+import API.Events (Account (..), AccountStatus (..), DeviceRow (..))
+import API.Exports (ExportRow (..), ExportState (..), ExportView (..))
+import API.Health (WorkoutReq (..), parseWorkouts)
+import API.Push (Registration (..), parseRegistration)
+import API.State (DeviceState (..))
 import API.Types
 import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..))
-import Data.Aeson (Value, decode, encode, object, toJSON, (.=))
-import Data.Aeson qualified as A
-import Data.Aeson.Types qualified as A
-import Data.Maybe (isJust)
+import API.Uploads (UploadReq (..), UploadRow (..), UploadState (..), UploadView (..), parseUpload, uploadId)
+import Data.Aeson (Object, Value (..), object, toJSON, (.=))
+import Data.Aeson.Key qualified as K
+import Data.Aeson.KeyMap qualified as KM
+import Data.Either (isRight)
+import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian)
 import Test.Hspec
 
-run10 :: RunKey
-run10 = RunKey (fromGregorian 2026 12 1) "maliko" 10
+-- | The refusal, or Nothing when it passes.
+refusal :: Check a -> Maybe Text
+refusal = either (\(Refusal why) -> Just why) (const Nothing)
+
+obj :: [(Text, Value)] -> Object
+obj kvs = KM.fromList [(K.fromText k, v) | (k, v) <- kvs]
 
 spec :: Spec
 spec = do
-  describe "run keys" do
-    it "reads and writes YYYY-MM-DD/<spot>/HH" do
-      parseRunKey "2026-12-01/maliko/10" `shouldBe` Just run10
-      toJSON run10 `shouldBe` A.String "2026-12-01/maliko/10"
-    it "refuses a one-digit hour, capitals and a bad day" do
-      parseRunKey "2026-12-01/maliko/9" `shouldBe` Nothing
-      parseRunKey "2026-12-01/Maliko/10" `shouldBe` Nothing
-      parseRunKey "2026-13-01/maliko/10" `shouldBe` Nothing
-      parseRunKey "2026-12-01/maliko/24" `shouldBe` Nothing
-
-  describe "commands" do
-    it "takes the outcomes as ignored" do
-      decode "\"went\"" `shouldBe` Just (Ignored "went")
-      decode "\"not-going\"" `shouldBe` Just NotGoing
-    it "refuses others" do
-      (decode "\"bogus\"" :: Maybe Cmd) `shouldBe` Nothing
-
-  it "reads an event as the apps send it (offset times)" do
-    decode "{\"seq\":3,\"ts\":\"2026-12-01T09:59:00-10:00\",\"cmd\":\"going\",\"run\":\"2026-12-01/maliko/10\",\"at\":\"10:30\"}"
-      `shouldBe` Just (Event 3 (UTCTime (fromGregorian 2026 12 1) (19 * 3600 + 59 * 60)) Going run10 (Just "10:30") Nothing)
-
   describe "device state" do
     it "has every part, and account {} for a device that never claimed" do
-      toJSON emptyState `shouldBe` object ["account" .= object [], "mine" .= ([] :: [Value]), "uploads" .= ([] :: [Value]), "export" .= A.Null]
-      decode (encode emptyState) `shouldBe` Just emptyState
-    it "round-trips an account" do
-      decode (encode walterPending) `shouldBe` Just walterPending
+      toJSON (DeviceState Nothing [] [] Nothing) `shouldBe` object ["account" .= object [], "mine" .= ([] :: [Value]), "uploads" .= ([] :: [Value]), "export" .= Null]
+    it "leaves why out of an account that has none" do
+      toJSON (Account "walter" Pending Nothing) `shouldBe` object ["name" .= ("walter" :: Text), "status" .= ("pending" :: Text)]
 
-  it "puts an upload under upload, beside the device's state" do
-    (v `at'` "upload" >>= (`at'` "state")) `shouldBe` Just (A.String "queued")
-    isJust (v `at'` "state" >>= (`at'` "mine") :: Maybe A.Value) `shouldBe` True
+  describe "uploads" do
+    it "shows a device its upload, and the bot the whole row" do
+      toJSON (UploadView row) `shouldBe` object
+        [ "id" .= ("u1" :: Text), "state" .= ("done" :: Text), "received" .= ("2026-12-01T10:00:00-10:00" :: Text)
+        , "finished" .= Null, "report" .= object ["run" .= ("r1" :: Text)], "foil" .= ("f" :: Text), "board" .= Null
+        , "gearPending" .= True, "gearError" .= Null ]
+      toJSON (Changed (MsgId "m1") (UploadChanged row)) `shouldBe` object
+        [ "id" .= ("m1" :: Text), "upload" .= object
+          [ "id" .= ("u1" :: Text), "person" .= ("abcd" :: Text), "rider" .= ("walter" :: Text), "name" .= ("r.gpx" :: Text)
+          , "foil" .= ("f" :: Text), "board" .= Null, "state" .= ("done" :: Text), "received" .= ("2026-12-01T10:00:00-10:00" :: Text)
+          , "taken" .= Null, "report" .= object ["run" .= ("r1" :: Text)], "seq" .= (2 :: Int), "done" .= (1 :: Int)
+          , "run" .= ("r1" :: Text) ] ]
+    it "checks an upload as Python did" do
+      refusal (uploadId (obj [("id", "short")])) `shouldBe` Just "id is a UUID"
+      refusal (parseUpload (obj [("name", "  ")])) `shouldBe` Just "name is a name of at most 200 characters"
+      refusal (parseUpload (obj [("name", "r"), ("foil", "f"), ("trial", Null)])) `shouldBe` Just "trial is true or false"
+      refusal (parseUpload (obj [("name", "r"), ("foil", "f"), ("gpx", "not base64!")])) `shouldBe` Just "gpx is base64"
+      ((.gpx) <$> parseUpload (obj [("name", "r"), ("foil", "f"), ("gpx", "PGdweC8+")])) `shouldBe` Right "<gpx/>"
+
+  describe "exports" do
+    it "shows a done export as expired once its link has, without the link" do
+      toJSON (ExportView (Timestamp 100) export) `shouldBe` object
+        [ "id" .= ("e1" :: Text), "state" .= ("done" :: Text), "requested" .= (10 :: Int), "finished" .= (20 :: Int)
+        , "url" .= ("https://x" :: Text), "expires" .= (200 :: Int), "runs" .= Null, "size" .= Null, "why" .= Null ]
+      toJSON (ExportView (Timestamp 200) export) `shouldBe` object
+        [ "id" .= ("e1" :: Text), "state" .= ("expired" :: Text), "requested" .= (10 :: Int), "finished" .= (20 :: Int)
+        , "url" .= Null, "expires" .= (200 :: Int), "runs" .= Null, "size" .= Null, "why" .= Null ]
+    it "tells the bot only what it needs" do
+      toJSON (Changed (MsgId "m1") (ExportChanged export)) `shouldBe` object
+        ["id" .= ("m1" :: Text), "export" .= object ["id" .= ("e1" :: Text), "rider" .= ("walter" :: Text), "state" .= ("done" :: Text), "requested" .= (10 :: Int), "taken" .= Null]]
+
+  describe "push registrations" do
+    it "drops a device with no token, or with everything off" do
+      parseRegistration (obj []) `shouldBe` Right Unregister
+      parseRegistration (obj [("token", "abcdef0123"), ("help", Bool False)]) `shouldBe` Right Unregister
+    it "checks the target and the asks in Python's order" do
+      refusal (parseRegistration (obj [("token", "abc"), ("platform", "apns"), ("app", "pro.downwind.app")])) `shouldBe` Just "token is the push token as hex"
+      refusal (parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "other")])) `shouldBe` Just "app is one of pro.downwind.app, pro.downwind.app.watch"
+      refusal (parseRegistration (obj [("arriving", toJSON [object ["rider" .= ("walter" :: Text), "minutes" .= (500 :: Int)]])]))
+        `shouldBe` Just "each arriving is {rider, minutes (1 to 120), every}"
+      refusal (parseRegistration (obj [("arriving", toJSON [object ["rider" .= ("walter" :: Text), "minutes" .= (5 :: Int), "day" .= ("today" :: Text)]])]))
+        `shouldBe` Just "a today-only arriving has its day, YYYY-MM-DD"
+      refusal (parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app"), ("riders", Null)]))
+        `shouldBe` Just "riders is \"all\" or a list of at most 50 names"
+    it "keeps an FCM token's case, and lowers an APNs one" do
+      ((.target) <$> parseRegistration (obj [("token", "AbC:d-e_f"), ("platform", "fcm"), ("app", "pro.downwind.app")])) `shouldSatisfy` isRight
+      parseRegistration (obj [("arriving", Number 30)]) `shouldBe` Right Unregister
+
+  describe "health extras" do
+    it "keeps the known extras, in range, and the times as written" do
+      passing (parseWorkouts t0 (obj [("workouts", toJSON [w])])) \ws ->
+        map (\x -> (x.start, KM.size x.extras)) ws `shouldBe` [("2026-12-01T08:00:00.250000-10:00", 1)]
+      refusal (parseWorkouts t0 (obj [("workouts", toJSON [object ["id" .= ("W-0000001" :: Text), "start" .= ("x" :: Text)]])]))
+        `shouldBe` Just "start is an ISO time"
+      refusal (parseWorkouts t0 (obj [("workouts", toJSON [object ["id" .= ("W-0000001" :: Text), "start" .= start, "end" .= start]])]))
+        `shouldBe` Just "start and end are out of range"
+      refusal (parseWorkouts t0 (obj [("workouts", toJSON [object ["id" .= ("W-0000001" :: Text), "start" .= start, "end" .= end, "extras" .= object ["effort" .= (11 :: Int)]]])]))
+        `shouldBe` Just "effort is a number from 0 to 10"
 
   it "calls a device a person on the wire, as the bot and the database do" do
-    (v' `at'` "person", v' `at'` "vouched_by", v' `at'` "device") `shouldBe` (Just (A.String "abcd"), Just (A.String "ef01"), Nothing :: Maybe A.Value)
+    toJSON (Changed (MsgId "m1") (DeviceChanged device)) `shouldBe` object
+      [ "id" .= ("m1" :: Text), "person" .= object
+        [ "person" .= ("abcd" :: Text), "first" .= Null, "last" .= Null, "n" .= (0 :: Int), "runs" .= Null, "hidden" .= (0 :: Int)
+        , "note" .= Null, "rider" .= Null, "claim" .= ("walter" :: Text), "refused" .= Null, "vouched_by" .= ("ef01" :: Text)
+        , "claimed" .= Null, "why" .= Null, "changed" .= Null ] ]
 
   it "sends a live point as an array" do
-    toJSON (Point (Timestamp 1) (Latitude 20.5) (Longitude (-156.4)) (Just (Speed 3)) Nothing) `shouldBe` toJSON [A.Number 1, A.Number 20.5, A.Number (-156.4), A.Number 3, A.Null]
-
-  describe "bot commands" do
-    it "reads each kind" do
-      cmd "people" (object ["id" .= ("c1" :: String), "person" .= ("abcd" :: String), "action" .= ("link" :: String), "rider" .= ("walter" :: String)])
-        `shouldBe` Right (People (MsgId "c1") "abcd" Link (Just (Rider "walter")) Nothing)
-      cmd "upload" (object ["id" .= ("c2" :: String), "upload" .= ("u1" :: String), "gear" .= (3 :: Int)])
-        `shouldBe` Right (Geared (MsgId "c2") "u1" 3 Nothing)
-      cmd "upload" (object ["id" .= ("c3" :: String), "upload" .= ("u1" :: String), "state" .= ("importing" :: String)])
-        `shouldBe` Right (MoveUpload (MsgId "c3") "u1" Importing Nothing)
-    it "refuses an unknown kind" do
-      (A.parseEither A.parseJSON (object []) >>= parseCommand "nope") `shouldSatisfy` either (const True) (const False)
+    toJSON (Point (Timestamp 1) (Latitude 20.5) (Longitude (-156.4)) (Just (Speed 3)) Nothing) `shouldBe` toJSON [Number 1, Number 20.5, Number (-156.4), Number 3, Null]
   where
-    v' = toJSON (DeviceView (Device "abcd") Nothing Nothing Nothing Nothing False Nothing Nothing (Just (Device "ef01")) 0 Nothing)
-    walterPending = DeviceState (Just (Account "walter" Pending Nothing)) [] [] Nothing
-    v = toJSON (Replied (UploadReply queued) emptyState)
-    queued = UploadView "u1" Queued (UTCTime (fromGregorian 2026 12 1) 0) Nothing Nothing (Just "f") Nothing False Nothing
-    cmd k b = A.parseEither A.parseJSON b >>= parseCommand k
-    at' (A.Object o) k = A.parseMaybe (A..: k) o
-    at' _ _ = Nothing
+    t0 = UTCTime (fromGregorian 2026 12 1) (20 * 3600)
+    start = "2026-12-01T08:00:00-10:00" :: Text
+    end = "2026-12-01T09:00:00-10:00" :: Text
+    w = object ["id" .= ("W-0000001" :: Text), "start" .= ("2026-12-01T08:00:00.25-10:00" :: Text), "end" .= end, "extras" .= object ["effort" .= (7 :: Int), "x" .= (1 :: Int)]]
+    passing c k = either (\(Refusal why) -> expectationFailure (show why)) k c
+    row = UploadRow
+      { id = "u1", device = Device "abcd", rider = Rider "walter", received = "2026-12-01T10:00:00-10:00", name = "r.gpx"
+      , foil = "f", board = Nothing, state = Done, source = Nothing, taken = Nothing, finished = Nothing
+      , report = Just (object ["run" .= ("r1" :: Text)]), gearSeq = 2, gearDone = 1, gearError = Nothing }
+    export = ExportRow
+      { id = "e1", device = Device "abcd", rider = Rider "walter", requested = Timestamp 10, state = ExDone, taken = Nothing
+      , finished = Just (Timestamp 20), push = Nothing, url = Just "https://x", expires = Just (Timestamp 200)
+      , runs = Nothing, size = Nothing, why = Nothing, notified = False }
+    device = DeviceRow
+      { device = Device "abcd", first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, note = Nothing
+      , rider = Nothing, claim = Just "walter", refused = Nothing, vouchedBy = Just (Device "ef01"), claimed = Nothing
+      , why = Nothing, changed = Nothing }

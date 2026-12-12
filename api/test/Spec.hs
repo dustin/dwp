@@ -4,7 +4,6 @@ import Spec.CommandsSpec qualified as Commands
 import Spec.FeedSpec qualified as Feed
 import Spec.HandlerSpec qualified as Handler
 import Spec.JsonSpec qualified as Json
-import Spec.RulesSpec qualified as Rules
 import Spec.SignedSpec qualified as Signed
 import Spec.StoreEventsSpec qualified as StoreEvents
 import System.IO (hSetEncoding, stderr, stdout, utf8)
@@ -16,7 +15,6 @@ main = do
   mapM_ (`hSetEncoding` utf8) [stdout, stderr]
   hspec do
     describe "JSON shapes" Json.spec
-    describe "Rules" Rules.spec
     describe "Signed calls" Signed.spec
     describe "Live feed" Feed.spec
     describe "HTTP handler" Handler.spec

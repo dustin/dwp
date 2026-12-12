@@ -17,6 +17,7 @@ import Data.Aeson.Types qualified as A
 import Data.ByteArray qualified as BA
 import Data.ByteString (ByteString)
 import Data.ByteString.Base64 qualified as B64
+import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 
@@ -24,16 +25,18 @@ import Data.Text.Encoding qualified as TE
 deviceOf :: ByteString -> Device
 deviceOf raw = Device (T.take 32 (T.pack (show (hashWith SHA256 raw))))
 
--- | The signer of a body, once its signature checks out.
-verifySigned :: ByteString -> Maybe ByteString -> Either Refusal Device
-verifySigned body sigHeader = do
-  keyText <- maybe (Left (Refusal "body must be a JSON object with the device's key")) Right do
+-- | The signer of a body, and the body as a JSON object, once its
+-- signature checks out. @shape@ is the refusal for a body that isn't an
+-- object with a base64 key (each route words it as the Python one did).
+verifySigned :: Text -> ByteString -> Maybe ByteString -> Either Refusal (Device, A.Object)
+verifySigned shape body sigHeader = do
+  (o, keyText) <- maybe (Left (Refusal shape)) Right do
     o <- A.decodeStrict body
-    A.parseMaybe (A..: "key") o
-  raw <- either (const (Left badKey)) Right (B64.decode (TE.encodeUtf8 keyText))
+    (o,) <$> A.parseMaybe (A..: "key") o
+  raw <- either (const (Left (Refusal shape))) Right (B64.decode (TE.encodeUtf8 keyText))
   pk <- maybe (Left badKey) Right (maybeCryptoError (Ed.publicKey raw))
   sig <- maybe (Left badSig) Right (sigHeader >>= either (const Nothing) Just . B64.decode >>= maybeCryptoError . Ed.signature)
-  if Ed.verify pk body sig then Right (deviceOf raw) else Left badSig
+  if Ed.verify pk body sig then Right (deviceOf raw, o) else Left badSig
   where
     badKey = Refusal "key must be a 32-byte Ed25519 public key"
     badSig = Refusal "bad signature"

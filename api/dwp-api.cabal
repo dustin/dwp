@@ -16,14 +16,19 @@ extra-source-files:
 
 library
   exposed-modules:
+      API.Bus
       API.Check
       API.Events
+      API.Exports
       API.Handler
-      API.Rules
+      API.Health
+      API.Push
       API.Signed
+      API.State
       API.Time
       API.Types
       API.Units
+      API.Uploads
       Bus.Commands
       Bus.MQTT
       Config
@@ -31,10 +36,16 @@ library
       FX.Clock
       FX.Feed
       FX.Store
+      Store.Commands
       Store.Db
       Store.Events
-      Store.Memory
+      Store.Exports
+      Store.Health
+      Store.Push
       Store.Schema
+      Store.SQLite
+      Store.State
+      Store.Uploads
   other-modules:
       Paths_dwp_api
   hs-source-dirs:
@@ -156,7 +167,6 @@ test-suite test
       Spec.FeedSpec
       Spec.HandlerSpec
       Spec.JsonSpec
-      Spec.RulesSpec
       Spec.SignedSpec
       Spec.StoreEventsSpec
       Spec.World

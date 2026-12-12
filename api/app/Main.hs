@@ -1,7 +1,7 @@
 module Main (main) where
 
 import API.Handler (app, backendOnly)
-import API.Types (ApiMessage)
+import API.Bus (ApiMessage)
 import Bus.Commands (handleCommand)
 import Bus.MQTT (runLink)
 import Config (Config (..), loadConfig)
@@ -17,7 +17,7 @@ import FX.Clock (Clock, runClockIO)
 import FX.Feed (Feed, newFeedState, runFeedSTM)
 import FX.Store (Store)
 import Network.Wai.Handler.Warp qualified as Warp
-import Store.Memory (newMem, runStoreMemory)
+import Store.SQLite (openStore, runStoreSQLite)
 import System.IO (hPutStrLn, stderr)
 import Web.Scotty.Trans (defaultOptions, middleware, scottyAppT)
 
@@ -28,11 +28,10 @@ main :: IO ()
 main = do
   cfg <- loadConfig
   token <- maybe (pure "") (fmap (T.strip . T.pack) . readFile) cfg.tokenFile
-  -- TODO: Store.SQLite on cfg.dbPath; the memory store keeps nothing.
-  mem <- newMem
+  db <- openStore (T.pack cfg.dbPath)
   feed <- newFeedState
   outbox <- newTQueueIO
-  serveAll cfg token outbox (runEff . runClockIO . runBusQueue outbox . runFeedSTM feed . runStoreMemory mem)
+  serveAll cfg token outbox (runEff . runClockIO . runBusQueue outbox . runFeedSTM feed . runStoreSQLite db)
 
 -- | Both listeners and the bot's link, until one of them stops.
 serveAll :: Config -> Text -> TQueue ApiMessage -> (forall a. Eff Stack a -> IO a) -> IO ()

@@ -1,38 +1,32 @@
 -- | The bot's commands (@dwp/bot/<kind>@, live/API.md): each applied to the
--- Store, then answered with the state messages of what it changed and a
+-- store, then answered with the state messages of what it changed and a
 -- result for the admin who asked.
+--
+-- A command delivered twice (QoS 1 is at least once) is applied twice, as
+-- the Python server did: each is safe to repeat (a move already made is
+-- refused, a people change sets the same thing again).
 module Bus.Commands
   ( handleCommand
-  , changeMessage
   ) where
 
-import API.Types
-import Data.Aeson qualified as A
+import API.Bus (ApiMessage (..), BotCommand (..), changeMessage, parseCommand)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Text (Text)
 import Effectful (Eff, (:>))
 import FX.Bus (Bus, send)
 import FX.Clock (Clock, now)
-import FX.Store (StateChange (..), Store, applyCommand)
+import FX.Store (Store, applyCommand)
 
--- | A command's topic level and body. One that can't be read has no id to
--- answer: Left says why, for the log.
--- TODO: remember the ids done, so a redelivered command isn't applied twice
--- (QoS 1 delivers at least once).
+-- | A command's topic level and body. A body that isn't a JSON object has
+-- no id to answer: Left says so, for the log.
 handleCommand :: (Store :> es, Bus :> es, Clock :> es) => Text -> LBS.ByteString -> Eff es (Either String ())
-handleCommand kind raw = case A.eitherDecode raw >>= parseCommand kind of
-  Left err -> pure (Left err)
-  Right c -> do
+handleCommand kind raw = case parseCommand kind raw of
+  Nothing -> pure (Left "not a JSON object")
+  Just c -> do
     t <- now
     applyCommand c t >>= \case
-      Left why -> send \i -> ResultMsg i c.id (Left why)
+      Left why -> send \i -> Result i c.re (Left why)
       Right (v, changes) -> do
         mapM_ (send . changeMessage) changes
-        send \i -> ResultMsg i c.id (Right v)
+        send \i -> Result i c.re (Right v)
     pure (Right ())
-
-changeMessage :: StateChange -> MsgId -> ApiMessage
-changeMessage = \case
-  ChangedDevice p -> (`DeviceMsg` p)
-  ChangedUpload u -> (`UploadMsg` u)
-  ChangedExport e -> (`ExportMsg` e)

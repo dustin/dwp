@@ -1,5 +1,6 @@
 -- | A whole dwp-api in memory for the handler tests: the real routes over
--- the memory Store, the STM feed, a Bus that collects and a pinned clock.
+-- the SQLite store on an in-memory database, the STM feed, a Bus that
+-- collects and a pinned clock.
 module Spec.World
   ( World (..)
   , newWorld
@@ -13,6 +14,7 @@ module Spec.World
   , getAuth
   , signedPost
   , rawPost
+  , chunkedPost
   , runIn
   , sentMessages
   , jsonBody
@@ -21,7 +23,8 @@ module Spec.World
 
 import API.Handler (app)
 import API.Signed (signBody)
-import API.Types (ApiMessage, Device)
+import API.Bus (ApiMessage)
+import API.Types (Device)
 import API.Signed qualified as Signed
 import Data.Aeson (Value, object, (.=))
 import Data.Aeson qualified as A
@@ -46,13 +49,16 @@ import Control.Concurrent.STM (TVar)
 import FX.Feed (Feed, FeedState, newFeedState, runFeedSTM)
 import FX.Store (Store)
 import Network.HTTP.Types (Header, Method, methodGet, methodPost)
-import Network.Wai (Application, defaultRequest, requestHeaders, requestMethod)
+import Network.Wai (Application, RequestBodyLength (..), defaultRequest, requestBodyLength, requestHeaders, requestMethod)
 import Network.Wai.Test (SRequest (..), SResponse, runSession, setPath, simpleBody, srequest)
-import Store.Memory (Mem, newMem, runStoreMemory)
+import Network.Wai.Test qualified
+import Store.Db (Db)
+import Store.SQLite (openStore, runStoreSQLite)
 import Web.Scotty.Trans (defaultOptions, scottyAppT)
 
 data World = World
   { application :: Application
+  , db :: Db
   , sent :: IORef [ApiMessage]
   , clock :: IORef UTCTime
   , run :: forall a. Eff Stack a -> IO a
@@ -66,21 +72,21 @@ t0 = UTCTime (fromGregorian 2026 12 1) (20 * 3600)
 
 newWorld :: IO World
 newWorld = do
-  mem <- newMem
+  db <- openStore ":memory:"
   feed <- newFeedState
   sent <- newIORef []
   ids <- newIORef 0
   clock <- newIORef t0
-  application <- scottyAppT defaultOptions (runner mem feed sent ids clock) (app "sekrit")
-  pure World {application, sent, clock, run = runner mem feed sent ids clock}
+  application <- scottyAppT defaultOptions (runner db feed sent ids clock) (app "sekrit")
+  pure World {application, db, sent, clock, run = runner db feed sent ids clock}
 
--- | The memory interpreters, over the world's state.
-runner :: IORef Mem -> TVar FeedState -> IORef [ApiMessage] -> IORef Int -> IORef UTCTime -> Eff Stack a -> IO a
-runner mem feed sent ids clock = runEff . runClockFixed clock . runBusMemory sent ids . runFeedSTM feed . runStoreMemory mem
+-- | The interpreters, over the world's state.
+runner :: Db -> TVar FeedState -> IORef [ApiMessage] -> IORef Int -> IORef UTCTime -> Eff Stack a -> IO a
+runner db feed sent ids clock = runEff . runClockFixed clock . runBusMemory sent ids . runFeedSTM feed . runStoreSQLite db
 
 -- | (A rank-n field can't be read with a dot.)
 runIn :: World -> Eff Stack a -> IO a
-runIn (World _ _ _ r) = r
+runIn (World _ _ _ _ r) = r
 
 -- | What went to the bot, oldest first.
 sentMessages :: World -> IO [ApiMessage]
@@ -99,7 +105,7 @@ deviceFor s = Signed.deviceOf (either error id (B64.decode (TE.encodeUtf8 (keyOf
 
 request :: Method -> [Header] -> ByteString -> LBS.ByteString -> Application -> IO SResponse
 request method headers path body =
-  runSession (srequest (SRequest (setPath defaultRequest {requestMethod = method, requestHeaders = headers} path) body))
+  runSession (srequest (SRequest (setPath defaultRequest {requestMethod = method, requestHeaders = headers, requestBodyLength = KnownLength (fromIntegral (LBS.length body))} path) body))
 
 get :: World -> ByteString -> IO SResponse
 get w path = request methodGet [] path "" w.application
@@ -120,6 +126,10 @@ signedPost w s path fields =
 
 rawPost :: World -> [Header] -> ByteString -> LBS.ByteString -> IO SResponse
 rawPost w headers path body = request methodPost headers path body w.application
+
+-- | A POST that doesn't say its length.
+chunkedPost :: World -> ByteString -> IO SResponse
+chunkedPost w path = runSession (Network.Wai.Test.request (setPath defaultRequest {requestMethod = methodPost, requestBodyLength = ChunkedBody} path)) w.application
 
 jsonBody :: SResponse -> Value
 jsonBody r = fromJust (A.decode (simpleBody r))

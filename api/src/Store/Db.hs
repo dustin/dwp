@@ -12,6 +12,7 @@ module Store.Db
   , openDb
   , closeDb
   , transaction
+  , writing
   , reading
   , Row
   , query
@@ -24,10 +25,12 @@ module Store.Db
   , ToField (..)
   , col
   , DbError (..)
+  , dbError
   , tableColumns
   ) where
 
 import API.Types (Device (..), Refusal, Rider (..))
+import API.Units (Timestamp (..))
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Exception (Exception, bracket, mask, onException, throw)
 import Data.ByteString (ByteString)
@@ -65,13 +68,21 @@ openDb path = do
 closeDb :: Db -> IO ()
 closeDb (Db v) = withMVar v S.close
 
--- | A write: BEGIN IMMEDIATE, then COMMIT on Right, ROLLBACK on Left or on
--- an exception.
+-- | A write that may be refused: BEGIN IMMEDIATE, then COMMIT on Right,
+-- ROLLBACK on Left or on an exception.
 transaction :: Db -> (Conn -> IO (Either Refusal a)) -> IO (Either Refusal a)
-transaction (Db v) act = withMVar v \d -> mask \restore -> do
+transaction db = inTransaction db (either (const False) (const True))
+
+-- | A write that can't be refused.
+writing :: Db -> (Conn -> IO a) -> IO a
+writing db = inTransaction db (const True)
+
+-- | Commit when the result says so.
+inTransaction :: Db -> (a -> Bool) -> (Conn -> IO a) -> IO a
+inTransaction (Db v) commit act = withMVar v \d -> mask \restore -> do
   S.exec d "BEGIN IMMEDIATE"
   r <- restore (act (Conn d)) `onException` S.exec d "ROLLBACK"
-  S.exec d (either (const "ROLLBACK") (const "COMMIT") r)
+  S.exec d (if commit r then "COMMIT" else "ROLLBACK")
   pure r
 
 -- | Reads, with nothing to commit.
@@ -123,8 +134,10 @@ col :: FromField a => Text -> Row -> a
 col name (Row m) = case M.lookup name m of
   Nothing -> dbError ("no column " <> T.unpack name)
   Just v -> either (\why -> dbError (T.unpack name <> ": " <> why)) id (fromField v)
-  where
-    dbError = throw . DbError
+
+-- | A row that isn't what the code expects: a bug, not a refusal.
+dbError :: String -> a
+dbError = throw . DbError
 
 class FromField a where
   fromField :: SQLData -> Either String a
@@ -175,6 +188,10 @@ instance FromField Device where
 instance FromField Rider where
   fromField = fmap Rider . fromField
 
+-- | Epoch seconds, in a REAL column.
+instance FromField Timestamp where
+  fromField = fmap Timestamp . fromField
+
 class ToField a where
   toField :: a -> SQLData
 
@@ -207,3 +224,6 @@ instance ToField Device where
 
 instance ToField Rider where
   toField (Rider r) = SQLText r
+
+instance ToField Timestamp where
+  toField (Timestamp t) = SQLFloat t

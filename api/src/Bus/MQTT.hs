@@ -11,7 +11,7 @@ module Bus.MQTT
   , topicFor
   ) where
 
-import API.Types (ApiMessage, apiKind)
+import API.Bus (ApiMessage, apiKind)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (withAsync)
 import Control.Concurrent.STM (TQueue, atomically, readTQueue)

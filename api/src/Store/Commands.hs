@@ -1,0 +1,57 @@
+-- | The bot's commands, applied to the store (live/api_bus.py): each
+-- answers a value for its result and the items it changed.
+module Store.Commands
+  ( applyCommand
+  , resync
+  ) where
+
+import API.Bus (BotCommand (..), Change (..))
+import API.Check
+import API.Events (DeviceRow (..), parseAction)
+import API.Units (timestamp)
+import Data.Aeson (Value, object, (.=))
+import Data.Aeson.Key qualified as K
+import Data.Maybe (fromMaybe, maybeToList)
+import Data.Text (Text)
+import Data.Time (UTCTime)
+import Store.Db
+import Store.Events (change, deviceRow, people)
+import Store.Exports (moveExport, openExports)
+import Store.Uploads (gearDone, moveUpload, openUploads)
+
+-- | One command, as one transaction: a refusal changes nothing.
+--
+-- @people {person, action, rider?, note?}@, @upload {upload, state,
+-- report?}@ or @{upload, gear, why?}@, @export {export, state, ...}@, and
+-- @hello@: the bot (re)connected, so everything still open is sent again.
+applyCommand :: Conn -> BotCommand -> UTCTime -> IO (Check (Value, [Change]))
+applyCommand c cmd now = case cmd.kind of
+  "people" -> case parseAction (field "action" o) of
+    Left why -> pure (Left why)
+    Right action -> change c (text "person") action (field "rider" o >>= asText) (field "note" o >>= asText) now >>= \case
+      Left why -> pure (Left why)
+      Right who -> do
+        row <- deviceRow c who
+        pure (Right (object ["person" .= who], DeviceChanged <$> maybeToList row))
+  "upload" -> fmap (done "upload" (text "upload") . UploadChanged) <$>
+    if has "gear" o
+      then gearDone c (text "upload") (field "gear" o) (field "why" o)
+      else moveUpload c (text "upload") (field "state" o) (field "report" o) now
+  "export" -> fmap (done "export" (text "export") . ExportChanged) <$> moveExport c (text "export") o (timestamp now)
+  "hello" -> Right . (object [],) <$> resync c
+  k -> pure (refuse ("no such command " <> k))
+  where
+    o = cmd.body
+    -- Python's str(msg.get(k) or "")
+    text k = fromMaybe "" (field k o >>= asText)
+    done :: Text -> Text -> Change -> (Value, [Change])
+    done k i ch = (object [K.fromText k .= i], [ch])
+
+-- | Everything still open, for the bot to hear again: open claims, uploads
+-- not yet imported or with gear pending, exports not yet finished.
+resync :: Conn -> IO [Change]
+resync c = do
+  claims <- filter (\p -> p.claim /= Nothing) <$> people c Nothing
+  uploads <- openUploads c
+  exports <- openExports c
+  pure (map DeviceChanged claims <> map UploadChanged uploads <> map ExportChanged exports)
