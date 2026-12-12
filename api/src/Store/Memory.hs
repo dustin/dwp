@@ -10,6 +10,7 @@ module Store.Memory
 import API.Rules
 import API.Types
 import API.Units (Timestamp, timestamp)
+import Control.Applicative ((<|>))
 import Control.Monad (unless, when)
 import Data.Aeson (Value, object, (.=))
 import Data.ByteString (ByteString)
@@ -124,9 +125,9 @@ stored1 now who i e = StoredEvent i who e.seq e.ts now e.cmd e.run e.at e.score
 -- * State
 
 riderM :: Device -> Mem -> Maybe Rider
-riderM who m = (M.lookup who m.mDevices >>= (.pRider)) `orElse` (M.lookup who m.mDevices >>= (.pVouchedBy) >>= (`riderM` m))
+riderM who m = (row >>= (.pRider)) <|> (row >>= (.pVouchedBy) >>= (`riderM` m))
   where
-    orElse a b = if isJust a then a else b
+    row = M.lookup who m.mDevices
 
 stateM :: Device -> UTCTime -> Mem -> DeviceState
 stateM who now m =
