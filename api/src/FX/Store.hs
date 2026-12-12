@@ -29,6 +29,10 @@ module FX.Store
   , applyCommand
   , resync
   , linkedRiders
+  , loadFeed
+  , writeSession
+  , pruneLog
+  , addWent
   , SyncPage (..)
   ) where
 
@@ -40,14 +44,17 @@ import API.Health (WorkoutReq, WorkoutRow)
 import API.Push (Registration, Target)
 import API.State (DeviceState)
 import API.Types (Device, Rider)
+import API.Units (Timestamp)
 import API.Uploads (GearReq, UploadReq, UploadRow)
 import Data.Aeson (ToJSON (..), Value, object, (.=))
 import Data.ByteString (ByteString)
+import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Text (Text)
 import Data.Time (UTCTime)
 import Effectful (Effect)
 import Effectful.TH (makeEffect)
+import Live.Feed (Feed, Pending, Session)
 
 -- | GET /backend/sync: events after an id and workouts after a seq, at
 -- most @limit@ of each, and every device with a people row.
@@ -81,5 +88,13 @@ data Store :: Effect where
   Resync :: Store m [Change]
   -- | Every linked device's rider, for the live feed.
   LinkedRiders :: Store m (Map Device Rider)
+  -- | The live feed as the log has it, at a time.
+  LoadFeed :: Timestamp -> Store m Feed
+  -- | Write what a live session has taken since the last write.
+  WriteSession :: Session -> Pending -> Store m ()
+  -- | Forget live sessions nobody has heard from for a while.
+  PruneLog :: Timestamp -> Store m ()
+  -- | The went a recorded run adds: its event's id, 0 if there was one.
+  AddWent :: Session -> Store m Int64
 
 makeEffect ''Store

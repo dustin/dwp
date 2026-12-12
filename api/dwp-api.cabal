@@ -44,6 +44,7 @@ library
       Store.Events
       Store.Exports
       Store.Health
+      Store.Live
       Store.Push
       Store.Schema
       Store.SQLite
@@ -156,6 +157,7 @@ executable dwp-api
     , text
     , time
     , transformers
+    , unix
     , uuid
     , vector
     , wai
@@ -170,6 +172,7 @@ test-suite test
       Spec.FeedSpec
       Spec.HandlerSpec
       Spec.JsonSpec
+      Spec.LiveLogSpec
       Spec.SignedSpec
       Spec.StoreEventsSpec
       Spec.World

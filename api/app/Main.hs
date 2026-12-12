@@ -15,9 +15,14 @@ import Effectful (Eff, IOE, runEff)
 import FX.Bus (Bus, runBusQueue)
 import FX.Clock (Clock, runClockIO)
 import FX.Live (FeedHandle, Live, newFeedHandle, runLiveSTM, setRiders)
-import FX.Store (Store, linkedRiders)
-import Live.Effects (observe)
-import Live.Feed (emptyFeed)
+import FX.Store (Store, linkedRiders, loadFeed)
+import API.Units (timestamp)
+import Control.Concurrent (myThreadId, throwTo)
+import Control.Exception (finally)
+import Data.Time (getCurrentTime)
+import Live.Effects (flush, observe)
+import System.Exit (ExitCode (..))
+import System.Posix.Signals (Handler (..), installHandler, sigTERM)
 import Network.Wai.Handler.Warp qualified as Warp
 import Store.Db (Db)
 import Store.SQLite (openStore, runStoreSQLite)
@@ -32,11 +37,16 @@ main = do
   cfg <- loadConfig
   token <- maybe (pure "") (fmap (T.strip . T.pack) . readFile) cfg.tokenFile
   db <- openStore (T.pack cfg.dbPath)
-  -- TODO: rebuild the feed from the live log
-  feed <- newFeedHandle emptyFeed
+  t <- timestamp <$> getCurrentTime
+  -- the feed is in memory; the log is read only here, to rebuild it
+  feed <- newFeedHandle =<< runEff (runStoreSQLite db (loadFeed t))
   outbox <- newTQueueIO
   runner db feed outbox (linkedRiders >>= setRiders)
-  serveAll cfg token outbox feed (runner db feed outbox)
+  -- on SIGTERM, stop serving and write what the feed has taken: an ack
+  -- means it's in memory
+  me <- myThreadId
+  _ <- installHandler sigTERM (Catch (throwTo me ExitSuccess)) Nothing
+  serveAll cfg token outbox feed (runner db feed outbox) `finally` runner db feed outbox (flush feed)
 
 -- | The interpreters, for real.
 runner :: Db -> FeedHandle -> TQueue ApiMessage -> Eff Stack a -> IO a
@@ -56,4 +66,4 @@ serveAll cfg token outbox feed run =
     onCommand kind body = run (handleCommand kind body) >>= either (say . ("mqtt: bad command: " <>)) pure
     link = for_ cfg.mqtt \uri -> runLink uri cfg.mqttClient outbox onCommand say
     backend = for_ cfg.backendListen \(h, p) -> serve h p (middleware backendOnly >> app token)
-    observers = run (observe feed)
+    observers = run (observe say feed)

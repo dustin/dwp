@@ -29,12 +29,12 @@ store module (`Store.*`: its SQL, on the Python server's tables).
 | `FX.Store` | The data, as one effect |
 | `FX.Live` | The live feed as an effect: apply a batch, read the board, wait for change |
 | `Live.Feed` | The live feed itself, pure: sessions, edges, the board, near, ETA |
-| `Live.Effects` | The feed's observers, off the request path: the bot's posts |
+| `Live.Effects` | The feed's observers, off the request path: the bot's posts, the went, the log |
 | `FX.Bus` | Messages to the bot (`dwp/api/*`) |
 | `FX.Clock` | The time, so tests can fix it |
 | `Store.Db`, `Store.Schema` | The SQLite connection, transactions, and the Python server's schema |
 | `Store.SQLite` | `FX.Store` on SQLite |
-| `Store.Events`, `Store.Uploads`, `Store.Exports`, `Store.Health`, `Store.Push`, `Store.State`, `Store.Commands` | Each part's SQL |
+| `Store.Events`, `Store.Uploads`, `Store.Exports`, `Store.Health`, `Store.Push`, `Store.Live`, `Store.State`, `Store.Commands` | Each part's SQL |
 | `Bus.Commands` | A `dwp/bot/*` command: apply it, send the new state, then the result |
 | `Bus.MQTT` | The net-mqtt link: QoS 1, a persistent session, reconnects |
 | `Config` | Settings from the environment (the same names as the hm module's) |
@@ -64,10 +64,9 @@ CI: `.github/workflows/haskell-api.yml`, on changes under `api/`.
 
 In order:
 
-1. The live log behind the feed (write, went, prune, rebuild at startup).
-2. A durable MQTT outbox, and the resync at startup.
-3. `/public/live/stream` (SSE) and the rate limit.
-4. Push notifications (`live/app_push.py`).
+1. A durable MQTT outbox, and the resync at startup.
+2. `/public/live/stream` (SSE) and the rate limit.
+3. Push notifications (`live/app_push.py`).
 
 Then: run it on aws1 on another port, compare it with the Python server, and
 switch haproxy over.

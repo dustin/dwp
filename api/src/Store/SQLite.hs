@@ -18,6 +18,7 @@ import Store.Db
 import Store.Events qualified as Events
 import Store.Exports qualified as Exports
 import Store.Health qualified as Health
+import Store.Live qualified as Live
 import Store.Push qualified as Push
 import Store.Schema (migrate)
 import Store.State qualified as State
@@ -56,3 +57,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   ApplyCommand cmd now -> transaction db \c -> Commands.applyCommand c cmd now
   Resync -> reading db Commands.resync
   LinkedRiders -> reading db Events.linkedRiders
+  LoadFeed now -> reading db \c -> Live.loadFeed c now
+  WriteSession s p -> writing db \c -> Live.writeSession c s p
+  PruneLog now -> writing db \c -> Live.pruneLog c now
+  AddWent s -> writing db \c -> Live.addWent c s

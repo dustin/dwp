@@ -1,47 +1,93 @@
 -- | The observers of the live feed (live/feed.py's Effects): one thread
 -- drains the edges the batches made and, each tick, finds the conditions
--- true of the state (a run gone quiet). The request path never waits on
--- any of it.
+-- true of the state and writes the log behind. The request path never
+-- waits on any of it, so an ack means "in memory"; the log follows within
+-- a tick.
 --
--- Observers now: the bot's posts (started, ended, a message, quiet; never
--- for an escort).
+-- The observers: the bot's posts (started, ended, a message, quiet; never
+-- for an escort), the went a recorded run adds, and the log.
 module Live.Effects
   ( observe
   , tick
+  , flush
+  , pruneEvery
   ) where
 
 import API.Bus (ApiMessage (..))
-import API.Units (timestamp)
-import Control.Concurrent.STM (atomically, flushTQueue, readTQueue, readTVar, registerDelay, stateTVar)
+import API.Units (Timestamp, elapsed, timestamp)
+import Control.Concurrent.STM (atomically, flushTQueue, readTQueue, readTVar, readTVarIO, registerDelay, stateTVar)
 import Control.Concurrent.STM qualified as STM
-import Control.Monad (forever)
+import Control.Exception (SomeException)
+import Control.Monad (when)
+import Data.Foldable (for_)
+import Data.Map.Strict qualified as M
+import Data.Time (NominalDiffTime)
 import Effectful (Eff, IOE, liftIO, (:>))
+import Effectful.Exception (throwIO, try)
 import FX.Bus (Bus, send)
 import FX.Clock (Clock, now)
 import FX.Live (FeedHandle (..))
-import Live.Feed (Edge (..), EdgeKind (..), due, facts)
+import FX.Store (Store, addWent, pruneLog, writeSession)
+import Live.Feed (Edge (..), EdgeKind (..), Feed (..), Session (..), due, facts, markWent, prune, take_, untake)
 
--- | Observe forever, a tick a second.
-observe :: (Bus :> es, Clock :> es, IOE :> es) => FeedHandle -> Eff es ()
-observe h = forever (tick h 1)
+-- | How often the feed and the log forget what's older than they keep.
+pruneEvery :: NominalDiffTime
+pruneEvery = 600
+
+type Observers es = (Store :> es, Bus :> es, Clock :> es, IOE :> es)
+
+-- | Observe forever, a tick a second. A tick that fails is logged, and
+-- the next one finds what it didn't do: went and the log are found again
+-- from the state.
+observe :: Observers es => (String -> IO ()) -> FeedHandle -> Eff es ()
+observe say h = timestamp <$> now >>= loop
+  where
+    loop pruned = try @SomeException (tick h 1 pruned) >>= \case
+      Right p -> loop p
+      Left e -> liftIO (say ("live: observer failed: " <> show e)) >> loop pruned
 
 -- | One turn: wait up to the seconds for an edge, act on every edge
--- queued, then on what's due.
-tick :: (Bus :> es, Clock :> es, IOE :> es) => FeedHandle -> Int -> Eff es ()
-tick h secs = do
+-- queued and on what's due, then write the log (and prune it when
+-- 'pruneEvery' has passed since @pruned@). The time it last pruned.
+tick :: Observers es => FeedHandle -> Int -> Timestamp -> Eff es Timestamp
+tick h secs pruned = do
   waited <- liftIO do
     timeout <- registerDelay (secs * 1_000_000)
     atomically ((pure <$> readTQueue h.edges) `STM.orElse` ([] <$ (readTVar timeout >>= STM.check)))
   rest <- liftIO (atomically (flushTQueue h.edges))
   mapM_ (act h) (waited <> rest)
   t <- timestamp <$> now
-  dueNow <- liftIO (atomically (stateTVar h.feed (due t)))
-  mapM_ (act h) dueNow
+  mapM_ (act h) =<< liftIO (atomically (stateTVar h.feed (due t)))
+  pruneNow <- if elapsed pruned t >= pruneEvery
+    then True <$ (liftIO (atomically (STM.modifyTVar' h.feed (prune t))) >> pruneLog t)
+    else pure False
+  flush h
+  pure (if pruneNow then t else pruned)
+
+-- | Write what's pending. A failed write puts back what it took, so the
+-- next tick tries it again.
+flush :: (Store :> es, IOE :> es) => FeedHandle -> Eff es ()
+flush h = do
+  taken <- liftIO (atomically (stateTVar h.feed take_))
+  write [(sid, s, p) | (sid, Just s, p) <- taken]
+  where
+    write = \case
+      [] -> pure ()
+      all_@((_, s, p) : rest) -> try @SomeException (writeSession s p) >>= \case
+        Right () -> write rest
+        Left e -> do
+          liftIO (atomically (STM.modifyTVar' h.feed (untake [(sid, p') | (sid, _, p') <- all_])))
+          throwIO e
 
 -- | What an edge sets off.
-act :: (Bus :> es, IOE :> es) => FeedHandle -> Edge -> Eff es ()
+act :: Observers es => FeedHandle -> Edge -> Eff es ()
 act h e = case e.kind of
-  WentDue -> pure () -- TODO: the went a recorded run adds (with the live log)
+  WentDue -> do
+    -- once per run: the feed marks it, and the log row has it
+    f <- liftIO (readTVarIO h.feed)
+    for_ (M.lookup e.session f.sessions) \s -> when (s.went == Nothing) do
+      ev <- addWent s
+      liftIO (atomically (STM.modifyTVar' h.feed (markWent e.session ev)))
   DestinationChanged -> pure () -- push reads it from the log
   _ | e.escorting -> pure ()
     | otherwise -> do

@@ -1,0 +1,113 @@
+-- | The live log (live_sessions, live_points, live_messages): written
+-- behind the feed, read only at startup to rebuild it (live/feed.py's
+-- load, persist and went observers), and kept for 'liveKeep'.
+module Store.Live
+  ( loadFeed
+  , writeSession
+  , pruneLog
+  , addWent
+  ) where
+
+import API.Live (Destination (..), Escort (..), LivePoint (..), Replay (..), escortIcon, liveKeep)
+import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..), elapsed, later)
+import Data.Aeson qualified as A
+import Data.ByteString.Lazy qualified as LBS
+import Data.Foldable (for_)
+import Data.Int (Int64)
+import Data.Map.Strict qualified as M
+import Data.Maybe (fromMaybe)
+import Data.Set qualified as S
+import Data.Text (Text)
+import Data.Text.Encoding qualified as TE
+import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
+import Live.Feed (Feed (..), Message (..), Pending (..), Session (..), emptyFeed, finishShown)
+import Store.Db
+import Store.Events (went)
+
+-- | The feed as the log has it: every session heard from within
+-- 'liveKeep' (or with an urgent message that recent), with its points and
+-- messages. A run long gone counts as told quiet already, so a restart
+-- doesn't post about it again. The riders come separately.
+loadFeed :: Conn -> Timestamp -> IO Feed
+loadFeed c now = do
+  rows <- query c
+    "SELECT * FROM live_sessions WHERE coalesce(last, started) >= ?\
+    \ OR EXISTS (SELECT 1 FROM live_messages m WHERE m.session = live_sessions.id AND m.urgent = 1 AND m.received >= ?)"
+    [toField edge, toField edge]
+  sessions <- traverse session rows
+  pure emptyFeed
+    { sessions = M.fromList [(s.id, s) | s <- sessions]
+    , quiet = S.fromList [s.id | s <- sessions, Nothing <- [s.ended], Just l <- [s.last], elapsed l now >= finishShown]
+    }
+  where
+    edge = later (negate liveKeep) now
+    session r = do
+      points <- map pointOf <$> query c "SELECT t, lat, lon, spd, hr FROM live_points WHERE session = ? ORDER BY t" [toField sid]
+      messages <- map messageOf <$> query c "SELECT * FROM live_messages WHERE session = ? AND received >= ?" [toField sid, toField edge]
+      pure
+        Session
+          { id = sid, device = col "person" r, rider = col "rider" r, spot = col "spot" r, started = col "started" r
+          , last = col "last" r, ended = col "ended" r, went = col "went" r
+          , replay = Replay <$> col "replay_of" r <*> col "replay_started" r
+          , foil = col "foil" r, board = col "board" r
+          , destination = case (col "dest" r, col "dest_lat" r, col "dest_lon" r) of
+              (name, Just lat, Just lon) -> Just (Destination name (Latitude lat) (Longitude lon))
+              _ -> Nothing
+          , destSeq = col "dest_seq" r, destAt = col "dest_at" r
+          , escort = escortOf <$> col "escort" r <*> pure (col "escort_label" r) <*> pure (col "escort_for" r)
+          , points = M.fromList [(p.t, (p, 0)) | p <- points]
+          , messages = M.fromList [(m.id, m) | m <- messages]
+          }
+      where
+        sid = col "id" r :: Text
+    pointOf r = LivePoint (col "t" r) (Latitude (col "lat" r)) (Longitude (col "lon" r)) (Speed <$> col "spd" r) (col "hr" r)
+    messageOf r = Message (col "id" r) (col "t" r) (col "text" r) (col "urgent" r) (col "received" r)
+    -- an old row's icon column says "escort"
+    escortOf icon label for =
+      Escort (if icon == "escort" then escortIcon else icon) label (fromMaybe [] (for >>= A.decodeStrict . TE.encodeUtf8))
+
+-- | Write what a session has taken: its row as it stands, and the points
+-- and messages new since the last write. Repeatable: the keys are the
+-- ones the feed deduped on.
+writeSession :: Conn -> Session -> Pending -> IO ()
+writeSession c s p = do
+  execute c
+    "INSERT OR REPLACE INTO live_sessions(id, person, rider, spot, started, last, ended, went, replay_of, replay_started,\
+    \ foil, board, dest, dest_lat, dest_lon, dest_seq, dest_at, escort, escort_label, escort_for)\
+    \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    [ toField s.id, toField s.device, toField s.rider, toField s.spot, toField s.started, toField s.last, toField s.ended
+    , toField s.went, toField ((.of_) <$> s.replay), toField ((.started) <$> s.replay), toField s.foil, toField s.board
+    , toField (s.destination >>= (.name)), toField (latOf <$> s.destination), toField (lonOf <$> s.destination)
+    , toField s.destSeq, toField s.destAt, toField ((.icon) <$> s.escort), toField (s.escort >>= (.label))
+    , toField (TE.decodeUtf8 . LBS.toStrict . A.encode . (.for) <$> s.escort) ]
+  for_ (M.elems p.newPoints) \pt -> execute c
+    "INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr) VALUES (?, ?, ?, ?, ?, ?)"
+    [toField s.id, toField pt.t, toField (unLat pt.lat), toField (unLon pt.lon), toField (unSpeed <$> pt.spd), toField pt.hr]
+  for_ (M.elems p.newMessages) \m -> execute c
+    "INSERT OR IGNORE INTO live_messages(session, id, t, text, urgent, received) VALUES (?, ?, ?, ?, ?, ?)"
+    [toField s.id, toField m.id, toField m.t, toField m.text, toField m.urgent, toField m.received]
+  where
+    latOf d = unLat d.lat
+    lonOf d = unLon d.lon
+    unLat (Latitude x) = x
+    unLon (Longitude x) = x
+    unSpeed (Speed x) = x
+
+-- | Forget sessions nobody has heard from for 'liveKeep'.
+pruneLog :: Conn -> Timestamp -> IO ()
+pruneLog c now = do
+  gone <- map (col "id") <$> query c "SELECT id FROM live_sessions WHERE coalesce(last, started) < ?" [toField (later (negate liveKeep) now)]
+  for_ (gone :: [Text]) \sid -> do
+    execute c "DELETE FROM live_points WHERE session = ?" [toField sid]
+    execute c "DELETE FROM live_messages WHERE session = ?" [toField sid]
+    execute c "DELETE FROM live_sessions WHERE id = ?" [toField sid]
+
+-- | The went a recorded run adds to the run events: its id, or 0 when the
+-- rider's group already went to that run.
+addWent :: Conn -> Session -> IO Int64
+addWent c s = do
+  ev <- went c s.device (fromMaybe "" s.spot) s.started (posixSecondsToUTCTime (realToFrac (stamp s.started)))
+  execute c "UPDATE live_sessions SET went = ? WHERE id = ?" [toField (fromMaybe 0 ev), toField s.id]
+  pure (fromMaybe 0 ev)
+  where
+    stamp (Timestamp x) = x

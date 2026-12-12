@@ -45,8 +45,10 @@ import Data.Text.Encoding qualified as TE
 import Data.Time (UTCTime (..), fromGregorian)
 import Effectful (Eff, IOE, runEff)
 import FX.Bus (Bus, runBusMemory)
-import FX.Clock (Clock, runClockFixed)
+import FX.Clock (Clock, now, runClockFixed)
 import FX.Live (FeedHandle, Live, newFeedHandle, runLiveSTM)
+import API.Units (timestamp)
+import Control.Monad (void)
 import Live.Effects (tick)
 import Live.Feed (emptyFeed)
 import FX.Store (Store)
@@ -92,8 +94,9 @@ runIn :: World -> Eff Stack a -> IO a
 runIn (World _ _ _ _ _ r) = r
 
 -- | One turn of the live feed's observers, without waiting.
+-- (No prune: it last pruned now.)
 observeOnce :: World -> IO ()
-observeOnce w = runIn w (tick w.feed 0)
+observeOnce w = runIn w (now >>= void . tick w.feed 0 . timestamp)
 
 -- | What went to the bot, oldest first.
 sentMessages :: World -> IO [ApiMessage]
