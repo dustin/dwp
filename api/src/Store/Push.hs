@@ -26,27 +26,29 @@ import Data.Foldable (for_, foldl')
 import Data.Int (Int64)
 import Data.List (sort)
 import Data.Map.Strict qualified as M
-import Data.Maybe (fromMaybe, isJust, isNothing, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
+import Data.Traversable (for)
 import Data.Time (Day, addUTCTime, defaultTimeLocale, localTimeToUTC, nominalDay, parseTimeM, showGregorian)
 import Database.SQLite3 (SQLData)
 import Live.Feed (Eta (..), Message (..), Session (..), active, etaOf, etaOver)
 import Push.Notice
 import Store.Db
+import Store.Events (group)
 import Store.Exports (markNotified, unnotified)
 import Store.Live (messageOf, sessionRow, withPoints)
 
--- | Store (or drop) a device's registration. An arriving ask that changed
--- can fire again; the same one sent again keeps what it used.
-register :: Conn -> Device -> Registration -> Timestamp -> IO ()
-register c who reg now = case reg of
-  Unregister -> do
-    execute c "DELETE FROM push_devices WHERE person = ?" [toField who]
-    execute c "DELETE FROM push_arrivals WHERE person = ?" [toField who]
-  Register {target = t, riders, started, ended, messages, help, replays, guests, going, arriving} -> do
-    execute c
+-- | Store (or drop) a device's registration, apply its changes to its
+-- group's asks, and answer what the group asks now. A change replaces what
+-- any device in the group asked about that rider; a time asked again keeps
+-- what it used today. Today-only asks from past days go.
+register :: Conn -> Device -> Registration -> [Ask] -> Timestamp -> IO [Ask]
+register c who reg changes now = do
+  case reg of
+    Unregister -> execute c "DELETE FROM push_devices WHERE person = ?" [toField who]
+    Register {target = t, riders, started, ended, messages, help, replays, guests, going} -> execute c
       "INSERT INTO push_devices(person, platform, app, token, riders, started, ended, updated, replays,\
       \ messages, help, guests, arriving, going) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)\
       \ ON CONFLICT(person) DO UPDATE SET\
@@ -57,14 +59,32 @@ register c who reg now = case reg of
       [ toField who, toField (platformText t.platform), toField t.app, toField t.token
       , toField (TE.decodeUtf8 . LBS.toStrict . A.encode <$> riders), toField started, toField ended, toField now
       , toField replays, toField messages, toField help, toField guests, toField going ]
-    execute c
-      ("DELETE FROM push_arrivals WHERE person = ? AND rider NOT IN (" <> T.intercalate "," ("?" <$ arriving) <> ")")
-      (toField who : map (toField . (.rider)) arriving)
-    for_ arriving \a -> execute c
-      "INSERT INTO push_arrivals(person, rider, minutes, day) VALUES (?, ?, ?, ?)\
-      \ ON CONFLICT(person, rider) DO UPDATE SET minutes = excluded.minutes, day = excluded.day,\
-      \ fired = CASE WHEN minutes = excluded.minutes AND day IS excluded.day THEN fired END"
-      [toField who, toField a.rider, toField a.minutes, toField (T.pack . showGregorian <$> a.day)]
+  execute c "DELETE FROM push_asks WHERE day < ?" [toField (dayText (hstDay (utcTime now)))]
+  devices <- group c who
+  for_ changes (change devices)
+  asksOf c devices
+  where
+    change devices a = do
+      used <- query c
+        ("SELECT minutes, fired FROM push_asks WHERE rider = ? AND day IS ? AND fired IS NOT NULL AND person IN (" <> marks devices <> ")")
+        ([toField a.rider, toField day] <> map toField devices)
+      execute c ("DELETE FROM push_asks WHERE rider = ? AND person IN (" <> marks devices <> ")")
+        (toField a.rider : map toField devices)
+      for_ a.minutes \m -> execute c
+        "INSERT INTO push_asks(person, rider, minutes, day, fired) VALUES (?, ?, ?, ?, ?)"
+        [toField who, toField a.rider, toField m, toField day, toField (lookup m [(col "minutes" r, col "fired" r) | r <- used] :: Maybe Text)]
+      where
+        day = dayText <$> a.day
+
+-- | What a group asks, a rider at a time.
+asksOf :: Conn -> [Device] -> IO [Ask]
+asksOf c devices = do
+  rows <- query c
+    ("SELECT rider, minutes, day FROM push_asks WHERE person IN (" <> marks devices <> ") ORDER BY rider, day, minutes DESC")
+    (map toField devices)
+  pure (M.foldrWithKey (\(rider, day) ms -> (Ask {rider, minutes = ms, day = day >>= dayOf} :)) [] (M.fromListWith (flip (<>)) (map key rows)))
+  where
+    key r = ((col "rider" r, col "day" r), [col "minutes" r])
 
 -- * What's due
 
@@ -177,7 +197,7 @@ nearlyThere c now = do
     today = hstDay (utcTime now)
     each s = do
       asked <- map (col "minutes") <$> query c
-        "SELECT DISTINCT minutes FROM push_arrivals WHERE rider = ? AND (day IS NULL OR\
+        "SELECT DISTINCT minutes FROM push_asks WHERE rider = ? AND (day IS NULL OR\
         \ (day = ? AND fired IS NULL)) ORDER BY 1"
         [toField s.rider, toField (T.pack (showGregorian today))]
       if null asked then pure [] else do
@@ -289,15 +309,16 @@ nextPushDue c now = do
 
 -- * Who hears it
 
--- | Every registered device, with its rider and its arriving asks.
+-- | Every registered device, with its rider and its group's arriving asks.
 pushDevices :: Conn -> IO [PushDevice]
 pushDevices c = do
-  asks <- M.fromListWith (flip (<>)) . map (\r -> (col "person" r :: Device, [askOf r])) <$> query c "SELECT * FROM push_arrivals" []
+  asks <- M.fromListWith (flip (<>)) . map (\r -> (col "person" r :: Device, [askOf r])) <$> query c "SELECT * FROM push_asks" []
   rows <- query c "SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN people p USING (person)" []
-  pure (mapMaybe (deviceOf asks) rows)
+  catMaybes <$> for rows \r -> do
+    devices <- group c (col "person" r)
+    pure (deviceOf (concatMap (\d -> M.findWithDefault [] d asks) devices) r)
   where
     askOf r = AskRow {rider = col "rider" r, minutes = col "minutes" r, day = col "day" r >>= dayOf, fired = col "fired" r >>= dayOf}
-    dayOf = parseTimeM False defaultTimeLocale "%Y-%m-%d" . T.unpack
     deviceOf asks r = do
       platform <- parsePlatform (col "platform" r)
       pure PushDevice
@@ -307,19 +328,22 @@ pushDevices c = do
         , started = col "started" r, ended = col "ended" r, messages = col "messages" r, help = col "help" r
         , replays = col "replays" r, guests = col "guests" r, going = col "going" r
         , own = col "own" r
-        , asks = M.findWithDefault [] (col "person" r) asks }
+        , asks }
 
 -- | A token the push service says is gone.
 dropDevice :: Conn -> Device -> Text -> IO ()
 dropDevice c who token = execute c "DELETE FROM push_devices WHERE person = ? AND token = ?" [toField who, toField token]
 
--- | A today-only arriving ask is used, whatever the send did.
-fireArrival :: Conn -> Device -> Rider -> Day -> IO ()
-fireArrival c who rider day =
-  execute c "UPDATE push_arrivals SET fired = ? WHERE person = ? AND rider = ? AND day = ?"
-    [toField d, toField who, toField rider, toField d]
+-- | A today-only arriving ask is used, whatever the send did: that rider
+-- and time, for the device's whole group.
+fireArrival :: Conn -> Device -> Rider -> Int -> Day -> IO ()
+fireArrival c who rider minutes day = do
+  devices <- group c who
+  execute c
+    ("UPDATE push_asks SET fired = ? WHERE rider = ? AND minutes = ? AND day = ? AND person IN (" <> marks devices <> ")")
+    ([toField d, toField rider, toField minutes, toField d] <> map toField devices)
   where
-    d = T.pack (showGregorian day)
+    d = dayText day
 
 -- | Handled: sent to this many devices (0: skipped).
 markPushed :: Conn -> Notice -> Int -> Timestamp -> IO ()
@@ -354,3 +378,9 @@ riderText (Rider r) = r
 
 deviceText :: Device -> Text
 deviceText (Device d) = d
+
+dayText :: Day -> Text
+dayText = T.pack . showGregorian
+
+dayOf :: Text -> Maybe Day
+dayOf = parseTimeM False defaultTimeLocale "%Y-%m-%d" . T.unpack

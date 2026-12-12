@@ -115,7 +115,7 @@ noticeKind = \case
   Arriving {} -> "arriving"
   Plan p -> if p.going then "going" else "not-going"
 
--- | A push_devices row, with the rider it's linked to and its arriving asks.
+-- | A push_devices row, with the rider it's linked to and its group's arriving asks.
 data PushDevice = PushDevice
   { device :: Device
   , target :: Target
@@ -131,7 +131,7 @@ data PushDevice = PushDevice
   , asks :: [AskRow]
   }
 
--- | A push_arrivals row: a today-only ask (day) is used once fired.
+-- | A push_asks row: a today-only ask (day) is used once fired.
 data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired :: Maybe Day}
 
 -- | Whether a device asked for this: never the

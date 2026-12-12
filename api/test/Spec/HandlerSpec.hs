@@ -254,14 +254,14 @@ spec = do
       bad <- signedPost w secretA "/app/health-extras" [("workouts", toJSONList [object ["id" .= ("W-0000002" :: Text), "start" .= ("2026-12-01T08:00:00" :: Text)]])]
       at ["error"] (jsonBody bad) `shouldBe` Just (String "start needs an offset")
 
-    it "registers for push, and drops a device with nothing switched on" do
+    it "registers for push, and drops a device with no token" do
       w <- newWorld
       r <- signedPost w secretA "/app/push"
         [ ("platform", "apns"), ("app", "pro.downwind.app"), ("token", "ABCDEF0123"), ("started", Bool True)
         , ("riders", toJSONList ["Walter", "dustin", "walter"])
-        , ("arriving", toJSONList [object ["rider" .= ("Walter" :: Text), "minutes" .= (10 :: Int), "every" .= True]]) ]
+        , ("ask", toJSONList [object ["rider" .= ("Walter" :: Text), "minutes" .= [10 :: Int], "every" .= True]]) ]
       at ["riders"] (jsonBody r) `shouldBe` Just (toJSONList ["dustin", "walter"])
-      at ["arriving"] (jsonBody r) `shouldBe` Just (toJSONList [object ["rider" .= ("walter" :: Text), "minutes" .= (10 :: Int), "day" .= Null]])
+      at ["arriving"] (jsonBody r) `shouldBe` Just (toJSONList [object ["rider" .= ("walter" :: Text), "minutes" .= [10 :: Int], "day" .= Null]])
       at ["help"] (jsonBody r) `shouldBe` Just (Bool True)
       at ["state", "account"] (jsonBody r) `shouldBe` Just (object [])
       r2 <- signedPost w secretA "/app/push" [("token", Null)]

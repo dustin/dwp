@@ -4,12 +4,14 @@ module Store.Schema
   ( migrate
   ) where
 
+import Control.Monad (unless)
 import Data.Foldable (for_)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Store.Db (Conn, script, tableColumns)
 
--- | Create what's missing, add the columns older files lack.
+-- | Create what's missing, add the columns older files lack, and move
+-- tables that were replaced.
 migrate :: Conn -> IO ()
 migrate c = do
   script c (T.unlines tables)
@@ -17,6 +19,17 @@ migrate c = do
     have <- tableColumns c table
     for_ [new | new@(name, _) <- cols, name `notElem` have] \(name, kind) ->
       script c ("ALTER TABLE " <> table <> " ADD COLUMN " <> name <> " " <> kind)
+  for_ replaced \(old, move) -> do
+    have <- tableColumns c old
+    unless (null have) (script c (move <> "; DROP TABLE " <> old))
+
+-- | Tables that were replaced, and how their rows move to the new one.
+replaced :: [(Text, Text)]
+replaced =
+  [ ( "push_arrivals" -- one time per device and rider, until 2026-12
+    , "INSERT OR IGNORE INTO push_asks(person, rider, minutes, day, fired)\
+      \ SELECT person, rider, minutes, day, fired FROM push_arrivals" )
+  ]
 
 tables :: [Text]
 tables =
@@ -106,13 +119,13 @@ tables =
   , "  arriving INTEGER NOT NULL DEFAULT 0,     -- minutes: a rider that close to their destination (0: off)"
   , "  going INTEGER NOT NULL DEFAULT 0         -- 1: riders saying they're going to a run"
   , ");"
-  , "CREATE TABLE IF NOT EXISTS push_arrivals(  -- \"tell me when they're close\" (dwp #75), one per device and rider"
-  , "  person TEXT NOT NULL,                    -- the device asking (push_devices.person)"
+  , "CREATE TABLE IF NOT EXISTS push_asks(     -- \"tell me when they're close\" (dwp #75): a device's group asks"
+  , "  person TEXT NOT NULL,                    -- the device that asked (its group shares the ask)"
   , "  rider TEXT NOT NULL,"
-  , "  minutes INTEGER NOT NULL,"
+  , "  minutes INTEGER NOT NULL,                -- one row per time asked for"
   , "  day TEXT,                                -- HST date a today-only request is for; null: every run"
   , "  fired TEXT,                              -- HST date a today-only request was used"
-  , "  PRIMARY KEY(person, rider)"
+  , "  PRIMARY KEY(person, rider, minutes)"
   , ") WITHOUT ROWID;"
   , "CREATE TABLE IF NOT EXISTS push_sent(      -- each (session, kind) is handled once"
   , "  session TEXT NOT NULL,                   -- a live session, or plan:<run>:<rider or device>"

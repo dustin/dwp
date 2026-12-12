@@ -51,7 +51,7 @@ import API.Counts (Latest)
 import API.Events (DeviceRow, EventBatch, StoredEvent)
 import API.Exports (ExportRow)
 import API.Health (WorkoutReq, WorkoutRow)
-import API.Push (Registration, Target)
+import API.Push (Ask, Registration, Target)
 import API.State (DeviceState)
 import API.Types (Device, Rider)
 import API.Units (Timestamp)
@@ -88,7 +88,9 @@ data Store :: Effect where
   RequestExport :: Device -> Check (Maybe Target) -> UTCTime -> Store m (Check ExportRow)
   -- | The workouts as checked: the ids stored.
   StoreWorkouts :: Device -> Check [WorkoutReq] -> UTCTime -> Store m (Check [Text])
-  RegisterPush :: Device -> Registration -> UTCTime -> Store m ()
+  -- | A registration and changes to the device's group's arriving asks:
+  -- what the group asks now.
+  RegisterPush :: Device -> Registration -> [Ask] -> UTCTime -> Store m [Ask]
   -- | Events after an id, workouts after a seq, at most so many of each.
   Sync :: Int -> Int -> Int -> UTCTime -> Store m SyncPage
   -- | Devices heard from or changed since a time (everyone for Nothing).
@@ -117,8 +119,8 @@ data Store :: Effect where
   PushDevices :: Store m [PushDevice]
   -- | A device whose token the push service says is gone.
   DropDevice :: Device -> Text -> Store m ()
-  -- | A today-only arriving ask, used.
-  FireArrival :: Device -> Rider -> Day -> Store m ()
+  -- | A today-only arriving ask (that rider and time), used.
+  FireArrival :: Device -> Rider -> Int -> Day -> Store m ()
   -- | A notification handled, and how many devices it went to.
   MarkPushed :: Notice -> Int -> Timestamp -> Store m ()
   -- | Forget notifications handled long ago.

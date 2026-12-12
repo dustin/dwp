@@ -13,6 +13,7 @@ module API.Push
   , Registration (..)
   , Ask (..)
   , parseRegistration
+  , parseAskChanges
   , registrationReply
   , maxBody
   ) where
@@ -23,6 +24,7 @@ import Control.Monad ((>=>))
 import Data.Char (isAlphaNum, isAscii)
 import Data.Containers.ListUtils (nubOrdOn)
 import Data.List (sortOn)
+import Data.Ord (Down (..))
 import Data.Maybe (fromMaybe)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -32,10 +34,11 @@ import Data.Time (Day, defaultTimeLocale, parseTimeM, showGregorian)
 maxBody :: Int
 maxBody = 8 * 1024
 
-maxRiders, maxAsks, maxArriving :: Int
+maxRiders, maxAsks, maxArriving, maxTimes :: Int
 maxRiders = 50
 maxAsks = 50
 maxArriving = 120
+maxTimes = 10
 
 -- * Where an alert goes
 
@@ -75,16 +78,21 @@ pushTarget o = do
 
 -- * A registration
 
--- | "Tell me when this rider is nearly there": @day@ is the HST day a
--- today-only ask is for, Nothing for every run.
-data Ask = Ask {rider :: Text, minutes :: Int, day :: Maybe Day}
+-- | "Tell me when this rider is nearly there", at each of these minutes
+-- from their destination (largest first): @day@ is the HST day a
+-- today-only ask is for, Nothing for every run. Asks belong to the
+-- device's group (its rider's devices, or its phone and that phone's
+-- watches), so asking on the watch or the phone does the same. As a
+-- change, no minutes stops asking about the rider.
+data Ask = Ask {rider :: Text, minutes :: [Int], day :: Maybe Day}
   deriving stock (Eq, Show)
 
 instance ToJSON Ask where
   toJSON a = object ["rider" .= a.rider, "minutes" .= a.minutes, "day" .= fmap showGregorian a.day]
 
--- | What a device asked for. With no token, or nothing switched on, it's
--- dropped.
+-- | Where a device's alerts go and which switches it has on. With no
+-- token it's dropped. One with every switch off stays: its group's
+-- arriving asks still reach it.
 data Registration
   = Unregister
   | Register
@@ -97,22 +105,21 @@ data Registration
       , replays :: Bool
       , guests :: Bool
       , going :: Bool
-      , arriving :: [Ask]
       }
   deriving stock (Eq, Show)
 
--- | A signed @POST /app/push@ body, checked in the Python server's order.
+-- | A signed @POST /app/push@ body's registration. (Its @ask@ changes are
+-- 'parseAskChanges'; an old app's @arriving@ list is ignored.)
 parseRegistration :: Object -> Check Registration
-parseRegistration o = do
-  asks <- parseAsks (field "arriving" o)
-  if field "token" o == Nothing || not (or [started, ended, messages, help, going, not (null asks)])
+parseRegistration o =
+  if field "token" o == Nothing
     then Right Unregister
     else do
       t <- pushTarget o
       riders <- parseRiders
       pure Register
         { target = t, riders, started, ended, messages, help
-        , replays = isTrue (field "replays" o), guests = isTrue (field "guests" o), going, arriving = asks }
+        , replays = isTrue (field "replays" o), guests = isTrue (field "guests" o), going }
   where
     started = isTrue (field "started" o)
     ended = isTrue (field "ended" o)
@@ -128,36 +135,41 @@ parseRegistration o = do
             ("riders is \"all\" or a list of at most " <> T.pack (show maxRiders) <> " names")
             (v >>= asList >>= keep ((<= maxRiders) . length) >>= traverse (asText >=> keep (\r -> T.length r > 0 && T.length r <= 20)))
 
--- | The arriving asks, one per rider (the last wins), by rider. A number
--- (the old app's one setting for everyone) counts as none.
-parseAsks :: Maybe Value -> Check [Ask]
-parseAsks = \case
+-- | A body's @ask@: changes to the group's asks, one per rider (the last
+-- wins), each @{rider, minutes: [..], every}@ or with @day@ for today
+-- only; @minutes: []@ stops asking about the rider.
+parseAskChanges :: Object -> Check [Ask]
+parseAskChanges o = case field "ask" o of
   Nothing -> Right []
-  Just v | Just _ <- asInt v -> Right []
   Just v -> do
-    xs <- orRefuse ("arriving is a list of at most " <> T.pack (show maxAsks) <> " {rider, minutes, every}")
+    xs <- orRefuse ("ask is a list of at most " <> tshow maxAsks <> " {rider, minutes, every}")
       (asList v >>= keep ((<= maxAsks) . length))
     asks <- traverse ask xs
     pure (sortOn (.rider) (reverse (nubOrdOn (.rider) (reverse asks))))
   where
     ask v = askOf (fromMaybe mempty (asObject v))
-    askOf o = do
-      rider <- orRefuse each (field "rider" o >>= asText >>= keep (\r -> T.length r > 0 && T.length r <= 40))
-      minutes <- orRefuse each (field "minutes" o >>= asInt >>= keep (\m -> m > 0 && m <= maxArriving))
-      day <- if isTrue (field "every" o) then Right Nothing else traverse dayOf (field "day" o)
-      pure Ask {rider = T.toLower rider, minutes, day}
-    each = "each arriving is {rider, minutes (1 to " <> T.pack (show maxArriving) <> "), every}"
-    dayOf d = orRefuse "a today-only arriving has its day, YYYY-MM-DD"
+    askOf a = do
+      rider <- orRefuse each (field "rider" a >>= asText >>= keep (\r -> T.length r > 0 && T.length r <= 40))
+      minutes <- orRefuse each (field "minutes" a >>= asList >>= keep ((<= maxTimes) . length) >>= traverse minute)
+      day <- if isTrue (field "every" a) then Right Nothing else traverse dayOf (field "day" a)
+      pure Ask {rider = T.toLower rider, minutes = sortOn Down (Set.toList (Set.fromList minutes)), day}
+    minute = asInt >=> keep (\m -> m > 0 && m <= maxArriving)
+    each = "each ask is {rider, minutes (up to " <> tshow maxTimes <> ", each 1 to " <> tshow maxArriving <> "), every}"
+    dayOf d = orRefuse "a today-only ask has its day, YYYY-MM-DD"
       (asText d >>= parseTimeM False defaultTimeLocale "%Y-%-m-%-d" . T.unpack)
 
--- | What @POST /app/push@ answers: the registration as stored.
-registrationReply :: Registration -> Value
-registrationReply = \case
-  Unregister -> reply Null False False False False False False ([] :: [Ask]) False
-  Register {riders, started, ended, messages, help, replays, guests, arriving, going} ->
-    reply (maybe (String "all") toJSON riders) started ended messages help replays guests arriving going
+-- | What @POST /app/push@ answers: the registration as stored, and what
+-- the device's group asks now.
+registrationReply :: Registration -> [Ask] -> Value
+registrationReply reg arriving = case reg of
+  Unregister -> reply Null False False False False False False False
+  Register {riders, started, ended, messages, help, replays, guests, going} ->
+    reply (maybe (String "all") toJSON riders) started ended messages help replays guests going
   where
-    reply riders started ended messages help replays guests arriving going = object
+    reply riders started ended messages help replays guests going = object
       [ "ok" .= True, "riders" .= riders, "started" .= started, "ended" .= ended
       , "messages" .= messages, "help" .= help, "replays" .= replays, "guests" .= guests
       , "arriving" .= arriving, "going" .= going ]
+
+tshow :: Show a => a -> Text
+tshow = T.pack . show

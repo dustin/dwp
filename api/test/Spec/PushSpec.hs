@@ -90,6 +90,20 @@ spec = do
             _ -> False
         _ -> expectationFailure "one alert"
 
+  describe "nearly there asks" do
+    it "shares a group's asks: asking on the watch is asking on the phone" do
+      w <- newWorld
+      walter w secretA
+      walter w secretB
+      r <- signedPost w secretA "/app/push" (target <> [("ask", asking [20, 10])])
+      at ["arriving"] (jsonBody r) `shouldBe` Just (toJSONList [dustin [20, 10]])
+      r2 <- signedPost w secretB "/app/push" target
+      at ["arriving"] (jsonBody r2) `shouldBe` Just (toJSONList [dustin [20, 10]])
+      map (\d -> length d.asks) <$> runIn w pushDevices `shouldReturn` [2, 2]
+      r3 <- signedPost w secretB "/app/push" (target <> [("ask", asking [])])
+      at ["arriving"] (jsonBody r3) `shouldBe` Just (toJSONList ([] :: [Value]))
+      map (\d -> length d.asks) <$> runIn w pushDevices `shouldReturn` [0, 0]
+
   describe "devices" do
     it "drops a device whose token is gone" do
       w <- newWorld
@@ -148,6 +162,9 @@ spec = do
         _ -> expectationFailure (T.unpack jwt)
   where
     fan = BS.pack [200 .. 231]
+    target = [("platform", "apns"), ("app", "pro.downwind.app"), ("token", String (T.replicate 32 "cd"))]
+    asking ms = toJSONList [object ["rider" .= ("dustin" :: Text), "minutes" .= (ms :: [Int]), "every" .= True]]
+    dustin ms = object ["rider" .= ("dustin" :: Text), "minutes" .= (ms :: [Int]), "day" .= Null]
     now0 = timestamp t0
     body status message details = BS.toStrict (encode (object ["error" .= object ["status" .= (status :: Text), "message" .= (message :: Text), "details" .= (details :: [Value])]]))
 

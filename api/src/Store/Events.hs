@@ -251,7 +251,7 @@ change c prefix action rider note now
       execute c "DELETE FROM people WHERE person = ?" [toField who]
       execute c "UPDATE people SET vouched_by = NULL, rider = NULL, changed = ? WHERE vouched_by = ?" [toField at, toField who]
       execute c "DELETE FROM push_devices WHERE person = ?" [toField who]
-      execute c "DELETE FROM push_arrivals WHERE person = ?" [toField who]
+      execute c "DELETE FROM push_asks WHERE person = ?" [toField who]
     pyQuote t = "'" <> t <> "'"
 
 -- * Reads

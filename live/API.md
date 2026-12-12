@@ -63,7 +63,7 @@ state: {
 | `POST /app/live` | `{key, session, spot, started, points: [{t, lat, lon, spd, hr}], messages?, foil?, board?, destination?, escort?, near?, ended?}` | `{last, messages?: [ids stored], near?: {now, riders, escorts}}` | memory |
 | `POST /app/uploads` *linked* | `{key, id (UUID), name, foil, board, source?, gpx (base64)}` | `{upload}` | disk |
 | `POST /app/uploads/gear` *linked* | `{key, id, foil, board}` | `{upload}` | disk |
-| `POST /app/push` | `{key, platform, app, token, riders, started, ended, messages, help, replays, guests, arriving, going}` (see `api/src/API/Push.hs`) | the switches as stored | disk |
+| `POST /app/push` | `{key, platform, app, token, riders, started, ended, messages, help, replays, guests, going, ask}`; `ask` = changes `[{rider, minutes: [..], every \| day}]` to the asks the device's group (its rider's devices, or its phone and that phone's watches) shares, `minutes: []` stops (see `api/src/API/Push.hs`) | the switches as stored, and `arriving`: what the group asks now | disk |
 | `POST /app/exports` *linked* | `{key, platform?, app?, token?}` | `{export}` | disk |
 | `POST /app/health-extras` *linked* | `{key, workouts: [{id, start, end, source, extras}]}` (see `api/src/API/Health.hs`) | `{stored}` | disk |
 

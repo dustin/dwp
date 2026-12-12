@@ -6,7 +6,7 @@ import API.Events (Account (..), AccountStatus (..), DeviceRow (..))
 import API.Exports (ExportRow (..), ExportState (..), ExportView (..))
 import API.Health (WorkoutReq (..), parseWorkouts)
 import API.Live (LivePoint (..))
-import API.Push (Registration (..), parseRegistration)
+import API.Push (Ask (..), Registration (..), parseAskChanges, parseRegistration)
 import API.State (DeviceState (..))
 import API.Types
 import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..))
@@ -69,21 +69,31 @@ spec = do
         ["id" .= ("m1" :: Text), "export" .= object ["id" .= ("e1" :: Text), "rider" .= ("walter" :: Text), "state" .= ("done" :: Text), "requested" .= (10 :: Int), "taken" .= Null]]
 
   describe "push registrations" do
-    it "drops a device with no token, or with everything off" do
+    it "drops a device with no token, and keeps one with everything off" do
       parseRegistration (obj []) `shouldBe` Right Unregister
-      parseRegistration (obj [("token", "abcdef0123"), ("help", Bool False)]) `shouldBe` Right Unregister
+      parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app"), ("help", Bool False)])
+        `shouldSatisfy` \case
+          Right Register {} -> True
+          _ -> False
     it "checks the target and the asks in Python's order" do
       refusal (parseRegistration (obj [("token", "abc"), ("platform", "apns"), ("app", "pro.downwind.app")])) `shouldBe` Just "token is the push token as hex"
       refusal (parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "other")])) `shouldBe` Just "app is one of pro.downwind.app, pro.downwind.app.watch"
-      refusal (parseRegistration (obj [("arriving", toJSON [object ["rider" .= ("walter" :: Text), "minutes" .= (500 :: Int)]])]))
-        `shouldBe` Just "each arriving is {rider, minutes (1 to 120), every}"
-      refusal (parseRegistration (obj [("arriving", toJSON [object ["rider" .= ("walter" :: Text), "minutes" .= (5 :: Int), "day" .= ("today" :: Text)]])]))
-        `shouldBe` Just "a today-only arriving has its day, YYYY-MM-DD"
       refusal (parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app"), ("riders", Null)]))
         `shouldBe` Just "riders is \"all\" or a list of at most 50 names"
     it "keeps an FCM token's case, and lowers an APNs one" do
       ((.target) <$> parseRegistration (obj [("token", "AbC:d-e_f"), ("platform", "fcm"), ("app", "pro.downwind.app")])) `shouldSatisfy` isRight
       parseRegistration (obj [("arriving", Number 30)]) `shouldBe` Right Unregister
+    it "takes ask changes: several times each, largest first, the last per rider" do
+      parseAskChanges (obj [("ask", toJSON
+        [ object ["rider" .= ("Walter" :: Text), "minutes" .= [5, 20, 10, 20 :: Int], "every" .= True]
+        , object ["rider" .= ("dustin" :: Text), "minutes" .= [15 :: Int], "day" .= ("2026-12-12" :: Text)]
+        , object ["rider" .= ("dustin" :: Text), "minutes" .= ([] :: [Int]), "every" .= True] ])])
+        `shouldBe` Right [Ask "dustin" [] Nothing, Ask "walter" [20, 10, 5] Nothing]
+      parseAskChanges (obj []) `shouldBe` Right []
+      refusal (parseAskChanges (obj [("ask", toJSON [object ["rider" .= ("walter" :: Text), "minutes" .= [500 :: Int]]])]))
+        `shouldBe` Just "each ask is {rider, minutes (up to 10, each 1 to 120), every}"
+      refusal (parseAskChanges (obj [("ask", toJSON [object ["rider" .= ("walter" :: Text), "minutes" .= [5 :: Int], "day" .= ("today" :: Text)]])]))
+        `shouldBe` Just "a today-only ask has its day, YYYY-MM-DD"
 
   describe "health extras" do
     it "keeps the known extras, in range, and the times as written" do

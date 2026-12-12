@@ -22,7 +22,7 @@ import API.Health (parseWorkouts)
 import API.Health qualified as Health
 import API.Live (Destination (..), LiveBatch (..), LivePoint (..), Replay (..), Setting (..), noExtras, parseLive, replayer, ridersOf)
 import API.Live qualified as Live
-import API.Push (parseRegistration, registrationReply, pushTarget)
+import API.Push (parseAskChanges, parseRegistration, registrationReply, pushTarget)
 import API.Push qualified as Push
 import API.Signed (verifySigned)
 import API.Time (hstDay)
@@ -249,9 +249,10 @@ pushPost :: Api es => Action es ()
 pushPost = do
   (who, o) <- signed Push.maxBody withKey
   reg <- checked (parseRegistration o)
+  changes <- checked (parseAskChanges o)
   t <- lift now
-  lift (registerPush who reg t >> wakePush)
-  withState who (pairsOf (registrationReply reg))
+  asks <- lift (registerPush who reg changes t <* wakePush)
+  withState who (pairsOf (registrationReply reg asks))
 
 exportsPost :: Api es => Action es ()
 exportsPost = do

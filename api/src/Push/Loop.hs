@@ -50,7 +50,7 @@ pushTick send t = do
       when (r == Gone) $ dropDevice d.device d.target.token
       -- a today-only ask is used, whatever the send did
       case n.about of
-        Arriving s _ _ day -> fireArrival d.device s.rider day
+        Arriving s mins _ day -> fireArrival d.device s.rider mins day
         _ -> pure ()
       pure r
 
