@@ -76,6 +76,7 @@ tests:
     source-dirs: test
     ghc-options: -threaded
     dependencies:
+      - directory
       - dwp-api
       - hspec
       - vector

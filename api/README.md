@@ -37,6 +37,7 @@ store module (`Store.*`: its SQL, on the Python server's tables).
 | `Store.Events`, `Store.Uploads`, `Store.Exports`, `Store.Health`, `Store.Push`, `Store.Live`, `Store.State`, `Store.Commands` | Each part's SQL |
 | `Bus.Commands` | A `dwp/bot/*` command: apply it, send the new state, then the result |
 | `Bus.MQTT` | The net-mqtt link: QoS 1, a persistent session, reconnects |
+| `Bus.Outbox` | The durable outbox (`mqtt_outbox`): a message stays until the broker has it |
 | `Config` | Settings from the environment (the same names as the hm module's) |
 | `app/Main.hs` | Wires the interpreters and runs both listeners and the link |
 
@@ -64,9 +65,8 @@ CI: `.github/workflows/haskell-api.yml`, on changes under `api/`.
 
 In order:
 
-1. A durable MQTT outbox, and the resync at startup.
-2. `/public/live/stream` (SSE) and the rate limit.
-3. Push notifications (`live/app_push.py`).
+1. `/public/live/stream` (SSE) and the rate limit.
+2. Push notifications (`live/app_push.py`).
 
 Then: run it on aws1 on another port, compare it with the Python server, and
 switch haproxy over.

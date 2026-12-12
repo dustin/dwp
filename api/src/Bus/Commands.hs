@@ -7,6 +7,7 @@
 -- refused, a people change sets the same thing again).
 module Bus.Commands
   ( handleCommand
+  , resend
   ) where
 
 import API.Bus (ApiMessage (..), BotCommand (..), changeMessage, parseCommand)
@@ -17,7 +18,7 @@ import FX.Bus (Bus, send)
 import Control.Monad (when)
 import FX.Clock (Clock, now)
 import FX.Live (Live, setRiders)
-import FX.Store (Store, applyCommand, linkedRiders)
+import FX.Store (Store, applyCommand, linkedRiders, resync)
 
 -- | A command's topic level and body. A body that isn't a JSON object has
 -- no id to answer: Left says so, for the log.
@@ -34,3 +35,8 @@ handleCommand kind raw = case parseCommand kind raw of
         -- a link or unlink: the live feed's riders follow
         when (c.kind == "people") $ linkedRiders >>= setRiders
     pure (Right ())
+
+-- | Everything still open, to the bot again: at startup, since what was
+-- sent before a crash may never have reached the outbox.
+resend :: (Store :> es, Bus :> es) => Eff es ()
+resend = resync >>= mapM_ (send . changeMessage)

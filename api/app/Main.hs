@@ -1,18 +1,17 @@
 module Main (main) where
 
-import API.Bus (ApiMessage)
 import API.Handler (app, backendOnly)
-import Bus.Commands (handleCommand)
+import Bus.Commands (handleCommand, resend)
 import Bus.MQTT (runLink)
+import Bus.Outbox (Outbox, newOutbox, runBusOutbox)
 import Config (Config (..), loadConfig)
 import Control.Concurrent.Async (concurrently_)
-import Control.Concurrent.STM (TQueue, newTQueueIO)
 import Data.Foldable (for_)
 import Data.String (fromString)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Effectful (Eff, IOE, runEff)
-import FX.Bus (Bus, runBusQueue)
+import FX.Bus (Bus)
 import FX.Clock (Clock, runClockIO)
 import FX.Live (FeedHandle, Live, newFeedHandle, runLiveSTM, setRiders)
 import FX.Store (Store, linkedRiders, loadFeed)
@@ -40,8 +39,8 @@ main = do
   t <- timestamp <$> getCurrentTime
   -- the feed is in memory; the log is read only here, to rebuild it
   feed <- newFeedHandle =<< runEff (runStoreSQLite db (loadFeed t))
-  outbox <- newTQueueIO
-  runner db feed outbox (linkedRiders >>= setRiders)
+  outbox <- newOutbox db
+  runner db feed outbox (linkedRiders >>= setRiders >> resend)
   -- on SIGTERM, stop serving and write what the feed has taken: an ack
   -- means it's in memory
   me <- myThreadId
@@ -49,12 +48,12 @@ main = do
   serveAll cfg token outbox feed (runner db feed outbox) `finally` runner db feed outbox (flush feed)
 
 -- | The interpreters, for real.
-runner :: Db -> FeedHandle -> TQueue ApiMessage -> Eff Stack a -> IO a
-runner db feed outbox = runEff . runClockIO . runBusQueue outbox . runLiveSTM feed . runStoreSQLite db
+runner :: Db -> FeedHandle -> Outbox -> Eff Stack a -> IO a
+runner db feed outbox = runEff . runClockIO . runBusOutbox outbox . runLiveSTM feed . runStoreSQLite db
 
 -- | Both listeners, the live feed's observers and the bot's link, until
 -- one of them stops.
-serveAll :: Config -> Text -> TQueue ApiMessage -> FeedHandle -> (forall a. Eff Stack a -> IO a) -> IO ()
+serveAll :: Config -> Text -> Outbox -> FeedHandle -> (forall a. Eff Stack a -> IO a) -> IO ()
 serveAll cfg token outbox feed run =
   link `concurrently_` observers `concurrently_` backend `concurrently_` serve cfg.listenHost cfg.listenPort (app token)
   where

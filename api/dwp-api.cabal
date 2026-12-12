@@ -32,6 +32,7 @@ library
       API.Uploads
       Bus.Commands
       Bus.MQTT
+      Bus.Outbox
       Config
       FX.Bus
       FX.Clock
@@ -173,6 +174,7 @@ test-suite test
       Spec.HandlerSpec
       Spec.JsonSpec
       Spec.LiveLogSpec
+      Spec.OutboxSpec
       Spec.SignedSpec
       Spec.StoreEventsSpec
       Spec.World
@@ -212,6 +214,7 @@ test-suite test
     , containers
     , crypton
     , direct-sqlite >=2.3
+    , directory
     , dwp-api
     , effectful-core >=2.3
     , effectful-th
