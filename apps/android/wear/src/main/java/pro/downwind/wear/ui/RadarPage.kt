@@ -92,8 +92,15 @@ private fun RadarDial(n: RunNow, modifier: Modifier) {
             drawContext.canvas.nativeCanvas.apply {
                 drawText(Radar.label(outer), c.x + r * 0.72f, c.y - r * 0.72f, label)
                 drawText(Radar.label(outer / 2), c.x + r * 0.36f + 10.dp.toPx(), c.y - r * 0.36f, label)
-                if (n.heading == null) drawText("N", c.x, c.y - r - 2.dp.toPx(), label)
             }
+            // North: the N rides the ring to where north is as you look (the dots
+            // are turned the same way); at the top only without a compass.
+            val north = Math.toRadians(Radar.turn(0.0, n.heading))
+            val nr = r + 2.dp.toPx()
+            val nPaint = android.graphics.Paint(label).apply { color = android.graphics.Color.RED; isFakeBoldText = true }
+            drawContext.canvas.nativeCanvas.drawText(
+                "N", c.x + (nr * Math.sin(north)).toFloat(), c.y - (nr * Math.cos(north)).toFloat() + 3.dp.toPx(), nPaint,
+            )
             drawPath(arrowPath(c, 12.dp.toPx(), 15.dp.toPx()), Color.White)
             // Escorts (#68): their icon, placed like a rider, under the riders.
             val icon = android.graphics.Paint().apply {
