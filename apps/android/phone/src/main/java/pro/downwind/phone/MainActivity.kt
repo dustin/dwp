@@ -83,6 +83,7 @@ sealed interface Screen {
     /** session: which of the rider's runs (a replay can be out beside a real one). */
     data class Rider(val rider: String, val session: String? = null) : Screen
     data object Editor : Screen
+    data object RiderColors : Screen
 }
 
 /**
@@ -231,7 +232,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                 BackHandler { stack.removeAt(stack.lastIndex) }
                 val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
                 when (top) {
-                    Screen.You -> Framed("You", back) { YouScreen(open = { stack.add(Screen.Detail(it)) }, editScreen = { stack.add(Screen.Editor) }) }
+                    Screen.You -> Framed("You", back) { YouScreen(open = { stack.add(Screen.Detail(it)) }, editScreen = { stack.add(Screen.Editor) }, editColors = { stack.add(Screen.RiderColors) }) }
                     is Screen.Detail -> Framed("Upload", back) {
                         UploadDetail(top.id) { file, u -> stack.add(Screen.Share(file, u)) }
                     }
@@ -250,6 +251,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     is Screen.LiveOn -> Framed("Live", back) { LiveMapScreen(focus = top.rider) { r, s -> stack.add(Screen.Rider(r, s)) } }
                     is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider, top.session) }
                     Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
+                    Screen.RiderColors -> Framed("Rider colors", back) { RiderColorsScreen() }
                 }
             }
         }

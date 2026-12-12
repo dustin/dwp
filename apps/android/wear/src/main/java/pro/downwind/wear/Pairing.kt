@@ -15,6 +15,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import pro.downwind.wear.feed.Gear
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Upload
@@ -107,6 +109,9 @@ object Pairing {
         m.getString("screen")?.let { j -> runCatching { recJson.decodeFromString(RunScreen.serializer(), j) }.getOrNull() }
             ?.takeIf { it.pages.isNotEmpty() }
             ?.let { RunPrefs.setScreen(it) }
+        m.getString("riderColors")?.let { j ->
+            runCatching { recJson.decodeFromString(MapSerializer(String.serializer(), String.serializer()), j) }.getOrNull()
+        }?.let { RunPrefs.setRiderColors(it) }
     }
 }
 

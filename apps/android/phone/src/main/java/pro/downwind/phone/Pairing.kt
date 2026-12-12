@@ -128,6 +128,7 @@ object Pairing {
                     req.dataMap.putString("gear", recJson.encodeToString(Gear.serializer(), Gear(g.foils, g.boards)))
                 }
                 req.dataMap.putString("screen", recJson.encodeToString(RunScreen.serializer(), RunPrefs.screen.value))
+                req.dataMap.putString("riderColors", RunPrefs.riderColorsJson())
                 // Live run alerts are on: the watch asks to show notifications (LiveAlerts).
                 req.dataMap.putBoolean("liveAlerts", LiveAlerts.prefs.value.on)
                 Wearable.getDataClient(c).putDataItem(req.asPutDataRequest().setUrgent()).await()

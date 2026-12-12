@@ -60,6 +60,7 @@ class RadarTest {
         assertEquals("420", f.value)
         assertEquals("m", f.unit)
         assertEquals("Walter · 12s", f.note)
+        assertEquals("walter", f.rider)
         assertEquals(28.0, f.arrow!!, 1e-9)
         assertEquals("Nobody near", Slot(Field.NEAR).shown(n.copy(nearby = emptyList())).note)
         assertEquals(emptyList<Slot>(), RunPage.of(PageLayout.RADAR, Field.SPEED).slots)

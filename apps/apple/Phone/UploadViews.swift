@@ -386,6 +386,7 @@ struct YouView: View {
                 Section { AccountView() }
                 Section {
                     NavigationLink("Run screen") { RunScreenEditor() }
+                    NavigationLink("Rider colors") { RiderColorsEditor() }
                     NavigationLink("Messages") { QuickMessagesEditor() }
                 }
                 Section("Notify me") { LiveAlertsView() }

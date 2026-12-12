@@ -358,7 +358,7 @@ private fun fieldColor(slot: Slot, f: FieldShown): Color = when {
     f.warn -> OldColor
     slot.field.isSpeed -> LiveColor
     slot.field == Field.HEART_RATE -> BadColor
-    slot.field == Field.NEAR -> NearColor
+    slot.field == Field.NEAR -> f.rider?.let(::riderColor) ?: NearColor
     else -> Color.White
 }
 

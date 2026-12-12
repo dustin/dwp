@@ -43,7 +43,9 @@ import pro.downwind.wear.feed.EscortRow
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.OutRow
 import pro.downwind.wear.feed.OutText
+import pro.downwind.wear.feed.RiderHue
 import pro.downwind.wear.record.OutNow
+import pro.downwind.wear.record.RunPrefs
 
 /**
  * Who's out, after Today's pick: everyone live now, nearest first, with an
@@ -215,6 +217,7 @@ private val palette = listOf(
     Color(0xFF3B82F6), Color(0xFFE8743B), Color(0xFF22C55E), Color(0xFFA855F7), Color(0xFFEC4899), Color(0xFF14B8A6), Color(0xFFEAB308),
 )
 
-/** A color per rider, from the name, so they keep it (same hash as the Apple Watch). */
+/** The color picked for them on the phone (Rider colors), else one from the name (same hash as the Apple Watch). */
 fun riderColor(rider: String): Color =
-    palette[rider.codePoints().toArray().fold(0) { h, c -> (h * 31 + c) % 1009 } % palette.size]
+    RiderHue.of(rider, RunPrefs.riderColors.value)?.let { Color(it.argb) }
+        ?: palette[rider.codePoints().toArray().fold(0) { h, c -> (h * 31 + c) % 1009 } % palette.size]

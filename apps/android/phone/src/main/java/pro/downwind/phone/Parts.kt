@@ -20,8 +20,10 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import pro.downwind.wear.feed.RiderHue
 import pro.downwind.wear.feed.WindClass
 import pro.downwind.wear.feed.argbOrGrey
+import pro.downwind.wear.record.RunPrefs
 
 // Small views the screens share, matching the watches' parts
 // (apps/android/wear/.../ui/Parts.kt, apps/apple/DwpFeed/Sources/DwpUI/Parts.swift).
@@ -168,5 +170,8 @@ object RiderColor {
         Color(0xFFFF375F), Color(0xFF40C8E0), Color(0xFFFFD60A),
     )
 
-    fun of(rider: String): Color = palette[rider.fold(0) { acc, c -> (acc * 31 + c.code) % 1009 } % palette.size]
+    /** The color picked for them (Rider colors), else the one from the name. */
+    fun of(rider: String): Color = RiderHue.of(rider, RunPrefs.riderColors.value)?.let { Color(it.argb) } ?: auto(rider)
+
+    fun auto(rider: String): Color = palette[rider.fold(0) { acc, c -> (acc * 31 + c.code) % 1009 } % palette.size]
 }

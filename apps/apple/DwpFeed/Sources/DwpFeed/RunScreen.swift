@@ -279,6 +279,8 @@ public struct FieldShown: Sendable, Equatable {
     public var label: String?
     /// The heart rate's zone, 0 for zone 1, when the zones are known.
     public var zone: Int?
+    /// Who the value is about (the Near field), for their color.
+    public var rider: String?
 
     public init(_ value: String, _ unit: String = "", dim: Bool = false, warn: Bool = false,
                 arrow: Double? = nil, note: String? = nil, label: String? = nil) {
@@ -353,9 +355,11 @@ extension Slot {
                 return FieldShown("--", "", dim: true, note: n.nearbyAt == nil ? "Looking…" : "Nobody near")
             }
             let (v, u) = Geo.distance(m)
-            return FieldShown(v, u, dim: r.age > Radar.dimAfter, warn: r.needsHelp,
-                              arrow: r.bearing.map { Radar.turn($0, heading: n.heading) },
-                              note: "\(r.rider.capitalized) · \(Self.age(r.age))")
+            var f = FieldShown(v, u, dim: r.age > Radar.dimAfter, warn: r.needsHelp,
+                               arrow: r.bearing.map { Radar.turn($0, heading: n.heading) },
+                               note: "\(r.rider.capitalized) · \(Self.age(r.age))")
+            f.rider = r.rider
+            return f
         }
     }
 

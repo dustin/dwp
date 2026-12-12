@@ -15,6 +15,7 @@ import kotlinx.serialization.builtins.serializer
 import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.Gear
 import pro.downwind.wear.feed.GearName
+import pro.downwind.wear.feed.RiderHue
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.Trip
@@ -39,6 +40,9 @@ object RunPrefs {
     private val screenState = MutableStateFlow(RunScreen.standard)
     /** The run pages: the standard ones until the phone app sets others. */
     val screen: StateFlow<RunScreen> = screenState.asStateFlow()
+    private val colorState = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** Rider colors picked on the phone: rider (lowercased) → RiderHue key. */
+    val riderColors: StateFlow<Map<String, String>> = colorState.asStateFlow()
     private var fetched = 0L
     private var fetchedFor: String? = null
 
@@ -52,7 +56,28 @@ object RunPrefs {
         screenState.value = prefs.getString("screen", null)
             ?.let { runCatching { recJson.decodeFromString(RunScreen.serializer(), it) }.getOrNull() }
             ?: RunScreen.standard
+        colorState.value = prefs.getString("rider-colors", null)
+            ?.let { runCatching { recJson.decodeFromString(COLORS, it) }.getOrNull() } ?: emptyMap()
     }
+
+    private val COLORS = MapSerializer(String.serializer(), String.serializer())
+
+    /** All the rider colors (from the phone). */
+    fun setRiderColors(m: Map<String, String>) {
+        if (m == colorState.value) return
+        colorState.value = m
+        prefs.edit().putString("rider-colors", recJson.encodeToString(COLORS, m)).apply()
+        onChange?.invoke()
+    }
+
+    /** One rider's color; null goes back to the one from their name. */
+    fun setRiderColor(rider: String, hue: RiderHue?) {
+        val m = colorState.value.toMutableMap()
+        if (hue == null) m.remove(rider.lowercase()) else m[rider.lowercase()] = hue.key
+        setRiderColors(m)
+    }
+
+    fun riderColorsJson(): String = recJson.encodeToString(COLORS, colorState.value)
 
     private fun list(key: String): List<String> =
         prefs.getString(key, null)?.let { runCatching { recJson.decodeFromString(ListSerializer(String.serializer()), it) }.getOrNull() }

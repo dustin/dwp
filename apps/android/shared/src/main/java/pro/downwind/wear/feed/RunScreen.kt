@@ -140,6 +140,8 @@ data class FieldShown(
     val note: String? = null,
     /** Said in place of the field's own short label ("WAILEA"). */
     val label: String? = null,
+    /** Who the value is about (the Near field), for their color. */
+    val rider: String? = null,
 )
 
 /** A wind station as a run field shows it. [age] in seconds. */
@@ -213,7 +215,7 @@ fun Slot.shown(n: RunNow): FieldShown {
             else {
                 val (v, u) = Geo.distance(m)
                 FieldShown(v, u, dim = r.age > Radar.DIM_AFTER, arrow = r.bearing?.let { Radar.turn(it, n.heading) },
-                    note = "${r.rider.replaceFirstChar { it.uppercase() }} · ${RunText.age(r.age)}")
+                    note = "${r.rider.replaceFirstChar { it.uppercase() }} · ${RunText.age(r.age)}", rider = r.rider)
             }
         }
     }

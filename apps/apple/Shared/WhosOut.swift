@@ -238,8 +238,22 @@ enum RiderColor {
     /// A color per rider, from the name, so they keep it.
     static let palette: [Color] = [.blue, Color(red: 0.91, green: 0.45, blue: 0.23), .green, .purple, .pink, .teal, .yellow]
 
+    /// The color picked for them (Rider colors), else the one from the name.
     static func of(_ rider: String) -> Color {
+        if let h = RiderHue.of(rider, in: UserDefaults.standard.dictionary(forKey: RiderHue.key) as? [String: String]) {
+            return color(h)
+        }
+        return auto(rider)
+    }
+
+    /// The color from the name alone.
+    static func auto(_ rider: String) -> Color {
         palette[(rider.unicodeScalars.reduce(0) { ($0 * 31 + Int($1.value)) % 1009 }) % palette.count]
+    }
+
+    static func color(_ h: RiderHue) -> Color {
+        let c = h.rgb
+        return Color(red: c.red, green: c.green, blue: c.blue)
     }
 }
 

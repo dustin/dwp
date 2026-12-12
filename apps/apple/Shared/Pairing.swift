@@ -137,6 +137,7 @@ final class Pairing: NSObject, WCSessionDelegate {
         if let screen = try? JSONEncoder().encode(RunScreenStore.shared.screen) { ctx["screen"] = screen }
         if let alerts = try? JSONEncoder().encode(LiveAlerts.shared.prefs) { ctx["liveAlerts"] = alerts }
         if let msgs = try? JSONEncoder().encode(QuickMessagesStore.shared.list) { ctx["messages"] = msgs }
+        ctx["riderColors"] = RiderColorsStore.shared.raw
         try? s.updateApplicationContext(ctx)
     }
     #endif

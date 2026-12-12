@@ -101,7 +101,7 @@ private struct Cell: View {
         let color: Color = f.warn ? .yellow
             : slot.field.isSpeed ? .green
             : slot.field == .heartRate ? (zoneColors ? f.zone.map(HRZone.color) ?? .red : .red)
-            : slot.field == .near ? .mint : .white
+            : slot.field == .near ? f.rider.map(RiderColor.of) ?? .mint : .white
         GeometryReader { g in
             // Without its unit a number has more width: let it grow.
             let fs = max(14, min(units ? size : size * 1.15, (g.size.height - (boxed ? 24 : 16)) * 0.95))

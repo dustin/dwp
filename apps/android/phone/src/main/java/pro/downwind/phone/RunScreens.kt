@@ -393,6 +393,7 @@ private fun PhoneCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier, 
     val color = when {
         f.warn -> OldColor
         slot.field.isSpeed -> LiveColor
+        f.rider != null -> RiderColor.of(f.rider!!)
         else -> Color.White
     }
     BoxWithConstraints(
@@ -705,6 +706,7 @@ private fun MiniSmall(slot: Slot, n: RunNow, modifier: Modifier, labelBelow: Boo
     val color = when {
         f.warn -> OldColor
         slot.field.isSpeed -> LiveColor
+        f.rider != null -> RiderColor.of(f.rider!!)
         slot.field == Field.HEART_RATE -> BadColor
         else -> Color.White
     }
@@ -734,6 +736,7 @@ private fun MiniCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, 
     val color = when {
         f.warn -> OldColor
         slot.field.isSpeed -> LiveColor
+        f.rider != null -> RiderColor.of(f.rider!!)
         slot.field == Field.HEART_RATE -> BadColor
         else -> Color.White
     }

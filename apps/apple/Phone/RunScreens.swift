@@ -286,7 +286,8 @@ private struct PhoneCell: View {
 
     var body: some View {
         let f = slot.shown(now)
-        let color: Color = f.warn ? .orange : slot.field.isSpeed ? .green : .white
+        let color: Color = f.warn ? .orange : slot.field.isSpeed ? .green
+            : f.rider.map(RiderColor.of) ?? .white
         GeometryReader { g in
             let fs = max(20, min(units ? size : size * 1.15, (g.size.height - (boxed ? 50 : 34)) * 0.95))
             VStack(spacing: 0) {
