@@ -67,7 +67,10 @@ database, with a fixed clock and a bus that keeps what was sent.
 
 CI: `.github/workflows/haskell-api.yml`, on changes under `api/`.
 
-## Not done yet
+## Running it beside the Python server
 
-Run it on aws1 on another port, compare it with the Python server, and
-switch haproxy over.
+`services.dwp-api-hs` (live/dwp-api-hs.nix) runs it on 127.0.0.1:8494 on
+its own copy of the log, taken at each start, with no MQTT and no push
+keys: two servers on one log would both add wents, push and talk to the
+bot. Compare the two, then switch haproxy over (and point dwp-api's
+settings at this one) only when that's decided.
