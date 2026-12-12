@@ -33,6 +33,6 @@ handleCommand kind raw = case A.eitherDecode raw >>= parseCommand kind of
 
 changeMessage :: StateChange -> MsgId -> ApiMessage
 changeMessage = \case
-  ChangedPerson p -> (`PersonMsg` p)
+  ChangedDevice p -> (`DeviceMsg` p)
   ChangedUpload u -> (`UploadMsg` u)
   ChangedExport e -> (`ExportMsg` e)

@@ -7,7 +7,7 @@ module Spec.World
   , secretA
   , secretB
   , keyOf
-  , personFor
+  , deviceFor
   , get
   , getOn
   , getAuth
@@ -21,7 +21,7 @@ module Spec.World
 
 import API.Handler (app)
 import API.Signed (signBody)
-import API.Types (ApiMessage, Person)
+import API.Types (ApiMessage, Device)
 import API.Signed qualified as Signed
 import Data.Aeson (Value, object, (.=))
 import Data.Aeson qualified as A
@@ -94,8 +94,8 @@ secretB = BS.pack [100 .. 131]
 keyOf :: ByteString -> Text
 keyOf s = TE.decodeUtf8 (fst (fromJust (signBody s "")))
 
-personFor :: ByteString -> Person
-personFor s = Signed.personOf (either error id (B64.decode (TE.encodeUtf8 (keyOf s))))
+deviceFor :: ByteString -> Device
+deviceFor s = Signed.deviceOf (either error id (B64.decode (TE.encodeUtf8 (keyOf s))))
 
 request :: Method -> [Header] -> ByteString -> LBS.ByteString -> Application -> IO SResponse
 request method headers path body =

@@ -18,7 +18,7 @@ pySig = "/WEv4jxV1cclD2JDb1zXnvIxIREADVVtHQp5KqgVkPp2+e5zvluWe5TQjECoQCZCYZI3uXa
 spec :: Spec
 spec = do
   it "names a device as the Python server does" do
-    verifySigned pyBody (Just pySig) `shouldBe` Right (Person "56475aa75463474c0285df5dbf2bcab7")
+    verifySigned pyBody (Just pySig) `shouldBe` Right (Device "56475aa75463474c0285df5dbf2bcab7")
     keyOf secretA `shouldBe` "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg="
     pyPerson `shouldBe` "56475aa75463474c0285df5dbf2bcab7"
     pyKey `shouldBe` "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg="

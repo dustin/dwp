@@ -46,6 +46,9 @@ spec = do
     (v `at'` "upload" >>= (`at'` "state")) `shouldBe` Just (A.String "queued")
     isJust (v `at'` "state" >>= (`at'` "mine") :: Maybe A.Value) `shouldBe` True
 
+  it "calls a device a person on the wire, as the bot and the database do" do
+    (v' `at'` "person", v' `at'` "vouched_by", v' `at'` "device") `shouldBe` (Just (A.String "abcd"), Just (A.String "ef01"), Nothing :: Maybe A.Value)
+
   it "sends a live point as an array" do
     toJSON (Point (Timestamp 1) (Latitude 20.5) (Longitude (-156.4)) (Just (Speed 3)) Nothing) `shouldBe` toJSON [A.Number 1, A.Number 20.5, A.Number (-156.4), A.Number 3, A.Null]
 
@@ -60,6 +63,7 @@ spec = do
     it "refuses an unknown kind" do
       (A.parseEither A.parseJSON (object []) >>= parseCommand "nope") `shouldSatisfy` either (const True) (const False)
   where
+    v' = toJSON (DeviceView (Device "abcd") Nothing Nothing Nothing Nothing False Nothing Nothing (Just (Device "ef01")) 0 Nothing)
     walterPending = DeviceState (Just (Account "walter" Pending Nothing)) [] [] Nothing
     v = toJSON (Replied (UploadReply queued) emptyState)
     queued = UploadView "u1" Queued (UTCTime (fromGregorian 2026 12 1) 0) Nothing Nothing (Just "f") Nothing False Nothing

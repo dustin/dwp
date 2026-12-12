@@ -26,11 +26,11 @@ spec = do
     _ <- command w "people" [("id", "c2"), ("person", String deviceA), ("action", "link"), ("rider", "walter")]
     sent <- drop 1 <$> sentMessages w -- the claim's own message first
     map apiKind sent `shouldBe` ["person", "result"]
-    [p.rider | PersonMsg _ p <- sent] `shouldBe` [Just (Rider "walter")]
+    [p.rider | DeviceMsg _ p <- sent] `shouldBe` [Just (Rider "walter")]
 
   it "says why a body can't be read" do
     w <- newWorld
     r <- command w "people" [("id", "c3")]
     r `shouldSatisfy` either (const True) (const False)
   where
-    Person deviceA = personFor secretA
+    Device deviceA = deviceFor secretA

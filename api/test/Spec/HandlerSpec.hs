@@ -32,8 +32,8 @@ gpx :: Text
 gpx = TE.decodeUtf8 (B64.encode "<gpx/>")
 
 -- | Link device s to walter, as the bot's !link does.
-link :: World -> Person -> IO ()
-link w (Person h) = do
+link :: World -> Device -> IO ()
+link w (Device h) = do
   r <- runIn w (handleCommand "people" (encode (object ["id" .= ("c1" :: Text), "person" .= h, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)])))
   r `shouldBe` Right ()
 
@@ -92,14 +92,14 @@ spec = do
       r <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
       at ["state", "account", "status"] (jsonBody r) `shouldBe` Just (String "pending")
       sent <- sentMessages w
-      [p.claim | PersonMsg _ p <- sent] `shouldBe` [Just "walter"]
+      [p.claim | DeviceMsg _ p <- sent] `shouldBe` [Just "walter"]
 
     it "holds an upload until the device is linked, then queues it for the bot" do
       w <- newWorld
       r1 <- signedPost w secretA "/app/uploads" upload
       (code r1, at ["error"] (jsonBody r1)) `shouldBe` (400, Just (String "not linked"))
       _ <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
-      link w (personFor secretA)
+      link w (deviceFor secretA)
       r2 <- signedPost w secretA "/app/uploads" upload
       code r2 `shouldBe` 200
       at ["upload", "state"] (jsonBody r2) `shouldBe` Just (String "queued")
@@ -126,7 +126,7 @@ spec = do
     it "serves an upload's GPX to the bot" do
       w <- newWorld
       _ <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
-      link w (personFor secretA)
+      link w (deviceFor secretA)
       _ <- signedPost w secretA "/app/uploads" upload
       r <- getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx")
       (code r, simpleBody r) `shouldBe` (200, "<gpx/>")

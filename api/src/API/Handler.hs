@@ -68,7 +68,7 @@ app token = do
   -- /backend: the token, on the tailnet listener
   get "/backend/sync" $ bearer token >> syncGet
   get "/backend/uploads/:id/gpx" $ bearer token >> gpxGet
-  get "/backend/people" $ bearer token >> peopleGet
+  get "/backend/people" $ bearer token >> devicesGet
   post "/backend/live/replay" $ bearer token >> replayPost
 
 -- | For the tailnet listener: /backend and nothing else.
@@ -98,7 +98,7 @@ bearer token = do
     want = TE.encodeUtf8 ("Bearer " <> token)
 
 -- | A signed device call: the signer and the body, once the signature checks out.
-signed :: (FromJSON a, Api es) => Int -> Action es (Person, a)
+signed :: (FromJSON a, Api es) => Int -> Action es (Device, a)
 signed limit = do
   declared <- Wai.requestBodyLength <$> request
   when (tooLong declared) $ refuse status413 tooBig
@@ -111,7 +111,7 @@ signed limit = do
     tooBig = Refusal "too big"
 
 -- | A body the size allows: who signed it, and what it says.
-checked :: (FromJSON a, IOE :> es) => BS.ByteString -> Action es (Person, a)
+checked :: (FromJSON a, IOE :> es) => BS.ByteString -> Action es (Device, a)
 checked b = do
   sig <- lookup "X-Signature" . Wai.requestHeaders <$> request
   who <- either (refuse status400) pure (verifySigned b sig)
@@ -134,7 +134,7 @@ orRefuse :: IOE :> es => Eff es (Either Refusal r) -> Action es r
 orRefuse act = lift act >>= either (refuse status400) pure
 
 -- | Answer with the device's state added.
-withState :: (ToJSON a, Api es) => Person -> a -> Action es ()
+withState :: (ToJSON a, Api es) => Device -> a -> Action es ()
 withState who a = do
   t <- lift now
   s <- lift (stateOf who t)
@@ -163,7 +163,7 @@ eventsPost = do
   acked <- orRefuse (acceptEvents who batch t)
   -- a device asked for a name: the bot posts it
   when (batch.claim /= Nothing) $ lift do
-    lookupPerson who >>= mapM_ \p -> send (`PersonMsg` p)
+    lookupDevice who >>= mapM_ \p -> send (`DeviceMsg` p)
   withState who (EventsReply acked)
 
 livePost :: Api es => Action es ()
@@ -188,8 +188,8 @@ storedIds batch = case [m.id | m <- batch.messages] of
 -- | A device that isn't linked shows as a made-up name from its key.
 -- TODO: the same name as live/app_live.py's guest_name, so it doesn't
 -- change when the server does.
-guestName :: Person -> Rider
-guestName (Person h) = Rider ("guest-" <> T.take 6 h)
+guestName :: Device -> Rider
+guestName (Device h) = Rider ("guest-" <> T.take 6 h)
 
 uploadsPost :: Api es => Action es ()
 uploadsPost = do
@@ -249,11 +249,11 @@ gpxGet = do
       setHeader "Content-Type" "application/gpx+xml"
       raw (LBS.fromStrict bytes)
 
-peopleGet :: Api es => Action es ()
-peopleGet = do
+devicesGet :: Api es => Action es ()
+devicesGet = do
   days <- fromMaybe (7 :: Double) <$> queryParamMaybe "days"
   t <- lift now
-  people <- lift (listPeople (daysBefore days t))
+  people <- lift (listDevices (daysBefore days t))
   json (object ["people" .= people])
 
 -- | @days@ before @t@; none at all (0 or less) is everyone.

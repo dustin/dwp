@@ -39,7 +39,7 @@ data PRow = PRow
   , pHidden :: Bool
   , pNote :: Maybe Text
   , pChanged :: Maybe UTCTime
-  , pVouchedBy :: Maybe Person
+  , pVouchedBy :: Maybe Device
   }
 
 blankP :: PRow
@@ -47,7 +47,7 @@ blankP = PRow Nothing Nothing Nothing Nothing False Nothing Nothing Nothing
 
 data URow = URow
   { uId :: Text
-  , uPerson :: Person
+  , uDevice :: Device
   , uRider :: Maybe Rider
   , uName :: Text
   , uFoil :: Text
@@ -66,13 +66,13 @@ data ERow = ERow {eView :: ExportView, eRider :: Rider, eTaken :: Maybe Timestam
 
 data Mem = Mem
   { mEvents :: [StoredEvent] -- newest first
-  , mPeople :: Map Person PRow
+  , mDevices :: Map Device PRow
   , mUploads :: Map Text URow
   , mGpx :: Map Text ByteString
   , mExports :: [ERow] -- newest first
   , mWorkouts :: Map Text (Int, Workout, Rider)
   , mHealthSeq :: Int
-  , mPush :: Map Person PushBody
+  , mPush :: Map Device PushBody
   }
 
 newMem :: IO (IORef Mem)
@@ -82,7 +82,7 @@ runStoreMemory :: forall es a. IOE :> es => IORef Mem -> Eff (Store : es) a -> E
 runStoreMemory ref = interpret \_ -> \case
   AcceptEvents who b now -> change (acceptEventsM who b now)
   StateOf who now -> look (stateM who now)
-  LookupPerson who -> look \m -> personView m who <$ M.lookup who m.mPeople
+  LookupDevice who -> look \m -> deviceView m who <$ M.lookup who m.mDevices
   RiderOf who -> look (riderM who)
   AcceptUpload who b now -> change (acceptUploadM who b now)
   SetGear who b now -> change (setGearM who b now)
@@ -90,7 +90,7 @@ runStoreMemory ref = interpret \_ -> \case
   StoreHealth who ws now -> change (storeHealthM who ws now)
   RegisterPush who b -> change \m -> (m {mPush = M.insert who b m.mPush}, Right b)
   Sync evs health limit -> look (syncM evs health limit)
-  ListPeople since -> look (peopleM since)
+  ListDevices since -> look (devicesM since)
   UploadGpx uid -> look (M.lookup uid . (.mGpx))
   ApplyCommand c now -> change (commandM c now)
   where
@@ -101,34 +101,34 @@ runStoreMemory ref = interpret \_ -> \case
 
 -- * Run events
 
-acceptEventsM :: Person -> EventBatch -> UTCTime -> Mem -> (Mem, Either Refusal Int)
+acceptEventsM :: Device -> EventBatch -> UTCTime -> Mem -> (Mem, Either Refusal Int)
 acceptEventsM who b now m = either ((m,) . Left) accepted (checkBatch now b *> traverse checkName b.claim)
   where
-    accepted claim = (m {mEvents = reverse stored <> m.mEvents, mPeople = people claim}, Right ack)
-    have = [e.seq | e <- m.mEvents, e.person == who]
+    accepted claim = (m {mEvents = reverse stored <> m.mEvents, mDevices = people claim}, Right ack)
+    have = [e.seq | e <- m.mEvents, e.device == who]
     nextId = maybe 1 ((+ 1) . (.id)) (listToMaybe m.mEvents)
     kept = [e | e <- b.events, e.seq `notElem` have, not (ignored e.cmd)]
     stored = zipWith (stored1 now who) [nextId ..] kept
-    p0 = M.findWithDefault blankP who m.mPeople
+    p0 = M.findWithDefault blankP who m.mDevices
     claimed = \case
       Just c | p0.pRider /= Just (Rider c) -> p0 {pClaim = Just c, pClaimed = Just now, pRefused = Nothing, pChanged = Just now}
       _ -> p0
     vouch ps d = M.alter (Just . (\p -> p {pVouchedBy = Just who}) . fromMaybe blankP) d ps
-    people claim = foldl vouch (M.insert who (claimed claim) m.mPeople) (concat b.devices)
+    people claim = foldl vouch (M.insert who (claimed claim) m.mDevices) (concat b.devices)
     ack = acked (maximum (0 : have)) b.events
     ignored = \case Ignored _ -> True; _ -> False
 
-stored1 :: UTCTime -> Person -> Int -> Event -> StoredEvent
+stored1 :: UTCTime -> Device -> Int -> Event -> StoredEvent
 stored1 now who i e = StoredEvent i who e.seq e.ts now e.cmd e.run e.at e.score
 
 -- * State
 
-riderM :: Person -> Mem -> Maybe Rider
-riderM who m = (M.lookup who m.mPeople >>= (.pRider)) `orElse` (M.lookup who m.mPeople >>= (.pVouchedBy) >>= (`riderM` m))
+riderM :: Device -> Mem -> Maybe Rider
+riderM who m = (M.lookup who m.mDevices >>= (.pRider)) `orElse` (M.lookup who m.mDevices >>= (.pVouchedBy) >>= (`riderM` m))
   where
     orElse a b = if isJust a then a else b
 
-stateM :: Person -> UTCTime -> Mem -> DeviceState
+stateM :: Device -> UTCTime -> Mem -> DeviceState
 stateM who now m =
   DeviceState
     { account = account
@@ -139,10 +139,10 @@ stateM who now m =
   where
     rider = riderM who m
     group = case rider of
-      Just r -> [p | p <- M.keys m.mPeople, riderM p m == Just r]
+      Just r -> [p | p <- M.keys m.mDevices, riderM p m == Just r]
       Nothing -> [who]
-    ours u = u.uPerson == who || (isJust rider && u.uRider == rider)
-    account = case M.lookup who m.mPeople of
+    ours u = u.uDevice == who || (isJust rider && u.uRider == rider)
+    account = case M.lookup who m.mDevices of
       Just p
         | Just r <- p.pRider -> Just (Account (unRider r) Linked Nothing)
         | Just c <- p.pClaim, Just at <- p.pClaimed, addUTCTime claimTtl at < now ->
@@ -152,7 +152,7 @@ stateM who now m =
       _ -> Nothing
 
 -- | The group's latest per run and kind (plan or rating), today and yesterday.
-mineM :: [Person] -> UTCTime -> Mem -> [Mine]
+mineM :: [Device] -> UTCTime -> Mem -> [Mine]
 mineM group now m =
   [ Mine e.run (cmdText e.cmd) e.at e.score
   | e <- M.elems latest
@@ -161,7 +161,7 @@ mineM group now m =
     days = recentDays now
     latest = M.fromListWith newer
       [ ((e.run, kind e.cmd), e)
-      | e <- m.mEvents, e.person `elem` group, e.run.day `elem` days ]
+      | e <- m.mEvents, e.device `elem` group, e.run.day `elem` days ]
     newer a b = if a.ts >= b.ts then a else b
     kind :: Cmd -> Text
     kind = \case Going -> "plan"; NotGoing -> "plan"; _ -> "rating"
@@ -183,25 +183,25 @@ uploadView u =
 botUpload :: URow -> BotUpload
 botUpload u =
   BotUpload
-    { id = u.uId, person = u.uPerson, rider = u.uRider, name = u.uName, foil = u.uFoil, board = u.uBoard
+    { id = u.uId, device = u.uDevice, rider = u.uRider, name = u.uName, foil = u.uFoil, board = u.uBoard
     , state = u.uState, taken = u.uTaken, report = u.uReport, seq = u.uGearSeq, done = u.uGearDone, run = Nothing }
 
-personView :: Mem -> Person -> PersonView
-personView m who =
-  PersonView
-    { person = who, rider = p.pRider, claim = p.pClaim, claimed = p.pClaimed, refused = p.pRefused
+deviceView :: Mem -> Device -> DeviceView
+deviceView m who =
+  DeviceView
+    { device = who, rider = p.pRider, claim = p.pClaim, claimed = p.pClaimed, refused = p.pRefused
     , hidden = p.pHidden, note = p.pNote, changed = p.pChanged, vouchedBy = p.pVouchedBy
     , n = length evs, last = (.received) <$> listToMaybe evs }
   where
-    p = M.findWithDefault blankP who m.mPeople
-    evs = [e | e <- m.mEvents, e.person == who]
+    p = M.findWithDefault blankP who m.mDevices
+    evs = [e | e <- m.mEvents, e.device == who]
 
 -- * Uploads
 
-linked :: Person -> Mem -> Either Refusal Rider
+linked :: Device -> Mem -> Either Refusal Rider
 linked who m = maybe (Left (Refusal "not linked")) Right (riderM who m)
 
-acceptUploadM :: Person -> UploadBody -> UTCTime -> Mem -> (Mem, Either Refusal (UploadView, BotUpload))
+acceptUploadM :: Device -> UploadBody -> UTCTime -> Mem -> (Mem, Either Refusal (UploadView, BotUpload))
 acceptUploadM who b now m = either ((m,) . Left) id do
   r <- linked who m
   unless (isJust (UUID.fromText b.id)) (Left (Refusal "id is a UUID"))
@@ -212,7 +212,7 @@ acceptUploadM who b now m = either ((m,) . Left) id do
   where
     added u bytes = (m {mUploads = M.insert b.id u m.mUploads, mGpx = M.insert b.id bytes m.mGpx}, Right (uploadView u, botUpload u))
 
-setGearM :: Person -> GearBody -> UTCTime -> Mem -> (Mem, Either Refusal (UploadView, BotUpload))
+setGearM :: Device -> GearBody -> UTCTime -> Mem -> (Mem, Either Refusal (UploadView, BotUpload))
 setGearM who b _now m = either ((m,) . Left) id do
   r <- linked who m
   u0 <- findUpload b.id m
@@ -234,7 +234,7 @@ uploadChanged u m (f, g) = (m {mUploads = M.insert u.uId u m.mUploads}, Right (f
 
 -- * Exports
 
-requestExportM :: Person -> ExportBody -> UTCTime -> Mem -> (Mem, Either Refusal (ExportView, BotExport))
+requestExportM :: Device -> ExportBody -> UTCTime -> Mem -> (Mem, Either Refusal (ExportView, BotExport))
 requestExportM who _b now m = either ((m,) . Left) id do
   r <- linked who m
   pure case [e | e <- m.mExports, e.eRider == r, e.eView.state `elem` [ExQueued, ExBuilding]] of
@@ -252,7 +252,7 @@ findExport x m = maybe (Left (Refusal "no such export")) Right (listToMaybe [e |
 
 -- * Health
 
-storeHealthM :: Person -> [Workout] -> UTCTime -> Mem -> (Mem, Either Refusal Int)
+storeHealthM :: Device -> [Workout] -> UTCTime -> Mem -> (Mem, Either Refusal Int)
 storeHealthM who ws _now m = either ((m,) . Left) stored (linked who m)
   where
     stored r = (m {mWorkouts = kept, mHealthSeq = sq}, Right (length ws))
@@ -267,7 +267,7 @@ syncM afterId afterSeq limit m =
   SyncPage
     { events = take limit (reverse [e | e <- m.mEvents, e.id > afterId])
     , workouts = take limit [workoutJson s w r | (s, w, r) <- sortOn (\(s, _, _) -> s) (M.elems m.mWorkouts), s > afterSeq]
-    , people = [personView m p | (p, row) <- M.toList m.mPeople, isJust row.pChanged]
+    , people = [deviceView m p | (p, row) <- M.toList m.mDevices, isJust row.pChanged]
     , limit
     }
   where
@@ -276,21 +276,21 @@ syncM afterId afterSeq limit m =
       [ "rider" .= r, "workout" .= w.id, "start" .= w.start, "end" .= w.end, "source" .= w.source
       , "extras" .= w.extras, "seq" .= s ]
 
-peopleM :: Maybe UTCTime -> Mem -> [PersonView]
-peopleM since m =
-  [ personView m p
-  | p <- M.keys m.mPeople
-  , maybe True (\t -> any (\e -> e.person == p && e.received >= t) m.mEvents) since ]
+devicesM :: Maybe UTCTime -> Mem -> [DeviceView]
+devicesM since m =
+  [ deviceView m p
+  | p <- M.keys m.mDevices
+  , maybe True (\t -> any (\e -> e.device == p && e.received >= t) m.mEvents) since ]
 
 -- * Bot commands
 
 commandM :: BotCommand -> UTCTime -> Mem -> (Mem, Either Refusal (Value, [StateChange]))
 commandM c now m = either ((m,) . Left) id case c of
-  People {person = prefix, action, rider, note} -> do
+  People {device = prefix, action, rider, note} -> do
     when (T.length prefix < 4) (Left (Refusal "give at least 4 characters of the device"))
     who <- findDevice prefix m
-    p <- peopleAction rider note (M.findWithDefault blankP who m.mPeople) action
-    pure (personChanged who p {pChanged = Just now})
+    p <- peopleAction rider note (M.findWithDefault blankP who m.mDevices) action
+    pure (deviceChanged who p {pChanged = Just now})
   MoveUpload {upload, to, report} ->
     uploadMoved . moveUpload to report now <$> findUpload upload m
   Geared {upload, gear, why} ->
@@ -298,18 +298,18 @@ commandM c now m = either ((m,) . Left) id case c of
   MoveExport {export, toExport, url, expires, runs, size, why} ->
     exportChanged . moveExport toExport url expires runs size why now <$> findExport export m
   where
-    personChanged who p = (m', Right (object ["person" .= h], [ChangedPerson (personView m' who)]))
+    deviceChanged who p = (m', Right (object ["person" .= h], [ChangedDevice (deviceView m' who)]))
       where
-        m' = m {mPeople = M.insert who p m.mPeople}
-        Person h = who
+        m' = m {mDevices = M.insert who p m.mDevices}
+        Device h = who
     exportChanged e =
       ( m {mExports = map (\x -> if x.eView.id == e.eView.id then e else x) m.mExports}
       , Right (object ["export" .= e.eView.id], [ChangedExport (botExport e)]) )
     uploadMoved u = uploadChanged u m (\x -> object ["upload" .= x.uId], \x -> [ChangedUpload (botUpload x)])
 
 -- | The one device whose id starts with the prefix.
-findDevice :: Text -> Mem -> Either Refusal Person
-findDevice prefix m = case [p | p@(Person h) <- M.keys m.mPeople, prefix `T.isPrefixOf` h] of
+findDevice :: Text -> Mem -> Either Refusal Device
+findDevice prefix m = case [p | p@(Device h) <- M.keys m.mDevices, prefix `T.isPrefixOf` h] of
   [p] -> Right p
   [] -> Left (Refusal ("no device " <> prefix))
   _ -> Left (Refusal (prefix <> " matches more than one device"))

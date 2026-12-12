@@ -15,7 +15,7 @@ module FX.Store
   , StateChange (..)
   , acceptEvents
   , stateOf
-  , lookupPerson
+  , lookupDevice
   , riderOf
   , acceptUpload
   , setGear
@@ -23,7 +23,7 @@ module FX.Store
   , storeHealth
   , registerPush
   , sync
-  , listPeople
+  , listDevices
   , uploadGpx
   , applyCommand
   ) where
@@ -38,29 +38,29 @@ import Effectful.TH (makeEffect)
 
 -- | What a bot command changed: each goes back to the bot as a state message.
 data StateChange
-  = ChangedPerson PersonView
+  = ChangedDevice DeviceView
   | ChangedUpload BotUpload
   | ChangedExport BotExport
   deriving stock (Eq, Show)
 
 data Store :: Effect where
   -- | A signed batch from a device: the seq to ack.
-  AcceptEvents :: Person -> EventBatch -> UTCTime -> Store m (Either Refusal Int)
+  AcceptEvents :: Device -> EventBatch -> UTCTime -> Store m (Either Refusal Int)
   -- | The device's state, for every /app reply.
-  StateOf :: Person -> UTCTime -> Store m DeviceState
-  LookupPerson :: Person -> Store m (Maybe PersonView)
+  StateOf :: Device -> UTCTime -> Store m DeviceState
+  LookupDevice :: Device -> Store m (Maybe DeviceView)
   -- | The rider a device is linked to.
-  RiderOf :: Person -> Store m (Maybe Rider)
-  AcceptUpload :: Person -> UploadBody -> UTCTime -> Store m (Either Refusal (UploadView, BotUpload))
-  SetGear :: Person -> GearBody -> UTCTime -> Store m (Either Refusal (UploadView, BotUpload))
-  RequestExport :: Person -> ExportBody -> UTCTime -> Store m (Either Refusal (ExportView, BotExport))
-  StoreHealth :: Person -> [Workout] -> UTCTime -> Store m (Either Refusal Int)
-  RegisterPush :: Person -> PushBody -> Store m (Either Refusal PushBody)
+  RiderOf :: Device -> Store m (Maybe Rider)
+  AcceptUpload :: Device -> UploadBody -> UTCTime -> Store m (Either Refusal (UploadView, BotUpload))
+  SetGear :: Device -> GearBody -> UTCTime -> Store m (Either Refusal (UploadView, BotUpload))
+  RequestExport :: Device -> ExportBody -> UTCTime -> Store m (Either Refusal (ExportView, BotExport))
+  StoreHealth :: Device -> [Workout] -> UTCTime -> Store m (Either Refusal Int)
+  RegisterPush :: Device -> PushBody -> Store m (Either Refusal PushBody)
   -- | pitrick's sync: events after an id, health extras after a seq, at
   -- most limit of each.
   Sync :: Int -> Int -> Int -> Store m SyncPage
   -- | Devices with events since a time (everyone for Nothing), for !people.
-  ListPeople :: Maybe UTCTime -> Store m [PersonView]
+  ListDevices :: Maybe UTCTime -> Store m [DeviceView]
   UploadGpx :: Text -> Store m (Maybe ByteString)
   -- | A bot command: its result value and what it changed.
   ApplyCommand :: BotCommand -> UTCTime -> Store m (Either Refusal (Value, [StateChange]))

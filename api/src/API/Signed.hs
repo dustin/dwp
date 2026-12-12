@@ -1,14 +1,14 @@
 -- | Signed device calls (live/API.md, /app): the body holds the device's
 -- Ed25519 public key (@key@, base64) and the @X-Signature@ header is the
 -- signature of the exact body bytes. No sign-in: a device is known by
--- 'personOf' its key.
+-- 'deviceOf' its key.
 module API.Signed
-  ( personOf
+  ( deviceOf
   , verifySigned
   , signBody
   ) where
 
-import API.Types (Person (..), Refusal (..))
+import API.Types (Device (..), Refusal (..))
 import Crypto.Error (maybeCryptoError)
 import Crypto.Hash (SHA256 (..), hashWith)
 import Crypto.PubKey.Ed25519 qualified as Ed
@@ -21,11 +21,11 @@ import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 
 -- | sha256 of the raw 32-byte key, hex, first 32 digits.
-personOf :: ByteString -> Person
-personOf raw = Person (T.take 32 (T.pack (show (hashWith SHA256 raw))))
+deviceOf :: ByteString -> Device
+deviceOf raw = Device (T.take 32 (T.pack (show (hashWith SHA256 raw))))
 
 -- | The signer of a body, once its signature checks out.
-verifySigned :: ByteString -> Maybe ByteString -> Either Refusal Person
+verifySigned :: ByteString -> Maybe ByteString -> Either Refusal Device
 verifySigned body sigHeader = do
   keyText <- maybe (Left (Refusal "body must be a JSON object with the device's key")) Right do
     o <- A.decodeStrict body
@@ -33,7 +33,7 @@ verifySigned body sigHeader = do
   raw <- either (const (Left badKey)) Right (B64.decode (TE.encodeUtf8 keyText))
   pk <- maybe (Left badKey) Right (maybeCryptoError (Ed.publicKey raw))
   sig <- maybe (Left badSig) Right (sigHeader >>= either (const Nothing) Just . B64.decode >>= maybeCryptoError . Ed.signature)
-  if Ed.verify pk body sig then Right (personOf raw) else Left badSig
+  if Ed.verify pk body sig then Right (deviceOf raw) else Left badSig
   where
     badKey = Refusal "key must be a 32-byte Ed25519 public key"
     badSig = Refusal "bad signature"

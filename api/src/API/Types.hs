@@ -10,7 +10,7 @@
 -- @account: {}@ for nobody, the command strings) the instances are by hand.
 module API.Types
   ( -- * Identity
-    Person (..)
+    Device (..)
   , Rider (..)
   , Refusal (..)
     -- * Runs
@@ -53,7 +53,7 @@ module API.Types
   , RiderView (..)
   , Snapshot (..)
     -- * /backend
-  , PersonView (..)
+  , DeviceView (..)
   , SyncPage (..)
     -- * MQTT
   , MsgId (..)
@@ -82,9 +82,15 @@ import Text.Read (readMaybe)
 -- * Identity
 
 -- | A device: the first 32 hex digits of sha256 of its Ed25519 public key.
-newtype Person = Person Text
+-- The Python server, the bot and the database call it a person.
+newtype Device = Device Text
   deriving stock (Eq, Ord, Show)
   deriving newtype (FromJSON, ToJSON)
+
+-- | Field names as the Python server, the bot and the database spell them:
+-- a device is a @person@ there.
+onWire :: A.Options
+onWire = A.defaultOptions {A.fieldLabelModifier = \case "device" -> "person"; "vouchedBy" -> "vouched_by"; f -> f}
 
 -- | A rider's name, as in the dwp database's riders table.
 newtype Rider = Rider Text
@@ -158,7 +164,7 @@ data EventBatch = EventBatch
   { key :: Text
   , events :: [Event]
   , claim :: Maybe Text
-  , devices :: Maybe [Person]
+  , devices :: Maybe [Device]
   }
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)
@@ -170,7 +176,7 @@ instance FromJSON EventBatch where
 -- | An event as the log keeps it, for the sync.
 data StoredEvent = StoredEvent
   { id :: Int
-  , person :: Person
+  , device :: Device
   , seq :: Int
   , ts :: UTCTime
   , received :: UTCTime
@@ -180,7 +186,12 @@ data StoredEvent = StoredEvent
   , score :: Maybe Int
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (FromJSON, ToJSON)
+
+instance FromJSON StoredEvent where
+  parseJSON = A.genericParseJSON onWire
+
+instance ToJSON StoredEvent where
+  toJSON = A.genericToJSON onWire
 
 -- * The device's state
 
@@ -460,8 +471,8 @@ data Snapshot = Snapshot {now :: Timestamp, seq :: Int, riders :: [RiderView]}
 -- * /backend
 
 -- | A device as the bot and the sync see it.
-data PersonView = PersonView
-  { person :: Person
+data DeviceView = DeviceView
+  { device :: Device
   , rider :: Maybe Rider
   , claim :: Maybe Text
   , claimed :: Maybe UTCTime
@@ -469,17 +480,17 @@ data PersonView = PersonView
   , hidden :: Bool
   , note :: Maybe Text
   , changed :: Maybe UTCTime
-  , vouchedBy :: Maybe Person
+  , vouchedBy :: Maybe Device
   , n :: Int
   , last :: Maybe UTCTime
   }
   deriving stock (Eq, Show, Generic)
 
-instance ToJSON PersonView where
-  toJSON = A.genericToJSON A.defaultOptions {A.fieldLabelModifier = \case "vouchedBy" -> "vouched_by"; f -> f}
+instance ToJSON DeviceView where
+  toJSON = A.genericToJSON onWire
 
 -- | GET /backend/sync?events=N&health=M&limit=L.
-data SyncPage = SyncPage {events :: [StoredEvent], workouts :: [Value], people :: [PersonView], limit :: Int}
+data SyncPage = SyncPage {events :: [StoredEvent], workouts :: [Value], people :: [DeviceView], limit :: Int}
   deriving stock (Eq, Show, Generic)
   deriving anyclass (ToJSON)
 
@@ -493,7 +504,7 @@ newtype MsgId = MsgId Text
 -- | An upload as the bot needs it to import.
 data BotUpload = BotUpload
   { id :: Text
-  , person :: Person
+  , device :: Device
   , rider :: Maybe Rider
   , name :: Text
   , foil :: Text
@@ -506,7 +517,9 @@ data BotUpload = BotUpload
   , run :: Maybe Text
   }
   deriving stock (Eq, Show, Generic)
-  deriving anyclass (ToJSON)
+
+instance ToJSON BotUpload where
+  toJSON = A.genericToJSON onWire
 
 data BotExport = BotExport {id :: Text, rider :: Rider, state :: ExportState, requested :: Timestamp, taken :: Maybe Timestamp}
   deriving stock (Eq, Show, Generic)
@@ -523,7 +536,7 @@ data LiveEdge
 -- | dwp-api → bot, on @dwp/api/<kind>@: state messages, each the whole item
 -- as it stands now, so a repeat or a late one settles the same way.
 data ApiMessage
-  = PersonMsg MsgId PersonView
+  = DeviceMsg MsgId DeviceView
   | UploadMsg MsgId BotUpload
   | ExportMsg MsgId BotExport
   | LiveMsg MsgId LiveEdge
@@ -532,7 +545,7 @@ data ApiMessage
 
 apiKind :: ApiMessage -> Text
 apiKind = \case
-  PersonMsg {} -> "person"
+  DeviceMsg {} -> "person"
   UploadMsg {} -> "upload"
   ExportMsg {} -> "export"
   LiveMsg {} -> "live"
@@ -540,7 +553,7 @@ apiKind = \case
 
 instance ToJSON ApiMessage where
   toJSON = \case
-    PersonMsg i p -> object ["id" .= i, "person" .= p]
+    DeviceMsg i p -> object ["id" .= i, "person" .= p]
     UploadMsg i u -> object ["id" .= i, "upload" .= u]
     ExportMsg i e -> object ["id" .= i, "export" .= e]
     LiveMsg i e -> object (("id" .= i) : edge e)
@@ -563,7 +576,7 @@ data PeopleAction = Link | Unlink | Hide | Unhide | Refuse
 -- | bot → dwp-api, on @dwp/bot/<kind>@: each answered with a 'ResultMsg'
 -- and, when it changed something, the item's new state message.
 data BotCommand
-  = People {id :: MsgId, person :: Text, action :: PeopleAction, rider :: Maybe Rider, note :: Maybe Text}
+  = People {id :: MsgId, device :: Text, action :: PeopleAction, rider :: Maybe Rider, note :: Maybe Text}
   | MoveUpload {id :: MsgId, upload :: Text, to :: UploadState, report :: Maybe Value}
   | Geared {id :: MsgId, upload :: Text, gear :: Int, why :: Maybe Text}
   | MoveExport {id :: MsgId, export :: Text, toExport :: ExportState, url :: Maybe Text, expires :: Maybe Timestamp, runs :: Maybe Int, size :: Maybe Int, why :: Maybe Text}
