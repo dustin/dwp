@@ -1,6 +1,9 @@
 module Spec.HandlerSpec (spec) where
 
-import API.Handler (backendOnly)
+import API.Handler (backendOnly, maxBody, readCapped)
+import Data.ByteString qualified as BS
+import Data.ByteString.Lazy qualified as LBS
+import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import API.Types
 import Bus.Commands (handleCommand)
 import Data.Aeson (Value (..), encode, object, (.=))
@@ -72,6 +75,18 @@ spec = do
       r <- rawPost w [("X-Signature", "AAAA")] "/app/events" (encode (object ["key" .= keyOf secretA, "events" .= ([] :: [Value])]))
       code r `shouldBe` 400
 
+    it "refuses a body past the limit before reading it all" do
+      w <- newWorld
+      r <- rawPost w [("X-Signature", "AAAA")] "/app/events" (LBS.replicate (fromIntegral maxBody + 1) 32)
+      (code r, at ["error"] (jsonBody r)) `shouldBe` (413, Just (String "too big"))
+
+    it "stops reading a body with no length at the limit" do
+      chunks <- newIORef (replicate 5 (BS.replicate 10 32))
+      readCapped 25 (nextChunk chunks) `shouldReturn` Nothing
+      length <$> readIORef chunks `shouldReturn` 2 -- nothing read past the chunk that went over
+      whole <- newIORef (replicate 3 "ab")
+      readCapped 6 (nextChunk whole) `shouldReturn` Just "ababab"
+
     it "passes a claim to the bot and shows it pending" do
       w <- newWorld
       r <- signedPost w secretA "/app/events" [("events", toJSONList []), ("claim", "walter")]
@@ -125,5 +140,6 @@ spec = do
   where
     upload = [("id", String uploadId), ("name", "r.gpx"), ("foil", "f"), ("gpx", String gpx)]
     only = backendOnly :: Middleware
+    nextChunk ref = atomicModifyIORef' ref \case [] -> ([], ""); c : cs -> (cs, c)
     toJSONList :: [Value] -> Value
     toJSONList = Array . foldr (\x v -> pure x <> v) mempty

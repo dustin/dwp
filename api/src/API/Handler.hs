@@ -8,6 +8,7 @@ module API.Handler
   , backendOnly
   , maxBody
   , maxUpload
+  , readCapped
   ) where
 
 import API.Signed (verifySigned)
@@ -25,14 +26,14 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Encoding qualified as TE
 import Data.Time (UTCTime, addUTCTime)
-import Effectful (Eff, IOE, (:>))
+import Effectful (Eff, IOE, liftIO, (:>))
 import FX.Bus (Bus, send)
 import FX.Clock (Clock, now)
 import FX.Feed (Feed, applyBatch, snapshotOf)
 import FX.Store
 import Network.HTTP.Types (Status, hContentType, status200, status400, status401, status404, status413, status501, status503)
 import Network.Wai qualified as Wai
-import Web.Scotty.Trans (ActionT, ScottyT, body, finish, get, json, pathParam, post, queryParamMaybe, raw, request, setHeader, status)
+import Web.Scotty.Trans (ActionT, ScottyT, bodyReader, finish, get, json, pathParam, post, queryParamMaybe, raw, request, setHeader, status)
 
 type Api es = (Store :> es, Feed :> es, Bus :> es, Clock :> es, IOE :> es)
 
@@ -99,12 +100,34 @@ bearer token = do
 -- | A signed device call: the signer and the body, once the signature checks out.
 signed :: (FromJSON a, Api es) => Int -> Action es (Person, a)
 signed limit = do
-  b <- LBS.toStrict <$> body
-  when (BS.length b > limit) $ refuse status413 (Refusal "too big")
+  declared <- Wai.requestBodyLength <$> request
+  when (tooLong declared) $ refuse status413 tooBig
+  next <- bodyReader
+  liftIO (readCapped limit next) >>= maybe (refuse status413 tooBig) checked
+  where
+    tooLong = \case
+      Wai.KnownLength n -> n > fromIntegral limit
+      Wai.ChunkedBody -> False
+    tooBig = Refusal "too big"
+
+-- | A body the size allows: who signed it, and what it says.
+checked :: (FromJSON a, IOE :> es) => BS.ByteString -> Action es (Person, a)
+checked b = do
   sig <- lookup "X-Signature" . Wai.requestHeaders <$> request
   who <- either (refuse status400) pure (verifySigned b sig)
   req <- either (refuse status400 . Refusal . T.pack) pure (A.eitherDecodeStrict b)
   pure (who, req)
+
+-- | Read a body chunk by chunk; Nothing as soon as it passes the limit, so a
+-- client can't make the server hold more than that.
+readCapped :: Int -> IO BS.ByteString -> IO (Maybe BS.ByteString)
+readCapped limit next = go 0 []
+  where
+    go n acc = next >>= \case
+      chunk
+        | BS.null chunk -> pure (Just (BS.concat (reverse acc)))
+        | n + BS.length chunk > limit -> pure Nothing
+        | otherwise -> go (n + BS.length chunk) (chunk : acc)
 
 -- | Run a store change; a refusal is a 400.
 orRefuse :: IOE :> es => Eff es (Either Refusal r) -> Action es r
