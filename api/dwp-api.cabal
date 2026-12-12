@@ -22,10 +22,12 @@ library
       API.Exports
       API.Handler
       API.Health
+      API.Limit
       API.Live
       API.Push
       API.Signed
       API.State
+      API.Stream
       API.Time
       API.Types
       API.Units
@@ -177,6 +179,7 @@ test-suite test
       Spec.OutboxSpec
       Spec.SignedSpec
       Spec.StoreEventsSpec
+      Spec.StreamSpec
       Spec.World
       Paths_dwp_api
   hs-source-dirs:

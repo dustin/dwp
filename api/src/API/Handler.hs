@@ -19,7 +19,7 @@ import API.Exports (ExportView (..))
 import API.Exports qualified as Exports
 import API.Health (parseWorkouts)
 import API.Health qualified as Health
-import API.Live (Destination (..), LiveBatch (..), LivePoint (..), Replay (..), noExtras, parseLive, replayer)
+import API.Live (Destination (..), LiveBatch (..), LivePoint (..), Replay (..), noExtras, parseLive, replayer, ridersOf)
 import API.Live qualified as Live
 import API.Push (parseRegistration, registrationReply, pushTarget)
 import API.Push qualified as Push
@@ -36,6 +36,7 @@ import Data.Aeson.Types (Pair)
 import Data.ByteArray qualified as BA
 import Data.ByteString qualified as BS
 import Data.ByteString.Lazy qualified as LBS
+import Data.Foldable (for_)
 import Data.Maybe (maybeToList)
 import Data.Text (Text)
 import Data.Text qualified as T
@@ -47,10 +48,10 @@ import FX.Clock (Clock, now)
 import FX.Live (Live, applyBatch, nearOf, setRiders, snapshotOf)
 import Live.Feed (After (..), Session (..))
 import FX.Store
-import Network.HTTP.Types (Status, hContentType, status200, status400, status401, status404, status413, status503)
+import Network.HTTP.Types (Status, StdMethod (..), hContentType, status200, status400, status401, status404, status405, status413, status503)
 import Network.Wai qualified as Wai
 import Text.Read (readMaybe)
-import Web.Scotty.Trans (ActionT, ScottyT, bodyReader, finish, get, json, notFound, pathParam, post, queryParamMaybe, queryParams, raw, request, setHeader, status)
+import Web.Scotty.Trans (ActionT, RoutePattern, ScottyT, addroute, bodyReader, finish, json, matchAny, notFound, pathParam, queryParamMaybe, queryParams, raw, request, setHeader, status)
 
 type Api es = (Store :> es, Live :> es, Bus :> es, Clock :> es, IOE :> es)
 
@@ -59,31 +60,35 @@ type Action es = ActionT (Eff es)
 -- | Every route. @token@ guards /backend; with none, /backend is refused.
 app :: Api es => Text -> ScottyT (Eff es) ()
 app token = do
-  -- /public: from memory, any origin
-  get "/public/health" $ public (object ["ok" .= True])
-  get "/public/live" liveSnapshot
-  -- TODO: Server-Sent Events from the feed (FX.Feed.waitFor); until then the
-  -- viewers fall back to polling, as they do when the Python one is busy.
-  get "/public/live/stream" do
-    status status503
-    public (object ["error" .= ("busy, poll instead" :: Text)])
-
-  -- /app: signed, and every reply carries the device's state
-  post "/app/events" eventsPost
-  post "/app/live" livePost
-  post "/app/uploads" uploadsPost
-  post "/app/uploads/gear" gearPost
-  post "/app/push" pushPost
-  post "/app/exports" exportsPost
-  post "/app/health-extras" healthPost
-
-  -- /backend: the token, on the tailnet listener
-  get "/backend/sync" $ bearer token >> syncGet
-  get "/backend/uploads/:id/gpx" $ bearer token >> gpxGet
-  get "/backend/people" $ bearer token >> peopleGet
-  post "/backend/live/replay" $ bearer token >> replayPost
-
+  for_ table \(m, p, act) -> addroute m p act
+  -- a path that's here, with another method
+  for_ table \(_, p, _) -> matchAny p (refuse status405 "method")
   notFound $ refuse status404 "not found"
+  where
+    table = routes token
+
+routes :: Api es => Text -> [(StdMethod, RoutePattern, Action es ())]
+routes token =
+  -- /public: from memory, any origin
+  [ (GET, "/public/health", public (object ["ok" .= True]))
+  , (GET, "/public/live", liveSnapshot)
+  -- the stream is "API.Stream"'s, ahead of these; without it, poll
+  , (GET, "/public/live/stream", status status503 >> public (object ["error" .= ("busy, poll instead" :: Text)]))
+  -- /app: signed, rate limited ("API.Limit"), and every reply carries the
+  -- device's state
+  , (POST, "/app/events", eventsPost)
+  , (POST, "/app/live", livePost)
+  , (POST, "/app/uploads", uploadsPost)
+  , (POST, "/app/uploads/gear", gearPost)
+  , (POST, "/app/push", pushPost)
+  , (POST, "/app/exports", exportsPost)
+  , (POST, "/app/health-extras", healthPost)
+  -- /backend: the token, on the tailnet listener
+  , (GET, "/backend/sync", bearer token >> syncGet)
+  , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
+  , (GET, "/backend/people", bearer token >> peopleGet)
+  , (POST, "/backend/live/replay", bearer token >> replayPost)
+  ]
 
 -- | For the tailnet listener: /backend and nothing else.
 backendOnly :: Wai.Middleware
@@ -177,13 +182,9 @@ liveSnapshot = do
   snap <- lift (snapshotOf riders (PointsAfter (Timestamp after)) (timestamp t))
   public snap
 
--- | @riders=a,b@ (or repeated): the riders asked for; none is everyone.
+-- | 'ridersOf' the query.
 ridersParam :: IOE :> es => Action es (Maybe [Rider])
-ridersParam = do
-  given <- map snd . filter ((== "riders") . fst) <$> queryParams
-  pure case concatMap (filter (not . T.null) . T.splitOn ",") given of
-    [] -> Nothing
-    rs -> Just (map Rider rs)
+ridersParam = ridersOf . map snd . filter ((== "riders") . fst) <$> queryParams
 
 -- * /app
 

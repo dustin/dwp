@@ -22,6 +22,7 @@ module API.Live
   , Replay (..)
     -- * Names
   , guestName
+  , ridersOf
   , replayer
     -- * Limits
   , maxBody
@@ -266,3 +267,10 @@ guestName (Device h) = Rider (T.filter (/= '\'') (pick adjectives n <> "-" <> pi
       [ "honu", "nai'a", "mano", "kohola", "ulua", "opihi", "iwa", "nene", "pueo", "moa", "heron", "tern"
       , "petrel", "gull", "otter", "seal", "dolphin", "orca", "marlin", "tuna", "wahoo", "mahi", "squid", "crab"
       , "ray", "eel", "shark", "whale", "puffin", "pelican", "albatross", "osprey" ]
+
+-- | The follow page's @riders=a,b@ (or repeated): the riders asked for;
+-- none is everyone.
+ridersOf :: [Text] -> Maybe [Rider]
+ridersOf given = case concatMap (filter (not . T.null) . T.splitOn ",") given of
+  [] -> Nothing
+  rs -> Just (map Rider rs)

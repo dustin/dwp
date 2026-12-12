@@ -7,6 +7,7 @@ import Spec.JsonSpec qualified as Json
 import Spec.LiveLogSpec qualified as LiveLog
 import Spec.OutboxSpec qualified as Outbox
 import Spec.SignedSpec qualified as Signed
+import Spec.StreamSpec qualified as Stream
 import Spec.StoreEventsSpec qualified as StoreEvents
 import System.IO (hSetEncoding, stderr, stdout, utf8)
 import Test.Hspec (describe, hspec)
@@ -21,6 +22,7 @@ main = do
     describe "Live feed" Feed.spec
     describe "Live log" LiveLog.spec
     describe "HTTP handler" Handler.spec
+    describe "Public listener" Stream.spec
     describe "Bot commands" Commands.spec
     describe "MQTT outbox" Outbox.spec
     describe "Run events in SQLite" StoreEvents.spec

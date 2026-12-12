@@ -1,6 +1,6 @@
 -- | A whole dwp-api in memory for the handler tests: the real routes over
 -- the SQLite store on an in-memory database, the STM feed, a Bus that
--- collects and a pinned clock.
+-- collects and a pinned clock, behind the rate limit and the live stream.
 module Spec.World
   ( World (..)
   , newWorld
@@ -23,6 +23,8 @@ module Spec.World
   ) where
 
 import API.Handler (app)
+import API.Limit (newLimiter, rateLimit)
+import API.Stream (StreamLimits (..), liveStream, newStreams, streamLimits)
 import API.Signed (signBody)
 import API.Bus (ApiMessage)
 import API.Types (Device)
@@ -82,8 +84,11 @@ newWorld = do
   sent <- newIORef []
   ids <- newIORef 0
   clock <- newIORef t0
-  application <- scottyAppT defaultOptions (runner db feed sent ids clock) (app "sekrit")
-  pure World {application, db, feed, sent, clock, run = runner db feed sent ids clock}
+  limiter <- newLimiter
+  -- one snapshot a stream, then it closes
+  streams <- newStreams streamLimits {lasting = 0, gap = 0}
+  routes <- scottyAppT defaultOptions (runner db feed sent ids clock) (app "sekrit")
+  pure World {application = rateLimit limiter (liveStream streams (runner db feed sent ids clock) routes), db, feed, sent, clock, run = runner db feed sent ids clock}
 
 -- | The interpreters, over the world's state.
 runner :: Db -> FeedHandle -> IORef [ApiMessage] -> IORef Int -> IORef UTCTime -> Eff Stack a -> IO a

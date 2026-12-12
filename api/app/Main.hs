@@ -1,6 +1,8 @@
 module Main (main) where
 
 import API.Handler (app, backendOnly)
+import API.Limit (newLimiter, rateLimit)
+import API.Stream (liveStream, newStreams, streamLimits)
 import Bus.Commands (handleCommand, resend)
 import Bus.MQTT (runLink)
 import Bus.Outbox (Outbox, newOutbox, runBusOutbox)
@@ -26,7 +28,7 @@ import Network.Wai.Handler.Warp qualified as Warp
 import Store.Db (Db)
 import Store.SQLite (openStore, runStoreSQLite)
 import System.IO (hPutStrLn, stderr)
-import Web.Scotty.Trans (defaultOptions, middleware, scottyAppT)
+import Web.Scotty.Trans (defaultOptions, scottyAppT)
 
 -- | The effects the server runs in.
 type Stack = '[Store, Live, Bus, Clock, IOE]
@@ -51,18 +53,21 @@ main = do
 runner :: Db -> FeedHandle -> Outbox -> Eff Stack a -> IO a
 runner db feed outbox = runEff . runClockIO . runBusOutbox outbox . runLiveSTM feed . runStoreSQLite db
 
--- | Both listeners, the live feed's observers and the bot's link, until
+-- | Both listeners (the public one rate limited, with the live stream), the live feed's observers and the bot's link, until
 -- one of them stops.
 serveAll :: Config -> Text -> Outbox -> FeedHandle -> (forall a. Eff Stack a -> IO a) -> IO ()
-serveAll cfg token outbox feed run =
-  link `concurrently_` observers `concurrently_` backend `concurrently_` serve cfg.listenHost cfg.listenPort (app token)
+serveAll cfg token outbox feed run = do
+  limiter <- newLimiter
+  streams <- newStreams streamLimits
+  link `concurrently_` observers `concurrently_` backend
+    `concurrently_` serve cfg.listenHost cfg.listenPort (rateLimit limiter . liveStream streams run)
   where
     say = hPutStrLn stderr
-    serve host port routes = do
+    serve host port wrap = do
       say ("dwp-api on " <> host <> ":" <> show port)
-      a <- scottyAppT defaultOptions run routes
-      Warp.runSettings (Warp.setHost (fromString host) (Warp.setPort port Warp.defaultSettings)) a
+      a <- scottyAppT defaultOptions run (app token)
+      Warp.runSettings (Warp.setHost (fromString host) (Warp.setPort port Warp.defaultSettings)) (wrap a)
     onCommand kind body = run (handleCommand kind body) >>= either (say . ("mqtt: bad command: " <>)) pure
     link = for_ cfg.mqtt \uri -> runLink uri cfg.mqttClient outbox onCommand say
-    backend = for_ cfg.backendListen \(h, p) -> serve h p (middleware backendOnly >> app token)
+    backend = for_ cfg.backendListen \(h, p) -> serve h p backendOnly
     observers = run (observe say feed)

@@ -26,6 +26,8 @@ store module (`Store.*`: its SQL, on the Python server's tables).
 | `API.State` | The device's state on every `/app` reply |
 | `API.Bus` | Messages to the bot and its commands |
 | `API.Handler` | The scotty app: every route, written against the effects only |
+| `API.Stream` | `/public/live/stream`, Server-Sent Events from the feed (WAI middleware) |
+| `API.Limit` | The signed calls' rate limit: 60 a minute per address |
 | `FX.Store` | The data, as one effect |
 | `FX.Live` | The live feed as an effect: apply a batch, read the board, wait for change |
 | `Live.Feed` | The live feed itself, pure: sessions, edges, the board, near, ETA |
@@ -65,8 +67,7 @@ CI: `.github/workflows/haskell-api.yml`, on changes under `api/`.
 
 In order:
 
-1. `/public/live/stream` (SSE) and the rate limit.
-2. Push notifications (`live/app_push.py`).
+1. Push notifications (`live/app_push.py`).
 
 Then: run it on aws1 on another port, compare it with the Python server, and
 switch haproxy over.
