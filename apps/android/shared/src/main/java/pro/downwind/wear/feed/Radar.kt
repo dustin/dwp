@@ -29,6 +29,17 @@ object Radar {
         return RINGS.firstOrNull { it >= far } ?: RINGS.last()
     }
 
+    /** Moving faster than this (m/s, about 6 km/h) up is the way you're going; slower than STOP_AT, the compass again. */
+    const val MOVE_AT = 1.7
+    const val STOP_AT = 1.1
+
+    /** Which way is up: the GPS course while moving, else the compass; `moving` is the last answer's, so it doesn't flicker. */
+    fun up(speed: Double?, course: Double?, compass: Double?, moving: Boolean): Pair<Double?, Boolean> {
+        val s = speed ?: 0.0
+        val now = course != null && (if (moving) s >= STOP_AT else s >= MOVE_AT)
+        return (if (now) course else compass) to now
+    }
+
     /** Degrees to turn something at `bearing` on a screen facing `heading`: 0 up, 90 right. North-up without a compass. */
     fun turn(bearing: Double, heading: Double?): Double {
         val d = (bearing - (heading ?: 0.0)) % 360

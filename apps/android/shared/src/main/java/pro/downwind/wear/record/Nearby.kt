@@ -106,6 +106,16 @@ object Nearby {
         state.update { it.copy(board = it.board.take(feed), at = System.currentTimeMillis() / 1000.0, failing = false) }
     }
 
+    @Volatile private var moving = false
+
+    /** Which way is up on the radar and for the Near arrow: the run's GPS course while moving (fix under 5 s old), else the compass. */
+    fun up(now: Double): Double? {
+        val f = Recorder.ui.value.lastFix?.takeIf { now - it.t < 5 }
+        val (u, m) = pro.downwind.wear.feed.Radar.up(f?.spd, f?.crs, state.value.heading, moving)
+        moving = m
+        return u
+    }
+
     /** A batch that asked didn't get through. */
     fun missed() {
         state.update { it.copy(failing = true) }

@@ -56,6 +56,20 @@ final class RadarTests: XCTestCase {
         XCTAssertEqual(Slot(.near).shown(n).note, "Nobody near")
     }
 
+    func testUpIsTheCourseWhileMovingElseTheCompass() {
+        var u = Radar.up(speed: 0.5, course: 220, compass: 165, moving: false)
+        XCTAssertEqual(u.up, 165)  // sitting in the water: the compass
+        u = Radar.up(speed: 1.4, course: 220, compass: 165, moving: u.moving)
+        XCTAssertEqual(u.up, 165)  // not yet
+        u = Radar.up(speed: 5, course: 220, compass: 165, moving: u.moving)
+        XCTAssertEqual(u.up, 220)  // foiling: the way you're going
+        u = Radar.up(speed: 1.4, course: 221, compass: 165, moving: u.moving)
+        XCTAssertEqual(u.up, 221)  // slowing, still moving
+        u = Radar.up(speed: 0.8, course: 221, compass: 165, moving: u.moving)
+        XCTAssertEqual(u.up, 165)
+        XCTAssertNil(Radar.up(speed: 5, course: nil, compass: nil, moving: false).up)
+    }
+
     func testRadarPagesHaveNoSlots() throws {
         let p = RunPage(.radar, [.speed])
         XCTAssertEqual(p.slots, [])

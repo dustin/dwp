@@ -274,7 +274,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         windTop = windTop, windEnd = windEnd, eta = rec.eta,
         sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
-        nearby = near.let { Nearby.rows(now, me) }, escorts = near.let { Nearby.escortRows(now) }, heading = near.heading, nearbyAt = near.at, nearbyFailing = near.failing,
+        nearby = near.let { Nearby.rows(now, me) }, escorts = near.let { Nearby.escortRows(now) }, heading = Nearby.up(now), nearbyAt = near.at, nearbyFailing = near.failing,
     )
     // Only while the page on screen has the radar or a Near field, with the screen on, is anyone asked about riders nearby.
     val lifecycle = LocalLifecycleOwner.current.lifecycle

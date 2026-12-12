@@ -41,6 +41,18 @@ class RadarTest {
     }
 
     @Test
+    fun upIsTheCourseWhileMovingElseTheCompass() {
+        var u = Radar.up(0.5, 220.0, 165.0, false)
+        assertEquals(165.0, u.first)
+        u = Radar.up(5.0, 220.0, 165.0, u.second)
+        assertEquals(220.0, u.first)
+        u = Radar.up(1.4, 221.0, 165.0, u.second)
+        assertEquals(221.0, u.first)
+        u = Radar.up(0.8, 221.0, 165.0, u.second)
+        assertEquals(165.0, u.first)
+    }
+
+    @Test
     fun nearField() {
         val n = RunNow(now = 1000.0, started = 1000.0, heading = 312.0, nearbyAt = 1000.0,
             nearby = listOf(row("apphia", 780.0, 250.0, 130.0), row("walter", 420.0, 340.0, 12.0)))

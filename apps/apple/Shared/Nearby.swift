@@ -94,6 +94,17 @@ final class Nearby: NSObject, ObservableObject {
         failing = false
     }
 
+    private var moving = false
+
+    /// Which way is up on the radar and for the Near arrow: the run's GPS
+    /// course while moving (fix under 5 s old), else the compass (Radar.up).
+    func up(now: Date) -> Double? {
+        let f = Recorder.shared.lastFix.flatMap { now.timeIntervalSince1970 - $0.t < 5 ? $0 : nil }
+        let u = Radar.up(speed: f?.spd, course: f?.crs, compass: heading, moving: moving)
+        moving = u.moving
+        return u.up
+    }
+
     /// A batch that asked didn't get through.
     func missed() { failing = true }
 
@@ -143,7 +154,7 @@ extension RunNow {
         var n = self
         n.nearby = nearby.rows(now: date)
         n.escorts = nearby.escortRows(now: date)
-        n.heading = nearby.heading
+        n.heading = nearby.up(now: date)
         n.nearbyAt = nearby.at
         n.nearbyFailing = nearby.failing
         return n

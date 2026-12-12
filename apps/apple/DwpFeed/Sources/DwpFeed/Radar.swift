@@ -38,6 +38,22 @@ public enum Radar {
     /// The inner ring: half the outer.
     public static func inner(_ outer: Double) -> Double { outer / 2 }
 
+    /// Moving faster than this (m/s, about 6 km/h), up is the way you're
+    /// going; slower than stopAt (about 4 km/h), the compass again (Dustin
+    /// 2026-12-11: the watch's top points along the forearm, not where you
+    /// look, so at speed the GPS course is the better "ahead").
+    public static let moveAt = 1.7
+    public static let stopAt = 1.1
+
+    /// Which way is up on the radar: the GPS course while moving, else the
+    /// compass. `moving` is the last answer's, so it doesn't flicker
+    /// between the two around one speed.
+    public static func up(speed: Double?, course: Double?, compass: Double?, moving: Bool) -> (up: Double?, moving: Bool) {
+        let s = speed ?? 0
+        let now = course != nil && (moving ? s >= stopAt : s >= moveAt)
+        return (now ? course : compass, now)
+    }
+
     /// Degrees to turn something at `bearing` (from north) on a screen that
     /// faces `heading`: 0 straight up, 90 to the right. North-up without a
     /// compass.
