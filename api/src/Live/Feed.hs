@@ -9,6 +9,7 @@ module Live.Feed
     Feed (..)
   , emptyFeed
   , Session (..)
+  , Arrived (..)
   , Message (..)
   , Pending (..)
   , riderFor
@@ -108,6 +109,11 @@ trail = 1500
 data Message = Message {id :: Text, t :: Timestamp, text :: Text, urgent :: Bool, received :: Timestamp}
   deriving stock (Eq, Show)
 
+-- | A point, and the feed seq of the batch that brought it (0 for one
+-- loaded from the log): what a stream has seen.
+data Arrived = Arrived {point :: LivePoint, batch :: Int}
+  deriving stock (Eq, Show)
+
 -- | One live_sessions row, with its points (each with the feed seq of the
 -- batch that brought it; 0 for one loaded from the log) and messages.
 data Session = Session
@@ -126,7 +132,7 @@ data Session = Session
   , destSeq :: Maybe Int -- ^ counts changes of destination during the run
   , destAt :: Maybe Timestamp
   , escort :: Maybe Escort
-  , points :: Map Timestamp (LivePoint, Int)
+  , points :: Map Timestamp Arrived
   , messages :: Map Text Message
   }
   deriving stock (Eq, Show)
@@ -182,9 +188,11 @@ apply rider replay now b feed = case M.lookup b.session feed.sessions of
       -- in the batch's order, the first of an id
       said = [Message m.id m.t m.text m.urgent now | m <- nubOrdOn (.id) b.messages, not (M.member m.id base.messages)]
       new = M.fromList [(m.id, m) | m <- said]
-      points = M.union base.points (M.fromList [(p.t, (p, n)) | p <- added])
+      points = M.union base.points (M.fromList [(p.t, Arrived p n) | p <- added])
       ex = b.extras
-      newDest = ex.destination >>= \d -> d >>= (.name)
+      newDest = case ex.destination of
+        SetTo d -> d.name
+        _ -> Nothing
       changed = isJust newDest && isJust (base.destination >>= (.name)) && newDest /= (base.destination >>= (.name))
       ses =
         Session
@@ -194,9 +202,9 @@ apply rider replay now b feed = case M.lookup b.session feed.sessions of
           , spot = maybe base.spot Just b.spot
           , ended = if b.ended && isNothing base.ended then Just now else base.ended
           , escort = maybe base.escort Just b.escort
-          , foil = fromMaybe base.foil ex.foil
-          , board = fromMaybe base.board ex.board
-          , destination = fromMaybe base.destination ex.destination
+          , foil = settle base.foil ex.foil
+          , board = settle base.board ex.board
+          , destination = settle base.destination ex.destination
           , destAt = if ex == noExtras then base.destAt else Just now
           , destSeq = if changed then Just (maybe 1 (+ 1) base.destSeq) else base.destSeq
           , points
@@ -367,8 +375,8 @@ row after now s =
     st = stateOf now s
     dest = s.destination >>= \d -> d.name >> Just d
     (pts, full) = case after of
-      PointsAfter t -> ([p | (p, _) <- M.elems s.points, p.t > t], t == Timestamp 0)
-      BatchesAfter n -> ([p | (p, k) <- M.elems s.points, n == 0 || k > n], n == 0)
+      PointsAfter t -> ([a.point | a <- M.elems s.points, a.point.t > t], t == Timestamp 0)
+      BatchesAfter n -> ([a.point | a <- M.elems s.points, n == 0 || a.batch > n], n == 0)
 
 stateOf :: Timestamp -> Session -> Text
 stateOf now s
@@ -398,7 +406,7 @@ etaOf = etaOver etaWindow
 
 -- | 'etaOf' over another window.
 etaOver :: NominalDiffTime -> Session -> Destination -> Maybe Eta
-etaOver window s d = etaFrom <$> lastPoint s <*> (lastPoint s >>= \l -> fst . snd <$> M.lookupGE (later (negate window) l.t) s.points)
+etaOver window s d = etaFrom <$> lastPoint s <*> (lastPoint s >>= \l -> (.point) . snd <$> M.lookupGE (later (negate window) l.t) s.points)
   where
     etaFrom lastP firstP = Eta {km = round2 (toGo / 1000), kmh, minutes}
       where
@@ -426,11 +434,11 @@ escorts after latestToo now feed =
         , for = maybe [] (.for) s.escort, last = s.last, points = if null pts && latestToo then maybeToList (lastPoint s) else pts }
       where
         from = if after == Timestamp 0 then maybe after (later (negate escortTail)) s.last else after
-        pts = [p | (p, _) <- M.elems s.points, p.t > from]
+        pts = [a.point | a <- M.elems s.points, a.point.t > from]
     riderText (Rider r) = r
 
 lastPoint :: Session -> Maybe LivePoint
-lastPoint s = fst . snd <$> M.lookupMax s.points
+lastPoint s = (.point) . snd <$> M.lookupMax s.points
 
 -- | The others within 'nearMetres' of a session's latest point, live or
 -- asking for help: their points after a time, or just their latest.
@@ -491,7 +499,7 @@ facts e feed = LiveFacts {event, session = e.session, ses, km = maybe 0 trackKm 
 trackKm :: Session -> Double
 trackKm s = round2 (sum (zipWith (\a b -> metres (a.lat, a.lon) (b.lat, b.lon)) ps (drop 1 ps)) / 1000)
   where
-    ps = map fst (M.elems s.points)
+    ps = map (.point) (M.elems s.points)
 
 -- | Where the rider was at a time: the point nearest before it, else the first after.
 position :: Session -> Timestamp -> [Pair]
@@ -501,7 +509,7 @@ position s t = case pointNear s t of
 
 -- | The point nearest before a time, else the first after.
 pointNear :: Session -> Timestamp -> Maybe LivePoint
-pointNear s t = fmap (fst . snd) (M.lookupLE t s.points) <|> fmap (fst . snd) (M.lookupMin s.points)
+pointNear s t = (.point) . snd <$> (M.lookupLE t s.points <|> M.lookupMin s.points)
 
 -- | Great-circle metres.
 metres :: (Latitude, Longitude) -> (Latitude, Longitude) -> Double

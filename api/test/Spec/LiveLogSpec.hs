@@ -15,13 +15,13 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import FX.Live (FeedHandle (..))
 import FX.Store (loadFeed)
 import Live.Effects (tick)
-import Live.Feed (Feed (..), Session (..))
+import Live.Feed (Arrived (..), Feed (..), Session (..))
 import Spec.World
 import Test.Hspec
 
 -- | The feed as the log would rebuild it: points' batch seqs are the log's 0.
 asLogged :: Feed -> M.Map Text Session
-asLogged f = M.map (\s -> s {points = M.map (\(p, _) -> (p, 0)) s.points}) f.sessions
+asLogged f = M.map (\s -> s {points = M.map (\a -> Arrived a.point 0) s.points}) f.sessions
 
 spec :: Spec
 spec = do

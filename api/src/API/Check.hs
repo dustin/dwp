@@ -26,7 +26,8 @@ import API.Types (Refusal (..))
 import Data.Aeson (Object, Value (..))
 import Data.Aeson.Key qualified as K
 import Data.Aeson.KeyMap qualified as KM
-import Data.Scientific (floatingOrInteger, toBoundedInteger, toRealFloat)
+import Data.Int (Int64)
+import Data.Scientific (toBoundedInteger, toRealFloat)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Vector qualified as V
@@ -100,5 +101,10 @@ pyRepr = \case
     | "'" `T.isInfixOf` s && not ("\"" `T.isInfixOf` s) -> "\"" <> s <> "\""
     | otherwise -> "'" <> T.replace "'" "\\'" s <> "'"
   Just (Bool b) -> if b then "True" else "False"
-  Just (Number n) -> either (T.pack . show @Double) (T.pack . show @Integer) (floatingOrInteger n)
+  -- never 'floatingOrInteger': 1e1000000000 would build a billion-digit Integer
+  Just (Number n) -> maybe (pyFloat (toRealFloat n)) (T.pack . show @Int64) (toBoundedInteger n)
   Just _ -> "{...}"
+  where
+    pyFloat x
+      | isInfinite x = if x > 0 then "inf" else "-inf"
+      | otherwise = T.pack (show (x :: Double))

@@ -19,7 +19,7 @@ import API.Exports (ExportView (..))
 import API.Exports qualified as Exports
 import API.Health (parseWorkouts)
 import API.Health qualified as Health
-import API.Live (Destination (..), LiveBatch (..), LivePoint (..), Replay (..), noExtras, parseLive, replayer, ridersOf)
+import API.Live (Destination (..), LiveBatch (..), LivePoint (..), Replay (..), Setting (..), noExtras, parseLive, replayer, ridersOf)
 import API.Live qualified as Live
 import API.Push (parseRegistration, registrationReply, pushTarget)
 import API.Push qualified as Push
@@ -342,7 +342,7 @@ replayBatch o = do
     , replay
     , LiveBatch
         { session, device = replayer, spot = field "spot" o >>= asText, started = Timestamp started, points
-        , messages = [], extras = noExtras {Live.destination = Just <$> dest}, escort = Nothing
+        , messages = [], extras = noExtras {Live.destination = maybe Unsaid SetTo dest}, escort = Nothing
         , ended = isTrue (field "ended" o), near = Nothing } )
   where
     pointOf v = asList v >>= \case

@@ -15,6 +15,8 @@ module API.Live
   , QuickMessage (..)
   , Destination (..)
   , Escort (..)
+  , Setting (..)
+  , settle
   , Extras (..)
   , noExtras
   , LiveBatch (..)
@@ -102,13 +104,24 @@ instance ToJSON Destination where
 data Escort = Escort {icon :: Text, label :: Maybe Text, for :: [Text]}
   deriving stock (Eq, Show)
 
--- | Gear and destination, for the keys the batch has: Nothing for a key
--- it doesn't, @Just Nothing@ for one it clears.
-data Extras = Extras {foil :: Maybe (Maybe Text), board :: Maybe (Maybe Text), destination :: Maybe (Maybe Destination)}
+-- | What a batch says about a setting: nothing (the key isn't there),
+-- clear it (null), or set it.
+data Setting a = Unsaid | Cleared | SetTo a
+  deriving stock (Eq, Show)
+
+-- | The setting as it now stands.
+settle :: Maybe a -> Setting a -> Maybe a
+settle old = \case
+  Unsaid -> old
+  Cleared -> Nothing
+  SetTo x -> Just x
+
+-- | Gear and destination.
+data Extras = Extras {foil :: Setting Text, board :: Setting Text, destination :: Setting Destination}
   deriving stock (Eq, Show)
 
 noExtras :: Extras
-noExtras = Extras Nothing Nothing Nothing
+noExtras = Extras Unsaid Unsaid Unsaid
 
 -- | A checked batch, from a device or from dwp-live-replay.
 data LiveBatch = LiveBatch
@@ -189,25 +202,25 @@ message now v = do
 -- | The gear and destination keys the batch has.
 extrasOf :: Object -> Check Extras
 extrasOf o = do
-  foil <- whenHas "foil" (name "foil")
-  board <- whenHas "board" (name "board")
-  destination <- whenHas "destination" \case
-    Nothing -> Right Nothing
-    Just d -> case asObject d of
-      Nothing -> refuse "destination is {name, lat, lon} or null"
-      Just x -> do
-        n <- name "destination name" (field "name" x)
-        lat <- number (-90) 90 "destination lat" (field "lat" x)
-        lon <- number (-180) 180 "destination lon" (field "lon" x)
-        pure (Just Destination {name = n, lat = Latitude lat, lon = Longitude lon})
+  foil <- gear "foil"
+  board <- gear "board"
+  destination <- whenHas "destination" \d -> case asObject d of
+    Nothing -> refuse "destination is {name, lat, lon} or null"
+    Just x -> do
+      n <- traverse (name "destination name") (field "name" x)
+      lat <- number (-90) 90 "destination lat" (field "lat" x)
+      lon <- number (-180) 180 "destination lon" (field "lon" x)
+      pure Destination {name = n, lat = Latitude lat, lon = Longitude lon}
   pure Extras {foil, board, destination}
   where
-    whenHas :: Text -> (Maybe Value -> Check a) -> Check (Maybe a)
-    whenHas k f = if has k o then Just <$> f (field k o) else Right Nothing
-    name what = \case
-      Nothing -> Right Nothing
-      Just v -> Just . T.strip <$> orRefuse (what <> " is a name of at most " <> tshow maxName <> " characters, or null")
-        (asText v >>= keep (\x -> not (T.null (T.strip x)) && T.length (T.strip x) <= maxName))
+    -- a key that isn't there says nothing; null clears
+    whenHas :: Text -> (Value -> Check a) -> Check (Setting a)
+    whenHas k f
+      | not (has k o) = Right Unsaid
+      | otherwise = maybe (Right Cleared) (fmap SetTo . f) (field k o)
+    gear what = whenHas what (name what)
+    name what v = T.strip <$> orRefuse (what <> " is a name of at most " <> tshow maxName <> " characters, or null")
+      (asText v >>= keep (\x -> not (T.null (T.strip x)) && T.length (T.strip x) <= maxName))
 
 escortOf :: Value -> Check Escort
 escortOf v = do

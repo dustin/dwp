@@ -24,7 +24,7 @@ import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import Live.Feed (Feed (..), Message (..), Pending (..), Session (..), emptyFeed, finishShown)
+import Live.Feed (Arrived (..), Feed (..), Message (..), Pending (..), Session (..), emptyFeed, finishShown)
 import Store.Db
 import Store.Events (went)
 
@@ -74,7 +74,7 @@ sessionRow r =
 withPoints :: Conn -> Session -> IO Session
 withPoints c s = do
   points <- map pointOf <$> query c "SELECT t, lat, lon, spd, hr FROM live_points WHERE session = ? ORDER BY t" [toField s.id]
-  pure s {points = M.fromList [(p.t, (p, 0)) | p <- points]}
+  pure s {points = M.fromList [(p.t, Arrived p 0) | p <- points]}
   where
     pointOf r = LivePoint (col "t" r) (Latitude (col "lat" r)) (Longitude (col "lon" r)) (Speed <$> col "spd" r) (col "hr" r)
 

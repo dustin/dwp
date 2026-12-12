@@ -121,6 +121,6 @@ spec = do
     help = QuickMessage "q3" (sec 1010) "Need help" True
     said q at = Message q.id q.t q.text q.urgent (sec at)
     riders f t = (snapshot Nothing (PointsAfter (sec 0)) t f).riders
-    dest name lat = Extras Nothing Nothing (Just (Just (Destination (Just name) (Latitude lat) (Longitude (-156.2)))))
+    dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2))))
     lastOf = listToMaybe . reverse
     given x k = k x

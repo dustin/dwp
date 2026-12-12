@@ -26,6 +26,7 @@ import Network.HTTP.Types (renderSimpleQuery)
 import Network.URI (URI (..), URIAuth (..), parseURI)
 import Control.Monad ((>=>))
 import Data.Maybe (fromMaybe)
+import Data.Scientific (toRealFloat)
 import Push.Http (post)
 import Push.Jwt (es256, rs256)
 import Push.Keys (readEcKey, readRsaKey)
@@ -126,7 +127,7 @@ accessToken cached email key tokenUri host path = do
         _ -> ioError (userError ("token: " <> show status))
   where
     expiresIn o = case KM.lookup "expires_in" o of
-      Just (Number n) -> realToFrac n
+      Just (Number n) -> toRealFloat n
       _ -> 3600
     scope = "https://www.googleapis.com/auth/firebase.messaging" :: Text
 

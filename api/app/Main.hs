@@ -22,7 +22,7 @@ import FX.Live (FeedHandle, Live, newFeedHandle, runLiveSTM, setRiders)
 import FX.Store (Store, linkedRiders, loadFeed)
 import API.Units (timestamp)
 import Control.Concurrent (myThreadId, throwTo)
-import Control.Exception (finally)
+import Control.Exception (SomeException, finally, try)
 import Data.Time (getCurrentTime)
 import Live.Effects (flush, observe)
 import System.Exit (ExitCode (..))
@@ -77,7 +77,11 @@ serveAll cfg token outbox feed run pusher = do
       say ("dwp-api on " <> host <> ":" <> show port)
       a <- scottyAppT defaultOptions run (app token)
       Warp.runSettings (Warp.setHost (fromString host) (Warp.setPort port Warp.defaultSettings)) (wrap a)
-    onCommand kind body = run (handleCommand kind body) >>= either (say . ("mqtt: bad command: " <>)) pure
+    -- a command that fails is logged; the link goes on
+    onCommand kind body = try @SomeException (run (handleCommand kind body)) >>= \case
+      Right (Right ()) -> pure ()
+      Right (Left why) -> say ("mqtt: bad command: " <> why)
+      Left e -> say ("mqtt: command " <> T.unpack kind <> " failed: " <> show e)
     link = for_ cfg.mqtt \uri -> runLink uri cfg.mqttClient outbox onCommand say
     backend = for_ cfg.backendListen \(h, p) -> serve h p backendOnly
     observers = run (observe say feed)

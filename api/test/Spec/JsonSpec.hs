@@ -1,7 +1,7 @@
 module Spec.JsonSpec (spec) where
 
 import API.Bus (ApiMessage (..), Change (..), MsgId (..))
-import API.Check (Check)
+import API.Check (Check, pyRepr)
 import API.Events (Account (..), AccountStatus (..), DeviceRow (..))
 import API.Exports (ExportRow (..), ExportState (..), ExportView (..))
 import API.Health (WorkoutReq (..), parseWorkouts)
@@ -15,6 +15,7 @@ import Data.Aeson (Object, Value (..), object, toJSON, (.=))
 import Data.Aeson.Key qualified as K
 import Data.Aeson.KeyMap qualified as KM
 import Data.Either (isRight)
+import Data.Scientific (scientific)
 import Data.Text (Text)
 import Data.Time (UTCTime (..), fromGregorian)
 import Test.Hspec
@@ -28,6 +29,8 @@ obj kvs = KM.fromList [(K.fromText k, v) | (k, v) <- kvs]
 
 spec :: Spec
 spec = do
+  it "quotes a number as Python would, however big its exponent" do
+    map (pyRepr . Just . Number) [5, 1.5, scientific 1 1_000_000_000] `shouldBe` ["5", "1.5", "inf"]
   describe "device state" do
     it "has every part, and account {} for a device that never claimed" do
       toJSON (DeviceState Nothing [] [] Nothing) `shouldBe` object ["account" .= object [], "mine" .= ([] :: [Value]), "uploads" .= ([] :: [Value]), "export" .= Null]
