@@ -19,12 +19,13 @@ import Data.Text (Text)
 import Data.Text qualified as T
 import Network.MQTT.Client
 import Network.MQTT.Topic (mkFilter, mkTopic, unTopic)
-import Network.URI (URI)
+import Network.URI (URI (..))
 
 runLink :: URI -> String -> Outbox -> (Text -> LBS.ByteString -> IO ()) -> (String -> IO ()) -> IO ()
 runLink uri cid box onCommand say = forever do
   r <- try @SomeException do
-    c <- connectURI mqttConfig {_msgCB = SimpleCallback received, _cleanSession = False, _connID = cid, _protocol = Protocol311} uri
+    -- connectURI takes the client id from the URI's fragment, never _connID
+    c <- connectURI mqttConfig {_msgCB = SimpleCallback received, _cleanSession = False, _protocol = Protocol311} uri {uriFragment = '#' : cid}
     say ("mqtt: connected to " <> show uri)
     void (subscribe c [(fromMaybe (error "filter") (mkFilter "dwp/bot/+"), subOptions {_subQoS = QoS1})] [])
     withAsync (sender c) \_ -> waitForClient c
