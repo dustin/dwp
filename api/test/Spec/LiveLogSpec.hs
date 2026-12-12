@@ -1,5 +1,5 @@
 -- | The live log behind the feed: written within a tick, read back the
--- same at startup, and the went a recorded run adds (live/test_feed.py).
+-- same at startup, and the went a recorded run adds.
 module Spec.LiveLogSpec (spec) where
 
 import API.Bus (apiKind)

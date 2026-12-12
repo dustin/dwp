@@ -1,4 +1,4 @@
--- | Live tracking from the apps (live/app_live.py): while a run records,
+-- | Live tracking from the apps: while a run records,
 -- the app posts the points since the server's @last@ every 10 s, signed,
 -- and the follow page reads who's live. This module is the batch as it
 -- arrives and its checks, with the Python server's refusals.

@@ -1,7 +1,7 @@
 import DwpFeed
 import SwiftUI
 
-/// The rider's list of quick messages to send from a run (live/app_live.py):
+/// The rider's list of quick messages to send from a run (api/src/API/Live.hs):
 /// kept here, sent to the watch with the run screen (Pairing), picked on the
 /// watch's Messages page or the phone's run screens.
 @MainActor

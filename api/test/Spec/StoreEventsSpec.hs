@@ -1,8 +1,9 @@
--- | The run events and people in SQLite: the cases live/test_run_events.py
+-- | The run events and people in SQLite: the cases the first server's tests
 -- covers, against the same SQL.
 module Spec.StoreEventsSpec (spec) where
 
 import API.Check (Check)
+import API.Counts (RunCount (..), SpotCounts (..), Tally (..), spotCounts)
 import API.Events
 import API.Time (hst, isoSeconds)
 import API.Types (Device (..), Refusal (..), Rider (..))
@@ -169,6 +170,15 @@ spec = do
     reading db (`riderOf` watch) `shouldReturn` Just (Rider "dustin")
     _ <- admin db (hex phone) Unlink Nothing
     accountOf db watch `shouldReturn` Nothing
+
+  it "counts a phone and the watch it vouches for once, and leaves hidden devices out" do
+    db <- newDb
+    _ <- send db phone [ev 1 "going" run10 [at' "10:30"]] [("devices", toJSON [hex watch])]
+    _ <- send db watch [evAt 30 1 "going" run10 [at' "11:00"]] []
+    _ <- send db other [ev 1 "going" run10 [at' "10:30"]] []
+    _ <- admin db (hex other) Hide Nothing
+    spotCounts "kihei" <$> reading db (`publicDay` utctDay now) `shouldReturn`
+      SpotCounts [RunCount run10 10 (Tally [] 0 0 Nothing) (Just (Tally [("11:00", 1)] 0 0 Nothing))]
 
   it "forgets a device: no name, no claim, no push, its watch on its own, its events kept" do
     db <- newDb

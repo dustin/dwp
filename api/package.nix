@@ -1,6 +1,5 @@
 # The Haskell dwp-api as a nix package (the tests run in GitHub CI,
-# .github/workflows/haskell-api.yml). Used by live/dwp-api.nix and
-# live/dwp-api-hs.nix.
+# .github/workflows/haskell-api.yml). Used by live/dwp-api.nix.
 { lib, pkgs }:
 let
   src = lib.fileset.toSource {

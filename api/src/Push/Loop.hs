@@ -1,4 +1,4 @@
--- | The push sender (live/app_push.py's run and tick): when woken, or when
+-- | The push sender: when woken, or when
 -- the next thing comes due by the clock, it sends what's due to the
 -- devices that asked, marks each notice handled, drops tokens the service
 -- says are gone, and tells finished exports' devices.

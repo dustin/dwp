@@ -7,7 +7,7 @@ import Spec.World (keyOf, secretA)
 import Test.Hspec
 
 -- | Made with Python's cryptography from the secret bytes 0..31
--- (live/run_events.py's person_of and verify).
+-- (the first server's person_of and verify).
 pyKey, pyPerson, pyBody, pySig :: BS.ByteString
 pyKey = "A6EHv/POEL4dcN0Y50vAmWfk1jCbpQ1fHdyGZBJVMbg="
 pyPerson = "56475aa75463474c0285df5dbf2bcab7"

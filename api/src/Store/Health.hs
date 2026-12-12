@@ -1,4 +1,4 @@
--- | The workout_health table (live/app_health.py): a rider's workouts'
+-- | The workout_health table: a rider's workouts'
 -- extras, each change numbered (@seq@) for the sync.
 module Store.Health
   ( storeWorkouts

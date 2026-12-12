@@ -2,7 +2,7 @@
 {-# LANGUAGE TemplateHaskell #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- | Waking the push sender (live/app_push.py's Waker): it sleeps until
+-- | Waking the push sender: it sleeps until
 -- something it might send about changes (a plan, a registration, the live
 -- log written, an export finished) or until the next thing comes due by
 -- the clock, so with nothing to send it reads nothing.

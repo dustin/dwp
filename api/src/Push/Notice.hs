@@ -1,4 +1,4 @@
--- | Live run notifications (live/app_push.py), the pure part: what's due
+-- | Live run notifications, the pure part: what's due
 -- ('Notice'), who hears it ('wants') and what it says ('alert'). The store
 -- finds the notices ("Store.Push"); "Push.Loop" sends them.
 --
@@ -134,7 +134,7 @@ data PushDevice = PushDevice
 -- | A push_arrivals row: a today-only ask (day) is used once fired.
 data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired :: Maybe Day}
 
--- | Whether a device asked for this, as app_push.recipients: never the
+-- | Whether a device asked for this: never the
 -- rider's own; help (and the message after it) reaches everyone with help
 -- on; an arriving goes to who asked about that rider by name; the rest by
 -- the device's switches, riders, replays and guests.
@@ -182,7 +182,7 @@ spotNames = [("kihei", "Kīhei"), ("maliko", "Maliko")]
 follow :: Text
 follow = "https://downwind.pro/live.html"
 
--- | As app_push.message.
+-- | What a notice says.
 alert :: Notice -> Alert
 alert n = case n.about of
   Plan p -> planAlert n.session n.at p
@@ -235,7 +235,7 @@ alert n = case n.about of
     lat (Latitude x) = x
     lon (Longitude x) = x
 
--- | A going or not going, as app_push.message.
+-- | A going or not going.
 planAlert :: Text -> Timestamp -> PlanNote -> Alert
 planAlert sid received p =
   Alert
@@ -261,7 +261,7 @@ planAlert sid received p =
       | day == T.pack (showGregorian (addDays 1 today)) = "tomorrow at " <> p.clock
       | otherwise = "on " <> day <> " at " <> p.clock
 
--- | A finished export, to the device that asked (app_exports.message).
+-- | A finished export, to the device that asked.
 exportAlert :: ExportRow -> Alert
 exportAlert e = case e.state of
   ExDone ->

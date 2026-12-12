@@ -1,4 +1,4 @@
--- | GPX uploads from the apps (live/app_uploads.py): a run file shared to
+-- | GPX uploads from the apps: a run file shared to
 -- the app, with the foil and board picked there, waits until the bot on
 -- pitrick imports it, then the bot's report comes back and the app shows it.
 --

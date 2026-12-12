@@ -20,7 +20,7 @@ data Config = Config
   , tokenFile :: Maybe FilePath -- ^ the bearer token for /backend
   , mqtt :: Maybe URI -- ^ the broker for the bot's messages
   , mqttClient :: String -- ^ stable, for the persistent session
-  , dbPath :: FilePath -- ^ the SQLite file, shared with the Python server's format
+  , dbPath :: FilePath -- ^ the SQLite file (the log)
   , push :: PushKeys
   }
 

@@ -455,7 +455,7 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
     extra Weather.extra, rating Weather.rating, forecasts {site: rows},
     buoys {site: (swell rows, partition rows)}, tides {station: extremes},
     motion and cams Weather.motion and Weather.cams, people {spot:
-    run_events.counts} for today's runs, alerts live/alerts.json's alerts."""
+    {runs: [...]}} (dwp-api GET /public/runs) for today's runs, alerts live/alerts.json's alerts."""
     buoys, tides, motion, cams, people = buoys or {}, tides or {}, motion or {}, cams or {}, people or {}
     files, summary = {}, {"updated": hst(now), "spots": {}}
     for spot, s in SPOTS.items():

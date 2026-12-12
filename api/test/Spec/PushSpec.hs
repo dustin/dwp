@@ -1,4 +1,4 @@
--- | Live run notifications (live/test_app_push.py): what's due, who hears
+-- | Live run notifications: what's due, who hears
 -- it, what it says, and what the push services' answers mean.
 module Spec.PushSpec (spec) where
 

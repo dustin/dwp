@@ -1,4 +1,4 @@
--- | A device's state, read from the store (live/app_state.py).
+-- | A device's state, read from the store.
 module Store.State
   ( stateOf
   ) where

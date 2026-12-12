@@ -6,7 +6,7 @@ import UIKit
 
 /// What Apple Health knows about the rider's recent water workouts that a
 /// GPX doesn't carry, sent to dwp-api (POST /app/health-extras,
-/// live/app_health.py), which puts it on the run the workout overlaps: the
+/// api/src/API/Health.hs), which puts it on the run the workout overlaps: the
 /// heart rate zones it was recorded with, that day's resting heart rate,
 /// heart rate recovery, active energy, water temperature and the effort
 /// score. Any workout counts, whatever recorded it (this app's watch,
@@ -233,7 +233,7 @@ final class HealthExtras: ObservableObject {
         return (try? await q.result(for: health)) ?? []
     }
 
-    // MARK: what's sent (live/app_health.py)
+    // MARK: what's sent (api/src/API/Health.hs)
 
     struct Zone: Codable, Equatable {
         var lower: Double?

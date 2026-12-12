@@ -1,6 +1,6 @@
 // Live tracking: everyone recording a run with the Downwind Pro watch app,
 // on one map (hub live.html). The watch posts its points to dwp-api every
-// 10 s (live/app_live.py); this follows GET /public/live/stream (Server-Sent
+// 10 s (dwp-api, api/src/API/Live.hs); this follows GET /public/live/stream (Server-Sent
 // Events: each batch as it lands), and polls GET /public/live, which is public,
 // only while the stream is down or refused.
 //

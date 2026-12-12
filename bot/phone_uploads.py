@@ -1,6 +1,6 @@
 """GPX files shared to the phone app, imported the way a GPX sent to the
 room is (importing.py): the app sends the file with its foil and board to
-dwp-api (live/app_uploads.py), which tells the bot over MQTT (api_link.py,
+dwp-api (api/src/API/Uploads.hs), which tells the bot over MQTT (api_link.py,
 live/API.md); the bot takes it, fetches the GPX, runs add-run, publishes,
 reports back for the app, and tells the rooms with "runs" on, like a
 synced run.

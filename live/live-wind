@@ -49,8 +49,8 @@ WATCH_EVERY = 60
 FORECAST_EVERY = 1800
 ALERTS_EVERY = 300  # live/surf-alerts polls the NWS every 10 minutes
 BUOY_EVERY = 600
-# The watch and phone apps' run event log (dwp-api), for who's going.
-EVENTS_DB = os.environ.get("DWP_EVENTS_DB")
+# dwp-api, for who's going (GET /public/runs).
+API = os.environ.get("DWP_API")
 TIDE_EVERY = 6 * 3600
 TIDE_URL = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
 FORECAST_BASE = os.environ.get("DWP_DATA_URL") or "https://d2qwe1xndvncw9.cloudfront.net/"
@@ -237,27 +237,17 @@ class Alerts(Every):
             return None
 
 
-def people(path, now):
-    """{spot: run_events.counts} for today's (HST) runs from the apps' event
-    log, or {} without one."""
-    if not path or not os.path.exists(path):
+def people(api):
+    """{spot: {runs: [...]}} for today's (HST) runs from dwp-api's GET
+    /public/runs, or {} without it."""
+    if not api:
         return {}
+    body = fetch(api.rstrip("/") + "/public/runs", timeout=4)
     try:
-        return _people(path, now)
-    except Exception as e:  # never let the counts stop the watch files
-        log(f"reading {path} failed: {e!r}")
+        return json.loads(body)["spots"] if body else {}
+    except (ValueError, KeyError, TypeError) as e:  # never let the counts stop the watch files
+        log(f"reading {api}/public/runs failed: {e!r}")
         return {}
-
-
-def _people(path, now):
-    import run_events
-    day = time.strftime("%Y-%m-%d", time.gmtime(now - 10 * 3600))
-    db = run_events.connect(path, readonly=True)
-    try:
-        states = run_events.current(db, f"{day}/%", public=True)
-    finally:
-        db.close()
-    return {spot: run_events.counts(states, spot) for spot in run_events.SPOTS}
 
 
 def write_watch(weather, sources, dry_run=False):
@@ -271,7 +261,7 @@ def write_watch(weather, sources, dry_run=False):
         cams = {k: dict(v) for k, v in weather.cams.items()}
     files = watch_feed.build(weather.recent(), extra, rating, forecasts.get(), time.time(),
                              buoys=buoys.get(), tides=tides.get(),
-                             motion=motion, cams=cams, people=people(EVENTS_DB, time.time()),
+                             motion=motion, cams=cams, people=people(API),
                              alerts=(alerts.get().get("maui") or {}).get("alerts"))
     for key, obj in files.items():
         upload(key, obj, dry_run)

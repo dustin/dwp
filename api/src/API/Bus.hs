@@ -1,4 +1,4 @@
--- | dwp-api's messages to and from the bot over MQTT (live/api_bus.py).
+-- | dwp-api's messages to and from the bot over MQTT.
 --
 -- dwp-api tells the bot about everything it acts on as state messages on
 -- @dwp/api/<kind>@, each the whole item as it now stands, so the bot never

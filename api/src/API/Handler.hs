@@ -13,7 +13,8 @@ module API.Handler
 
 import API.Bus (Change (..), changeMessage)
 import API.Check (Check, asList, asNumber, asObject, asText, field, isTrue)
-import API.Events (EventBatch (..), parseBatch)
+import API.Counts (spotCounts)
+import API.Events (EventBatch (..), parseBatch, spots)
 import API.Events qualified as Events
 import API.Exports (ExportView (..))
 import API.Exports qualified as Exports
@@ -24,6 +25,7 @@ import API.Live qualified as Live
 import API.Push (parseRegistration, registrationReply, pushTarget)
 import API.Push qualified as Push
 import API.Signed (verifySigned)
+import API.Time (hstDay)
 import API.Types
 import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..), timestamp)
 import API.Uploads (UploadView (..), parseGear, parseUpload, uploadId)
@@ -31,6 +33,7 @@ import API.Uploads qualified as Uploads
 import Control.Monad (unless, when, (>=>))
 import Control.Monad.Trans.Class (lift)
 import Data.Aeson (Object, ToJSON (..), Value (..), decodeStrict, object, (.=))
+import Data.Aeson.Key qualified as K
 import Data.Aeson.KeyMap qualified as KM
 import Data.Aeson.Types (Pair)
 import Data.ByteArray qualified as BA
@@ -73,6 +76,7 @@ routes token =
   -- /public: from memory, any origin
   [ (GET, "/public/health", public (object ["ok" .= True]))
   , (GET, "/public/live", liveSnapshot)
+  , (GET, "/public/runs", runCounts)
   -- the stream is "API.Stream"'s, ahead of these; without it, poll
   , (GET, "/public/live/stream", status status503 >> public (object ["error" .= ("busy, poll instead" :: Text)]))
   -- /app: signed, rate limited ("API.Limit"), and every reply carries the
@@ -182,6 +186,14 @@ liveSnapshot = do
   t <- lift now
   snap <- lift (snapshotOf riders (PointsAfter (Timestamp after)) (timestamp t))
   public snap
+
+-- | Today's (HST) runs as everyone sees them, per spot: live-wind puts
+-- them in the watch files.
+runCounts :: Api es => Action es ()
+runCounts = do
+  d <- hstDay <$> lift now
+  said <- lift (publicDay d)
+  public (object ["day" .= show d, "spots" .= object [K.fromText s .= spotCounts s said | s <- spots]])
 
 -- | 'ridersOf' the query.
 ridersParam :: IOE :> es => Action es (Maybe [Rider])

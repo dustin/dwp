@@ -1,5 +1,4 @@
--- | What the push services' answers mean (live/app_push.py's APNs and FCM
--- classes): delivered, a token that's gone (the device is dropped), or
+-- | What the push services' answers mean: delivered, a token that's gone (the device is dropped), or
 -- failed (this one is lost; the next tick goes on). With why, for the log.
 module Push.Replies
   ( Outcome (..)

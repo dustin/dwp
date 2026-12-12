@@ -1,4 +1,4 @@
--- | Health extras from the phone apps (live/app_health.py): what Apple
+-- | Health extras from the phone apps: what Apple
 -- Health or Health Connect knows about a workout that a GPX doesn't carry
 -- (resting heart rate, recovery, energy, water temperature, effort, heart
 -- rate zones). The phone sends each recent workout's extras, and again when

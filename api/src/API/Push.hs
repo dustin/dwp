@@ -1,4 +1,4 @@
--- | Push registrations (live/app_push.py): a device says where its alerts
+-- | Push registrations: a device says where its alerts
 -- go (a push token) and what it wants to hear about. Any device can
 -- register; it needn't be linked to a rider. The sending side is
 -- "Push.Loop".

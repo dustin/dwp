@@ -1,4 +1,4 @@
--- | The push tables (live/app_push.py): who wants alerts and about what,
+-- | The push tables: who wants alerts and about what,
 -- what's due, and what was handled (push_sent).
 module Store.Push
   ( register
@@ -66,7 +66,7 @@ register c who reg now = case reg of
       \ fired = CASE WHEN minutes = excluded.minutes AND day IS excluded.day THEN fired END"
       [toField who, toField a.rider, toField a.minutes, toField (T.pack . showGregorian <$> a.day)]
 
--- * What's due (app_push.due)
+-- * What's due
 
 -- | The notifications to send now, each once: runs started and ended,
 -- quick messages, new destinations, riders nearly there, and plans.

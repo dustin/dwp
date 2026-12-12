@@ -18,6 +18,7 @@ library
   exposed-modules:
       API.Bus
       API.Check
+      API.Counts
       API.Events
       API.Exports
       API.Handler

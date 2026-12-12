@@ -33,6 +33,11 @@ going n = object
   [ "seq" .= n, "ts" .= addUTCTime (-60) t0, "cmd" .= ("going" :: Text)
   , "run" .= ("2026-12-01/maliko/10" :: Text), "at" .= ("10:30" :: Text) ]
 
+rate :: Int -> Int -> Value
+rate n v = object
+  [ "seq" .= n, "ts" .= addUTCTime (fromIntegral (n - 70)) t0, "cmd" .= ("rate" :: Text)
+  , "run" .= ("2026-12-01/maliko/10" :: Text), "score" .= v ]
+
 uploadId :: Text
 uploadId = "0F6C2A4E-1111-4111-8111-922233334444"
 
@@ -65,6 +70,23 @@ spec = do
       code r `shouldBe` 200
       jsonBody r `shouldBe` object ["ok" .= True]
       lookup "Access-Control-Allow-Origin" (simpleHeaders r) `shouldBe` Just "*"
+
+    it "counts today's runs for everyone: riders once, the rest as unknown" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/events" [("events", toJSONList [going 1, rate 2 7, rate 3 8])]
+      _ <- signedPost w secretB "/app/events" [("events", toJSONList [going 1])]
+      r <- get w "/public/runs"
+      code r `shouldBe` 200
+      at ["day"] (jsonBody r) `shouldBe` Just (String "2026-12-01")
+      at ["spots", "kihei"] (jsonBody r) `shouldBe` Just (object ["runs" .= ([] :: [Value])])
+      at ["spots", "maliko", "runs", "0"] (jsonBody r) `shouldBe` Just (object
+        [ "run" .= ("2026-12-01/maliko/10" :: Text), "hour" .= (10 :: Int)
+        , "going" .= [object ["at" .= ("10:30" :: Text), "n" .= (1 :: Int)]], "went" .= (0 :: Int), "didntGo" .= (0 :: Int)
+        , "rated" .= object ["n" .= (1 :: Int), "avg" .= (8 :: Double)]
+        , "unknown" .= object
+            [ "going" .= [object ["at" .= ("10:30" :: Text), "n" .= (1 :: Int)]], "went" .= (0 :: Int), "didntGo" .= (0 :: Int)
+            , "rated" .= Null ] ])
 
     it "shows a live rider from memory, and tells the bot they started" do
       w <- newWorld

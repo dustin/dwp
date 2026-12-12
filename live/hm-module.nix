@@ -4,5 +4,5 @@
 # Each runs its script from this source, so a dwp bump updates it. bot/hm-module.nix imports this
 # too, so importing either brings them in.
 {
-  imports = [ ./live-wind.nix ./surf-alerts.nix ./rating.nix ./dwp-api.nix ./dwp-api-hs.nix ];
+  imports = [ ./live-wind.nix ./surf-alerts.nix ./rating.nix ./dwp-api.nix ];
 }

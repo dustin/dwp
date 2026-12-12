@@ -15,7 +15,7 @@ let
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
-      ./live-wind ./mqtt_weather.py ./watch_feed.py ./run_events.py ./app_live.py
+      ./live-wind ./mqtt_weather.py ./watch_feed.py
       ../web/lib/data/wind-quality.json ../web/lib/data/wind-forecast.json
     ];
   };
@@ -52,10 +52,10 @@ in
         live/wind.json at start. Failing is fine.
       '';
     };
-    eventsDb = mkOption {
+    api = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "dwp-api's SQLite log, read for the people counts (dwp-api.nix sets it).";
+      description = "dwp-api's URL, for the people counts (GET /public/runs; dwp-api.nix sets it).";
     };
     extraPath = mkOption {
       type = types.listOf types.package;
@@ -75,7 +75,7 @@ in
         Environment = [
           "RCLONE_CONFIG=${cfg.rcloneConfig}"
           "PATH=${lib.makeBinPath cfg.extraPath}"
-        ] ++ lib.optional (cfg.eventsDb != null) "DWP_EVENTS_DB=${cfg.eventsDb}";
+        ] ++ lib.optional (cfg.api != null) "DWP_API=${cfg.api}";
         Restart = "always";
         RestartSec = 30;
       };

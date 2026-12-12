@@ -1,4 +1,4 @@
--- | Data exports asked for from the apps' You page (live/app_exports.py):
+-- | Data exports asked for from the apps' You page:
 -- the app asks, the bot on pitrick builds the zip and reports the link
 -- back, and the device that asked gets a push when it's done or failed.
 --

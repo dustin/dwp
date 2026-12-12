@@ -2,7 +2,7 @@
 """Play a run again through live tracking, as a replay: a recent live
 session from dwp-api's log, or any GPX file. It shows on the follow page
 (downwind.pro/live.html), in the apps and in the bot's posts like a live
-run, marked as a replay everywhere (app_live.py, `replay`).
+run, marked as a replay everywhere.
 
     dwp-live-replay list                  recent live sessions (they're kept 2 days)
     dwp-live-replay play SESSION          a session again, by id (a prefix is enough)
@@ -38,6 +38,7 @@ import csv
 import gzip
 import math
 import re
+import sqlite3
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -46,13 +47,12 @@ import sys
 import time
 import uuid
 import xml.etree.ElementTree as ET
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
-sys.dont_write_bytecode = True
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import app_live  # noqa: E402
-import json  # noqa: E402
-import run_events  # noqa: E402
+import json
+
+HST = timezone(timedelta(hours=-10))
+SPOTS = ("kihei", "maliko")
 
 DB = os.path.join(os.environ.get("XDG_STATE_HOME", os.path.expanduser("~/.local/state")), "dwp-api", "events.sqlite")
 API = os.environ.get("DWP_API", "http://127.0.0.1:8484")
@@ -96,7 +96,7 @@ def dests(specs, riders):
 
 
 def hst(t):
-    return datetime.fromtimestamp(t, run_events.HST).strftime("%Y-%m-%d %H:%M")
+    return datetime.fromtimestamp(t, HST).strftime("%Y-%m-%d %H:%M")
 
 
 def list_sessions(db):
@@ -109,7 +109,27 @@ def list_sessions(db):
         what = f"  replay of {s['replay_of']}" if s["replay_of"] else ""
         state = "ended" if s["ended"] else "open"
         print(f"{s['id']}  {hst(s['started'])}  {s['rider']:<10} {s['spot'] or '-':<7} {mins:5.0f} min"
-              f" {app_live.km(db, s['id']):6.1f} km {s['n']:6d} pts  {state}{what}")
+              f" {km(db, s['id']):6.1f} km {s['n']:6d} pts  {state}{what}")
+
+
+def connect(path):
+    """dwp-api's log, read only."""
+    if not os.path.exists(path):
+        sys.exit(f"dwp-live-replay: no log at {path} (--db)")
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10)
+    db.row_factory = sqlite3.Row
+    return db
+
+
+def km(db, sid):
+    pts = db.execute("SELECT lat, lon FROM live_points WHERE session = ? ORDER BY t", (sid,)).fetchall()
+    return sum(metres(a, b) for a, b in zip(pts, pts[1:])) / 1000
+
+
+def metres(a, b):
+    la1, la2 = math.radians(a["lat"]), math.radians(b["lat"])
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin(math.radians(b["lon"] - a["lon"]) / 2) ** 2
+    return 2 * 6371e3 * math.asin(math.sqrt(h))
 
 
 def from_session(db, ref):
@@ -304,7 +324,7 @@ def main(argv=None):
                     help="downwind.pro run page links, session ids (or their starts), or GPX files as"
                          " rider=file.gpx (or file.gpx with --rider)")
     pl.add_argument("--rider", help="whose run a GPX without rider= is")
-    pl.add_argument("--spot", choices=app_live.SPOTS)
+    pl.add_argument("--spot", choices=SPOTS)
     pl.add_argument("--speed", type=float, default=1.0)
     pl.add_argument("--skip", type=float, default=0.0, help="minutes into the replay to start")
     pl.add_argument("--dest", action="append", default=[],
@@ -315,9 +335,8 @@ def main(argv=None):
         if first is not None:  # dwp-live-replay <run links>: play them
             argv = [*argv[:first], "play", *argv[first:]]
     a = ap.parse_args(argv)
-    db = run_events.connect(a.db)
     if a.cmd == "list":
-        return list_sessions(db)
+        return list_sessions(connect(a.db))
     if not a.speed > 0:
         sys.exit("dwp-live-replay: --speed is more than 0")
     tracks = []
@@ -338,7 +357,7 @@ def main(argv=None):
                 sys.exit(f"dwp-live-replay: no timed track points in {path}")
             tracks.append((rider.lower(), a.spot or guess_spot(pts), f"gpx:{os.path.basename(path)}"[:200], pts[0][0], pts))
         else:
-            r, spot, of, orig, pts = from_session(db, path)
+            r, spot, of, orig, pts = from_session(connect(a.db), path)
             if not pts:
                 sys.exit(f"dwp-live-replay: session {path} has no points")
             tracks.append(((rider or r).lower(), a.spot or spot, of, orig, pts))
@@ -349,7 +368,6 @@ def main(argv=None):
         sys.exit("dwp-live-replay: --token-file (dwp-api's bearer token) is needed to play")
     with open(a.token_file) as f:
         send = Api(a.api, f.read().strip())
-    db.close()
     play(send, tracks, a.speed, a.skip * 60, dests(a.dest, seen))
 
 

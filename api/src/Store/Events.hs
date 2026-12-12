@@ -1,4 +1,4 @@
--- | The run events and the people table (live/run_events.py): storing a
+-- | The run events and the people table: storing a
 -- device's batch, its claim and the devices it vouches for; what a device
 -- is told about itself; the went a recorded run adds; the bot's people
 -- changes; and the sync's reads.
@@ -18,9 +18,11 @@ module Store.Events
   , deviceRow
   , riderOf
   , linkedRiders
+  , publicDay
   ) where
 
 import API.Check (Check, refuse)
+import API.Counts (Latest (..))
 import API.Events
 import API.Time (hst, hstDay, hstIso, isoUtc)
 import API.Types (Device (..), Rider (..))
@@ -34,7 +36,7 @@ import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as T
-import Data.Time (UTCTime, addDays, addUTCTime, localTimeOfDay, todHour, todMin, utcToZonedTime, zonedTimeToLocalTime)
+import Data.Time (Day, UTCTime, addDays, addUTCTime, localTimeOfDay, todHour, todMin, utcToZonedTime, zonedTimeToLocalTime)
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
 import Database.SQLite3 (SQLData (..))
 import Store.Db
@@ -305,3 +307,18 @@ riderOf c who = fmap Rider . (>>= col "rider") <$> queryOne c "SELECT rider FROM
 -- | Every linked device's rider.
 linkedRiders :: Conn -> IO (M.Map Device Rider)
 linkedRiders c = M.fromList . map (\r -> (col "person" r, col "rider" r)) <$> query c "SELECT person, rider FROM people WHERE rider IS NOT NULL" []
+
+-- | Everyone's latest word on a day's runs, as the public counts take it:
+-- hidden devices left out, and a rider's devices (or a phone and the
+-- watch that follows it) one group, the latest word between them winning.
+publicDay :: Conn -> Day -> IO [Latest]
+publicDay c d = do
+  rows <- query c
+    "SELECT coalesce(p.rider, p.vouched_by, e.person) AS grp, p.rider IS NOT NULL AS known, e.person AS device,\
+    \ e.seq, e.ts, e.cmd, e.run, e.at, e.score FROM events e LEFT JOIN people p USING (person)\
+    \ WHERE substr(e.run, 1, 10) = ? AND NOT coalesce(p.hidden, 0) ORDER BY e.person, e.seq"
+    [toField (T.pack (show d))]
+  pure (mapMaybe latest (M.elems (foldl' step M.empty [(col @Text "grp" r, col @Int "known" r /= 0, said r) | r <- rows])))
+  where
+    step m x@(g, _, s) = M.alter (Just . maybe x (\old@(_, _, o) -> if later o s then x else old)) (g, s.run, fmap kindOf (parseCmd s.cmd)) m
+    latest (_, k, s) = (\cmd -> Latest {known = k, run = s.run, cmd, at = s.at, score = s.score}) <$> parseCmd s.cmd

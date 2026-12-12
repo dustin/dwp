@@ -1,4 +1,4 @@
--- | The live feed in memory (live/feed.py), as pure functions on 'Feed':
+-- | The live feed in memory, as pure functions on 'Feed':
 -- a batch is applied here and answered from here, so a request never waits
 -- on the disk, and the follow page's reads never touch it. What changed
 -- comes back as 'Edge's, for the observers ("Live.Effects") to act on off

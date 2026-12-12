@@ -1,7 +1,8 @@
-# Home-manager module for dwp-api: takes the watch and phone apps' run
-# events (going / went / ratings, run_events.py) into a SQLite log, as a
-# systemd user service on aws1 behind nginx at api.downwind.pro. Imported by
-# live/hm-module.nix. Also points live-wind at the log for the counts in
+# Home-manager module for dwp-api (the Haskell server in api/): takes the
+# watch and phone apps' run events (going / went / ratings), live runs,
+# uploads, exports and push registrations into a SQLite log, as a systemd
+# user service on aws1 behind haproxy at api.downwind.pro. Imported by
+# live/hm-module.nix. Also points live-wind at it for the counts in
 # live/watch/*.json, and backs the log up hourly with rclone. tokenFile is
 # what /backend needs (pitrick's sync, the bot's imports and !people, replays).
 #
@@ -12,7 +13,7 @@
 #     backupDest = "s3-dwp-live:db.downwind.pro/live/...";
 #   };
 #
-# haproxy (system config): api.downwind.pro /public/, /app/ and /v1/ ->
+# haproxy (system config): api.downwind.pro /public/ and /app/ ->
 # 127.0.0.1:8484, setting X-Real-IP to the client's address. /backend is
 # never on the internet: only backendListen, with the token.
 { config, lib, pkgs, ... }:
@@ -20,28 +21,10 @@ let
   cfg = config.services.dwp-api;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = lib.fileset.unions [ ./dwp-api ./dwp-live-replay ./beaches.json ./run_events.py ./app_uploads.py ./app_live.py ./app_push.py ./app_exports.py ./app_health.py ./app_state.py ./api_bus.py ./mqtt_link.py ./feed.py ];
+    fileset = lib.fileset.unions [ ./dwp-live-replay ./beaches.json ];
   };
-  python = pkgs.python3.withPackages (ps: [ ps.cryptography ps.httpx ps.h2 ]);
   db = "${cfg.stateDir}/events.sqlite";
   api = pkgs.writeShellApplication {
-    name = "dwp-api";
-    runtimeInputs = [ python ];
-    text = ''
-      mkdir -p ${lib.escapeShellArg cfg.stateDir}
-      exec python3 ${src}/dwp-api --db ${lib.escapeShellArg db} \
-        --listen ${lib.escapeShellArg cfg.listen} \
-        ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} \
-        ${lib.optionalString (cfg.mqtt != "") "--mqtt ${lib.escapeShellArg cfg.mqtt}"} \
-        ${lib.optionalString (cfg.backendListen != null) "--backend-listen ${lib.escapeShellArg cfg.backendListen}"} \
-        ${lib.optionalString (cfg.apns.keyFile != null) "--apns-key-file ${lib.escapeShellArg cfg.apns.keyFile} --apns-key-id ${lib.escapeShellArg cfg.apns.keyId} --apns-team-id ${lib.escapeShellArg cfg.apns.teamId}"} \
-        ${lib.optionalString (cfg.fcm.keyFile != null) "--fcm-key-file ${lib.escapeShellArg cfg.fcm.keyFile}"} "$@"
-    '';
-  };
-  # The same service from the Haskell server (dwp api/), with the same log,
-  # listeners, token, broker session and push keys: haskell = false goes
-  # back to the Python one, losing nothing (they share the log's format).
-  haskellApi = pkgs.writeShellApplication {
     name = "dwp-api";
     runtimeInputs = [ (import ../api/package.nix { inherit lib pkgs; }) ];
     text = ''
@@ -60,7 +43,7 @@ let
   # dwp-api (POST /backend/live/replay, needs tokenFile): the live feed is in its memory.
   replay = pkgs.writeShellApplication {
     name = "dwp-live-replay";
-    runtimeInputs = [ python ];
+    runtimeInputs = [ pkgs.python3 ];
     text = ''
       exec python3 ${src}/dwp-live-replay --db ${lib.escapeShellArg db} \
         --api ${lib.escapeShellArg "http://${cfg.listen}"} \
@@ -82,11 +65,6 @@ in
 {
   options.services.dwp-api = with lib; {
     enable = mkEnableOption "dwp-api, the apps' run events";
-    haskell = mkOption {
-      type = types.bool;
-      default = false;
-      description = "Run the Haskell server (dwp api/) instead of the Python one: same log, settings and broker session. false goes back.";
-    };
     listen = mkOption {
       type = types.str;
       default = "127.0.0.1:8484";
@@ -111,13 +89,13 @@ in
     mqtt = mkOption {
       type = types.str;
       default = "localhost";
-      description = "HOST[:PORT] of the broker for the bot's messages (dwp/api/+ out, dwp/bot/+ in: api_bus.py), which the bot connects to directly over the tailnet. \"\" for none.";
+      description = "HOST[:PORT] of the broker for the bot's messages (dwp/api/+ out, dwp/bot/+ in: api/src/API/Bus.hs), which the bot connects to directly over the tailnet. \"\" for none.";
     };
     apns = {
       keyFile = mkOption {
         type = types.nullOr types.str;
         default = null;
-        description = "APNs auth key (.p8) for live run notifications (app_push.py). Null: devices can still register, nothing is sent.";
+        description = "APNs auth key (.p8) for live run notifications. Null: devices can still register, nothing is sent.";
       };
       keyId = mkOption {
         type = types.str;
@@ -133,7 +111,7 @@ in
     fcm.keyFile = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "Firebase service account key (JSON) for live run notifications on Android (app_push.py FCM). Null: Android devices can still register, nothing is sent to them.";
+      description = "Firebase service account key (JSON) for live run notifications on Android. Null: Android devices can still register, nothing is sent to them.";
     };
     rcloneConfig = mkOption {
       type = types.nullOr types.str;
@@ -161,15 +139,15 @@ in
         After = [ "network-online.target" ];
       };
       Service = {
-        ExecStart = lib.getExe (if cfg.haskell then haskellApi else api);
+        ExecStart = lib.getExe api;
         Restart = "always";
         RestartSec = 5;
       };
       Install.WantedBy = [ "default.target" ];
     };
 
-    # live-wind reads the log (read-only) for the people counts.
-    services.dwp-live-wind.eventsDb = lib.mkDefault db;
+    # live-wind asks it for the people counts (GET /public/runs).
+    services.dwp-live-wind.api = lib.mkDefault "http://${cfg.listen}";
 
     systemd.user.services.dwp-api-backup = lib.mkIf (cfg.backupDest != null) {
       Unit.Description = "Back up the dwp-api event log";

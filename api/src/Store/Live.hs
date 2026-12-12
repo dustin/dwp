@@ -1,6 +1,5 @@
 -- | The live log (live_sessions, live_points, live_messages): written
--- behind the feed, read only at startup to rebuild it (live/feed.py's
--- load, persist and went observers), and kept for 'liveKeep'.
+-- behind the feed, read only at startup to rebuild it, and kept for 'liveKeep'.
 module Store.Live
   ( loadFeed
   , writeSession

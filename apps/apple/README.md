@@ -85,7 +85,7 @@ written down: when a feature changes in one app, change it in the other
   (crown); before it I can change it or say not going, after it "Did you
   go?" (Went / Didn't), then "How was it?" 0–10. "I went" logs an
   unannounced run. Taps show at once and wait in an outbox until dwp-api
-  stores them (`live/run_events.py`, `api.downwind.pro/app/events`); no
+  stores them (dwp-api, `api/`, `api.downwind.pro/app/events`); no
   sign-in, each install signs with its own Ed25519 key. Logic and tests in
   `DwpFeed/Runs.swift`, sending in `Shared/Runs.swift`.
 
@@ -195,7 +195,7 @@ Data Layer instead of WatchConnectivity.
   foil and board (the linked rider's gear from their runs.csv, most recently
   used first and the default; "New…" for one never ridden) and upload. It's
   accepted on the phone at once; sending, the import and the report happen
-  later on their own (`live/app_uploads.py`, the bot's `phone_uploads.py`),
+  later on their own (dwp-api's `api/src/API/Uploads.hs`, the bot's `phone_uploads.py`),
   and a notification says when it's imported or failed. A failed one can
   be tried again with other picks. Logic and tests in `DwpFeed/Uploads.swift`,
   sending in `Phone/Uploads.swift`.

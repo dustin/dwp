@@ -1,5 +1,5 @@
--- | The 'Store' on SQLite: the Python server's file, tables and formats,
--- so either server can run on it.
+-- | The 'Store' on SQLite: the file, tables and formats the first (Python)
+-- server made, so its log carried over as it was.
 module Store.SQLite
   ( runStoreSQLite
   , openStore
@@ -57,6 +57,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   ApplyCommand cmd now -> transaction db \c -> Commands.applyCommand c cmd now
   Resync -> reading db Commands.resync
   LinkedRiders -> reading db Events.linkedRiders
+  PublicDay d -> reading db \c -> Events.publicDay c d
   LoadFeed now -> reading db \c -> Live.loadFeed c now
   WriteSession s p -> writing db \c -> Live.writeSession c s p
   PruneLog now -> writing db \c -> Live.pruneLog c now

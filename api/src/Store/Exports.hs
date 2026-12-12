@@ -1,4 +1,4 @@
--- | The exports table (live/app_exports.py): a device asks, the bot moves
+-- | The exports table: a device asks, the bot moves
 -- the export on, and push tells the device once it's finished.
 module Store.Exports
   ( requestExport

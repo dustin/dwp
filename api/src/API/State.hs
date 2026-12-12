@@ -1,4 +1,4 @@
--- | A device's whole view of itself (live/app_state.py), on every signed
+-- | A device's whole view of itself, on every signed
 -- /app reply, so the apps never ask for it separately:
 -- @{account, mine, uploads, export}@.
 module API.State

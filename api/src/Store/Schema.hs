@@ -1,7 +1,5 @@
--- | The tables, as the Python server made them (live/run_events.py and the
--- modules it gathered them from), and the columns added to them since:
--- 'migrate' brings a file of any age up to date, and a file this server
--- made still works with the Python one.
+-- | The tables, as the first (Python) server made them, and the columns
+-- added to them since: 'migrate' brings a file of any age up to date.
 module Store.Schema
   ( migrate
   ) where
@@ -47,7 +45,7 @@ tables =
   , "  claimed TEXT,                          -- when the claim came in; it expires after CLAIM_TTL"
   , "  why TEXT                               -- why refused: \"not approved\", \"expired\""
   , ");"
-  , "CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_uploads.py)"
+  , "CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app"
   , "  id TEXT PRIMARY KEY,                   -- the app's UUID, so a resend finds the first"
   , "  person TEXT NOT NULL,"
   , "  rider TEXT NOT NULL,                   -- the person's rider when it came in"
@@ -63,7 +61,7 @@ tables =
   , "  report TEXT                            -- JSON: {text, url, run} or {why}"
   , ");"
   , "CREATE INDEX IF NOT EXISTS uploads_state ON uploads(state);"
-  , "CREATE TABLE IF NOT EXISTS live_sessions(  -- a run the watch is recording (app_live.py)"
+  , "CREATE TABLE IF NOT EXISTS live_sessions(  -- a run the watch is recording"
   , "  id TEXT PRIMARY KEY,                     -- the app's UUID for the run"
   , "  person TEXT NOT NULL,"
   , "  rider TEXT NOT NULL,"
@@ -82,7 +80,7 @@ tables =
   , "  hr INTEGER,"
   , "  PRIMARY KEY(session, t)"
   , ") WITHOUT ROWID;"
-  , "CREATE TABLE IF NOT EXISTS live_messages(  -- quick messages sent from a live run (app_live.py)"
+  , "CREATE TABLE IF NOT EXISTS live_messages(  -- quick messages sent from a live run"
   , "  session TEXT NOT NULL,"
   , "  id TEXT NOT NULL,                        -- the app's id for the message"
   , "  t REAL NOT NULL,                         -- when it was sent, the device's clock"
@@ -92,7 +90,7 @@ tables =
   , "  PRIMARY KEY(session, id)"
   , ") WITHOUT ROWID;"
   , "CREATE INDEX IF NOT EXISTS live_messages_received ON live_messages(received);"
-  , "CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (app_push.py)"
+  , "CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications"
   , "  person TEXT PRIMARY KEY,                 -- the device (hash of its key)"
   , "  platform TEXT NOT NULL,                  -- apns, apns-sandbox, fcm"
   , "  app TEXT NOT NULL,                       -- bundle id: the APNs topic"
@@ -123,7 +121,7 @@ tables =
   , "  sent INTEGER NOT NULL,                   -- devices it went to (0: skipped)"
   , "  PRIMARY KEY(session, kind)"
   , ") WITHOUT ROWID;"
-  , "CREATE TABLE IF NOT EXISTS exports(        -- data exports from the apps (app_exports.py)"
+  , "CREATE TABLE IF NOT EXISTS exports(        -- data exports from the apps"
   , "    id TEXT PRIMARY KEY,"
   , "    person TEXT NOT NULL,                  -- the device that asked"
   , "    rider TEXT NOT NULL,"
@@ -137,7 +135,7 @@ tables =
   , ");"
   , "CREATE INDEX IF NOT EXISTS exports_rider ON exports(rider, requested);"
   , "CREATE INDEX IF NOT EXISTS exports_state ON exports(state);"
-  , "CREATE TABLE IF NOT EXISTS workout_health(  -- health extras per workout (app_health.py)"
+  , "CREATE TABLE IF NOT EXISTS workout_health(  -- health extras per workout"
   , "  rider TEXT NOT NULL,"
   , "  workout TEXT NOT NULL,                 -- the workout's id on the phone"
   , "  person TEXT NOT NULL,                  -- the device that sent it last"

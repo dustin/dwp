@@ -10,7 +10,7 @@
 -- (an upload's id, then whether the device is linked, then the rest), the
 -- operation takes the pure checks' results and refuses in the same order.
 --
--- The interpreter is "Store.SQLite", on the Python server's file (tests
+-- The interpreter is "Store.SQLite", on the log's file (tests
 -- use an in-memory database).
 module FX.Store
   ( Store (..)
@@ -29,6 +29,7 @@ module FX.Store
   , applyCommand
   , resync
   , linkedRiders
+  , publicDay
   , loadFeed
   , writeSession
   , pruneLog
@@ -46,6 +47,7 @@ module FX.Store
 
 import API.Bus (BotCommand, Change)
 import API.Check (Check)
+import API.Counts (Latest)
 import API.Events (DeviceRow, EventBatch, StoredEvent)
 import API.Exports (ExportRow)
 import API.Health (WorkoutReq, WorkoutRow)
@@ -95,6 +97,8 @@ data Store :: Effect where
   ApplyCommand :: BotCommand -> UTCTime -> Store m (Check (Value, [Change]))
   -- | Everything still open, for the bot to hear again.
   Resync :: Store m [Change]
+  -- | Everyone's latest word on a day's runs, for the public counts.
+  PublicDay :: Day -> Store m [Latest]
   -- | Every linked device's rider, for the live feed.
   LinkedRiders :: Store m (Map Device Rider)
   -- | The live feed as the log has it, at a time.

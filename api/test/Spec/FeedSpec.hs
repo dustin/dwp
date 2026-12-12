@@ -1,5 +1,4 @@
--- | The live feed's pure parts: the cases of live/test_feed.py and
--- test_app_live.py that are about the feed rather than the HTTP.
+-- | The live feed's pure parts: the cases about the feed rather than the HTTP.
 module Spec.FeedSpec (spec) where
 
 import API.Live

@@ -1,4 +1,4 @@
--- | The uploads table (live/app_uploads.py): a device's upload and gear
+-- | The uploads table: a device's upload and gear
 -- changes, the bot's moves, and the GPX the bot fetches.
 module Store.Uploads
   ( acceptUpload

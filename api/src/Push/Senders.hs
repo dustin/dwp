@@ -1,4 +1,4 @@
--- | The push services (live/app_push.py's APNs, FCM and Senders): each
+-- | The push services: each
 -- device's alert goes by its platform's sender; a platform with no sender
 -- set up fails, and the device stays registered.
 module Push.Senders

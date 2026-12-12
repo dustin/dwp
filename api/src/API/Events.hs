@@ -1,4 +1,4 @@
--- | Run plans and ratings from the apps (live/run_events.py): what a signed
+-- | Run plans and ratings from the apps: what a signed
 -- @POST /app/events@ carries, how it's checked, and what a device is told
 -- back about itself.
 --

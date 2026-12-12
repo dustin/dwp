@@ -1,5 +1,5 @@
 """Tells the rooms when someone starts a run with live tracking on (the
-watch app, live/app_live.py), with a link to follow them on
+watch app, dwp-api's api/src/API/Live.hs), with a link to follow them on
 downwind.pro/live.html, and again when it ends: the watch said so, or
 nothing came for QUIET. Rooms with "live" on get both, and each quick
 message a rider sends from the run ("Going to be a while", "Need help").
@@ -17,7 +17,7 @@ HST = timezone(timedelta(hours=-10))
 FOLLOW = "https://downwind.pro/live.html"
 SPOTS = {"kihei": "Kīhei", "maliko": "Maliko"}
 FIRST_LOOK = 15 * 60  # on a fresh start, messages received this recently
-QUIET = 15 * 60       # nothing for this long: the run is over (app_live.ACTIVE)
+QUIET = 15 * 60       # nothing for this long: the run is over (dwp-api's active)
 
 
 class Starts:

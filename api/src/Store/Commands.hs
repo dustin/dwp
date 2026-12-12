@@ -1,4 +1,4 @@
--- | The bot's commands, applied to the store (live/api_bus.py): each
+-- | The bot's commands, applied to the store: each
 -- answers a value for its result and the items it changed.
 module Store.Commands
   ( applyCommand
@@ -43,7 +43,7 @@ applyCommand c cmd now = case cmd.kind of
   k -> pure (refuse ("no such command " <> k))
   where
     o = cmd.body
-    -- Python's str(msg.get(k) or "")
+    -- a missing or non-text field is ""
     text k = fromMaybe "" (field k o >>= asText)
     blank who = DeviceRow
       { device = who, first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, note = Nothing, rider = Nothing

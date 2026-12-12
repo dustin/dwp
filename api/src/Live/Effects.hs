@@ -1,4 +1,4 @@
--- | The observers of the live feed (live/feed.py's Effects): one thread
+-- | The observers of the live feed: one thread
 -- drains the edges the batches made and, each tick, finds the conditions
 -- true of the state and writes the log behind. The request path never
 -- waits on any of it, so an ack means "in memory"; the log follows within
