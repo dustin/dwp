@@ -38,6 +38,24 @@ let
         ${lib.optionalString (cfg.fcm.keyFile != null) "--fcm-key-file ${lib.escapeShellArg cfg.fcm.keyFile}"} "$@"
     '';
   };
+  # The same service from the Haskell server (dwp api/), with the same log,
+  # listeners, token, broker session and push keys: haskell = false goes
+  # back to the Python one, losing nothing (they share the log's format).
+  haskellApi = pkgs.writeShellApplication {
+    name = "dwp-api";
+    runtimeInputs = [ (import ../api/package.nix { inherit lib pkgs; }) ];
+    text = ''
+      mkdir -p ${lib.escapeShellArg cfg.stateDir}
+      export DWP_API_DB=${lib.escapeShellArg db}
+      export DWP_API_LISTEN=${lib.escapeShellArg cfg.listen}
+      ${lib.optionalString (cfg.tokenFile != null) "export DWP_API_TOKEN_FILE=${lib.escapeShellArg cfg.tokenFile}"}
+      ${lib.optionalString (cfg.mqtt != "") "export DWP_API_MQTT=${lib.escapeShellArg "mqtt://${cfg.mqtt}/"}"}
+      ${lib.optionalString (cfg.backendListen != null) "export DWP_API_BACKEND_LISTEN=${lib.escapeShellArg cfg.backendListen}"}
+      ${lib.optionalString (cfg.apns.keyFile != null) "export DWP_API_APNS_KEY_FILE=${lib.escapeShellArg cfg.apns.keyFile} DWP_API_APNS_KEY_ID=${lib.escapeShellArg cfg.apns.keyId} DWP_API_APNS_TEAM_ID=${lib.escapeShellArg cfg.apns.teamId}"}
+      ${lib.optionalString (cfg.fcm.keyFile != null) "export DWP_API_FCM_KEY_FILE=${lib.escapeShellArg cfg.fcm.keyFile}"}
+      exec dwp-api
+    '';
+  };
   # Plays a recent live session or a GPX again as a marked replay, through
   # dwp-api (POST /backend/live/replay, needs tokenFile): the live feed is in its memory.
   replay = pkgs.writeShellApplication {
@@ -64,6 +82,11 @@ in
 {
   options.services.dwp-api = with lib; {
     enable = mkEnableOption "dwp-api, the apps' run events";
+    haskell = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Run the Haskell server (dwp api/) instead of the Python one: same log, settings and broker session. false goes back.";
+    };
     listen = mkOption {
       type = types.str;
       default = "127.0.0.1:8484";
@@ -138,7 +161,7 @@ in
         After = [ "network-online.target" ];
       };
       Service = {
-        ExecStart = lib.getExe api;
+        ExecStart = lib.getExe (if cfg.haskell then haskellApi else api);
         Restart = "always";
         RestartSec = 5;
       };

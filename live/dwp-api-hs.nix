@@ -15,13 +15,7 @@
 let
   cfg = config.services.dwp-api-hs;
   python = config.services.dwp-api;
-  src = lib.fileset.toSource {
-    root = ../api;
-    fileset = lib.fileset.unions [ ../api/dwp-api.cabal ../api/README.md ../api/src ../api/app ../api/test ];
-  };
-  # the tests run in GitHub CI (.github/workflows/haskell-api.yml)
-  package = pkgs.haskell.lib.justStaticExecutables
-    (pkgs.haskell.lib.dontCheck (pkgs.haskellPackages.callCabal2nix "dwp-api" src { }));
+  package = import ../api/package.nix { inherit lib pkgs; };
   copy = "${cfg.stateDir}/events.sqlite";
   start = pkgs.writeShellApplication {
     name = "dwp-api-hs";
