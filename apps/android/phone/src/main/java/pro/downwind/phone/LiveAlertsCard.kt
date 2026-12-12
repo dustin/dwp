@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import pro.downwind.wear.Asks
 
 /** "Notify me" on the You page, like apps/apple/Phone/LiveAlertsView.swift. */
 @Composable
@@ -54,7 +55,8 @@ fun LiveAlertsCard() {
     Toggle("When they finish", p.ended) { v -> set { it.copy(ended = v) } }
     // When they're nearly there (#75): a bell per rider, in a list that opens here.
     var nearly by remember { mutableStateOf(false) }
-    val asked = p.asks.filter { LiveAlerts.ask(p, it.rider) != null }
+    val list by Asks.list.collectAsState()
+    val asked = list.filter { it.every || it.day == Asks.today() }
     Row(
         Modifier.fillMaxWidth().clickable { nearly = !nearly; if (nearly) LiveAlerts.loadRiders() }.padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -66,19 +68,19 @@ fun LiveAlertsCard() {
         )
     }
     if (nearly) {
-        val choices = (riders + p.asks.map { it.rider }).toSortedSet().toList()
+        val choices = (riders + list.map { it.rider }).toSortedSet().toList()
         if (choices.isEmpty()) Text("Loading riders…", fontSize = 14.sp, color = Secondary)
         choices.forEach { r ->
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r.replaceFirstChar { it.uppercase() }, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                LiveAlerts.ask(p, r)?.let {
+                asked.firstOrNull { it.rider == r }?.let {
                     Text(it.label, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
                 }
                 ArrivalBell(r)
             }
         }
         Text(
-            "Only you are told. It needs a destination set on the run. \"Today\" is once, and ends at midnight.",
+            "Only you are told. It needs a destination set on the run. \"Today\" is once for each time, and ends at midnight. Your phone and watch share this list.",
             fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
         )
     }

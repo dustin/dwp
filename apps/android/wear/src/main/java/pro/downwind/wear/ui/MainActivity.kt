@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 Recorder.resumeIfNeeded() // a run whose service didn't come back
+                pro.downwind.wear.WearPush.refresh() // the group's "nearly there" asks, made on the phone too
                 RunUploads.kick()
                 var refreshed = 0L
                 while (isActive) {

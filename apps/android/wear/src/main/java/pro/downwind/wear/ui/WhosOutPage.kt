@@ -69,11 +69,16 @@ fun WhosOutPage(me: String?, visible: Boolean) {
         }
     }
     var open by remember { mutableStateOf<String?>(null) }
+    var asking by remember { mutableStateOf(false) }
     // Reading `out` here redraws on every poll, fix and heading change.
     val rows = out.let { OutNow.rows(now, me) }
     val shown = open?.let { id -> rows.firstOrNull { it.id == id } }
+    if (open != null && asking) {
+        AskScreen(open!!.substringBefore('/'), hasDestination = shown?.heading != null) { asking = false }
+        return
+    }
     if (open != null) {
-        RiderView(open!!.substringBefore('/'), shown, out.heading) { open = null }
+        RiderView(open!!.substringBefore('/'), shown, out.heading, ask = { asking = true }) { open = null }
         return
     }
     ScalingLazyColumn(
@@ -160,7 +165,7 @@ internal fun OutRowView(r: OutRow, heading: Double?, onClick: () -> Unit) {
 
 /** One rider, big: which way and how far, where, how fast. Tap to go back. */
 @Composable
-private fun RiderView(rider: String, r: OutRow?, heading: Double?, back: () -> Unit) {
+private fun RiderView(rider: String, r: OutRow?, heading: Double?, ask: () -> Unit, back: () -> Unit) {
     Column(
         Modifier.fillMaxSize().clickable(onClick = back).padding(horizontal = 20.dp, vertical = 22.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -190,6 +195,7 @@ private fun RiderView(rider: String, r: OutRow?, heading: Double?, back: () -> U
         )
         r.heading?.let { Text(it, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
         if (r.facts.isNotEmpty()) Text(r.facts, fontSize = 10.sp, color = Secondary, textAlign = TextAlign.Center)
+        if (r.replayOf == null && !r.ended) AskButton(rider, ask) // #76
     }
 }
 

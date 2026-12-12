@@ -30,6 +30,7 @@ class DwpApp : Application() {
                 onChange = { Pairing.tellPhone(this) },
             ),
         )
+        WearPush.init(this)
         Pairing.tellPhone(this)
     }
 }

@@ -36,6 +36,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import pro.downwind.wear.AppApi
+import pro.downwind.wear.Asks
 import pro.downwind.wear.Runs
 import pro.downwind.wear.record.Net
 
@@ -53,6 +54,8 @@ import pro.downwind.wear.record.Net
  * message (ALERT) and shows it itself, so a tap there opens Out now; the
  * phone's copy is then kept off the watch (local only), so it buzzes once.
  * With no such watch in reach, Android bridges the phone's alert as usual.
+ * A Wear watch that registered its own FCM token (#76: "push" in its item)
+ * hears "nearly there" alerts itself, for asks it shares with this phone.
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object LiveAlerts {
@@ -74,37 +77,19 @@ object LiveAlerts {
         val replays: Boolean = false,
         /** Unknown riders (devices not linked, live under a made-up name) notify too: off unless asked for. */
         val guests: Boolean = false,
-        /** "Tell me when they're close" (#67, #75): per rider, today or every run. */
-        val asks: List<Ask> = emptyList(),
         /** Riders saying they're going to a run (and moving or taking it back). */
         val going: Boolean = false,
     ) {
-        val on: Boolean get() = started || ended || going || asks.isNotEmpty()
+        /** A switch is on. ("Nearly there" asks are the group's: Asks.) */
+        val on: Boolean get() = started || ended || going
         /** Following riders (the Riders choice applies; asks name their own rider). */
         val follows: Boolean get() = started || ended || going
     }
 
-    /** One rider this phone wants to hear is nearly there: day (HST YYYY-MM-DD) for today only, at most once; null for every run. */
-    @Serializable
-    data class Ask(val rider: String, val minutes: Int, val day: String? = null) {
-        val every: Boolean get() = day == null
-        val label: String get() = "$minutes min · " + if (every) "every run" else "today"
-    }
+    /** Something to register for: a switch, or the group's asks. */
+    private fun wanted(p: Prefs) = p.on || Asks.any
 
-    val minuteChoices = listOf(5, 10, 15, 20, 30)
-
-    fun today(): String = java.time.LocalDate.now(java.time.ZoneId.of("Pacific/Honolulu")).toString()
-
-    /** The standing ask about a rider: every run, or today's. */
-    fun ask(p: Prefs, rider: String): Ask? = p.asks.firstOrNull { it.rider == rider && (it.every || it.day == today()) }
-
-    /** Ask about a rider (or change the ask); minutes null stops it. */
-    fun setAsk(rider: String, minutes: Int?, every: Boolean) = update { p ->
-        val rest = p.asks.filter { it.rider != rider }
-        p.copy(asks = (rest + listOfNotNull(minutes?.let { Ask(rider, it, if (every) null else today()) })).sortedBy { it.rider })
-    }
-
-    /** What dwp-api last took: resend only when it changes. */
+    /** What dwp-api last took: resend only when it changes. The asks go as changes (Asks). */
     @Serializable
     private data class Sent(val prefs: Prefs, val token: String?)
 
@@ -113,6 +98,8 @@ object LiveAlerts {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val sending = Mutex()
     private var retry: Job? = null
+    /** Ask dwp-api for the group's asks even if nothing changed here. */
+    @Volatile private var fetch = false
 
     private val prefsState = MutableStateFlow(Prefs())
     val prefs: StateFlow<Prefs> = prefsState.asStateFlow()
@@ -133,6 +120,8 @@ object LiveAlerts {
         val s = store
         prefsState.value = s.getString("prefs", null)?.let { runCatching { json.decodeFromString(Prefs.serializer(), it) }.getOrNull() } ?: Prefs()
         ridersState.value = s.getString("riders", null)?.split(",")?.filter { it.isNotEmpty() } ?: emptyList()
+        Asks.init(ctx)
+        Asks.onChange = { refresh() }
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Live runs", NotificationManager.IMPORTANCE_HIGH).apply {
@@ -164,13 +153,13 @@ object LiveAlerts {
 
     /** The app came to the screen, or a switch changed: fetch the token if wanted, then tell dwp-api if anything changed. */
     fun refresh() {
-        val current = prefsState.value.asks.filter { it.every || it.day == today() } // yesterday's are done
-        if (current != prefsState.value.asks) return update { it.copy(asks = current) }
+        Asks.prune() // yesterday's are done
         deniedState.value = !NotificationManagerCompat.from(ctx).areNotificationsEnabled()
         val p = prefsState.value
-        if (!p.on && sent?.token == null) return
+        if (sent?.token != null || Asks.any) fetch = true // asks the watch made since
+        if (!wanted(p) && sent?.token == null && Asks.changes().isEmpty()) return
         scope.launch {
-            if (p.on) {
+            if (wanted(p)) {
                 runCatching { withTimeoutOrNull(TIMEOUT.toLong()) { FirebaseMessaging.getInstance().token.await() } }
                     .getOrNull()?.let { if (it != token) token = it }
             }
@@ -207,10 +196,12 @@ object LiveAlerts {
         if (!sending.tryLock()) return
         try {
             val p = prefsState.value
-            val want = Sent(p, if (p.on) token else null)
+            val want = Sent(p, if (wanted(p)) token else null)
             val last = sent
-            if (want == last) return
-            if (want.token == null && last?.token == null) return // nothing registered; a token will come
+            val changes = Asks.changes()
+            val fetching = fetch
+            if (want == last && changes.isEmpty() && !fetching) return
+            if (want.token == null && last?.token == null && changes.isEmpty() && !fetching) return // nothing registered; a token will come
             val signer = Runs.get(ctx).signer() ?: return
             val body = buildJsonObject {
                 put("key", signer.publicKey)
@@ -222,27 +213,20 @@ object LiveAlerts {
                 put("ended", p.ended)
                 put("replays", p.replays)
                 put("guests", p.guests)
-                put(
-                    "arriving",
-                    JsonArray(
-                        p.asks.map { a ->
-                            buildJsonObject {
-                                put("rider", a.rider)
-                                put("minutes", a.minutes)
-                                put("every", a.every)
-                                a.day?.let { put("day", it) }
-                            }
-                        },
-                    ),
-                )
+                put("ask", Asks.changesJson(changes))
                 put("going", p.going)
             }.toString().toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT)
             when (r?.status) {
-                200 -> sent = want
+                200 -> {
+                    sent = want
+                    if (fetching) fetch = false
+                    Asks.took(changes, r.body)
+                }
                 // Refused (an older dwp-api without FCM, say): not kept as sent, so
-                // the next time the app opens it asks again; no retry loop.
-                400 -> {}
+                // the next time the app opens it asks again; no retry loop. The
+                // asks it refused won't do better next time.
+                400 -> Asks.took(changes, null)
                 else -> retryLater()
             }
         } finally {
@@ -256,6 +240,7 @@ object LiveAlerts {
         val session = data["session"] ?: return
         val rider = data["rider"] ?: return
         val onWatch = runBlocking { withTimeoutOrNull(5_000) { toWatch(c, data) } } ?: false
+        // (An arriving alert a watch hears itself (#76) counts as on the watch: toWatch.)
         // A plan (going) has no live map: the tap just opens the app.
         val plan = data["kind"] == "going" || data["kind"] == "not-going"
         val open = Intent(c, MainActivity::class.java)
@@ -277,15 +262,23 @@ object LiveAlerts {
     /** Send the alert to each connected watch that said it shows alerts. True if any took it. */
     private suspend fun toWatch(c: Context, data: Map<String, String>): Boolean = runCatching {
         val items = Wearable.getDataClient(c).getDataItems(Uri.parse("wear://*${Pairing.WATCH}")).await()
+        // A watch registered for push itself (#76) hears the group's arriving alerts
+        // straight from dwp-api: none passed on, and the phone's copy stays off it.
+        val arriving = data["kind"] == "arriving"
+        var own = false
         val watches = try {
-            items.filter { DataMapItem.fromDataItem(it).dataMap.getBoolean("alerts", false) }.mapNotNull { it.uri.host }
+            items.filter {
+                val m = DataMapItem.fromDataItem(it).dataMap
+                if (arriving && m.getBoolean("push", false)) own = true
+                m.getBoolean("alerts", false) && !(arriving && m.getBoolean("push", false))
+            }.mapNotNull { it.uri.host }
         } finally {
             items.release()
         }
-        if (watches.isEmpty()) return@runCatching false
+        if (watches.isEmpty()) return@runCatching own
         val near = Wearable.getNodeClient(c).connectedNodes.await().map { it.id }.toSet()
         val payload = buildJsonObject { data.forEach { (k, v) -> put(k, v) } }.toString().toByteArray()
-        var any = false
+        var any = own
         for (w in watches.filter { it in near }) {
             if (runCatching { Wearable.getMessageClient(c).sendMessage(w, ALERT, payload).await() }.isSuccess) any = true
         }

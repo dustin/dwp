@@ -56,6 +56,15 @@
             </intent-filter>
         </service>
 
+        <!-- This watch's own "nearly there" alerts (WearPush.kt, #76). -->
+        <service
+            android:name=".WearAlertService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <service
             android:name="pro.downwind.wear.record.RecorderService"
             android:exported="false"

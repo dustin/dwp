@@ -61,6 +61,7 @@ object Pairing {
                 val req = PutDataMapRequest.create(WATCH)
                 Runs.get(ctx).deviceId()?.let { req.dataMap.putString("device", it) }
                 req.dataMap.putBoolean("alerts", LiveAlert.canShow(ctx)) // the phone sends live run alerts here
+                req.dataMap.putBoolean("push", WearPush.registered(ctx)) // except arriving ones: they come straight here (#76)
                 val rec = Recorder.ui.value
                 val h = rec.header
                 if (rec.phase == Recorder.Phase.RUNNING && h != null) {

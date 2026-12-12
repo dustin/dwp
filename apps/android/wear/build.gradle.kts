@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+    // google-services.json (the phone's Firebase project, same package): FCM for its own "nearly there" alerts (#76).
+    id("com.google.gms.google-services")
 }
 
 android {
@@ -60,6 +62,9 @@ dependencies {
     // Talking to the phone app (Pairing.kt).
     implementation("com.google.android.gms:play-services-wearable:18.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    // Its own push token (WearPush.kt).
+    implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
+    implementation("com.google.firebase:firebase-messaging")
 
     implementation("androidx.activity:activity-compose:1.9.3")
     // Play services pulls in an old Fragment; the permission prompt (ActivityResult) needs 1.3+.
