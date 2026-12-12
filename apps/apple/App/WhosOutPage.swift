@@ -241,6 +241,9 @@ struct RiderView: View {
                             Text(to).font(.footnote.bold()).multilineTextAlignment(.center)
                         }
                         Text(OutText.facts(r)).font(.caption2).foregroundStyle(.secondary)
+                        if r.replayOf == nil && !r.ended {
+                            ArrivalButton(rider: rider, hasDestination: r.heading != nil).padding(.top, 4)  // #76
+                        }
                     }
                 }
             } else {

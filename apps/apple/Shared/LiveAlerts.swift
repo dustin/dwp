@@ -36,7 +36,10 @@ final class LiveAlerts: ObservableObject {
         var replays = false
         /// Unknown riders (devices not linked, live under a made-up name) notify too: off unless asked for.
         var guests = false
-        /// "Tell me when they're close" (#67, #75): per rider, today or every run.
+        /// "Tell me when they're close" (#67, #75, #76): per rider, today or
+        /// every run. Shared by this device's group (its phone and watches,
+        /// or its rider's devices): the server's list, with changes not yet
+        /// sent laid over it.
         var asks: [Ask] = []
         /// Quick messages from the riders followed.
         var messages = false
@@ -61,20 +64,24 @@ final class LiveAlerts: ObservableObject {
             riders = try c.decodeIfPresent([String].self, forKey: .riders) ?? []
             replays = try c.decodeIfPresent(Bool.self, forKey: .replays) ?? false
             guests = try c.decodeIfPresent(Bool.self, forKey: .guests) ?? false
-            asks = (try? c.decodeIfPresent([Ask].self, forKey: .asks)) ?? []  // the old one-for-everyone minutes: gone
+            asks = (try? c.decodeIfPresent([Ask].self, forKey: .asks)) ?? []  // older shapes: the server has them
             messages = try c.decodeIfPresent(Bool.self, forKey: .messages) ?? false
             help = try c.decodeIfPresent(Bool.self, forKey: .help) ?? true
             going = try c.decodeIfPresent(Bool.self, forKey: .going) ?? false
         }
     }
 
-    /// One rider this device wants to hear is nearly there: `day` (HST
-    /// YYYY-MM-DD) for today only, at most once; nil for every run.
+    /// One rider the group wants to hear is nearly there, at each of these
+    /// minutes out (largest first): `day` (HST YYYY-MM-DD) for today only,
+    /// each time at most once; nil for every run. As a change, no minutes
+    /// stops asking about the rider.
     struct Ask: Codable, Equatable {
         var rider: String
-        var minutes: Int
+        var minutes: [Int]
         var day: String?
         var every: Bool { day == nil }
+        /// "20 · 10 min"
+        var times: String { minutes.map(String.init).joined(separator: " · ") + " min" }
     }
 
     static let minuteChoices = [5, 10, 15, 20, 30]
@@ -92,18 +99,38 @@ final class LiveAlerts: ObservableObject {
         prefs.asks.first { $0.rider == rider && ($0.every || $0.day == Self.today) }
     }
 
-    /// Ask about a rider (or change the ask); minutes nil stops it.
-    func setAsk(_ rider: String, minutes: Int?, every: Bool) {
-        var asks = prefs.asks.filter { $0.rider != rider }
-        if let minutes { asks.append(Ask(rider: rider, minutes: minutes, day: every ? nil : Self.today)) }
-        prefs.asks = asks.sorted { $0.rider < $1.rider }
+    /// Ask about a rider (or change the ask); no minutes stops it. Shown at
+    /// once, sent in the background, the same from the phone or the watch.
+    func setAsk(_ rider: String, minutes: [Int], every: Bool) {
+        let change = Ask(rider: rider, minutes: Array(Set(minutes)).sorted(by: >), day: every ? nil : Self.today)
+        pending = pending.filter { $0.rider != rider } + [change]
+        prefs.asks = Self.applying([change], to: prefs.asks)
+        kick()
     }
 
-    /// What dwp-api last took: resend only when it changes.
+    /// Changes laid over a list: each replaces what was asked about its rider.
+    static func applying(_ changes: [Ask], to asks: [Ask]) -> [Ask] {
+        var out = asks
+        for c in changes {
+            out.removeAll { $0.rider == c.rider }
+            if !c.minutes.isEmpty { out.append(c) }
+        }
+        return out.sorted { $0.rider < $1.rider }
+    }
+
+    /// What dwp-api last took: resend only when it changes. The asks aren't
+    /// in it: they go as changes (`pending`) and come back as the group's.
     private struct Sent: Codable, Equatable {
         var prefs: Prefs
         var token: String?
     }
+
+    /// Ask changes not yet taken by dwp-api, oldest first.
+    private var pending: [Ask] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(pending), forKey: "askChanges") }
+    }
+    /// Ask dwp-api for the group's list even if nothing changed here.
+    private var fetch = false
 
     @Published var prefs: Prefs { didSet { if prefs != oldValue { changed() } } }
     /// Notifications are turned off for the app in Settings.
@@ -125,6 +152,7 @@ final class LiveAlerts: ObservableObject {
         prefs = (d.data(forKey: "liveAlerts").flatMap { try? JSONDecoder().decode(Prefs.self, from: $0) }) ?? Prefs()
         riders = d.stringArray(forKey: "riders") ?? []
         token = d.string(forKey: "pushToken")
+        pending = (d.data(forKey: "askChanges").flatMap { try? JSONDecoder().decode([Ask].self, from: $0) }) ?? []
     }
 
     private var sent: Sent? {
@@ -141,10 +169,13 @@ final class LiveAlerts: ObservableObject {
     }
 
     #if os(watchOS)
-    /// The phone's settings (Pairing's application context).
+    /// The phone's settings (Pairing's application context). The asks the
+    /// watch keeps itself: it hears the group's from dwp-api, so one made
+    /// on the watch away from the phone isn't undone.
     func mirror(_ data: Data) {
-        guard let p = try? JSONDecoder().decode(Prefs.self, from: data), p != prefs else { return }
-        prefs = p
+        guard var p = try? JSONDecoder().decode(Prefs.self, from: data) else { return }
+        p.asks = prefs.asks
+        if p != prefs { prefs = p }
     }
     #endif
 
@@ -161,7 +192,8 @@ final class LiveAlerts: ObservableObject {
     func refresh() {
         let current = prefs.asks.filter { $0.every || $0.day == Self.today }  // yesterday's are done
         if current != prefs.asks { prefs.asks = current }
-        guard prefs.on || sent?.token != nil else { return }
+        fetch = sent?.token != nil || !prefs.asks.isEmpty  // asks the phone or watch made since
+        guard prefs.on || sent?.token != nil || !pending.isEmpty else { return }
         if prefs.on {
             Task {
                 let s = await UNUserNotificationCenter.current().notificationSettings()
@@ -261,12 +293,16 @@ final class LiveAlerts: ObservableObject {
         guard !sending else { return }
         sending = true
         defer { sending = false }
-        let want = Sent(prefs: prefs, token: prefs.on ? token : nil)
-        guard want != sent else {
+        var switches = prefs
+        switches.asks = []
+        let want = Sent(prefs: switches, token: prefs.on ? token : nil)
+        let changes = pending
+        let fetching = fetch
+        guard want != sent || !changes.isEmpty || fetching else {
             if sent?.token != nil { status = "on" } else if !prefs.on { status = "off" }
             return
         }
-        if want.token == nil && sent?.token == nil {
+        if want.token == nil && sent?.token == nil && changes.isEmpty && !fetching {
             return  // nothing registered, nothing to take back; a token will come
         }
         guard let id = Identity.load() else { return }
@@ -278,7 +314,7 @@ final class LiveAlerts: ObservableObject {
         let req = PushRegistration(key: id.publicKey, platform: platform, app: Bundle.main.bundleIdentifier ?? "",
                                    token: want.token, riders: prefs.everyone ? nil : prefs.riders,
                                    started: prefs.started, ended: prefs.ended, messages: prefs.messages,
-                                   help: prefs.help, replays: prefs.replays, guests: prefs.guests, arriving: prefs.asks,
+                                   help: prefs.help, replays: prefs.replays, guests: prefs.guests, ask: changes,
                                    going: prefs.going)
         guard let body = try? JSONEncoder().encode(req), let sig = try? id.key.signature(for: body) else { return }
         var r = URLRequest(url: Self.api)
@@ -295,9 +331,16 @@ final class LiveAlerts: ObservableObject {
         switch code {
         case 200:
             sent = want
+            if fetching { fetch = false }
+            pending.removeAll { changes.contains($0) }
+            if let group = (try? JSONDecoder().decode(PushReply.self, from: data))?.arriving {
+                let asks = Self.applying(pending, to: group)
+                if asks != prefs.asks { prefs.asks = asks }
+            }
             status = want.token == nil ? "off" : "on"
         case 400:
             sent = want  // wrong in itself, resending won't help
+            pending.removeAll { changes.contains($0) }
             status = "refused: " + (String(data: data, encoding: .utf8) ?? "400")
         default:
             status = "server said \(code), retrying"
@@ -319,7 +362,7 @@ private struct PushRegistration: Encodable {
     var help: Bool
     var replays: Bool
     var guests: Bool
-    var arriving: [LiveAlerts.Ask]
+    var ask: [LiveAlerts.Ask]
     var going: Bool
 
     func encode(to encoder: Encoder) throws {
@@ -335,18 +378,23 @@ private struct PushRegistration: Encodable {
         try c.encode(help, forKey: .help)
         try c.encode(replays, forKey: .replays)
         try c.encode(guests, forKey: .guests)
-        try c.encode(arriving.map { ArrivalAsk(rider: $0.rider, minutes: $0.minutes, every: $0.every, day: $0.day) },
-                     forKey: .arriving)
+        try c.encode(ask.map { AskChange(rider: $0.rider, minutes: $0.minutes, every: $0.every, day: $0.day) },
+                     forKey: .ask)
         try c.encode(going, forKey: .going)
     }
 
-    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, messages, help, replays, guests, arriving, going }
+    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, messages, help, replays, guests, ask, going }
 }
 
-/// One of POST /app/push's arriving: {rider, minutes, every, day}.
-private struct ArrivalAsk: Encodable {
+/// One of POST /app/push's ask changes: {rider, minutes, every, day}.
+private struct AskChange: Encodable {
     var rider: String
-    var minutes: Int
+    var minutes: [Int]
     var every: Bool
     var day: String?
+}
+
+/// What POST /app/push answers that the app keeps: the group's asks.
+private struct PushReply: Decodable {
+    var arriving: [LiveAlerts.Ask]?
 }

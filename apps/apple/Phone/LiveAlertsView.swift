@@ -74,7 +74,7 @@ private struct NearlyThere: View {
             } header: {
                 Text("Tell me when they're close")
             } footer: {
-                Text("Only you are told. It needs a destination set on the run. \"Today\" is once, and ends at midnight.")
+                Text("Only you are told. It needs a destination set on the run. \"Today\" is once for each time, and ends at midnight. Your phone and watch share this list.")
             }
         }
         .navigationTitle("Nearly there")
@@ -102,7 +102,7 @@ struct ArrivalBell: View {
                     .frame(width: 34, height: 34)
                     .background(Circle().fill(a == nil ? Color(.tertiarySystemFill) : Color.accentColor))
                 if showMinutes, let a {
-                    Text("\(a.minutes) min").font(.caption2.bold()).foregroundStyle(.tint)
+                    Text(a.times).font(.caption2.bold()).foregroundStyle(.tint)
                 }
             }
         }
@@ -111,43 +111,54 @@ struct ArrivalBell: View {
         .sheet(isPresented: $editing) { ArrivalSheet(rider: rider) }
     }
 
-    static func label(_ a: LiveAlerts.Ask) -> String { "\(a.minutes) min · " + (a.every ? "every run" : "today") }
+    static func label(_ a: LiveAlerts.Ask) -> String { a.times + " · " + (a.every ? "every run" : "today") }
 }
 
-/// Minutes out, today or every run.
+/// Minutes out (any number of times), today or every run.
 private struct ArrivalSheet: View {
     @ObservedObject private var alerts = LiveAlerts.shared
     @Environment(\.dismiss) private var dismiss
     let rider: String
-    @State private var minutes = 15
+    @State private var minutes: Set<Int> = [15]
     @State private var every = false
 
     var body: some View {
         let asked = alerts.ask(rider)
         VStack(alignment: .leading, spacing: 14) {
             Text("Tell me when \(rider.capitalized)'s close").font(.title3.bold())
-            Text("How far out, by the ETA to the destination set on the run. Only you are told.")
+            Text("Minutes from the destination set on the run, by its ETA. Pick any. Only you are told.")
                 .font(.subheadline).foregroundStyle(.secondary)
-            Picker("Minutes", selection: $minutes) {
-                ForEach(LiveAlerts.minuteChoices, id: \.self) { Text("\($0)").tag($0) }
+            HStack(spacing: 6) {
+                ForEach(LiveAlerts.minuteChoices, id: \.self) { m in
+                    let on = minutes.contains(m)
+                    Button {
+                        if on { minutes.remove(m) } else { minutes.insert(m) }
+                    } label: {
+                        Text("\(m)").font(.body.weight(on ? .semibold : .regular))
+                            .frame(maxWidth: .infinity, minHeight: 36)
+                            .foregroundStyle(on ? Color.white : Color.primary)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(on ? Color.accentColor : Color(.tertiarySystemFill)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
             }
-            .pickerStyle(.segmented)
-            Text("minutes").font(.caption).foregroundStyle(.secondary)
             Picker("When", selection: $every) {
                 Text("Today").tag(false)
                 Text("Every run").tag(true)
             }
             .pickerStyle(.segmented)
             Button {
-                alerts.setAsk(rider, minutes: minutes, every: every)
+                alerts.setAsk(rider, minutes: Array(minutes), every: every)
                 dismiss()
             } label: {
                 Text(asked == nil ? "Notify me" : "Update").bold().frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent).controlSize(.large)
+            .disabled(minutes.isEmpty)
             if asked != nil {
                 Button("Stop telling me", role: .destructive) {
-                    alerts.setAsk(rider, minutes: nil, every: false)
+                    alerts.setAsk(rider, minutes: [], every: false)
                     dismiss()
                 }
                 .frame(maxWidth: .infinity)
@@ -156,7 +167,7 @@ private struct ArrivalSheet: View {
         .padding(20)
         .presentationDetents([.medium])
         .onAppear {
-            if let a = asked { minutes = a.minutes; every = a.every }
+            if let a = asked { minutes = Set(a.minutes); every = a.every }
         }
     }
 }
