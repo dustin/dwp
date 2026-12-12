@@ -1,0 +1,290 @@
+-- | Run plans and ratings from the apps (live/run_events.py): what a signed
+-- @POST /app/events@ carries, how it's checked, and what a device is told
+-- back about itself.
+--
+-- A run is @YYYY-MM-DD/<spot>/HH@: the HST day, the spot and the hour it
+-- starts. Each device has its own counter (@seq@); the state of a run is,
+-- per device and kind, the event with the highest seq, and between a
+-- rider's devices the latest @ts@.
+module API.Events
+  ( -- * Commands
+    Cmd (..)
+  , cmdText
+  , parseCmd
+  , Kind (..)
+  , kindOf
+  , fromDevice
+    -- * Runs
+  , spots
+  , checkRun
+  , runSpot
+  , runDay
+    -- * A batch
+  , Event (..)
+  , EventBatch (..)
+  , parseBatch
+  , maxBatch
+  , maxDevices
+  , maxAge
+  , maxAhead
+  , wentAfter
+    -- * Names
+  , nameProblem
+    -- * What a device is told
+  , AccountStatus (..)
+  , Account (..)
+  , Mine (..)
+    -- * The log
+  , StoredEvent (..)
+  , DeviceRow (..)
+  , PeopleAction (..)
+  , parseAction
+  , claimTtl
+  ) where
+
+import API.Check
+import API.Time (IsoProblem (..), isoSeconds, parseIso)
+import API.Types (Device (..), Rider (..))
+import Data.Aeson (ToJSON (..), Value, object, (.=))
+import Data.Char (isAsciiLower, isDigit)
+import Data.Maybe (catMaybes)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Data.Time (NominalDiffTime, UTCTime, addUTCTime, nominalDay, zonedTimeToUTC)
+
+-- * Commands
+
+-- | Everything an event can say. A device may send all of them, but the
+-- outcomes ('Went', 'DidntGo', 'ClearOutcome') are the server's alone now
+-- (a recorded run says went): from a device they're acked and dropped.
+data Cmd = Going | NotGoing | Went | DidntGo | Rate | ClearOutcome | ClearRate
+  deriving stock (Eq, Show, Enum, Bounded)
+
+cmdText :: Cmd -> Text
+cmdText = \case
+  Going -> "going"
+  NotGoing -> "not-going"
+  Went -> "went"
+  DidntGo -> "didnt-go"
+  Rate -> "rate"
+  ClearOutcome -> "clear-outcome"
+  ClearRate -> "clear-rate"
+
+parseCmd :: Text -> Maybe Cmd
+parseCmd t = lookup t [(cmdText c, c) | c <- [minBound ..]]
+
+instance ToJSON Cmd where
+  toJSON = toJSON . cmdText
+
+-- | What a command is about: one state per run and kind.
+data Kind = Plan | Outcome | Rating
+  deriving stock (Eq, Ord, Show)
+
+kindOf :: Cmd -> Kind
+kindOf = \case
+  Going -> Plan
+  NotGoing -> Plan
+  Went -> Outcome
+  DidntGo -> Outcome
+  ClearOutcome -> Outcome
+  Rate -> Rating
+  ClearRate -> Rating
+
+-- | Whether a device's event is kept (outcomes from devices are not).
+fromDevice :: Cmd -> Bool
+fromDevice = (`notElem` [Went, DidntGo, ClearOutcome])
+
+-- * Runs
+
+spots :: [Text]
+spots = ["kihei", "maliko"]
+
+-- | @YYYY-MM-DD/<spot>/HH@ with a known spot.
+checkRun :: Text -> Bool
+checkRun t = case T.splitOn "/" t of
+  [d, s, h] -> isDay d && s `elem` spots && T.length h == 2 && T.all isDigit h
+  _ -> False
+  where
+    isDay d = T.length d == 10 && and (zipWith ok "dddd-dd-dd" (T.unpack d))
+    ok 'd' c = isDigit c
+    ok want c = want == c
+
+runSpot :: Text -> Text
+runSpot t = T.splitOn "/" t !! 1
+
+-- | The run's day, as text (YYYY-MM-DD).
+runDay :: Text -> Text
+runDay = T.take 10
+
+-- * A batch
+
+maxBatch, maxDevices :: Int
+maxBatch = 100
+maxDevices = 4
+
+-- | Older signed events are refused; device clocks run a little fast.
+maxAge, maxAhead :: NominalDiffTime
+maxAge = 2 * nominalDay
+maxAhead = 10 * 60
+
+-- | How long a recorded run goes on before it counts as went.
+wentAfter :: NominalDiffTime
+wentAfter = 10 * 60
+
+-- | One checked event: @ts@ kept as the device wrote it (to the second,
+-- with its offset).
+data Event = Event {seq :: Int, ts :: Text, cmd :: Cmd, run :: Text, at :: Maybe Text, score :: Maybe Int}
+  deriving stock (Eq, Show)
+
+-- | @{key, events, claim?, devices?}@: a claim is a name the device asks
+-- for, devices are the ones a phone vouches for (its watch).
+data EventBatch = EventBatch {events :: [Event], claim :: Maybe Text, devices :: [Device]}
+  deriving stock (Eq, Show)
+
+-- | Check a whole batch: one bad event refuses all of it.
+parseBatch :: UTCTime -> Value -> Check EventBatch
+parseBatch now v = do
+  o <- orRefuse "body must be {key, events}" (asObject v)
+  evs <- orRefuse ("events must be a list of at most " <> tshow maxBatch)
+    (field "events" o >>= asList >>= keep ((<= maxBatch) . length))
+  events <- traverse (parseEvent now) evs
+  claim <- traverse (orRefuse "claim is a name" . asText) (field "claim" o)
+  devices <- orRefuse ("devices is a list of at most " <> tshow maxDevices <> " person hashes")
+    (maybe (Just []) (\d -> asList d >>= traverse device >>= keep ((<= maxDevices) . length)) (field "devices" o))
+  pure EventBatch {events, claim, devices}
+  where
+    device d = Device <$> (asText d >>= keep (\t -> T.length t == 32 && T.all isHex t))
+    isHex c = isDigit c || c `elem` ("abcdef" :: String)
+
+parseEvent :: UTCTime -> Value -> Check Event
+parseEvent now v = do
+  o <- orRefuse "an event is an object" (asObject v)
+  cmd <- orRefuse ("unknown cmd " <> pyRepr (field "cmd" o)) (field "cmd" o >>= asText >>= parseCmd)
+  run <- orRefuse ("bad run " <> pyRepr (field "run" o)) (field "run" o >>= asText >>= keep checkRun)
+  counter <- orRefuse "seq must be a positive integer" (field "seq" o >>= asInt >>= keep (>= 1))
+  zoned <- either problem Right . parseIso =<< orRefuse "bad ts" (field "ts" o >>= asText)
+  inRange (zonedTimeToUTC zoned)
+  at <- if cmd == Going then Just <$> orRefuse "going needs at: HH:MM" (field "at" o >>= asText >>= clock) else Right Nothing
+  score <- if cmd == Rate then Just <$> orRefuse "rate needs score 0-10" (field "score" o >>= asInt >>= keep (\s -> s >= 0 && s <= 10)) else Right Nothing
+  pure Event {seq = counter, ts = isoSeconds zoned, cmd, run, at, score}
+  where
+    problem = \case
+      NoOffset -> refuse "ts needs an offset"
+      NotIso -> refuse "bad ts"
+    inRange t
+      | addUTCTime (negate maxAge) now <= t && t <= addUTCTime maxAhead now = Right ()
+      | otherwise = refuse "ts out of range"
+    clock t = case T.splitOn ":" t of
+      [h, m]
+        | T.length h == 2, T.length m == 2, T.all isDigit (h <> m), digits h < 24, digits m < 60 -> Just t
+      _ -> Nothing
+    digits = T.foldl' (\n c -> n * 10 + fromEnum c - fromEnum '0') (0 :: Int)
+
+-- * Names
+
+-- | Why a name can't be claimed or linked, or Nothing: 2-20 lowercase
+-- letters, digits or -, starting with a letter, and not one of the names
+-- that are (or may become) downwind.pro hosts.
+nameProblem :: Text -> Maybe Text
+nameProblem name
+  | not shaped = Just "2-20 letters, digits or -, starting with a letter"
+  | name `elem` reserved = Just "that name is reserved"
+  | otherwise = Nothing
+  where
+    shaped = case T.uncons name of
+      Just (c, rest) -> isAsciiLower c && T.length rest >= 1 && T.length rest <= 19 && T.all (\x -> isAsciiLower x || isDigit x || x == '-') rest
+      Nothing -> False
+    reserved =
+      [ "api", "www", "hub", "admin", "root", "mail", "live", "cams", "cam", "db", "cdn", "static", "app", "apps"
+      , "dwp", "downwind", "help", "status", "login", "auth", "account", "support", "test", "dev", "staging"
+      , "ns", "ns1", "ns2", "smtp", "imap", "ftp", "bot", "matrix" ]
+
+-- | A claim nobody answers expires; the app can ask again.
+claimTtl :: NominalDiffTime
+claimTtl = nominalDay
+
+-- * What a device is told
+
+data AccountStatus = Pending | Linked | Refused | Expired
+  deriving stock (Eq, Show)
+
+instance ToJSON AccountStatus where
+  toJSON = toJSON @Text . \case
+    Pending -> "pending"
+    Linked -> "linked"
+    Refused -> "refused"
+    Expired -> "expired"
+
+-- | Where a device stands: @{name, status, why?}@ ('Nothing' is @{}@).
+data Account = Account {name :: Text, status :: AccountStatus, why :: Maybe Text}
+  deriving stock (Eq, Show)
+
+instance ToJSON Account where
+  toJSON a = object (["name" .= a.name, "status" .= a.status] <> catMaybes [("why" .=) <$> a.why])
+
+-- | The latest a device's group said (or the server inferred) about a run,
+-- per kind, for today and yesterday.
+data Mine = Mine {run :: Text, cmd :: Cmd, at :: Maybe Text, score :: Maybe Int}
+  deriving stock (Eq, Show)
+
+instance ToJSON Mine where
+  toJSON m = object ["run" .= m.run, "cmd" .= m.cmd, "at" .= m.at, "score" .= m.score]
+
+-- * The log
+
+-- | An events row, as the sync reads it.
+data StoredEvent = StoredEvent
+  { id :: Int
+  , device :: Device
+  , seq :: Int
+  , ts :: Text
+  , received :: Text
+  , cmd :: Text
+  , run :: Text
+  , at :: Maybe Text
+  , score :: Maybe Int
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON StoredEvent where
+  toJSON e = object
+    [ "id" .= e.id, "person" .= e.device, "seq" .= e.seq, "ts" .= e.ts, "received" .= e.received
+    , "cmd" .= e.cmd, "run" .= e.run, "at" .= e.at, "score" .= e.score ]
+
+-- | A device as the bot's @!people@ and the sync see it (a people row with
+-- what its events say).
+data DeviceRow = DeviceRow
+  { device :: Device
+  , first :: Maybe Text
+  , last :: Maybe Text
+  , n :: Int
+  , runs :: Maybe Text
+  , hidden :: Int
+  , note :: Maybe Text
+  , rider :: Maybe Rider
+  , claim :: Maybe Text
+  , refused :: Maybe Text
+  , vouchedBy :: Maybe Device
+  , claimed :: Maybe Text
+  , why :: Maybe Text
+  , changed :: Maybe Text
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON DeviceRow where
+  toJSON p = object
+    [ "person" .= p.device, "first" .= p.first, "last" .= p.last, "n" .= p.n, "runs" .= p.runs
+    , "hidden" .= p.hidden, "note" .= p.note, "rider" .= p.rider, "claim" .= p.claim, "refused" .= p.refused
+    , "vouched_by" .= p.vouchedBy, "claimed" .= p.claimed, "why" .= p.why, "changed" .= p.changed ]
+
+-- | What a room admin can do to a device (the bot's people command).
+data PeopleAction = Hide | Unhide | Link | Unlink | Refuse
+  deriving stock (Eq, Show, Enum, Bounded)
+
+parseAction :: Maybe Value -> Check PeopleAction
+parseAction v = orRefuse "action is one of hide, unhide, link, unlink, refuse" (v >>= asText >>= (`lookup` names))
+  where
+    names = [("hide", Hide), ("unhide", Unhide), ("link", Link), ("unlink", Unlink), ("refuse", Refuse)]
+
+tshow :: Show a => a -> Text
+tshow = T.pack . show

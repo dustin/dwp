@@ -1,0 +1,168 @@
+-- | The tables, as the Python server made them (live/run_events.py and the
+-- modules it gathered them from), and the columns added to them since:
+-- 'migrate' brings a file of any age up to date, and a file this server
+-- made still works with the Python one.
+module Store.Schema
+  ( migrate
+  ) where
+
+import Data.Foldable (for_)
+import Data.Text (Text)
+import Data.Text qualified as T
+import Store.Db (Conn, script, tableColumns)
+
+-- | Create what's missing, add the columns older files lack.
+migrate :: Conn -> IO ()
+migrate c = do
+  script c (T.unlines tables)
+  for_ added \(table, cols) -> do
+    have <- tableColumns c table
+    for_ [new | new@(name, _) <- cols, name `notElem` have] \(name, kind) ->
+      script c ("ALTER TABLE " <> table <> " ADD COLUMN " <> name <> " " <> kind)
+
+tables :: [Text]
+tables =
+  [ "CREATE TABLE IF NOT EXISTS events("
+  , "  id INTEGER PRIMARY KEY AUTOINCREMENT,  -- log order; the sync reads after its last id"
+  , "  person TEXT NOT NULL,                  -- hash of the device's public key"
+  , "  seq INTEGER NOT NULL,                  -- the device's own counter"
+  , "  ts TEXT NOT NULL,                      -- when the device made it (its clock)"
+  , "  received TEXT NOT NULL,                -- when the server stored it"
+  , "  cmd TEXT NOT NULL,"
+  , "  run TEXT NOT NULL,"
+  , "  at TEXT,                               -- going: HH:MM"
+  , "  score INTEGER,                         -- rate: 0-10"
+  , "  UNIQUE(person, seq)"
+  , ");"
+  , "CREATE INDEX IF NOT EXISTS events_run ON events(run);"
+  , "CREATE TABLE IF NOT EXISTS people(       -- what we know about a person (the bot's !people)"
+  , "  person TEXT PRIMARY KEY,"
+  , "  hidden INTEGER NOT NULL DEFAULT 0,     -- 1: left out of the public counts"
+  , "  note TEXT,"
+  , "  changed TEXT,"
+  , "  rider TEXT,                            -- the dwp rider this device is linked to"
+  , "  claim TEXT,                            -- the name the app asked for, until linked or refused"
+  , "  refused TEXT,                          -- a claim that was turned down"
+  , "  vouched_by TEXT,                       -- the phone that said this is its watch; links follow it"
+  , "  claimed TEXT,                          -- when the claim came in; it expires after CLAIM_TTL"
+  , "  why TEXT                               -- why refused: \"not approved\", \"expired\""
+  , ");"
+  , "CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app (app_uploads.py)"
+  , "  id TEXT PRIMARY KEY,                   -- the app's UUID, so a resend finds the first"
+  , "  person TEXT NOT NULL,"
+  , "  rider TEXT NOT NULL,                   -- the person's rider when it came in"
+  , "  received TEXT NOT NULL,"
+  , "  name TEXT NOT NULL,                    -- the file's name"
+  , "  foil TEXT NOT NULL,                    -- as picked in the app; \"new <name>\" for a new one,"
+  , "                                         -- \"unspecified\" for none; changed by POST /v1/uploads/gear"
+  , "  board TEXT,"
+  , "  gpx BLOB,                              -- dropped once imported"
+  , "  state TEXT NOT NULL,                   -- queued, importing, done, failed (old rows: trial)"
+  , "  taken TEXT,                            -- when the bot started importing it"
+  , "  finished TEXT,"
+  , "  report TEXT                            -- JSON: {text, url, run} or {why}"
+  , ");"
+  , "CREATE INDEX IF NOT EXISTS uploads_state ON uploads(state);"
+  , "CREATE TABLE IF NOT EXISTS live_sessions(  -- a run the watch is recording (app_live.py)"
+  , "  id TEXT PRIMARY KEY,                     -- the app's UUID for the run"
+  , "  person TEXT NOT NULL,"
+  , "  rider TEXT NOT NULL,"
+  , "  spot TEXT,"
+  , "  started REAL NOT NULL,                   -- epoch seconds, the device's clock"
+  , "  last REAL,                               -- the latest point's t"
+  , "  ended REAL                               -- when the last batch said so (server clock)"
+  , ");"
+  , "CREATE INDEX IF NOT EXISTS live_sessions_rider ON live_sessions(rider, last);"
+  , "CREATE TABLE IF NOT EXISTS live_points("
+  , "  session TEXT NOT NULL,"
+  , "  t REAL NOT NULL,"
+  , "  lat REAL NOT NULL,"
+  , "  lon REAL NOT NULL,"
+  , "  spd REAL,"
+  , "  hr INTEGER,"
+  , "  PRIMARY KEY(session, t)"
+  , ") WITHOUT ROWID;"
+  , "CREATE TABLE IF NOT EXISTS live_messages(  -- quick messages sent from a live run (app_live.py)"
+  , "  session TEXT NOT NULL,"
+  , "  id TEXT NOT NULL,                        -- the app's id for the message"
+  , "  t REAL NOT NULL,                         -- when it was sent, the device's clock"
+  , "  text TEXT NOT NULL,"
+  , "  urgent INTEGER NOT NULL,                 -- 1: alerts everyone, stays on the map"
+  , "  received REAL NOT NULL,                  -- server clock"
+  , "  PRIMARY KEY(session, id)"
+  , ") WITHOUT ROWID;"
+  , "CREATE INDEX IF NOT EXISTS live_messages_received ON live_messages(received);"
+  , "CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications (app_push.py)"
+  , "  person TEXT PRIMARY KEY,                 -- the device (hash of its key)"
+  , "  platform TEXT NOT NULL,                  -- apns, apns-sandbox, fcm"
+  , "  app TEXT NOT NULL,                       -- bundle id: the APNs topic"
+  , "  token TEXT NOT NULL,"
+  , "  riders TEXT,                             -- JSON list of riders; null: everyone"
+  , "  started INTEGER NOT NULL,"
+  , "  ended INTEGER NOT NULL,"
+  , "  updated REAL NOT NULL,"
+  , "  replays INTEGER NOT NULL DEFAULT 0,      -- 1: replays notify too"
+  , "  messages INTEGER NOT NULL DEFAULT 0,     -- 1: quick messages from riders it follows"
+  , "  help INTEGER NOT NULL DEFAULT 1,         -- 1: urgent messages from anyone"
+  , "  guests INTEGER NOT NULL DEFAULT 0,       -- 1: unknown riders (devices not linked) too"
+  , "  arriving INTEGER NOT NULL DEFAULT 0,     -- minutes: a rider that close to their destination (0: off)"
+  , "  going INTEGER NOT NULL DEFAULT 0         -- 1: riders saying they're going to a run"
+  , ");"
+  , "CREATE TABLE IF NOT EXISTS push_arrivals(  -- \"tell me when they're close\" (dwp #75), one per device and rider"
+  , "  person TEXT NOT NULL,                    -- the device asking (push_devices.person)"
+  , "  rider TEXT NOT NULL,"
+  , "  minutes INTEGER NOT NULL,"
+  , "  day TEXT,                                -- HST date a today-only request is for; null: every run"
+  , "  fired TEXT,                              -- HST date a today-only request was used"
+  , "  PRIMARY KEY(person, rider)"
+  , ") WITHOUT ROWID;"
+  , "CREATE TABLE IF NOT EXISTS push_sent(      -- each (session, kind) is handled once"
+  , "  session TEXT NOT NULL,                   -- a live session, or plan:<run>:<rider or device>"
+  , "  kind TEXT NOT NULL,                      -- started, ended, message:<id>, plan:<event id>"
+  , "  at REAL NOT NULL,"
+  , "  sent INTEGER NOT NULL,                   -- devices it went to (0: skipped)"
+  , "  PRIMARY KEY(session, kind)"
+  , ") WITHOUT ROWID;"
+  , "CREATE TABLE IF NOT EXISTS exports(        -- data exports from the apps (app_exports.py)"
+  , "    id TEXT PRIMARY KEY,"
+  , "    person TEXT NOT NULL,                  -- the device that asked"
+  , "    rider TEXT NOT NULL,"
+  , "    requested REAL NOT NULL,               -- unix seconds"
+  , "    state TEXT NOT NULL,                   -- queued | building | done | failed"
+  , "    taken REAL,"
+  , "    finished REAL,"
+  , "    platform TEXT, app TEXT, token TEXT,   -- where the notification goes"
+  , "    url TEXT, expires REAL, runs INTEGER, size INTEGER, why TEXT,"
+  , "    notified INTEGER NOT NULL DEFAULT 0"
+  , ");"
+  , "CREATE INDEX IF NOT EXISTS exports_rider ON exports(rider, requested);"
+  , "CREATE INDEX IF NOT EXISTS exports_state ON exports(state);"
+  , "CREATE TABLE IF NOT EXISTS workout_health(  -- health extras per workout (app_health.py)"
+  , "  rider TEXT NOT NULL,"
+  , "  workout TEXT NOT NULL,                 -- the workout's id on the phone"
+  , "  person TEXT NOT NULL,                  -- the device that sent it last"
+  , "  start TEXT NOT NULL,"
+  , "  \"end\" TEXT NOT NULL,"
+  , "  source TEXT,"
+  , "  extras TEXT NOT NULL,                  -- JSON, as checked by _extras"
+  , "  received TEXT NOT NULL,"
+  , "  seq INTEGER NOT NULL,                  -- bumped on every change; the sync reads after it"
+  , "  PRIMARY KEY (rider, workout)"
+  , ");"
+  , "CREATE INDEX IF NOT EXISTS workout_health_seq ON workout_health(seq);"
+  , "CREATE TABLE IF NOT EXISTS mqtt_outbox(  -- messages not yet acknowledged by the broker (mqtt_link.py)"
+  , "  id INTEGER PRIMARY KEY,"
+  , "  topic TEXT NOT NULL,"
+  , "  body BLOB NOT NULL,"
+  , "  created REAL NOT NULL"
+  , ");"
+  ]
+
+-- | Columns added after a table first shipped, by table.
+added :: [(Text, [(Text, Text)])]
+added =
+  [ ("uploads", [("source", "TEXT"), ("gear_seq", "INTEGER NOT NULL DEFAULT 0"), ("gear_done", "INTEGER NOT NULL DEFAULT 0"), ("gear_error", "TEXT")])
+  , ("live_sessions", [("replay_of", "TEXT"), ("replay_started", "REAL"), ("foil", "TEXT"), ("board", "TEXT"), ("dest", "TEXT"), ("dest_lat", "REAL"), ("dest_lon", "REAL"), ("dest_seq", "INTEGER"), ("dest_at", "REAL"), ("escort", "TEXT"), ("escort_label", "TEXT"), ("escort_for", "TEXT"), ("went", "INTEGER")])
+  , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")])
+  , ("people", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT")])
+  ]

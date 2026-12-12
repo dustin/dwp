@@ -1,0 +1,220 @@
+-- | The run events and people in SQLite: the cases live/test_run_events.py
+-- covers, against the same SQL.
+module Spec.StoreEventsSpec (spec) where
+
+import API.Check (Check)
+import API.Events
+import API.Time (hst, isoSeconds)
+import API.Types (Device (..), Refusal (..), Rider (..))
+import API.Units (Timestamp (..))
+import Data.Aeson (Value (..), object, toJSON, (.=))
+import Data.Aeson.Key qualified as K
+import Data.Either (isRight)
+import Data.Text (Text)
+import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian, utcToZonedTime)
+import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import Store.Db
+import Store.Events
+
+import Store.Schema (migrate)
+import Test.Hspec hiding (after)
+
+-- | 2026-12-01 08:00 HST.
+now :: UTCTime
+now = UTCTime (fromGregorian 2026 12 1) (18 * 3600)
+
+phone, watch, other :: Device
+phone = Device "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+watch = Device "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+other = Device "cccccccccccccccccccccccccccccccc"
+
+hex :: Device -> Text
+hex (Device d) = d
+
+run10 :: Text
+run10 = "2026-12-01/kihei/10"
+
+newDb :: IO Db
+newDb = do
+  db <- openDb ":memory:"
+  reading db migrate
+  pure db
+
+-- | A write that isn't refused, for the tests.
+write :: Db -> (Conn -> IO a) -> IO a
+write db f = either (error . show) id <$> transaction db (fmap Right . f)
+
+-- | An event as the apps send it, from @ago@ before now.
+evAt :: NominalDiffTime -> Int -> Text -> Text -> [(Text, Value)] -> Value
+evAt ago n cmd run extra =
+  object (["seq" .= n, "ts" .= isoSeconds (utcToZonedTime hst (addUTCTime (negate ago) now)), "cmd" .= cmd, "run" .= run] <> pairs extra)
+
+ev :: Int -> Text -> Text -> [(Text, Value)] -> Value
+ev = evAt 60
+
+at' :: Text -> (Text, Value)
+at' t = ("at", String t)
+
+score :: Int -> (Text, Value)
+score n = ("score", toJSON n)
+
+pairs :: [(Text, Value)] -> [(K.Key, Value)]
+pairs kvs = [(K.fromText k, v) | (k, v) <- kvs]
+
+batchOf :: [Value] -> [(Text, Value)] -> Check EventBatch
+batchOf evs extra = parseBatch now (object (["key" .= ("k" :: Text), "events" .= evs] <> pairs extra))
+
+-- | Send a batch as a device: the ack.
+send :: Db -> Device -> [Value] -> [(Text, Value)] -> IO Int
+send db who evs extra = either (error . show) (\b -> write db \c -> acceptEvents c who b now) (batchOf evs extra)
+
+claimAs :: Db -> Device -> Text -> IO (Maybe Account)
+claimAs db who name = send db who [] [("claim", String name)] >> accountOf db who
+
+accountOf :: Db -> Device -> IO (Maybe Account)
+accountOf db who = reading db (`account` who)
+
+mineOf :: Db -> Device -> IO [Mine]
+mineOf db who = reading db \c -> mine c who now
+
+admin :: Db -> Text -> PeopleAction -> Maybe Text -> IO (Check Device)
+admin db prefix action rider = transaction db \c -> change c prefix action rider (Just "a note") now
+
+refusal :: Check a -> Maybe Text
+refusal = either (\(Refusal r) -> Just r) (const Nothing)
+
+linked, waiting :: Text -> Maybe Account
+linked name = Just (Account name Linked Nothing)
+waiting name = Just (Account name Pending Nothing)
+
+spec :: Spec
+spec = do
+  it "keeps the latest plan and the rating, and acks the highest seq" do
+    db <- newDb
+    send db phone [ev 1 "going" run10 [at' "10:30"]] [] `shouldReturn` 1
+    send db phone [ev 2 "going" run10 [at' "11:00"], ev 3 "rate" run10 [score 8]] [] `shouldReturn` 3
+    mineOf db phone `shouldReturn` [Mine run10 Going (Just "11:00") Nothing, Mine run10 Rate Nothing (Just 8)]
+    mineOf db other `shouldReturn` []
+
+  it "settles the same whatever the order, and acks a resend" do
+    db <- newDb
+    _ <- send db phone [ev 2 "not-going" run10 []] []
+    send db phone [ev 1 "going" run10 [at' "13:00"], ev 2 "not-going" run10 []] [] `shouldReturn` 2
+    map (.cmd) <$> mineOf db phone `shouldReturn` [NotGoing]
+
+  it "acks the outcomes a device still sends, and keeps none of them" do
+    db <- newDb
+    send db phone [ev 1 "going" run10 [at' "13:00"], ev 2 "didnt-go" run10 [], ev 3 "went" run10 [], ev 4 "clear-outcome" run10 []] []
+      `shouldReturn` 4
+    map (.cmd) <$> mineOf db phone `shouldReturn` [Going]
+
+  it "refuses a whole batch for one bad event, in Python's words" do
+    refusal (batchOf [ev 1 "going" run10 []] []) `shouldBe` Just "going needs at: HH:MM"
+    refusal (batchOf [ev 1 "going" run10 [at' "25:00"]] []) `shouldBe` Just "going needs at: HH:MM"
+    refusal (batchOf [ev 1 "rate" run10 [score 11]] []) `shouldBe` Just "rate needs score 0-10"
+    refusal (batchOf [ev 1 "went" "2026-12-01/hookipa/10" []] []) `shouldBe` Just "bad run '2026-12-01/hookipa/10'"
+    refusal (batchOf [ev 1 "jump" run10 []] []) `shouldBe` Just "unknown cmd 'jump'"
+    refusal (batchOf [ev 0 "rate" run10 [score 5]] []) `shouldBe` Just "seq must be a positive integer"
+    refusal (batchOf [evAt (3 * 86400) 1 "rate" run10 [score 5]] []) `shouldBe` Just "ts out of range"
+    refusal (batchOf [ev 1 "rate" run10 [score 5, ("ts", "2026-12-01T07:59:00")]] []) `shouldBe` Just "ts needs an offset"
+    refusal (batchOf [] [("claim", toJSON (7 :: Int))]) `shouldBe` Just "claim is a name"
+    refusal (batchOf [] [("devices", toJSON ["nope" :: Text])]) `shouldBe` Just "devices is a list of at most 4 person hashes"
+    isRight (batchOf [ev 1 "rate" run10 [score 5, ("ts", "2026-12-01T17:59:00Z")]] []) `shouldBe` True
+
+  it "pages the log by id for the sync" do
+    db <- newDb
+    _ <- send db phone [ev h "rate" ("2026-12-01/kihei/" <> h2) [score 5] | (h, h2) <- zip [1 ..] ["08", "09", "10", "11"]] []
+    map (.id) <$> reading db (\c -> after c 2 1000) `shouldReturn` [3, 4]
+
+  it "takes a claim, links it, and keeps a refused one refused" do
+    db <- newDb
+    _ <- send db phone [ev 1 "going" run10 [at' "10:30"]] []
+    accountOf db phone `shouldReturn` Nothing
+    claimAs db phone "Dustin " `shouldReturn` waiting "dustin"
+    admin db (hex phone) Link (Just "dustin") `shouldReturn` Right phone
+    claimAs db phone "dustin" `shouldReturn` linked "dustin"
+    -- a new claim while linked waits for approval; refusing it keeps the link
+    claimAs db phone "dustin2" `shouldReturn` waiting "dustin2"
+    _ <- admin db (hex phone) Refuse Nothing
+    accountOf db phone `shouldReturn` Just (Account "dustin2" Refused (Just "not approved"))
+    claimAs db phone "dustin2" `shouldReturn` Just (Account "dustin2" Refused (Just "not approved"))
+    claimAs db phone "dustin" `shouldReturn` linked "dustin"
+
+  it "lets a claim nobody answers expire, and ask again" do
+    db <- newDb
+    _ <- claimAs db phone "walter"
+    write db (`expire` addUTCTime (23 * 3600) now)
+    accountOf db phone `shouldReturn` waiting "walter"
+    write db (`expire` addUTCTime (25 * 3600) now)
+    accountOf db phone `shouldReturn` Just (Account "walter" Expired (Just "nobody answered; ask again"))
+    claimAs db phone "walter" `shouldReturn` waiting "walter"
+
+  it "answers a bad name in the account, and keeps the events" do
+    db <- newDb
+    _ <- send db phone [ev 1 "going" run10 [at' "10:30"]] [("claim", "api")]
+    accountOf db phone `shouldReturn` Just (Account "api" Refused (Just "that name is reserved"))
+    send db phone [ev 2 "going" run10 [at' "10:30"]] [("claim", "x")] `shouldReturn` 2
+    accountOf db phone `shouldReturn` Just (Account "x" Refused (Just "2-20 letters, digits or -, starting with a letter"))
+    refusal <$> admin db (hex phone) Link (Just "www") `shouldReturn` Just "rider: that name is reserved"
+
+  it "links a watch through the phone that vouches for it" do
+    db <- newDb
+    _ <- send db watch [ev 1 "going" run10 [at' "10:30"]] [("claim", "dustin")]
+    _ <- send db phone [] [("claim", "dustin"), ("devices", toJSON [hex watch])]
+    accountOf db watch `shouldReturn` waiting "dustin"
+    _ <- admin db (hex phone) Link (Just "dustin")
+    accountOf db watch `shouldReturn` linked "dustin"
+    -- vouching again is a no-op; a stranger can't take it over
+    _ <- send db other [] [("devices", toJSON [hex watch])]
+    reading db (`riderOf` watch) `shouldReturn` Just (Rider "dustin")
+    _ <- admin db (hex phone) Unlink Nothing
+    accountOf db watch `shouldReturn` Nothing
+
+  it "links a watch at once when the phone already is" do
+    db <- newDb
+    _ <- send db phone [] [("claim", "dustin")]
+    _ <- admin db (hex phone) Link (Just "dustin")
+    _ <- send db phone [] [("devices", toJSON [hex watch])]
+    accountOf db watch `shouldReturn` linked "dustin"
+
+  it "shows each of a rider's devices what any of them said" do
+    db <- newDb
+    _ <- send db phone [ev 1 "going" run10 [at' "10:30"]] [("devices", toJSON [hex watch])]
+    _ <- send db watch [evAt 0 1 "rate" run10 [score 8]] []
+    mineOf db watch `shouldReturn` [Mine run10 Going (Just "10:30") Nothing, Mine run10 Rate Nothing (Just 8)]
+    mineOf db phone `shouldReturn` [Mine run10 Going (Just "10:30") Nothing, Mine run10 Rate Nothing (Just 8)]
+    mineOf db other `shouldReturn` []
+
+  it "lets the later ts win between devices, whatever their seqs" do
+    db <- newDb
+    _ <- send db phone [] [("devices", toJSON [hex watch])]
+    _ <- send db watch [ev 50 "going" run10 [at' "10:45"]] []
+    _ <- send db phone [evAt 0 1 "not-going" run10 []] []
+    map (.cmd) <$> mineOf db watch `shouldReturn` [NotGoing]
+
+  it "adds a went for the run the group planned, once, with a seq of its own" do
+    db <- newDb
+    _ <- send db phone [ev 1 "going" "2026-12-01/kihei/07" [at' "07:00"], ev 2 "going" "2026-12-01/kihei/14" [at' "14:00"]]
+      [("devices", toJSON [hex watch])]
+    write db (\c -> went c watch "kihei" (startedAt 7 20) now) >>= (`shouldSatisfy` (/= Nothing))
+    write db (\c -> went c watch "kihei" (startedAt 7 30) now) `shouldReturn` Nothing
+    _ <- write db \c -> went c watch "maliko" (startedAt 7 20) now -- no plan there: the hour it started
+    ms <- mineOf db phone
+    ms `shouldContain` [Mine "2026-12-01/kihei/07" Went Nothing Nothing]
+    ms `shouldContain` [Mine "2026-12-01/maliko/07" Went Nothing Nothing]
+    send db watch [] [] `shouldReturn` 0 -- the watch's own counter is untouched
+
+  it "hides, notes and lists people, and finds them by a prefix" do
+    db <- newDb
+    _ <- send db phone [ev 1 "going" run10 [at' "10:30"]] []
+    _ <- send db other [ev 1 "going" run10 [at' "10:30"]] []
+    refusal <$> admin db "aa" Hide Nothing `shouldReturn` Just "give at least 4 characters of the person"
+    refusal <$> admin db "dddd" Hide Nothing `shouldReturn` Just "0 people match 'dddd'"
+    admin db "aaaaaa" Hide Nothing `shouldReturn` Right phone
+    listed <- reading db (`people` Just "2026-11-30")
+    [(p.hidden, p.note) | p <- listed, p.device == phone] `shouldBe` [(1, Just "a note")]
+    length listed `shouldBe` 2
+    reading db (`people` Just "2026-12-02") `shouldReturn` []
+  where
+    startedAt :: Int -> Int -> Timestamp
+    startedAt h m = Timestamp (realToFrac (utcTimeToPOSIXSeconds (UTCTime (fromGregorian 2026 12 1) (fromIntegral ((h + 10) * 3600 + m * 60)))))

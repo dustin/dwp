@@ -16,9 +16,12 @@ extra-source-files:
 
 library
   exposed-modules:
+      API.Check
+      API.Events
       API.Handler
       API.Rules
       API.Signed
+      API.Time
       API.Types
       API.Units
       Bus.Commands
@@ -28,7 +31,10 @@ library
       FX.Clock
       FX.Feed
       FX.Store
+      Store.Db
+      Store.Events
       Store.Memory
+      Store.Schema
   other-modules:
       Paths_dwp_api
   hs-source-dirs:
@@ -65,18 +71,21 @@ library
     , bytestring
     , containers
     , crypton
+    , direct-sqlite >=2.3
     , effectful-core >=2.3
     , effectful-th
     , http-types
     , net-mqtt >=0.8
     , network-uri
     , ram
+    , scientific
     , scotty >=0.22
     , stm
     , text
     , time
     , transformers
     , uuid
+    , vector
     , wai
     , warp
   default-language: Haskell2010
@@ -119,6 +128,7 @@ executable dwp-api
     , bytestring
     , containers
     , crypton
+    , direct-sqlite >=2.3
     , dwp-api
     , effectful-core >=2.3
     , effectful-th
@@ -126,12 +136,14 @@ executable dwp-api
     , net-mqtt >=0.8
     , network-uri
     , ram
+    , scientific
     , scotty >=0.22
     , stm
     , text
     , time
     , transformers
     , uuid
+    , vector
     , wai
     , warp
   default-language: Haskell2010
@@ -146,6 +158,7 @@ test-suite test
       Spec.JsonSpec
       Spec.RulesSpec
       Spec.SignedSpec
+      Spec.StoreEventsSpec
       Spec.World
       Paths_dwp_api
   hs-source-dirs:
@@ -182,6 +195,7 @@ test-suite test
     , bytestring
     , containers
     , crypton
+    , direct-sqlite >=2.3
     , dwp-api
     , effectful-core >=2.3
     , effectful-th
@@ -190,6 +204,7 @@ test-suite test
     , net-mqtt >=0.8
     , network-uri
     , ram
+    , scientific
     , scotty >=0.22
     , stm
     , text

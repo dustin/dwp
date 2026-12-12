@@ -40,10 +40,12 @@ dependencies:
   - bytestring
   - containers
   - crypton
+  - direct-sqlite >= 2.3
   - effectful-core >= 2.3
   - effectful-th
   - http-types
   - ram
+  - scientific
   - net-mqtt >= 0.8
   - network-uri
   - scotty >= 0.22
@@ -52,6 +54,7 @@ dependencies:
   - time
   - transformers
   - uuid
+  - vector
   - wai
   - warp
 

@@ -6,6 +6,7 @@ import Spec.HandlerSpec qualified as Handler
 import Spec.JsonSpec qualified as Json
 import Spec.RulesSpec qualified as Rules
 import Spec.SignedSpec qualified as Signed
+import Spec.StoreEventsSpec qualified as StoreEvents
 import System.IO (hSetEncoding, stderr, stdout, utf8)
 import Test.Hspec (describe, hspec)
 
@@ -20,3 +21,4 @@ main = do
     describe "Live feed" Feed.spec
     describe "HTTP handler" Handler.spec
     describe "Bot commands" Commands.spec
+    describe "Run events in SQLite" StoreEvents.spec
