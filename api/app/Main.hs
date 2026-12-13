@@ -16,11 +16,12 @@ import           Data.String              (fromString)
 import           Data.Text                (Text)
 import qualified Data.Text                as T
 import           Data.Time                (getCurrentTime)
-import           Effectful                (Eff, IOE, runEff)
+import           Effectful                (Eff, IOE, liftIO, runEff)
 import           FX.Bus                   (Bus)
 import           FX.Clock                 (Clock, runClockIO)
 import           FX.Live                  (FeedHandle, Live, newFeedHandle,
                                            runLiveSTM, setRiders)
+import           FX.Logging               (LogFX, logInfoL, runLogFX, tshow)
 import           FX.Store                 (Store, linkedRiders, loadFeed)
 import           FX.Wake                  (Wake, Waker, newWaker, runWake)
 import           Live.Effects             (flush, observe)
@@ -30,13 +31,12 @@ import           Push.Senders             (senderFor)
 import           Store.Db                 (Db)
 import           Store.SQLite             (openStore, runStoreSQLite)
 import           System.Exit              (ExitCode (..))
-import           System.IO                (hPutStrLn, stderr)
 import           System.Posix.Signals     (Handler (..), installHandler,
                                            sigTERM)
 import           Web.Scotty.Trans         (defaultOptions, scottyAppT)
 
 -- | The effects the server runs in.
-type Stack = '[Store, Live, Bus, Wake, Clock, IOE]
+type Stack = '[Store, Live, Bus, Wake, Clock, LogFX, IOE]
 
 main :: IO ()
 main = do
@@ -51,18 +51,16 @@ main = do
   let run :: Eff Stack a -> IO a
       run = runner db feed outbox waker
   run (linkedRiders >>= setRiders >> resend)
-  sender <- senderFor say cfg.push
+  sender <- run (senderFor cfg.push)
   -- on SIGTERM, stop serving and write what the feed has taken: an ack
   -- means it's in memory
   me <- myThreadId
   _ <- installHandler sigTERM (Catch (throwTo me ExitSuccess)) Nothing
-  serveAll cfg token outbox feed run (for_ sender \send -> run (pushLoop send waker say)) `finally` run (flush feed)
-  where
-    say = hPutStrLn stderr
+  serveAll cfg token outbox feed run (for_ sender \send -> run (pushLoop send waker)) `finally` run (flush feed)
 
 -- | The interpreters, for real.
 runner :: Db -> FeedHandle -> Outbox -> Waker -> Eff Stack a -> IO a
-runner db feed outbox waker = runEff . runClockIO . runWake waker . runBusOutbox outbox . runLiveSTM feed . runStoreSQLite db
+runner db feed outbox waker = runEff . runLogFX True . runClockIO . runWake waker . runBusOutbox outbox . runLiveSTM feed . runStoreSQLite db
 
 -- | Both listeners (the public one rate limited, with the live stream),
 -- the live feed's observers, the push sender and the bot's link, until one
@@ -74,16 +72,15 @@ serveAll cfg token outbox feed run pusher = do
   link `concurrently_` observers `concurrently_` pusher `concurrently_` backend
     `concurrently_` serve cfg.listenHost cfg.listenPort (rateLimit limiter . liveStream streams run)
   where
-    say = hPutStrLn stderr
-    serve host port wrap = do
-      say ("dwp-api on " <> host <> ":" <> show port)
-      a <- scottyAppT defaultOptions run (app token)
-      Warp.runSettings (Warp.setHost (fromString host) (Warp.setPort port Warp.defaultSettings)) (wrap a)
+    serve host port wrap = run do
+      logInfoL ["dwp-api on ", T.pack host, ":", tshow port]
+      a <- liftIO (scottyAppT defaultOptions run (app token))
+      liftIO (Warp.runSettings (Warp.setHost (fromString host) (Warp.setPort port Warp.defaultSettings)) (wrap a))
     -- a command that fails is logged; the link goes on
     onCommand kind body = try @SomeException (run (handleCommand kind body)) >>= \case
       Right (Right ()) -> pure ()
-      Right (Left why) -> say ("mqtt: bad command: " <> why)
-      Left e -> say ("mqtt: command " <> T.unpack kind <> " failed: " <> show e)
-    link = for_ cfg.mqtt \uri -> runLink uri cfg.mqttClient outbox onCommand say
+      Right (Left why) -> run (logInfoL ["mqtt: bad command: ", T.pack why])
+      Left e -> run (logInfoL ["mqtt: command ", kind, " failed: ", tshow e])
+    link = for_ cfg.mqtt \uri -> run (runLink uri cfg.mqttClient outbox onCommand)
     backend = for_ cfg.backendListen \(h, p) -> serve h p backendOnly
-    observers = run (observe say feed)
+    observers = run (observe feed)

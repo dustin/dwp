@@ -25,6 +25,7 @@ import qualified Data.Text                  as T
 import qualified Data.Text.Encoding         as TE
 import           Data.Time                  (addUTCTime)
 import           Data.Time.Clock.POSIX      (utcTimeToPOSIXSeconds)
+import           Effectful                  (IOE, liftIO, (:>))
 import           FX.Store                   (pushDevices)
 import           FX.Wake                    (waitWoken)
 import           Push.Jwt                   (es256)
@@ -182,8 +183,8 @@ sending w t = do
   void (runIn w (pushTick (collect got) t))
   readIORef got
 
-collect :: IORef [(Device, Alert)] -> Sender
-collect got who _ a = Delivered <$ modifyIORef' got (<> [(who, a)])
+collect :: forall es. IOE :> es => IORef [(Device, Alert)] -> (Sender es)
+collect got who _ a = Delivered <$ liftIO (modifyIORef' got (<> [(who, a)]))
 
 -- | Device s is walter: it claims, the bot links it.
 walter :: World -> ByteString -> IO ()

@@ -1,6 +1,6 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.35.2.
+-- This file has been generated from package.yaml by hpack version 0.38.3.
 --
 -- see: https://github.com/sol/hpack
 
@@ -40,6 +40,7 @@ library
       FX.Bus
       FX.Clock
       FX.Live
+      FX.Logging
       FX.Store
       FX.Wake
       Live.Effects
@@ -106,6 +107,7 @@ library
     , http-types
     , http2 >=5
     , http2-tls >=0.4
+    , monad-logger
     , net-mqtt >=0.8
     , network-uri
     , ram
@@ -168,6 +170,7 @@ executable dwp-api
     , http-types
     , http2 >=5
     , http2-tls >=0.4
+    , monad-logger
     , net-mqtt >=0.8
     , network-uri
     , ram
@@ -246,6 +249,7 @@ test-suite test
     , http-types
     , http2 >=5
     , http2-tls >=0.4
+    , monad-logger
     , net-mqtt >=0.8
     , network-uri
     , ram

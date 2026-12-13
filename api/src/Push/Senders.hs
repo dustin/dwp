@@ -8,7 +8,7 @@ module Push.Senders
 import           API.Push                (Platform (..), Target (..))
 import           API.Types               (Device (..))
 import           Config                  (PushKeys (..))
-import           Control.Exception       (SomeException, try)
+import           Control.Exception       (SomeException)
 import           Control.Monad           ((>=>))
 import qualified Crypto.PubKey.ECC.ECDSA as ECDSA
 import qualified Crypto.PubKey.RSA       as RSA
@@ -26,6 +26,9 @@ import           Data.Text               (Text)
 import qualified Data.Text               as T
 import qualified Data.Text.Encoding      as TE
 import           Data.Time.Clock.POSIX   (getPOSIXTime)
+import           Effectful
+import           Effectful.Exception     (try)
+import           FX.Logging              (LogFX, logErrorL, logInfoL, tshow)
 import           GHC.Clock               (getMonotonicTime)
 import           Network.HTTP.Types      (renderSimpleQuery)
 import           Network.URI             (URI (..), URIAuth (..), parseURI)
@@ -37,10 +40,10 @@ import           Push.Notice             (apnsBody, collapseKey, fcmBody)
 import           Push.Replies            (Outcome (..), apnsOutcome, fcmOutcome)
 
 -- | A sender for the keys there are; Nothing with none (no push at all).
-senderFor :: (String -> IO ()) -> PushKeys -> IO (Maybe Sender)
-senderFor say keys = do
-  apns <- traverse (readKey readEcKey >=> apnsSender say keys.apnsKeyId keys.apnsTeamId) keys.apnsKeyFile
-  fcm <- traverse (\f -> BS.readFile f >>= fcmSender say) keys.fcmKeyFile
+senderFor :: (LogFX :> es, IOE :> es) => PushKeys -> Eff es (Maybe (Sender es))
+senderFor keys = do
+  apns <- traverse (liftIO . readKey readEcKey >=> apnsSender keys.apnsKeyId keys.apnsTeamId) keys.apnsKeyFile
+  fcm <- traverse (\f -> liftIO (BS.readFile f) >>= fcmSender) keys.fcmKeyFile
   pure case (apns, fcm) of
     (Nothing, Nothing) -> Nothing
     _ -> Just \who t msg -> case (t.platform, apns, fcm) of
@@ -55,20 +58,21 @@ senderFor say keys = do
 
 -- | Token-based auth (a .p8 key): a JWT kept for 40 minutes (Apple wants
 -- a new one at most every 20, at least every 60).
-apnsSender :: (String -> IO ()) -> Text -> Text -> ECDSA.PrivateKey -> IO Sender
-apnsSender say keyId teamId key = do
-  cached <- newIORef Nothing
+apnsSender :: forall es. (LogFX :> es, IOE :> es) => Text -> Text -> ECDSA.PrivateKey -> Eff es (Sender es)
+apnsSender keyId teamId key = do
+  cached <- liftIO $ newIORef Nothing
   pure \who t msg -> do
-    jwt <- token cached
-    r <- try @SomeException $ post (host t.platform) ("/3/device/" <> TE.encodeUtf8 t.token)
+    jwt <- liftIO $ token cached
+    r <- try @SomeException (liftIO (post (host t.platform) ("/3/device/" <> TE.encodeUtf8 t.token)
       [ ("authorization", "bearer " <> TE.encodeUtf8 jwt), ("apns-topic", TE.encodeUtf8 t.app)
       , ("apns-push-type", "alert"), ("apns-priority", "10"), ("apns-collapse-id", TE.encodeUtf8 (collapseKey msg)) ]
-      (encode (apnsBody msg))
-    outcome say who apnsOutcome r
+      (encode (apnsBody msg))))
+    outcome who apnsOutcome r
   where
     host = \case
       ApnsSandbox -> "api.sandbox.push.apple.com"
       _ -> "api.push.apple.com"
+    token :: IORef (Maybe (Text, Double)) -> IO Text
     token cached = do
       t <- getMonotonicTime
       readIORef cached >>= \case
@@ -82,8 +86,8 @@ apnsSender say keyId teamId key = do
 
 -- | FCM HTTP v1 with a Firebase service account key (the JSON file): an
 -- OAuth token from Google, kept until five minutes before it ends.
-fcmSender :: (String -> IO ()) -> BS.ByteString -> IO Sender
-fcmSender say file = case decodeStrict file of
+fcmSender :: (LogFX :> es, IOE :> es) => BS.ByteString -> Eff es (Sender es)
+fcmSender file = case decodeStrict file of
   Just (Object sa)
     | Just email <- str "client_email" sa
     , Just project <- str "project_id" sa
@@ -92,24 +96,24 @@ fcmSender say file = case decodeStrict file of
     , tokenUri <- fromMaybe "https://oauth2.googleapis.com/token" (str "token_uri" sa)
     , Just uri <- parseURI (T.unpack tokenUri)
     , Just auth <- uriAuthority uri -> do
-        access <- newIORef Nothing
+        access <- liftIO (newIORef Nothing)
         pure (send access (accessToken access email key tokenUri (uriRegName auth) (uriPath uri)) project)
-  _ -> ioError (userError "the FCM key file isn't a service account key")
+  _ -> liftIO (ioError (userError "the FCM key file isn't a service account key"))
   where
     str k o = case KM.lookup (K.fromText k) o of
       Just (String s) -> Just s
       _               -> Nothing
-    send access token project who t msg = do
-      r <- try @SomeException do
-        bearer <- token
+    send access fetch project who t msg = do
+      r <- try @SomeException (liftIO (do
+        bearer <- fetch
         post "fcm.googleapis.com" ("/v1/projects/" <> TE.encodeUtf8 project <> "/messages:send")
           [("authorization", "Bearer " <> TE.encodeUtf8 bearer), ("content-type", "application/json")]
-          (encode (fcmBody t.token msg))
+          (encode (fcmBody t.token msg))))
       -- a 401: take a new access token next time
       case r of
-        Right (401, _) -> writeIORef access Nothing
+        Right (401, _) -> liftIO (writeIORef access Nothing)
         _              -> pure ()
-      outcome say who fcmOutcome r
+      outcome who fcmOutcome r
 
 -- | The access token, bought with a signed assertion when there's none.
 accessToken :: IORef (Maybe (Text, Double)) -> Text -> RSA.PrivateKey -> Text -> String -> String -> IO Text
@@ -134,9 +138,9 @@ accessToken cached email key tokenUri host path = do
     scope = "https://www.googleapis.com/auth/firebase.messaging" :: Text
 
 -- | Log a failure; network trouble loses this one, and the next tick goes on.
-outcome :: (String -> IO ()) -> Device -> (Int -> BS.ByteString -> (Outcome, Text)) -> Either SomeException (Int, BS.ByteString) -> IO Outcome
-outcome say (Device who) judge = \case
-  Left e -> Failed <$ say ("push to " <> T.unpack (T.take 8 who) <> " failed: " <> show e)
+outcome :: (LogFX :> es, IOE :> es) => Device -> (Int -> BS.ByteString -> (Outcome, Text)) -> Either SomeException (Int, BS.ByteString) -> Eff es Outcome
+outcome (Device who) judge = \case
+  Left e -> Failed <$ logErrorL ["push to ", T.take 8 who, " failed: ", tshow e]
   Right (status, reply) -> case judge status reply of
     (Delivered, _) -> pure Delivered
-    (o, why) -> o <$ say (T.unpack (T.strip ("push to " <> T.take 8 who <> ": " <> T.pack (show status) <> " " <> why)))
+    (o, why) -> o <$ logInfoL [T.strip ("push to " <> T.take 8 who <> ": " <> tshow status <> " " <> why)]
