@@ -9,6 +9,7 @@ import Spec.OutboxSpec qualified as Outbox
 import Spec.PushSpec qualified as Push
 import Spec.SignedSpec qualified as Signed
 import Spec.StreamSpec qualified as Stream
+import Spec.StoreDbSpec qualified as StoreDb
 import Spec.StoreEventsSpec qualified as StoreEvents
 import System.IO (hSetEncoding, stderr, stdout, utf8)
 import Test.Hspec (describe, hspec)
@@ -27,4 +28,5 @@ main = do
     describe "Bot commands" Commands.spec
     describe "MQTT outbox" Outbox.spec
     describe "Push notifications" Push.spec
+    describe "SQLite plumbing" StoreDb.spec
     describe "Run events in SQLite" StoreEvents.spec

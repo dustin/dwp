@@ -32,8 +32,19 @@ module Store.Db
 import API.Types (Device (..), Refusal, Rider (..))
 import API.Units (Timestamp (..))
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
-import Control.Exception (Exception, bracket, mask, onException, throw)
+import Control.Exception
+  ( Exception
+  , SomeException
+  , bracket
+  , mask
+  , mask_
+  , onException
+  , throw
+  , throwIO
+  , try
+  )
 import Data.ByteString (ByteString)
+import Data.Functor (void)
 import Data.Int (Int64)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as M
@@ -77,13 +88,29 @@ transaction db = inTransaction db (either (const False) (const True))
 writing :: Db -> (Conn -> IO a) -> IO a
 writing db = inTransaction db (const True)
 
--- | Commit when the result says so.
+-- | One transaction, and the connection as it was found: whatever the
+-- outcome, no transaction is left open on it. A COMMIT that fails (a full
+-- disk, an I/O error) would otherwise leave one, and every BEGIN after it
+-- would fail for good.
 inTransaction :: Db -> (a -> Bool) -> (Conn -> IO a) -> IO a
 inTransaction (Db v) commit act = withMVar v \d -> mask \restore -> do
   S.exec d "BEGIN IMMEDIATE"
-  r <- restore (act (Conn d)) `onException` S.exec d "ROLLBACK"
-  S.exec d (if commit r then "COMMIT" else "ROLLBACK")
+  r <- restore (act (Conn d)) `onException` rollback d
+  finish d (commit r)
   pure r
+
+-- | Commit when the result says so, or roll back. If either fails, clear
+-- what SQLite kept and say what went wrong.
+finish :: Database -> Bool -> IO ()
+finish d yes = mask_ $
+  try @SomeException (S.exec d (if yes then "COMMIT" else "ROLLBACK")) >>= \case
+    Right () -> pure ()
+    Left e -> rollback d >> throwIO e
+
+-- | Clear any open transaction, so the connection stays usable. Rolling
+-- back a transaction that isn't there is not worth reporting.
+rollback :: Database -> IO ()
+rollback d = mask_ (void (try @SomeException (S.exec d "ROLLBACK")))
 
 -- | Reads, with nothing to commit.
 reading :: Db -> (Conn -> IO a) -> IO a

@@ -196,6 +196,7 @@ test-suite test
       Spec.OutboxSpec
       Spec.PushSpec
       Spec.SignedSpec
+      Spec.StoreDbSpec
       Spec.StoreEventsSpec
       Spec.StreamSpec
       Spec.World
