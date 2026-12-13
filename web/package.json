@@ -30,9 +30,7 @@
       "esbuild": "^0.28.1",
       "ws": "^8.23.0",
       "cross-spawn": "^7.1.0",
-      "@rollup/plugin-commonjs": {
-        "glob": "^8.1.0"
-      },
+      "@rollup/plugin-commonjs": "^29.0.3",
       "tsx": {
         "esbuild": "~0.25.0"
       }
