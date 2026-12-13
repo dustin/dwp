@@ -159,7 +159,7 @@ struct PhoneRunView: View {
     private var wantsNearby: Bool {
         guard phase == .active, !outNow, !messaging, screens.screen.pages.indices.contains(page) else { return false }
         let p = screens.screen.pages[page]
-        return p.layout == .radar || p.slots.contains { $0.field == .near }
+        return p.layout == .radar || p.slots.contains { $0.field.nearby }
     }
 
     private var windFrom: Int? { recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead?.dir } }

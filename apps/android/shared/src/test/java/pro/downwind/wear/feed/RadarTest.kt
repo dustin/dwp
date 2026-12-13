@@ -67,6 +67,21 @@ class RadarTest {
     }
 
     @Test
+    fun riderField() {
+        val n = RunNow(now = 1000.0, started = 1000.0, heading = 312.0, nearbyAt = 1000.0,
+            nearby = listOf(row("apphia", 780.0, 250.0, 130.0), row("walter", 420.0, 340.0, 12.0)))
+        val f = Slot(Field.RIDER, rider = "Apphia").shown(n)
+        assertEquals("780", f.value)
+        assertEquals("APPHIA", f.label)
+        assertEquals("apphia", f.rider)
+        assertTrue(f.dim) // 130 s old
+        val gone = Slot(Field.RIDER, rider = "jeff").shown(n)
+        assertEquals("--", gone.value)
+        assertEquals("Not near", gone.note)
+        assertEquals("Pick a rider", Slot(Field.RIDER).shown(n).note)
+    }
+
+    @Test
     fun batchAsksForNearbyOnlyWhenTold() {
         val h = RunHeader(session = "S", started = 0.0, app = "wear/1")
         assertTrue(liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h, emptyList(), ended = false)).contains("\"near\":null"))

@@ -147,7 +147,7 @@ struct RunView: View {
     private var wantsNearby: Bool {
         guard phase == .active, !dimmed, prefs.screen.pages.indices.contains(page) else { return false }
         let p = prefs.screen.pages[page]
-        return p.layout == .radar || p.slots.contains { $0.field == .near }
+        return p.layout == .radar || p.slots.contains { $0.field.nearby }
     }
 
     /// Always on the top line, whatever the pages hold: no fix, or a stale one.

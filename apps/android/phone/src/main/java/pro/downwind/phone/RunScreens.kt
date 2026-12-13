@@ -624,6 +624,14 @@ private fun SlotRow(slot: Slot, label: String, set: (Slot) -> Unit) {
             Segmented(SpeedUnit.entries, slot.speed ?: SpeedUnit.KMH, { it.label }) { set(slot.copy(speed = it)) }
         } else if (slot.field == Field.DISTANCE) {
             Segmented(DistanceUnit.entries, slot.distance ?: DistanceUnit.KM, { it.label }) { set(slot.copy(distance = it)) }
+        } else if (slot.field == Field.RIDER) {
+            val known by LiveAlerts.riders.collectAsState()
+            val picks by RunPrefs.riderColors.collectAsState()
+            LaunchedEffect(Unit) { LiveAlerts.loadRiders() }
+            val names = (known.map { it.lowercase() } + picks.keys + listOfNotNull(slot.rider)).toSortedSet().toList()
+            Choice("Who", listOf("") + names, slot.rider.orEmpty(), { if (it.isEmpty()) "Pick a rider" else it.replaceFirstChar { c -> c.uppercase() } }) {
+                set(slot.copy(rider = it.ifEmpty { null }))
+            }
         }
     }
 }

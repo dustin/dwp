@@ -29,9 +29,13 @@ enum class Field(val label: String, val short: String) {
     @SerialName("live") LIVE("Live", "LIVE"),
     @SerialName("gps") GPS("GPS", "GPS"),
     /** The nearest other rider out: arrow, distance, name, age (Nearby). */
-    @SerialName("near") NEAR("Nearest rider", "NEAR");
+    @SerialName("near") NEAR("Nearest rider", "NEAR"),
+    /** One rider picked for the slot (Slot.rider), within reach of Nearby: arrow, distance, age, in their color. */
+    @SerialName("rider") RIDER("A rider", "RIDER");
 
     val isSpeed: Boolean get() = this == SPEED || this == MAX_SPEED5 || this == BEST_SPEED
+    /** Needs riders nearby (Nearby) while on screen. */
+    val nearby: Boolean get() = this == NEAR || this == RIDER
 }
 
 @Serializable
@@ -54,7 +58,13 @@ enum class DistanceUnit(val label: String, private val meters: Double) {
 }
 
 @Serializable
-data class Slot(val field: Field, val speed: SpeedUnit? = null, val distance: DistanceUnit? = null)
+data class Slot(
+    val field: Field,
+    val speed: SpeedUnit? = null,
+    val distance: DistanceUnit? = null,
+    /** Field.RIDER: who (as the live feed names them). */
+    val rider: String? = null,
+)
 
 @Serializable
 enum class PageLayout(val slots: Int) {
@@ -216,6 +226,21 @@ fun Slot.shown(n: RunNow): FieldShown {
                 val (v, u) = Geo.distance(m)
                 FieldShown(v, u, dim = r.age > Radar.DIM_AFTER, arrow = r.bearing?.let { Radar.turn(it, n.heading) },
                     note = "${r.rider.replaceFirstChar { it.uppercase() }} · ${RunText.age(r.age)}", rider = r.rider)
+            }
+        }
+        Field.RIDER -> {
+            val who = rider?.lowercase().orEmpty()
+            val r = Radar.riders(n.nearby).firstOrNull { it.rider.lowercase() == who }
+            val m = r?.meters
+            when {
+                who.isEmpty() -> FieldShown("--", dim = true, note = "Pick a rider")
+                r == null || m == null ->
+                    FieldShown("--", dim = true, note = if (n.nearbyAt == null) "Looking…" else "Not near", label = who.uppercase(), rider = who)
+                else -> {
+                    val (v, u) = Geo.distance(m)
+                    FieldShown(v, u, dim = r.age > Radar.DIM_AFTER, arrow = r.bearing?.let { Radar.turn(it, n.heading) },
+                        note = RunText.age(r.age), label = who.uppercase(), rider = who)
+                }
             }
         }
     }

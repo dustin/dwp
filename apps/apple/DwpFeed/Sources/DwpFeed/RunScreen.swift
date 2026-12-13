@@ -17,6 +17,9 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     case live, gps
     /// The nearest other rider out: arrow, distance, name, age (Nearby).
     case near
+    /// One rider picked for the slot (Slot.rider), wherever they are within
+    /// reach of Nearby: arrow, distance, age, in their color.
+    case rider
 
     public var id: String { rawValue }
 
@@ -34,6 +37,7 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .live: return "Live"
         case .gps: return "GPS"
         case .near: return "Nearest rider"
+        case .rider: return "A rider"
         }
     }
 
@@ -52,10 +56,13 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .live: return "LIVE"
         case .gps: return "GPS"
         case .near: return "NEAR"
+        case .rider: return "RIDER"
         }
     }
 
     public var isSpeed: Bool { self == .speed || self == .maxSpeed5 || self == .bestSpeed }
+    /// Needs riders nearby (Nearby) while on screen.
+    public var nearby: Bool { self == .near || self == .rider }
 }
 
 public enum SpeedUnit: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -102,11 +109,14 @@ public struct Slot: Codable, Sendable, Equatable, Identifiable {
     /// nil: the default (km/h, km).
     public var speed: SpeedUnit?
     public var distance: DistanceUnit?
+    /// Field.rider: who (as the live feed names them).
+    public var rider: String?
 
-    public init(_ field: Field, speed: SpeedUnit? = nil, distance: DistanceUnit? = nil) {
+    public init(_ field: Field, speed: SpeedUnit? = nil, distance: DistanceUnit? = nil, rider: String? = nil) {
         self.field = field
         self.speed = speed
         self.distance = distance
+        self.rider = rider
     }
 }
 
@@ -359,6 +369,21 @@ extension Slot {
                                arrow: r.bearing.map { Radar.turn($0, heading: n.heading) },
                                note: "\(r.rider.capitalized) · \(Self.age(r.age))")
             f.rider = r.rider
+            return f
+        case .rider:
+            let who = (rider ?? "").lowercased()
+            guard !who.isEmpty else { return FieldShown("--", "", dim: true, note: "Pick a rider") }
+            guard let r = Radar.riders(n.nearby).first(where: { $0.rider.lowercased() == who }), let m = r.meters else {
+                var f = FieldShown("--", "", dim: true, note: n.nearbyAt == nil ? "Looking…" : "Not near",
+                                   label: who.uppercased())
+                f.rider = who
+                return f
+            }
+            let (v, u) = Geo.distance(m)
+            var f = FieldShown(v, u, dim: r.age > Radar.dimAfter, warn: r.needsHelp,
+                               arrow: r.bearing.map { Radar.turn($0, heading: n.heading) },
+                               note: Self.age(r.age), label: who.uppercased())
+            f.rider = who
             return f
         }
     }

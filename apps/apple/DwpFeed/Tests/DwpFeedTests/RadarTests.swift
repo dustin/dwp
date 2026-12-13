@@ -56,6 +56,23 @@ final class RadarTests: XCTestCase {
         XCTAssertEqual(Slot(.near).shown(n).note, "Nobody near")
     }
 
+    func testRiderField() {
+        let now = Date(timeIntervalSince1970: 1000)
+        var n = RunNow(now: now, started: now)
+        n.heading = 312
+        n.nearby = [row("apphia", 780, bearing: 250, age: 130), row("walter", 420, bearing: 340, age: 12)]
+        n.nearbyAt = now
+        let f = Slot(.rider, rider: "Apphia").shown(n)
+        XCTAssertEqual(f.value, "780")
+        XCTAssertEqual(f.label, "APPHIA")
+        XCTAssertEqual(f.rider, "apphia")
+        XCTAssertTrue(f.dim)  // 130 s old
+        let gone = Slot(.rider, rider: "jeff").shown(n)
+        XCTAssertEqual(gone.value, "--")
+        XCTAssertEqual(gone.note, "Not near")
+        XCTAssertEqual(Slot(.rider).shown(n).note, "Pick a rider")
+    }
+
     func testUpIsTheCourseWhileMovingElseTheCompass() {
         var u = Radar.up(speed: 0.5, course: 220, compass: 165, moving: false)
         XCTAssertEqual(u.up, 165)  // sitting in the water: the compass

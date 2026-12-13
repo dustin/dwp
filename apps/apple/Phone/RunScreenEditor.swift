@@ -75,6 +75,7 @@ struct RunScreenEditor: View {
 private struct SlotRow: View {
     @Binding var slot: Slot
     var big: Bool
+    @ObservedObject private var alerts = LiveAlerts.shared
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -91,8 +92,20 @@ private struct SlotRow: View {
                     ForEach(DistanceUnit.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
+            } else if slot.field == .rider {
+                Picker("Who", selection: Binding(get: { slot.rider ?? "" }, set: { slot.rider = $0.isEmpty ? nil : $0 })) {
+                    Text("Pick a rider").tag("")
+                    ForEach(riders, id: \.self) { Text($0.capitalized).tag($0) }
+                }
+                .onAppear { LiveAlerts.shared.loadRiders() }
             }
         }
+    }
+
+    /// Known riders, those with a color, and whoever the slot has now.
+    private var riders: [String] {
+        Array(Set(alerts.riders.map { $0.lowercased() } + RiderColorsStore.shared.raw.keys
+                  + [slot.rider].compactMap { $0 })).sorted()
     }
 }
 

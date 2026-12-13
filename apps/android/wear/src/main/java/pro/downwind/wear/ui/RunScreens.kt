@@ -280,7 +280,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val life by lifecycle.currentStateFlow.collectAsState()
     val wants = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 &&
-        screen.pages.getOrNull(pager.currentPage - 1)?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field == Field.NEAR } } == true
+        screen.pages.getOrNull(pager.currentPage - 1)?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field.nearby } } == true
     LaunchedEffect(wants) { Nearby.show(wants) }
     DisposableEffect(Unit) { onDispose { Nearby.show(false) } }
     val f = rec.lastFix
@@ -358,7 +358,7 @@ private fun fieldColor(slot: Slot, f: FieldShown): Color = when {
     f.warn -> OldColor
     slot.field.isSpeed -> LiveColor
     slot.field == Field.HEART_RATE -> BadColor
-    slot.field == Field.NEAR -> f.rider?.let(::riderColor) ?: NearColor
+    slot.field.nearby -> f.rider?.let(::riderColor) ?: NearColor
     else -> Color.White
 }
 
