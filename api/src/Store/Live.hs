@@ -23,14 +23,15 @@ import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Text.Encoding qualified as TE
 import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import Live.Feed (Arrived (..), Feed (..), Message (..), Pending (..), Session (..), emptyFeed, finishShown)
+import Live.Feed (Arrived (..), Feed (..), Message (..), Pending (..), Session (..), active, emptyFeed)
 import Store.Db
 import Store.Events (went)
 
 -- | The feed as the log has it: every session heard from within
 -- 'liveKeep' (or with an urgent message that recent), with its points and
--- messages. A run long gone counts as told quiet already, so a restart
--- doesn't post about it again. The riders come separately.
+-- messages. A run already quiet (silent for 'active', when the feed
+-- tells it) counts as told, so a restart doesn't post about it again. The
+-- riders come separately.
 loadFeed :: Conn -> Timestamp -> IO Feed
 loadFeed c now = do
   rows <- query c
@@ -40,7 +41,7 @@ loadFeed c now = do
   sessions <- traverse (withMessages <=< withPoints c . sessionRow) rows
   pure emptyFeed
     { sessions = M.fromList [(s.id, s) | s <- sessions]
-    , quiet = S.fromList [s.id | s <- sessions, Nothing <- [s.ended], Just l <- [s.last], elapsed l now >= finishShown]
+    , quiet = S.fromList [s.id | s <- sessions, Nothing <- [s.ended], Just l <- [s.last], elapsed l now >= active]
     }
   where
     edge = later (negate liveKeep) now

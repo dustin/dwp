@@ -4,18 +4,19 @@ module Spec.LiveLogSpec (spec) where
 
 import API.Bus (apiKind)
 import API.Live (Escort (..), liveKeep)
-import API.Units (Timestamp (..), timestamp)
+import API.Units (Timestamp (..), later, timestamp)
 import Control.Concurrent.STM (readTVarIO)
 import Data.Aeson (Value (..), object, (.=))
 import Data.IORef (readIORef, writeIORef)
 import Data.Map.Strict qualified as M
+import Data.Set qualified as S
 import Data.Text (Text)
 import Data.Time (addUTCTime)
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import FX.Live (FeedHandle (..))
 import FX.Store (loadFeed)
 import Live.Effects (tick)
-import Live.Feed (Arrived (..), Feed (..), Session (..))
+import Live.Feed (Arrived (..), Feed (..), Session (..), active)
 import Spec.World
 import Test.Hspec
 
@@ -49,6 +50,14 @@ spec = do
     s <- getAuth w "/backend/sync"
     [at ["cmd"] e | Just (Array es) <- [at ["events"] (jsonBody s)], e <- foldr (:) [] es] `shouldBe` [Just (String "went")]
     map apiKind <$> sentMessages w `shouldReturn` ["live"]
+
+  it "counts a run that went quiet before a restart as told already" do
+    w <- newWorld
+    _ <- live w secretA "s1-00000000" [-30] []
+    observeOnce w
+    t <- clockNow w
+    -- quiet past 'active', well short of the hour an ended run stays shown
+    runIn w (loadFeed (later (active + 60) t)) >>= \f -> f.quiet `shouldBe` S.fromList ["s1-00000000"]
 
   it "forgets what's older than it keeps, in the feed and the log" do
     w <- newWorld
