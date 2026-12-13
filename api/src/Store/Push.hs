@@ -22,7 +22,7 @@ import API.Units (Timestamp, later, timestamp, utcTime)
 import Control.Applicative ((<|>))
 import Data.Aeson qualified as A
 import Data.ByteString.Lazy qualified as LBS
-import Data.Foldable (for_, foldl')
+import Data.Foldable (for_)
 import Data.Int (Int64)
 import Data.List (sort)
 import Data.Map.Strict qualified as M
@@ -45,7 +45,7 @@ import Store.Live (messageOf, sessionRow, withPoints)
 -- any device in the group asked about that rider; a time asked again keeps
 -- what it used today. Today-only asks from past days go.
 register :: Conn -> Device -> Registration -> [Ask] -> Timestamp -> IO [Ask]
-register c who reg changes now = do
+register c who reg cs now = do
   case reg of
     Unregister -> execute c "DELETE FROM push_devices WHERE person = ?" [toField who]
     Register {target = t, riders, started, ended, messages, help, replays, guests, going} -> execute c
@@ -61,7 +61,7 @@ register c who reg changes now = do
       , toField replays, toField messages, toField help, toField guests, toField going ]
   execute c "DELETE FROM push_asks WHERE day < ?" [toField (dayText (hstDay (utcTime now)))]
   devices <- group c who
-  for_ changes (change devices)
+  for_ cs (change devices)
   asksOf c devices
   where
     change devices a = do

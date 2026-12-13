@@ -41,7 +41,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   SetGear who g -> transaction db \c -> Uploads.setGear c who g
   RequestExport who push now -> transaction db \c -> Exports.requestExport c who push (timestamp now)
   StoreWorkouts who ws now -> transaction db \c -> Health.storeWorkouts c who ws now
-  RegisterPush who reg changes now -> writing db \c -> Push.register c who reg changes (timestamp now)
+  RegisterPush who reg cs now -> writing db \c -> Push.register c who reg cs (timestamp now)
   Sync events health limit now -> writing db \c -> do
     -- a claim nobody answered expires here too, so the sync sees it
     Events.expire c now

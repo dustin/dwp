@@ -31,7 +31,7 @@ import Control.Applicative ((<|>))
 import Control.Monad (unless, when)
 import Data.Foldable (for_)
 import Data.Int (Int64)
-import Data.List (foldl', sort)
+import Data.List (sort)
 import Data.Map.Strict qualified as M
 import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
 import Data.Text (Text)

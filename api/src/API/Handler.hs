@@ -169,8 +169,7 @@ readCapped limit next = go 0 []
 -- | Answer with the device's state added.
 withState :: Api es => Device -> [Pair] -> Action es ()
 withState who pairs = do
-  t <- lift now
-  s <- lift (stateOf who t)
+  s <- lift (stateOf who =<< now)
   json (object (pairs <> ["state" .= s]))
 
 -- | Tell the bot.
@@ -183,9 +182,9 @@ liveSnapshot :: Api es => Action es ()
 liveSnapshot = do
   riders <- ridersParam
   after <- numberParam "after" 0 "after is a number"
-  t <- lift now
-  snap <- lift (snapshotOf riders (PointsAfter (Timestamp after)) (timestamp t))
-  public snap
+  public =<< lift do
+    t <- now
+    snapshotOf riders (PointsAfter (Timestamp after)) (timestamp t)
 
 -- | Today's (HST) runs as everyone sees them, per spot: live-wind puts
 -- them in the watch files.
@@ -207,13 +206,13 @@ eventsPost = do
   t <- lift now
   batch <- checked (parseBatch t (Object o))
   acked <- lift (acceptEvents who batch t)
-  -- a phone vouched for its devices: their rider may have changed
-  unless (null batch.devices) $ lift (linkedRiders >>= setRiders)
-  -- a plan: push looks once it has settled
-  when (any ((== Events.Plan) . Events.kindOf . (.cmd)) batch.events) $ lift wakePush
-  -- a device asked for a name: the bot posts it
-  when (batch.claim /= Nothing) $ lift do
-    deviceInfo who >>= mapM_ (tell . DeviceChanged)
+  lift do
+    -- a phone vouched for its devices: their rider may have changed
+    unless (null batch.devices) $ (linkedRiders >>= setRiders)
+    -- a plan: push looks once it has settled
+    when (any ((== Events.Plan) . Events.kindOf . (.cmd)) batch.events) $ wakePush
+    -- a device asked for a name: the bot posts it
+    when (batch.claim /= Nothing) $ (deviceInfo who >>= mapM_ (tell . DeviceChanged))
   withState who ["acked" .= acked]
 
 livePost :: Api es => Action es ()
@@ -250,8 +249,9 @@ pushPost = do
   (who, o) <- signed Push.maxBody withKey
   reg <- checked (parseRegistration o)
   changes <- checked (parseAskChanges o)
-  t <- lift now
-  asks <- lift (registerPush who reg changes t <* wakePush)
+  asks <- lift do
+    t <- now
+    registerPush who reg changes t <* wakePush
   withState who (pairsOf (registrationReply reg asks))
 
 exportsPost :: Api es => Action es ()
@@ -300,9 +300,7 @@ syncGet = do
   evs <- numberParam "events" 0 ints
   health <- numberParam "health" 0 ints
   limit <- max 1 . min 5000 <$> numberParam "limit" 1000 ints
-  t <- lift now
-  page <- lift (sync evs health limit t)
-  json page
+  json =<< lift (sync evs health limit =<< now)
   where
     ints = "events, health and limit are integers"
 
@@ -319,8 +317,9 @@ gpxGet = do
 peopleGet :: Api es => Action es ()
 peopleGet = do
   days <- numberParam "days" (7 :: Double) "days is a number"
-  t <- lift now
-  people <- lift (listPeople (daysBefore days t) t)
+  people <- lift do
+    t <- now
+    listPeople (daysBefore days t) t
   json (object ["people" .= people])
 
 -- | @days@ before @t@; none at all (0 or less) is everyone.
