@@ -43,7 +43,7 @@ dependencies:
   - crypton-x509
   - crypton-x509-store
   - direct-sqlite >= 2.3
-  - effectful-core >= 2.3
+  - effectful-core >= 2.5
   - effectful-th
   - http-types
   - http2 >= 5

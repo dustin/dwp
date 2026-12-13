@@ -10,7 +10,7 @@ module Bus.MQTT
 import Bus.Outbox (Outbox, Outgoing (..), delivered, waitOutgoing)
 import Control.Concurrent (threadDelay)
 import Control.Concurrent.Async (withAsync)
-import Control.Exception (SomeException, try)
+import Control.Exception (SomeAsyncException, SomeException, fromException, tryJust)
 import Control.Monad (forever, void)
 import Data.ByteString.Lazy qualified as LBS
 import Data.Foldable (for_)
@@ -23,7 +23,7 @@ import Network.URI (URI (..))
 
 runLink :: URI -> String -> Outbox -> (Text -> LBS.ByteString -> IO ()) -> (String -> IO ()) -> IO ()
 runLink uri cid box onCommand say = forever do
-  r <- try @SomeException do
+  r <- tryJust sync do
     -- connectURI takes the client id from the URI's fragment, never _connID
     c <- connectURI mqttConfig {_msgCB = SimpleCallback received, _cleanSession = False, _protocol = Protocol311} uri {uriFragment = '#' : cid}
     say ("mqtt: connected to " <> show uri)
@@ -38,3 +38,8 @@ runLink uri cid box onCommand say = forever do
       waitOutgoing box >>= \os -> for_ os \o -> do
         for_ (mkTopic o.topic) \t -> publishq c t (LBS.fromStrict o.body) False QoS1 []
         delivered box o
+
+-- | A failure the link reconnects after: anything but an async exception
+-- (a cancel at shutdown, a kill), which must stop it.
+sync :: SomeException -> Maybe SomeException
+sync e = maybe (Just e) (const Nothing) (fromException @SomeAsyncException e)

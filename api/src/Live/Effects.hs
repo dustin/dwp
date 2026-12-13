@@ -24,7 +24,7 @@ import Data.Foldable (for_)
 import Data.Map.Strict qualified as M
 import Data.Time (NominalDiffTime)
 import Effectful (Eff, IOE, liftIO, (:>))
-import Effectful.Exception (throwIO, try)
+import Effectful.Exception (throwIO, try, trySync)
 import FX.Bus (Bus, send)
 import FX.Clock (Clock, now)
 import FX.Wake (Wake, wakePush)
@@ -40,11 +40,11 @@ type Observers es = (Store :> es, Bus :> es, Wake :> es, Clock :> es, IOE :> es)
 
 -- | Observe forever, a tick a second. A tick that fails is logged, and
 -- the next one finds what it didn't do: went and the log are found again
--- from the state.
+-- from the state. A cancel (shutdown) isn't a failure: it stops the loop.
 observe :: Observers es => (String -> IO ()) -> FeedHandle -> Eff es ()
 observe say h = timestamp <$> now >>= loop
   where
-    loop pruned = try @SomeException (tick h 1 pruned) >>= \case
+    loop pruned = trySync (tick h 1 pruned) >>= \case
       Right p -> loop p
       Left e -> liftIO (say ("live: observer failed: " <> show e)) >> loop pruned
 

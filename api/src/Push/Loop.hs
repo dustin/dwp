@@ -14,12 +14,11 @@ import API.Push (Target (..))
 import API.Types (Device)
 import API.Units (Timestamp, elapsed, timestamp)
 import Control.Concurrent (threadDelay)
-import Control.Exception (SomeException)
 import Control.Monad (forever, when)
 import Data.Foldable (for_)
 import Data.Text qualified as T
 import Effectful (Eff, IOE, liftIO, (:>))
-import Effectful.Exception (try)
+import Effectful.Exception (trySync)
 import FX.Clock (Clock, now)
 import FX.Store (Store, dropDevice, fireArrival, markPushed, nextPushDue, prunePushed, pushDevices, pushDue, takeFinishedExports)
 import FX.Wake (Waker, waitWoken)
@@ -64,18 +63,18 @@ tellExports send = do
 
 -- | Forever: a tick, then sleep until poked or the next thing is due (at
 -- least two seconds apart, so a burst of pokes is one tick). A failed
--- tick is logged and the next one goes on.
+-- tick is logged and the next one goes on; a cancel (shutdown) stops it.
 pushLoop :: (Store :> es, Clock :> es, IOE :> es) => Sender -> Waker -> (String -> IO ()) -> Eff es ()
 pushLoop send waker say = forever do
   began <- liftIO getMonotonicTime
-  try @SomeException (timestamp <$> now >>= pushTick send) >>= \case
+  trySync (timestamp <$> now >>= pushTick send) >>= \case
     Right done -> for_ done \(n, k) -> when (k > 0) $ say' ("push " <> T.unpack n.kind <> " " <> take 8 (T.unpack n.session) <> " to " <> show k <> " devices")
     Left e -> say' ("push tick failed: " <> show e)
-  try @SomeException (tellExports send) >>= \case
+  trySync (tellExports send) >>= \case
     Right k -> when (k > 0) $ say' "push export done"
     Left e -> say' ("export push failed: " <> show e)
   t <- timestamp <$> now
-  wait <- try @SomeException (nextPushDue t) >>= \case
+  wait <- trySync (nextPushDue t) >>= \case
     Right next -> pure (max 0 . elapsed t <$> next)
     Left e -> Just tickEvery <$ say' ("push next due failed: " <> show e)
   liftIO do
