@@ -49,7 +49,7 @@ data ApiMessage
 -- | The topic's last level.
 apiKind :: ApiMessage -> Text
 apiKind = \case
-  Changed _ (DeviceChanged _) -> "person"
+  Changed _ (DeviceChanged _) -> "device"
   Changed _ (UploadChanged _) -> "upload"
   Changed _ (ExportChanged _) -> "export"
   LiveMsg {} -> "live"
@@ -60,7 +60,7 @@ changeMessage = flip Changed
 
 instance ToJSON ApiMessage where
   toJSON = \case
-    Changed i (DeviceChanged p) -> object ["id" .= i, "person" .= p]
+    Changed i (DeviceChanged p) -> object ["id" .= i, "device" .= p]
     Changed i (UploadChanged u) -> object ["id" .= i, "upload" .= u]
     Changed i (ExportChanged e) -> object ["id" .= i, "export" .= e]
     LiveMsg i f -> case toJSON f of

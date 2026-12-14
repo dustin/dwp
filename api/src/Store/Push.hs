@@ -51,11 +51,11 @@ import           Store.Live           (messageOf, sessionRow, withPoints)
 register :: Conn -> Device -> Registration -> [Ask] -> Timestamp -> IO [Ask]
 register c who reg cs now = do
   case reg of
-    Unregister -> execute c "DELETE FROM push_devices WHERE person = ?" [toField who]
+    Unregister -> execute c "DELETE FROM push_devices WHERE device = ?" [toField who]
     Register {target = t, riders, started, ended, messages, help, replays, guests, going} -> execute c
-      "INSERT INTO push_devices(person, platform, app, token, riders, started, ended, updated, replays,\
+      "INSERT INTO push_devices(device, platform, app, token, riders, started, ended, updated, replays,\
       \ messages, help, guests, arriving, going) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)\
-      \ ON CONFLICT(person) DO UPDATE SET\
+      \ ON CONFLICT(device) DO UPDATE SET\
       \ platform = excluded.platform, app = excluded.app, token = excluded.token, riders = excluded.riders,\
       \ started = excluded.started, ended = excluded.ended, updated = excluded.updated,\
       \ replays = excluded.replays, messages = excluded.messages, help = excluded.help, guests = excluded.guests,\
@@ -70,12 +70,12 @@ register c who reg cs now = do
   where
     change devices a = do
       used <- query c
-        ("SELECT minutes, fired FROM push_asks WHERE rider = ? AND day IS ? AND fired IS NOT NULL AND person IN (" <> marks devices <> ")")
+        ("SELECT minutes, fired FROM push_asks WHERE rider = ? AND day IS ? AND fired IS NOT NULL AND device IN (" <> marks devices <> ")")
         ([toField a.rider, toField day] <> map toField devices)
-      execute c ("DELETE FROM push_asks WHERE rider = ? AND person IN (" <> marks devices <> ")")
+      execute c ("DELETE FROM push_asks WHERE rider = ? AND device IN (" <> marks devices <> ")")
         (toField a.rider : map toField devices)
       for_ a.minutes \m -> execute c
-        "INSERT INTO push_asks(person, rider, minutes, day, fired) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO push_asks(device, rider, minutes, day, fired) VALUES (?, ?, ?, ?, ?)"
         [toField who, toField a.rider, toField m, toField day, toField (lookup m [(col "minutes" r, col "fired" r) | r <- used] :: Maybe Text)]
       where
         day = dayText <$> a.day
@@ -84,7 +84,7 @@ register c who reg cs now = do
 asksOf :: Conn -> [Device] -> IO [Ask]
 asksOf c devices = do
   rows <- query c
-    ("SELECT rider, minutes, day FROM push_asks WHERE person IN (" <> marks devices <> ") ORDER BY rider, day, minutes DESC")
+    ("SELECT rider, minutes, day FROM push_asks WHERE device IN (" <> marks devices <> ") ORDER BY rider, day, minutes DESC")
     (map toField devices)
   pure (M.foldrWithKey (\(rider, day) ms -> (Ask {rider, minutes = ms, day = day >>= dayOf} :)) [] (M.fromListWith (flip (<>)) (map key rows)))
   where
@@ -225,15 +225,15 @@ nearlyThere c now = do
 plans :: Conn -> Timestamp -> IO [Notice]
 plans c now = do
   rows <- query c
-    "SELECT e.*, p.rider, p.vouched_by FROM events e LEFT JOIN people p USING (person)\
+    "SELECT e.*, p.rider, p.vouched_by FROM events e LEFT JOIN devices p USING (device)\
     \ WHERE e.cmd IN ('going', 'not-going') AND e.received >= ? AND NOT coalesce(p.hidden, 0)\
-    \ ORDER BY e.person, e.seq"
+    \ ORDER BY e.device, e.seq"
     [toField (hstIso (addUTCTime (negate (fromInteger planDays * nominalDay)) (utcTime now)))]
   concat <$> traverse each (M.toList (foldl' keep M.empty rows))
   where
-    who r = fromMaybe (col "person" r) (col "rider" r <|> col "vouched_by" r) :: Text
+    who r = fromMaybe (col "device" r) (col "rider" r <|> col "vouched_by" r) :: Text
     -- within a device the highest seq, between devices the latest ts
-    keep m r = M.alter (Just . maybe r (\old -> if col "person" old == (col "person" r :: Text) || ts r >= ts old then r else old)) (who r, col "run" r :: Text) m
+    keep m r = M.alter (Just . maybe r (\old -> if col "device" old == (col "device" r :: Text) || ts r >= ts old then r else old)) (who r, col "run" r :: Text) m
     ts r = isoUtc (col "ts" r)
     each ((whom, run), e) = case isoUtc (col "received" e) of
       Just recv | checkRun run, timestamp recv <= later (negate settle) now -> do
@@ -247,7 +247,7 @@ plans c now = do
       where
         sid = "plan:" <> run <> ":" <> whom
         kind = "plan:" <> tshow (col "id" e :: Int64)
-        device = col "person" e :: Device
+        device = col "device" e :: Device
         rider = fromMaybe (guestName device) (col "rider" e)
         going = col "cmd" e == ("going" :: Text)
         -- what it was before (a going's time), and what it is now
@@ -267,13 +267,13 @@ startOf run clock =
   timestamp . localTimeToUTC hst <$> parseTimeM False defaultTimeLocale "%Y-%m-%dT%H:%M" (T.unpack (runDay run <> "T" <> clock))
 
 -- | Who else is going to a run, for the body: "Dustin, Walter and 2 more".
--- Hidden people never; a group's devices count once.
+-- Hidden devices never; a group's devices count once.
 alsoGoing :: Conn -> Text -> Rider -> Device -> IO (Maybe Text)
 alsoGoing c run rider device = do
   rows <- query c
-    "SELECT coalesce(p.rider, p.vouched_by, e.person) AS who, p.rider IS NOT NULL AS known,\
-    \ e.person AS device, e.seq, e.ts, e.cmd FROM events e LEFT JOIN people p USING (person)\
-    \ WHERE e.run = ? AND e.cmd IN ('going', 'not-going') AND NOT coalesce(p.hidden, 0) ORDER BY e.person, e.seq"
+    "SELECT coalesce(p.rider, p.vouched_by, e.device) AS who, p.rider IS NOT NULL AS known,\
+    \ e.device AS device, e.seq, e.ts, e.cmd FROM events e LEFT JOIN devices p USING (device)\
+    \ WHERE e.run = ? AND e.cmd IN ('going', 'not-going') AND NOT coalesce(p.hidden, 0) ORDER BY e.device, e.seq"
     [toField run]
   pure (names [r | r <- M.elems (foldl' keep M.empty rows), col "cmd" r == ("going" :: Text), col "who" r `notElem` mine])
   where
@@ -316,17 +316,17 @@ nextPushDue c now = do
 -- | Every registered device, with its rider and its group's arriving asks.
 pushDevices :: Conn -> IO [PushDevice]
 pushDevices c = do
-  asks <- M.fromListWith (flip (<>)) . map (\r -> (col "person" r :: Device, [askOf r])) <$> query c "SELECT * FROM push_asks" []
-  rows <- query c "SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN people p USING (person)" []
+  asks <- M.fromListWith (flip (<>)) . map (\r -> (col "device" r :: Device, [askOf r])) <$> query c "SELECT * FROM push_asks" []
+  rows <- query c "SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN devices p USING (device)" []
   catMaybes <$> for rows \r -> do
-    devices <- group c (col "person" r)
+    devices <- group c (col "device" r)
     pure (deviceOf (concatMap (\d -> M.findWithDefault [] d asks) devices) r)
   where
     askOf r = AskRow {rider = col "rider" r, minutes = col "minutes" r, day = col "day" r >>= dayOf, fired = col "fired" r >>= dayOf}
     deviceOf asks r = do
       platform <- parsePlatform (col "platform" r)
       pure PushDevice
-        { device = col "person" r
+        { device = col "device" r
         , target = Target {platform, app = col "app" r, token = col "token" r}
         , riders = col "riders" r >>= A.decodeStrict . TE.encodeUtf8
         , started = col "started" r, ended = col "ended" r, messages = col "messages" r, help = col "help" r
@@ -336,7 +336,7 @@ pushDevices c = do
 
 -- | A token the push service says is gone.
 dropDevice :: Conn -> Device -> Text -> IO ()
-dropDevice c who token = execute c "DELETE FROM push_devices WHERE person = ? AND token = ?" [toField who, toField token]
+dropDevice c who token = execute c "DELETE FROM push_devices WHERE device = ? AND token = ?" [toField who, toField token]
 
 -- | A today-only arriving ask is used, whatever the send did: that rider
 -- and time, for the device's whole group.
@@ -344,7 +344,7 @@ fireArrival :: Conn -> Device -> Rider -> Int -> Day -> IO ()
 fireArrival c who rider minutes day = do
   devices <- group c who
   execute c
-    ("UPDATE push_asks SET fired = ? WHERE rider = ? AND minutes = ? AND day = ? AND person IN (" <> marks devices <> ")")
+    ("UPDATE push_asks SET fired = ? WHERE rider = ? AND minutes = ? AND day = ? AND device IN (" <> marks devices <> ")")
     ([toField d, toField rider, toField minutes, toField d] <> map toField devices)
   where
     d = dayText day

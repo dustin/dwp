@@ -9,6 +9,7 @@ import qualified Spec.OutboxSpec      as Outbox
 import qualified Spec.PushSpec        as Push
 import qualified Spec.SignedSpec      as Signed
 import qualified Spec.StoreDbSpec     as StoreDb
+import qualified Spec.StoreSchemaSpec as StoreSchema
 import qualified Spec.StoreEventsSpec as StoreEvents
 import qualified Spec.StreamSpec      as Stream
 import           System.IO            (hSetEncoding, stderr, stdout, utf8)
@@ -29,4 +30,5 @@ main = do
     describe "MQTT outbox" Outbox.spec
     describe "Push notifications" Push.spec
     describe "SQLite plumbing" StoreDb.spec
+    describe "The schema, brought up to date" StoreSchema.spec
     describe "Run events in SQLite" StoreEvents.spec

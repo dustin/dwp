@@ -15,25 +15,25 @@ import           Data.Maybe     (fromMaybe)
 import           Data.Text      (Text)
 import           Data.Time      (UTCTime)
 import           Store.Db
-import           Store.Events   (change, deviceRow, people)
+import           Store.Events   (change, deviceRow, devices)
 import           Store.Exports  (moveExport, openExports)
 import           Store.Uploads  (gearDone, moveUpload, openUploads)
 
 -- | One command, as one transaction: a refusal changes nothing.
 --
--- @people {person, action, rider?, note?}@, @upload {upload, state,
+-- @devices {device, action, rider?, note?}@, @upload {upload, state,
 -- report?}@ or @{upload, gear, why?}@, @export {export, state, ...}@, and
 -- @hello@: the bot (re)connected, so everything still open is sent again.
 applyCommand :: Conn -> BotCommand -> UTCTime -> IO (Check (Value, [Change]))
 applyCommand c cmd now = case cmd.kind of
-  "people" -> case parseAction (field "action" o) of
+  "devices" -> case parseAction (field "action" o) of
     Left why -> pure (Left why)
-    Right action -> change c (text "person") action (field "rider" o >>= asText) (field "note" o >>= asText) now >>= \case
+    Right action -> change c (text "device") action (field "rider" o >>= asText) (field "note" o >>= asText) now >>= \case
       Left why -> pure (Left why)
       Right who -> do
         -- a forgotten device with no events has no row: the bot still hears it's gone
         row <- fromMaybe (blank who) <$> deviceRow c who
-        pure (Right (object ["person" .= who], [DeviceChanged row]))
+        pure (Right (object ["device" .= who], [DeviceChanged row]))
   "upload" -> fmap (done "upload" (text "upload") . UploadChanged) <$>
     if has "gear" o
       then gearDone c (text "upload") (field "gear" o) (field "why" o)
@@ -55,7 +55,7 @@ applyCommand c cmd now = case cmd.kind of
 -- not yet imported or with gear pending, exports not yet finished.
 resync :: Conn -> IO [Change]
 resync c = do
-  claims <- filter (\p -> p.claim /= Nothing) <$> people c Nothing
+  claims <- filter (\p -> p.claim /= Nothing) <$> devices c Nothing
   uploads <- openUploads c
   exports <- openExports c
   pure (map DeviceChanged claims <> map UploadChanged uploads <> map ExportChanged exports)

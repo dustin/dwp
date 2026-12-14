@@ -36,7 +36,7 @@ storeWorkouts c who ws now = riderOf c who >>= \case
         unless (fmap same old == Just (w.start, w.end, w.source, extrasText w)) do
           next <- maybe (1 :: Int) (col "next") <$> queryOne c "SELECT coalesce(max(seq), 0) + 1 AS next FROM workout_health" []
           execute c
-            "INSERT OR REPLACE INTO workout_health(rider, workout, person, start, \"end\", source, extras, received, seq)\
+            "INSERT OR REPLACE INTO workout_health(rider, workout, device, start, \"end\", source, extras, received, seq)\
             \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
             [ toField rider, toField w.id, toField who, toField w.start, toField w.end, toField w.source
             , toField (extrasText w), toField (hstIso now), toField next ]

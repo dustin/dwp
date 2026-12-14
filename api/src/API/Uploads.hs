@@ -145,7 +145,7 @@ data UploadRow = UploadRow
 
 instance ToJSON UploadRow where
   toJSON u = object
-    [ "id" .= u.id, "person" .= u.device, "rider" .= u.rider, "name" .= u.name, "foil" .= u.foil
+    [ "id" .= u.id, "device" .= u.device, "rider" .= u.rider, "name" .= u.name, "foil" .= u.foil
     , "board" .= u.board, "state" .= u.state, "received" .= u.received, "taken" .= u.taken
     , "report" .= u.report, "seq" .= u.gearSeq, "done" .= u.gearDone, "run" .= reportRun u ]
 

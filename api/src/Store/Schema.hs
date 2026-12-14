@@ -4,16 +4,26 @@ module Store.Schema
   ( migrate
   ) where
 
-import           Control.Monad (unless)
+import           Control.Monad (unless, when)
 import           Data.Foldable (for_)
 import           Data.Text     (Text)
 import qualified Data.Text     as T
 import           Store.Db      (Conn, script, tableColumns)
 
 -- | Create what's missing, add the columns older files lack, and move
--- tables that were replaced.
+-- tables that were replaced. Renames come first, so the tables below are
+-- only ever made under the names they have now.
 migrate :: Conn -> IO ()
 migrate c = do
+  for_ renamedColumns \(table, column) -> do
+    have <- tableColumns c table
+    when (column `elem` have) $
+      script c ("ALTER TABLE " <> table <> " RENAME COLUMN " <> column <> " TO device")
+  for_ renamedTables \(old, new) -> do
+    have <- tableColumns c old
+    taken <- tableColumns c new
+    unless (null have || not (null taken)) $
+      script c ("ALTER TABLE " <> old <> " RENAME TO " <> new)
   script c (T.unlines tables)
   for_ added \(table, cols) -> do
     have <- tableColumns c table
@@ -23,11 +33,31 @@ migrate c = do
     have <- tableColumns c old
     unless (null have) (script c (move <> "; DROP TABLE " <> old))
 
+-- | An older file's name for a table. SQLite renames it where it stands, so
+-- the rows stay put; one already renamed is left alone.
+renamedTables :: [(Text, Text)]
+renamedTables = [("people", "devices")]
+
+-- | The column every table used for a device — the hash of its public key —
+-- under the names older files gave the tables. 'device' is what the code,
+-- and the Device type, have always called it.
+renamedColumns :: [(Text, Text)]
+renamedColumns =
+  [ ("events", "person")
+  , ("people", "person")
+  , ("uploads", "person")
+  , ("live_sessions", "person")
+  , ("push_devices", "person")
+  , ("push_asks", "person")
+  , ("exports", "person")
+  , ("workout_health", "person")
+  ]
+
 -- | Tables that were replaced, and how their rows move to the new one.
 replaced :: [(Text, Text)]
 replaced =
   [ ( "push_arrivals" -- one time per device and rider, until 2026-12
-    , "INSERT OR IGNORE INTO push_asks(person, rider, minutes, day, fired)\
+    , "INSERT OR IGNORE INTO push_asks(device, rider, minutes, day, fired)\
       \ SELECT person, rider, minutes, day, fired FROM push_arrivals" )
   ]
 
@@ -35,7 +65,7 @@ tables :: [Text]
 tables =
   [ "CREATE TABLE IF NOT EXISTS events("
   , "  id INTEGER PRIMARY KEY AUTOINCREMENT,  -- log order; the sync reads after its last id"
-  , "  person TEXT NOT NULL,                  -- hash of the device's public key"
+  , "  device TEXT NOT NULL,                  -- hash of the device's public key"
   , "  seq INTEGER NOT NULL,                  -- the device's own counter"
   , "  ts TEXT NOT NULL,                      -- when the device made it (its clock)"
   , "  received TEXT NOT NULL,                -- when the server stored it"
@@ -43,11 +73,11 @@ tables =
   , "  run TEXT NOT NULL,"
   , "  at TEXT,                               -- going: HH:MM"
   , "  score INTEGER,                         -- rate: 0-10"
-  , "  UNIQUE(person, seq)"
+  , "  UNIQUE(device, seq)"
   , ");"
   , "CREATE INDEX IF NOT EXISTS events_run ON events(run);"
-  , "CREATE TABLE IF NOT EXISTS people(       -- what we know about a person (the bot's !people)"
-  , "  person TEXT PRIMARY KEY,"
+  , "CREATE TABLE IF NOT EXISTS devices(       -- what we know about a device (the bot's !devices)"
+  , "  device TEXT PRIMARY KEY,"
   , "  hidden INTEGER NOT NULL DEFAULT 0,     -- 1: left out of the public counts"
   , "  note TEXT,"
   , "  changed TEXT,"
@@ -60,8 +90,8 @@ tables =
   , ");"
   , "CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app"
   , "  id TEXT PRIMARY KEY,                   -- the app's UUID, so a resend finds the first"
-  , "  person TEXT NOT NULL,"
-  , "  rider TEXT NOT NULL,                   -- the person's rider when it came in"
+  , "  device TEXT NOT NULL,"
+  , "  rider TEXT NOT NULL,                   -- the device's rider when it came in"
   , "  received TEXT NOT NULL,"
   , "  name TEXT NOT NULL,                    -- the file's name"
   , "  foil TEXT NOT NULL,                    -- as picked in the app; \"new <name>\" for a new one,"
@@ -76,7 +106,7 @@ tables =
   , "CREATE INDEX IF NOT EXISTS uploads_state ON uploads(state);"
   , "CREATE TABLE IF NOT EXISTS live_sessions(  -- a run the watch is recording"
   , "  id TEXT PRIMARY KEY,                     -- the app's UUID for the run"
-  , "  person TEXT NOT NULL,"
+  , "  device TEXT NOT NULL,"
   , "  rider TEXT NOT NULL,"
   , "  spot TEXT,"
   , "  started REAL NOT NULL,                   -- epoch seconds, the device's clock"
@@ -104,7 +134,7 @@ tables =
   , ") WITHOUT ROWID;"
   , "CREATE INDEX IF NOT EXISTS live_messages_received ON live_messages(received);"
   , "CREATE TABLE IF NOT EXISTS push_devices(   -- who wants live run notifications"
-  , "  person TEXT PRIMARY KEY,                 -- the device (hash of its key)"
+  , "  device TEXT PRIMARY KEY,                 -- the device (hash of its key)"
   , "  platform TEXT NOT NULL,                  -- apns, apns-sandbox, fcm"
   , "  app TEXT NOT NULL,                       -- bundle id: the APNs topic"
   , "  token TEXT NOT NULL,"
@@ -120,12 +150,12 @@ tables =
   , "  going INTEGER NOT NULL DEFAULT 0         -- 1: riders saying they're going to a run"
   , ");"
   , "CREATE TABLE IF NOT EXISTS push_asks(     -- \"tell me when they're close\" (dwp #75): a device's group asks"
-  , "  person TEXT NOT NULL,                    -- the device that asked (its group shares the ask)"
+  , "  device TEXT NOT NULL,                    -- the device that asked (its group shares the ask)"
   , "  rider TEXT NOT NULL,"
   , "  minutes INTEGER NOT NULL,                -- one row per time asked for"
   , "  day TEXT,                                -- HST date a today-only request is for; null: every run"
   , "  fired TEXT,                              -- HST date a today-only request was used"
-  , "  PRIMARY KEY(person, rider, minutes)"
+  , "  PRIMARY KEY(device, rider, minutes)"
   , ") WITHOUT ROWID;"
   , "CREATE TABLE IF NOT EXISTS push_sent(      -- each (session, kind) is handled once"
   , "  session TEXT NOT NULL,                   -- a live session, or plan:<run>:<rider or device>"
@@ -136,7 +166,7 @@ tables =
   , ") WITHOUT ROWID;"
   , "CREATE TABLE IF NOT EXISTS exports(        -- data exports from the apps"
   , "    id TEXT PRIMARY KEY,"
-  , "    person TEXT NOT NULL,                  -- the device that asked"
+  , "    device TEXT NOT NULL,                  -- the device that asked"
   , "    rider TEXT NOT NULL,"
   , "    requested REAL NOT NULL,               -- unix seconds"
   , "    state TEXT NOT NULL,                   -- queued | building | done | failed"
@@ -151,7 +181,7 @@ tables =
   , "CREATE TABLE IF NOT EXISTS workout_health(  -- health extras per workout"
   , "  rider TEXT NOT NULL,"
   , "  workout TEXT NOT NULL,                 -- the workout's id on the phone"
-  , "  person TEXT NOT NULL,                  -- the device that sent it last"
+  , "  device TEXT NOT NULL,                  -- the device that sent it last"
   , "  start TEXT NOT NULL,"
   , "  \"end\" TEXT NOT NULL,"
   , "  source TEXT,"
@@ -175,5 +205,5 @@ added =
   [ ("uploads", [("source", "TEXT"), ("gear_seq", "INTEGER NOT NULL DEFAULT 0"), ("gear_done", "INTEGER NOT NULL DEFAULT 0"), ("gear_error", "TEXT")])
   , ("live_sessions", [("replay_of", "TEXT"), ("replay_started", "REAL"), ("foil", "TEXT"), ("board", "TEXT"), ("dest", "TEXT"), ("dest_lat", "REAL"), ("dest_lon", "REAL"), ("dest_seq", "INTEGER"), ("dest_at", "REAL"), ("escort", "TEXT"), ("escort_label", "TEXT"), ("escort_for", "TEXT"), ("went", "INTEGER")])
   , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")])
-  , ("people", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT")])
+  , ("devices", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT")])
   ]

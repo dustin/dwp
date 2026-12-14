@@ -1,4 +1,4 @@
--- | The run events and people in SQLite: the cases the first server's tests
+-- | The run events and devices in SQLite: the cases the first server's tests
 -- covers, against the same SQL.
 module Spec.StoreEventsSpec (spec) where
 
@@ -122,7 +122,7 @@ spec = do
     refusal (batchOf [evAt (3 * 86400) 1 "rate" run10 [score 5]] []) `shouldBe` Just "ts out of range"
     refusal (batchOf [ev 1 "rate" run10 [score 5, ("ts", "2026-12-01T07:59:00")]] []) `shouldBe` Just "ts needs an offset"
     refusal (batchOf [] [("claim", toJSON (7 :: Int))]) `shouldBe` Just "claim is a name"
-    refusal (batchOf [] [("devices", toJSON ["nope" :: Text])]) `shouldBe` Just "devices is a list of at most 4 person hashes"
+    refusal (batchOf [] [("devices", toJSON ["nope" :: Text])]) `shouldBe` Just "devices is a list of at most 4 device hashes"
     isRight (batchOf [ev 1 "rate" run10 [score 5, ("ts", "2026-12-01T17:59:00Z")]] []) `shouldBe` True
 
   it "pages the log by id for the sync" do
@@ -187,14 +187,14 @@ spec = do
     db <- newDb
     _ <- send db phone [ev 1 "going" run10 [at' "10:30"]] [("claim", "dustin"), ("devices", toJSON [hex watch])]
     _ <- admin db (hex phone) Link (Just "dustin")
-    writing db (\c -> execute c "INSERT INTO push_devices(person, platform, app, token, started, ended, updated) VALUES (?, 'apns', 'a', 't', 1, 1, 0)" [toField phone])
+    writing db (\c -> execute c "INSERT INTO push_devices(device, platform, app, token, started, ended, updated) VALUES (?, 'apns', 'a', 't', 1, 1, 0)" [toField phone])
     accountOf db watch `shouldReturn` linked "dustin"
     refusal <$> admin db (hex phone) Forget Nothing `shouldReturn` Nothing
     accountOf db phone `shouldReturn` Nothing
     accountOf db watch `shouldReturn` Nothing
     reading db (`riderOf` watch) `shouldReturn` Nothing
     reading db (\c -> length <$> query c "SELECT 1 FROM push_devices" []) `shouldReturn` 0
-    reading db (\c -> length <$> query c "SELECT 1 FROM events WHERE person = ?" [toField phone]) `shouldReturn` 1
+    reading db (\c -> length <$> query c "SELECT 1 FROM events WHERE device = ?" [toField phone]) `shouldReturn` 1
     -- it can ask again
     claimAs db phone "walter" `shouldReturn` waiting "walter"
 
@@ -232,17 +232,17 @@ spec = do
     ms `shouldContain` [Mine "2026-12-01/maliko/07" Went Nothing Nothing]
     send db watch [] [] `shouldReturn` 0 -- the watch's own counter is untouched
 
-  it "hides, notes and lists people, and finds them by a prefix" do
+  it "hides, notes and lists devices, and finds them by a prefix" do
     db <- newDb
     _ <- send db phone [ev 1 "going" run10 [at' "10:30"]] []
     _ <- send db other [ev 1 "going" run10 [at' "10:30"]] []
-    refusal <$> admin db "aa" Hide Nothing `shouldReturn` Just "give at least 4 characters of the person"
-    refusal <$> admin db "dddd" Hide Nothing `shouldReturn` Just "0 people match 'dddd'"
+    refusal <$> admin db "aa" Hide Nothing `shouldReturn` Just "give at least 4 characters of the device"
+    refusal <$> admin db "dddd" Hide Nothing `shouldReturn` Just "0 devices match 'dddd'"
     admin db "aaaaaa" Hide Nothing `shouldReturn` Right phone
-    listed <- reading db (`people` Just "2026-11-30")
+    listed <- reading db (`devices` Just "2026-11-30")
     [(p.hidden, p.note) | p <- listed, p.device == phone] `shouldBe` [(1, Just "a note")]
     length listed `shouldBe` 2
-    reading db (`people` Just "2026-12-02") `shouldReturn` []
+    reading db (`devices` Just "2026-12-02") `shouldReturn` []
   where
     startedAt :: Int -> Int -> Timestamp
     startedAt h m = Timestamp (realToFrac (utcTimeToPOSIXSeconds (UTCTime (fromGregorian 2026 12 1) (fromIntegral ((h + 10) * 3600 + m * 60)))))

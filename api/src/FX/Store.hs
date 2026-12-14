@@ -68,11 +68,11 @@ import           Live.Feed       (Feed, Pending, Session)
 import           Push.Notice     (Notice, PushDevice)
 
 -- | GET /backend/sync: events after an id and workouts after a seq, at
--- most @limit@ of each, and every device with a people row.
-data SyncPage = SyncPage {events :: [StoredEvent], workouts :: [WorkoutRow], people :: [DeviceRow], limit :: Int}
+-- most @limit@ of each, and every device with a devices row.
+data SyncPage = SyncPage {events :: [StoredEvent], workouts :: [WorkoutRow], devices :: [DeviceRow], limit :: Int}
 
 instance ToJSON SyncPage where
-  toJSON p = object ["events" .= p.events, "workouts" .= p.workouts, "people" .= p.people, "limit" .= p.limit]
+  toJSON p = object ["events" .= p.events, "workouts" .= p.workouts, "devices" .= p.devices, "limit" .= p.limit]
 
 data Store :: Effect where
   -- | A checked batch: the seq to ack.

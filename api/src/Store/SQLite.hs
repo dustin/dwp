@@ -48,11 +48,11 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
     SyncPage
       <$> Events.after c events limit
       <*> Health.workoutsAfter c health limit
-      <*> (filter (isJust . (.changed)) <$> Events.people c Nothing)
+      <*> (filter (isJust . (.changed)) <$> Events.devices c Nothing)
       <*> pure limit
   ListPeople since now -> writing db \c -> do
     Events.expire c now
-    Events.people c (hstIso <$> since)
+    Events.devices c (hstIso <$> since)
   UploadGpx uid -> reading db \c -> Uploads.uploadGpx c uid
   ApplyCommand cmd now -> transaction db \c -> Commands.applyCommand c cmd now
   Resync -> reading db Commands.resync

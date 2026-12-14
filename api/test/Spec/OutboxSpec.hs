@@ -42,7 +42,7 @@ spec = do
     _ <- signedPost w secretA "/app/events" [("events", toJSONList ([] :: [Value])), ("claim", "walter")]
     earlier <- length <$> sentMessages w
     runIn w resend
-    map apiKind . drop earlier <$> sentMessages w `shouldReturn` ["person"]
+    map apiKind . drop earlier <$> sentMessages w `shouldReturn` ["device"]
   where
     result v = send \i -> Result i Nothing (Right (object [("v", String v)]))
     temp = openTempFile "/tmp" "outbox.sqlite" >>= \(p, h) -> p <$ hClose h

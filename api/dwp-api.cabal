@@ -200,6 +200,7 @@ test-suite test
       Spec.PushSpec
       Spec.SignedSpec
       Spec.StoreDbSpec
+      Spec.StoreSchemaSpec
       Spec.StoreEventsSpec
       Spec.StreamSpec
       Spec.World

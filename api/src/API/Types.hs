@@ -15,7 +15,7 @@ import           Data.Text  (Text)
 -- * Identity
 
 -- | A device: the first 32 hex digits of sha256 of its Ed25519 public key.
--- The Python server, the bot and the database call it a person.
+-- A rider is a person; a rider carries devices, and one of these is one.
 newtype Device = Device Text
   deriving stock (Eq, Ord, Show)
   deriving newtype (FromJSON, ToJSON)

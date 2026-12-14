@@ -1,0 +1,91 @@
+{-# LANGUAGE OverloadedStrings #-}
+
+-- | The schema's own cases: a file an older server wrote, brought up to
+-- date. Every other spec starts from an empty database, so none of them
+-- ever runs a rename; these do, against a file that really has the old
+-- names — a migration only ever tested on a fresh database is a migration
+-- nobody has tested.
+module Spec.StoreSchemaSpec (spec) where
+
+import Control.Exception (SomeException, try)
+import Data.Either (isLeft)
+import Data.Text (Text)
+import qualified Data.Text as T
+import Store.Db
+import Store.Schema (migrate)
+import Test.Hspec
+
+-- | A file as the server before the rename left it: the devices table
+-- called people, and the key every table shares called person. Without
+-- @claim@ and the rest, which the devices table grew later.
+oldFile :: Text
+oldFile = T.unlines
+  [ "CREATE TABLE events("
+  , "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+  , "  person TEXT NOT NULL,"
+  , "  seq INTEGER NOT NULL,"
+  , "  ts TEXT NOT NULL,"
+  , "  received TEXT NOT NULL,"
+  , "  cmd TEXT NOT NULL,"
+  , "  run TEXT NOT NULL,"
+  , "  at TEXT,"
+  , "  score INTEGER,"
+  , "  UNIQUE(person, seq)"
+  , ");"
+  , "CREATE TABLE people("
+  , "  person TEXT PRIMARY KEY,"
+  , "  hidden INTEGER NOT NULL DEFAULT 0,"
+  , "  note TEXT,"
+  , "  changed TEXT"
+  , ");"
+  , "INSERT INTO events(person, seq, ts, received, cmd, run)"
+  , "  VALUES ('abcd', 1, 't', 't', 'going', '2026-12-01/kihei/10');"
+  , "INSERT INTO people(person, note) VALUES ('abcd', 'a note');"
+  ]
+
+-- | The columns a table has. A table that isn't there has none.
+columns :: Db -> Text -> IO [Text]
+columns db table = reading db \c -> tableColumns c table
+
+-- | One column of every row of a table.
+column :: FromField a => Db -> Text -> Text -> IO [a]
+column db table name =
+  reading db \c -> map (col name) <$> query c ("SELECT " <> name <> " FROM " <> table) []
+
+spec :: Spec
+spec = do
+  it "renames the table and the key column, and keeps the rows" do
+    db <- openDb ":memory:"
+    reading db (`script` oldFile)
+    reading db migrate
+    columns db "events" `shouldReturn`
+      ["id", "device", "seq", "ts", "received", "cmd", "run", "at", "score"]
+    columns db "devices" `shouldReturn`
+      ["device", "hidden", "note", "changed", "rider", "claim"
+      , "refused", "vouched_by", "claimed", "why"]
+    -- the old table is gone, not left standing beside the new one
+    columns db "people" `shouldReturn` []
+    -- and what was in it came along
+    column db "events" "device" `shouldReturn` (["abcd"] :: [Text])
+    column db "devices" "note" `shouldReturn` (["a note"] :: [Text])
+
+  it "keeps the seq constraint, under the new name" do
+    db <- openDb ":memory:"
+    reading db (`script` oldFile)
+    reading db migrate
+    -- UNIQUE(person, seq) became UNIQUE(device, seq), so a repeat is still
+    -- refused rather than quietly stored twice
+    isLeft <$> try @SomeException (writing db \c -> execute c "INSERT INTO events(device, seq, ts, received, cmd, run) VALUES ('abcd', 1, 't', 't', 'going', 'r')" [])
+      `shouldReturn` True
+    column db "events" "seq" `shouldReturn` [1 :: Int]
+
+  it "is a no-op on a file that is already up to date" do
+    db <- openDb ":memory:"
+    reading db migrate
+    reading db migrate
+    reading db migrate
+    columns db "devices" `shouldReturn`
+      [ "device", "hidden", "note", "changed", "rider", "claim"
+      , "refused", "vouched_by", "claimed", "why" ]
+    columns db "people" `shouldReturn` []
+    column db "devices" "device" `shouldReturn` ([] :: [Text])

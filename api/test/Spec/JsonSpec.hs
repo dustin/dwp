@@ -51,7 +51,7 @@ spec = do
         , "gearPending" .= True, "gearError" .= Null ]
       toJSON (Changed (MsgId "m1") (UploadChanged row)) `shouldBe` object
         [ "id" .= ("m1" :: Text), "upload" .= object
-          [ "id" .= ("u1" :: Text), "person" .= ("abcd" :: Text), "rider" .= ("walter" :: Text), "name" .= ("r.gpx" :: Text)
+          [ "id" .= ("u1" :: Text), "device" .= ("abcd" :: Text), "rider" .= ("walter" :: Text), "name" .= ("r.gpx" :: Text)
           , "foil" .= ("f" :: Text), "board" .= Null, "state" .= ("done" :: Text), "received" .= ("2026-12-01T10:00:00-10:00" :: Text)
           , "taken" .= Null, "report" .= object ["run" .= ("r1" :: Text)], "seq" .= (2 :: Int), "done" .= (1 :: Int)
           , "run" .= ("r1" :: Text) ] ]
@@ -112,10 +112,10 @@ spec = do
       refusal (parseWorkouts t0 (obj [("workouts", toJSON [object ["id" .= ("W-0000001" :: Text), "start" .= start, "end" .= end, "extras" .= object ["effort" .= (11 :: Int)]]])]))
         `shouldBe` Just "effort is a number from 0 to 10"
 
-  it "calls a device a person on the wire, as the bot and the database do" do
+  it "calls a device a device on the wire, as the bot and the database do" do
     toJSON (Changed (MsgId "m1") (DeviceChanged device)) `shouldBe` object
-      [ "id" .= ("m1" :: Text), "person" .= object
-        [ "person" .= ("abcd" :: Text), "first" .= Null, "last" .= Null, "n" .= (0 :: Int), "runs" .= Null, "hidden" .= (0 :: Int)
+      [ "id" .= ("m1" :: Text), "device" .= object
+        [ "device" .= ("abcd" :: Text), "first" .= Null, "last" .= Null, "n" .= (0 :: Int), "runs" .= Null, "hidden" .= (0 :: Int)
         , "note" .= Null, "rider" .= Null, "claim" .= ("walter" :: Text), "refused" .= Null, "vouched_by" .= ("ef01" :: Text)
         , "claimed" .= Null, "why" .= Null, "changed" .= Null ] ]
 

@@ -56,7 +56,7 @@ bot w kind fields = runIn w (handleCommand kind (encode (object (("id" .= ("c1" 
 link :: World -> ByteString -> IO ()
 link w s = do
   _ <- signedPost w s "/app/events" [("events", Array mempty), ("claim", "walter")]
-  bot w "people" ["person" .= h, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)]
+  bot w "devices" ["device" .= h, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)]
   where
     Device h = deviceFor s
 
@@ -194,7 +194,7 @@ spec = do
       _ <- signedPost w secretA "/app/uploads" upload
       bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
       bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
-      results w `shouldReturn` [Right (object ["person" .= deviceText secretA]), Right (object ["upload" .= uploadId]), Left "it's importing, not queued"]
+      results w `shouldReturn` [Right (object ["device" .= deviceText secretA]), Right (object ["upload" .= uploadId]), Left "it's importing, not queued"]
       r <- signedPost w secretA "/app/uploads/gear" [("id", String uploadId), ("foil", "  new kujira  "), ("board", Null)]
       at ["upload", "foil"] (jsonBody r) `shouldBe` Just (String "new kujira")
       at ["upload", "gearPending"] (jsonBody r) `shouldBe` Just (Bool True)
@@ -288,7 +288,7 @@ spec = do
       _ <- signedPost w secretB "/app/exports" []
       earlier <- length <$> sentMessages w
       bot w "hello" []
-      map apiKind . drop earlier <$> sentMessages w `shouldReturn` ["person", "upload", "export", "result"]
+      map apiKind . drop earlier <$> sentMessages w `shouldReturn` ["device", "upload", "export", "result"]
 
   describe "/backend" do
     it "wants the token" do

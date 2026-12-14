@@ -39,11 +39,11 @@ requestExport c who push now = riderOf c who >>= \case
         "SELECT * FROM exports WHERE rider = ? AND state IN ('queued', 'building') ORDER BY requested DESC LIMIT 1"
         [toField rider]
       eid <- case old of
-        Just e -> e.id <$ execute c "UPDATE exports SET person = ?, platform = ?, app = ?, token = ? WHERE id = ?"
+        Just e -> e.id <$ execute c "UPDATE exports SET device = ?, platform = ?, app = ?, token = ? WHERE id = ?"
           (toField who : targetFields t <> [toField e.id])
         Nothing -> do
           eid <- T.filter (/= '-') . UUID.toText <$> UUID4.nextRandom
-          execute c "INSERT INTO exports(id, person, rider, requested, state, platform, app, token) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)"
+          execute c "INSERT INTO exports(id, device, rider, requested, state, platform, app, token) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)"
             ([toField eid, toField who, toField rider, toField now] <> targetFields t)
           pure eid
       Right . fromMaybe (dbError "export missing after a write") <$> exportRow c eid
@@ -98,7 +98,7 @@ rowOf :: Row -> ExportRow
 rowOf r =
   ExportRow
     { id = col "id" r
-    , device = col "person" r
+    , device = col "device" r
     , rider = col "rider" r
     , requested = col "requested" r
     , state = fromMaybe (dbError ("export state " <> show st)) (parseExportState st)

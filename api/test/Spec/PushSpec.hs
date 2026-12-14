@@ -190,7 +190,7 @@ collect got who _ a = Delivered <$ liftIO (modifyIORef' got (<> [(who, a)]))
 walter :: World -> ByteString -> IO ()
 walter w s = do
   _ <- signedPost w s "/app/events" [("events", toJSONList ([] :: [Value])), ("claim", "walter")]
-  bot w "people" ["person" .= deviceFor s, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)]
+  bot w "devices" ["device" .= deviceFor s, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)]
 
 bot :: World -> Text -> [Pair] -> IO ()
 bot w kind fields = runIn w (handleCommand kind (encode (object (("id" .= ("c1" :: Text)) : fields)))) `shouldReturn` Right ()

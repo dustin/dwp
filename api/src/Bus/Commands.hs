@@ -4,7 +4,7 @@
 --
 -- A command delivered twice (QoS 1 is at least once) is applied twice, as
 -- the Python server did: each is safe to repeat (a move already made is
--- refused, a people change sets the same thing again).
+-- refused, a devices change sets the same thing again).
 module Bus.Commands
   ( handleCommand
   , resend
@@ -36,7 +36,7 @@ handleCommand kind raw = case parseCommand kind raw of
         mapM_ (send . changeMessage) changes
         send \i -> Result i c.re (Right v)
         -- a link or unlink: the live feed's riders follow
-        when (c.kind == "people") $ linkedRiders >>= setRiders
+        when (c.kind == "devices") $ linkedRiders >>= setRiders
         -- an export done or failed: push tells its device
         when (c.kind == "export") wakePush
     pure (Right ())

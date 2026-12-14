@@ -1,6 +1,6 @@
--- | The run events and the people table: storing a
+-- | The run events and the devices table: storing a
 -- device's batch, its claim and the devices it vouches for; what a device
--- is told about itself; the went a recorded run adds; the bot's people
+-- is told about itself; the went a recorded run adds; the bot's devices
 -- changes; and the sync's reads.
 --
 -- Times in these tables are ISO text: @ts@ as the device wrote it,
@@ -14,7 +14,7 @@ module Store.Events
   , expire
   , after
   , change
-  , people
+  , devices
   , deviceRow
   , riderOf
   , linkedRiders
@@ -52,32 +52,32 @@ import           Store.Db
 acceptEvents :: Conn -> Device -> EventBatch -> UTCTime -> IO Int
 acceptEvents c who b now = do
   for_ [e | e <- b.events, fromDevice e.cmd] \e ->
-    execute c "INSERT OR IGNORE INTO events(person, seq, ts, received, cmd, run, at, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    execute c "INSERT OR IGNORE INTO events(device, seq, ts, received, cmd, run, at, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
       [toField who, toField e.seq, toField e.ts, toField received, toField (cmdText e.cmd), toField e.run, toField e.at, toField e.score]
   for_ b.claim \name -> claim c who (T.toLower (T.strip name)) received
   for_ b.devices \d -> vouch c who d received
   expire c now
-  held <- queryOne c "SELECT max(seq) AS n FROM events WHERE person = ? AND seq > 0" [toField who]
+  held <- queryOne c "SELECT max(seq) AS n FROM events WHERE device = ? AND seq > 0" [toField who]
   pure (maximum (maybe 0 (fromMaybe 0 . col "n") held : [e.seq | e <- b.events, not (fromDevice e.cmd)]))
   where
     received = hstIso now
 
 claim :: Conn -> Device -> Text -> Text -> IO ()
 claim c who name at = do
-  p <- queryOne c "SELECT rider, claim, refused, why FROM people WHERE person = ?" [toField who]
+  p <- queryOne c "SELECT rider, claim, refused, why FROM devices WHERE device = ?" [toField who]
   case p of
     Just row
       -- back to the name it has: drop any other ask
       | Just name == col "rider" row ->
-          execute c "UPDATE people SET claim = NULL, refused = NULL, why = NULL, changed = ? WHERE person = ?" [toField at, toField who]
+          execute c "UPDATE devices SET claim = NULL, refused = NULL, why = NULL, changed = ? WHERE device = ?" [toField at, toField who]
       -- already asked, or already turned down (an expired one can ask again)
       | Just name == col "claim" row -> pure ()
       | Just name == col "refused" row && null (col @(Maybe Text) "claim" row) && col "why" row /= Just ("expired" :: Text) -> pure ()
     _ ->
       -- a bad name is answered in the account, never by refusing the batch
       execute c
-        "INSERT INTO people(person, claim, claimed, refused, why, changed) VALUES (?, ?, ?, ?, ?, ?)\
-        \ ON CONFLICT(person) DO UPDATE SET claim = excluded.claim, claimed = excluded.claimed,\
+        "INSERT INTO devices(device, claim, claimed, refused, why, changed) VALUES (?, ?, ?, ?, ?, ?)\
+        \ ON CONFLICT(device) DO UPDATE SET claim = excluded.claim, claimed = excluded.claimed,\
         \ refused = excluded.refused, why = excluded.why, changed = excluded.changed"
         [toField who, toField (ok name), toField (at <$ ok name), toField (name <$ bad), toField bad, toField at]
   where
@@ -88,28 +88,28 @@ claim c who name at = do
 -- already linked it to someone directly.
 vouch :: Conn -> Device -> Device -> Text -> IO ()
 vouch c phone device at = unless (device == phone) do
-  rider <- (>>= col @(Maybe Text) "rider") <$> queryOne c "SELECT rider FROM people WHERE person = ?" [toField phone]
+  rider <- (>>= col @(Maybe Text) "rider") <$> queryOne c "SELECT rider FROM devices WHERE device = ?" [toField phone]
   execute c
-    "INSERT INTO people(person, vouched_by, rider, changed) VALUES (?, ?, ?, ?)\
-    \ ON CONFLICT(person) DO UPDATE SET vouched_by = excluded.vouched_by, rider = excluded.rider,\
+    "INSERT INTO devices(device, vouched_by, rider, changed) VALUES (?, ?, ?, ?)\
+    \ ON CONFLICT(device) DO UPDATE SET vouched_by = excluded.vouched_by, rider = excluded.rider,\
     \ changed = excluded.changed\
-    \ WHERE people.vouched_by = excluded.vouched_by OR people.rider IS NULL"
+    \ WHERE devices.vouched_by = excluded.vouched_by OR devices.rider IS NULL"
     [toField device, toField phone, toField rider, toField at]
   -- linked through the phone: nothing left to ask for
   when (isJust rider) $
-    execute c "UPDATE people SET claim = NULL, refused = NULL WHERE person = ? AND vouched_by = ?" [toField device, toField phone]
+    execute c "UPDATE devices SET claim = NULL, refused = NULL WHERE device = ? AND vouched_by = ?" [toField device, toField phone]
 
 -- | Claims nobody answered within 'claimTtl' turn into expired ones.
 expire :: Conn -> UTCTime -> IO ()
 expire c now =
-  execute c "UPDATE people SET refused = claim, why = 'expired', claim = NULL, changed = ? WHERE claim IS NOT NULL AND claimed < ?"
+  execute c "UPDATE devices SET refused = claim, why = 'expired', claim = NULL, changed = ? WHERE claim IS NOT NULL AND claimed < ?"
     [toField (hstIso now), toField (hstIso (addUTCTime (negate claimTtl) now))]
 
 -- * What a device is told
 
 -- | Where the device stands, or Nothing if it never claimed a name.
 account :: Conn -> Device -> IO (Maybe Account)
-account c who = (>>= accountOf) <$> queryOne c "SELECT rider, claim, refused, why FROM people WHERE person = ?" [toField who]
+account c who = (>>= accountOf) <$> queryOne c "SELECT rider, claim, refused, why FROM devices WHERE device = ?" [toField who]
   where
     accountOf row
       | Just name <- col "claim" row = Just (Account name Pending Nothing)
@@ -125,11 +125,11 @@ account c who = (>>= accountOf) <$> queryOne c "SELECT rider, claim, refused, wh
 -- and what it vouched for.
 group :: Conn -> Device -> IO [Device]
 group c who = do
-  p <- queryOne c "SELECT rider, vouched_by FROM people WHERE person = ?" [toField who]
+  p <- queryOne c "SELECT rider, vouched_by FROM devices WHERE device = ?" [toField who]
   case p >>= col @(Maybe Text) "rider" of
-    Just r -> (\ds -> nubSorted (who : ds)) . map (col "person") <$> query c "SELECT person FROM people WHERE rider = ?" [toField r]
+    Just r -> (\ds -> nubSorted (who : ds)) . map (col "device") <$> query c "SELECT device FROM devices WHERE rider = ?" [toField r]
     Nothing -> do
-      ds <- map (col "person") <$> query c "SELECT person FROM people WHERE vouched_by = ? AND rider IS NULL" [toField head']
+      ds <- map (col "device") <$> query c "SELECT device FROM devices WHERE vouched_by = ? AND rider IS NULL" [toField head']
       pure (nubSorted (who : head' : ds))
       where
         head' = fromMaybe who (p >>= col "vouched_by")
@@ -162,8 +162,8 @@ mine :: Conn -> Device -> UTCTime -> IO [Mine]
 mine c who now = do
   devices <- group c who
   rows <- query c
-    ("SELECT person AS device, seq, ts, cmd, run, at, score FROM events WHERE person IN (" <> marks devices
-      <> ") AND substr(run, 1, 10) IN (?, ?) ORDER BY person, seq")
+    ("SELECT device, seq, ts, cmd, run, at, score FROM events WHERE device IN (" <> marks devices
+      <> ") AND substr(run, 1, 10) IN (?, ?) ORDER BY device, seq")
     (map toField devices <> [toField (day (-1)), toField (day 0)])
   pure (mapMaybe shown (M.elems (latestBy (\s -> (s.run, kindOfText s.cmd)) (map said rows))))
   where
@@ -183,8 +183,8 @@ went :: Conn -> Device -> Text -> Timestamp -> UTCTime -> IO (Maybe Int64)
 went c who spot (Timestamp started) now = do
   devices <- group c who
   plans <- latestBy (.run) . map said <$> query c
-    ("SELECT person AS device, seq, ts, cmd, run, at, NULL AS score FROM events WHERE person IN (" <> marks devices
-      <> ") AND run LIKE ? AND cmd IN ('going', 'not-going') ORDER BY person, seq")
+    ("SELECT device, seq, ts, cmd, run, at, NULL AS score FROM events WHERE device IN (" <> marks devices
+      <> ") AND run LIKE ? AND cmd IN ('going', 'not-going') ORDER BY device, seq")
     (map toField devices <> [toField (startDay <> "/" <> spot <> "/%")])
   wentTo c devices who (pick plans) start now
   where
@@ -201,13 +201,13 @@ went c who spot (Timestamp started) now = do
 wentTo :: Conn -> [Device] -> Device -> Text -> UTCTime -> UTCTime -> IO (Maybe Int64)
 wentTo c devices who run start now = do
   done <- queryOne c
-    ("SELECT 1 AS done FROM events WHERE person IN (" <> marks devices <> ") AND run = ? AND cmd = 'went' AND seq < 0")
+    ("SELECT 1 AS done FROM events WHERE device IN (" <> marks devices <> ") AND run = ? AND cmd = 'went' AND seq < 0")
     (map toField devices <> [toField run])
   case done of
     Just _ -> pure Nothing
     Nothing -> do
-      next <- queryOne c "SELECT coalesce(min(min(seq), 0), 0) - 1 AS seq FROM events WHERE person = ?" [toField who]
-      execute c "INSERT INTO events(person, seq, ts, received, cmd, run) VALUES (?, ?, ?, ?, 'went', ?)"
+      next <- queryOne c "SELECT coalesce(min(min(seq), 0), 0) - 1 AS seq FROM events WHERE device = ?" [toField who]
+      execute c "INSERT INTO events(device, seq, ts, received, cmd, run) VALUES (?, ?, ?, ?, 'went', ?)"
         [toField who, maybe (SQLInteger (-1)) (col "seq") next, toField (hstIso start), toField (hstIso now), toField run]
       Just <$> lastId c
 
@@ -221,24 +221,24 @@ change :: Conn -> Text -> PeopleAction -> Maybe Text -> Maybe Text -> UTCTime ->
 change c prefix action rider note now
   | action == Link, maybe True (isJust . nameProblem) rider =
       pure (refuse ("rider: " <> fromMaybe "a name" (nameProblem (fromMaybe "" rider))))
-  | T.length prefix < 4 = pure (refuse "give at least 4 characters of the person")
+  | T.length prefix < 4 = pure (refuse "give at least 4 characters of the device")
   | otherwise = do
-      found <- map (col "person") <$> query c
-        "SELECT person FROM events WHERE person LIKE ? || '%' UNION SELECT person FROM people WHERE person LIKE ? || '%'"
+      found <- map (col "device") <$> query c
+        "SELECT device FROM events WHERE device LIKE ? || '%' UNION SELECT device FROM devices WHERE device LIKE ? || '%'"
         [toField prefix, toField prefix]
       case found of
         [who] -> Right who <$ apply who
-        _ -> pure (refuse (T.pack (show (length found)) <> " people match " <> pyQuote prefix))
+        _ -> pure (refuse (T.pack (show (length found)) <> " devices match " <> pyQuote prefix))
   where
     at = hstIso now
     apply who = case sets of
       Nothing -> forget who
       Just (set, setParams) -> do
-        execute c "INSERT OR IGNORE INTO people(person, changed) VALUES (?, ?)" [toField who, toField at]
-        execute c ("UPDATE people SET " <> set <> ", note = coalesce(?, note), changed = ? WHERE person = ?")
+        execute c "INSERT OR IGNORE INTO devices(device, changed) VALUES (?, ?)" [toField who, toField at]
+        execute c ("UPDATE devices SET " <> set <> ", note = coalesce(?, note), changed = ? WHERE device = ?")
           (setParams <> [toField note, toField at, toField who])
         when (action `elem` [Link, Unlink]) $
-          execute c "UPDATE people SET rider = ?, claim = NULL, refused = NULL, changed = ? WHERE vouched_by = ?"
+          execute c "UPDATE devices SET rider = ?, claim = NULL, refused = NULL, changed = ? WHERE vouched_by = ?"
             [toField (if action == Link then rider else Nothing), toField at, toField who]
     sets = case action of
       Hide -> Just ("hidden = 1", [])
@@ -251,10 +251,10 @@ change c prefix action rider note now
     -- (its events stay in the log), and the watches that followed it are
     -- on their own
     forget who = do
-      execute c "DELETE FROM people WHERE person = ?" [toField who]
-      execute c "UPDATE people SET vouched_by = NULL, rider = NULL, changed = ? WHERE vouched_by = ?" [toField at, toField who]
-      execute c "DELETE FROM push_devices WHERE person = ?" [toField who]
-      execute c "DELETE FROM push_asks WHERE person = ?" [toField who]
+      execute c "DELETE FROM devices WHERE device = ?" [toField who]
+      execute c "UPDATE devices SET vouched_by = NULL, rider = NULL, changed = ? WHERE vouched_by = ?" [toField at, toField who]
+      execute c "DELETE FROM push_devices WHERE device = ?" [toField who]
+      execute c "DELETE FROM push_asks WHERE device = ?" [toField who]
     pyQuote t = "'" <> t <> "'"
 
 -- * Reads
@@ -263,31 +263,31 @@ change c prefix action rider note now
 after :: Conn -> Int -> Int -> IO [StoredEvent]
 after c lastSeen limit = map stored <$> query c "SELECT * FROM events WHERE id > ? ORDER BY id LIMIT ?" [toField lastSeen, toField limit]
   where
-    stored r = StoredEvent (col "id" r) (col "person" r) (col "seq" r) (col "ts" r) (col "received" r) (col "cmd" r) (col "run" r) (col "at" r) (col "score" r)
+    stored r = StoredEvent (col "id" r) (col "device" r) (col "seq" r) (col "ts" r) (col "received" r) (col "cmd" r) (col "run" r) (col "at" r) (col "score" r)
 
--- | Everyone with events, and everyone in the people table, latest first;
+-- | Everyone with events, and everyone in the devices table, latest first;
 -- with a time, only those heard from or changed since.
-people :: Conn -> Maybe Text -> IO [DeviceRow]
-people c since = filter recent . map deviceRowOf <$> query c
-  "WITH ev AS (SELECT person, min(received) AS first, max(received) AS last, count(*) AS n,\
-  \ group_concat(DISTINCT run) AS runs FROM events GROUP BY person),\
-  \ everyone AS (SELECT person FROM ev UNION SELECT person FROM people)\
-  \ SELECT x.person, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,\
+devices :: Conn -> Maybe Text -> IO [DeviceRow]
+devices c since = filter recent . map deviceRowOf <$> query c
+  "WITH ev AS (SELECT device, min(received) AS first, max(received) AS last, count(*) AS n,\
+  \ group_concat(DISTINCT run) AS runs FROM events GROUP BY device),\
+  \ everyone AS (SELECT device FROM ev UNION SELECT device FROM devices)\
+  \ SELECT x.device, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,\
   \ coalesce(p.hidden, 0) AS hidden, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.claimed, p.why,\
   \ p.changed\
-  \ FROM everyone x LEFT JOIN ev USING (person) LEFT JOIN people p USING (person)\
+  \ FROM everyone x LEFT JOIN ev USING (device) LEFT JOIN devices p USING (device)\
   \ ORDER BY coalesce(ev.last, p.changed) DESC" []
   where
     recent p = maybe True (\t -> max (fromMaybe "" p.last) (fromMaybe "" p.changed) >= t) since
 
--- | One device's row, as 'people' has it.
+-- | One device's row, as 'devices' has it.
 deviceRow :: Conn -> Device -> IO (Maybe DeviceRow)
-deviceRow c who = listToMaybe . filter (\p -> p.device == who) <$> people c Nothing
+deviceRow c who = listToMaybe . filter (\p -> p.device == who) <$> devices c Nothing
 
 deviceRowOf :: Row -> DeviceRow
 deviceRowOf r =
   DeviceRow
-    { device = col "person" r
+    { device = col "device" r
     , first = col "first" r
     , last = col "last" r
     , n = col "n" r
@@ -305,11 +305,11 @@ deviceRowOf r =
 
 -- | The rider a device is linked to.
 riderOf :: Conn -> Device -> IO (Maybe Rider)
-riderOf c who = fmap Rider . (>>= col "rider") <$> queryOne c "SELECT rider FROM people WHERE person = ?" [toField who]
+riderOf c who = fmap Rider . (>>= col "rider") <$> queryOne c "SELECT rider FROM devices WHERE device = ?" [toField who]
 
 -- | Every linked device's rider.
 linkedRiders :: Conn -> IO (M.Map Device Rider)
-linkedRiders c = M.fromList . map (\r -> (col "person" r, col "rider" r)) <$> query c "SELECT person, rider FROM people WHERE rider IS NOT NULL" []
+linkedRiders c = M.fromList . map (\r -> (col "device" r, col "rider" r)) <$> query c "SELECT device, rider FROM devices WHERE rider IS NOT NULL" []
 
 -- | Everyone's latest word on a day's runs, as the public counts take it:
 -- hidden devices left out, and a rider's devices (or a phone and the
@@ -317,9 +317,9 @@ linkedRiders c = M.fromList . map (\r -> (col "person" r, col "rider" r)) <$> qu
 publicDay :: Conn -> Day -> IO [Latest]
 publicDay c d = do
   rows <- query c
-    "SELECT coalesce(p.rider, p.vouched_by, e.person) AS grp, p.rider IS NOT NULL AS known, e.person AS device,\
-    \ e.seq, e.ts, e.cmd, e.run, e.at, e.score FROM events e LEFT JOIN people p USING (person)\
-    \ WHERE substr(e.run, 1, 10) = ? AND NOT coalesce(p.hidden, 0) ORDER BY e.person, e.seq"
+    "SELECT coalesce(p.rider, p.vouched_by, e.device) AS grp, p.rider IS NOT NULL AS known, e.device,\
+    \ e.seq, e.ts, e.cmd, e.run, e.at, e.score FROM events e LEFT JOIN devices p USING (device)\
+    \ WHERE substr(e.run, 1, 10) = ? AND NOT coalesce(p.hidden, 0) ORDER BY e.device, e.seq"
     [toField (T.pack (show d))]
   pure (mapMaybe latest (M.elems (foldl' step M.empty [(col @Text "grp" r, col @Int "known" r /= 0, said r) | r <- rows])))
   where

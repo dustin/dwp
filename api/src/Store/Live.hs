@@ -59,7 +59,7 @@ loadFeed c now = do
 sessionRow :: Row -> Session
 sessionRow r =
   Session
-    { id = col "id" r, device = col "person" r, rider = col "rider" r, spot = col "spot" r, started = col "started" r
+    { id = col "id" r, device = col "device" r, rider = col "rider" r, spot = col "spot" r, started = col "started" r
     , last = col "last" r, ended = col "ended" r, went = col "went" r
     , replay = Replay <$> col "replay_of" r <*> col "replay_started" r
     , foil = col "foil" r, board = col "board" r
@@ -94,7 +94,7 @@ messageOf r = Message (col "id" r) (col "t" r) (col "text" r) (col "urgent" r) (
 writeSession :: Conn -> Session -> Pending -> IO ()
 writeSession c s p = do
   execute c
-    "INSERT OR REPLACE INTO live_sessions(id, person, rider, spot, started, last, ended, went, replay_of, replay_started,\
+    "INSERT OR REPLACE INTO live_sessions(id, device, rider, spot, started, last, ended, went, replay_of, replay_started,\
     \ foil, board, dest, dest_lat, dest_lon, dest_seq, dest_at, escort, escort_label, escort_for)\
     \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     [ toField s.id, toField s.device, toField s.rider, toField s.spot, toField s.started, toField s.last, toField s.ended

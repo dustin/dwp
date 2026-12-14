@@ -165,7 +165,7 @@ instance Monoid Pending where
 data Feed = Feed
   { seq      :: Int -- ^ counts batches applied: what a stream has seen
   , sessions :: Map Text Session
-  , riders   :: Map Device Rider -- ^ linked devices, from the people table
+  , riders   :: Map Device Rider -- ^ linked devices, from the devices table
   , pending  :: Map Text Pending
   , quiet    :: Set Text -- ^ told went quiet; cleared when they speak again
   }

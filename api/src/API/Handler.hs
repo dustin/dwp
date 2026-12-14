@@ -108,7 +108,7 @@ routes token =
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
-  , (GET, "/backend/people", bearer token >> peopleGet)
+  , (GET, "/backend/devices", bearer token >> devicesGet)
   , (POST, "/backend/live/replay", bearer token >> replayPost)
   ]
 
@@ -331,13 +331,13 @@ gpxGet = do
       setHeader "Content-Type" "application/gpx+xml"
       raw (LBS.fromStrict bytes)
 
-peopleGet :: Api es => Action es ()
-peopleGet = do
+devicesGet :: Api es => Action es ()
+devicesGet = do
   days <- numberParam "days" (7 :: Double) "days is a number"
-  people <- lift do
+  devices <- lift do
     t <- now
     listPeople (daysBefore days t) t
-  json (object ["people" .= people])
+  json (object ["devices" .= devices])
 
 -- | @days@ before @t@; none at all (0 or less) is everyone.
 daysBefore :: Double -> UTCTime -> Maybe UTCTime

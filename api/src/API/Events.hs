@@ -155,7 +155,7 @@ parseBatch now v = do
     (field "events" o >>= asList >>= keep ((<= maxBatch) . length))
   events <- traverse (parseEvent now) evs
   claim <- traverse (orRefuse "claim is a name" . asText) (field "claim" o)
-  devices <- orRefuse ("devices is a list of at most " <> tshow maxDevices <> " person hashes")
+  devices <- orRefuse ("devices is a list of at most " <> tshow maxDevices <> " device hashes")
     (maybe (Just []) (\d -> asList d >>= traverse device >>= keep ((<= maxDevices) . length)) (field "devices" o))
   pure EventBatch {events, claim, devices}
   where
@@ -254,10 +254,10 @@ data StoredEvent = StoredEvent
 
 instance ToJSON StoredEvent where
   toJSON e = object
-    [ "id" .= e.id, "person" .= e.device, "seq" .= e.seq, "ts" .= e.ts, "received" .= e.received
+    [ "id" .= e.id, "device" .= e.device, "seq" .= e.seq, "ts" .= e.ts, "received" .= e.received
     , "cmd" .= e.cmd, "run" .= e.run, "at" .= e.at, "score" .= e.score ]
 
--- | A device as the bot's @!people@ and the sync see it (a people row with
+-- | A device as the bot's @!devices@ and the sync see it (a devices row with
 -- what its events say).
 data DeviceRow = DeviceRow
   { device    :: Device
@@ -279,11 +279,11 @@ data DeviceRow = DeviceRow
 
 instance ToJSON DeviceRow where
   toJSON p = object
-    [ "person" .= p.device, "first" .= p.first, "last" .= p.last, "n" .= p.n, "runs" .= p.runs
+    [ "device" .= p.device, "first" .= p.first, "last" .= p.last, "n" .= p.n, "runs" .= p.runs
     , "hidden" .= p.hidden, "note" .= p.note, "rider" .= p.rider, "claim" .= p.claim, "refused" .= p.refused
     , "vouched_by" .= p.vouchedBy, "claimed" .= p.claimed, "why" .= p.why, "changed" .= p.changed ]
 
--- | What a room admin can do to a device (the bot's people command).
+-- | What a room admin can do to a device (the bot's devices command).
 data PeopleAction = Hide | Unhide | Link | Unlink | Refuse | Forget
   deriving stock (Eq, Show, Enum, Bounded)
 

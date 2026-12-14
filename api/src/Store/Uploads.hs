@@ -47,12 +47,12 @@ acceptUpload c who uid req now = do
     at = hstIso now
     store r q
       | q.trial = execute c
-          "INSERT OR IGNORE INTO uploads(id, person, rider, received, name, foil, board, state, source, finished, report)\
+          "INSERT OR IGNORE INTO uploads(id, device, rider, received, name, foil, board, state, source, finished, report)\
           \ VALUES (?, ?, ?, ?, ?, ?, ?, 'failed', ?, ?, ?)"
           [ toField uid, toField who, toField r, toField at, toField q.name, toField q.foil, toField q.board
           , toField q.source, toField at, toField (jsonText (A.object ["why" A..= ("trial runs are no longer kept" :: Text)])) ]
       | otherwise = execute c
-          "INSERT OR IGNORE INTO uploads(id, person, rider, received, name, foil, board, gpx, state, source)\
+          "INSERT OR IGNORE INTO uploads(id, device, rider, received, name, foil, board, gpx, state, source)\
           \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)"
           [ toField uid, toField who, toField r, toField at, toField q.name, toField q.foil, toField q.board
           , toField q.gpx, toField q.source ]
@@ -125,7 +125,7 @@ uploadRow c uid = fmap rowOf <$> queryOne c (selectRow <> " WHERE id = ?") [toFi
 -- | A device's latest uploads: its own and, linked, its rider's.
 uploadsOf :: Conn -> Device -> Maybe Rider -> Int -> IO [UploadRow]
 uploadsOf c who rider n = map rowOf <$> query c
-  (selectRow <> " WHERE person = ? OR (? IS NOT NULL AND rider = ?) ORDER BY received DESC LIMIT ?")
+  (selectRow <> " WHERE device = ? OR (? IS NOT NULL AND rider = ?) ORDER BY received DESC LIMIT ?")
   [toField who, toField rider, toField rider, toField n]
 
 uploadGpx :: Conn -> Text -> IO (Maybe ByteString)
@@ -140,14 +140,14 @@ openUploads c = map rowOf <$> query c
 -- | Every column but the GPX.
 selectRow :: Text
 selectRow =
-  "SELECT id, person, rider, received, name, foil, board, state, source, taken, finished, report,\
+  "SELECT id, device, rider, received, name, foil, board, state, source, taken, finished, report,\
   \ gear_seq, gear_done, gear_error FROM uploads"
 
 rowOf :: Row -> UploadRow
 rowOf r =
   UploadRow
     { id = col "id" r
-    , device = col "person" r
+    , device = col "device" r
     , rider = col "rider" r
     , received = col "received" r
     , name = col "name" r
