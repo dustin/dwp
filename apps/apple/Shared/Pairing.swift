@@ -59,7 +59,7 @@ final class Pairing: NSObject, WCSessionDelegate {
         let s = WCSession.default
         guard WCSession.isSupported(), s.activationState == .activated else { return }
         var ctx: [String: Any] = [:]
-        if let id = Identity.load()?.person { ctx["device"] = id }
+        if let id = Identity.load()?.device { ctx["device"] = id }
         if Recorder.shared.phase == .running, let h = Recorder.shared.record?.header {
             ctx["recording"] = h.session
             ctx["live"] = h.live

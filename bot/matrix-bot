@@ -1176,7 +1176,7 @@ class Bot:
         them; nothing is polled."""
         self.requests = app_people.Requests(os.path.join(self.args.state_dir, "link-requests.json"))
         self.api_lock = threading.RLock()  # the requests, between the API thread and the room's
-        handlers = {"person": self.on_person,
+        handlers = {"device": self.on_device,
                     "live": lambda msg: self.starts.on(msg, lambda content: self.broadcast(content, "live"))}
         self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
         self.api = api_link.ApiLink(host, port, self.args.state_dir, handlers, log=log)
@@ -1190,10 +1190,10 @@ class Bot:
         self.api.handlers.update(handlers)
         self.api.start()
 
-    def on_person(self, msg):
+    def on_device(self, msg):
         room = self.rooms[0]
         with self.api_lock:
-            self.requests.on_person(msg["person"], lambda text: self.mx.notice(room, text),
+            self.requests.on_device(msg["device"], lambda text: self.mx.notice(room, text),
                                     lambda mid, text: self.mx.edit(room, mid, text))
 
     def expire_requests(self):

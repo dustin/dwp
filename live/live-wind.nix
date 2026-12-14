@@ -55,7 +55,7 @@ in
     api = mkOption {
       type = types.nullOr types.str;
       default = null;
-      description = "dwp-api's URL, for the people counts (GET /public/runs; dwp-api.nix sets it).";
+      description = "dwp-api's URL, for the run counts (GET /public/runs; dwp-api.nix sets it).";
     };
     extraPath = mkOption {
       type = types.listOf types.package;

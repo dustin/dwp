@@ -9,7 +9,7 @@ go back on dwp/bot/<kind> through the link's outbox.
     link = ApiLink(host, port, state_dir, handlers, log).start()
     link.command("upload", {"upload": uid, "state": "importing"})
 
-handlers maps a kind (person, upload, export, live) to a function of the
+handlers maps a kind (device, upload, export, live) to a function of the
 message; results go to the command's on_result. A handler that raises is logged and the message dropped:
 dwp-api resends whatever is still open when it restarts, and when the bot
 says hello, which it does on every connect: the broker only keeps what

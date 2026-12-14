@@ -146,7 +146,7 @@ in
       Install.WantedBy = [ "default.target" ];
     };
 
-    # live-wind asks it for the people counts (GET /public/runs).
+    # live-wind asks it for the run counts (GET /public/runs).
     services.dwp-live-wind.api = lib.mkDefault "http://${cfg.listen}";
 
     systemd.user.services.dwp-api-backup = lib.mkIf (cfg.backupDest != null) {

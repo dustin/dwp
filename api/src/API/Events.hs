@@ -257,7 +257,7 @@ instance ToJSON StoredEvent where
     [ "id" .= e.id, "device" .= e.device, "seq" .= e.seq, "ts" .= e.ts, "received" .= e.received
     , "cmd" .= e.cmd, "run" .= e.run, "at" .= e.at, "score" .= e.score ]
 
--- | A device as the bot's @!devices@ and the sync see it (a devices row with
+-- | A device as the bot's @!people@ and the sync see it (a devices row with
 -- what its events say).
 data DeviceRow = DeviceRow
   { device    :: Device

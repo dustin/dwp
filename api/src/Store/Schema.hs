@@ -76,7 +76,7 @@ tables =
   , "  UNIQUE(device, seq)"
   , ");"
   , "CREATE INDEX IF NOT EXISTS events_run ON events(run);"
-  , "CREATE TABLE IF NOT EXISTS devices(       -- what we know about a device (the bot's !devices)"
+  , "CREATE TABLE IF NOT EXISTS devices(       -- what we know about a device (the bot's !people)"
   , "  device TEXT PRIMARY KEY,"
   , "  hidden INTEGER NOT NULL DEFAULT 0,     -- 1: left out of the public counts"
   , "  note TEXT,"

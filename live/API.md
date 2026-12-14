@@ -40,7 +40,7 @@ Rider and escort shapes are in `api/src/API/Live.hs` and `api/src/Live/Feed.hs`.
 
 Every request is `POST` with a JSON body holding `key` (the device's Ed25519
 public key, base64) and an `X-Signature` header: the signature of the exact
-body bytes. A device is known by `person = sha256(key)[:32]`. Any device may
+body bytes. A device is known by `device = sha256(key)[:32]`. Any device may
 call; calls marked *linked* need the device linked to a rider (the bot's
 link), and an unlinked device's request is refused with 400 `not linked`,
 which apps hold and resend once linked.
@@ -79,9 +79,9 @@ passes `/backend`. Only for data too big or too bulky for MQTT messages.
 
 | Route | Caller | Returns |
 |-------|--------|---------|
-| `GET /backend/sync?events=N&health=M&limit=L` | `db/run-events-sync` on pitrick | `{events, workouts, people, limit}`: up to `limit` events after id N and workouts' health extras after seq M, oldest first, plus every device something was said about (small, sent whole). Ask again from the last id and seq until both lists are short |
+| `GET /backend/sync?events=N&health=M&limit=L` | `db/run-events-sync` on pitrick | `{events, workouts, devices, limit}`: up to `limit` events after id N and workouts' health extras after seq M, oldest first, plus every device something was said about (small, sent whole). Ask again from the last id and seq until both lists are short |
 | `GET /backend/uploads/<id>/gpx` | bot import | the GPX file |
-| `GET /backend/people?days=N` | bot `!people` | `{people: [...]}`, devices with events or changes in the last N days |
+| `GET /backend/devices?days=N` | bot `!people` | `{devices: [...]}`, devices with events or changes in the last N days |
 | `POST /backend/live/replay` | `dwp-live-replay` | `{last}`; replay batches into the live feed |
 
 ## MQTT: the bot
@@ -102,8 +102,8 @@ with gear pending, exports not finished). Shapes are in `api/src/API/Bus.hs`.
 
 | Kind | Body | Bot does |
 |------|------|----------|
-| `person` | `{id, person: {person, claim, claimed, rider, refused, why, hidden, note, n, last, ...}}` | posts a new claim in the main room; edits it once linked, refused or expired |
-| `upload` | `{id, upload: {id, person, rider, name, foil, board, state, taken, report, seq, done, run}}` | queued: takes it (`importing`), fetches the GPX, imports, reports `done`/`failed`. done with `seq > done`: puts the new gear on the run |
+| `device` | `{id, device: {device, claim, claimed, rider, refused, why, hidden, note, n, last, ...}}` | posts a new claim in the main room; edits it once linked, refused or expired |
+| `upload` | `{id, upload: {id, device, rider, name, foil, board, state, taken, report, seq, done, run}}` | queued: takes it (`importing`), fetches the GPX, imports, reports `done`/`failed`. done with `seq > done`: puts the new gear on the run |
 | `export` | `{id, export: {id, rider, state, requested, taken}}` | queued: takes it (`building`), builds, reports |
 | `live` | `{id, event: started|ended|quiet|message, session, rider, spot, started, last, ended, km, replay, message?}` | posts to rooms with live on |
 | `result` | `{id, re, ok, why?, value?}` | answers the admin who sent command `re` |
@@ -115,13 +115,13 @@ item's new state message.
 
 | Kind | Body |
 |------|------|
-| `people` | `{id, person (4+ chars of the hash), action: link|unlink|hide|unhide|refuse|forget, rider?, note?}` |
+| `devices` | `{id, device (4+ chars of the hash), action: link|unlink|hide|unhide|refuse|forget, rider?, note?}` |
 | `upload` | `{id, upload, state: importing|done|failed, report?}` or `{id, upload, gear: seq, why?}` |
 | `export` | `{id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}` |
 | `hello` | `{id}`: sent by the bot on every connect; dwp-api sends everything still open again, as at its startup. The broker's session only holds what came after the bot's first subscribe, so this covers a bot that was never (or no longer) subscribed. |
 
 The bot's only HTTP left is on demand, never polling: `GET
-/backend/uploads/<id>/gpx` for an import, and `GET /backend/people` for
+/backend/uploads/<id>/gpx` for an import, and `GET /backend/devices` for
 `!people`.
 
 ## Inside dwp-api, no route

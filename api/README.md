@@ -18,7 +18,7 @@ the apps match some) and a store module (`Store.*`: its SQL).
 | `API.Units` | What the plain numbers mean: `Timestamp` (epoch seconds), `Latitude`, `Longitude`, `Speed` |
 | `API.Time` | ISO times as the database keeps them, and Hawaiʻi days |
 | `API.Check` | Reading a JSON body field by field, as the first server did |
-| `API.Signed` | Ed25519 check of a signed `/app` POST, and the device id (person) from its key |
+| `API.Signed` | Ed25519 check of a signed `/app` POST, and the device id from its key |
 | `API.Events`, `API.Uploads`, `API.Exports`, `API.Health`, `API.Push`, `API.Live` | Each part's requests, checks and rows |
 | `API.State` | The device's state on every `/app` reply |
 | `API.Counts` | Today's runs as everyone sees them (`/public/runs`, for the watch files) |

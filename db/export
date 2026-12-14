@@ -90,7 +90,7 @@ TABLES = [
     ("app_devices", "select * from dwp.main.rider_devices where rider = {r}"),
     ("app_events", """
         select e.* from dwp.main.run_events e
-        where e.person in (select person from dwp.main.rider_devices where rider = {r})
+        where e.device in (select device from dwp.main.rider_devices where rider = {r})
         order by e.id"""),
 ]
 

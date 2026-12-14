@@ -12,7 +12,7 @@ changed after its max(seq), a page at a time until both come back short.
 Events are inserted (an id the database already has is skipped, so it's
 safe to rerun and catches up after any gap; the log on aws1 is never pruned,
 so a restored database just pulls again), workouts replace their row in
-run_health, and rider_devices is replaced with dwp-api's people (linked
+run_health, and rider_devices is replaced with dwp-api's devices (linked
 riders, claims, hidden). It never creates or changes tables: run_events,
 rider_devices and run_health must already exist (schema.sql). Run it with
 the conditions job.
@@ -29,12 +29,12 @@ from dwp_publish import duckdb, temp_table  # noqa: E402
 
 API = os.environ.get("DWP_API", "").rstrip("/")
 PAGE = 1000
-COLS = [("id", "BIGINT"), ("person", "VARCHAR"), ("seq", "BIGINT"), ("ts", "TIMESTAMPTZ"),
+COLS = [("id", "BIGINT"), ("device", "VARCHAR"), ("seq", "BIGINT"), ("ts", "TIMESTAMPTZ"),
         ("received", "TIMESTAMPTZ"), ("cmd", "VARCHAR"), ("run", "VARCHAR"), ("day", "DATE"),
         ("spot", "VARCHAR"), ("hour", "INTEGER"), ("start_at", "VARCHAR"), ("score", "INTEGER")]
 
 
-DEVICE_COLS = [("person", "VARCHAR"), ("rider", "VARCHAR"), ("claim", "VARCHAR"), ("refused", "VARCHAR"),
+DEVICE_COLS = [("device", "VARCHAR"), ("rider", "VARCHAR"), ("claim", "VARCHAR"), ("refused", "VARCHAR"),
                ("hidden", "BOOLEAN"), ("note", "VARCHAR"), ("changed", "TIMESTAMPTZ"),
                ("vouched_by", "VARCHAR")]
 
@@ -45,10 +45,10 @@ def get(path, token):
         return json.load(r)
 
 
-def save_devices(people):
-    rows = [(p["person"], p["rider"], p["claim"], p["refused"], bool(p["hidden"]), p["note"], p["changed"],
+def save_devices(devices):
+    rows = [(p["device"], p["rider"], p["claim"], p["refused"], bool(p["hidden"]), p["note"], p["changed"],
              p.get("vouched_by"))
-            for p in people if p["changed"]]  # only those with something said about them
+            for p in devices if p["changed"]]  # only those with something said about them
     duckdb((temp_table("new_devices", DEVICE_COLS, rows) if rows else "") + """
         begin transaction;
         delete from rider_devices;
@@ -88,7 +88,7 @@ def save_health(workouts):
 
 def row(e):
     day, spot, hour = e["run"].split("/")
-    return (e["id"], e["person"], e["seq"], e["ts"], e["received"], e["cmd"], e["run"],
+    return (e["id"], e["device"], e["seq"], e["ts"], e["received"], e["cmd"], e["run"],
             day, spot, int(hour), e["at"], e["score"])
 
 
@@ -119,7 +119,7 @@ def main():
             n_health += len(got["workouts"])
         if len(got["events"]) < got["limit"] and len(got["workouts"]) < got["limit"]:
             break
-    devices = save_devices(got["people"])
+    devices = save_devices(got["devices"])
     print(f"run-events-sync: {n_events} new events, up to id {last}; {devices} devices; "
           f"{n_health} workouts' health extras")
 

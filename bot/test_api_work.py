@@ -14,7 +14,7 @@ import phone_uploads  # noqa: E402
 
 
 def upload(state, **kw):
-    return {"id": "x", "upload": {"id": "u1", "person": "p", "rider": "dustin", "name": "r.gpx", "foil": "F4",
+    return {"id": "x", "upload": {"id": "u1", "device": "p", "rider": "dustin", "name": "r.gpx", "foil": "F4",
                                   "board": "Gator", "state": state, "taken": None, "report": None, "seq": 0,
                                   "done": 0, "run": None, **kw}}
 
@@ -86,28 +86,28 @@ class RequestsTest(Work):
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
         edits = []
         post = lambda text: self.posts.append(text) or f"$m{len(self.posts)}"  # noqa: E731
-        p = {"person": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00", "n": 3,
+        p = {"device": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00", "n": 3,
              "last": None, "rider": None}
-        r.on_person(p, post, lambda mid, t: edits.append((mid, t)))
-        r.on_person(p, post, lambda mid, t: edits.append((mid, t)))
+        r.on_device(p, post, lambda mid, t: edits.append((mid, t)))
+        r.on_device(p, post, lambda mid, t: edits.append((mid, t)))
         self.assertEqual(len(self.posts), 1)
         self.assertEqual(r.link("$m1", "walter", "@d", self.command), "✅ abcdef01 is walter.")
-        self.assertEqual(self.commands, [("people", {"person": "abcdef0123", "action": "link", "rider": "walter"})])
-        r.on_person({**p, "claim": None, "rider": "walter"}, post, lambda mid, t: edits.append((mid, t)))
+        self.assertEqual(self.commands, [("devices", {"device": "abcdef0123", "action": "link", "rider": "walter"})])
+        r.on_device({**p, "claim": None, "rider": "walter"}, post, lambda mid, t: edits.append((mid, t)))
         self.assertEqual(edits, [("$m1", "📱 Device abcdef01 asked to be walter. ✅ Linked to walter by @d.")])
         self.assertEqual(r.open, {})
 
     def test_forgotten(self):
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
-        r.open["$m"] = {"person": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}
+        r.open["$m"] = {"device": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}
         edits = []
-        r.on_person({"person": "abcdef0123", "n": 0, "claim": None, "refused": None, "rider": None},
+        r.on_device({"device": "abcdef0123", "n": 0, "claim": None, "refused": None, "rider": None},
                     lambda t: None, lambda mid, t: edits.append((mid, t)))
         self.assertEqual((edits, r.open), ([("$m", "📱 Device abcdef01 asked to be walter. 🗑 Forgotten.")], {}))
 
     def test_expires(self):
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
-        r.open["$m"] = {"person": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}
+        r.open["$m"] = {"device": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}
         edits = []
         r.expire(lambda mid, t: edits.append(mid), now=1_000_000_000)
         self.assertEqual(edits, [])

@@ -380,11 +380,11 @@ CREATE TABLE publish_manifest(
 -- The watch and phone apps' run plans and ratings (live/run_events.py),
 -- copied from dwp-api's SQLite log on aws1 by db/run-events-sync. One row
 -- per event as the server stored it; id is the log's order (the sync reads
--- after max(id)). person is a hash of the device's key, not a rider.
+-- after max(id)). device is a hash of the device's key, not a rider.
 -- run is "YYYY-MM-DD/<spot>/HH" (HST day, spot, start hour).
 CREATE TABLE run_events(
   id BIGINT PRIMARY KEY,
-  person VARCHAR,
+  device VARCHAR,
   seq BIGINT,      -- the device's own counter; the highest wins
   ts TIMESTAMP WITH TIME ZONE,        -- when the device made it
   received TIMESTAMP WITH TIME ZONE,  -- when the server stored it
@@ -397,13 +397,13 @@ CREATE TABLE run_events(
   score INTEGER    -- rate: 0-10
 );
 
--- The apps' people (devices) as dwp-api knows them, replaced on each
+-- The apps' devices as dwp-api knows them, replaced on each
 -- db/run-events-sync: the rider a device is linked to (the bot's !link; a
 -- rider's devices count once), a name it claimed and is waiting on, and
 -- whether it's hidden from the public counts (!hide). Join run_events on
--- person for a rider's plans and ratings.
+-- device for a rider's plans and ratings.
 CREATE TABLE rider_devices(
-  person VARCHAR PRIMARY KEY,
+  device VARCHAR PRIMARY KEY,
   rider VARCHAR,    -- riders.rider, once linked
   claim VARCHAR,    -- the name the app asked for, until linked or refused
   refused VARCHAR,  -- a claim that was turned down
@@ -447,14 +447,14 @@ JOIN run_health h ON h.rider = l.rider
 QUALIFY row_number() OVER (PARTITION BY l.id ORDER BY
   least(epoch(h.end_ts), l.ts + l.duration_sec) - greatest(epoch(h.start_ts), l.ts) DESC, h.workout) = 1;
 
--- Each person's latest state per run: plan (going/not-going), outcome
+-- Each device's latest state per run: plan (going/not-going), outcome
 -- (went/didnt-go) and rating, as the apps' counts see them. A latest
 -- clear-outcome / clear-rate means they took it back: nothing of that kind.
 CREATE VIEW run_event_state AS (
   SELECT * EXCLUDE (rn) FROM (
     SELECT *, CASE WHEN cmd IN ('going', 'not-going') THEN 'plan'
                    WHEN cmd IN ('went', 'didnt-go', 'clear-outcome') THEN 'outcome' ELSE 'rate' END AS kind,
-           row_number() OVER (PARTITION BY person, run,
+           row_number() OVER (PARTITION BY device, run,
              CASE WHEN cmd IN ('going', 'not-going') THEN 'plan'
                   WHEN cmd IN ('went', 'didnt-go', 'clear-outcome') THEN 'outcome' ELSE 'rate' END
              ORDER BY seq DESC) AS rn

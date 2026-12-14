@@ -4,15 +4,15 @@ device to a rider, hiding one from the public counts.
 
     !people [days]               people with events or changes in the last
                                  days (default 7)
-    !link <person> <rider>       this device is that rider (approves a claim)
-    !unlink <person>
-    !refuse <person>             turn down the name it claimed
-    !hide <person> [note]        leave it out of the counts everyone sees
-    !unhide <person>
-    !forget <person>             start the device again: no name, claim
+    !link <device> <rider>       this device is that rider (approves a claim)
+    !unlink <device>
+    !refuse <device>             turn down the name it claimed
+    !hide <device> [note]        leave it out of the counts everyone sees
+    !unhide <device>
+    !forget <device>             start the device again: no name, claim
                                  or notifications (its events stay)
 
-<person> is 4 or more characters of the hash !people shows.
+<device> is 4 or more characters of the hash !people shows.
 
 Link requests (Requests): each name an app claims is posted to the main
 room as its own message. A room admin replies with a rider to link it,
@@ -20,7 +20,7 @@ room as its own message. A room admin replies with a rider to link it,
 👎 to refuse it. Adding a new rider asks once more (a ✅ on the bot's ➕
 question); requests expire after 24 h. The message is edited to say how it
 ended. Claims arrive, and links and refusals go, over MQTT (api_link.py);
-!people reads GET /backend/people, which needs DWP_API_TOKEN_FILE (dwp-api's
+!people reads GET /backend/devices, which needs DWP_API_TOKEN_FILE (dwp-api's
 bearer token); DWP_API is the server (default https://api.downwind.pro).
 """
 
@@ -34,9 +34,9 @@ from datetime import datetime, timedelta
 
 API = os.environ.get("DWP_API", "https://api.downwind.pro").rstrip("/")
 ACTIONS = {"!link": "link", "!unlink": "unlink", "!refuse": "refuse", "!hide": "hide", "!unhide": "unhide", "!forget": "forget"}
-USAGE = {"link": "!link <person> <rider>", "unlink": "!unlink <person>", "refuse": "!refuse <person>",
-         "hide": "!hide <person> [note]", "unhide": "!unhide <person>",
-         "forget": "!forget <person>"}
+USAGE = {"link": "!link <device> <rider>", "unlink": "!unlink <device>", "refuse": "!refuse <device>",
+         "hide": "!hide <device> [note]", "unhide": "!unhide <device>",
+         "forget": "!forget <device>"}
 
 
 class Trouble(Exception):
@@ -64,8 +64,8 @@ def _call(path, body=None):
 
 
 def describe(p):
-    """One line about a person."""
-    bits = [p["person"][:8]]
+    """One line about a device."""
+    bits = [p["device"][:8]]
     if p.get("rider"):
         bits.append(f"is {p['rider']}" + (f" (watch of {p['vouched_by'][:8]})" if p.get("vouched_by") else ""))
     elif p.get("vouched_by"):
@@ -91,7 +91,7 @@ def people_text(words):
         days = float(words[0]) if words else 7
     except ValueError:
         return "!people takes a number of days, like !people 30"
-    people = _call(f"/backend/people?days={days:g}")["people"]
+    people = _call(f"/backend/devices?days={days:g}")["devices"]
     if not people:
         return f"Nobody in the apps in the last {days:g} days."
     return "\n".join(describe(p) for p in people)
@@ -102,8 +102,8 @@ def change_text(cmd, words, riders, send, reply):
     dwp-api, and reply(text) once it answers. Returns a reply now, or None."""
     action = ACTIONS[cmd]
     if not words or (action == "link" and len(words) != 2) or (action not in ("link", "hide") and len(words) != 1):
-        return f"Use {USAGE[action]} (the person is 4+ characters of a hash from !people)."
-    body = {"person": words[0], "action": action}
+        return f"Use {USAGE[action]} (the device is 4+ characters of a hash from !people)."
+    body = {"device": words[0], "action": action}
     if action == "link":
         rider = words[1].lower()
         if rider not in riders:
@@ -117,10 +117,10 @@ def change_text(cmd, words, riders, send, reply):
 
     def answered(r):
         if r.get("ok"):
-            reply(f"✅ {r['value']['person'][:8]} {done}; the apps catch up within a minute.")
+            reply(f"✅ {r['value']['device'][:8]} {done}; the apps catch up within a minute.")
         else:
             reply(f"❌ {r.get('why')}")
-    send("people", body, answered)
+    send("devices", body, answered)
     return None
 
 
@@ -157,7 +157,7 @@ def request_text(p):
     except (KeyError, TypeError, ValueError):
         pass
     seen = f"{p['n']} events" + (f", last {_clock(p['last'])}" if p.get("last") else "") if p.get("n") else "no events yet"
-    return (f"📱 Device {p['person'][:8]} asks to be {p['claim']} ({seen}). "
+    return (f"📱 Device {p['device'][:8]} asks to be {p['claim']} ({seen}). "
             "✅ to accept that name, reply with a rider to link it to, "
             "\"new <name>\" to add them under another name, or 👎 to refuse."
             + (f" Expires {expires}." if expires else ""))
@@ -165,7 +165,7 @@ def request_text(p):
 
 def outcome_text(req, p, by=None):
     """The request message once it's settled; None while it's still open."""
-    head = f"📱 Device {req['person'][:8]} asked to be {req['claim']}"
+    head = f"📱 Device {req['device'][:8]} asked to be {req['claim']}"
     if p is None:
         return f"{head}. It's gone from the server."
     if p.get("claim") and p.get("claimed") == req["claimed"]:
@@ -182,7 +182,7 @@ def outcome_text(req, p, by=None):
 
 
 class Requests:
-    """The open link requests: {message id: {person, claim, claimed}}, and
+    """The open link requests: {message id: {device, claim, claimed}}, and
     new-rider questions waiting for a second ✅: {message id: {req, name}},
     kept in a state file so a restart doesn't post them again."""
 
@@ -193,8 +193,10 @@ class Requests:
                 state = json.load(f)
         except (OSError, ValueError):
             state = {}
-        self.open = state.get("open", {})
-        self.confirms = state.get("confirms", {})
+        # A state file written before the device rename names the key
+        # "person"; those requests are dropped rather than crash a handler.
+        self.open = {m: r for m, r in state.get("open", {}).items() if "device" in r}
+        self.confirms = {q: c for q, c in state.get("confirms", {}).items() if c.get("req") in self.open}
 
     def save(self):
         tmp = self.path + ".tmp"
@@ -202,23 +204,23 @@ class Requests:
             json.dump({"open": self.open, "confirms": self.confirms}, f)
         os.replace(tmp, self.path)
 
-    def on_person(self, p, post, edit):
-        """A person as dwp-api now has it (its person message): post a new
+    def on_device(self, p, post, edit):
+        """A device as dwp-api now has it (its device message): post a new
         claim, settle a request it answers. post(text) returns the message
         id, edit(message id, text) rewrites it."""
         for mid, req in list(self.open.items()):
-            if req["person"] != p["person"]:
+            if req["device"] != p["device"]:
                 continue
             text = outcome_text(req, p, req.get("by"))
             if text:
                 edit(mid, text)
                 del self.open[mid]
         self.confirms = {q: c for q, c in self.confirms.items() if c["req"] in self.open}
-        asked = {(r["person"], r["claimed"]) for r in self.open.values()}
-        if p.get("claim") and (p["person"], p["claimed"]) not in asked:
+        asked = {(r["device"], r["claimed"]) for r in self.open.values()}
+        if p.get("claim") and (p["device"], p["claimed"]) not in asked:
             mid = post(request_text(p))
             if mid:
-                self.open[mid] = {"person": p["person"], "claim": p["claim"], "claimed": p["claimed"]}
+                self.open[mid] = {"device": p["device"], "claim": p["claim"], "claimed": p["claimed"]}
         self.save()
 
     def expire(self, edit, now=None):
@@ -231,7 +233,7 @@ class Requests:
             except (KeyError, TypeError, ValueError):
                 ends = 0
             if ends <= now:
-                edit(mid, f"📱 Device {req['person'][:8]} asked to be {req['claim']}. ⌛ Expired: "
+                edit(mid, f"📱 Device {req['device'][:8]} asked to be {req['claim']}. ⌛ Expired: "
                           "nobody answered in 24 h.")
                 del self.open[mid]
         self.confirms = {q: c for q, c in self.confirms.items() if c["req"] in self.open}
@@ -258,7 +260,7 @@ class Requests:
     def ask_new(self, mid, name, post):
         """Ask before adding a rider: post(text) returns the question's id."""
         qid = post(f"➕ {name} isn't a rider yet. ✅ this to add {name} as a new rider and link "
-                   f"device {self.open[mid]['person'][:8]} to them, 👎 to drop it.")
+                   f"device {self.open[mid]['device'][:8]} to them, 👎 to drop it.")
         if qid:
             self.confirms[qid] = {"req": mid, "name": name}
             self.save()
@@ -267,7 +269,7 @@ class Requests:
         """Link request mid's device to rider name, adding the rider first
         when add_rider is given (it returns an error string or None).
         send(kind, body) sends dwp-api the command; the request is settled
-        by the person message that follows. Returns the bot's reply."""
+        by the device message that follows. Returns the bot's reply."""
         req = self.open[mid]
         note = ""
         if add_rider:
@@ -275,14 +277,14 @@ class Requests:
             if trouble:
                 return f"❌ couldn't add {name}: {trouble}"
             note = f" Their page is {name}.downwind.pro after the next publish."
-        send("people", {"person": req["person"], "action": "link", "rider": name})
+        send("devices", {"device": req["device"], "action": "link", "rider": name})
         req["by"] = sender
         self.save()
-        return f"✅ {req['person'][:8]} is {name}." + note
+        return f"✅ {req['device'][:8]} is {name}." + note
 
     def deny(self, mid, sender, send):
         req = self.open[mid]
-        send("people", {"person": req["person"], "action": "refuse"})
+        send("devices", {"device": req["device"], "action": "refuse"})
         req["by"] = sender
         self.save()
         return None

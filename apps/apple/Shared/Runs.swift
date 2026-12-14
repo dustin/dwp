@@ -53,7 +53,7 @@ final class Runs: ObservableObject {
     }
 
     /// This device's id as the bot's !people shows it.
-    var deviceId: String? { Identity.load()?.person }
+    var deviceId: String? { Identity.load()?.device }
 
     /// Going at `at` today. Moving to another hour moves the run, so the
     /// old one gets a not-going.
@@ -181,7 +181,7 @@ struct Identity {
 
     var publicKey: String { key.publicKey.rawRepresentation.base64EncodedString() }
     /// dwp-api's name for this key: sha256 of it, hex, first 32.
-    var person: String {
+    var device: String {
         String(SHA256.hash(data: key.publicKey.rawRepresentation).map { String(format: "%02x", $0) }.joined().prefix(32))
     }
 
