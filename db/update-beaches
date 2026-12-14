@@ -42,6 +42,7 @@ Run it from db's nix dev shell, like add-run.
 
 import argparse
 import os
+import re
 import sys
 
 sys.dont_write_bytecode = True
@@ -73,13 +74,15 @@ def plan(marks, region, relabel):
                (select count(*) from dwlist l where l.start_pos = b.id or l.end_pos = b.id) as runs
         from beaches b;""", json_out=True)
 
+    for x in new + old:
+        x["k"] = same_shape_key(x["g"])
     by_name = {o["name"]: o for o in old}
     gone = {o["name"]: o for o in old if o["name"] not in {n["name"] for n in new}}
     adds, changes = [], []
     for n in new:
         o = by_name.get(n["name"])
         if o is None:
-            o = next((g for g in gone.values() if g["g"] == n["g"]), None)
+            o = next((g for g in gone.values() if g["k"] == n["k"]), None)
             if o is not None:
                 del gone[o["name"]]
         if o is None:
@@ -87,13 +90,26 @@ def plan(marks, region, relabel):
             adds.append(dict(name=n["name"], g=n["g"], region=r if has_region else None))
             continue
         r = (n["folder"] or o["region"]) if has_region else None
-        if o["name"] != n["name"] or o["g"] != n["g"] or r != o["region"]:
-            changes.append(dict(id=o["id"], name=n["name"], old=o["name"], g=n["g"],
-                                moved=o["g"] != n["g"], region=r, old_region=o["region"]))
+        moved = o["k"] != n["k"]
+        if o["name"] != n["name"] or moved or r != o["region"]:
+            changes.append(dict(id=o["id"], name=n["name"], old=o["name"],
+                                g=n["g"] if moved else o["g"],
+                                moved=moved, region=r, old_region=o["region"]))
     deletes = [o for o in gone.values() if not o["runs"]]
     kept = [o for o in gone.values() if o["runs"]]
     runs = relabels(kml, [k["name"] for k in kept]) if relabel else []
     return has_region, adds, changes, deletes, kept, runs
+
+
+NUM = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+
+
+def same_shape_key(g):
+    """WKT with every coordinate rounded to 6 decimals (about 10 cm), for
+    telling whether a shape really changed: Google Earth exports
+    coordinates to ~16 digits, My Maps to fewer, so the same beach from
+    another source isn't a new shape."""
+    return NUM.sub(lambda m: f"{round(float(m.group()), 6):.6f}", g)
 
 
 def kml_table(marks):
