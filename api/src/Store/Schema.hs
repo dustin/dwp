@@ -65,7 +65,7 @@ tables =
   , "  received TEXT NOT NULL,"
   , "  name TEXT NOT NULL,                    -- the file's name"
   , "  foil TEXT NOT NULL,                    -- as picked in the app; \"new <name>\" for a new one,"
-  , "                                         -- \"unspecified\" for none; changed by POST /v1/uploads/gear"
+  , "                                         -- \"unspecified\" for none; changed by POST /app/uploads/gear"
   , "  board TEXT,"
   , "  gpx BLOB,                              -- dropped once imported"
   , "  state TEXT NOT NULL,                   -- queued, importing, done, failed (old rows: trial)"
