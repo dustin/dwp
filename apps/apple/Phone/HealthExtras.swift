@@ -138,7 +138,7 @@ final class HealthExtras: ObservableObject {
         }
         let recentStart = Date().addingTimeInterval(-Self.lookback)
         let recent = await workouts(from: recentStart, to: nil)  // newest first
-        let latest = recent.first.flatMap { $0.endDate > Date().addingTimeInterval(-Self.fresh) ? $0.uuid : nil }
+        let latest = recent.first(where: Self.isWater).flatMap { $0.endDate > Date().addingTimeInterval(-Self.fresh) ? $0.uuid : nil }
         guard await process(recent, windows: windows, latest: latest) else { return save() }
         log.checked = Date()
         save()
@@ -146,6 +146,7 @@ final class HealthExtras: ObservableObject {
         // Send older workouts, a batch per loop, saved as it goes.
         while var b = log.backfill {
             let older = Array(await workouts(from: b.since, to: recentStart).reversed())  // oldest first
+                .filter { Self.isWater($0) || windows.covers(start: $0.startDate, end: $0.endDate) }
             b.total = older.count
             let next = Array(older.dropFirst(b.done).prefix(Self.batch))
             if next.isEmpty {
@@ -165,7 +166,11 @@ final class HealthExtras: ObservableObject {
     private func process(_ ws: [HKWorkout], windows: RunWindows, latest: UUID?) async -> Bool {
         var changed: [Workout] = []
         for w in ws {
-            let wanted = w.uuid == latest || windows.covers(start: w.startDate, end: w.endDate)
+            // Any workout during a run goes (another workout app taking over
+            // shows that way); only water ones are listed otherwise.
+            let during = windows.covers(start: w.startDate, end: w.endDate)
+            guard Self.isWater(w) || during else { continue }
+            let wanted = w.uuid == latest || during
             // Only workouts that are sent are read further.
             let out = wanted ? await extras(w) : nil
             let hash = out.flatMap { try? JSONEncoder.sorted.encode($0) }
@@ -222,13 +227,12 @@ final class HealthExtras: ObservableObject {
         return try? JSONDecoder().decode(RunWindows.self, from: Data(contentsOf: cache))
     }
 
-    /// Water workouts that started from `from` until `to` (nil: now), newest first.
+    static func isWater(_ w: HKWorkout) -> Bool { kinds.contains(w.workoutActivityType) }
+
+    /// Workouts of any kind that started from `from` until `to` (nil: now), newest first.
     private func workouts(from: Date, to: Date?) async -> [HKWorkout] {
-        let when = HKQuery.predicateForSamples(withStart: from, end: to)
-        let water = NSCompoundPredicate(orPredicateWithSubpredicates:
-            Self.kinds.map { HKQuery.predicateForWorkouts(with: $0) })
         let q = HKSampleQueryDescriptor(
-            predicates: [.workout(NSCompoundPredicate(andPredicateWithSubpredicates: [when, water]))],
+            predicates: [.workout(HKQuery.predicateForSamples(withStart: from, end: to))],
             sortDescriptors: [SortDescriptor(\.endDate, order: .reverse)])
         return (try? await q.result(for: health)) ?? []
     }
@@ -248,6 +252,59 @@ final class HealthExtras: ObservableObject {
         var water_temp_c: Double?
         var effort: Double?
         var zones: [Zone]?
+        /// What kind of workout ("paddle", "surf", "dive", "type 52"...).
+        var activity: String?
+        /// The workout's events: pauses, resumes, segments (epoch seconds).
+        var events: [Event]?
+        /// Stretches of over a minute with no heart rate in Health, from any
+        /// source, inside the workout: [from, to] epoch seconds.
+        var hr_gaps: [[Double]]?
+    }
+
+    struct Event: Codable, Equatable {
+        var t: Double
+        var type: String
+    }
+
+    static func activity(_ t: HKWorkoutActivityType) -> String {
+        switch t {
+        case .paddleSports: return "paddle"
+        case .surfingSports: return "surf"
+        case .waterSports: return "water"
+        case .sailing: return "sail"
+        case .swimming: return "swim"
+        case .underwaterDiving: return "dive"
+        case .walking: return "walk"
+        case .running: return "run"
+        case .cycling: return "cycle"
+        case .other: return "other"
+        default: return "type \(t.rawValue)"
+        }
+    }
+
+    static func event(_ t: HKWorkoutEventType) -> String {
+        switch t {
+        case .pause: return "pause"
+        case .resume: return "resume"
+        case .lap: return "lap"
+        case .marker: return "marker"
+        case .motionPaused: return "motion paused"
+        case .motionResumed: return "motion resumed"
+        case .segment: return "segment"
+        case .pauseOrResumeRequest: return "pause or resume asked"
+        @unknown default: return "event \(t.rawValue)"
+        }
+    }
+
+    /// Over a minute with no heart rate sample inside the workout.
+    private func hrGaps(_ w: HKWorkout) async -> [[Double]] {
+        let q = HKSampleQueryDescriptor(
+            predicates: [.quantitySample(type: HKQuantityType(.heartRate),
+                                         predicate: HKQuery.predicateForSamples(withStart: w.startDate, end: w.endDate))],
+            sortDescriptors: [SortDescriptor(\.startDate)])
+        let times = ((try? await q.result(for: health)) ?? []).map { $0.startDate.timeIntervalSince1970 }
+        let edges = [w.startDate.timeIntervalSince1970] + times + [w.endDate.timeIntervalSince1970]
+        return Array(zip(edges, edges.dropFirst()).filter { $1 - $0 > 60 }.map { [$0.rounded(), $1.rounded()] }.prefix(100))
     }
 
     struct Workout: Codable, Equatable {
@@ -286,6 +343,13 @@ final class HealthExtras: ObservableObject {
                      seconds: $0.duration.rounded())
             }
         }
+        x.activity = Self.activity(w.workoutActivityType)
+        let evs = (w.workoutEvents ?? []).prefix(100).map {
+            Event(t: $0.dateInterval.start.timeIntervalSince1970.rounded(), type: Self.event($0.type))
+        }
+        x.events = evs.isEmpty ? nil : Array(evs)
+        let gaps = await hrGaps(w)
+        x.hr_gaps = gaps.isEmpty ? nil : gaps
         return Workout(id: w.uuid.uuidString, start: iso.string(from: w.startDate), end: iso.string(from: w.endDate),
                        source: Self.source(w), extras: x)
     }

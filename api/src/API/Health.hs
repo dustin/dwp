@@ -1,7 +1,8 @@
 -- | Health extras from the phone apps: what Apple
 -- Health or Health Connect knows about a workout that a GPX doesn't carry
 -- (resting heart rate, recovery, energy, water temperature, effort, heart
--- rate zones). The phone sends each recent workout's extras, and again when
+-- rate zones), and what explains a recording's gaps: the workout's kind,
+-- its events (pauses, segments) and where Health's heart rate stops. The phone sends each recent workout's extras, and again when
 -- they change; the last send wins. The dwp database matches a workout to
 -- the run it overlaps most, so nothing here knows the runs.
 module API.Health
@@ -27,7 +28,7 @@ import           Data.Time         (NominalDiffTime, UTCTime, ZonedTime,
                                     addUTCTime, nominalDay, zonedTimeToUTC)
 
 maxBody, maxWorkouts :: Int
-maxBody = 64 * 1024
+maxBody = 256 * 1024
 maxWorkouts = 50
 
 -- | Workouts older than this are refused.
@@ -74,7 +75,12 @@ extrasOf v = do
   x <- orRefuse "extras is an object" (v >>= asObject)
   nums <- traverse (\(k, lo, hi) -> fmap (k,) <$> number lo hi k (field k x)) numbers
   zones <- traverse zonesOf (field "zones" x)
-  pure (KM.fromList [(K.fromText k, val) | (k, val) <- catMaybes nums <> maybe [] (\z -> [("zones", z)]) zones])
+  activity <- traverse (orRefuse "activity is a name" . (asText >=> keep (\a -> not (T.null a) && T.length a <= 40))) (field "activity" x)
+  events <- traverse eventsOf (field "events" x)
+  gaps <- traverse gapsOf (field "hr_gaps" x)
+  pure (KM.fromList [ (K.fromText k, val)
+                    | (k, val) <- catMaybes nums
+                        <> catMaybes [("zones",) <$> zones, ("activity",) . String <$> activity, ("events",) <$> events, ("hr_gaps",) <$> gaps] ])
   where
     numbers =
       [ ("resting_hr", 20, 150), ("hr_recovery", -50, 150), ("active_kcal", 0, 20000)
@@ -92,6 +98,34 @@ zonesOf v = do
       upper <- number 20 250 "a zone's upper" (field "upper" z)
       seconds <- number 0 (7 * 86400) "a zone's seconds" (field "seconds" z)
       pure (object ["lower" .= lower, "upper" .= upper, "seconds" .= seconds])
+
+-- | Up to 200 workout events, each @{t, type}@: epoch seconds and a name.
+eventsOf :: Value -> Check Value
+eventsOf v = do
+  es <- orRefuse "events is a list of up to 200 events" (asList v >>= keep ((<= 200) . length))
+  Array . foldMap pure <$> traverse event es
+  where
+    event e = do
+      o <- orRefuse "an event is an object" (asObject e)
+      t <- orRefuse "an event's t is epoch seconds" (field "t" o >>= asNumber >>= keep epochOk)
+      kind <- orRefuse "an event's type is a name" (field "type" o >>= asText >>= keep (\k -> not (T.null k) && T.length k <= 40))
+      pure (object ["t" .= t, "type" .= kind])
+
+-- | Up to 200 heart rate gaps, each @[from, to]@ in epoch seconds.
+gapsOf :: Value -> Check Value
+gapsOf v = do
+  gs <- orRefuse "hr_gaps is a list of up to 200 gaps" (asList v >>= keep ((<= 200) . length))
+  Array . foldMap pure <$> traverse gap gs
+  where
+    gap g = orRefuse "a heart rate gap is [from, to] in epoch seconds" do
+      [a, b] <- asList g
+      from <- asNumber a >>= keep epochOk
+      to <- asNumber b >>= keep epochOk
+      if from <= to then Just (toJSON [from, to]) else Nothing
+
+-- | Epoch seconds from 2000 to 2100.
+epochOk :: Double -> Bool
+epochOk t = t >= 946684800 && t <= 4102444800
 
 -- | A number in a range, or nothing when it's missing.
 number :: Double -> Double -> Text -> Maybe Value -> Check (Maybe Value)

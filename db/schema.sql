@@ -429,6 +429,8 @@ CREATE TABLE run_health(
   water_temp_c DOUBLE,
   effort DOUBLE,            -- effort score, 1-10
   zones VARCHAR,            -- JSON [{lower, upper, seconds}]: the heart rate zones it was recorded with
+  activity VARCHAR,         -- paddle, surf, water, sail (null: one of those, sent before 2026-12-14), or any other kind during a run
+  diag VARCHAR,             -- JSON {events: [{t, type}], hr_gaps: [[from, to]]}: pauses etc. and over a minute without heart rate (epoch seconds)
   received TIMESTAMP WITH TIME ZONE,
   seq BIGINT,               -- dwp-api's change counter; the sync reads after max(seq)
   PRIMARY KEY (rider, workout)
@@ -439,6 +441,7 @@ CREATE VIEW run_health_match AS
 SELECT l.id AS dwid, h.* EXCLUDE (rider)
 FROM dwlist l
 JOIN run_health h ON h.rider = l.rider
+  AND coalesce(h.activity, 'paddle') IN ('paddle', 'surf', 'water', 'sail')
   AND h.start_ts < to_timestamp(l.ts + l.duration_sec)
   AND h.end_ts > to_timestamp(l.ts)
 QUALIFY row_number() OVER (PARTITION BY l.id ORDER BY

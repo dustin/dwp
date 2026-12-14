@@ -61,14 +61,21 @@ def save_devices(people):
 HEALTH_COLS = [("rider", "VARCHAR"), ("workout", "VARCHAR"), ("start_ts", "TIMESTAMPTZ"),
                ("end_ts", "TIMESTAMPTZ"), ("source", "VARCHAR"), ("resting_hr", "DOUBLE"),
                ("hr_recovery", "DOUBLE"), ("active_kcal", "DOUBLE"), ("water_temp_c", "DOUBLE"),
-               ("effort", "DOUBLE"), ("zones", "VARCHAR"), ("received", "TIMESTAMPTZ"), ("seq", "BIGINT")]
+               ("effort", "DOUBLE"), ("zones", "VARCHAR"), ("activity", "VARCHAR"), ("diag", "VARCHAR"),
+               ("received", "TIMESTAMPTZ"), ("seq", "BIGINT")]
 EXTRAS = ("resting_hr", "hr_recovery", "active_kcal", "water_temp_c", "effort")
 
 
 def health_row(w):
     x = w["extras"]
     return (w["rider"], w["workout"], w["start"], w["end"], w["source"], *(x.get(k) for k in EXTRAS),
-            json.dumps(x["zones"]) if x.get("zones") else None, w["received"], w["seq"])
+            json.dumps(x["zones"]) if x.get("zones") else None, x.get("activity"), diag(x), w["received"], w["seq"])
+
+
+def diag(x):
+    """The workout's events and heart rate gaps as JSON, or None."""
+    d = {k: x[k] for k in ("events", "hr_gaps") if x.get(k)}
+    return json.dumps(d) if d else None
 
 
 def save_health(workouts):

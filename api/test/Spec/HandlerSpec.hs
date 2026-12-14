@@ -257,6 +257,15 @@ spec = do
       bad <- signedPost w secretA "/app/health-extras" [("workouts", toJSONList [object ["id" .= ("W-0000002" :: Text), "start" .= ("2026-12-01T08:00:00" :: Text)]])]
       at ["error"] (jsonBody bad) `shouldBe` Just (String "start needs an offset")
 
+    it "keeps a workout's kind, events and heart rate gaps, and refuses a bad gap" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/health-extras" [("workouts", toJSONList [withExtras diagExtras])]
+      s1 <- getAuth w "/backend/sync?health=0"
+      at ["workouts", "0", "extras"] (jsonBody s1) `shouldBe` Just diagExtras
+      bad <- signedPost w secretA "/app/health-extras" [("workouts", toJSONList [withExtras (object ["hr_gaps" .= [[2 :: Int, 1]]])])]
+      at ["error"] (jsonBody bad) `shouldBe` Just (String "a heart rate gap is [from, to] in epoch seconds")
+
     it "registers for push, and drops a device with no token" do
       w <- newWorld
       r <- signedPost w secretA "/app/push"
@@ -317,6 +326,12 @@ spec = do
     workout = object
       [ "id" .= ("W-0000001" :: Text), "start" .= ("2026-12-01T08:00:00-10:00" :: Text), "end" .= ("2026-12-01T09:00:00-10:00" :: Text)
       , "extras" .= object ["effort" .= (7 :: Int), "nonsense" .= True, "zones" .= [object ["upper" .= (120 :: Int), "seconds" .= (300 :: Int)]]] ]
+    diagExtras = object
+      [ "activity" .= ("paddle" :: Text), "events" .= [object ["t" .= (1796140800 :: Int), "type" .= ("pause" :: Text)]]
+      , "hr_gaps" .= [[1796140900 :: Int, 1796141000]] ]
+    withExtras x = object
+      [ "id" .= ("W-0000003" :: Text), "start" .= ("2026-12-01T08:00:00-10:00" :: Text), "end" .= ("2026-12-01T09:00:00-10:00" :: Text)
+      , "extras" .= x ]
     deviceText s' = case deviceFor s' of Device h -> h
     upload = [("id", String uploadId), ("name", "r.gpx"), ("foil", "f"), ("gpx", String gpx)]
     only = backendOnly :: Middleware

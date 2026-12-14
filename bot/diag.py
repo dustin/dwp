@@ -4,6 +4,7 @@ had around it from any app (run_health, from the phone's health extras:
 another workout app taking over shows here), and the recording app's own
 log (run_recorder, from the GPX's dwp:recorder) if it wrote one."""
 
+import json
 from html import escape
 
 from common import query
@@ -20,6 +21,24 @@ def span(secs):
     return f"{secs // 60}m{secs % 60:02d}s" if secs >= 60 else f"{secs}s"
 
 
+def hst(t):
+    """Epoch seconds as HH:MM:SS in Hawaii (no daylight saving: UTC-10)."""
+    s = int(t - 10 * 3600) % 86400
+    return f"{s // 3600:02d}:{s // 60 % 60:02d}:{s % 60:02d}"
+
+
+def workout(h):
+    """One Health workout: when, which app, what kind, its events and heart rate gaps."""
+    line = f"{h['a']}–{h['b']} {h['source'] or '?'}" + (f" ({h['activity']})" if h.get("activity") else "")
+    try:
+        d = json.loads(h["diag"]) if h.get("diag") else {}
+    except ValueError:
+        d = {}
+    extra = [f"{hst(e['t'])} {e['type']}" for e in d.get("events", [])]
+    extra += [f"no heart rate {hst(a)}–{hst(b)}" for a, b in d.get("hr_gaps", [])]
+    return line + (": " + "; ".join(extra) if extra else "")
+
+
 def diag(dwid):
     """(text, html) for run dwid, or None if there's no such run."""
     runs = query(f"select rider, strftime(to_timestamp(ts) AT TIME ZONE {HST}, '%Y-%m-%d %H:%M') as start, "
@@ -33,7 +52,8 @@ def diag(dwid):
     beats = {(r["a"], r["b"]): r["beats"] for r in query(
         f"select {clock('ts')} as a, {clock('until_ts')} as b, beats from run_recorder "
         f"where dwid = '{dwid}' and kind = 'gap'")}
-    health = query(f"select {clock('h.start_ts')} as a, {clock('h.end_ts')} as b, h.source from run_health h "
+    health = query(f"select {clock('h.start_ts')} as a, {clock('h.end_ts')} as b, h.source, h.activity, h.diag "
+                   f"from run_health h "
                    f"join dwlist l on l.id = '{dwid}' and h.rider = l.rider "
                    f"where h.start_ts < to_timestamp(l.ts + l.duration_sec + 300) "
                    f"and h.end_ts > to_timestamp(l.ts - 300) order by h.start_ts")
@@ -51,8 +71,7 @@ def diag(dwid):
     else:
         sections.append(("GPS gaps over 10 s", ["none"]))
     sections.append(("Workouts in Apple Health around it",
-                     [f"{h['a']}–{h['b']} {h['source'] or '?'}" for h in health]
-                     or ["none sent from the phone"]))
+                     [workout(h) for h in health] or ["none sent from the phone"]))
     sections.append(("What the recording app saw",
                      [f"{e['at']} {e['kind']}" + (f": {e['detail']}" if e["detail"] else "") for e in log]
                      or ["nothing (not recorded with a Downwind Pro app that logs it)"]))
