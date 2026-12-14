@@ -92,7 +92,7 @@ def main(argv=None):
         gpx_filter.main([args.gpx, "-o", csv_path])
         t1 = time.monotonic()
         # import.sql reads these with getenv(); import_sql fills them in.
-        env = dict(os.environ, DWP_CSV=csv_path, DWP_FOIL=args.foil,
+        env = dict(os.environ, DWP_CSV=csv_path, DWP_GPX=args.gpx, DWP_FOIL=args.foil,
                    DWP_RIDER=args.rider, DWP_BOARD=args.board or "",
                    DWP_NEW_FOIL="1" if args.new_foil else "",
                    DWP_NO_FOIL="1" if args.no_foil else "", DWP_NO_BOARD="1" if args.no_board else "")

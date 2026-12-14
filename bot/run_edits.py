@@ -310,13 +310,14 @@ def unsplit(mx, room, event_id, dwid, rider, sender):
 
 
 def delete_run(mx, room, event_id, dwid, rider, sender):
-    """Delete run dwid from the database: its dwlist row, trackpoints, trims and
-    speed exclusions in one commit, then re-publish (the lists drop it; its
+    """Delete run dwid from the database: its dwlist row, trackpoints, trims,
+    speed exclusions and recorder log in one commit, then re-publish (the lists drop it; its
     track file in S3 is left for !publish orphans --delete)."""
     mx.react(room, event_id, "👀")
     sql = ("use dwp; begin; "
            f"delete from speed_exclusions where dwid = '{dwid}'; "
            f"delete from run_trims where dwid = '{dwid}'; "
+           f"delete from run_recorder where dwid = '{dwid}'; "
            f"delete from dws where dwid = '{dwid}'; "
            f"delete from dwlist where id = '{dwid}'; commit;")
     ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)

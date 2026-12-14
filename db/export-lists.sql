@@ -188,9 +188,21 @@ ORDER BY
     rh.effort,
     rh.zones AS hr_zones,
     rh.source AS health_source,
-    hh.hr_hist
+    hh.hr_hist,
+    rr.recorder
   FROM dwlist_resolved dr
   LEFT JOIN run_health_match rh ON rh.dwid = dr.id
+  -- What the recording app saw (run_recorder), only for runs with a GPS
+  -- gap: JSON [{t, kind, detail, until, beats}], t and until epoch seconds,
+  -- for the run page's gaps note.
+  LEFT JOIN (
+    SELECT dwid, to_json(list({'t': epoch(ts), 'kind': kind, 'detail': detail,
+                              'until': epoch(until_ts), 'beats': beats} ORDER BY ts))::VARCHAR AS recorder
+    FROM run_recorder
+    WHERE dwid IN (SELECT id FROM dwlist WHERE rider = getvariable('rider'))
+    GROUP BY dwid
+    HAVING bool_or(kind = 'gap')
+  ) rr ON rr.dwid = dr.id
   -- Seconds at each heart rate, "bpm:seconds bpm:seconds ...", so the
   -- rider page can show time in zones for every run (hr-zones.js
   -- histZones) without each track. A reading holds until the next one, at

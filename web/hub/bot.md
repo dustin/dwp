@@ -118,6 +118,8 @@ site) first to work on another one.
 | `!board gator` | Change your latest run's board (`new <full name>` for a new one) |
 | `!glitch` | Drop your latest run's top speed as a GPS glitch; again drops the next highest |
 | `!glitch <run link> undo` | Put that run's readings back |
+| `!diag` | How your latest run was recorded: its GPS gaps, the workouts Apple Health had around it, and what the app saw |
+| `!diag <run link>` | The same for that run (or `!diag walter` for someone's latest) |
 | `!trim start 10:42` | Count your latest run only from 10:42 (or `start 20m`: 20 minutes in) |
 | `!trim end 12:05` | The same for its end (or `end 5m`: the last 5 minutes off) |
 | `!trim undo` | Put the whole track back |

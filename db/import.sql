@@ -121,6 +121,7 @@ FROM existing_run;
 DELETE FROM run_trims WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM synth_points WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM speed_exclusions WHERE dwid IN (SELECT dwid FROM existing_run);
+DELETE FROM run_recorder WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM dws WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM dwlist WHERE id IN (SELECT dwid FROM existing_run);
 
@@ -170,6 +171,13 @@ FROM run_points_avg AS p;
 
 DROP TABLE run_points;
 DROP TABLE run_points_avg;
+
+-- What the app that recorded it saw (run_recorder in schema.sql):
+-- import_sql makes recorder_rows from the GPX, empty for most.
+INSERT INTO run_recorder (dwid, ts, kind, detail, until_ts, beats)
+SELECT (SELECT dwid FROM new_run), ts::TIMESTAMPTZ, kind, detail, until_ts::TIMESTAMPTZ, beats
+FROM recorder_rows;
+DROP TABLE recorder_rows;
 
 -- Stats from the trackpoints (run-stats.sql, which import_sql puts here).
 CREATE TEMP TABLE restat AS SELECT dwid FROM new_run;

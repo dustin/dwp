@@ -153,6 +153,7 @@ import phone_uploads  # noqa: E402
 import app_exports  # noqa: E402
 from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
 from run_edits import GEAR, TRIM_AT, delete_run, glitch, resolve_gear, set_gear, split, trim, unsplit  # noqa: E402
+from diag import diag  # noqa: E402
 from importing import SYNC_LOCK, announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
 
 STATUS_EVERY = 5 * 60  # how often the bot's status checks the conditions
@@ -193,6 +194,8 @@ HELP_RIDER = [
     ("!board gator", "change your latest run's board (\"new <full name>\" for a new one)"),
     ("!glitch", "drop your latest run's top-speed reading as a GPS glitch (again for the next one)"),
     ("!glitch <run link>", "the same for that run; add undo to put its readings back"),
+    ("!diag", "how your latest run was recorded: GPS gaps, Health workouts around it, the app's log"),
+    ("!diag <run link>", "the same for that run (or !diag walter for someone's latest)"),
     ("!trim start 10:42", "count your latest run only from 10:42 (or start 20m: 20 minutes in)"),
     ("!trim end 12:05", "the same for its end (or end 5m); undo puts the whole track back"),
     ("!split 12:45", "split your latest run in two at 12:45 (or 40m: 40 minutes in)"),
@@ -223,7 +226,7 @@ HELP_ADMIN = [
 ]
 # Commands only riders (riders.matrix) can run; anyone else gets a 🚫.
 USERS_EVERY = 300  # seconds between reads of riders.matrix
-RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!glitch", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr"}
+RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!glitch", "!diag", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr"}
 # The apps' people (bot/app_people.py), room admins only. Full names only,
 # not in COMMANDS, so short forms like !l (last) and !p (publish) still work.
 PEOPLE_COMMANDS = {"!people", *app_people.ACTIONS}
@@ -253,7 +256,7 @@ HELP_ROOMS = [
 ]
 # Any unambiguous start of a command works, since long commands are a pain
 # to type on a phone: "!c chart" is "!conditions chart", "!l" is "!last".
-COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "glitch", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export", "maxhr"]
+COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "glitch", "diag", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export", "maxhr"]
 ROOM_SETTINGS = {"alerts": "run alerts", "sources": "data source alerts",
                  "runs": "new runs from scheduled syncs", "pinned": "pinned conditions",
                  "live": "riders starting and ending a run with live tracking"}
@@ -1554,6 +1557,20 @@ class Bot:
                 self.mx.notice(room, "!foil takes a foil, like !foil 585 "
                                      "(or !foil walter orca 685, or a run's link first)",
                                reply_to=eid)
+        elif text.startswith("!diag"):
+            words = text.split()[1:]
+            target, dwid = self.run_target(words, rider)
+            if target is None or words:
+                self.mx.notice(room, "!diag takes nothing (your latest run), a run's link or a rider",
+                               reply_to=eid)
+            elif not dwid and not latest(target):
+                self.mx.notice(room, f"No runs for {target}.", reply_to=eid)
+            else:
+                got = diag(dwid or latest(target)["id"])
+                if got is None:
+                    self.mx.notice(room, "No such run.", reply_to=eid)
+                else:
+                    self.mx.notice(room, got[0], reply_to=eid, html=got[1])
         elif text.startswith("!glitch"):
             words = text.split()[1:]
             undo = "undo" in words

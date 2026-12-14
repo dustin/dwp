@@ -70,6 +70,17 @@ const synthSummary = synthetic.length && synthStart ? {
   sec: (synthetic.at(-1).ts - synthStart.ts) / 1000,
   from: synthStart.ts,
 } : null;
+// What the app that recorded it saw, for a run with GPS gaps (run_recorder
+// in db/schema.sql, runs.csv recorder): each gap with the events around it.
+const recorderGaps = (() => {
+  let rows = [];
+  try { rows = runMeta.recorder ? JSON.parse(runMeta.recorder) : []; } catch { rows = []; }
+  const events = rows.filter(r => r.kind !== "gap");
+  return rows.filter(r => r.kind === "gap" && r.until != null).map(g => ({
+    ...g, events: events.filter(e => e.t >= g.t - 60 && e.t <= g.until + 60)
+  }));
+})();
+const gapClock = t => fmt.time(new Date(t * 1000));
 const swellPrimary = primarySwell(swell);
 const midRunSpectrumReading = readingNear(swellSpectrum, runMidpoint(runMeta));
 const midRunPartitions = partitionReading(midRunSpectrumReading);
@@ -86,6 +97,12 @@ function formatIndividualSwells(ts) {
   return formatSwells(swellPartitionsByTimestamp, ts);
 }
 ```
+
+<div>${recorderGaps.length === 0 ? "" : html`<details style="color: var(--theme-foreground-muted)"><summary><b>${recorderGaps.length === 1 ? "A gap" : `${recorderGaps.length} gaps`} in the recording</b> (no GPS for ${fmt.seconds(d3.sum(recorderGaps, g => g.until - g.t))}), and what the app saw</summary><ul>${
+  recorderGaps.map(g => html`<li>No GPS ${gapClock(g.t)}–${gapClock(g.until)} (${fmt.seconds(g.until - g.t)}): ${
+    g.beats ? "the app kept running (heart rate kept coming); only GPS was missing" : "no heart rate either, so the app wasn't running"
+  }${g.events.length ? html`<ul>${g.events.map(e => html`<li>${gapClock(e.t)} ${e.kind}${e.detail ? `: ${e.detail}` : ""}</li>`)}</ul>` : ""}</li>`)
+}</ul></details>`}</div>
 
 <div>${synthSummary ? html`<p style="color: var(--theme-foreground-muted)"><b>Part of this track is synthesized.</b> The recording stopped at ${fmt.time(synthSummary.from)}; the gray dashed line is a guess at the rest, from a similar run fitted to where and when the run ended. Distance and total time include its ${synthSummary.km.toFixed(2)} km and ${fmt.seconds(synthSummary.sec)}; speeds, heart rate and foiling stats only use the recorded part.</p>` : ""}</div>
 

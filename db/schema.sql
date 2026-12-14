@@ -116,6 +116,23 @@ CREATE TABLE run_trims(
 -- (continuing from its last point). source says where the shape came
 -- from. The dws rows are left alone, and deleting a run's rows here puts
 -- it back the way it was recorded.
+-- What the app that recorded a run saw (db/recorder.py, from the GPX's
+-- dwp:recorder block; runs from anything else have none): events (kind
+-- start, suspended, relaunched, orphan, app, session, session-failed,
+-- session-restart, gps, gps-restart, gps-error, thermal, battery, memory,
+-- terminate; detail in words) and each GPS gap over 10 s (kind gap, ts to
+-- until_ts, beats = heart rate samples the app got in it: some means the
+-- app was alive and only GPS was missing). Replaced with the run on
+-- re-import.
+CREATE TABLE run_recorder(
+  dwid UUID,
+  ts TIMESTAMP WITH TIME ZONE,
+  kind VARCHAR,
+  detail VARCHAR,
+  until_ts TIMESTAMP WITH TIME ZONE,
+  beats INTEGER
+);
+
 CREATE TABLE synth_points(
   dwid UUID,
   tsi DOUBLE,
