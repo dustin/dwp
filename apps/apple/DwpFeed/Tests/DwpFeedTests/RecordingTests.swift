@@ -124,6 +124,19 @@ final class RecordingTests: XCTestCase {
         XCTAssertFalse(String(decoding: quiet.gpx(), as: UTF8.self).contains("dwp:recorder"))
     }
 
+    func testAliveOnlyWhenTheFixesStop() throws {
+        var rec = RunRecord(header: header())
+        rec.fixes = fixes(10)
+        rec.beats = [Beat(t: t0 + 9, bpm: 150)]
+        XCTAssertNil(Live.alive(rec, now: t0 + 20))
+        XCTAssertEqual(Live.alive(rec, now: t0 + 50), LiveAlive(t: Int(t0 + 50), hr: 150))
+        XCTAssertEqual(Live.alive(rec, now: t0 + 200), LiveAlive(t: Int(t0 + 200), hr: nil))
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(
+            LiveBody(key: "k", session: "s", spot: nil, started: t0, points: [], ended: false,
+                     alive: LiveAlive(t: 5, hr: nil)))) as! [String: Any]
+        XCTAssertEqual((body["alive"] as? [String: Any])?["t"] as? Int, 5)
+    }
+
     func testLivePointsAfterTheServersLast() {
         var rec = RunRecord(header: header())
         rec.fixes = fixes(20)

@@ -8,13 +8,16 @@
 -- @destination@, each kept from the latest batch that has the key; @near@,
 -- the newest point time the app has of the riders around it; or @escort@,
 -- for someone sharing their position from a support boat, who sends no
--- messages, gear or destination and never shows among the riders.
+-- messages, gear or destination and never shows among the riders; or
+-- @alive@, the app still recording with no new GPS fix (its time and the
+-- heart rate then), so followers see a rider whose GPS is out isn't gone.
 module API.Live
   ( -- * A batch
     LivePoint (..)
   , QuickMessage (..)
   , Destination (..)
   , Escort (..)
+  , Alive (..)
   , Setting (..)
   , settle
   , Extras (..)
@@ -108,6 +111,14 @@ instance ToJSON Destination where
 data Escort = Escort {icon :: Text, label :: Maybe Text, for :: [Text]}
   deriving stock (Eq, Show)
 
+-- | The app recording with no new fix: when it last spoke, and the heart
+-- rate then.
+data Alive = Alive {t :: Timestamp, hr :: Maybe Int}
+  deriving stock (Eq, Show)
+
+instance ToJSON Alive where
+  toJSON a = object ["t" .= a.t, "hr" .= a.hr]
+
 -- | What a batch says about a setting: nothing (the key isn't there),
 -- clear it (null), or set it.
 data Setting a = Unsaid | Cleared | SetTo a
@@ -139,6 +150,7 @@ data LiveBatch = LiveBatch
   , escort   :: Maybe Escort
   , ended    :: Bool
   , near     :: Maybe Timestamp -- ^ the riders around me, points after this
+  , alive    :: Maybe Alive -- ^ recording, but no new fix
   }
   deriving stock (Eq, Show)
 
@@ -168,7 +180,8 @@ parseLive now who o = do
   escort <- traverse escortOf (field "escort" o)
   require (not (isJust escort && (not (null messages) || extras /= noExtras))) "an escort sends no messages, gear or destination"
   near <- traverse (\v -> Timestamp <$> number 0 (unstamp (later maxAhead now)) "near" (Just v)) (field "near" o)
-  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, ended = isTrue (field "ended" o), near}
+  alive <- traverse (aliveOf now) (field "alive" o)
+  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, ended = isTrue (field "ended" o), near, alive}
   where
     -- Python's req.get("messages", []): a null is refused
     lookupRaw k = if has k o then Just (fromMaybe Null (field k o)) else Nothing
@@ -191,6 +204,13 @@ point now v = do
   lon <- number (-180) 180 "lon" (field "lon" p)
   spd <- nullable 0 60 "spd" (field "spd" p)
   pure LivePoint {t = Timestamp t, lat = Latitude lat, lon = Longitude lon, spd = Speed <$> spd, hr = truncate <$> hr}
+
+aliveOf :: Timestamp -> Value -> Check Alive
+aliveOf now v = do
+  a <- orRefuse "alive is {t, hr}" (asObject v)
+  t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "alive t" (field "t" a)
+  hr <- nullable 20 250 "alive hr" (field "hr" a)
+  pure Alive {t = Timestamp t, hr = truncate <$> hr}
 
 message :: Timestamp -> Value -> Check QuickMessage
 message now v = do

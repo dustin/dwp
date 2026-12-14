@@ -26,6 +26,7 @@ const FULL_EVERY = 12; // every 2 min, reload whole trails to fill in catch-up b
 const STREAM_STALE_MS = 45e3; // no stream message this long (the server sends one every 20 s): poll
 const GAP_S = 60; // a longer gap in a trail is left as a gap
 const QUIET_S = 60; // no point for this long: "no signal"
+const NO_GPS_S = 120; // no point, but the app still speaks: "no GPS" after this
 const COLORS = ['#3b82f6', '#e8743b', '#22c55e', '#a855f7', '#eab308', '#ec4899', '#14b8a6', '#f43f5e'];
 const ME_COLOR = '#0ea5e9';
 const ESCORT_COLOR = '#cbd5e1';
@@ -376,7 +377,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       }
       Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null,
         message: r.message ?? null, state: r.state ?? (r.ended != null ? 'ended' : 'live'),
-        foil: r.foil ?? null, destination: r.destination ?? null, eta: r.eta ?? null });
+        foil: r.foil ?? null, destination: r.destination ?? null, eta: r.eta ?? null, alive: r.alive ?? null });
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
     }
@@ -403,6 +404,12 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     if (data.escorts) for (const [sid, s] of escorts) if (!seenE.has(sid)) { s.marker.remove(); escorts.delete(sid); }
   }
 
+  // Recording, but no point for a while: the app still speaks (alive), so
+  // the GPS is out, not the rider gone.
+  function gpsOut(s, st) {
+    return s.state === 'live' && !!s.alive && serverNow - s.alive.t <= QUIET_S && st.age > NO_GPS_S;
+  }
+
   function sorted(s) {
     return [...s.points.values()].sort((a, b) => a.t - b.t);
   }
@@ -425,7 +432,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       const dot = s.marker.getElement();
       dot.classList.toggle('quiet', (s.state !== 'live' || st.age > QUIET_S) && !s.message?.urgent);
       dot.classList.toggle('help', !!s.message?.urgent);
-      const label = `${names.get(rider) ?? rider}${s.replay ? ' (replay)' : ''}${s.message ? `: ${said(s.message)}` : ''}`;
+      const label = `${names.get(rider) ?? rider}${s.replay ? ' (replay)' : ''}${gpsOut(s, st) ? ' (no GPS)' : ''}${s.message ? `: ${said(s.message)}` : ''}`;
       if (dot.firstChild.textContent !== label) dot.firstChild.textContent = label;
       cards.push(card(rider, s, st, color));
       if (arcsOn && s.state === 'live' && s.destination) {
@@ -473,7 +480,10 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     const where = me ? `${(distance(me, st.last) / 1000).toFixed(1)} km ${compass(bearing(me, st.last))} (${Math.round(bearing(me, st.last))}°) of you` : null;
     const when = s.state === 'ended' ? clock(new Date((s.ended ?? st.last.t) * 1000))
       : s.state === 'quiet' ? `${ago(st.age)} ago`
+      : gpsOut(s, st) ? `no GPS for ${ago(st.age)}, still recording`
       : st.age > QUIET_S ? `no signal for ${ago(st.age)}` : `${ago(st.age)} ago`;
+    // With the GPS out, the heart rate the app last sent.
+    const hr = gpsOut(s, st) && s.alive.hr != null ? s.alive.hr : st.hr;
     const at = place(st.last, { state: s.state, moving: (st.kmh ?? 0) >= 3.6 })
       ?? (s.spot ? ({ kihei: 'Kīhei', maliko: 'Maliko' })[s.spot] : null);
     // The foil last, so it's what gives way on a narrow card (#60).
@@ -485,7 +495,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       <div class="live-nums">
         <span><b>${st.kmh != null ? st.kmh.toFixed(1) : '–'}</b> km/h</span>
         <span><b>${st.max5 != null ? st.max5.toFixed(1) : '–'}</b> max 5 min</span>
-        <span><b>${st.hr ?? '–'}</b> bpm</span>
+        <span><b>${hr ?? '–'}</b> bpm</span>
         <span><b>${st.km.toFixed(1)}</b> km</span>
         <span><b>${ago(st.secs)}</b></span>
       </div>

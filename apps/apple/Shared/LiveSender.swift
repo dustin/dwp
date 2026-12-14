@@ -135,12 +135,14 @@ final class LiveSender: ObservableObject {
         let points = Live.points(rec, after: last, limit: limit)
         let more = points.count == limit
         let said = Array(pending.prefix(20))  // dwp-api's cap per batch
-        if points.isEmpty && said.isEmpty && !ended { return .some(nil) }
+        // No new fix for a while (GPS out): say we're still recording.
+        let alive = points.isEmpty && !ended ? Live.alive(rec, now: Date().timeIntervalSince1970) : nil
+        if points.isEmpty && said.isEmpty && alive == nil && !ended { return .some(nil) }
         guard let id = Identity.load() else { return nil }
         let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
                             started: rec.header.started, points: points, ended: ended && !more, messages: said,
                             foil: rec.header.foil, board: rec.header.board, destination: rec.header.destination,
-                            near: ended ? nil : Nearby.shared.ask)
+                            near: ended ? nil : Nearby.shared.ask, alive: alive)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }

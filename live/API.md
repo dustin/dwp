@@ -29,7 +29,7 @@ Rules that hold everywhere:
 
 | Route | Returns |
 |-------|---------|
-| `GET /public/live?riders=a,b&after=T` | `{now, seq, riders: [...], escorts: [...]}`: each rider's latest session that is live or finished within `FINISH_SHOWN`, its points after `T` (0: whole trail, thinned), gear, destination, ETA, latest message, `state` live/ended/quiet, `replay` |
+| `GET /public/live?riders=a,b&after=T` | `{now, seq, riders: [...], escorts: [...]}`: each rider's latest session that is live or finished within `FINISH_SHOWN`, its points after `T` (0: whole trail, thinned), gear, destination, ETA, latest message, `state` live/ended/quiet, `replay`, `alive` {t, hr} when the app has spoken since its last point (recording, GPS out) |
 | `GET /public/live/stream?riders=a,b` | Server-Sent Events: the snapshot above, then each batch's new points as they land, and the state every `PING` s. Closes after `STREAM_FOR`; `EventSource` reconnects |
 | `GET /public/runs` | `{day, spots: {kihei: {runs: [...]}, maliko: ...}}`: today's (HST) runs as everyone sees them, per start hour: `going: [{at, n}]`, `went`, `didntGo`, `rated: {n, avg}`, and the same for devices nobody has linked as `unknown`. Hidden devices are left out; a rider's devices count once. live-wind puts these in the watch files |
 | `GET /public/health` | `{ok: true}` for the probe |
@@ -60,7 +60,7 @@ state: {
 | Route | Body | Reply (besides `state`) | Acked |
 |-------|------|-------------------------|-------|
 | `POST /app/events` | `{key, events: [{seq, ts, cmd, run, at?, score?}], claim?, devices?}`; `cmd` is `going`, `not-going` or `rate`. Empty `events` is the plain refresh | `{acked: highest seq stored}` | disk |
-| `POST /app/live` | `{key, session, spot, started, points: [{t, lat, lon, spd, hr}], messages?, foil?, board?, destination?, escort?, near?, ended?}` | `{last, messages?: [ids stored], near?: {now, riders, escorts}}` | memory |
+| `POST /app/live` | `{key, session, spot, started, points: [{t, lat, lon, spd, hr}], messages?, foil?, board?, destination?, escort?, near?, alive?: {t, hr}, ended?}` (alive: recording with no new fix; keeps the run live) | `{last, messages?: [ids stored], near?: {now, riders, escorts}}` | memory |
 | `POST /app/uploads` *linked* | `{key, id (UUID), name, foil, board, source?, gpx (base64)}` | `{upload}` | disk |
 | `POST /app/uploads/gear` *linked* | `{key, id, foil, board}` | `{upload}` | disk |
 | `POST /app/push` | `{key, platform, app, token, riders, started, ended, messages, help, replays, guests, going, ask}`; `ask` = changes `[{rider, minutes: [..], every \| day}]` to the asks the device's group (its rider's devices, or its phone and that phone's watches) shares, `minutes: []` stops (see `api/src/API/Push.hs`) | the switches as stored, and `arriving`: what the group asks now | disk |

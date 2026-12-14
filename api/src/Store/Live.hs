@@ -70,6 +70,7 @@ sessionRow r =
     , escort = escortOf <$> col "escort" r <*> pure (col "escort_label" r) <*> pure (col "escort_for" r)
     , points = M.empty
     , messages = M.empty
+    , alive = Nothing -- not logged: only the latest matters, and only for a while
     }
   where
     -- an old row's icon column says "escort"

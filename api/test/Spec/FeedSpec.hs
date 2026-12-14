@@ -30,7 +30,7 @@ batchOf :: Text -> Device -> [LivePoint] -> Extras -> Maybe Escort -> Bool -> [Q
 batchOf sid who points extras escort ended msgs =
   LiveBatch
     { session = sid, device = who, spot = Just "maliko", started = sec 1000
-    , points, messages = msgs, extras, escort, ended, near = Nothing }
+    , points, messages = msgs, extras, escort, ended, near = Nothing, alive = Nothing }
 
 -- | Apply batches in turn, as walter unless the batch says another
 -- device; the feed and each batch's edges.
@@ -65,6 +65,17 @@ spec = do
       map (.state) (riders f (later (active + 1) (sec 1020))) `shouldBe` ["quiet"]
       riders f (later (finishShown + 1) (sec 1020)) `shouldBe` []
       (snapshot (Just [dustin]) (PointsAfter (sec 0)) (sec 1020) f).riders `shouldBe` []
+
+  it "keeps a run whose GPS is out live, with when it last spoke and its heart rate" do
+    given (run [(walter, sec 1020, batch "s1" [1000, 1010, 1020] False [])]) \(f, _) -> do
+      case apply walter Nothing (later active (sec 1020)) noFix f of
+        Left why -> expectationFailure (show why)
+        Right (_, es, f') -> do
+          es `shouldBe` []
+          map (.state) (riders f' quietAt) `shouldBe` ["live"]
+          map (fmap (.hr) . (.alive)) (riders f' quietAt) `shouldBe` [Just (Just 150)]
+          fst (due quietAt f') `shouldBe` []
+      map (.alive) (riders f (sec 1020)) `shouldBe` [Nothing]
 
   it "keeps a rider asking for help listed, and drops a plain message after a while" do
     given (run [(walter, sec 1010, batch "s1" [1010] False [help]), (dustin, sec 1010, batch "s2" [1010] False [m])]) \(f, _) -> do
@@ -120,6 +131,12 @@ spec = do
     help = QuickMessage "q3" (sec 1010) "Need help" True
     said q at = Message q.id q.t q.text q.urgent (sec at)
     riders f t = (snapshot Nothing (PointsAfter (sec 0)) t f).riders
+    -- past 'active' since the last point, heard from a minute before
+    quietAt = later (active + 60) (sec 1020)
+    noFix =
+      LiveBatch
+        { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000, points = [], messages = []
+        , extras = noExtras, escort = Nothing, ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)) }
     dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2))))
     lastOf = listToMaybe . reverse
     given x k = k x

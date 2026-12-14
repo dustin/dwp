@@ -507,6 +507,18 @@ public struct LivePoint: Codable, Sendable, Equatable {
     public var hr: Int?
 }
 
+/// Still recording, with no new fix (GPS out): when, and the heart rate
+/// then, so followers see the rider isn't gone (dwp-api keeps the run live).
+public struct LiveAlive: Codable, Sendable, Equatable {
+    public var t: Int
+    public var hr: Int?
+
+    public init(t: Int, hr: Int?) {
+        self.t = t
+        self.hr = hr
+    }
+}
+
 public struct LiveBody: Codable, Sendable {
     public var key: String
     public var session: String
@@ -524,8 +536,10 @@ public struct LiveBody: Codable, Sendable {
     /// Asks for riders nearby in the reply (Nearby): the newest point time
     /// from earlier replies, 0 the first time. nil: left out, not asked.
     public var near: Double?
+    /// No new points: still recording (nil: left out).
+    public var alive: LiveAlive?
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -540,12 +554,14 @@ public struct LiveBody: Codable, Sendable {
         try c.encode(board, forKey: .board)
         try c.encode(destination, forKey: .destination)
         try c.encodeIfPresent(near, forKey: .near)
+        try c.encodeIfPresent(alive, forKey: .alive)
     }
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
                 messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
-                destination: Destination? = nil, near: Double? = nil) {
+                destination: Destination? = nil, near: Double? = nil, alive: LiveAlive? = nil) {
         self.near = near
+        self.alive = alive
         self.foil = foil
         self.board = board
         self.destination = destination
@@ -631,6 +647,14 @@ public enum Live {
     }
 
     /// ISO 8601 with the Hawaii offset, e.g. 2026-12-02T10:18:34-10:00.
+    /// No fix for `after` seconds while still recording: what to tell
+    /// followers instead (the heart rate of the last minute, if any).
+    public static func alive(_ rec: RunRecord, now: Double, after: Double = 30) -> LiveAlive? {
+        guard now - (rec.fixes.last?.t ?? rec.header.started) >= after else { return nil }
+        let hr = rec.bpm(at: now, within: 60).flatMap { (20...250).contains($0) ? $0 : nil }
+        return LiveAlive(t: Int(now), hr: hr)
+    }
+
     public static func iso(_ t: Double) -> String {
         let f = ISO8601DateFormatter()
         f.timeZone = FeedTime.hawaii
