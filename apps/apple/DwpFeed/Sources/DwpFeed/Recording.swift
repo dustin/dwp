@@ -11,7 +11,7 @@ import Foundation
 //   {"k":"h","h":{t, bpm}}                                 a heart rate sample
 //   {"k":"spot","spot":"kihei"}                            the spot, once known
 //   {"k":"dest","dest":{name, lat, lon}}                   where they're headed (no dest: none)
-//   {"k":"ev","ev":{t, e, d}}                              something the recorder saw (RunEvent)
+//   {"k":"ev","ev":{t, e, d}}                              something the recorder saw (RecorderEvent)
 //   {"k":"end","t":1733170000.0}                           Stop (or auto stop)
 //
 // A crash can leave half a line at the end; reading skips any line it can't
@@ -62,7 +62,7 @@ public struct Beat: Codable, Sendable, Equatable {
 /// track: the app suspended or relaunched, the workout session changing
 /// state, GPS errors and restarts. They go in the journal and the GPX, so
 /// every gap in a run comes with its reason.
-public struct RunEvent: Codable, Sendable, Equatable {
+public struct RecorderEvent: Codable, Sendable, Equatable {
     public var t: Double
     /// What happened, a short fixed word: start, suspended, relaunched,
     /// orphan, app, session, session-failed, session-taken, session-restart, gps-restart,
@@ -113,7 +113,7 @@ struct JournalLine: Codable {
     var spot: Spot?
     var t: Double?
     var dest: Destination?
-    var ev: RunEvent?
+    var ev: RecorderEvent?
 }
 
 /// Where a rider means to finish (dwp #62): a beach, by name and center.
@@ -138,8 +138,8 @@ public struct RunRecord: Sendable {
     public var header: RunHeader
     public var fixes: [Fix] = []
     public var beats: [Beat] = []
-    /// What the recorder saw along the way (RunEvent).
-    public var events: [RunEvent] = []
+    /// What the recorder saw along the way (RecorderEvent).
+    public var events: [RecorderEvent] = []
     /// When Stop was pressed; nil if the run never ended (crash, dead battery).
     public var ended: Double?
 
@@ -359,7 +359,7 @@ public final class Journal {
     public func spot(_ s: Spot) throws { try write(JournalLine(k: "spot", spot: s)) }
     public func destination(_ d: Destination?) throws { try write(JournalLine(k: "dest", dest: d)) }
     /// Events go to storage at once: the next thing may be the app dying.
-    public func event(_ e: RunEvent) throws {
+    public func event(_ e: RecorderEvent) throws {
         try write(JournalLine(k: "ev", ev: e))
         sync(force: true)
     }

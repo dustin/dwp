@@ -257,7 +257,7 @@ final class Recorder: NSObject, ObservableObject {
                 let now = Date().timeIntervalSince1970
                 if now - rec.lastAlive < 600 { continue }
                 rec.ended = rec.lastTime
-                rec.events.append(RunEvent(t: now, e: "orphan",
+                rec.events.append(RecorderEvent(t: now, e: "orphan",
                                            d: "the app and its workout both ended without Stop (crash, reboot or dead battery); "
                                                + "saved at the next launch, \(Int((now - rec.lastAlive).rounded())) s after the last record"))
             }
@@ -455,11 +455,11 @@ final class Recorder: NSObject, ObservableObject {
 
     // MARK: - Why a recording has gaps
 
-    /// Notes something that could explain a gap in the track (RunEvent):
+    /// Notes something that could explain a gap in the track (RecorderEvent):
     /// in the journal at once, then in the upload's GPX.
     func log(_ e: String, _ d: String? = nil) {
         guard phase == .running, record != nil else { return }
-        let ev = RunEvent(t: Date().timeIntervalSince1970, e: e, d: d)
+        let ev = RecorderEvent(t: Date().timeIntervalSince1970, e: e, d: d)
         record?.events.append(ev)
         note { try journal?.event(ev) }
     }

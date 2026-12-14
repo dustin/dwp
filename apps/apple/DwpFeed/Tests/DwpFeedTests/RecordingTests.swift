@@ -102,12 +102,12 @@ final class RecordingTests: XCTestCase {
         let j = try Journal.create(at: url, header: header())
         for f in fixes(3) { try j.append(f) }
         try j.append(Beat(t: t0 + 30, bpm: 150))
-        try j.event(RunEvent(t: t0 + 50, e: "suspended", d: "app didn't run for 40 s & <more>"))
+        try j.event(RecorderEvent(t: t0 + 50, e: "suspended", d: "app didn't run for 40 s & <more>"))
         for f in fixes(3, from: t0 + 60) { try j.append(f) }
         j.close()
 
         let rec = try XCTUnwrap(RunRecord.read(Data(contentsOf: url)))
-        XCTAssertEqual(rec.events, [RunEvent(t: t0 + 50, e: "suspended", d: "app didn't run for 40 s & <more>")])
+        XCTAssertEqual(rec.events, [RecorderEvent(t: t0 + 50, e: "suspended", d: "app didn't run for 40 s & <more>")])
         XCTAssertEqual(rec.gaps().count, 1)
         XCTAssertEqual(rec.gaps().first?.from, t0 + 2)
         XCTAssertEqual(rec.gaps().first?.to, t0 + 60)
