@@ -11,6 +11,7 @@ import Foundation
 //   {"k":"h","h":{t, bpm}}                                 a heart rate sample
 //   {"k":"spot","spot":"kihei"}                            the spot, once known
 //   {"k":"dest","dest":{name, lat, lon}}                   where they're headed (no dest: none)
+//   {"k":"ev","ev":{t, e, d}}                              something the recorder saw (RunEvent)
 //   {"k":"end","t":1733170000.0}                           Stop (or auto stop)
 //
 // A crash can leave half a line at the end; reading skips any line it can't
@@ -57,6 +58,26 @@ public struct Beat: Codable, Sendable, Equatable {
     }
 }
 
+/// Something the recorder saw happen that could explain a gap in the
+/// track: the app suspended or relaunched, the workout session changing
+/// state, GPS errors and restarts. They go in the journal and the GPX, so
+/// every gap in a run comes with its reason.
+public struct RunEvent: Codable, Sendable, Equatable {
+    public var t: Double
+    /// What happened, a short fixed word: start, suspended, relaunched,
+    /// orphan, app, session, session-failed, session-restart, gps-restart,
+    /// gps-error, gps, thermal, battery, water-lock, memory, terminate.
+    public var e: String
+    /// Detail in words, for a person reading it.
+    public var d: String?
+
+    public init(t: Double, e: String, d: String? = nil) {
+        self.t = t
+        self.e = e
+        self.d = d
+    }
+}
+
 /// What's known at Start.
 public struct RunHeader: Codable, Sendable, Equatable {
     /// A UUID: the live session and the upload id.
@@ -92,6 +113,7 @@ struct JournalLine: Codable {
     var spot: Spot?
     var t: Double?
     var dest: Destination?
+    var ev: RunEvent?
 }
 
 /// Where a rider means to finish (dwp #62): a beach, by name and center.
@@ -116,6 +138,8 @@ public struct RunRecord: Sendable {
     public var header: RunHeader
     public var fixes: [Fix] = []
     public var beats: [Beat] = []
+    /// What the recorder saw along the way (RunEvent).
+    public var events: [RunEvent] = []
     /// When Stop was pressed; nil if the run never ended (crash, dead battery).
     public var ended: Double?
 
@@ -124,6 +148,14 @@ public struct RunRecord: Sendable {
     }
 
     public var lastTime: Double { max(fixes.last?.t ?? header.started, beats.last?.t ?? header.started) }
+
+    /// The journal's last sign of life: a fix, a beat or an event.
+    public var lastAlive: Double { max(lastTime, events.last?.t ?? header.started) }
+
+    /// Stretches with no GPS fix for longer than `over` seconds: (from, to).
+    public func gaps(over: Double = 10) -> [(from: Double, to: Double)] {
+        zip(fixes, fixes.dropFirst()).compactMap { a, b in b.t - a.t > over ? (a.t, b.t) : nil }
+    }
 
     public static func read(_ data: Data) -> RunRecord? {
         var rec: RunRecord?
@@ -136,6 +168,7 @@ public struct RunRecord: Sendable {
             case "h": if let h = l.h { rec?.beats.append(h) }
             case "spot": rec?.header.spot = l.spot
             case "dest": rec?.header.destination = l.dest
+            case "ev": if let e = l.ev { rec?.events.append(e) }
             case "end": rec?.ended = l.t
             default: break
             }
@@ -184,8 +217,9 @@ public struct RunRecord: Sendable {
         <?xml version="1.0" encoding="UTF-8"?>
         <gpx version="1.1" creator="Downwind Pro \(Self.escape(header.app))" \
         xmlns="http://www.topografix.com/GPX/1/1" \
-        xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">
-        <metadata><time>\(Self.time(header.started))</time></metadata>
+        xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" \
+        xmlns:dwp="https://downwind.pro/xmlschemas/recorder/v1">
+        <metadata><time>\(Self.time(header.started))</time>\(recorderXML())</metadata>
         <trk><name>\(Self.escape(name))</name><type>sup</type><trkseg>
 
         """
@@ -202,6 +236,26 @@ public struct RunRecord: Sendable {
         }
         s += "</trkseg></trk>\n</gpx>\n"
         return Data(s.utf8)
+    }
+
+    /// The recorder's events and the track's GPS gaps, in the metadata's
+    /// extensions (the import reads only trkpts, so they ride along to the
+    /// server's copy of the upload and the iCloud Drive file).
+    func recorderXML() -> String {
+        let gs = gaps()
+        guard !events.isEmpty || !gs.isEmpty else { return "" }
+        var s = "\n<extensions><dwp:recorder>\n"
+        for e in events {
+            s += "<dwp:event time=\"\(Self.time(e.t))\" kind=\"\(Self.escape(e.e))\">\(Self.escape(e.d ?? ""))</dwp:event>\n"
+        }
+        for g in gs {
+            // Heart rate reaches the app only while it runs: beats in a gap
+            // mean the app was alive and only GPS was missing.
+            let n = beats.filter { $0.t > g.from && $0.t < g.to }.count
+            s += "<dwp:gap from=\"\(Self.time(g.from))\" to=\"\(Self.time(g.to))\" "
+                + "seconds=\"\(Int((g.to - g.from).rounded()))\" beats=\"\(n)\"/>\n"
+        }
+        return s + "</dwp:recorder></extensions>\n"
     }
 
     /// "2026-12-02 10:18 Kīhei", in Hawaii time.
@@ -304,6 +358,11 @@ public final class Journal {
     public func append(_ b: Beat) throws { try write(JournalLine(k: "h", h: b)) }
     public func spot(_ s: Spot) throws { try write(JournalLine(k: "spot", spot: s)) }
     public func destination(_ d: Destination?) throws { try write(JournalLine(k: "dest", dest: d)) }
+    /// Events go to storage at once: the next thing may be the app dying.
+    public func event(_ e: RunEvent) throws {
+        try write(JournalLine(k: "ev", ev: e))
+        sync(force: true)
+    }
 
     public func end(at t: Double) throws {
         try write(JournalLine(k: "end", t: t))

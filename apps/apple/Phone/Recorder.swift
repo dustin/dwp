@@ -43,6 +43,11 @@ final class Recorder: NSObject, ObservableObject {
     private var updates: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
     private var journal: Journal?
+    /// When the 30 s check last ran: a longer wait means the app was suspended.
+    private var lastTick = 0.0
+    /// What liveUpdates last said about itself (stationary, unavailable…).
+    private var lastFlags: String?
+    private var observers: [NSObjectProtocol] = []
 
     static var journals: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -111,6 +116,7 @@ final class Recorder: NSObject, ObservableObject {
         lastFix = nil
         problem = nil
         phase = .running
+        log("start", Self.deviceInfo(location))
         run()
     }
 
@@ -122,8 +128,9 @@ final class Recorder: NSObject, ObservableObject {
     /// became an upload becomes one.
     func resume() {
         guard phase == .idle else { return }
+        let now = Date().timeIntervalSince1970
         if let id = current, let data = try? Data(contentsOf: Self.journal(id)), let rec = RunRecord.read(data),
-           rec.ended == nil, Date().timeIntervalSince1970 - rec.lastTime < Self.idleStop,
+           rec.ended == nil, now - rec.lastTime < Self.idleStop,
            let j = try? Journal.reopen(at: Self.journal(id)) {
             journal = j
             record = rec
@@ -132,6 +139,8 @@ final class Recorder: NSObject, ObservableObject {
             stats = st
             lastFix = rec.fixes.last
             phase = .running
+            log("relaunched", "the app was ended mid-run and iOS relaunched it; last record "
+                + "\(Int((now - rec.lastAlive).rounded())) s before (\(UIApplication.shared.applicationState == .background ? "in the background" : "opened"))")
             run()
             return
         }
@@ -147,7 +156,13 @@ final class Recorder: NSObject, ObservableObject {
             guard let data = try? Data(contentsOf: url), var rec = RunRecord.read(data) else {
                 continue
             }
-            if rec.ended == nil { rec.ended = rec.lastTime }
+            if rec.ended == nil {
+                rec.ended = rec.lastTime
+                let now = Date().timeIntervalSince1970
+                rec.events.append(RunEvent(t: now, e: "orphan",
+                                           d: "the app was ended mid-run and not relaunched in time; saved at the next launch, "
+                                               + "\(Int((now - rec.lastAlive).rounded())) s after the last record"))
+            }
             if Uploads.shared.acceptRecorded(rec.trimmed(), sawWatch: id == current && sawWatch) {
                 try? FileManager.default.removeItem(at: url)
             }
@@ -161,15 +176,24 @@ final class Recorder: NSObject, ObservableObject {
             problem = "Location is off for Downwind Pro: Settings → Privacy → Location Services."
         }
         background = CLBackgroundActivitySession()
+        observeApp()
         updates?.cancel()
+        lastFlags = nil
         updates = Task { [weak self] in
             do {
                 for try await u in CLLocationUpdate.liveUpdates(.otherNavigation) {
                     guard let self, !Task.isCancelled else { return }
+                    let flags = Self.flags(u)
+                    if flags != self.lastFlags {
+                        self.lastFlags = flags
+                        self.log("gps", flags.isEmpty ? "updates normal" : flags)
+                    }
                     if let l = u.location { self.take(l) }
                 }
+                if !Task.isCancelled { self?.log("gps-error", "location updates ended") }
             } catch {
                 self?.problem = "GPS stopped: \(error.localizedDescription)"
+                self?.log("gps-error", "location updates failed: \(error.localizedDescription)")
             }
         }
         tick()
@@ -235,10 +259,16 @@ final class Recorder: NSObject, ObservableObject {
     /// Every 30 s: flush the journal, stop a run left running.
     private func tick() {
         ticker?.cancel()
+        lastTick = Date().timeIntervalSince1970
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(30))
                 guard let self, self.phase == .running else { return }
+                let now = Date().timeIntervalSince1970
+                if now - self.lastTick > 75 {
+                    self.log("suspended", "the app didn't run for \(Int((now - self.lastTick).rounded())) s")
+                }
+                self.lastTick = now
                 self.journal?.sync(force: true)
                 let moved = self.stats.lastMoved ?? self.stats.started
                 if Date().timeIntervalSince1970 - moved > Self.idleStop {
@@ -246,6 +276,89 @@ final class Recorder: NSObject, ObservableObject {
                     return
                 }
             }
+        }
+    }
+
+    // MARK: - Why a recording has gaps
+
+    /// Notes something that could explain a gap in the track (RunEvent):
+    /// in the journal at once, then in the upload's GPX.
+    func log(_ e: String, _ d: String? = nil) {
+        guard phase == .running, record != nil else { return }
+        let ev = RunEvent(t: Date().timeIntervalSince1970, e: e, d: d)
+        record?.events.append(ev)
+        do { try journal?.event(ev) } catch {}
+    }
+
+    /// The app going to the background and back, iOS running short of
+    /// memory or ending the app, and the phone heating up.
+    private func observeApp() {
+        guard observers.isEmpty else { return }
+        let watched: [(Notification.Name, String)] = [
+            (UIApplication.didEnterBackgroundNotification, "background"),
+            (UIApplication.willEnterForegroundNotification, "foreground"),
+            (UIApplication.didReceiveMemoryWarningNotification, "memory"),
+            (UIApplication.willTerminateNotification, "terminate"),
+            (ProcessInfo.thermalStateDidChangeNotification, "thermal"),
+        ]
+        for (name, what) in watched {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    switch what {
+                    case "thermal": self?.log("thermal", Self.thermal(ProcessInfo.processInfo.thermalState))
+                    case "memory": self?.log("memory", "iOS is short of memory")
+                    case "terminate": self?.log("terminate", "iOS is ending the app")
+                    default: self?.log("app", what)
+                    }
+                }
+            })
+        }
+    }
+
+    /// What liveUpdates says about itself, in words; empty when all's well.
+    static func flags(_ u: CLLocationUpdate) -> String {
+        var out: [String] = []
+        if #available(iOS 18.0, *) {
+            if u.stationary { out.append("stationary, updates paused") }
+            if u.locationUnavailable { out.append("location unavailable") }
+            if u.authorizationDenied { out.append("location denied") }
+            if u.authorizationDeniedGlobally { out.append("location services off") }
+            if u.authorizationRestricted { out.append("location restricted") }
+            if u.insufficientlyInUse { out.append("app not in use") }
+            if u.accuracyLimited { out.append("approximate location only") }
+            if u.serviceSessionRequired { out.append("service session required") }
+        } else if u.isStationary {
+            out.append("stationary, updates paused")
+        }
+        if u.location == nil, out.isEmpty { out.append("update with no location") }
+        return out.joined(separator: ", ")
+    }
+
+    static func deviceInfo(_ location: CLLocationManager) -> String {
+        let dev = UIDevice.current
+        dev.isBatteryMonitoringEnabled = true
+        let battery = dev.batteryLevel >= 0 ? "\(Int((dev.batteryLevel * 100).rounded()))%" : "?"
+        let auth: String
+        switch location.authorizationStatus {
+        case .notDetermined: auth = "not asked"
+        case .denied: auth = "denied"
+        case .restricted: auth = "restricted"
+        case .authorizedWhenInUse: auth = "when in use"
+        case .authorizedAlways: auth = "always"
+        @unknown default: auth = "?"
+        }
+        let precise = location.accuracyAuthorization == .fullAccuracy ? "precise" : "approximate"
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled ? ", Low Power Mode" : ""
+        return "\(dev.model) iOS \(dev.systemVersion), battery \(battery)\(lowPower), location \(auth) \(precise)"
+    }
+
+    static func thermal(_ s: ProcessInfo.ThermalState) -> String {
+        switch s {
+        case .nominal: return "nominal"
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        @unknown default: return "state \(s.rawValue)"
         }
     }
 

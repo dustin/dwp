@@ -96,6 +96,34 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(rec.fileName, "2025-12-02 0826 Kihei.gpx")
     }
 
+    func testEventsAndGapsReachTheJournalAndGPX() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let j = try Journal.create(at: url, header: header())
+        for f in fixes(3) { try j.append(f) }
+        try j.append(Beat(t: t0 + 30, bpm: 150))
+        try j.event(RunEvent(t: t0 + 50, e: "suspended", d: "app didn't run for 40 s & <more>"))
+        for f in fixes(3, from: t0 + 60) { try j.append(f) }
+        j.close()
+
+        let rec = try XCTUnwrap(RunRecord.read(Data(contentsOf: url)))
+        XCTAssertEqual(rec.events, [RunEvent(t: t0 + 50, e: "suspended", d: "app didn't run for 40 s & <more>")])
+        XCTAssertEqual(rec.gaps().count, 1)
+        XCTAssertEqual(rec.gaps().first?.from, t0 + 2)
+        XCTAssertEqual(rec.gaps().first?.to, t0 + 60)
+        XCTAssertEqual(rec.lastAlive, t0 + 62)
+        let data = rec.gpx()
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(text.contains("kind=\"suspended\">app didn't run for 40 s"))
+        XCTAssertTrue(text.contains("&amp; &lt;more&gt;</dwp:event>"))
+        XCTAssertTrue(text.contains("<dwp:gap from=\"2025-12-02T18:26:42.000Z\" to=\"2025-12-02T18:27:40.000Z\" seconds=\"58\" beats=\"1\"/>"))
+        XCTAssertEqual(try XCTUnwrap(GPXSummary.read(data)).points, 6)
+        // No events, no gaps: no extensions at all.
+        var quiet = RunRecord(header: header())
+        quiet.fixes = fixes(5)
+        XCTAssertFalse(String(decoding: quiet.gpx(), as: UTF8.self).contains("dwp:recorder"))
+    }
+
     func testLivePointsAfterTheServersLast() {
         var rec = RunRecord(header: header())
         rec.fixes = fixes(20)

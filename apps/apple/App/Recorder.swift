@@ -64,6 +64,11 @@ final class Recorder: NSObject, ObservableObject {
     private var journal: Journal?
     private var ticker: Task<Void, Never>?
     private var warnedBattery = false
+    /// When the 10 s check last ran: a longer wait means the app was suspended.
+    private var lastTick = 0.0
+    /// The last GPS error logged, so a stall logs it once.
+    private var lastGPSError: Int?
+    private var observers: [NSObjectProtocol] = []
 
     static var journals: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -142,6 +147,8 @@ final class Recorder: NSObject, ObservableObject {
         problem = nil
         warnedBattery = false
         phase = .running
+        log("start", Self.deviceInfo(location))
+        observeApp()
         wantsStart = false  // the start screen is done with
         WKInterfaceDevice.current().enableWaterLock()  // splashes can't tap anything from here on
         WKInterfaceDevice.current().play(.start)
@@ -178,11 +185,13 @@ final class Recorder: NSObject, ObservableObject {
             Task {
                 do { try await b.beginCollection(at: start) } catch {
                     self.problem = "Heart rate is off: \(error.localizedDescription)"
+                    self.log("session-failed", "heart rate collection: \(error.localizedDescription)")
                 }
             }
         } catch {
             // Still records GPS while the app is on screen; say why it may stop.
             problem = "No workout session: \(error.localizedDescription)"
+            log("session-failed", "no workout session, GPS stops when the app is suspended: \(error.localizedDescription)")
         }
     }
 
@@ -190,6 +199,7 @@ final class Recorder: NSObject, ObservableObject {
     /// running. Same journal, same session id.
     func recover(_ s: HKWorkoutSession) {
         guard phase != .running else { return }
+        let now = Date().timeIntervalSince1970
         if let id = current, let data = try? Data(contentsOf: Self.journal(id)), let rec = RunRecord.read(data),
            let j = try? Journal.reopen(at: Self.journal(id)) {
             journal = j
@@ -214,6 +224,9 @@ final class Recorder: NSObject, ObservableObject {
         b.delegate = self
         builder = b
         phase = .running
+        log("relaunched", "the app died and watchOS relaunched it with the workout still \(Self.name(s.state)); "
+            + "last record \(Int((now - record!.lastAlive).rounded())) s before")
+        observeApp()
         location.startUpdatingLocation()
         WKInterfaceDevice.current().enableWaterLock()
         tick()
@@ -233,8 +246,12 @@ final class Recorder: NSObject, ObservableObject {
                   let data = try? Data(contentsOf: url), var rec = RunRecord.read(data) else { continue }
             if rec.ended == nil {
                 // Written to in the last 10 minutes: its workout may still come back.
-                if Date().timeIntervalSince1970 - rec.lastTime < 600 { continue }
+                let now = Date().timeIntervalSince1970
+                if now - rec.lastAlive < 600 { continue }
                 rec.ended = rec.lastTime
+                rec.events.append(RunEvent(t: now, e: "orphan",
+                                           d: "the app and its workout both ended without Stop (crash, reboot or dead battery); "
+                                               + "saved at the next launch, \(Int((now - rec.lastAlive).rounded())) s after the last record"))
             }
             _ = RunUploads.shared.accept(rec.trimmed())
             if id == current { current = nil }
@@ -281,6 +298,7 @@ final class Recorder: NSObject, ObservableObject {
         guard f.valid else { return }
         if let last = record?.fixes.last, f.t <= last.t { return } // replayed or out of order
         if problem?.hasPrefix("GPS ") == true { problem = nil } // a fix: whatever it was is over
+        lastGPSError = nil
         note { try journal?.append(f) }
         record?.fixes.append(f)
         stats.add(f)
@@ -328,13 +346,20 @@ final class Recorder: NSObject, ObservableObject {
         heartRate = b
     }
 
-    /// Every 30 s: stop a run left running, warn about the battery.
+    /// Every 10 s: stop a run left running, warn about the battery.
     private func tick() {
         ticker?.cancel()
+        lastTick = Date().timeIntervalSince1970
         ticker = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(10))
                 guard let self, self.phase == .running else { return }
+                let now = Date().timeIntervalSince1970
+                if now - self.lastTick > 25 {
+                    self.log("suspended", "the app didn't run for \(Int((now - self.lastTick).rounded())) s; "
+                             + "workout \(self.session.map { Self.name($0.state) } ?? "none")")
+                }
+                self.lastTick = now
                 self.journal?.sync(force: true)
                 self.watchdog()
                 let moved = self.stats.lastMoved ?? self.stats.started
@@ -347,6 +372,7 @@ final class Recorder: NSObject, ObservableObject {
                 if !self.warnedBattery, dev.batteryLevel >= 0, dev.batteryLevel <= 0.10 {
                     self.warnedBattery = true
                     self.problem = "Battery 10%. Still recording."
+                    self.log("battery", "10%")
                     dev.play(.notification)
                 }
             }
@@ -364,15 +390,93 @@ final class Recorder: NSObject, ObservableObject {
         let lastT = lastFix?.t ?? stats.started
         if now - lastT > 30, now - lastKick > 30 {
             lastKick = now
+            log("gps-restart", "no fix for \(Int((now - lastT).rounded())) s; restarting location updates")
             location.stopUpdatingLocation()
             location.startUpdatingLocation()
         }
         if let s = session, s.state == .ended || s.state == .stopped {
+            log("session", "workout \(Self.name(s.state)) mid-run")
             session = nil
             builder = nil
         }
         if session == nil {
+            log("session-restart", "no workout session: starting a new one")
             startWorkout(at: Date())
+        }
+    }
+
+    // MARK: - Why a recording has gaps
+
+    /// Notes something that could explain a gap in the track (RunEvent):
+    /// in the journal at once, then in the upload's GPX.
+    func log(_ e: String, _ d: String? = nil) {
+        guard phase == .running, record != nil else { return }
+        let ev = RunEvent(t: Date().timeIntervalSince1970, e: e, d: d)
+        record?.events.append(ev)
+        note { try journal?.event(ev) }
+    }
+
+    /// The app going to the background and back, and the watch heating up.
+    /// (Active/inactive is every wrist raise, so it's left out.)
+    private func observeApp() {
+        guard observers.isEmpty else { return }
+        let watched: [(Notification.Name, String)] = [
+            (WKApplication.didEnterBackgroundNotification, "background"),
+            (WKApplication.willEnterForegroundNotification, "foreground"),
+            (ProcessInfo.thermalStateDidChangeNotification, "thermal"),
+        ]
+        for (name, what) in watched {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    if what == "thermal" {
+                        self?.log("thermal", Self.thermal(ProcessInfo.processInfo.thermalState))
+                    } else {
+                        self?.log("app", what)
+                    }
+                }
+            })
+        }
+    }
+
+    static func deviceInfo(_ location: CLLocationManager) -> String {
+        let dev = WKInterfaceDevice.current()
+        dev.isBatteryMonitoringEnabled = true
+        let battery = dev.batteryLevel >= 0 ? "\(Int((dev.batteryLevel * 100).rounded()))%" : "?"
+        let precise = location.accuracyAuthorization == .fullAccuracy ? "precise" : "approximate"
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled ? ", Low Power Mode" : ""
+        return "\(dev.model) watchOS \(dev.systemVersion), battery \(battery)\(lowPower), location \(authName(location.authorizationStatus)) \(precise)"
+    }
+
+    static func authName(_ s: CLAuthorizationStatus) -> String {
+        switch s {
+        case .notDetermined: return "not asked"
+        case .denied: return "denied"
+        case .restricted: return "restricted"
+        case .authorizedWhenInUse: return "when in use"
+        case .authorizedAlways: return "always"
+        @unknown default: return "?"
+        }
+    }
+
+    nonisolated static func name(_ s: HKWorkoutSessionState) -> String {
+        switch s {
+        case .notStarted: return "not started"
+        case .running: return "running"
+        case .ended: return "ended"
+        case .paused: return "paused"
+        case .prepared: return "prepared"
+        case .stopped: return "stopped"
+        @unknown default: return "state \(s.rawValue)"
+        }
+    }
+
+    static func thermal(_ s: ProcessInfo.ThermalState) -> String {
+        switch s {
+        case .nominal: return "nominal"
+        case .fair: return "fair"
+        case .serious: return "serious"
+        case .critical: return "critical"
+        @unknown default: return "state \(s.rawValue)"
         }
     }
 
@@ -457,6 +561,10 @@ extension Recorder: CLLocationManagerDelegate {
             let code = (error as? CLError)?.code.rawValue ?? (error as NSError).code
             let what = [0: "no fix yet", 1: "location denied", 2: "network"][code] ?? "error"
             problem = "GPS \(what) (CL \(code))"
+            if lastGPSError != code {
+                lastGPSError = code
+                log("gps-error", "CL \(code) \(what): \(error.localizedDescription)")
+            }
         }
     }
 
@@ -475,10 +583,17 @@ extension Recorder: CLLocationManagerDelegate {
 
 extension Recorder: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_ s: HKWorkoutSession, didChangeTo to: HKWorkoutSessionState,
-                                    from: HKWorkoutSessionState, date: Date) {}
+                                    from: HKWorkoutSessionState, date: Date) {
+        let what = "\(Self.name(from)) → \(Self.name(to))"
+        Task { @MainActor in self.log("session", what) }
+    }
 
     nonisolated func workoutSession(_ s: HKWorkoutSession, didFailWithError error: Error) {
-        Task { @MainActor in self.problem = "Workout session: \(error.localizedDescription)" }
+        let what = error.localizedDescription
+        Task { @MainActor in
+            self.problem = "Workout session: \(what)"
+            self.log("session-failed", what)
+        }
     }
 }
 
