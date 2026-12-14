@@ -8,7 +8,7 @@ import SwiftUI
 struct RunCard: View {
     @EnvironmentObject var runs: Runs
     let spot: Spot
-    let people: People?
+    let counts: Counts?
     /// Where the time picker starts for a new run: the pick's window, say.
     var suggest: String?
     let now: Date
@@ -30,7 +30,7 @@ struct RunCard: View {
         let mine = runs.mine(spot: spot, now: now)
         VStack(alignment: .leading, spacing: 4) {
             Text("Runs today").font(.headline)
-            let crowd = people?.runs ?? []
+            let crowd = counts?.runs ?? []
             if crowd.isEmpty {
                 Text("Nobody's said yet").font(.footnote).foregroundStyle(.secondary)
             }
@@ -60,7 +60,7 @@ struct RunCard: View {
 
     /// "10:00 · going 10:30 ×2 · went 1 · 7.5/10 (2) · unknown: going 10:45":
     /// known riders first, then devices nobody has linked yet.
-    static func line(_ r: PeopleRun) -> String {
+    static func line(_ r: RunCount) -> String {
         let known = Tally(going: r.going, went: r.went, didntGo: r.didntGo, rated: r.rated).summary
         let unknown = r.unknown?.summary ?? ""
         return ([String(format: "%02d:00", r.hour)] + [known].filter { !$0.isEmpty }

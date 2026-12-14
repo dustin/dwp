@@ -92,7 +92,7 @@ struct ContentView: View {
                 AlertLines(alerts: pick?.spot.flatMap { store.feeds[$0]?.alerts(now: now) } ?? [], now: now)
                 if let spot = pick?.spot, pick?.window != nil {
                     Divider()
-                    RunCard(spot: spot, people: store.feeds[spot]?.people,
+                    RunCard(spot: spot, counts: store.feeds[spot]?.counts,
                             suggest: pick?.window.map { FeedTime.clock($0.from) }, now: now)
                 }
                 Divider()

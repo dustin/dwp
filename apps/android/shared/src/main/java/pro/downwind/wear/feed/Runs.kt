@@ -10,7 +10,7 @@ import java.util.Locale
 
 // Going / went / ratings: the app keeps its own state and an outbox of signed
 // events for dwp-api (live/run_events.py), and the feed carries everyone's
-// counts back (`people` in live/watch/*.json). This file is the part that
+// counts back (`counts` in live/watch/*.json). This file is the part that
 // needs no network or keys, so the JVM tests cover it; the sending lives in
 // pro.downwind.wear.Runs. Mirrors apps/apple/DwpFeed/Sources/DwpFeed/Runs.swift.
 //
@@ -20,10 +20,10 @@ import java.util.Locale
 // The feed's counts
 
 @Serializable
-data class People(val runs: List<PeopleRun> = emptyList())
+data class Counts(val runs: List<RunCount> = emptyList())
 
 @Serializable
-data class PeopleRun(
+data class RunCount(
     val run: String,
     val hour: Int,
     val going: List<GoingAt> = emptyList(),
@@ -348,7 +348,7 @@ data class RunLog(
 }
 
 /** "10:00 · going 10:30 ×2, 11:00 · went 1 · 7.5/10 (2)" */
-fun PeopleRun.line(): String {
+fun RunCount.line(): String {
     val known = Tally(going, went, didntGo, rated).summary
     val unknown = this.unknown?.summary ?: ""
     return (listOf(String.format(Locale.US, "%02d:00", hour)) + listOf(known).filter { it.isNotEmpty() } +

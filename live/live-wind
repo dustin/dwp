@@ -237,7 +237,7 @@ class Alerts(Every):
             return None
 
 
-def people(api):
+def counts(api):
     """{spot: {runs: [...]}} for today's (HST) runs from dwp-api's GET
     /public/runs, or {} without it."""
     if not api:
@@ -261,7 +261,7 @@ def write_watch(weather, sources, dry_run=False):
         cams = {k: dict(v) for k, v in weather.cams.items()}
     files = watch_feed.build(weather.recent(), extra, rating, forecasts.get(), time.time(),
                              buoys=buoys.get(), tides=tides.get(),
-                             motion=motion, cams=cams, people=people(API),
+                             motion=motion, cams=cams, counts=counts(API),
                              alerts=(alerts.get().get("maui") or {}).get("alerts"))
     for key, obj in files.items():
         upload(key, obj, dry_run)

@@ -2,7 +2,7 @@ import Foundation
 
 // Going / went / ratings: the app keeps its own state and an outbox of
 // signed events for dwp-api (live/run_events.py), and the feed carries
-// everyone's counts back (`people` in live/watch/*.json). This file is the
+// everyone's counts back (`counts` in live/watch/*.json). This file is the
 // part that needs no network or keys, so `swift test` covers it; the
 // sending lives in the apps (Shared/Runs.swift).
 //
@@ -17,13 +17,13 @@ import Foundation
 
 // MARK: - The feed's counts
 
-public struct People: Codable, Sendable {
-    public var runs: [PeopleRun]
+public struct Counts: Codable, Sendable {
+    public var runs: [RunCount]
 }
 
 /// One run's counts. The top level is known riders (devices linked to
 /// one); `unknown` has the same counts for devices nobody has linked yet.
-public struct PeopleRun: Codable, Sendable, Identifiable {
+public struct RunCount: Codable, Sendable, Identifiable {
     public var run: String
     public var hour: Int
     public var going: [GoingAt]

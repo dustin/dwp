@@ -23,7 +23,7 @@ import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.ForecastHour
 import pro.downwind.wear.feed.Pick
 import pro.downwind.wear.feed.PickOption
-import pro.downwind.wear.feed.People
+import pro.downwind.wear.feed.Counts
 import pro.downwind.wear.feed.SurfAlert
 import pro.downwind.wear.feed.kn
 import java.time.Instant
@@ -34,7 +34,7 @@ import java.time.Instant
  * The app opens on it; Start run is at the bottom. Mirrors apps/apple/Shared/PickView.swift.
  */
 @Composable
-fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Instant, status: FetchStatus, alerts: List<SurfAlert>, onStart: () -> Unit) {
+fun PickPage(pick: Pick?, hours: List<ForecastHour>, counts: Counts?, now: Instant, status: FetchStatus, alerts: List<SurfAlert>, onStart: () -> Unit) {
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = rememberScalingLazyListState(),
@@ -80,7 +80,7 @@ fun PickPage(pick: Pick?, hours: List<ForecastHour>, people: People?, now: Insta
         val spot = pick?.spot
         val w = pick?.window
         if (spot != null && w != null) {
-            item { RunCard(spot, people, FeedTime.clock(w.from), now) }
+            item { RunCard(spot, counts, FeedTime.clock(w.from), now) }
         }
         item {
             Chip(

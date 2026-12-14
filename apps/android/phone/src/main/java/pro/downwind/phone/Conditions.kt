@@ -40,7 +40,7 @@ import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.ForecastHour
 import pro.downwind.wear.feed.MyRun
-import pro.downwind.wear.feed.People
+import pro.downwind.wear.feed.Counts
 import pro.downwind.wear.feed.Pick
 import pro.downwind.wear.feed.PickOption
 import pro.downwind.wear.feed.RunClock
@@ -192,7 +192,7 @@ private sealed interface Sheet {
 }
 
 @Composable
-fun RunCard(spot: Spot, people: People?, suggest: String?, now: Instant) {
+fun RunCard(spot: Spot, counts: Counts?, suggest: String?, now: Instant) {
     val runs = Runs.get(LocalContext.current)
     val log by runs.log.collectAsState()
     val mine = log.mine(spot, RunClock.day(now))
@@ -200,7 +200,7 @@ fun RunCard(spot: Spot, people: People?, suggest: String?, now: Instant) {
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Runs today", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-        val crowd = people?.runs ?: emptyList()
+        val crowd = counts?.runs ?: emptyList()
         if (crowd.isEmpty()) Text("Nobody's said yet", fontSize = 14.sp, color = Secondary)
         crowd.forEach { Text(it.line(), fontSize = 14.sp) }
         mine.forEach { m -> MyRunRow(m, now, runs) { sheet = it } }

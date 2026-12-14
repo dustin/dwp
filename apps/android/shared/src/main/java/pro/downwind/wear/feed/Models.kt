@@ -49,7 +49,7 @@ data class SpotFeed(
     /** Kīhei: the Wailea cam's water motion and vision read. */
     val water: Water? = null,
     /** Who's going, went and how it was, for today's runs (Runs.kt). */
-    val people: People? = null,
+    val counts: Counts? = null,
     /** NWS surf alerts in force for this spot (none in older feeds). */
     val alerts: List<SurfAlert>? = null,
 ) {

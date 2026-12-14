@@ -125,7 +125,7 @@ fun LazyListScope.spotItems(spot: Spot, feed: SpotFeed?, now: Instant, status: F
     if (alerts.isNotEmpty()) item { AlertLines(alerts, now) }
     item { Box(Modifier.alpha(dim)) { NowSection(feed, now) } }
     item { Divider() }
-    item { RunCard(spot, feed.people, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
+    item { RunCard(spot, feed.counts, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
     feed.water?.let { w -> item { Divider() }; item { WaterSection(w, now) } }
     feed.tide?.let { t -> item { Divider() }; item { TideSection(t, now) } }
     feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, now) } }

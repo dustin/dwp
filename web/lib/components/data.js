@@ -483,14 +483,14 @@ const todaysRuns = runs => {
   return runs.filter(d => d.run.startsWith(`${today}/`));
 };
 
-// All the runs in the feed's people, or null when it can't be had within a
+// All the runs in the feed's counts, or null when it can't be had within a
 // few seconds: a slow or down server must never hold up the page.
-async function fetchPeopleRuns(spot) {
+async function fetchCountRuns(spot) {
   try {
     const r = await fetch(`https://${DATAHOST}/live/watch/${spot}.json`, {cache: 'no-cache', signal: AbortSignal.timeout(4000)});
     if (!r.ok) return null;
-    const {people} = await r.json();
-    return people?.runs ?? [];
+    const {counts} = await r.json();
+    return counts?.runs ?? [];
   } catch {
     return null;
   }
@@ -502,7 +502,7 @@ async function fetchPeopleRuns(spot) {
 export async function* runCountsFeed(spot, every = 60e3) {
   let last = null;
   while (true) {
-    last = (await fetchPeopleRuns(spot)) ?? last;
+    last = (await fetchCountRuns(spot)) ?? last;
     yield last && todaysRuns(last);
     do await new Promise(resolve => setTimeout(resolve, every));
     while (document.hidden);

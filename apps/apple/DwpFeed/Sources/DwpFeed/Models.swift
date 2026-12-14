@@ -55,7 +55,7 @@ public struct SpotFeed: Codable, Sendable {
     /// Kīhei: the Wailea cam's water motion and vision read.
     public var water: Water?
     /// Who's going, went and how it was, for today's runs (Runs.swift).
-    public var people: People?
+    public var counts: Counts?
     /// NWS surf alerts in force for this spot (none in older feeds).
     public var alerts: [SurfAlert]?
 

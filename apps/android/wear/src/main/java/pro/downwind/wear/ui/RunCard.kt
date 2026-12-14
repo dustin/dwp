@@ -35,7 +35,7 @@ import androidx.wear.compose.material.dialog.Dialog
 import androidx.wear.compose.material.rememberPickerState
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.MyRun
-import pro.downwind.wear.feed.People
+import pro.downwind.wear.feed.Counts
 import pro.downwind.wear.feed.RunClock
 import pro.downwind.wear.feed.RunCmd
 import pro.downwind.wear.feed.Spot
@@ -54,7 +54,7 @@ private sealed interface Sheet {
 }
 
 @Composable
-fun RunCard(spot: Spot, people: People?, suggest: String?, now: Instant) {
+fun RunCard(spot: Spot, counts: Counts?, suggest: String?, now: Instant) {
     val runs = Runs.get(LocalContext.current)
     val log by runs.log.collectAsState()
     val mine = log.mine(spot, RunClock.day(now))
@@ -62,7 +62,7 @@ fun RunCard(spot: Spot, people: People?, suggest: String?, now: Instant) {
 
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text("Runs today", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        val crowd = people?.runs ?: emptyList()
+        val crowd = counts?.runs ?: emptyList()
         if (crowd.isEmpty()) Text("Nobody's said yet", fontSize = 12.sp, color = Secondary)
         crowd.forEach { Text(it.line(), fontSize = 12.sp, textAlign = TextAlign.Center) }
         mine.forEach { m -> MyRunRow(m, now, runs) { sheet = it } }

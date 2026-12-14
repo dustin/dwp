@@ -267,7 +267,7 @@ private fun Browse(store: Store, ui: UiState, onStart: () -> Unit) {
                     PickPage(
                         pick,
                         pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList(),
-                        pick?.spot?.let { ui.feeds[it]?.people },
+                        pick?.spot?.let { ui.feeds[it]?.counts },
                         now,
                         ui.status(now),
                         pick?.spot?.let { ui.feeds[it]?.alerts(now) } ?: emptyList(),

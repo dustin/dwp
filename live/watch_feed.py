@@ -449,14 +449,14 @@ def surf_alerts(alerts, spot, now):
     return out
 
 
-def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None, people=None,
+def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None, counts=None,
           alerts=None):
     """{key: object} for every watch file. recent is Weather.recent(),
     extra Weather.extra, rating Weather.rating, forecasts {site: rows},
     buoys {site: (swell rows, partition rows)}, tides {station: extremes},
-    motion and cams Weather.motion and Weather.cams, people {spot:
+    motion and cams Weather.motion and Weather.cams, counts {spot:
     {runs: [...]}} (dwp-api GET /public/runs) for today's runs, alerts live/alerts.json's alerts."""
-    buoys, tides, motion, cams, people = buoys or {}, tides or {}, motion or {}, cams or {}, people or {}
+    buoys, tides, motion, cams, counts = buoys or {}, tides or {}, motion or {}, cams or {}, counts or {}
     files, summary = {}, {"updated": hst(now), "spots": {}}
     for spot, s in SPOTS.items():
         stations = [st for st in (_station(site, recent.get(site), (extra.get(site) or {}).get("label"), now)
@@ -472,7 +472,7 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
         obj["buoys"] = [buoy(site, label, *buoys.get(site, ([], [])), now) for site, label in s["buoys"]]
         if s.get("water"):
             obj["water"] = water(s["water"], motion.get(s["water"]), cams.get(s["water"]))
-        obj["people"] = people.get(spot) or {"runs": []}
+        obj["counts"] = counts.get(spot) or {"runs": []}
         obj["alerts"] = surf_alerts(alerts, spot, now)
         files[f"live/watch/{spot}.json"] = obj
         first = stations[0] if stations and stations[0]["site"] == s["stations"][0] else None

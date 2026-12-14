@@ -77,7 +77,7 @@ struct SpotPage: View {
                         // Off screen for a while: dim until the refresh lands.
                         .opacity(status.behind && status.loading ? 0.4 : 1)
                     Divider()
-                    RunCard(spot: spot, people: feed.people,
+                    RunCard(spot: spot, counts: feed.counts,
                             suggest: feed.forecast?.window.map { FeedTime.clock($0.from) }, now: now)
                     if let water = feed.water {
                         Divider()
