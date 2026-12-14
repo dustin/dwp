@@ -1,14 +1,14 @@
 -- | The live feed's pure parts: the cases about the feed rather than the HTTP.
 module Spec.FeedSpec (spec) where
 
-import API.Live
-import API.Types
-import API.Units
-import Data.Map.Strict qualified as M
-import Data.Maybe (listToMaybe)
-import Data.Text (Text)
-import Live.Feed
-import Test.Hspec
+import           API.Live
+import           API.Types
+import           API.Units
+import qualified Data.Map.Strict as M
+import           Data.Maybe      (listToMaybe)
+import           Data.Text       (Text)
+import           Live.Feed
+import           Test.Hspec
 
 walter, dustin :: Rider
 walter = Rider "walter"
@@ -39,7 +39,7 @@ run = foldl step (emptyFeed, [])
   where
     step (f, out) (r, t, b) = case apply r Nothing t b f of
       Right (_, es, f') -> (f', out <> [map (.kind) es])
-      Left why -> error (show why)
+      Left why          -> error (show why)
 
 spec :: Spec
 spec = do

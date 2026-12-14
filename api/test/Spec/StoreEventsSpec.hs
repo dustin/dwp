@@ -2,23 +2,26 @@
 -- covers, against the same SQL.
 module Spec.StoreEventsSpec (spec) where
 
-import API.Check (Check)
-import API.Counts (RunCount (..), SpotCounts (..), Tally (..), spotCounts)
-import API.Events
-import API.Time (hst, isoSeconds)
-import API.Types (Device (..), Refusal (..), Rider (..))
-import API.Units (Timestamp (..))
-import Data.Aeson (Value (..), object, toJSON, (.=))
-import Data.Aeson.Key qualified as K
-import Data.Either (isRight)
-import Data.Text (Text)
-import Data.Time (NominalDiffTime, UTCTime (..), addUTCTime, fromGregorian, utcToZonedTime)
-import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
-import Store.Db
-import Store.Events
+import           API.Check             (Check)
+import           API.Counts            (RunCount (..), SpotCounts (..),
+                                        Tally (..), spotCounts)
+import           API.Events
+import           API.Time              (hst, isoSeconds)
+import           API.Types             (Device (..), Refusal (..), Rider (..))
+import           API.Units             (Timestamp (..))
+import           Data.Aeson            (Value (..), object, toJSON, (.=))
+import qualified Data.Aeson.Key        as K
+import           Data.Either           (isRight)
+import           Data.Text             (Text)
+import           Data.Time             (NominalDiffTime, UTCTime (..),
+                                        addUTCTime, fromGregorian,
+                                        utcToZonedTime)
+import           Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import           Store.Db
+import           Store.Events
 
-import Store.Schema (migrate)
-import Test.Hspec hiding (after)
+import           Store.Schema          (migrate)
+import           Test.Hspec            hiding (after)
 
 -- | 2026-12-01 08:00 HST.
 now :: UTCTime

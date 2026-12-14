@@ -5,19 +5,19 @@ module Store.Commands
   , resync
   ) where
 
-import API.Bus (BotCommand (..), Change (..))
-import API.Check
-import API.Events (DeviceRow (..), parseAction)
-import API.Units (timestamp)
-import Data.Aeson (Value, object, (.=))
-import Data.Aeson.Key qualified as K
-import Data.Maybe (fromMaybe)
-import Data.Text (Text)
-import Data.Time (UTCTime)
-import Store.Db
-import Store.Events (change, deviceRow, people)
-import Store.Exports (moveExport, openExports)
-import Store.Uploads (gearDone, moveUpload, openUploads)
+import           API.Bus        (BotCommand (..), Change (..))
+import           API.Check
+import           API.Events     (DeviceRow (..), parseAction)
+import           API.Units      (timestamp)
+import           Data.Aeson     (Value, object, (.=))
+import qualified Data.Aeson.Key as K
+import           Data.Maybe     (fromMaybe)
+import           Data.Text      (Text)
+import           Data.Time      (UTCTime)
+import           Store.Db
+import           Store.Events   (change, deviceRow, people)
+import           Store.Exports  (moveExport, openExports)
+import           Store.Uploads  (gearDone, moveUpload, openUploads)
 
 -- | One command, as one transaction: a refusal changes nothing.
 --

@@ -5,24 +5,24 @@ module Store.SQLite
   , openStore
   ) where
 
-import API.Events (DeviceRow (..))
-import API.Time (hstIso)
-import API.Units (timestamp)
-import Data.Maybe (isJust)
-import Data.Text (Text)
-import Effectful (Eff, IOE, liftIO, (:>))
-import Effectful.Dispatch.Dynamic (interpret)
-import FX.Store
-import Store.Commands qualified as Commands
-import Store.Db
-import Store.Events qualified as Events
-import Store.Exports qualified as Exports
-import Store.Health qualified as Health
-import Store.Live qualified as Live
-import Store.Push qualified as Push
-import Store.Schema (migrate)
-import Store.State qualified as State
-import Store.Uploads qualified as Uploads
+import           API.Events                 (DeviceRow (..))
+import           API.Time                   (hstIso)
+import           API.Units                  (timestamp)
+import           Data.Maybe                 (isJust)
+import           Data.Text                  (Text)
+import           Effectful                  (Eff, IOE, liftIO, (:>))
+import           Effectful.Dispatch.Dynamic (interpret)
+import           FX.Store
+import qualified Store.Commands             as Commands
+import           Store.Db
+import qualified Store.Events               as Events
+import qualified Store.Exports              as Exports
+import qualified Store.Health               as Health
+import qualified Store.Live                 as Live
+import qualified Store.Push                 as Push
+import           Store.Schema               (migrate)
+import qualified Store.State                as State
+import qualified Store.Uploads              as Uploads
 
 -- | Open the file (":memory:" for a database of its own) and bring its
 -- tables up to date.

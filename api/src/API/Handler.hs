@@ -11,51 +11,68 @@ module API.Handler
   , readCapped
   ) where
 
-import API.Bus (Change (..), changeMessage)
-import API.Check (Check, asList, asNumber, asObject, asText, field, isTrue)
-import API.Counts (spotCounts)
-import API.Events (EventBatch (..), parseBatch, spots)
-import API.Events qualified as Events
-import API.Exports (ExportView (..))
-import API.Exports qualified as Exports
-import API.Health (parseWorkouts)
-import API.Health qualified as Health
-import API.Live (Destination (..), LiveBatch (..), LivePoint (..), Replay (..), Setting (..), noExtras, parseLive, replayer, ridersOf)
-import API.Live qualified as Live
-import API.Push (parseAskChanges, parseRegistration, registrationReply, pushTarget)
-import API.Push qualified as Push
-import API.Signed (verifySigned)
-import API.Time (hstDay)
-import API.Types
-import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..), timestamp)
-import API.Uploads (UploadView (..), parseGear, parseUpload, uploadId)
-import API.Uploads qualified as Uploads
-import Control.Monad (unless, when, (>=>))
-import Control.Monad.Trans.Class (lift)
-import Data.Aeson (Object, ToJSON (..), Value (..), decodeStrict, object, (.=))
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
-import Data.Aeson.Types (Pair)
-import Data.ByteArray qualified as BA
-import Data.ByteString qualified as BS
-import Data.ByteString.Lazy qualified as LBS
-import Data.Foldable (for_)
-import Data.Maybe (maybeToList)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
-import Data.Time (UTCTime, addUTCTime)
-import Effectful (Eff, IOE, liftIO, (:>))
-import FX.Bus (Bus, send)
-import FX.Clock (Clock, now)
-import FX.Wake (Wake, wakePush)
-import FX.Live (Live, applyBatch, nearOf, setRiders, snapshotOf)
-import Live.Feed (After (..), Session (..))
-import FX.Store
-import Network.HTTP.Types (Status, StdMethod (..), hContentType, status200, status400, status401, status404, status405, status413, status503)
-import Network.Wai qualified as Wai
-import Text.Read (readMaybe)
-import Web.Scotty.Trans (ActionT, RoutePattern, ScottyT, addroute, bodyReader, finish, json, matchAny, notFound, pathParam, queryParamMaybe, queryParams, raw, request, setHeader, status)
+import           API.Bus                   (Change (..), changeMessage)
+import           API.Check                 (Check, asList, asNumber, asObject,
+                                            asText, field, isTrue)
+import           API.Counts                (spotCounts)
+import           API.Events                (EventBatch (..), parseBatch, spots)
+import qualified API.Events                as Events
+import           API.Exports               (ExportView (..))
+import qualified API.Exports               as Exports
+import           API.Health                (parseWorkouts)
+import qualified API.Health                as Health
+import           API.Live                  (Destination (..), LiveBatch (..),
+                                            LivePoint (..), Replay (..),
+                                            Setting (..), noExtras, parseLive,
+                                            replayer, ridersOf)
+import qualified API.Live                  as Live
+import           API.Push                  (parseAskChanges, parseRegistration,
+                                            pushTarget, registrationReply)
+import qualified API.Push                  as Push
+import           API.Signed                (verifySigned)
+import           API.Time                  (hstDay)
+import           API.Types
+import           API.Units                 (Latitude (..), Longitude (..),
+                                            Speed (..), Timestamp (..),
+                                            timestamp)
+import           API.Uploads               (UploadView (..), parseGear,
+                                            parseUpload, uploadId)
+import qualified API.Uploads               as Uploads
+import           Control.Monad             (unless, when, (>=>))
+import           Control.Monad.Trans.Class (lift)
+import           Data.Aeson                (Object, ToJSON (..), Value (..),
+                                            decodeStrict, object, (.=))
+import qualified Data.Aeson.Key            as K
+import qualified Data.Aeson.KeyMap         as KM
+import           Data.Aeson.Types          (Pair)
+import qualified Data.ByteArray            as BA
+import qualified Data.ByteString           as BS
+import qualified Data.ByteString.Lazy      as LBS
+import           Data.Foldable             (for_)
+import           Data.Maybe                (maybeToList)
+import           Data.Text                 (Text)
+import qualified Data.Text                 as T
+import qualified Data.Text.Encoding        as TE
+import           Data.Time                 (UTCTime, addUTCTime)
+import           Effectful                 (Eff, IOE, liftIO, (:>))
+import           FX.Bus                    (Bus, send)
+import           FX.Clock                  (Clock, now)
+import           FX.Live                   (Live, applyBatch, nearOf, setRiders,
+                                            snapshotOf)
+import           FX.Store
+import           FX.Wake                   (Wake, wakePush)
+import           Live.Feed                 (After (..), Session (..))
+import           Network.HTTP.Types        (Status, StdMethod (..),
+                                            hContentType, status200, status400,
+                                            status401, status404, status405,
+                                            status413, status503)
+import qualified Network.Wai               as Wai
+import           Text.Read                 (readMaybe)
+import           Web.Scotty.Trans          (ActionT, RoutePattern, ScottyT,
+                                            addroute, bodyReader, finish, json,
+                                            matchAny, notFound, pathParam,
+                                            queryParamMaybe, queryParams, raw,
+                                            request, setHeader, status)
 
 type Api es = (Store :> es, Live :> es, Bus :> es, Wake :> es, Clock :> es, IOE :> es)
 

@@ -10,22 +10,28 @@ module Store.Live
   , messageOf
   ) where
 
-import API.Live (Destination (..), Escort (..), LivePoint (..), Replay (..), escortIcon, liveKeep)
-import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..), elapsed, later)
-import Data.Aeson qualified as A
-import Data.ByteString.Lazy qualified as LBS
-import Control.Monad ((<=<))
-import Data.Foldable (for_)
-import Data.Int (Int64)
-import Data.Map.Strict qualified as M
-import Data.Maybe (fromMaybe)
-import Data.Set qualified as S
-import Data.Text (Text)
-import Data.Text.Encoding qualified as TE
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import Live.Feed (Arrived (..), Feed (..), Message (..), Pending (..), Session (..), active, emptyFeed)
-import Store.Db
-import Store.Events (went)
+import           API.Live              (Destination (..), Escort (..),
+                                        LivePoint (..), Replay (..), escortIcon,
+                                        liveKeep)
+import           API.Units             (Latitude (..), Longitude (..),
+                                        Speed (..), Timestamp (..), elapsed,
+                                        later)
+import           Control.Monad         ((<=<))
+import qualified Data.Aeson            as A
+import qualified Data.ByteString.Lazy  as LBS
+import           Data.Foldable         (for_)
+import           Data.Int              (Int64)
+import qualified Data.Map.Strict       as M
+import           Data.Maybe            (fromMaybe)
+import qualified Data.Set              as S
+import           Data.Text             (Text)
+import qualified Data.Text.Encoding    as TE
+import           Data.Time.Clock.POSIX (posixSecondsToUTCTime)
+import           Live.Feed             (Arrived (..), Feed (..), Message (..),
+                                        Pending (..), Session (..), active,
+                                        emptyFeed)
+import           Store.Db
+import           Store.Events          (went)
 
 -- | The feed as the log has it: every session heard from within
 -- 'liveKeep' (or with an urgent message that recent), with its points and

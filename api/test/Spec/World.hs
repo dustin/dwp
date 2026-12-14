@@ -22,55 +22,60 @@ module Spec.World
   , at
   ) where
 
-import API.Handler (app)
-import API.Limit (newLimiter, rateLimit)
-import API.Stream (StreamLimits (..), liveStream, newStreams, streamLimits)
-import API.Signed (signBody)
-import API.Bus (ApiMessage)
-import API.Types (Device)
-import API.Signed qualified as Signed
-import Data.Aeson (Value, object, (.=))
-import Data.Aeson qualified as A
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
-import Data.ByteString.Base64 qualified as B64
-import Data.ByteString.Lazy qualified as LBS
-import Data.IORef (IORef, newIORef, readIORef)
-import Data.Maybe (fromJust)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Vector qualified as V
-import Text.Read (readMaybe)
-import Data.Text.Encoding qualified as TE
-import Data.Time (UTCTime (..), fromGregorian)
-import Effectful (Eff, IOE, runEff)
-import FX.Bus (Bus, runBusMemory)
-import FX.Clock (Clock, now, runClockFixed)
-import FX.Wake (Wake, Waker, newWaker, runWake)
-import FX.Live (FeedHandle, Live, newFeedHandle, runLiveSTM)
-import API.Units (timestamp)
-import Control.Monad (void)
-import Live.Effects (tick)
-import Live.Feed (emptyFeed)
-import FX.Store (Store)
-import Network.HTTP.Types (Header, Method, methodGet, methodPost)
-import Network.Wai (Application, RequestBodyLength (..), defaultRequest, requestBodyLength, requestHeaders, requestMethod)
-import Network.Wai.Test (SRequest (..), SResponse, runSession, setPath, simpleBody, srequest)
-import Network.Wai.Test qualified
-import Store.Db (Db)
-import Store.SQLite (openStore, runStoreSQLite)
-import Web.Scotty.Trans (defaultOptions, scottyAppT)
+import           API.Bus                (ApiMessage)
+import           API.Handler            (app)
+import           API.Limit              (newLimiter, rateLimit)
+import           API.Signed             (signBody)
+import qualified API.Signed             as Signed
+import           API.Stream             (StreamLimits (..), liveStream,
+                                         newStreams, streamLimits)
+import           API.Types              (Device)
+import           API.Units              (timestamp)
+import           Control.Monad          (void)
+import           Data.Aeson             (Value, object, (.=))
+import qualified Data.Aeson             as A
+import qualified Data.Aeson.Key         as K
+import qualified Data.Aeson.KeyMap      as KM
+import           Data.ByteString        (ByteString)
+import qualified Data.ByteString        as BS
+import qualified Data.ByteString.Base64 as B64
+import qualified Data.ByteString.Lazy   as LBS
+import           Data.IORef             (IORef, newIORef, readIORef)
+import           Data.Maybe             (fromJust)
+import           Data.Text              (Text)
+import qualified Data.Text              as T
+import qualified Data.Text.Encoding     as TE
+import           Data.Time              (UTCTime (..), fromGregorian)
+import qualified Data.Vector            as V
+import           Effectful              (Eff, IOE, runEff)
+import           FX.Bus                 (Bus, runBusMemory)
+import           FX.Clock               (Clock, now, runClockFixed)
+import           FX.Live                (FeedHandle, Live, newFeedHandle,
+                                         runLiveSTM)
+import           FX.Store               (Store)
+import           FX.Wake                (Wake, Waker, newWaker, runWake)
+import           Live.Effects           (tick)
+import           Live.Feed              (emptyFeed)
+import           Network.HTTP.Types     (Header, Method, methodGet, methodPost)
+import           Network.Wai            (Application, RequestBodyLength (..),
+                                         defaultRequest, requestBodyLength,
+                                         requestHeaders, requestMethod)
+import           Network.Wai.Test       (SRequest (..), SResponse, runSession,
+                                         setPath, simpleBody, srequest)
+import qualified Network.Wai.Test
+import           Store.Db               (Db)
+import           Store.SQLite           (openStore, runStoreSQLite)
+import           Text.Read              (readMaybe)
+import           Web.Scotty.Trans       (defaultOptions, scottyAppT)
 
 data World = World
   { application :: Application
-  , db :: Db
-  , feed :: FeedHandle
-  , sent :: IORef [ApiMessage]
-  , clock :: IORef UTCTime
-  , waker :: Waker
-  , run :: forall a. Eff Stack a -> IO a
+  , db          :: Db
+  , feed        :: FeedHandle
+  , sent        :: IORef [ApiMessage]
+  , clock       :: IORef UTCTime
+  , waker       :: Waker
+  , run         :: forall a. Eff Stack a -> IO a
   }
 
 type Stack = '[Store, Live, Bus, Wake, Clock, IOE]
@@ -154,7 +159,7 @@ jsonBody r = fromJust (A.decode (simpleBody r))
 
 -- | A path into a JSON value: object keys, and array indexes as numbers.
 at :: [Text] -> Value -> Maybe Value
-at [] v = Just v
+at [] v                  = Just v
 at (k : ks) (A.Object o) = KM.lookup (K.fromText k) o >>= at ks
-at (k : ks) (A.Array a) = readMaybe (T.unpack k) >>= (a V.!?) >>= at ks
-at _ _ = Nothing
+at (k : ks) (A.Array a)  = readMaybe (T.unpack k) >>= (a V.!?) >>= at ks
+at _ _                   = Nothing

@@ -2,35 +2,38 @@
 -- it, what it says, and what the push services' answers mean.
 module Spec.PushSpec (spec) where
 
-import API.Types (Device)
-import API.Units (Timestamp (..), later, timestamp)
-import Bus.Commands (handleCommand)
-import Control.Monad (void)
-import Crypto.Hash.Algorithms (SHA256 (..))
-import Crypto.Number.Serialize (os2ip)
-import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
-import Crypto.PubKey.ECC.Generate (generate)
-import Crypto.PubKey.ECC.Types (CurveName (..), getCurveByName)
-import Data.Aeson (Value (..), encode, object, toJSONList, (.=))
-import Data.Aeson.KeyMap qualified as KM
-import Data.Aeson.Types (Pair)
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
-import Data.ByteString.Base64.URL qualified as B64
-import Data.IORef (IORef, modifyIORef', newIORef, readIORef)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
-import Data.Time (addUTCTime)
-import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
-import FX.Store (pushDevices)
-import FX.Wake (waitWoken)
-import Push.Jwt (es256)
-import Push.Loop (Sender, pushTick, tellExports)
-import Push.Notice
-import Push.Replies (Outcome (..), apnsOutcome, fcmOutcome)
-import Spec.World
-import Test.Hspec
+import           API.Types                  (Device)
+import           API.Units                  (Timestamp (..), later, timestamp)
+import           Bus.Commands               (handleCommand)
+import           Control.Monad              (void)
+import           Crypto.Hash.Algorithms     (SHA256 (..))
+import           Crypto.Number.Serialize    (os2ip)
+import qualified Crypto.PubKey.ECC.ECDSA    as ECDSA
+import           Crypto.PubKey.ECC.Generate (generate)
+import           Crypto.PubKey.ECC.Types    (CurveName (..), getCurveByName)
+import           Data.Aeson                 (Value (..), encode, object,
+                                             toJSONList, (.=))
+import qualified Data.Aeson.KeyMap          as KM
+import           Data.Aeson.Types           (Pair)
+import           Data.ByteString            (ByteString)
+import qualified Data.ByteString            as BS
+import qualified Data.ByteString.Base64.URL as B64
+import           Data.IORef                 (IORef, modifyIORef', newIORef,
+                                             readIORef)
+import           Data.Text                  (Text)
+import qualified Data.Text                  as T
+import qualified Data.Text.Encoding         as TE
+import           Data.Time                  (addUTCTime)
+import           Data.Time.Clock.POSIX      (utcTimeToPOSIXSeconds)
+import           FX.Store                   (pushDevices)
+import           FX.Wake                    (waitWoken)
+import           Push.Jwt                   (es256)
+import           Push.Loop                  (Sender, pushTick, tellExports)
+import           Push.Notice
+import           Push.Replies               (Outcome (..), apnsOutcome,
+                                             fcmOutcome)
+import           Spec.World
+import           Test.Hspec
 
 spec :: Spec
 spec = do

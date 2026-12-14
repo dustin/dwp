@@ -11,14 +11,14 @@ module API.Counts
   , spotCounts
   ) where
 
-import API.Events (Cmd (..), runSpot)
-import Data.Aeson (Key, ToJSON (..), Value, object, (.=))
-import Data.List (sortOn)
-import Data.Map.Strict qualified as M
-import Data.Ratio ((%))
-import Data.Text (Text)
-import Data.Text qualified as T
-import Text.Read (readMaybe)
+import           API.Events      (Cmd (..), runSpot)
+import           Data.Aeson      (Key, ToJSON (..), Value, object, (.=))
+import           Data.List       (sortOn)
+import qualified Data.Map.Strict as M
+import           Data.Ratio      ((%))
+import           Data.Text       (Text)
+import qualified Data.Text       as T
+import           Text.Read       (readMaybe)
 
 -- | One group's latest word on a run, of one kind: known when the group is
 -- a linked rider.
@@ -79,5 +79,5 @@ spotCounts spot ss = SpotCounts (map count (sortOn fst (M.toList byRun)))
           xs -> Just (tally xs) }
     hourOf r = case T.splitOn "/" r of
       [_, _, h] -> readMaybe (T.unpack h)
-      _ -> Nothing
+      _         -> Nothing
 

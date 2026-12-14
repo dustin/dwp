@@ -29,30 +29,22 @@ module Store.Db
   , tableColumns
   ) where
 
-import API.Types (Device (..), Refusal, Rider (..))
-import API.Units (Timestamp (..))
-import Control.Concurrent.MVar (MVar, newMVar, withMVar)
-import Control.Exception
-  ( Exception
-  , SomeException
-  , bracket
-  , mask
-  , mask_
-  , onException
-  , throw
-  , throwIO
-  , try
-  )
-import Data.ByteString (ByteString)
-import Data.Functor (void)
-import Data.Int (Int64)
-import Data.Map.Strict (Map)
-import Data.Map.Strict qualified as M
-import Data.Maybe (fromMaybe, listToMaybe)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Database.SQLite3 (Database, SQLData (..), Statement)
-import Database.SQLite3 qualified as S
+import           API.Types               (Device (..), Refusal, Rider (..))
+import           API.Units               (Timestamp (..))
+import           Control.Concurrent.MVar (MVar, newMVar, withMVar)
+import           Control.Exception       (Exception, SomeException, bracket,
+                                          mask, mask_, onException, throw,
+                                          throwIO, try)
+import           Data.ByteString         (ByteString)
+import           Data.Functor            (void)
+import           Data.Int                (Int64)
+import           Data.Map.Strict         (Map)
+import qualified Data.Map.Strict         as M
+import           Data.Maybe              (fromMaybe, listToMaybe)
+import           Data.Text               (Text)
+import qualified Data.Text               as T
+import           Database.SQLite3        (Database, SQLData (..), Statement)
+import qualified Database.SQLite3        as S
 
 -- | The connection, behind a lock: SQLite takes one writer at a time, and
 -- one connection keeps the reads in step with the writes.

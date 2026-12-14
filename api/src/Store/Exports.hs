@@ -10,20 +10,20 @@ module Store.Exports
   , markNotified
   ) where
 
-import API.Check
-import API.Exports
-import API.Push (Target (..), parsePlatform, platformText)
-import API.Types (Device, Rider)
-import API.Units (Timestamp (..))
-import Data.Aeson (Object)
-import Data.Maybe (fromMaybe, listToMaybe)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.UUID qualified as UUID
-import Data.UUID.V4 qualified as UUID4
-import Database.SQLite3 (SQLData)
-import Store.Db
-import Store.Events (riderOf)
+import           API.Check
+import           API.Exports
+import           API.Push         (Target (..), parsePlatform, platformText)
+import           API.Types        (Device, Rider)
+import           API.Units        (Timestamp (..))
+import           Data.Aeson       (Object)
+import           Data.Maybe       (fromMaybe, listToMaybe)
+import           Data.Text        (Text)
+import qualified Data.Text        as T
+import qualified Data.UUID        as UUID
+import qualified Data.UUID.V4     as UUID4
+import           Database.SQLite3 (SQLData)
+import           Store.Db
+import           Store.Events     (riderOf)
 
 -- | Ask for an export of the device's rider. Asking again while one is
 -- queued or building returns that one, now with this device's push

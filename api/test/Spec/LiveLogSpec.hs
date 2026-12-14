@@ -2,23 +2,24 @@
 -- same at startup, and the went a recorded run adds.
 module Spec.LiveLogSpec (spec) where
 
-import API.Bus (apiKind)
-import API.Live (Escort (..), liveKeep)
-import API.Units (Timestamp (..), later, timestamp)
-import Control.Concurrent.STM (readTVarIO)
-import Data.Aeson (Value (..), object, (.=))
-import Data.IORef (readIORef, writeIORef)
-import Data.Map.Strict qualified as M
-import Data.Set qualified as S
-import Data.Text (Text)
-import Data.Time (addUTCTime)
-import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
-import FX.Live (FeedHandle (..))
-import FX.Store (loadFeed)
-import Live.Effects (tick)
-import Live.Feed (Arrived (..), Feed (..), Session (..), active)
-import Spec.World
-import Test.Hspec
+import           API.Bus                (apiKind)
+import           API.Live               (Escort (..), liveKeep)
+import           API.Units              (Timestamp (..), later, timestamp)
+import           Control.Concurrent.STM (readTVarIO)
+import           Data.Aeson             (Value (..), object, (.=))
+import           Data.IORef             (readIORef, writeIORef)
+import qualified Data.Map.Strict        as M
+import qualified Data.Set               as S
+import           Data.Text              (Text)
+import           Data.Time              (addUTCTime)
+import           Data.Time.Clock.POSIX  (utcTimeToPOSIXSeconds)
+import           FX.Live                (FeedHandle (..))
+import           FX.Store               (loadFeed)
+import           Live.Effects           (tick)
+import           Live.Feed              (Arrived (..), Feed (..), Session (..),
+                                         active)
+import           Spec.World
+import           Test.Hspec
 
 -- | The feed as the log would rebuild it: points' batch seqs are the log's 0.
 asLogged :: Feed -> M.Map Text Session

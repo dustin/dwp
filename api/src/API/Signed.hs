@@ -8,18 +8,18 @@ module API.Signed
   , signBody
   ) where
 
-import API.Types (Device (..), Refusal (..))
-import Crypto.Error (maybeCryptoError)
-import Crypto.Hash (SHA256 (..), hashWith)
-import Crypto.PubKey.Ed25519 qualified as Ed
-import Data.Aeson qualified as A
-import Data.Aeson.Types qualified as A
-import Data.ByteArray qualified as BA
-import Data.ByteString (ByteString)
-import Data.ByteString.Base64 qualified as B64
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
+import           API.Types              (Device (..), Refusal (..))
+import           Crypto.Error           (maybeCryptoError)
+import           Crypto.Hash            (SHA256 (..), hashWith)
+import qualified Crypto.PubKey.Ed25519  as Ed
+import qualified Data.Aeson             as A
+import qualified Data.Aeson.Types       as A
+import qualified Data.ByteArray         as BA
+import           Data.ByteString        (ByteString)
+import qualified Data.ByteString.Base64 as B64
+import           Data.Text              (Text)
+import qualified Data.Text              as T
+import qualified Data.Text.Encoding     as TE
 
 -- | sha256 of the raw 32-byte key, hex, first 32 digits.
 deviceOf :: ByteString -> Device

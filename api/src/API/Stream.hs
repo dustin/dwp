@@ -13,33 +13,35 @@ module API.Stream
   , liveStream
   ) where
 
-import API.Live (ridersOf)
-import API.Types (Rider)
-import API.Units (timestamp)
-import Control.Concurrent (threadDelay)
-import Control.Concurrent.STM (TVar, atomically, modifyTVar', newTVarIO, readTVar, writeTVar)
-import Control.Exception (bracket)
-import Control.Monad (unless)
-import Data.Aeson (encode, object, (.=))
-import Data.ByteString.Builder (Builder, lazyByteString)
-import Data.Maybe (fromMaybe)
-import Data.Text (Text)
-import Data.Text.Encoding qualified as TE
-import Data.Text.Encoding.Error qualified as TE
-import Data.Time (NominalDiffTime)
-import Effectful (Eff, (:>))
-import FX.Clock (Clock, now)
-import FX.Live (Live, snapshotOf, waitFor)
-import GHC.Clock (getMonotonicTime)
-import Live.Feed (After (..), Snapshot (..))
-import Network.HTTP.Types (hContentType, methodGet, status200, status503)
-import Network.Wai qualified as Wai
+import           API.Live                 (ridersOf)
+import           API.Types                (Rider)
+import           API.Units                (timestamp)
+import           Control.Concurrent       (threadDelay)
+import           Control.Concurrent.STM   (TVar, atomically, modifyTVar',
+                                           newTVarIO, readTVar, writeTVar)
+import           Control.Exception        (bracket)
+import           Control.Monad            (unless)
+import           Data.Aeson               (encode, object, (.=))
+import           Data.ByteString.Builder  (Builder, lazyByteString)
+import           Data.Maybe               (fromMaybe)
+import           Data.Text                (Text)
+import qualified Data.Text.Encoding       as TE
+import qualified Data.Text.Encoding.Error as TE
+import           Data.Time                (NominalDiffTime)
+import           Effectful                (Eff, (:>))
+import           FX.Clock                 (Clock, now)
+import           FX.Live                  (Live, snapshotOf, waitFor)
+import           GHC.Clock                (getMonotonicTime)
+import           Live.Feed                (After (..), Snapshot (..))
+import           Network.HTTP.Types       (hContentType, methodGet, status200,
+                                           status503)
+import qualified Network.Wai              as Wai
 
 data StreamLimits = StreamLimits
-  { most :: Int -- ^ streams open at once (both listeners together)
+  { most    :: Int -- ^ streams open at once (both listeners together)
   , lasting :: NominalDiffTime -- ^ then closed: the browser reconnects with a fresh snapshot
-  , ping :: NominalDiffTime -- ^ between messages with no batch: states, ages and haproxy's idle timer
-  , gap :: NominalDiffTime -- ^ at least this between messages, however many riders post
+  , ping    :: NominalDiffTime -- ^ between messages with no batch: states, ages and haproxy's idle timer
+  , gap     :: NominalDiffTime -- ^ at least this between messages, however many riders post
   }
 
 -- | The Python server's.
@@ -49,7 +51,7 @@ streamLimits = StreamLimits {most = 200, lasting = 15 * 60, ping = 20, gap = 1}
 -- | The limits, and how many streams are open.
 data Streams = Streams
   { limits :: StreamLimits
-  , open :: TVar Int
+  , open   :: TVar Int
   }
 
 newStreams :: StreamLimits -> IO Streams

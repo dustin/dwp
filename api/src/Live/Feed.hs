@@ -46,25 +46,27 @@ module Live.Feed
   , trail
   ) where
 
-import API.Check (Check, refuse)
-import API.Live
-import API.Types (Device, Rider (..))
-import API.Units (Latitude (..), Longitude (..), Timestamp (..), elapsed, later)
-import Control.Applicative ((<|>))
-import Data.Aeson (ToJSON (..), Value, object, (.=))
-import Data.Aeson.Types (Pair)
-import Data.Containers.ListUtils (nubOrdOn)
-import Data.Int (Int64)
-import Data.List (sortOn)
-import Data.Map.Strict (Map)
-import Data.Map.Strict qualified as M
-import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe, maybeToList)
-import Data.Ord (Down (..))
-import Data.Set (Set)
-import Data.Set qualified as S
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Time (NominalDiffTime)
+import           API.Check                 (Check, refuse)
+import           API.Live
+import           API.Types                 (Device, Rider (..))
+import           API.Units                 (Latitude (..), Longitude (..),
+                                            Timestamp (..), elapsed, later)
+import           Control.Applicative       ((<|>))
+import           Data.Aeson                (ToJSON (..), Value, object, (.=))
+import           Data.Aeson.Types          (Pair)
+import           Data.Containers.ListUtils (nubOrdOn)
+import           Data.Int                  (Int64)
+import           Data.List                 (sortOn)
+import           Data.Map.Strict           (Map)
+import qualified Data.Map.Strict           as M
+import           Data.Maybe                (fromMaybe, isJust, isNothing,
+                                            listToMaybe, mapMaybe, maybeToList)
+import           Data.Ord                  (Down (..))
+import           Data.Set                  (Set)
+import qualified Data.Set                  as S
+import           Data.Text                 (Text)
+import qualified Data.Text                 as T
+import           Data.Time                 (NominalDiffTime)
 
 -- * Times
 
@@ -117,23 +119,23 @@ data Arrived = Arrived {point :: LivePoint, batch :: Int}
 -- | One live_sessions row, with its points (each with the feed seq of the
 -- batch that brought it; 0 for one loaded from the log) and messages.
 data Session = Session
-  { id :: Text
-  , device :: Device
-  , rider :: Rider
-  , spot :: Maybe Text
-  , started :: Timestamp
-  , last :: Maybe Timestamp
-  , ended :: Maybe Timestamp
-  , went :: Maybe Int64 -- ^ the went event it added, 0 when there was one
-  , replay :: Maybe Replay
-  , foil :: Maybe Text
-  , board :: Maybe Text
+  { id          :: Text
+  , device      :: Device
+  , rider       :: Rider
+  , spot        :: Maybe Text
+  , started     :: Timestamp
+  , last        :: Maybe Timestamp
+  , ended       :: Maybe Timestamp
+  , went        :: Maybe Int64 -- ^ the went event it added, 0 when there was one
+  , replay      :: Maybe Replay
+  , foil        :: Maybe Text
+  , board       :: Maybe Text
   , destination :: Maybe Destination
-  , destSeq :: Maybe Int -- ^ counts changes of destination during the run
-  , destAt :: Maybe Timestamp
-  , escort :: Maybe Escort
-  , points :: Map Timestamp Arrived
-  , messages :: Map Text Message
+  , destSeq     :: Maybe Int -- ^ counts changes of destination during the run
+  , destAt      :: Maybe Timestamp
+  , escort      :: Maybe Escort
+  , points      :: Map Timestamp Arrived
+  , messages    :: Map Text Message
   }
   deriving stock (Eq, Show)
 
@@ -149,11 +151,11 @@ instance Monoid Pending where
   mempty = Pending M.empty M.empty False
 
 data Feed = Feed
-  { seq :: Int -- ^ counts batches applied: what a stream has seen
+  { seq      :: Int -- ^ counts batches applied: what a stream has seen
   , sessions :: Map Text Session
-  , riders :: Map Device Rider -- ^ linked devices, from the people table
-  , pending :: Map Text Pending
-  , quiet :: Set Text -- ^ told went quiet; cleared when they speak again
+  , riders   :: Map Device Rider -- ^ linked devices, from the people table
+  , pending  :: Map Text Pending
+  , quiet    :: Set Text -- ^ told went quiet; cleared when they speak again
   }
 
 emptyFeed :: Feed
@@ -192,7 +194,7 @@ apply rider replay now b feed = case M.lookup b.session feed.sessions of
       ex = b.extras
       newDest = case ex.destination of
         SetTo d -> d.name
-        _ -> Nothing
+        _       -> Nothing
       changed = isJust newDest && isJust (base.destination >>= (.name)) && newDest /= (base.destination >>= (.name))
       ses =
         Session
@@ -293,20 +295,20 @@ instance ToJSON Eta where
 
 -- | A rider on the follow page.
 data RiderRow = RiderRow
-  { rider :: Rider
-  , session :: Text
-  , spot :: Maybe Text
-  , started :: Timestamp
-  , last :: Maybe Timestamp
-  , ended :: Maybe Timestamp
-  , state :: Text -- ^ live, ended or quiet
-  , replay :: Maybe Replay
-  , message :: Maybe Message
-  , foil :: Maybe Text
-  , board :: Maybe Text
+  { rider       :: Rider
+  , session     :: Text
+  , spot        :: Maybe Text
+  , started     :: Timestamp
+  , last        :: Maybe Timestamp
+  , ended       :: Maybe Timestamp
+  , state       :: Text -- ^ live, ended or quiet
+  , replay      :: Maybe Replay
+  , message     :: Maybe Message
+  , foil        :: Maybe Text
+  , board       :: Maybe Text
   , destination :: Maybe Destination
-  , eta :: Maybe Eta
-  , points :: [LivePoint]
+  , eta         :: Maybe Eta
+  , points      :: [LivePoint]
   }
   deriving stock (Eq, Show)
 
@@ -321,13 +323,13 @@ messageJson m = object ["id" .= m.id, "t" .= m.t, "text" .= m.text, "urgent" .= 
 
 -- | Someone escorting: their points have no heart rate.
 data EscortRow = EscortRow
-  { name :: Rider
+  { name    :: Rider
   , session :: Text
-  , label :: Maybe Text
-  , icon :: Text
-  , for :: [Text]
-  , last :: Maybe Timestamp
-  , points :: [LivePoint]
+  , label   :: Maybe Text
+  , icon    :: Text
+  , for     :: [Text]
+  , last    :: Maybe Timestamp
+  , points  :: [LivePoint]
   }
   deriving stock (Eq, Show)
 
@@ -397,7 +399,7 @@ thin pts
 latest :: Timestamp -> Session -> Maybe Message
 latest now s = case sortOn (\m -> Down (m.t, m.received)) (M.elems s.messages) of
   m : _ | m.urgent || m.t >= later (negate messageShown) now -> Just m
-  _ -> Nothing
+  _                                                          -> Nothing
 
 -- | km to go from the latest point, and how fast they closed on it over
 -- 'etaWindow' (minutes only while they're getting closer).
@@ -488,12 +490,12 @@ facts e feed = LiveFacts {event, session = e.session, ses, km = maybe 0 trackKm 
   where
     ses = M.lookup e.session feed.sessions
     event = case e.kind of
-      Started -> "started"
-      Ended -> "ended"
-      Said _ -> "message"
+      Started            -> "started"
+      Ended              -> "ended"
+      Said _             -> "message"
       DestinationChanged -> "destination"
-      WentDue -> "went-due"
-      WentQuiet -> "quiet"
+      WentDue            -> "went-due"
+      WentQuiet          -> "quiet"
 
 -- | How far the run has gone: its track's length.
 trackKm :: Session -> Double

@@ -21,25 +21,28 @@ module Store.Events
   , publicDay
   ) where
 
-import API.Check (Check, refuse)
-import API.Counts (Latest (..))
-import API.Events
-import API.Time (hst, hstDay, hstIso, isoUtc)
-import API.Types (Device (..), Rider (..))
-import API.Units (Timestamp (..))
-import Control.Applicative ((<|>))
-import Control.Monad (unless, when)
-import Data.Foldable (for_)
-import Data.Int (Int64)
-import Data.List (sort)
-import Data.Map.Strict qualified as M
-import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Time (Day, UTCTime, addDays, addUTCTime, localTimeOfDay, todHour, todMin, utcToZonedTime, zonedTimeToLocalTime)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime)
-import Database.SQLite3 (SQLData (..))
-import Store.Db
+import           API.Check             (Check, refuse)
+import           API.Counts            (Latest (..))
+import           API.Events
+import           API.Time              (hst, hstDay, hstIso, isoUtc)
+import           API.Types             (Device (..), Rider (..))
+import           API.Units             (Timestamp (..))
+import           Control.Applicative   ((<|>))
+import           Control.Monad         (unless, when)
+import           Data.Foldable         (for_)
+import           Data.Int              (Int64)
+import           Data.List             (sort)
+import qualified Data.Map.Strict       as M
+import           Data.Maybe            (fromMaybe, isJust, listToMaybe,
+                                        mapMaybe)
+import           Data.Text             (Text)
+import qualified Data.Text             as T
+import           Data.Time             (Day, UTCTime, addDays, addUTCTime,
+                                        localTimeOfDay, todHour, todMin,
+                                        utcToZonedTime, zonedTimeToLocalTime)
+import           Data.Time.Clock.POSIX (posixSecondsToUTCTime)
+import           Database.SQLite3      (SQLData (..))
+import           Store.Db
 
 -- * A batch
 

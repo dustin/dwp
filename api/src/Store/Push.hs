@@ -12,33 +12,37 @@ module Store.Push
   , takeFinishedExports
   ) where
 
-import API.Events (checkRun, runDay)
-import API.Exports (ExportRow (..))
-import API.Live (guestName)
-import API.Push
-import API.Time (hst, hstDay, hstIso, isoUtc)
-import API.Types (Device (..), Rider (..))
-import API.Units (Timestamp, later, timestamp, utcTime)
-import Control.Applicative ((<|>))
-import Data.Aeson qualified as A
-import Data.ByteString.Lazy qualified as LBS
-import Data.Foldable (for_)
-import Data.Int (Int64)
-import Data.List (sort)
-import Data.Map.Strict qualified as M
-import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, mapMaybe)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
-import Data.Traversable (for)
-import Data.Time (Day, addUTCTime, defaultTimeLocale, localTimeToUTC, nominalDay, parseTimeM, showGregorian)
-import Database.SQLite3 (SQLData)
-import Live.Feed (Eta (..), Message (..), Session (..), active, etaOf, etaOver)
-import Push.Notice
-import Store.Db
-import Store.Events (group)
-import Store.Exports (markNotified, unnotified)
-import Store.Live (messageOf, sessionRow, withPoints)
+import           API.Events           (checkRun, runDay)
+import           API.Exports          (ExportRow (..))
+import           API.Live             (guestName)
+import           API.Push
+import           API.Time             (hst, hstDay, hstIso, isoUtc)
+import           API.Types            (Device (..), Rider (..))
+import           API.Units            (Timestamp, later, timestamp, utcTime)
+import           Control.Applicative  ((<|>))
+import qualified Data.Aeson           as A
+import qualified Data.ByteString.Lazy as LBS
+import           Data.Foldable        (for_)
+import           Data.Int             (Int64)
+import           Data.List            (sort)
+import qualified Data.Map.Strict      as M
+import           Data.Maybe           (catMaybes, fromMaybe, isJust, isNothing,
+                                       mapMaybe)
+import           Data.Text            (Text)
+import qualified Data.Text            as T
+import qualified Data.Text.Encoding   as TE
+import           Data.Time            (Day, addUTCTime, defaultTimeLocale,
+                                       localTimeToUTC, nominalDay, parseTimeM,
+                                       showGregorian)
+import           Data.Traversable     (for)
+import           Database.SQLite3     (SQLData)
+import           Live.Feed            (Eta (..), Message (..), Session (..),
+                                       active, etaOf, etaOver)
+import           Push.Notice
+import           Store.Db
+import           Store.Events         (group)
+import           Store.Exports        (markNotified, unnotified)
+import           Store.Live           (messageOf, sessionRow, withPoints)
 
 -- | Store (or drop) a device's registration, apply its changes to its
 -- group's asks, and answer what the group asks now. A change replaces what
@@ -279,9 +283,9 @@ alsoGoing c run rider device = do
       | col "device" old == (col "device" r :: Text) && col "seq" old > (0 :: Int) && col "seq" r > (0 :: Int) = True
       | otherwise = isoUtc (col "ts" r) >= isoUtc (col "ts" old)
     names rs = case sort [titleCase (col "who" r) | r <- rs, col "known" r] <> [tshow others <> " more" | others > 0] of
-      [] -> Nothing
+      []    -> Nothing
       [one] -> Just one
-      ns -> Just (T.intercalate ", " (init ns) <> " and " <> last ns)
+      ns    -> Just (T.intercalate ", " (init ns) <> " and " <> last ns)
       where
         others = length [() | r <- rs, not (col "known" r)]
 

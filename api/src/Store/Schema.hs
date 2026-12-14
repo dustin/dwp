@@ -4,11 +4,11 @@ module Store.Schema
   ( migrate
   ) where
 
-import Control.Monad (unless)
-import Data.Foldable (for_)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Store.Db (Conn, script, tableColumns)
+import           Control.Monad (unless)
+import           Data.Foldable (for_)
+import           Data.Text     (Text)
+import qualified Data.Text     as T
+import           Store.Db      (Conn, script, tableColumns)
 
 -- | Create what's missing, add the columns older files lack, and move
 -- tables that were replaced.

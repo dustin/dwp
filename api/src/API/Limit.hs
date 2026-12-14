@@ -9,18 +9,18 @@ module API.Limit
   , perMinute
   ) where
 
-import Control.Concurrent.STM (TVar, atomically, newTVarIO, stateTVar)
-import Data.Aeson (encode, object, (.=))
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
-import Data.ByteString.Char8 qualified as BC
-import Data.Map.Strict (Map)
-import Data.Map.Strict qualified as M
-import Data.Maybe (fromMaybe)
-import Data.Text (Text)
-import GHC.Clock (getMonotonicTime)
-import Network.HTTP.Types (hContentType, methodPost, status429)
-import Network.Wai qualified as Wai
+import           Control.Concurrent.STM (TVar, atomically, newTVarIO, stateTVar)
+import           Data.Aeson             (encode, object, (.=))
+import           Data.ByteString        (ByteString)
+import qualified Data.ByteString        as BS
+import qualified Data.ByteString.Char8  as BC
+import           Data.Map.Strict        (Map)
+import qualified Data.Map.Strict        as M
+import           Data.Maybe             (fromMaybe)
+import           Data.Text              (Text)
+import           GHC.Clock              (getMonotonicTime)
+import           Network.HTTP.Types     (hContentType, methodPost, status429)
+import qualified Network.Wai            as Wai
 
 -- | Each address's calls in the last minute (monotonic seconds).
 newtype Limiter = Limiter (TVar (Map ByteString [Double]))

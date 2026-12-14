@@ -33,25 +33,30 @@ module Push.Notice
   , fixed
   ) where
 
-import API.Events (runDay, runSpot)
-import API.Exports (ExportRow (..), ExportState (..))
-import API.Live (Destination (..), LivePoint (..), guestName)
-import API.Push (Target (..))
-import API.Time (hst, hstDay)
-import API.Types (Device (..), Rider (..))
-import API.Units (Latitude (..), Longitude (..), Timestamp (..), elapsed, utcTime)
-import Data.Aeson (Object, Value (..), encode, object, (.=))
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
-import Data.ByteString.Lazy qualified as LBS
-import Data.Char (isAlpha, toLower, toUpper)
-import Data.List (intercalate)
-import Data.Maybe (fromMaybe, isJust, isNothing)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
-import Data.Time (Day, NominalDiffTime, addDays, defaultTimeLocale, formatTime, showGregorian, utcToLocalTime)
-import Live.Feed (Eta (..), Message (..), Session (..), etaOf, pointNear, trackKm)
+import           API.Events           (runDay, runSpot)
+import           API.Exports          (ExportRow (..), ExportState (..))
+import           API.Live             (Destination (..), LivePoint (..),
+                                       guestName)
+import           API.Push             (Target (..))
+import           API.Time             (hst, hstDay)
+import           API.Types            (Device (..), Rider (..))
+import           API.Units            (Latitude (..), Longitude (..),
+                                       Timestamp (..), elapsed, utcTime)
+import           Data.Aeson           (Object, Value (..), encode, object, (.=))
+import qualified Data.Aeson.Key       as K
+import qualified Data.Aeson.KeyMap    as KM
+import qualified Data.ByteString.Lazy as LBS
+import           Data.Char            (isAlpha, toLower, toUpper)
+import           Data.List            (intercalate)
+import           Data.Maybe           (fromMaybe, isJust, isNothing)
+import           Data.Text            (Text)
+import qualified Data.Text            as T
+import qualified Data.Text.Encoding   as TE
+import           Data.Time            (Day, NominalDiffTime, addDays,
+                                       defaultTimeLocale, formatTime,
+                                       showGregorian, utcToLocalTime)
+import           Live.Feed            (Eta (..), Message (..), Session (..),
+                                       etaOf, pointNear, trackKm)
 
 -- | A new session this soon after the rider's last one carries the run on.
 restart :: NominalDiffTime
@@ -80,10 +85,10 @@ tickEvery = 15
 -- | Something to tell, or (skip) to mark handled without telling.
 data Notice = Notice
   { session :: Text -- ^ push_sent's session: a live session, or @plan:<run>:<who>@
-  , kind :: Text -- ^ push_sent's kind: started, ended, message:<id>, …
-  , at :: Timestamp -- ^ when it happened
-  , skip :: Bool
-  , about :: About
+  , kind    :: Text -- ^ push_sent's kind: started, ended, message:<id>, …
+  , at      :: Timestamp -- ^ when it happened
+  , skip    :: Bool
+  , about   :: About
   }
 
 data About
@@ -96,13 +101,13 @@ data About
 
 -- | A rider's (or an unlinked device's) going or not going.
 data PlanNote = PlanNote
-  { rider :: Rider
+  { rider  :: Rider
   , device :: Device
-  , run :: Text
-  , going :: Bool -- ^ False: not going any more
-  , clock :: Text -- ^ HH:MM they're going at (or were, for not going)
-  , moved :: Bool -- ^ a going that changes the time
-  , also :: Maybe Text -- ^ who else is going: "Dustin, Walter and 2 more"
+  , run    :: Text
+  , going  :: Bool -- ^ False: not going any more
+  , clock  :: Text -- ^ HH:MM they're going at (or were, for not going)
+  , moved  :: Bool -- ^ a going that changes the time
+  , also   :: Maybe Text -- ^ who else is going: "Dustin, Walter and 2 more"
   }
 
 -- | The kind the data and push_sent's kind start with.
@@ -117,18 +122,18 @@ noticeKind = \case
 
 -- | A push_devices row, with the rider it's linked to and its group's arriving asks.
 data PushDevice = PushDevice
-  { device :: Device
-  , target :: Target
-  , riders :: Maybe [Rider] -- ^ Nothing: everyone
-  , started :: Bool
-  , ended :: Bool
+  { device   :: Device
+  , target   :: Target
+  , riders   :: Maybe [Rider] -- ^ Nothing: everyone
+  , started  :: Bool
+  , ended    :: Bool
   , messages :: Bool
-  , help :: Bool
-  , replays :: Bool
-  , guests :: Bool
-  , going :: Bool
-  , own :: Maybe Rider
-  , asks :: [AskRow]
+  , help     :: Bool
+  , replays  :: Bool
+  , guests   :: Bool
+  , going    :: Bool
+  , own      :: Maybe Rider
+  , asks     :: [AskRow]
   }
 
 -- | A push_asks row: a today-only ask (day) is used once fired.
@@ -150,15 +155,15 @@ wants n d
   where
     (rider, whose, replay) = subject n.about
     switched = case n.about of
-      Started _ -> d.started
-      Ended {} -> d.ended
-      Said {} -> d.messages
-      Heading _ -> d.messages
-      Plan _ -> d.going
+      Started _   -> d.started
+      Ended {}    -> d.ended
+      Said {}     -> d.messages
+      Heading _   -> d.messages
+      Plan _      -> d.going
       Arriving {} -> False
     urgent = case n.about of
       Said _ m _ -> m.urgent
-      _ -> False
+      _          -> False
     asked minutes day a = a.rider == rider && a.minutes == minutes && maybe True (\d' -> d' == day && isNothing a.fired) a.day
 
 -- | Whose news it is: the rider, their device, and whether it's a replay.
@@ -244,7 +249,7 @@ planAlert sid received p =
         else who' <> " isn't going to " <> spotName <> " " <> when <> " anymore"
     , body = case p.also of
         Just too | p.going -> "Also going: " <> too <> "."
-        _ -> "Tap to see who's going."
+        _                  -> "Tap to see who's going."
     , data_ = KM.fromList
         [ ("kind", String (if p.going then "going" else "not-going")), ("rider", String (riderText p.rider))
         , ("session", String sid), ("replay", Bool False), ("url", String ("https://downwind.pro/" <> spot <> ".html"))
@@ -278,10 +283,10 @@ exportAlert e = case e.state of
     dat st = KM.fromList [("kind", String "export"), ("session", String e.id), ("state", String st)]
     size = case e.size of
       Just b | b /= 0 -> ", " <> fixed 1 (fromIntegral b / 1e6) <> " MB"
-      _ -> ""
+      _               -> ""
     runs = case e.runs of
       Just r | r /= 0 -> thousands r <> " runs" <> size <> ". "
-      _ -> ""
+      _               -> ""
     nonEmpty t = if T.null t then Nothing else Just t
 
 -- | The APNs payload: the alert, the thread (the session) and the data.
@@ -316,7 +321,7 @@ collapseKey a = T.take 40 (str "session") <> "-" <> str "kind"
   where
     str k = case KM.lookup (K.fromText k) a.data_ of
       Just (String s) -> s
-      _ -> ""
+      _               -> ""
 
 -- * Text
 
@@ -342,7 +347,7 @@ thousands :: Int -> Text
 thousands n = (if n < 0 then "-" else "") <> T.pack (intercalate "," (reverse (map reverse (chunks (reverse (show (abs n)))))))
   where
     chunks [] = []
-    chunks s = take 3 s : chunks (drop 3 s)
+    chunks s  = take 3 s : chunks (drop 3 s)
 
 tshow :: Show a => a -> Text
 tshow = T.pack . show

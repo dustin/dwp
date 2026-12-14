@@ -15,17 +15,18 @@ module API.Bus
   , parseCommand
   ) where
 
-import API.Check (Check)
-import API.Events (DeviceRow)
-import API.Exports (ExportRow)
-import API.Types (Refusal (..))
-import API.Uploads (UploadRow)
-import Live.Feed (LiveFacts)
-import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
-import Data.Aeson qualified as A
-import Data.Aeson.KeyMap qualified as KM
-import Data.ByteString.Lazy qualified as LBS
-import Data.Text (Text)
+import           API.Check            (Check)
+import           API.Events           (DeviceRow)
+import           API.Exports          (ExportRow)
+import           API.Types            (Refusal (..))
+import           API.Uploads          (UploadRow)
+import           Data.Aeson           (Object, ToJSON (..), Value (..), object,
+                                       (.=))
+import qualified Data.Aeson           as A
+import qualified Data.Aeson.KeyMap    as KM
+import qualified Data.ByteString.Lazy as LBS
+import           Data.Text            (Text)
+import           Live.Feed            (LiveFacts)
 
 -- | Every message carries one.
 newtype MsgId = MsgId Text
@@ -64,7 +65,7 @@ instance ToJSON ApiMessage where
     Changed i (ExportChanged e) -> object ["id" .= i, "export" .= e]
     LiveMsg i f -> case toJSON f of
       Object o -> Object (KM.insert "id" (toJSON i) o)
-      v -> v
+      v        -> v
     Result i re (Left (Refusal why)) -> object ["id" .= i, "re" .= re, "ok" .= False, "why" .= why]
     Result i re (Right v) -> object ["id" .= i, "re" .= re, "ok" .= True, "value" .= v]
 
@@ -77,4 +78,4 @@ data BotCommand = BotCommand {kind :: Text, re :: Maybe Value, body :: Object}
 parseCommand :: Text -> LBS.ByteString -> Maybe BotCommand
 parseCommand kind raw = case A.decode raw of
   Just (Object o) -> Just BotCommand {kind, re = KM.lookup "id" o, body = o}
-  _ -> Nothing
+  _               -> Nothing

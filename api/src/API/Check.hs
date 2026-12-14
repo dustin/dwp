@@ -22,15 +22,15 @@ module API.Check
   , pyRepr
   ) where
 
-import API.Types (Refusal (..))
-import Data.Aeson (Object, Value (..))
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
-import Data.Int (Int64)
-import Data.Scientific (toBoundedInteger, toRealFloat)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Vector qualified as V
+import           API.Types         (Refusal (..))
+import           Data.Aeson        (Object, Value (..))
+import qualified Data.Aeson.Key    as K
+import qualified Data.Aeson.KeyMap as KM
+import           Data.Int          (Int64)
+import           Data.Scientific   (toBoundedInteger, toRealFloat)
+import           Data.Text         (Text)
+import qualified Data.Text         as T
+import qualified Data.Vector       as V
 
 -- | A check that passes with a value or refuses with a reason.
 type Check = Either Refusal
@@ -51,7 +51,7 @@ asObject = \case
 field :: Text -> Object -> Maybe Value
 field k o = case KM.lookup (K.fromText k) o of
   Just Null -> Nothing
-  v -> v
+  v         -> v
 
 -- | Whether the key is there at all, null or not.
 has :: Text -> Object -> Bool

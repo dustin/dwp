@@ -1,6 +1,6 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs           #-}
 {-# LANGUAGE TemplateHaskell #-}
-{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE TypeFamilies    #-}
 
 -- | Waking the push sender: it sleeps until
 -- something it might send about changes (a plan, a registration, the live
@@ -15,12 +15,14 @@ module FX.Wake
   , waitWoken
   ) where
 
-import Control.Concurrent.STM (TVar, atomically, check, newTVarIO, orElse, readTVar, registerDelay, retry, writeTVar)
-import Control.Monad ((>=>))
-import Data.Time (NominalDiffTime)
-import Effectful (Eff, Effect, IOE, liftIO, (:>))
-import Effectful.Dispatch.Dynamic (interpret)
-import Effectful.TH (makeEffect)
+import           Control.Concurrent.STM     (TVar, atomically, check, newTVarIO,
+                                             orElse, readTVar, registerDelay,
+                                             retry, writeTVar)
+import           Control.Monad              ((>=>))
+import           Data.Time                  (NominalDiffTime)
+import           Effectful                  (Eff, Effect, IOE, liftIO, (:>))
+import           Effectful.Dispatch.Dynamic (interpret)
+import           Effectful.TH               (makeEffect)
 
 data Wake :: Effect where
   WakePush :: Wake m ()

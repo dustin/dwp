@@ -10,16 +10,18 @@ module Bus.Commands
   , resend
   ) where
 
-import API.Bus (ApiMessage (..), BotCommand (..), changeMessage, parseCommand)
-import Data.ByteString.Lazy qualified as LBS
-import Data.Text (Text)
-import Effectful (Eff, (:>))
-import FX.Bus (Bus, send)
-import Control.Monad (when)
-import FX.Clock (Clock, now)
-import FX.Wake (Wake, wakePush)
-import FX.Live (Live, setRiders)
-import FX.Store (Store, applyCommand, linkedRiders, resync)
+import           API.Bus              (ApiMessage (..), BotCommand (..),
+                                       changeMessage, parseCommand)
+import           Control.Monad        (when)
+import qualified Data.ByteString.Lazy as LBS
+import           Data.Text            (Text)
+import           Effectful            (Eff, (:>))
+import           FX.Bus               (Bus, send)
+import           FX.Clock             (Clock, now)
+import           FX.Live              (Live, setRiders)
+import           FX.Store             (Store, applyCommand, linkedRiders,
+                                       resync)
+import           FX.Wake              (Wake, wakePush)
 
 -- | A command's topic level and body. A body that isn't a JSON object has
 -- no id to answer: Left says so, for the log.

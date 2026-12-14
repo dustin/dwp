@@ -1,14 +1,14 @@
 module Spec.CommandsSpec (spec) where
 
-import API.Bus (ApiMessage (..), Change (..), apiKind)
-import API.Events (DeviceRow (..))
-import API.Types
-import Bus.Commands (handleCommand)
-import Data.Aeson (Value (..), encode, object)
-import Data.Aeson.Key qualified
-import Data.Text (Text)
-import Spec.World
-import Test.Hspec
+import           API.Bus        (ApiMessage (..), Change (..), apiKind)
+import           API.Events     (DeviceRow (..))
+import           API.Types
+import           Bus.Commands   (handleCommand)
+import           Data.Aeson     (Value (..), encode, object)
+import qualified Data.Aeson.Key
+import           Data.Text      (Text)
+import           Spec.World
+import           Test.Hspec
 
 command :: World -> Text -> [(Text, Value)] -> IO (Either String ())
 command w kind fields = runIn w (handleCommand kind (encode (object [(Data.Aeson.Key.fromText k, v) | (k, v) <- fields])))

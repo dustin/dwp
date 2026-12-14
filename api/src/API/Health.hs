@@ -12,17 +12,19 @@ module API.Health
   , maxWorkouts
   ) where
 
-import API.Check
-import API.Time (IsoProblem (..), isoFull, parseIso)
-import Control.Monad ((>=>))
-import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
-import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
-import Data.Maybe (catMaybes)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Time (NominalDiffTime, UTCTime, ZonedTime, addUTCTime, nominalDay, zonedTimeToUTC)
+import           API.Check
+import           API.Time          (IsoProblem (..), isoFull, parseIso)
+import           Control.Monad     ((>=>))
+import           Data.Aeson        (Object, ToJSON (..), Value (..), object,
+                                    (.=))
+import qualified Data.Aeson.Key    as K
+import qualified Data.Aeson.KeyMap as KM
+import           Data.Char         (isAsciiLower, isAsciiUpper, isDigit)
+import           Data.Maybe        (catMaybes)
+import           Data.Text         (Text)
+import qualified Data.Text         as T
+import           Data.Time         (NominalDiffTime, UTCTime, ZonedTime,
+                                    addUTCTime, nominalDay, zonedTimeToUTC)
 
 maxBody, maxWorkouts :: Int
 maxBody = 64 * 1024
@@ -62,9 +64,9 @@ workout now v = do
 -- | An ISO time with an offset.
 time :: Text -> Maybe Value -> Check ZonedTime
 time what v = case parseIso <$> (v >>= asText) of
-  Just (Right z) -> Right z
+  Just (Right z)       -> Right z
   Just (Left NoOffset) -> refuse (what <> " needs an offset")
-  _ -> refuse (what <> " is an ISO time")
+  _                    -> refuse (what <> " is an ISO time")
 
 -- | The extras a workout may carry, each in its range.
 extrasOf :: Maybe Value -> Check Object
@@ -102,14 +104,14 @@ number lo hi what = \case
 
 -- | A workout_health row, as the sync sends it.
 data WorkoutRow = WorkoutRow
-  { rider :: Text
-  , workout :: Text
-  , start :: Text
-  , end :: Text
-  , source :: Maybe Text
-  , extras :: Value
+  { rider    :: Text
+  , workout  :: Text
+  , start    :: Text
+  , end      :: Text
+  , source   :: Maybe Text
+  , extras   :: Value
   , received :: Text
-  , seq :: Int
+  , seq      :: Int
   }
   deriving stock (Eq, Show)
 

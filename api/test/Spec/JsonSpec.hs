@@ -1,24 +1,30 @@
 module Spec.JsonSpec (spec) where
 
-import API.Bus (ApiMessage (..), Change (..), MsgId (..))
-import API.Check (Check, pyRepr)
-import API.Events (Account (..), AccountStatus (..), DeviceRow (..))
-import API.Exports (ExportRow (..), ExportState (..), ExportView (..))
-import API.Health (WorkoutReq (..), parseWorkouts)
-import API.Live (LivePoint (..))
-import API.Push (Ask (..), Registration (..), parseAskChanges, parseRegistration)
-import API.State (DeviceState (..))
-import API.Types
-import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..))
-import API.Uploads (UploadReq (..), UploadRow (..), UploadState (..), UploadView (..), parseUpload, uploadId)
-import Data.Aeson (Object, Value (..), object, toJSON, (.=))
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
-import Data.Either (isRight)
-import Data.Scientific (scientific)
-import Data.Text (Text)
-import Data.Time (UTCTime (..), fromGregorian)
-import Test.Hspec
+import           API.Bus           (ApiMessage (..), Change (..), MsgId (..))
+import           API.Check         (Check, pyRepr)
+import           API.Events        (Account (..), AccountStatus (..),
+                                    DeviceRow (..))
+import           API.Exports       (ExportRow (..), ExportState (..),
+                                    ExportView (..))
+import           API.Health        (WorkoutReq (..), parseWorkouts)
+import           API.Live          (LivePoint (..))
+import           API.Push          (Ask (..), Registration (..),
+                                    parseAskChanges, parseRegistration)
+import           API.State         (DeviceState (..))
+import           API.Types
+import           API.Units         (Latitude (..), Longitude (..), Speed (..),
+                                    Timestamp (..))
+import           API.Uploads       (UploadReq (..), UploadRow (..),
+                                    UploadState (..), UploadView (..),
+                                    parseUpload, uploadId)
+import           Data.Aeson        (Object, Value (..), object, toJSON, (.=))
+import qualified Data.Aeson.Key    as K
+import qualified Data.Aeson.KeyMap as KM
+import           Data.Either       (isRight)
+import           Data.Scientific   (scientific)
+import           Data.Text         (Text)
+import           Data.Time         (UTCTime (..), fromGregorian)
+import           Test.Hspec
 
 -- | The refusal, or Nothing when it passes.
 refusal :: Check a -> Maybe Text

@@ -35,25 +35,29 @@ module API.Live
   , spots
   ) where
 
-import API.Check
-import API.Time (parseIso)
-import API.Types (Device (..), Rider (..))
-import API.Units (Latitude (..), Longitude (..), Speed (..), Timestamp (..), later)
-import Crypto.Hash (SHA256 (..), hashWith)
-import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
-import Control.Applicative ((<|>))
-import Control.Monad ((>=>))
-import Data.Char (isAsciiLower, isAsciiUpper, isDigit, ord)
-import Data.Containers.ListUtils (nubOrd)
-import Data.Maybe (fromMaybe, isJust)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
-import Data.Time (LocalTime, NominalDiffTime, nominalDay, utc, zonedTimeToUTC)
-import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
-import Data.Time.Format.ISO8601 (iso8601ParseM)
-import Data.Time.LocalTime (localTimeToUTC)
-import Numeric (readHex)
+import           API.Check
+import           API.Time                  (parseIso)
+import           API.Types                 (Device (..), Rider (..))
+import           API.Units                 (Latitude (..), Longitude (..),
+                                            Speed (..), Timestamp (..), later)
+import           Control.Applicative       ((<|>))
+import           Control.Monad             ((>=>))
+import           Crypto.Hash               (SHA256 (..), hashWith)
+import           Data.Aeson                (Object, ToJSON (..), Value (..),
+                                            object, (.=))
+import           Data.Char                 (isAsciiLower, isAsciiUpper, isDigit,
+                                            ord)
+import           Data.Containers.ListUtils (nubOrd)
+import           Data.Maybe                (fromMaybe, isJust)
+import           Data.Text                 (Text)
+import qualified Data.Text                 as T
+import qualified Data.Text.Encoding        as TE
+import           Data.Time                 (LocalTime, NominalDiffTime,
+                                            nominalDay, utc, zonedTimeToUTC)
+import           Data.Time.Clock.POSIX     (utcTimeToPOSIXSeconds)
+import           Data.Time.Format.ISO8601  (iso8601ParseM)
+import           Data.Time.LocalTime       (localTimeToUTC)
+import           Numeric                   (readHex)
 
 maxBody, maxPoints, maxMessages, maxText, maxName, maxIcon, maxFor :: Int
 maxBody = 256 * 1024
@@ -125,16 +129,16 @@ noExtras = Extras Unsaid Unsaid Unsaid
 
 -- | A checked batch, from a device or from dwp-live-replay.
 data LiveBatch = LiveBatch
-  { session :: Text
-  , device :: Device
-  , spot :: Maybe Text
-  , started :: Timestamp
-  , points :: [LivePoint]
+  { session  :: Text
+  , device   :: Device
+  , spot     :: Maybe Text
+  , started  :: Timestamp
+  , points   :: [LivePoint]
   , messages :: [QuickMessage]
-  , extras :: Extras
-  , escort :: Maybe Escort
-  , ended :: Bool
-  , near :: Maybe Timestamp -- ^ the riders around me, points after this
+  , extras   :: Extras
+  , escort   :: Maybe Escort
+  , ended    :: Bool
+  , near     :: Maybe Timestamp -- ^ the riders around me, points after this
   }
   deriving stock (Eq, Show)
 
@@ -270,7 +274,7 @@ guestName (Device h) = Rider (T.filter (/= '\'') (pick adjectives n <> "-" <> pi
     n = fromMaybe 0 (hexPrefix h <|> hexPrefix (T.pack (show (hashWith SHA256 (TE.encodeUtf8 h)))))
     hexPrefix t = case readHex (T.unpack (T.take 8 t)) of
       [(x, "")] -> Just (x :: Int)
-      _ -> Nothing
+      _         -> Nothing
     pick xs i = xs !! (i `mod` length xs)
     adjectives =
       [ "swift", "salty", "lucky", "sunny", "breezy", "steady", "bold", "quiet", "happy", "wild", "brave", "calm"

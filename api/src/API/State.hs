@@ -6,19 +6,19 @@ module API.State
   , recentUploads
   ) where
 
-import API.Events (Account, Mine)
-import API.Exports (ExportView)
-import API.Uploads (UploadRow, UploadView (..))
-import Data.Aeson (ToJSON (..), object, (.=))
+import           API.Events  (Account, Mine)
+import           API.Exports (ExportView)
+import           API.Uploads (UploadRow, UploadView (..))
+import           Data.Aeson  (ToJSON (..), object, (.=))
 
 -- | @account@ is @{}@ for a device that never claimed a name; @uploads@ are
 -- the device's own and, linked, its rider's latest; @export@ the rider's
 -- latest data export.
 data DeviceState = DeviceState
   { account :: Maybe Account
-  , mine :: [Mine]
+  , mine    :: [Mine]
   , uploads :: [UploadRow]
-  , export :: Maybe ExportView
+  , export  :: Maybe ExportView
   }
 
 instance ToJSON DeviceState where

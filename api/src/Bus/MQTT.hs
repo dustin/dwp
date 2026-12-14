@@ -7,19 +7,21 @@ module Bus.MQTT
   ( runLink
   ) where
 
-import Bus.Outbox (Outbox, Outgoing (..), delivered, waitOutgoing)
-import Control.Concurrent (threadDelay)
-import Control.Concurrent.Async (withAsync)
-import Control.Exception (SomeAsyncException, SomeException, fromException, tryJust)
-import Control.Monad (forever, void)
-import Data.ByteString.Lazy qualified as LBS
-import Data.Foldable (for_)
-import Data.Maybe (fromMaybe)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Network.MQTT.Client
-import Network.MQTT.Topic (mkFilter, mkTopic, unTopic)
-import Network.URI (URI (..))
+import           Bus.Outbox               (Outbox, Outgoing (..), delivered,
+                                           waitOutgoing)
+import           Control.Concurrent       (threadDelay)
+import           Control.Concurrent.Async (withAsync)
+import           Control.Exception        (SomeAsyncException, SomeException,
+                                           fromException, tryJust)
+import           Control.Monad            (forever, void)
+import qualified Data.ByteString.Lazy     as LBS
+import           Data.Foldable            (for_)
+import           Data.Maybe               (fromMaybe)
+import           Data.Text                (Text)
+import qualified Data.Text                as T
+import           Network.MQTT.Client
+import           Network.MQTT.Topic       (mkFilter, mkTopic, unTopic)
+import           Network.URI              (URI (..))
 
 runLink :: URI -> String -> Outbox -> (Text -> LBS.ByteString -> IO ()) -> (String -> IO ()) -> IO ()
 runLink uri cid box onCommand say = forever do

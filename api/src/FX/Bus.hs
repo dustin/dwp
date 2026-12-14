@@ -1,6 +1,6 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs           #-}
 {-# LANGUAGE TemplateHaskell #-}
-{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE TypeFamilies    #-}
 
 -- | Messages to the bot (live/API.md, MQTT). Handlers only say what to send;
 -- "Bus.Outbox" keeps it until "Bus.MQTT" has delivered it, and tests collect
@@ -12,12 +12,12 @@ module FX.Bus
   , runBusMemory
   ) where
 
-import API.Bus (ApiMessage, MsgId (..))
-import Data.IORef (IORef, modifyIORef', readIORef)
-import Data.Text qualified as T
-import Effectful (Eff, Effect, IOE, liftIO, (:>))
-import Effectful.Dispatch.Dynamic (interpret)
-import Effectful.TH (makeEffect)
+import           API.Bus                    (ApiMessage, MsgId (..))
+import           Data.IORef                 (IORef, modifyIORef', readIORef)
+import qualified Data.Text                  as T
+import           Effectful                  (Eff, Effect, IOE, liftIO, (:>))
+import           Effectful.Dispatch.Dynamic (interpret)
+import           Effectful.TH               (makeEffect)
 
 data Bus :: Effect where
   Publish :: ApiMessage -> Bus m ()

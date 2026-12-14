@@ -9,23 +9,25 @@ module Push.Loop
   , pushLoop
   ) where
 
-import API.Exports (ExportRow (..))
-import API.Push (Target (..))
-import API.Types (Device)
-import API.Units (Timestamp, elapsed, timestamp)
-import Control.Concurrent (threadDelay)
-import Control.Monad (forever, when)
-import Data.Foldable (for_)
-import Data.Text qualified as T
-import Effectful (Eff, IOE, liftIO, (:>))
-import Effectful.Exception (trySync)
-import FX.Clock (Clock, now)
-import FX.Store (Store, dropDevice, fireArrival, markPushed, nextPushDue, prunePushed, pushDevices, pushDue, takeFinishedExports)
-import FX.Wake (Waker, waitWoken)
-import GHC.Clock (getMonotonicTime)
-import Live.Feed (Session (..))
-import Push.Notice
-import Push.Replies (Outcome (..))
+import           API.Exports         (ExportRow (..))
+import           API.Push            (Target (..))
+import           API.Types           (Device)
+import           API.Units           (Timestamp, elapsed, timestamp)
+import           Control.Concurrent  (threadDelay)
+import           Control.Monad       (forever, when)
+import           Data.Foldable       (for_)
+import qualified Data.Text           as T
+import           Effectful           (Eff, IOE, liftIO, (:>))
+import           Effectful.Exception (trySync)
+import           FX.Clock            (Clock, now)
+import           FX.Store            (Store, dropDevice, fireArrival,
+                                      markPushed, nextPushDue, prunePushed,
+                                      pushDevices, pushDue, takeFinishedExports)
+import           FX.Wake             (Waker, waitWoken)
+import           GHC.Clock           (getMonotonicTime)
+import           Live.Feed           (Session (..))
+import           Push.Notice
+import           Push.Replies        (Outcome (..))
 
 -- | One alert to one device's token. "Gone" drops the device.
 type Sender = Device -> Target -> Alert -> IO Outcome
@@ -50,7 +52,7 @@ pushTick send t = do
       -- a today-only ask is used, whatever the send did
       case n.about of
         Arriving s mins _ day -> fireArrival d.device s.rider mins day
-        _ -> pure ()
+        _                     -> pure ()
       pure r
 
 -- | Tell each finished export's device, once: how many heard.

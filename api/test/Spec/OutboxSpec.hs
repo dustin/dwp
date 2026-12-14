@@ -2,21 +2,23 @@
 -- broker has them, and outlive a restart.
 module Spec.OutboxSpec (spec) where
 
-import API.Bus (ApiMessage (..), apiKind)
-import Bus.Commands (resend)
-import Bus.Outbox (Outbox, Outgoing (..), delivered, newOutbox, runBusOutbox, waitOutgoing)
-import Control.Exception (bracket)
-import Data.Aeson (Value (..), object, toJSONList)
-import Data.IORef (newIORef)
-import Data.Text qualified as T
-import Effectful (Eff, IOE, runEff)
-import FX.Bus (Bus, send)
-import FX.Clock (Clock, runClockFixed)
-import Spec.World (newWorld, runIn, secretA, sentMessages, signedPost, t0)
-import Store.SQLite (openStore)
-import System.Directory (removeFile)
-import System.IO (hClose, openTempFile)
-import Test.Hspec
+import           API.Bus           (ApiMessage (..), apiKind)
+import           Bus.Commands      (resend)
+import           Bus.Outbox        (Outbox, Outgoing (..), delivered, newOutbox,
+                                    runBusOutbox, waitOutgoing)
+import           Control.Exception (bracket)
+import           Data.Aeson        (Value (..), object, toJSONList)
+import           Data.IORef        (newIORef)
+import qualified Data.Text         as T
+import           Effectful         (Eff, IOE, runEff)
+import           FX.Bus            (Bus, send)
+import           FX.Clock          (Clock, runClockFixed)
+import           Spec.World        (newWorld, runIn, secretA, sentMessages,
+                                    signedPost, t0)
+import           Store.SQLite      (openStore)
+import           System.Directory  (removeFile)
+import           System.IO         (hClose, openTempFile)
+import           Test.Hspec
 
 spec :: Spec
 spec = do

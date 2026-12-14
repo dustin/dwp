@@ -5,21 +5,21 @@ module Store.Health
   , workoutsAfter
   ) where
 
-import API.Check
-import API.Health
-import API.Time (hstIso)
-import API.Types (Device)
-import Control.Monad (unless)
-import Data.Aeson (Value (..))
-import Data.Aeson qualified as A
-import Data.ByteString.Lazy qualified as LBS
-import Data.Foldable (for_)
-import Data.Maybe (fromMaybe)
-import Data.Text (Text)
-import Data.Text.Encoding qualified as TE
-import Data.Time (UTCTime)
-import Store.Db
-import Store.Events (riderOf)
+import           API.Check
+import           API.Health
+import           API.Time             (hstIso)
+import           API.Types            (Device)
+import           Control.Monad        (unless)
+import           Data.Aeson           (Value (..))
+import qualified Data.Aeson           as A
+import qualified Data.ByteString.Lazy as LBS
+import           Data.Foldable        (for_)
+import           Data.Maybe           (fromMaybe)
+import           Data.Text            (Text)
+import qualified Data.Text.Encoding   as TE
+import           Data.Time            (UTCTime)
+import           Store.Db
+import           Store.Events         (riderOf)
 
 -- | Store a device's workouts, as its rider's. Answers every id sent, so
 -- the app can forget them, changed or not; an unchanged one keeps its seq.

@@ -5,16 +5,18 @@ module Push.Http
   ( post
   ) where
 
-import API.Handler (readCapped)
-import Control.Exception (throwIO)
-import Data.ByteString (ByteString)
-import Data.ByteString.Builder (lazyByteString)
-import Data.ByteString.Lazy qualified as LBS
-import Data.Maybe (fromMaybe)
-import Network.HTTP.Types (HeaderName, methodPost, statusCode)
-import Network.HTTP2.Client (Client, getResponseBodyChunk, requestBuilder, responseStatus)
-import Network.HTTP2.TLS.Client (defaultSettings, run, settingsTimeout)
-import System.Timeout (timeout)
+import           API.Handler              (readCapped)
+import           Control.Exception        (throwIO)
+import           Data.ByteString          (ByteString)
+import           Data.ByteString.Builder  (lazyByteString)
+import qualified Data.ByteString.Lazy     as LBS
+import           Data.Maybe               (fromMaybe)
+import           Network.HTTP.Types       (HeaderName, methodPost, statusCode)
+import           Network.HTTP2.Client     (Client, getResponseBodyChunk,
+                                           requestBuilder, responseStatus)
+import           Network.HTTP2.TLS.Client (defaultSettings, run,
+                                           settingsTimeout)
+import           System.Timeout           (timeout)
 
 -- | POST to https://host/path: the status, and the reply (at most 64 KiB).
 -- Ten seconds in all, as the Python sender's.

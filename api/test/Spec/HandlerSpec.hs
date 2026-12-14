@@ -1,29 +1,32 @@
 module Spec.HandlerSpec (spec) where
 
-import API.Bus (ApiMessage (..), Change (..), apiKind)
-import API.Uploads (UploadRow (..))
-import API.Events qualified as Events
-import API.Handler (backendOnly, readCapped)
-import API.Uploads (UploadState (..))
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
-import Data.ByteString.Lazy qualified as LBS
-import Data.IORef (atomicModifyIORef', newIORef, readIORef, writeIORef)
-import API.Types
-import Bus.Commands (handleCommand)
-import Data.Aeson (Value (..), encode, object, toJSON, (.=))
-import Data.Scientific (Scientific)
-import Data.Aeson.Types (Pair)
-import Data.ByteString.Base64 qualified as B64
-import Data.Text (Text)
-import Data.Text.Encoding qualified as TE
-import Data.Time (addUTCTime)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
-import Network.HTTP.Types (statusCode)
-import Network.Wai (Middleware)
-import Network.Wai.Test (SResponse, simpleBody, simpleHeaders, simpleStatus)
-import Spec.World
-import Test.Hspec
+import           API.Bus                (ApiMessage (..), Change (..), apiKind)
+import qualified API.Events             as Events
+import           API.Handler            (backendOnly, readCapped)
+import           API.Types
+import           API.Uploads            (UploadRow (..), UploadState (..))
+import           Bus.Commands           (handleCommand)
+import           Data.Aeson             (Value (..), encode, object, toJSON,
+                                         (.=))
+import           Data.Aeson.Types       (Pair)
+import           Data.ByteString        (ByteString)
+import qualified Data.ByteString        as BS
+import qualified Data.ByteString.Base64 as B64
+import qualified Data.ByteString.Lazy   as LBS
+import           Data.IORef             (atomicModifyIORef', newIORef,
+                                         readIORef, writeIORef)
+import           Data.Scientific        (Scientific)
+import           Data.Text              (Text)
+import qualified Data.Text.Encoding     as TE
+import           Data.Time              (addUTCTime)
+import           Data.Time.Clock.POSIX  (posixSecondsToUTCTime,
+                                         utcTimeToPOSIXSeconds)
+import           Network.HTTP.Types     (statusCode)
+import           Network.Wai            (Middleware)
+import           Network.Wai.Test       (SResponse, simpleBody, simpleHeaders,
+                                         simpleStatus)
+import           Spec.World
+import           Test.Hspec
 
 code :: SResponse -> Int
 code = statusCode . simpleStatus

@@ -9,8 +9,8 @@ module API.Types
   , Refusal (..)
   ) where
 
-import Data.Aeson (FromJSON, ToJSON)
-import Data.Text (Text)
+import           Data.Aeson (FromJSON, ToJSON)
+import           Data.Text  (Text)
 
 -- * Identity
 

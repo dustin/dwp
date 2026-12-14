@@ -11,21 +11,21 @@ module Store.Uploads
   , openUploads
   ) where
 
-import API.Check
-import API.Time (hstIso)
-import API.Types (Device, Rider)
-import API.Uploads
-import Data.Aeson (Value (..))
-import Data.Aeson qualified as A
-import Data.ByteString (ByteString)
-import Data.ByteString.Lazy qualified as LBS
-import Data.Maybe (fromMaybe)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
-import Data.Time (UTCTime)
-import Store.Db
-import Store.Events (riderOf)
+import           API.Check
+import           API.Time             (hstIso)
+import           API.Types            (Device, Rider)
+import           API.Uploads
+import           Data.Aeson           (Value (..))
+import qualified Data.Aeson           as A
+import           Data.ByteString      (ByteString)
+import qualified Data.ByteString.Lazy as LBS
+import           Data.Maybe           (fromMaybe)
+import           Data.Text            (Text)
+import qualified Data.Text            as T
+import qualified Data.Text.Encoding   as TE
+import           Data.Time            (UTCTime)
+import           Store.Db
+import           Store.Events         (riderOf)
 
 -- | A signed upload. A resend (the same id, from any of the rider's
 -- devices: the watch sends a run itself and through its phone) is

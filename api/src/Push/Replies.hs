@@ -6,14 +6,14 @@ module Push.Replies
   , fcmOutcome
   ) where
 
-import Data.Aeson (Value (..), decodeStrict)
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
-import Data.ByteString (ByteString)
-import Data.Foldable (toList)
-import Data.Maybe (fromMaybe, listToMaybe, mapMaybe)
-import Data.Text (Text)
-import Data.Text qualified as T
+import           Data.Aeson        (Value (..), decodeStrict)
+import qualified Data.Aeson.Key    as K
+import qualified Data.Aeson.KeyMap as KM
+import           Data.ByteString   (ByteString)
+import           Data.Foldable     (toList)
+import           Data.Maybe        (fromMaybe, listToMaybe, mapMaybe)
+import           Data.Text         (Text)
+import qualified Data.Text         as T
 
 data Outcome = Delivered | Gone | Failed
   deriving stock (Eq, Show)

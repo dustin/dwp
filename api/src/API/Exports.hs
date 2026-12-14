@@ -16,11 +16,11 @@ module API.Exports
   , maxBody
   ) where
 
-import API.Push (Target)
-import API.Types (Device, Rider)
-import API.Units (Timestamp)
-import Data.Aeson (ToJSON (..), object, (.=))
-import Data.Text (Text)
+import           API.Push   (Target)
+import           API.Types  (Device, Rider)
+import           API.Units  (Timestamp)
+import           Data.Aeson (ToJSON (..), object, (.=))
+import           Data.Text  (Text)
 
 maxBody :: Int
 maxBody = 8 * 1024
@@ -44,20 +44,20 @@ instance ToJSON ExportState where
 -- | An exports row. Its JSON is the bot's view (the MQTT @export@
 -- message); a device sees 'ExportView'.
 data ExportRow = ExportRow
-  { id :: Text
-  , device :: Device -- ^ the one that asked, and hears when it's ready
-  , rider :: Rider
+  { id        :: Text
+  , device    :: Device -- ^ the one that asked, and hears when it's ready
+  , rider     :: Rider
   , requested :: Timestamp
-  , state :: ExportState
-  , taken :: Maybe Timestamp
-  , finished :: Maybe Timestamp
-  , push :: Maybe Target
-  , url :: Maybe Text
-  , expires :: Maybe Timestamp
-  , runs :: Maybe Int
-  , size :: Maybe Int
-  , why :: Maybe Text
-  , notified :: Bool
+  , state     :: ExportState
+  , taken     :: Maybe Timestamp
+  , finished  :: Maybe Timestamp
+  , push      :: Maybe Target
+  , url       :: Maybe Text
+  , expires   :: Maybe Timestamp
+  , runs      :: Maybe Int
+  , size      :: Maybe Int
+  , why       :: Maybe Text
+  , notified  :: Bool
   }
   deriving stock (Eq, Show)
 

@@ -14,23 +14,27 @@ module Live.Effects
   , pruneEvery
   ) where
 
-import API.Bus (ApiMessage (..))
-import API.Units (Timestamp, elapsed, timestamp)
-import Control.Concurrent.STM (atomically, flushTQueue, readTQueue, readTVar, readTVarIO, registerDelay, stateTVar)
-import Control.Concurrent.STM qualified as STM
-import Control.Exception (SomeException)
-import Control.Monad (unless, when)
-import Data.Foldable (for_)
-import Data.Map.Strict qualified as M
-import Data.Time (NominalDiffTime)
-import Effectful (Eff, IOE, liftIO, (:>))
-import Effectful.Exception (throwIO, try, trySync)
-import FX.Bus (Bus, send)
-import FX.Clock (Clock, now)
-import FX.Wake (Wake, wakePush)
-import FX.Live (FeedHandle (..))
-import FX.Store (Store, addWent, pruneLog, writeSession)
-import Live.Feed (Edge (..), EdgeKind (..), Feed (..), Session (..), due, facts, markWent, prune, take_, untake)
+import           API.Bus                (ApiMessage (..))
+import           API.Units              (Timestamp, elapsed, timestamp)
+import           Control.Concurrent.STM (atomically, flushTQueue, readTQueue,
+                                         readTVar, readTVarIO, registerDelay,
+                                         stateTVar)
+import qualified Control.Concurrent.STM as STM
+import           Control.Exception      (SomeException)
+import           Control.Monad          (unless, when)
+import           Data.Foldable          (for_)
+import qualified Data.Map.Strict        as M
+import           Data.Time              (NominalDiffTime)
+import           Effectful              (Eff, IOE, liftIO, (:>))
+import           Effectful.Exception    (throwIO, try, trySync)
+import           FX.Bus                 (Bus, send)
+import           FX.Clock               (Clock, now)
+import           FX.Live                (FeedHandle (..))
+import           FX.Store               (Store, addWent, pruneLog, writeSession)
+import           FX.Wake                (Wake, wakePush)
+import           Live.Feed              (Edge (..), EdgeKind (..), Feed (..),
+                                         Session (..), due, facts, markWent,
+                                         prune, take_, untake)
 
 -- | How often the feed and the log forget what's older than they keep.
 pruneEvery :: NominalDiffTime

@@ -28,18 +28,19 @@ module API.Uploads
   , movesFrom
   ) where
 
-import API.Check
-import API.Types (Device, Rider)
-import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
-import Data.ByteString.Base64 qualified as B64
-import Data.Char (isAsciiLower, isAsciiUpper, isDigit)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
+import           API.Check
+import           API.Types              (Device, Rider)
+import           Data.Aeson             (Object, ToJSON (..), Value (..),
+                                         object, (.=))
+import qualified Data.Aeson.Key         as K
+import qualified Data.Aeson.KeyMap      as KM
+import           Data.ByteString        (ByteString)
+import qualified Data.ByteString        as BS
+import qualified Data.ByteString.Base64 as B64
+import           Data.Char              (isAsciiLower, isAsciiUpper, isDigit)
+import           Data.Text              (Text)
+import qualified Data.Text              as T
+import qualified Data.Text.Encoding     as TE
 
 -- | Base64 of a long run's GPX, with room to spare.
 maxBody :: Int
@@ -52,12 +53,12 @@ maxGearBody = 16 * 1024
 
 -- | A signed @POST /app/uploads@: the run's GPX, decoded.
 data UploadReq = UploadReq
-  { name :: Text
-  , foil :: Text
-  , board :: Maybe Text
+  { name   :: Text
+  , foil   :: Text
+  , board  :: Maybe Text
   , source :: Maybe Text
-  , trial :: Bool -- ^ old watch builds: stored failed, never imported
-  , gpx :: ByteString
+  , trial  :: Bool -- ^ old watch builds: stored failed, never imported
+  , gpx    :: ByteString
   }
 
 -- | The app makes the id (a UUID), so a resend after a lost reply finds the
@@ -124,20 +125,20 @@ instance ToJSON UploadState where
 -- Its JSON is the bot's view (the MQTT @upload@ message); a device sees
 -- 'UploadView'.
 data UploadRow = UploadRow
-  { id :: Text
-  , device :: Device
-  , rider :: Rider
-  , received :: Text
-  , name :: Text
-  , foil :: Text
-  , board :: Maybe Text
-  , state :: UploadState
-  , source :: Maybe Text
-  , taken :: Maybe Text
-  , finished :: Maybe Text
-  , report :: Maybe Value
-  , gearSeq :: Int
-  , gearDone :: Int
+  { id        :: Text
+  , device    :: Device
+  , rider     :: Rider
+  , received  :: Text
+  , name      :: Text
+  , foil      :: Text
+  , board     :: Maybe Text
+  , state     :: UploadState
+  , source    :: Maybe Text
+  , taken     :: Maybe Text
+  , finished  :: Maybe Text
+  , report    :: Maybe Value
+  , gearSeq   :: Int
+  , gearDone  :: Int
   , gearError :: Maybe Text
   }
   deriving stock (Eq, Show)
@@ -156,7 +157,7 @@ gearPending u = u.state `elem` [Importing, Done] && u.gearSeq > u.gearDone
 reportRun :: UploadRow -> Maybe Value
 reportRun u = case u.report of
   Just (Object o) -> KM.lookup (K.fromText "run") o
-  _ -> Nothing
+  _               -> Nothing
 
 -- | What a device sees of an upload.
 newtype UploadView = UploadView UploadRow

@@ -2,19 +2,21 @@
 -- known path asked with the wrong method.
 module Spec.StreamSpec (spec) where
 
-import API.Limit (admit, perMinute)
-import API.Stream (StreamLimits (..), liveStream, newStreams, streamLimits)
-import Data.Aeson (Value (..), object, toJSONList, (.=))
-import Data.Aeson qualified as A
-import Data.ByteString qualified as BS
-import Data.ByteString.Lazy qualified as LBS
-import Data.Map.Strict qualified as M
-import Data.Text (Text)
-import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
-import Network.HTTP.Types (statusCode)
-import Network.Wai.Test (SResponse, simpleBody, simpleHeaders, simpleStatus)
-import Spec.World
-import Test.Hspec
+import           API.Limit             (admit, perMinute)
+import           API.Stream            (StreamLimits (..), liveStream,
+                                        newStreams, streamLimits)
+import           Data.Aeson            (Value (..), object, toJSONList, (.=))
+import qualified Data.Aeson            as A
+import qualified Data.ByteString       as BS
+import qualified Data.ByteString.Lazy  as LBS
+import qualified Data.Map.Strict       as M
+import           Data.Text             (Text)
+import           Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import           Network.HTTP.Types    (statusCode)
+import           Network.Wai.Test      (SResponse, simpleBody, simpleHeaders,
+                                        simpleStatus)
+import           Spec.World
+import           Test.Hspec
 
 spec :: Spec
 spec = do

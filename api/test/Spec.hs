@@ -1,18 +1,18 @@
 module Main (main) where
 
-import Spec.CommandsSpec qualified as Commands
-import Spec.FeedSpec qualified as Feed
-import Spec.HandlerSpec qualified as Handler
-import Spec.JsonSpec qualified as Json
-import Spec.LiveLogSpec qualified as LiveLog
-import Spec.OutboxSpec qualified as Outbox
-import Spec.PushSpec qualified as Push
-import Spec.SignedSpec qualified as Signed
-import Spec.StreamSpec qualified as Stream
-import Spec.StoreDbSpec qualified as StoreDb
-import Spec.StoreEventsSpec qualified as StoreEvents
-import System.IO (hSetEncoding, stderr, stdout, utf8)
-import Test.Hspec (describe, hspec)
+import qualified Spec.CommandsSpec    as Commands
+import qualified Spec.FeedSpec        as Feed
+import qualified Spec.HandlerSpec     as Handler
+import qualified Spec.JsonSpec        as Json
+import qualified Spec.LiveLogSpec     as LiveLog
+import qualified Spec.OutboxSpec      as Outbox
+import qualified Spec.PushSpec        as Push
+import qualified Spec.SignedSpec      as Signed
+import qualified Spec.StoreDbSpec     as StoreDb
+import qualified Spec.StoreEventsSpec as StoreEvents
+import qualified Spec.StreamSpec      as Stream
+import           System.IO            (hSetEncoding, stderr, stdout, utf8)
+import           Test.Hspec           (describe, hspec)
 
 main :: IO ()
 main = do

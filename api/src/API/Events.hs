@@ -43,15 +43,16 @@ module API.Events
   , claimTtl
   ) where
 
-import API.Check
-import API.Time (IsoProblem (..), isoSeconds, parseIso)
-import API.Types (Device (..), Rider (..))
-import Data.Aeson (ToJSON (..), Value, object, (.=))
-import Data.Char (isAsciiLower, isDigit)
-import Data.Maybe (catMaybes)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Time (NominalDiffTime, UTCTime, addUTCTime, nominalDay, zonedTimeToUTC)
+import           API.Check
+import           API.Time   (IsoProblem (..), isoSeconds, parseIso)
+import           API.Types  (Device (..), Rider (..))
+import           Data.Aeson (ToJSON (..), Value, object, (.=))
+import           Data.Char  (isAsciiLower, isDigit)
+import           Data.Maybe (catMaybes)
+import           Data.Text  (Text)
+import qualified Data.Text  as T
+import           Data.Time  (NominalDiffTime, UTCTime, addUTCTime, nominalDay,
+                             zonedTimeToUTC)
 
 -- * Commands
 
@@ -104,10 +105,10 @@ spots = ["kihei", "maliko"]
 checkRun :: Text -> Bool
 checkRun t = case T.splitOn "/" t of
   [d, s, h] -> isDay d && s `elem` spots && T.length h == 2 && T.all isDigit h
-  _ -> False
+  _         -> False
   where
     isDay d = T.length d == 10 && and (zipWith ok "dddd-dd-dd" (T.unpack d))
-    ok 'd' c = isDigit c
+    ok 'd' c  = isDigit c
     ok want c = want == c
 
 runSpot :: Text -> Text
@@ -239,15 +240,15 @@ instance ToJSON Mine where
 
 -- | An events row, as the sync reads it.
 data StoredEvent = StoredEvent
-  { id :: Int
-  , device :: Device
-  , seq :: Int
-  , ts :: Text
+  { id       :: Int
+  , device   :: Device
+  , seq      :: Int
+  , ts       :: Text
   , received :: Text
-  , cmd :: Text
-  , run :: Text
-  , at :: Maybe Text
-  , score :: Maybe Int
+  , cmd      :: Text
+  , run      :: Text
+  , at       :: Maybe Text
+  , score    :: Maybe Int
   }
   deriving stock (Eq, Show)
 
@@ -259,20 +260,20 @@ instance ToJSON StoredEvent where
 -- | A device as the bot's @!people@ and the sync see it (a people row with
 -- what its events say).
 data DeviceRow = DeviceRow
-  { device :: Device
-  , first :: Maybe Text
-  , last :: Maybe Text
-  , n :: Int
-  , runs :: Maybe Text
-  , hidden :: Int
-  , note :: Maybe Text
-  , rider :: Maybe Rider
-  , claim :: Maybe Text
-  , refused :: Maybe Text
+  { device    :: Device
+  , first     :: Maybe Text
+  , last      :: Maybe Text
+  , n         :: Int
+  , runs      :: Maybe Text
+  , hidden    :: Int
+  , note      :: Maybe Text
+  , rider     :: Maybe Rider
+  , claim     :: Maybe Text
+  , refused   :: Maybe Text
   , vouchedBy :: Maybe Device
-  , claimed :: Maybe Text
-  , why :: Maybe Text
-  , changed :: Maybe Text
+  , claimed   :: Maybe Text
+  , why       :: Maybe Text
+  , changed   :: Maybe Text
   }
   deriving stock (Eq, Show)
 

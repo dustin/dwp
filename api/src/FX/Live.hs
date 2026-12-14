@@ -1,6 +1,6 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs           #-}
 {-# LANGUAGE TemplateHaskell #-}
-{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE TypeFamilies    #-}
 
 -- | The live feed, as an effect: handlers apply batches and read the board
 -- from memory ("Live.Feed"), never the disk. Each batch is one STM
@@ -18,19 +18,25 @@ module FX.Live
   , runLiveSTM
   ) where
 
-import API.Check (Check)
-import API.Live (LiveBatch (..), Replay)
-import API.Types (Device, Rider)
-import API.Units (Timestamp)
-import Control.Concurrent.STM (TQueue, TVar, atomically, check, modifyTVar', newTQueueIO, newTVarIO, orElse, readTVar, readTVarIO, registerDelay, writeTQueue, writeTVar)
-import Data.Map.Strict (Map)
-import Data.Maybe (fromMaybe)
-import Data.Text (Text)
-import Data.Time (NominalDiffTime)
-import Effectful (Eff, Effect, IOE, liftIO, (:>))
-import Effectful.Dispatch.Dynamic (interpret)
-import Effectful.TH (makeEffect)
-import Live.Feed (After, Edge, Feed (..), Session, Snapshot, apply, near, riderFor, snapshot)
+import           API.Check                  (Check)
+import           API.Live                   (LiveBatch (..), Replay)
+import           API.Types                  (Device, Rider)
+import           API.Units                  (Timestamp)
+import           Control.Concurrent.STM     (TQueue, TVar, atomically, check,
+                                             modifyTVar', newTQueueIO,
+                                             newTVarIO, orElse, readTVar,
+                                             readTVarIO, registerDelay,
+                                             writeTQueue, writeTVar)
+import           Data.Map.Strict            (Map)
+import           Data.Maybe                 (fromMaybe)
+import           Data.Text                  (Text)
+import           Data.Time                  (NominalDiffTime)
+import           Effectful                  (Eff, Effect, IOE, liftIO, (:>))
+import           Effectful.Dispatch.Dynamic (interpret)
+import           Effectful.TH               (makeEffect)
+import           Live.Feed                  (After, Edge, Feed (..), Session,
+                                             Snapshot, apply, near, riderFor,
+                                             snapshot)
 
 data Live :: Effect where
   -- | Apply a batch at a time, as the device's rider (or as the one given,

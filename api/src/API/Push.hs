@@ -18,18 +18,20 @@ module API.Push
   , maxBody
   ) where
 
-import API.Check
-import Data.Aeson (Object, ToJSON (..), Value (..), object, (.=))
-import Control.Monad ((>=>))
-import Data.Char (isAlphaNum, isAscii)
-import Data.Containers.ListUtils (nubOrdOn)
-import Data.List (sortOn)
-import Data.Ord (Down (..))
-import Data.Maybe (fromMaybe)
-import Data.Set qualified as Set
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Time (Day, defaultTimeLocale, parseTimeM, showGregorian)
+import           API.Check
+import           Control.Monad             ((>=>))
+import           Data.Aeson                (Object, ToJSON (..), Value (..),
+                                            object, (.=))
+import           Data.Char                 (isAlphaNum, isAscii)
+import           Data.Containers.ListUtils (nubOrdOn)
+import           Data.List                 (sortOn)
+import           Data.Maybe                (fromMaybe)
+import           Data.Ord                  (Down (..))
+import qualified Data.Set                  as Set
+import           Data.Text                 (Text)
+import qualified Data.Text                 as T
+import           Data.Time                 (Day, defaultTimeLocale, parseTimeM,
+                                            showGregorian)
 
 maxBody :: Int
 maxBody = 8 * 1024
@@ -96,15 +98,15 @@ instance ToJSON Ask where
 data Registration
   = Unregister
   | Register
-      { target :: Target
-      , riders :: Maybe [Text] -- ^ Nothing: everyone
-      , started :: Bool
-      , ended :: Bool
+      { target   :: Target
+      , riders   :: Maybe [Text] -- ^ Nothing: everyone
+      , started  :: Bool
+      , ended    :: Bool
       , messages :: Bool
-      , help :: Bool -- ^ urgent messages from anyone: on unless it says false
-      , replays :: Bool
-      , guests :: Bool
-      , going :: Bool
+      , help     :: Bool -- ^ urgent messages from anyone: on unless it says false
+      , replays  :: Bool
+      , guests   :: Bool
+      , going    :: Bool
       }
   deriving stock (Eq, Show)
 

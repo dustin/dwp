@@ -5,12 +5,12 @@ module Push.Keys
   , readRsaKey
   ) where
 
-import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
-import Crypto.PubKey.ECC.Types (CurveName (..), getCurveByName)
-import Crypto.PubKey.RSA qualified as RSA
-import Data.ByteString (ByteString)
-import Data.X509 (PrivKey (..), PrivKeyEC (..))
-import Data.X509.Memory (readKeyFileFromMemory)
+import qualified Crypto.PubKey.ECC.ECDSA as ECDSA
+import           Crypto.PubKey.ECC.Types (CurveName (..), getCurveByName)
+import qualified Crypto.PubKey.RSA       as RSA
+import           Data.ByteString         (ByteString)
+import           Data.X509               (PrivKey (..), PrivKeyEC (..))
+import           Data.X509.Memory        (readKeyFileFromMemory)
 
 readEcKey :: ByteString -> Either String ECDSA.PrivateKey
 readEcKey pem = case readKeyFileFromMemory pem of
@@ -20,4 +20,4 @@ readEcKey pem = case readKeyFileFromMemory pem of
 readRsaKey :: ByteString -> Either String RSA.PrivateKey
 readRsaKey pem = case readKeyFileFromMemory pem of
   [PrivKeyRSA k] -> Right k
-  _ -> Left "not one RSA private key"
+  _              -> Left "not one RSA private key"

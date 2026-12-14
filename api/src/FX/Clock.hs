@@ -1,6 +1,6 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs           #-}
 {-# LANGUAGE TemplateHaskell #-}
-{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE TypeFamilies    #-}
 
 -- | The time, as an effect, so tests can pin it.
 module FX.Clock
@@ -10,11 +10,11 @@ module FX.Clock
   , runClockFixed
   ) where
 
-import Data.IORef (IORef, readIORef)
-import Data.Time (UTCTime, getCurrentTime)
-import Effectful (Eff, Effect, IOE, liftIO, (:>))
-import Effectful.Dispatch.Dynamic (interpret)
-import Effectful.TH (makeEffect)
+import           Data.IORef                 (IORef, readIORef)
+import           Data.Time                  (UTCTime, getCurrentTime)
+import           Effectful                  (Eff, Effect, IOE, liftIO, (:>))
+import           Effectful.Dispatch.Dynamic (interpret)
+import           Effectful.TH               (makeEffect)
 
 data Clock :: Effect where
   Now :: Clock m UTCTime

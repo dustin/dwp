@@ -6,18 +6,18 @@ module Push.Jwt
   , rs256
   ) where
 
-import Crypto.Hash.Algorithms (SHA256 (..))
-import Crypto.Number.Serialize (i2ospOf_)
-import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
-import Crypto.PubKey.RSA qualified as RSA
-import Crypto.PubKey.RSA.PKCS15 qualified as PKCS15
-import Data.Aeson (Value, encode)
-import Data.ByteString (ByteString)
-import Data.ByteString qualified as BS
-import Data.ByteString.Base64.URL qualified as B64
-import Data.ByteString.Lazy qualified as LBS
-import Data.Text (Text)
-import Data.Text.Encoding qualified as TE
+import           Crypto.Hash.Algorithms     (SHA256 (..))
+import           Crypto.Number.Serialize    (i2ospOf_)
+import qualified Crypto.PubKey.ECC.ECDSA    as ECDSA
+import qualified Crypto.PubKey.RSA          as RSA
+import qualified Crypto.PubKey.RSA.PKCS15   as PKCS15
+import           Data.Aeson                 (Value, encode)
+import           Data.ByteString            (ByteString)
+import qualified Data.ByteString            as BS
+import qualified Data.ByteString.Base64.URL as B64
+import qualified Data.ByteString.Lazy       as LBS
+import           Data.Text                  (Text)
+import qualified Data.Text.Encoding         as TE
 
 -- | Header and claims, signed with ECDSA P-256: the signature is r and s,
 -- 32 bytes each, not DER.

@@ -4,12 +4,12 @@
 -- good and the server had to be restarted.
 module Spec.StoreDbSpec (spec) where
 
-import API.Types (Refusal (..))
-import Control.Exception (SomeException, try)
-import Data.Either (isLeft)
-import Data.Text (Text)
-import Store.Db
-import Test.Hspec
+import           API.Types         (Refusal (..))
+import           Control.Exception (SomeException, try)
+import           Data.Either       (isLeft)
+import           Data.Text         (Text)
+import           Store.Db
+import           Test.Hspec
 
 -- | How many rows a table holds, read outside any transaction.
 count :: Db -> Text -> IO Int

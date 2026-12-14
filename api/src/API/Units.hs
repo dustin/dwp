@@ -12,9 +12,10 @@ module API.Units
   , Speed (..)
   ) where
 
-import Data.Aeson (FromJSON, ToJSON)
-import Data.Time (NominalDiffTime, UTCTime)
-import Data.Time.Clock.POSIX (posixSecondsToUTCTime, utcTimeToPOSIXSeconds)
+import           Data.Aeson            (FromJSON, ToJSON)
+import           Data.Time             (NominalDiffTime, UTCTime)
+import           Data.Time.Clock.POSIX (posixSecondsToUTCTime,
+                                        utcTimeToPOSIXSeconds)
 
 -- | A moment as Unix epoch seconds (fractions allowed): the live feed's
 -- point and message times, a session's start, an export's times. The

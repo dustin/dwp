@@ -5,34 +5,36 @@ module Push.Senders
   ( senderFor
   ) where
 
-import API.Push (Platform (..), Target (..))
-import API.Types (Device (..))
-import Config (PushKeys (..))
-import Control.Exception (SomeException, try)
-import Crypto.PubKey.ECC.ECDSA qualified as ECDSA
-import Crypto.PubKey.RSA qualified as RSA
-import Data.Aeson (Value (..), decodeStrict, encode, object, (.=))
-import Data.Aeson.Key qualified as K
-import Data.Aeson.KeyMap qualified as KM
-import Data.ByteString qualified as BS
-import Data.ByteString.Char8 qualified as BC
-import Data.IORef (IORef, newIORef, readIORef, writeIORef)
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Text.Encoding qualified as TE
-import GHC.Clock (getMonotonicTime)
-import Data.Time.Clock.POSIX (getPOSIXTime)
-import Network.HTTP.Types (renderSimpleQuery)
-import Network.URI (URI (..), URIAuth (..), parseURI)
-import Control.Monad ((>=>))
-import Data.Maybe (fromMaybe)
-import Data.Scientific (toRealFloat)
-import Push.Http (post)
-import Push.Jwt (es256, rs256)
-import Push.Keys (readEcKey, readRsaKey)
-import Push.Loop (Sender)
-import Push.Notice (apnsBody, collapseKey, fcmBody)
-import Push.Replies (Outcome (..), apnsOutcome, fcmOutcome)
+import           API.Push                (Platform (..), Target (..))
+import           API.Types               (Device (..))
+import           Config                  (PushKeys (..))
+import           Control.Exception       (SomeException, try)
+import           Control.Monad           ((>=>))
+import qualified Crypto.PubKey.ECC.ECDSA as ECDSA
+import qualified Crypto.PubKey.RSA       as RSA
+import           Data.Aeson              (Value (..), decodeStrict, encode,
+                                          object, (.=))
+import qualified Data.Aeson.Key          as K
+import qualified Data.Aeson.KeyMap       as KM
+import qualified Data.ByteString         as BS
+import qualified Data.ByteString.Char8   as BC
+import           Data.IORef              (IORef, newIORef, readIORef,
+                                          writeIORef)
+import           Data.Maybe              (fromMaybe)
+import           Data.Scientific         (toRealFloat)
+import           Data.Text               (Text)
+import qualified Data.Text               as T
+import qualified Data.Text.Encoding      as TE
+import           Data.Time.Clock.POSIX   (getPOSIXTime)
+import           GHC.Clock               (getMonotonicTime)
+import           Network.HTTP.Types      (renderSimpleQuery)
+import           Network.URI             (URI (..), URIAuth (..), parseURI)
+import           Push.Http               (post)
+import           Push.Jwt                (es256, rs256)
+import           Push.Keys               (readEcKey, readRsaKey)
+import           Push.Loop               (Sender)
+import           Push.Notice             (apnsBody, collapseKey, fcmBody)
+import           Push.Replies            (Outcome (..), apnsOutcome, fcmOutcome)
 
 -- | A sender for the keys there are; Nothing with none (no push at all).
 senderFor :: (String -> IO ()) -> PushKeys -> IO (Maybe Sender)
@@ -42,10 +44,10 @@ senderFor say keys = do
   pure case (apns, fcm) of
     (Nothing, Nothing) -> Nothing
     _ -> Just \who t msg -> case (t.platform, apns, fcm) of
-      (Fcm, _, Just send) -> send who t msg
-      (Apns, Just send, _) -> send who t msg
+      (Fcm, _, Just send)         -> send who t msg
+      (Apns, Just send, _)        -> send who t msg
       (ApnsSandbox, Just send, _) -> send who t msg
-      _ -> pure Failed
+      _                           -> pure Failed
   where
     readKey parse f = BS.readFile f >>= either (ioError . userError . ((f <> ": ") <>)) pure . parse
 
@@ -96,7 +98,7 @@ fcmSender say file = case decodeStrict file of
   where
     str k o = case KM.lookup (K.fromText k) o of
       Just (String s) -> Just s
-      _ -> Nothing
+      _               -> Nothing
     send access token project who t msg = do
       r <- try @SomeException do
         bearer <- token
@@ -106,7 +108,7 @@ fcmSender say file = case decodeStrict file of
       -- a 401: take a new access token next time
       case r of
         Right (401, _) -> writeIORef access Nothing
-        _ -> pure ()
+        _              -> pure ()
       outcome say who fcmOutcome r
 
 -- | The access token, bought with a signed assertion when there's none.
@@ -128,7 +130,7 @@ accessToken cached email key tokenUri host path = do
   where
     expiresIn o = case KM.lookup "expires_in" o of
       Just (Number n) -> toRealFloat n
-      _ -> 3600
+      _               -> 3600
     scope = "https://www.googleapis.com/auth/firebase.messaging" :: Text
 
 -- | Log a failure; network trouble loses this one, and the next tick goes on.

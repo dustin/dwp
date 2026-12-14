@@ -13,24 +13,15 @@ module API.Time
   , isoUtc
   ) where
 
-import Data.Text (Text)
-import Data.Text qualified as T
-import Data.Time
-  ( Day
-  , LocalTime (..)
-  , TimeZone (..)
-  , UTCTime
-  , ZonedTime (..)
-  , defaultTimeLocale
-  , formatTime
-  , localDay
-  , localTimeOfDay
-  , todSec
-  , utcToZonedTime
-  , zonedTimeToLocalTime
-  , zonedTimeToUTC
-  )
-import Data.Time.Format.ISO8601 (iso8601ParseM)
+import           Data.Text                (Text)
+import qualified Data.Text                as T
+import           Data.Time                (Day, LocalTime (..), TimeZone (..),
+                                           UTCTime, ZonedTime (..),
+                                           defaultTimeLocale, formatTime,
+                                           localDay, localTimeOfDay, todSec,
+                                           utcToZonedTime, zonedTimeToLocalTime,
+                                           zonedTimeToUTC)
+import           Data.Time.Format.ISO8601 (iso8601ParseM)
 
 -- | Hawaiʻi: UTC-10 all year.
 hst :: TimeZone

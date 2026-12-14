@@ -1,10 +1,10 @@
 module Spec.SignedSpec (spec) where
 
-import API.Signed
-import API.Types
-import Data.ByteString qualified as BS
-import Spec.World (keyOf, secretA)
-import Test.Hspec
+import           API.Signed
+import           API.Types
+import qualified Data.ByteString as BS
+import           Spec.World      (keyOf, secretA)
+import           Test.Hspec
 
 -- | Made with Python's cryptography from the secret bytes 0..31
 -- (the first server's person_of and verify).

@@ -1,6 +1,6 @@
-{-# LANGUAGE GADTs #-}
+{-# LANGUAGE GADTs           #-}
 {-# LANGUAGE TemplateHaskell #-}
-{-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE TypeFamilies    #-}
 
 -- | Everything dwp-api keeps, as one effect. Each change is one
 -- transaction and answers once it's durable (the apps drop a write from
@@ -45,27 +45,27 @@ module FX.Store
   , SyncPage (..)
   ) where
 
-import API.Bus (BotCommand, Change)
-import API.Check (Check)
-import API.Counts (Latest)
-import API.Events (DeviceRow, EventBatch, StoredEvent)
-import API.Exports (ExportRow)
-import API.Health (WorkoutReq, WorkoutRow)
-import API.Push (Ask, Registration, Target)
-import API.State (DeviceState)
-import API.Types (Device, Rider)
-import API.Units (Timestamp)
-import API.Uploads (GearReq, UploadReq, UploadRow)
-import Data.Aeson (ToJSON (..), Value, object, (.=))
-import Data.ByteString (ByteString)
-import Data.Int (Int64)
-import Data.Map.Strict (Map)
-import Data.Text (Text)
-import Data.Time (Day, UTCTime)
-import Effectful (Effect)
-import Effectful.TH (makeEffect)
-import Live.Feed (Feed, Pending, Session)
-import Push.Notice (Notice, PushDevice)
+import           API.Bus         (BotCommand, Change)
+import           API.Check       (Check)
+import           API.Counts      (Latest)
+import           API.Events      (DeviceRow, EventBatch, StoredEvent)
+import           API.Exports     (ExportRow)
+import           API.Health      (WorkoutReq, WorkoutRow)
+import           API.Push        (Ask, Registration, Target)
+import           API.State       (DeviceState)
+import           API.Types       (Device, Rider)
+import           API.Units       (Timestamp)
+import           API.Uploads     (GearReq, UploadReq, UploadRow)
+import           Data.Aeson      (ToJSON (..), Value, object, (.=))
+import           Data.ByteString (ByteString)
+import           Data.Int        (Int64)
+import           Data.Map.Strict (Map)
+import           Data.Text       (Text)
+import           Data.Time       (Day, UTCTime)
+import           Effectful       (Effect)
+import           Effectful.TH    (makeEffect)
+import           Live.Feed       (Feed, Pending, Session)
+import           Push.Notice     (Notice, PushDevice)
 
 -- | GET /backend/sync: events after an id and workouts after a seq, at
 -- most @limit@ of each, and every device with a people row.

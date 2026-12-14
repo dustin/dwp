@@ -12,33 +12,36 @@ module Bus.Outbox
   , delivered
   ) where
 
-import API.Bus (ApiMessage, MsgId (..), apiKind)
-import API.Units (timestamp)
-import Control.Concurrent.STM (TVar, atomically, check, newTVarIO, orElse, readTVar, registerDelay, writeTVar)
-import Data.Aeson qualified as A
-import Data.ByteString (ByteString)
-import Data.ByteString.Lazy qualified as LBS
-import Data.Int (Int64)
-import Data.Text (Text)
-import Data.UUID qualified as UUID
-import Data.UUID.V4 qualified as UUID4
-import Effectful (Eff, IOE, liftIO, (:>))
-import Effectful.Dispatch.Dynamic (interpret)
-import FX.Bus (Bus (..))
-import FX.Clock (Clock, now)
-import Store.Db (Conn, Db, col, execute, query, reading, toField, writing)
+import           API.Bus                    (ApiMessage, MsgId (..), apiKind)
+import           API.Units                  (timestamp)
+import           Control.Concurrent.STM     (TVar, atomically, check, newTVarIO,
+                                             orElse, readTVar, registerDelay,
+                                             writeTVar)
+import qualified Data.Aeson                 as A
+import           Data.ByteString            (ByteString)
+import qualified Data.ByteString.Lazy       as LBS
+import           Data.Int                   (Int64)
+import           Data.Text                  (Text)
+import qualified Data.UUID                  as UUID
+import qualified Data.UUID.V4               as UUID4
+import           Effectful                  (Eff, IOE, liftIO, (:>))
+import           Effectful.Dispatch.Dynamic (interpret)
+import           FX.Bus                     (Bus (..))
+import           FX.Clock                   (Clock, now)
+import           Store.Db                   (Conn, Db, col, execute, query,
+                                             reading, toField, writing)
 
 -- | The database the rows are in, and a flag raised when one is added.
 data Outbox = Outbox
-  { db :: Db
+  { db    :: Db
   , added :: TVar Bool
   }
 
 -- | A row waiting for the broker.
 data Outgoing = Outgoing
-  { row :: Int64
+  { row   :: Int64
   , topic :: Text
-  , body :: ByteString
+  , body  :: ByteString
   }
 
 newOutbox :: Db -> IO Outbox
