@@ -2,6 +2,7 @@ import CoreLocation
 import DwpFeed
 import Foundation
 import HealthKit
+import UserNotifications
 import WatchKit
 
 /// Records a run: a HealthKit workout session (paddle sports, outdoor) keeps
@@ -117,6 +118,8 @@ final class Recorder: NSObject, ObservableObject {
     func askPermissions() async {
         if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
         try? await health.requestAuthorization(toShare: Self.shareTypes, read: Self.readTypes)
+        // To say so if recording stops behind another app (tookOver).
+        _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
     }
 
     /// One fix for the start screen's spot.
@@ -432,6 +435,12 @@ final class Recorder: NSObject, ObservableObject {
         dropSession()
         problem = "Another workout app took over. Not recording: open Downwind Pro to carry on."
         WKInterfaceDevice.current().play(.failure)
+        // The other app is in front, so the screen above isn't seen: a notification is.
+        let note = UNMutableNotificationContent()
+        note.title = "Downwind Pro stopped recording"
+        note.body = "Another workout app took over. Open Downwind Pro to carry on."
+        note.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "session-taken", content: note, trigger: nil))
     }
 
     /// The rider opened this app after another took the workout: take it back.
