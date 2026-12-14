@@ -65,7 +65,7 @@ public struct Beat: Codable, Sendable, Equatable {
 public struct RunEvent: Codable, Sendable, Equatable {
     public var t: Double
     /// What happened, a short fixed word: start, suspended, relaunched,
-    /// orphan, app, session, session-failed, session-restart, gps-restart,
+    /// orphan, app, session, session-failed, session-taken, session-restart, gps-restart,
     /// gps-error, gps, thermal, battery, water-lock, memory, terminate.
     public var e: String
     /// Detail in words, for a person reading it.

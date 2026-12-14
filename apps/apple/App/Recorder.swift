@@ -69,6 +69,10 @@ final class Recorder: NSObject, ObservableObject {
     /// The last GPS error logged, so a stall logs it once.
     private var lastGPSError: Int?
     private var observers: [NSObjectProtocol] = []
+    /// Another workout app took the workout session: the watchdog leaves it
+    /// be (fighting it every 10 s loses both recordings) until the rider
+    /// opens this app again.
+    private var takenAway = false
 
     static var journals: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -146,6 +150,7 @@ final class Recorder: NSObject, ObservableObject {
         savedToHealth = false
         problem = nil
         warnedBattery = false
+        takenAway = false
         phase = .running
         log("start", Self.deviceInfo(location))
         observeApp()
@@ -381,11 +386,16 @@ final class Recorder: NSObject, ObservableObject {
 
     /// Things that would quietly stop a recording, checked every 10 s:
     /// - no fix for 30 s: restart location updates (CoreLocation can stall);
-    /// - the workout session gone (ended by the system or another workout
-    ///   app): start a new one, or the app is suspended with the wrist down.
+    /// - the workout session gone (ended by the system): start a new one, or
+    ///   the app is suspended with the wrist down. One another workout app
+    ///   took is left to it until the rider opens this app (`retake`).
     private var lastKick = 0.0
 
     private func watchdog() {
+        if takenAway {
+            guard WKApplication.shared().applicationState == .active else { return }
+            retake()
+        }
         let now = Date().timeIntervalSince1970
         let lastT = lastFix?.t ?? stats.started
         if now - lastT > 30, now - lastKick > 30 {
@@ -396,13 +406,42 @@ final class Recorder: NSObject, ObservableObject {
         }
         if let s = session, s.state == .ended || s.state == .stopped {
             log("session", "workout \(Self.name(s.state)) mid-run")
-            session = nil
-            builder = nil
+            dropSession()
         }
         if session == nil {
             log("session-restart", "no workout session: starting a new one")
             startWorkout(at: Date())
         }
+    }
+
+    /// A session that ended mid-run: its piece of workout is thrown away,
+    /// not left in Health as a workout of its own (the run's is the one
+    /// running at Stop).
+    private func dropSession() {
+        builder?.discardWorkout()
+        session = nil
+        builder = nil
+    }
+
+    /// Another workout app started its own workout, which ended ours: say
+    /// so, and record nothing until the rider opens this app again.
+    private func tookOver() {
+        guard phase == .running, !takenAway else { return }
+        takenAway = true
+        log("session-taken", "another workout app started a workout, which ended ours; waiting for the rider to open Downwind Pro")
+        dropSession()
+        problem = "Another workout app took over. Not recording: open Downwind Pro to carry on."
+        WKInterfaceDevice.current().play(.failure)
+    }
+
+    /// The rider opened this app after another took the workout: take it back.
+    private func retake() {
+        guard takenAway, phase == .running else { return }
+        takenAway = false
+        if problem?.hasPrefix("Another workout app") == true { problem = nil }
+        log("session-restart", "the rider opened Downwind Pro: taking the workout back")
+        if session == nil { startWorkout(at: Date()) }
+        location.startUpdatingLocation()
     }
 
     // MARK: - Why a recording has gaps
@@ -421,6 +460,7 @@ final class Recorder: NSObject, ObservableObject {
     private func observeApp() {
         guard observers.isEmpty else { return }
         let watched: [(Notification.Name, String)] = [
+            (WKApplication.didBecomeActiveNotification, "active"),
             (WKApplication.didEnterBackgroundNotification, "background"),
             (WKApplication.willEnterForegroundNotification, "foreground"),
             (ProcessInfo.thermalStateDidChangeNotification, "thermal"),
@@ -428,10 +468,10 @@ final class Recorder: NSObject, ObservableObject {
         for (name, what) in watched {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    if what == "thermal" {
-                        self?.log("thermal", Self.thermal(ProcessInfo.processInfo.thermalState))
-                    } else {
-                        self?.log("app", what)
+                    switch what {
+                    case "thermal": self?.log("thermal", Self.thermal(ProcessInfo.processInfo.thermalState))
+                    case "active": self?.retake()  // every wrist raise: not logged
+                    default: self?.log("app", what)
                     }
                 }
             })
@@ -590,9 +630,14 @@ extension Recorder: HKWorkoutSessionDelegate {
 
     nonisolated func workoutSession(_ s: HKWorkoutSession, didFailWithError error: Error) {
         let what = error.localizedDescription
+        let taken = (error as? HKError)?.code == .errorAnotherWorkoutSessionStarted
         Task { @MainActor in
-            self.problem = "Workout session: \(what)"
             self.log("session-failed", what)
+            if taken, s === self.session {
+                self.tookOver()
+            } else {
+                self.problem = "Workout session: \(what)"
+            }
         }
     }
 }

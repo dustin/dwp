@@ -118,7 +118,7 @@ CREATE TABLE run_trims(
 -- it back the way it was recorded.
 -- What the app that recorded a run saw (db/recorder.py, from the GPX's
 -- dwp:recorder block; runs from anything else have none): events (kind
--- start, suspended, relaunched, orphan, app, session, session-failed,
+-- start, suspended, relaunched, orphan, app, session, session-failed, session-taken,
 -- session-restart, gps, gps-restart, gps-error, thermal, battery, memory,
 -- terminate; detail in words) and each GPS gap over 10 s (kind gap, ts to
 -- until_ts, beats = heart rate samples the app got in it: some means the
