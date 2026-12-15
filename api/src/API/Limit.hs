@@ -1,12 +1,14 @@
 -- | The signed calls' rate limit, as live/dwp-api's Limiter: 60 POSTs a
 -- minute to /app from one address (X-Real-IP, from haproxy), plenty for an
--- outbox flush. Over it, 429 @{"error": "slow down"}@.
+-- outbox flush. Over it, 429 @{"error": "slow down"}@. Also where a signed
+-- call's address is named, for keeping with what it asked ('peer').
 module API.Limit
   ( Limiter
   , newLimiter
   , rateLimit
   , admit
   , perMinute
+  , peer
   ) where
 
 import           Control.Concurrent.STM (TVar, atomically, newTVarIO, stateTVar)
@@ -21,6 +23,13 @@ import           Data.Text              (Text)
 import           GHC.Clock              (getMonotonicTime)
 import           Network.HTTP.Types     (hContentType, methodPost, status429)
 import qualified Network.Wai            as Wai
+
+-- | Where a signed call came from: haproxy's X-Real-IP, or the peer's
+-- address without its port (@1.2.3.4:5678@, @[::1]:5678@).
+peer :: Wai.Request -> ByteString
+peer req = fromMaybe host (lookup "X-Real-IP" (Wai.requestHeaders req))
+  where
+    host = BC.dropWhileEnd (== ':') (BC.dropWhileEnd (/= ':') (BC.pack (show (Wai.remoteHost req))))
 
 -- | Each address's calls in the last minute (monotonic seconds).
 newtype Limiter = Limiter (TVar (Map ByteString [Double]))
@@ -48,6 +57,4 @@ rateLimit (Limiter v) next req respond
         False -> respond (Wai.responseLBS status429 [(hContentType, "application/json")] (encode (object ["error" .= ("slow down" :: Text)])))
   | otherwise = next req respond
   where
-    addr = fromMaybe peer (lookup "X-Real-IP" (Wai.requestHeaders req))
-    -- the host without its port (@1.2.3.4:5678@, @[::1]:5678@)
-    peer = BC.dropWhileEnd (== ':') (BC.dropWhileEnd (/= ':') (BC.pack (show (Wai.remoteHost req))))
+    addr = peer req

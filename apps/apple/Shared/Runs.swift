@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import DwpFeed
 import Foundation
 import Security
@@ -31,9 +32,10 @@ final class Runs: ObservableObject {
 
     func mine(spot: Spot, now: Date) -> [MyRun] { log.mine(spot: spot, day: RunClock.day(now)) }
 
-    /// Ask to be known as `name` (a room admin links it to that rider).
-    func claim(_ name: String) {
-        log.claimName(name)
+    /// Ask to be known as `name`, saying how I heard about downwind.pro (a
+    /// room admin links it to that rider).
+    func claim(_ name: String, via heard: String? = nil) {
+        log.claimName(name, via: heard)
         save()
         kick()
     }
@@ -120,8 +122,13 @@ final class Runs: ObservableObject {
         while !log.pending.isEmpty || !asked, var id = Identity.load() {
             asked = true
             let batch = log.batch
+            // what this app is travels with a claim, and not without one
+            let asking = log.claim != nil
             guard let body = try? JSONEncoder().encode(RunBatch(key: id.publicKey, events: batch, claim: log.claim,
-                                                                devices: log.devices)),
+                                                                devices: log.devices, via: log.via,
+                                                                model: asking ? DeviceAbout.model : nil,
+                                                                os: asking ? DeviceAbout.os : nil,
+                                                                ver: asking ? DeviceAbout.ver : nil)),
                   let sig = try? id.key.signature(for: body) else { return }
             var req = URLRequest(url: Self.api)
             req.httpMethod = "POST"
@@ -171,6 +178,43 @@ final class Runs: ObservableObject {
             var account: Account?
             var mine: [RunState]?
         }
+    }
+}
+
+/// What this app says about itself with a claim, so a room admin can see who
+/// is turning up and on what. dwp-api keeps it with the name asked for.
+enum DeviceAbout {
+    /// The hardware as Apple's own tools name it ("iPhone18,1", "Watch7,1").
+    /// There's no public API for the name on the back of the device.
+    static var model: String? {
+        var sys = utsname()
+        guard uname(&sys) == 0 else { return nil }
+        let letters = withUnsafeBytes(of: &sys.machine) { Array($0) }
+        let end = letters.firstIndex(of: 0) ?? letters.count
+        guard end > 0 else { return nil }
+        return String(bytes: letters[..<end], encoding: .utf8)
+    }
+
+    /// "watchOS 11.2" or "iOS 18.1".
+    static var os: String {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        #if os(watchOS)
+        let kind = "watchOS"
+        #elseif os(iOS)
+        let kind = "iOS"
+        #elseif os(macOS)
+        let kind = "macOS"
+        #else
+        let kind = "Darwin"
+        #endif
+        return "\(kind) \(v.majorVersion).\(v.minorVersion)"
+    }
+
+    /// The app's version, as the store shows it, with its build number.
+    static var ver: String {
+        let short = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(short).\(build)"
     }
 }
 

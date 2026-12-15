@@ -8,6 +8,9 @@ import SwiftUI
 struct AccountView: View {
     @EnvironmentObject var runs: Runs
     @State private var name = ""
+    /// How I heard about downwind.pro: optional, sent with the name so a
+    /// room admin can see where a name is coming from.
+    @State private var via = ""
     /// Asking for another name once linked: two deliberate taps, so it
     /// can't happen by accident (Dustin, 2026-12-03).
     @State private var changing = false
@@ -36,6 +39,13 @@ struct AccountView: View {
                     .textFieldStyle(.roundedBorder)
                     #endif
                     .onSubmit(save)
+                TextField("how did you hear about this? (optional)", text: $via)
+                    .font(.footnote)
+                    #if os(iOS)
+                    .textInputAutocapitalization(.sentences)
+                    .textFieldStyle(.roundedBorder)
+                    #endif
+                    .onSubmit(save)
                 HStack {
                     Button("Save", action: save)
                         .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -58,7 +68,7 @@ struct AccountView: View {
     }
 
     private func save() {
-        runs.claim(name)
+        runs.claim(name, via: via)
         changing = false
     }
 
@@ -66,7 +76,7 @@ struct AccountView: View {
         switch a.status {
         case "linked": return "You're \(name)."
         case "pending": return "Asked to be \(name); waiting for approval."
-        case "refused": return "\(name): \(a.why ?? "not approved")."
+        case "refused": return "\(name): \(a.why ?? "not approved"). Email support@downwind.pro to sort it out."
         case "expired": return "Nobody answered about \(name). Save to ask again."
         default: return "Asking to be \(name)…"
         }

@@ -96,6 +96,15 @@ data class RunBatch(
     val claim: String? = null,
     /** Devices this one vouches for (the phone's paired watch): they follow its link. */
     val devices: List<String>? = null,
+    /**
+     * What this app says about itself with a claim, so a room admin can see
+     * who is turning up and on what. All optional: an older server ignores
+     * them and an older app doesn't send them.
+     */
+    val via: String? = null,
+    val model: String? = null,
+    val os: String? = null,
+    val ver: String? = null,
 )
 
 /**
@@ -194,6 +203,8 @@ data class RunLog(
     val mine: Map<String, MyRun> = emptyMap(),
     /** A name I asked for that the server hasn't answered yet. */
     val claim: String? = null,
+    /** How I heard about downwind.pro, sent with the claim. */
+    val via: String? = null,
     /** The server's last word on my name. */
     val account: Account? = null,
     /** My paired watch's id, waiting to be vouched for (sent once, then null). Phone app only. */
@@ -276,12 +287,16 @@ data class RunLog(
     /** The next batch to send. */
     val batch: List<RunEvent> get() = pending.take(MAX_BATCH)
 
-    /** Ask to be known as `name`: it goes with the next send, events or not. */
-    fun claimName(name: String): RunLog {
+    /**
+     * Ask to be known as `name`, saying how I heard about it: both go with
+     * the next send, events or not.
+     */
+    fun claimName(name: String, via heard: String? = null): RunLog {
         val n = name.trim().lowercase()
         // The same name again only when it was refused or nobody answered (expired).
         if (n.isEmpty() || (n == account?.name && account?.status != "refused" && account?.status != "expired")) return this
-        return copy(claim = n)
+        val how = heard?.trim()?.takeIf { it.isNotEmpty() }
+        return copy(claim = n, via = how)
     }
 
     /** The name I'm known as or waiting on, and where it stands. */

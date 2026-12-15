@@ -22,6 +22,7 @@ module API.Events
     -- * A batch
   , Event (..)
   , EventBatch (..)
+  , Asking (..)
   , parseBatch
   , maxBody
   , maxBatch
@@ -143,8 +144,21 @@ data Event = Event {seq :: Int, ts :: Text, cmd :: Cmd, run :: Text, at :: Maybe
   deriving stock (Eq, Show)
 
 -- | @{key, events, claim?, devices?}@: a claim is a name the device asks
--- for, devices are the ones a phone vouches for (its watch).
-data EventBatch = EventBatch {events :: [Event], claim :: Maybe Text, devices :: [Device]}
+-- for, with what it says about itself ('Asking'); devices are the ones a
+-- phone vouches for (its watch).
+data EventBatch = EventBatch {events :: [Event], asking :: Maybe Asking, devices :: [Device]}
+  deriving stock (Eq, Show)
+
+-- | Asking for a name, and what the app says about itself alongside it, so
+-- a room admin can see who is turning up and on what. Everything but the
+-- name is optional and old apps don't send it.
+data Asking = Asking
+  { name  :: Text        -- ^ the name asked for, as the app wrote it
+  , via   :: Maybe Text -- ^ how they heard about downwind.pro
+  , model :: Maybe Text -- ^ the device's model
+  , os    :: Maybe Text -- ^ its OS version
+  , ver   :: Maybe Text -- ^ the app's version
+  }
   deriving stock (Eq, Show)
 
 -- | Check a whole batch: one bad event refuses all of it.
@@ -154,11 +168,17 @@ parseBatch now v = do
   evs <- orRefuse ("events must be a list of at most " <> tshow maxBatch)
     (field "events" o >>= asList >>= keep ((<= maxBatch) . length))
   events <- traverse (parseEvent now) evs
-  claim <- traverse (orRefuse "claim is a name" . asText) (field "claim" o)
+  asking <- case field "claim" o of
+    -- what the app says about itself never refuses a batch: a model string
+    -- that's too long or not text is left out rather than costing the name
+    Nothing -> Right Nothing
+    Just raw -> Just . askingOf o <$> orRefuse "claim is a name" (asText raw)
   devices <- orRefuse ("devices is a list of at most " <> tshow maxDevices <> " device hashes")
     (maybe (Just []) (\d -> asList d >>= traverse device >>= keep ((<= maxDevices) . length)) (field "devices" o))
-  pure EventBatch {events, claim, devices}
+  pure EventBatch {events, asking, devices}
   where
+    askingOf o name = Asking {name, via = brief "via" 200 o, model = brief "model" 80 o, os = brief "os" 40 o, ver = brief "ver" 40 o}
+    brief k limit o = fmap (T.take limit) (field k o >>= asText)
     device d = Device <$> (asText d >>= keep (\t -> T.length t == 32 && T.all isHex t))
     isHex c = isDigit c || c `elem` ("abcdef" :: String)
 
@@ -258,7 +278,8 @@ instance ToJSON StoredEvent where
     , "cmd" .= e.cmd, "run" .= e.run, "at" .= e.at, "score" .= e.score ]
 
 -- | A device as the bot's @!people@ and the sync see it (a devices row with
--- what its events say).
+-- what its events say). @via@, @model@, @os@, @ver@ and @ip@ are what the
+-- device said about itself when it asked for a name.
 data DeviceRow = DeviceRow
   { device    :: Device
   , first     :: Maybe Text
@@ -275,6 +296,11 @@ data DeviceRow = DeviceRow
   , claimed   :: Maybe Text
   , why       :: Maybe Text
   , changed   :: Maybe Text
+  , via       :: Maybe Text
+  , model     :: Maybe Text
+  , os        :: Maybe Text
+  , ver       :: Maybe Text
+  , ip        :: Maybe Text
   }
   deriving stock (Eq, Show)
 
@@ -282,7 +308,8 @@ instance ToJSON DeviceRow where
   toJSON p = object
     [ "device" .= p.device, "first" .= p.first, "last" .= p.last, "n" .= p.n, "runs" .= p.runs
     , "hidden" .= p.hidden, "quiet" .= p.quiet, "note" .= p.note, "rider" .= p.rider, "claim" .= p.claim, "refused" .= p.refused
-    , "vouched_by" .= p.vouchedBy, "claimed" .= p.claimed, "why" .= p.why, "changed" .= p.changed ]
+    , "vouched_by" .= p.vouchedBy, "claimed" .= p.claimed, "why" .= p.why, "changed" .= p.changed
+    , "via" .= p.via, "model" .= p.model, "os" .= p.os, "ver" .= p.ver, "ip" .= p.ip ]
 
 -- | What a room admin can do to a device (the bot's devices command).
 data PeopleAction = Hide | Unhide | Quiet | Unquiet | Link | Unlink | Refuse | Forget

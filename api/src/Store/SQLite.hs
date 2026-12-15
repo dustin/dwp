@@ -35,7 +35,7 @@ openStore path = do
 
 runStoreSQLite :: IOE :> es => Db -> Eff (Store : es) a -> Eff es a
 runStoreSQLite db = interpret \_ -> liftIO . \case
-  AcceptEvents who batch now -> writing db \c -> Events.acceptEvents c who batch now
+  AcceptEvents who batch from now -> writing db \c -> Events.acceptEvents c who batch from now
   StateOf who now -> reading db \c -> State.stateOf c who now
   DeviceInfo who -> reading db \c -> Events.deviceRow c who
   RiderOf who -> reading db \c -> Events.riderOf c who

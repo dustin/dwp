@@ -93,6 +93,8 @@ fun AccountCard() {
     val log by runs.log.collectAsState()
     val account = log.shownAccount
     var name by rememberSaveable { mutableStateOf(account?.name ?: "") }
+    // How I heard about downwind.pro: optional, sent with the name.
+    var via by rememberSaveable { mutableStateOf("") }
     var device by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { device = runs.deviceId() }
     // Asking for another name once linked takes two deliberate taps (Dustin, 2026-12-03).
@@ -118,8 +120,14 @@ fun AccountCard() {
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
                     modifier = Modifier.weight(1f),
                 )
-                Button(onClick = { runs.claim(name); changing = false }, enabled = name.isNotBlank(), modifier = Modifier.padding(top = 8.dp)) { Text("Save") }
+                Button(onClick = { runs.claim(name, via); changing = false }, enabled = name.isNotBlank(), modifier = Modifier.padding(top = 8.dp)) { Text("Save") }
             }
+            OutlinedTextField(
+                value = via, onValueChange = { via = it }, singleLine = true,
+                placeholder = { Text("how did you hear? (optional)") },
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true),
+                modifier = Modifier.fillMaxWidth(),
+            )
             if (changing) TextButton(onClick = { changing = false }) { Text("Cancel") }
             val shown = account?.name
             if (account != null && shown != null) {
@@ -135,7 +143,7 @@ fun AccountCard() {
 private fun status(name: String, a: Account): String = when (a.status) {
     "linked" -> "You're $name."
     "pending" -> "Asked to be $name; waiting for approval."
-    "refused" -> "$name: ${a.why ?: "not approved"}."
+    "refused" -> "$name: ${a.why ?: "not approved"}. Email support@downwind.pro to sort it out."
     "expired" -> "Nobody answered about $name. Save to ask again."
     else -> "Asking to be $name…"
 }

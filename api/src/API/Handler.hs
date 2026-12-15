@@ -20,6 +20,7 @@ import qualified API.Events                as Events
 import           API.Exports               (ExportView (..))
 import qualified API.Exports               as Exports
 import           API.Health                (parseWorkouts)
+import qualified API.Limit                 as Limit
 import qualified API.Health                as Health
 import           API.Live                  (Destination (..), LiveBatch (..),
                                             LivePoint (..), Replay (..),
@@ -222,16 +223,17 @@ ridersParam = ridersOf . map snd . filter ((== "riders") . fst) <$> queryParams
 eventsPost :: Api es => Action es ()
 eventsPost = do
   (who, o) <- signed Events.maxBody "body must be {key, events}"
+  addr <- Limit.peer <$> request
   t <- lift now
   batch <- checked (parseBatch t (Object o))
-  acked <- lift (acceptEvents who batch t)
+  acked <- lift (acceptEvents who batch (Just (TE.decodeUtf8 addr)) t)
   lift do
     -- a phone vouched for its devices: their rider may have changed
     unless (null batch.devices) $ (linkedRiders >>= setRiders)
     -- a plan: push looks once it has settled
     when (any ((== Events.Plan) . Events.kindOf . (.cmd)) batch.events) $ wakePush
     -- a device asked for a name: the bot posts it
-    when (batch.claim /= Nothing) $ (deviceInfo who >>= mapM_ (tell . DeviceChanged))
+    when (batch.asking /= Nothing) $ (deviceInfo who >>= mapM_ (tell . DeviceChanged))
   withState who ["acked" .= acked]
 
 livePost :: Api es => Action es ()

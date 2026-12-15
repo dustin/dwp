@@ -18,11 +18,13 @@ device to a rider, hiding one from the public counts.
 <device> is 4 or more characters of the hash !people shows.
 
 Link requests (Requests): each name an app claims is posted to the main
-room as its own message. A room admin replies with a rider to link it,
-"new <name>" to add a new rider, reacts ✅ to take the name asked for, or
-👎 to refuse it. Adding a new rider asks once more (a ✅ on the bot's ➕
-question); requests expire after 24 h. The message is edited to say how it
-ended. Claims arrive, and links and refusals go, over MQTT (api_link.py);
+room as its own message, saying what the device is (its model, OS and the
+app's version), how its rider heard about downwind.pro and the address the
+ask came from. A refusal says to email support@downwind.pro. A room admin
+replies with a rider to link it, "new <name>" to add a new rider, reacts ✅
+to take the name asked for, or 👎 to refuse it. Adding a new rider asks once
+more (a ✅ on the bot's ➕ question); requests expire after 24 h. The message
+is edited to say how it ended. Claims arrive, and links and refusals go, over MQTT (api_link.py);
 !people reads GET /backend/devices, which needs DWP_API_TOKEN_FILE (dwp-api's
 bearer token); DWP_API is the server (default https://api.downwind.pro).
 """
@@ -144,6 +146,7 @@ def command(cmd, words, riders, send, reply):
 
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,19}$")
 DENY = {"👎", "❌", "🚫"}
+SUPPORT = "They can email support@downwind.pro"
 
 
 def enabled():
@@ -157,6 +160,20 @@ def _clock(iso):
         return "?"
 
 
+def about(p):
+    """What the device said about itself when it asked: the app it is, the
+    hardware, and where the ask came from. Empty when an older app asked."""
+    bits = []
+    if p.get("model") or p.get("os") or p.get("ver"):
+        hw = " ".join(b for b in (p.get("model"), p.get("os") and f"OS {p['os']}", p.get("ver") and f"app {p['ver']}") if b)
+        bits.append(hw)
+    if p.get("via"):
+        bits.append(f"heard via \"{p['via']}\"")
+    if p.get("ip"):
+        bits.append(f"from {p['ip']}")
+    return "; ".join(bits)
+
+
 def request_text(p):
     expires = None
     try:
@@ -164,7 +181,9 @@ def request_text(p):
     except (KeyError, TypeError, ValueError):
         pass
     seen = f"{p['n']} events" + (f", last {_clock(p['last'])}" if p.get("last") else "") if p.get("n") else "no events yet"
-    return (f"📱 Device {p['device'][:8]} asks to be {p['claim']} ({seen}). "
+    who = about(p)
+    return (f"📱 Device {p['device'][:8]} asks to be {p['claim']} ({seen}"
+            + (f"; {who}" if who else "") + "). "
             "✅ to accept that name, reply with a rider to link it to, "
             "\"new <name>\" to add them under another name, or 👎 to refuse."
             + (f" Expires {expires}." if expires else ""))
@@ -184,7 +203,7 @@ def outcome_text(req, p, by=None):
     if p.get("why") == "expired" and p.get("refused") == req["claim"]:
         return f"{head}. ⌛ Expired: nobody answered in 24 h."
     if p.get("refused") == req["claim"]:
-        return f"{head}. ❌ Refused" + (f" by {by}." if by else ".")
+        return f"{head}. ❌ Refused" + (f" by {by}." if by else ".") + f" {SUPPORT} to sort it out."
     return f"{head}. It asked for another name since."
 
 

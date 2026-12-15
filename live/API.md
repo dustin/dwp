@@ -59,7 +59,7 @@ state: {
 
 | Route | Body | Reply (besides `state`) | Acked |
 |-------|------|-------------------------|-------|
-| `POST /app/events` | `{key, events: [{seq, ts, cmd, run, at?, score?}], claim?, devices?}`; `cmd` is `going`, `not-going` or `rate`. Empty `events` is the plain refresh | `{acked: highest seq stored}` | disk |
+| `POST /app/events` | `{key, events: [{seq, ts, cmd, run, at?, score?}], claim?, devices?}`; `cmd` is `going`, `not-going` or `rate`. Empty `events` is the plain refresh. A `claim` may carry `via`, `model`, `os` and `ver` — how they heard about downwind.pro and what the app is — kept with the name; the server also keeps the address the call came from (`ip`) | `{acked: highest seq stored}` | disk |
 | `POST /app/live` | `{key, session, spot, started, points: [{t, lat, lon, spd, hr}], messages?, foil?, board?, destination?, escort?, near?, alive?: {t, hr}, ended?}` (alive: recording with no new fix; keeps the run live) | `{last, messages?: [ids stored], near?: {now, riders, escorts}}` | memory |
 | `POST /app/uploads` *linked* | `{key, id (UUID), name, foil, board, source?, gpx (base64)}` | `{upload}` | disk |
 | `POST /app/uploads/gear` *linked* | `{key, id, foil, board}` | `{upload}` | disk |
@@ -105,7 +105,7 @@ uploads not done, with gear pending or stuck, exports not finished). Shapes are 
 
 | Kind | Body | Bot does |
 |------|------|----------|
-| `device` | `{id, device: {device, claim, claimed, rider, refused, why, hidden, note, n, last, ...}}` | posts a new claim in the main room; edits it once linked, refused or expired |
+| `device` | `{id, device: {device, claim, claimed, rider, refused, why, hidden, note, n, last, via, model, os, ver, ip, ...}}` | posts a new claim in the main room, saying what the device is and where it came from; edits it once linked, refused or expired |
 | `upload` | `{id, upload: {id, device, rider, name, foil, board, state, taken, report, seq, done, run, tries, stuck}}` | queued: takes it (`importing`), fetches the GPX, imports, reports `done`/`failed`. done with `seq > done`: puts the new gear on the run. queued with `tries` newer than the one just reported: it's a try again; an older `tries` is a resend to ignore |
 | `export` | `{id, export: {id, rider, state, requested, taken}}` | queued: takes it (`building`), builds, reports |
 | `live` | `{id, event: started|ended|quiet|message, session, rider, spot, started, last, ended, km, replay, message?}` | posts to rooms with live on |

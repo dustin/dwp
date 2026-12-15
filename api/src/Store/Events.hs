@@ -48,13 +48,15 @@ import           Store.Db
 
 -- | Store a checked batch from a device: its events (the outcomes it may
 -- still send are acked, not kept), its claim, the devices it vouches for.
--- The ack is the highest seq the log holds for the device.
-acceptEvents :: Conn -> Device -> EventBatch -> UTCTime -> IO Int
-acceptEvents c who b now = do
+-- @from@ is the address the call came from, kept with a claim so a room
+-- admin can see where a name is coming from. The ack is the highest seq the
+-- log holds for the device.
+acceptEvents :: Conn -> Device -> EventBatch -> Maybe Text -> UTCTime -> IO Int
+acceptEvents c who b from now = do
   for_ [e | e <- b.events, fromDevice e.cmd] \e ->
     execute c "INSERT OR IGNORE INTO events(device, seq, ts, received, cmd, run, at, score) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
       [toField who, toField e.seq, toField e.ts, toField received, toField (cmdText e.cmd), toField e.run, toField e.at, toField e.score]
-  for_ b.claim \name -> claim c who (T.toLower (T.strip name)) received
+  for_ b.asking \a -> ask c who a from received
   for_ b.devices \d -> vouch c who d received
   expire c now
   held <- queryOne c "SELECT max(seq) AS n FROM events WHERE device = ? AND seq > 0" [toField who]
@@ -62,8 +64,24 @@ acceptEvents c who b now = do
   where
     received = hstIso now
 
-claim :: Conn -> Device -> Text -> Text -> IO ()
-claim c who name at = do
+-- | A name asked for, with what the app said about itself and where the call
+-- came from. The name is stored only when it will do; the rest is kept
+-- either way, so a name that won't do still tells a room admin what kind of
+-- device and network it came from.
+ask :: Conn -> Device -> Asking -> Maybe Text -> Text -> IO ()
+ask c who a from at = do
+  askName c who (T.toLower (T.strip a.name)) at
+  -- what it said about itself, kept rather than lost when it said nothing
+  execute c
+    "UPDATE devices SET via = coalesce(?, via), model = coalesce(?, model), os = coalesce(?, os),\
+    \ ver = coalesce(?, ver), ip = coalesce(?, ip) WHERE device = ?"
+    [toField a.via, toField a.model, toField a.os, toField a.ver, toField from, toField who]
+
+-- | The name itself: dropped when it's the name the device already has, left
+-- as it was when it's the one already asked or turned down (an expired one
+-- may be asked again), and otherwise stored as the claim.
+askName :: Conn -> Device -> Text -> Text -> IO ()
+askName c who name at = do
   p <- queryOne c "SELECT rider, claim, refused, why FROM devices WHERE device = ?" [toField who]
   case p of
     Just row
@@ -276,7 +294,7 @@ devices c since = filter recent . map deviceRowOf <$> query c
   \ everyone AS (SELECT device FROM ev UNION SELECT device FROM devices)\
   \ SELECT x.device, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,\
   \ coalesce(p.hidden, 0) AS hidden, coalesce(p.quiet, 0) AS quiet, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.claimed, p.why,\
-  \ p.changed\
+  \ p.changed, p.via, p.model, p.os, p.ver, p.ip\
   \ FROM everyone x LEFT JOIN ev USING (device) LEFT JOIN devices p USING (device)\
   \ ORDER BY coalesce(ev.last, p.changed) DESC" []
   where
@@ -304,6 +322,11 @@ deviceRowOf r =
     , claimed = col "claimed" r
     , why = col "why" r
     , changed = col "changed" r
+    , via = col "via" r
+    , model = col "model" r
+    , os = col "os" r
+    , ver = col "ver" r
+    , ip = col "ip" r
     }
 
 -- | The rider a device is linked to.

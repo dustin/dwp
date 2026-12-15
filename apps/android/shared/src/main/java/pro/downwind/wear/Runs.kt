@@ -1,6 +1,7 @@
 package pro.downwind.wear
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -49,7 +50,7 @@ import javax.crypto.spec.GCMParameterSpec
  * its seq counter, encrypted under an Android Keystore key; dwp-api knows it
  * by a hash of the public key.
  */
-class Runs private constructor(context: Context) {
+class Runs private constructor(private val context: Context) {
     companion object {
         val API = AppApi.app("events")
 
@@ -73,11 +74,14 @@ class Runs private constructor(context: Context) {
 
     fun mine(spot: Spot, now: Instant): List<MyRun> = state.value.mine(spot, RunClock.day(now))
 
-    /** Ask to be known as `name` (a room admin links it to that rider). Saved here; sent in the background. */
-    fun claim(name: String) {
+    /**
+     * Ask to be known as `name`, saying how I heard about downwind.pro (a
+     * room admin links it to that rider). Saved here; sent in the background.
+     */
+    fun claim(name: String, via: String? = null) {
         scope.launch {
             lock.withLock {
-                state.value = state.value.claimName(name)
+                state.value = state.value.claimName(name, via)
                 save()
             }
             flush()
@@ -104,6 +108,12 @@ class Runs private constructor(context: Context) {
 
     /** Watches already vouched for, so a repeat doesn't resend. */
     private fun vouched(): Set<String> = prefs.getStringSet("vouched", emptySet()) ?: emptySet()
+
+    /** The app's version, as the store shows it, with its build number. */
+    private fun appVersion(): String {
+        val p = runCatching { context.packageManager.getPackageInfo(context.packageName, 0) }.getOrNull() ?: return "?"
+        return "${p.versionName ?: "?"}.${p.longVersionCode}"
+    }
 
     /** This watch's id as the bot's !people shows it: sha256 of the public key, hex, first 32. */
     suspend fun deviceId(): String? = withContext(Dispatchers.IO) {
@@ -201,7 +211,13 @@ class Runs private constructor(context: Context) {
                 if (batch.isEmpty() && asked) return
                 asked = true
                 val vouching = state.value.vouch
-                val batchBody = RunBatch(id.publicKey, batch, state.value.claim, state.value.devices)
+                // what this app is travels with a claim, and not without one
+                val asking = state.value.claim != null
+                val batchBody = RunBatch(id.publicKey, batch, state.value.claim, state.value.devices,
+                    via = state.value.via,
+                    model = if (asking) Build.MODEL else null,
+                    os = if (asking) "Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})" else null,
+                    ver = if (asking) appVersion() else null)
                 val body = runJson.encodeToString(RunBatch.serializer(), batchBody).toByteArray()
                 val sig = Base64.encodeToString(Ed25519Sign(id.privateKey).sign(body), Base64.NO_WRAP)
                 val (status, text) = post(body, sig) ?: return retryIfWaiting()

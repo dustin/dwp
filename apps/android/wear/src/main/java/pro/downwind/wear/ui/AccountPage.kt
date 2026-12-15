@@ -53,13 +53,15 @@ fun AccountPage() {
     val log by runs.log.collectAsState()
     val account = log.shownAccount
     var name by remember { mutableStateOf("") }
+    // How I heard about downwind.pro: optional, sent with the name.
+    var via by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { name = runs.log.value.shownAccount?.name ?: "" }
     val deviceId by produceState<String?>(null) { value = runs.deviceId() }
     // Asking for another name once linked takes two deliberate taps (Dustin, 2026-12-03).
     var changing by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
     val linked = account?.takeIf { it.status == "linked" }?.name?.replaceFirstChar { it.uppercase() }
-    val save = { if (name.isNotBlank()) { runs.claim(name); changing = false } }
+    val save = { if (name.isNotBlank()) { runs.claim(name, via); changing = false } }
     val uploads by RunUploads.log.collectAsState()
     val notLinked by RunUploads.notLinkedUntil.collectAsState()
     LaunchedEffect(Unit) { RunUploads.kick() }
@@ -108,6 +110,28 @@ fun AccountPage() {
                 )
             }
             item {
+                BasicTextField(
+                    value = via,
+                    onValueChange = { via = it },
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 12.sp, textAlign = TextAlign.Center),
+                    cursorBrush = SolidColor(Color.White),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        autoCorrectEnabled = true,
+                        imeAction = ImeAction.Done,
+                    ),
+                    keyboardActions = KeyboardActions(onDone = { save() }),
+                    modifier = Modifier.fillMaxWidth()
+                        .background(Color(0xFF222222), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    decorationBox = { inner ->
+                        if (via.isEmpty()) Text("how did you hear? (optional)", fontSize = 12.sp, color = Secondary)
+                        inner()
+                    },
+                )
+            }
+            item {
                 CompactChip(
                     onClick = { save() },
                     enabled = name.isNotBlank(),
@@ -137,7 +161,7 @@ fun AccountPage() {
 private fun status(name: String, a: Account): String = when (a.status) {
     "linked" -> "You're $name."
     "pending" -> "Asked to be $name; waiting for approval."
-    "refused" -> "$name: ${a.why ?: "not approved"}."
+    "refused" -> "$name: ${a.why ?: "not approved"}. Email support@downwind.pro to sort it out."
     "expired" -> "Nobody answered about $name. Save to ask again."
     else -> "Asking to be $name…"
 }

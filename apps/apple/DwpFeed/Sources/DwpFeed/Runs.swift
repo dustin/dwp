@@ -106,12 +106,24 @@ public struct RunBatch: Codable, Sendable {
     public var claim: String?
     /// Devices this one vouches for (the phone's paired watch): they follow its link.
     public var devices: [String]?
+    /// What this app says about itself with a claim, so a room admin can see
+    /// who is turning up and on what. All optional; an older server ignores
+    /// them and an older app doesn't send them.
+    public var via: String?
+    public var model: String?
+    public var os: String?
+    public var ver: String?
 
-    public init(key: String, events: [RunEvent], claim: String? = nil, devices: [String]? = nil) {
+    public init(key: String, events: [RunEvent], claim: String? = nil, devices: [String]? = nil,
+                via: String? = nil, model: String? = nil, os: String? = nil, ver: String? = nil) {
         self.key = key
         self.events = events
         self.claim = claim
         self.devices = devices
+        self.via = via
+        self.model = model
+        self.os = os
+        self.ver = ver
     }
 }
 
@@ -221,6 +233,8 @@ public struct RunLog: Codable, Sendable {
     public var mine: [String: MyRun] = [:]
     /// A name I asked for that the server hasn't answered yet.
     public var claim: String?
+    /// How I heard about downwind.pro, sent with the claim.
+    public var via: String?
     /// The server's last word on my name.
     public var account: Account?
     /// My paired watch's id, waiting to be vouched for (sent once, then nil).
@@ -293,11 +307,14 @@ public struct RunLog: Codable, Sendable {
     /// The next batch to send.
     public var batch: [RunEvent] { Array(pending.prefix(Self.maxBatch)) }
 
-    /// Ask to be known as `name`: it goes with the next send, events or not.
-    public mutating func claimName(_ name: String) {
+    /// Ask to be known as `name`, saying how I heard about it: both go with
+    /// the next send, events or not.
+    public mutating func claimName(_ name: String, via heard: String? = nil) {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let how = heard?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty, n != account?.name || account?.status == "refused" || account?.status == "expired" else { return }
         claim = n
+        via = how?.isEmpty == false ? how : nil
     }
 
     /// The name I'm known as or waiting on, and where it stands.

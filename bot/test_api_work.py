@@ -156,6 +156,24 @@ class RequestsTest(Work):
                     lambda t: None, lambda mid, t: edits.append((mid, t)))
         self.assertEqual((edits, r.open), ([("$m", "📱 Device abcdef01 asked to be walter. 🗑 Forgotten.")], {}))
 
+    def test_says_what_the_device_is_and_where_it_came_from(self):
+        r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
+        r.on_device({"device": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00", "n": 0,
+                     "model": "Pixel Watch 3", "os": "Android 15 (SDK 35)", "ver": "1.0.2",
+                     "via": "a friend", "ip": "203.0.113.9"}, self.posts.append, lambda mid, t: None)
+        self.assertEqual(len(self.posts), 1)
+        for bit in ("Pixel Watch 3", "Android 15 (SDK 35)", "app 1.0.2", "heard via \"a friend\"", "from 203.0.113.9"):
+            self.assertIn(bit, self.posts[0])
+
+    def test_a_refusal_says_who_to_ask(self):
+        r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
+        r.open["$m"] = {"device": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}
+        edits = []
+        r.on_device({"device": "abcdef0123", "claim": None, "refused": "walter", "rider": None, "why": "not approved"},
+                    lambda t: None, lambda mid, t: edits.append((mid, t)))
+        self.assertEqual(edits, [("$m", "📱 Device abcdef01 asked to be walter. ❌ Refused. "
+                                         "They can email support@downwind.pro to sort it out.")])
+
     def test_expires(self):
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
         r.open["$m"] = {"device": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}

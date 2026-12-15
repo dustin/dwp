@@ -47,7 +47,8 @@ applyCommand c cmd now = case cmd.kind of
     text k = fromMaybe "" (field k o >>= asText)
     blank who = DeviceRow
       { device = who, first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, quiet = 0, note = Nothing, rider = Nothing
-      , claim = Nothing, refused = Nothing, vouchedBy = Nothing, claimed = Nothing, why = Nothing, changed = Nothing }
+      , claim = Nothing, refused = Nothing, vouchedBy = Nothing, claimed = Nothing, why = Nothing, changed = Nothing
+      , via = Nothing, model = Nothing, os = Nothing, ver = Nothing, ip = Nothing }
     done :: Text -> Text -> Change -> (Value, [Change])
     done k i ch = (object [K.fromText k .= i], [ch])
 

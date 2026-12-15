@@ -70,13 +70,20 @@ batchOf evs extra = parseBatch now (object (["key" .= ("k" :: Text), "events" .=
 
 -- | Send a batch as a device: the ack.
 send :: Db -> Device -> [Value] -> [(Text, Value)] -> IO Int
-send db who evs extra = either (error . show) (\b -> write db \c -> acceptEvents c who b now) (batchOf evs extra)
+send db who evs extra = either (error . show) (\b -> write db \c -> acceptEvents c who b from now) (batchOf evs extra)
+
+-- | The address a test batch comes from.
+from :: Maybe Text
+from = Just "203.0.113.9"
 
 claimAs :: Db -> Device -> Text -> IO (Maybe Account)
 claimAs db who name = send db who [] [("claim", String name)] >> accountOf db who
 
 accountOf :: Db -> Device -> IO (Maybe Account)
 accountOf db who = reading db (`account` who)
+
+deviceOf :: Db -> Device -> IO DeviceRow
+deviceOf db who = reading db (`deviceRow` who) >>= maybe (error "no row") pure
 
 mineOf :: Db -> Device -> IO [Mine]
 mineOf db who = reading db \c -> mine c who now
@@ -143,6 +150,19 @@ spec = do
     accountOf db phone `shouldReturn` Just (Account "dustin2" Refused (Just "not approved"))
     claimAs db phone "dustin2" `shouldReturn` Just (Account "dustin2" Refused (Just "not approved"))
     claimAs db phone "dustin" `shouldReturn` linked "dustin"
+
+  it "keeps what a claim said about itself, and where it came from" do
+    db <- newDb
+    _ <- send db phone [] [("claim", String "walter"), ("via", "a friend"), ("model", "Pixel Watch 3"),
+                           ("os", "Android 15 (SDK 35)"), ("ver", "1.0.2")]
+    row <- deviceOf db phone
+    (row.via, row.model, row.os, row.ver, row.ip)
+      `shouldBe` (Just "a friend", Just "Pixel Watch 3", Just "Android 15 (SDK 35)", Just "1.0.2", from)
+    -- a name that won't do still says what it was
+    db2 <- newDb
+    _ <- send db2 watch [] [("claim", "api")]
+    row2 <- deviceOf db2 watch
+    (row2.refused, row2.ip) `shouldBe` (Just "api", from)
 
   it "lets a claim nobody answers expire, and ask again" do
     db <- newDb

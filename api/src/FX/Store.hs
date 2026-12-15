@@ -78,8 +78,8 @@ instance ToJSON SyncPage where
   toJSON p = object ["events" .= p.events, "workouts" .= p.workouts, "devices" .= p.devices, "limit" .= p.limit]
 
 data Store :: Effect where
-  -- | A checked batch: the seq to ack.
-  AcceptEvents :: Device -> EventBatch -> UTCTime -> Store m Int
+  -- | A checked batch and the address it came from: the seq to ack.
+  AcceptEvents :: Device -> EventBatch -> Maybe Text -> UTCTime -> Store m Int
   StateOf :: Device -> UTCTime -> Store m DeviceState
   -- | A device as the bot sees it.
   DeviceInfo :: Device -> Store m (Maybe DeviceRow)
