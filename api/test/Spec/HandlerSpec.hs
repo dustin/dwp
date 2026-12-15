@@ -334,6 +334,8 @@ spec = do
         [("id", String copyId), ("name", "r.gpx"), ("foil", "f"), ("gpx", String (TE.decodeUtf8 (B64.encode "<gpx> </gpx>")))]
       bot w "upload" ["upload" .= copyId, "state" .= ("importing" :: Text)]
       bot w "upload" ["upload" .= copyId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r1" :: Text)]]
+      -- whatever its tries: one a schedule was still trying is settled too
+      writing w.db \c -> execute c "UPDATE uploads SET retry_at = '2026-12-01T12:00:00-10:00'" []
       writing w.db \c -> settleOld c (addUTCTime 90000 t0)
       r <- signedPost w secretA "/app/events" [("events", toJSONList [])]
       at ["state", "uploads", "1", "state"] (jsonBody r) `shouldBe` Just (String "done")

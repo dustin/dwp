@@ -287,8 +287,8 @@ retryMine c who uid sent = do
 
 -- | At startup: failures from before uploads were tried again (dwp #84).
 --
--- First the ones a copy imported for since: the same rider's file under the
--- same name, sent again and done within a few days. Their GPX is kept, as
+-- First the ones a copy imported for since, whatever their tries: the same
+-- rider's file under the same name, sent again and done within a few days. Their GPX is kept, as
 -- the name is all that ties them. Only before the copies were caught as
 -- they import ('moveUpload'), which needs the file itself.
 --
@@ -297,12 +297,12 @@ retryMine c who uid sent = do
 -- left that way, so this finds nothing once they've been tried.
 settleOld :: Conn -> UTCTime -> IO ()
 settleOld c now = do
-  failed <- map rowOf <$> query c (selectRow <> " WHERE state = 'failed' AND stuck = 0 AND retry_at IS NULL") []
+  failed <- map rowOf <$> query c (selectRow <> " WHERE state = 'failed'") []
   copies <- map rowOf <$> query c (selectRow <> " WHERE state = 'done' AND received < ? ORDER BY received") [toField copiesBefore]
   for_ failed \u -> case copyOf u copies of
     Just d -> execute c "UPDATE uploads SET state = 'done', finished = ?, report = ? WHERE id = ?"
       [toField (hstIso now), toField (jsonText (sameRunAs d.id d.report)), toField u.id]
-    Nothing | not (finalReport u.report) -> execute c
+    Nothing | not (finalReport u.report) && not u.stuck && u.retryAt == Nothing -> execute c
       "UPDATE uploads SET retry_at = ? WHERE id = ? AND gpx IS NOT NULL" [toField (hstIso now), toField u.id]
     Nothing -> pure ()
   where
