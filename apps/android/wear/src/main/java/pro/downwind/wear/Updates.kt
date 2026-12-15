@@ -14,12 +14,16 @@ import pro.downwind.wear.tile.PickTile
 /** Asks the tiles and complications to redraw from the latest feeds. */
 object Updates {
     fun push(context: Context) {
-        val updater = TileService.getUpdater(context)
-        updater.requestUpdate(KiheiTile::class.java)
-        updater.requestUpdate(MalikoTile::class.java)
-        updater.requestUpdate(PickTile::class.java)
+        // A refresh must never take the app down: a system that refuses one of these (as
+        // Wear OS 5 did to tiles 1.4 under targetSdk 35) just leaves that one stale.
+        runCatching {
+            val updater = TileService.getUpdater(context)
+            for (cls in listOf(KiheiTile::class.java, MalikoTile::class.java, PickTile::class.java)) {
+                runCatching { updater.requestUpdate(cls) }
+            }
+        }
         for (cls in listOf(KiheiComplication::class.java, MalikoComplication::class.java, PickComplication::class.java)) {
-            ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, cls)).requestUpdateAll()
+            runCatching { ComplicationDataSourceUpdateRequester.create(context, ComponentName(context, cls)).requestUpdateAll() }
         }
     }
 }
