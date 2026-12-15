@@ -55,7 +55,8 @@ see where you are.
 
 ## Getting or deleting your data
 
-You can export everything we hold about you. To have your data deleted, email
+You can export everything we hold about you. To have all or some of your data
+deleted, see [Delete your data](./delete): email
 [support@downwind.pro](mailto:support@downwind.pro) and we'll remove it within
 30 days. Copies you've written to your health apps stay there.
 
