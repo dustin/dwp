@@ -204,6 +204,24 @@ class RecordingTest {
     }
 
     @Test
+    fun aLateWordAboutAnOlderTryChangesNothing() {
+        var log = UploadLog().accept(Upload("a", "x.gpx", "f", created = t0))
+            .heard(UploadStatus("a", UploadState.IMPORTING, tries = 1), t0)
+            .heard(UploadStatus("a", UploadState.FAILED, UploadReport(why = "it broke"), stuck = false, tries = 1), t0)
+            .told("a")
+        // A reply from before the failure arrives late: still failed, nobody told.
+        log = log.heard(UploadStatus("a", UploadState.IMPORTING, tries = 1), t0)
+        assertEquals(UploadState.FAILED, log["a"]!!.state)
+        assertTrue(log.untold.isEmpty())
+        // The second try, then a late word about the first: the second stands.
+        log = log.heard(UploadStatus("a", UploadState.QUEUED, tries = 2), t0)
+        assertEquals(UploadState.QUEUED, log["a"]!!.state)
+        log = log.heard(UploadStatus("a", UploadState.FAILED, UploadReport(why = "it broke"), stuck = false, tries = 1), t0)
+        assertEquals(UploadState.QUEUED, log["a"]!!.state)
+        assertEquals(2, log["a"]!!.tries)
+    }
+
+    @Test
     fun aChangedGearTriesAFailureAgain() {
         val log = UploadLog().accept(Upload("a", "x.gpx", "nobody", created = t0))
             // The import named a foil to nobody: final, so no try is coming.

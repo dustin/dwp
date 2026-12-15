@@ -49,7 +49,8 @@ spec = do
       toJSON (UploadView row) `shouldBe` object
         [ "id" .= ("u1" :: Text), "state" .= ("done" :: Text), "received" .= ("2026-12-01T10:00:00-10:00" :: Text)
         , "finished" .= Null, "report" .= object ["run" .= ("r1" :: Text)], "foil" .= ("f" :: Text), "board" .= Null
-        , "gearPending" .= True, "gearError" .= Null, "retryAt" .= Null, "stuck" .= False ]
+        , "gearPending" .= True, "gearError" .= Null, "retryAt" .= Null, "stuck" .= False
+        , "tries" .= (1 :: Int) ]
       toJSON (Changed (MsgId "m1") (UploadChanged row)) `shouldBe` object
         [ "id" .= ("m1" :: Text), "upload" .= object
           [ "id" .= ("u1" :: Text), "device" .= ("abcd" :: Text), "rider" .= ("walter" :: Text), "name" .= ("r.gpx" :: Text)

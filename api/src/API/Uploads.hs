@@ -220,14 +220,16 @@ reportRun u = case u.report of
   _               -> Nothing
 
 -- | What a device sees of an upload. @retryAt@ and @stuck@ say what a
--- failure means: a try is coming, or none is and it needs a look.
+-- failure means: a try is coming, or none is and it needs a look. @tries@
+-- tells a device a new try from a late word about an older one.
 newtype UploadView = UploadView UploadRow
 
 instance ToJSON UploadView where
   toJSON (UploadView u) = object
     [ "id" .= u.id, "state" .= u.state, "received" .= u.received, "finished" .= u.finished
     , "report" .= u.report, "foil" .= u.foil, "board" .= u.board, "gearPending" .= gearPending u
-    , "gearError" .= u.gearError, "retryAt" .= u.retryAt, "stuck" .= u.stuck ]
+    , "gearError" .= u.gearError, "retryAt" .= u.retryAt, "stuck" .= u.stuck
+    , "tries" .= u.tries ]
 
 -- * The bot's moves
 

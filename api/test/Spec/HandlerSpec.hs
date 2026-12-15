@@ -264,6 +264,13 @@ spec = do
       r2 <- signedPost w secretA "/app/events" [("events", toJSONList [])]
       at ["state", "uploads", "0", "state"] (jsonBody r2) `shouldBe` Just (String "done")
 
+    it "leaves a trial upload failed when its gear changes: it has no GPX to import" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" (upload <> [("trial", Bool True)])
+      r <- signedPost w secretA "/app/uploads/gear" [("id", String uploadId), ("foil", "kujira"), ("board", Null)]
+      at ["upload", "state"] (jsonBody r) `shouldBe` Just (String "failed")
+
     it "hands an upload that's out of tries to a person" do
       w <- newWorld
       link w secretA

@@ -66,7 +66,9 @@ acceptUpload c who uid req now = do
 -- on the run. Failed with a try coming: nothing to do, it will take the new
 -- gear with it. Failed with no try coming: queued again, since the rider
 -- may have changed the very gear the import refused, and a foil named to
--- nobody is the commonest refusal there is (dwp #84).
+-- nobody is the commonest refusal there is (dwp #84). Only one with its
+-- GPX, though: an old trial build's upload is stored failed without one,
+-- and queuing it would only fail its way to stuck.
 setGear :: Conn -> Device -> GearReq -> IO (Check UploadRow)
 setGear c who g = do
   rider <- riderOf c who
@@ -78,7 +80,8 @@ setGear c who g = do
           <> ", gear_error = NULL WHERE id = ?")
         [toField g.foil, toField g.board, toField g.id]
       when (u.state == Failed && u.retryAt == Nothing) $ execute c
-        "UPDATE uploads SET state = 'queued', tries = tries + 1, retry_at = NULL, stuck = 0 WHERE id = ?"
+        "UPDATE uploads SET state = 'queued', tries = tries + 1, retry_at = NULL, stuck = 0\
+        \ WHERE id = ? AND gpx IS NOT NULL"
         [toField g.id]
       orMissing <$> uploadRow c g.id
     _ -> pure (refuse "no such upload")

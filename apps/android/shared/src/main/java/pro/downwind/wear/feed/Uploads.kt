@@ -176,6 +176,8 @@ data class Upload(
     val retryAt: String? = null,
     /** The server has tried enough: the import failed on its side, and a person has to look (dwp #84). */
     val stuck: Boolean? = null,
+    /** Which of the server's tries the state is about (dwp #84). */
+    val tries: Int? = null,
 ) {
     /** A gear change still on its way to the run. */
     val gearBusy: Boolean get() = gearChanged || gearPending
@@ -216,6 +218,8 @@ data class UploadStatus(
     val retryAt: String? = null,
     /** The server has tried enough and a person has to look (dwp #84). */
     val stuck: Boolean? = null,
+    /** Which try this is about: newer than the device last heard of is a try again, older a late word to ignore (dwp #84). */
+    val tries: Int? = null,
 )
 
 @Serializable
@@ -290,8 +294,8 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
      * What the server said. A state never goes backwards (a late reply to an
      * earlier ask can't undo a later one), except that a trial the server
      * imports after all moves on (and is told about again), and out of
-     * failed: an import can be tried again, so a failed upload takes
-     * whatever the server says about it next (dwp #84). The iPhone takes a
+     * failed: an import can be tried again, so a failed upload takes what
+     * the server says about a newer try (dwp #84). The iPhone takes a
      * "queued" for a trial too; here only importing or later counts, so a
      * late reply from before the trial can't undo it.
      */
@@ -306,17 +310,25 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
             )
             // Importing or finished, not a late "queued" from before it became a trial.
             val promoted = u.state == UploadState.TRIAL && s.state != UploadState.TRIAL && s.state.rank >= 2
+            // Which try the word is about, against the one last heard of: > 0 a
+            // newer try, < 0 a late word about an older one, which changes
+            // nothing (dwp #84). Unknown (an older server or log): as if newer
+            // when it leaves failed.
+            val order = if (s.tries != null && u.tries != null) s.tries - u.tries else null
             // A failed one may be tried again, on a schedule or because its
-            // gear changed (dwp #84), so what the server says next stands and
-            // the upload is told again how it ends. The server always says
-            // stuck, so only news counts: hearing the same failure again (a
-            // gear change's reply) tells no one twice.
+            // gear changed, so a newer try stands and the upload is told again
+            // how it ends. The server always says stuck, so only news counts:
+            // hearing the same failure again (a gear change's reply) tells no
+            // one twice.
+            val newer = order?.let { it > 0 } ?: (s.state != UploadState.FAILED)
             val retrying = u.state == UploadState.FAILED
-                && (s.state != UploadState.FAILED || s.retryAt != u.retryAt
-                    || (s.stuck == true && u.stuck != true))
-            if (u.id != s.id || !(promoted || retrying || s.state.rank > u.state.rank)) u
+                && (newer || (s.state == UploadState.FAILED && (s.retryAt != u.retryAt
+                    || (s.stuck == true && u.stuck != true))))
+            if (u.id != s.id || (order != null && order < 0)) u
+            else if (!(promoted || retrying || s.state.rank > u.state.rank)) u.copy(tries = u.tries ?: s.tries)
             else u.copy(
                 state = s.state,
+                tries = s.tries ?: u.tries,
                 report = s.report ?: u.report,
                 retryAt = s.retryAt,
                 stuck = s.stuck,

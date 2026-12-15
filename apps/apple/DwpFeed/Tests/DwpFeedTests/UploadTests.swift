@@ -120,6 +120,24 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(log["a"]?.state, .done)
     }
 
+    func testALateWordAboutAnOlderTryChangesNothing() {
+        var log = UploadLog()
+        log.accept(Upload(id: "a", fileName: "run.gpx", foil: "585", board: nil, summary: nil))
+        log.heard(UploadStatus(id: "a", state: .importing, tries: 1))
+        log.heard(UploadStatus(id: "a", state: .failed, report: UploadReport(why: "it broke"), stuck: false, tries: 1))
+        log.told("a")
+        // A reply from before the failure arrives late: still failed, nobody told.
+        log.heard(UploadStatus(id: "a", state: .importing, tries: 1))
+        XCTAssertEqual(log["a"]?.state, .failed)
+        XCTAssertTrue(log.untold.isEmpty)
+        // The second try, then a late word about the first: the second stands.
+        log.heard(UploadStatus(id: "a", state: .queued, tries: 2))
+        XCTAssertEqual(log["a"]?.state, .queued)
+        log.heard(UploadStatus(id: "a", state: .failed, report: UploadReport(why: "it broke"), stuck: false, tries: 1))
+        XCTAssertEqual(log["a"]?.state, .queued)
+        XCTAssertEqual(log["a"]?.tries, 2)
+    }
+
     func testAFailureNothingWillChange() {
         var log = UploadLog()
         log.accept(Upload(id: "a", fileName: "run.gpx", foil: "585", board: nil, summary: nil))

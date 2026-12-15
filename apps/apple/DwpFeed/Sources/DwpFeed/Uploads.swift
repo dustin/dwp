@@ -104,6 +104,8 @@ public struct Upload: Codable, Sendable, Identifiable, Equatable {
     /// The server has tried enough: the import failed on its side, and a
     /// person has to look (dwp #84).
     public var stuck: Bool?
+    /// Which of the server's tries the state is about (dwp #84).
+    public var tries: Int?
 
     /// A gear change still on its way to the run.
     public var gearBusy: Bool { gearChanged == true || gearPending == true }
@@ -160,10 +162,13 @@ public struct UploadStatus: Codable, Sendable {
     public var retryAt: String?
     /// The server has tried enough and a person has to look (dwp #84).
     public var stuck: Bool?
+    /// Which try this is about: a newer one than the device last heard of
+    /// is a try again, an older one a late word to ignore (dwp #84).
+    public var tries: Int?
 
     public init(id: String, state: UploadState, report: UploadReport? = nil, foil: String? = nil,
                 board: String? = nil, gearPending: Bool? = nil, gearError: String? = nil,
-                retryAt: String? = nil, stuck: Bool? = nil) {
+                retryAt: String? = nil, stuck: Bool? = nil, tries: Int? = nil) {
         self.id = id
         self.state = state
         self.report = report
@@ -173,6 +178,7 @@ public struct UploadStatus: Codable, Sendable {
         self.gearError = gearError
         self.retryAt = retryAt
         self.stuck = stuck
+        self.tries = tries
     }
 }
 
@@ -270,8 +276,8 @@ public struct UploadLog: Codable, Sendable {
 
     /// What the server said. A state never goes backwards (a late reply to
     /// an earlier ask can't undo a later one), except out of failed: an
-    /// import can be tried again, so a failed upload takes whatever the
-    /// server says about it next.
+    /// import can be tried again, so a failed upload takes what the server
+    /// says about a newer try.
     public mutating func heard(_ s: UploadStatus, now: Date = Date()) {
         guard let i = uploads.firstIndex(where: { $0.id == s.id }) else { return }
         if let p = s.gearPending {
@@ -283,15 +289,23 @@ public struct UploadLog: Codable, Sendable {
             }
         }
         let promoted = uploads[i].state == .trial && s.state != .trial && Self.rank(s.state) > 0
+        // Which try the word is about, against the one last heard of: > 0 a
+        // newer try, < 0 a late word about an older one, which changes
+        // nothing (dwp #84). Unknown (an older server or log): as if newer
+        // when it leaves failed.
+        let order = s.tries.flatMap { st in uploads[i].tries.map { st - $0 } }
+        if let d = order, d < 0 { return }
+        if uploads[i].tries == nil { uploads[i].tries = s.tries }
         // A failed one may be tried again, on a schedule or because its gear
-        // changed (dwp #84), so what the server says next stands and the
-        // upload is told again how it ends. The server always says stuck, so
-        // only news counts: hearing the same failure again (a gear change's
-        // reply) tells no one twice.
+        // changed, so a newer try stands and the upload is told again how it
+        // ends. The server always says stuck, so only news counts: hearing
+        // the same failure again (a gear change's reply) tells no one twice.
+        let newer = order.map { $0 > 0 } ?? (s.state != .failed)
         let retrying = uploads[i].state == .failed
-            && (s.state != .failed || s.retryAt != uploads[i].retryAt
-                || (s.stuck == true && uploads[i].stuck != true))
+            && (newer || (s.state == .failed && (s.retryAt != uploads[i].retryAt
+                || (s.stuck == true && uploads[i].stuck != true))))
         guard promoted || retrying || Self.rank(s.state) > Self.rank(uploads[i].state) else { return }
+        uploads[i].tries = s.tries ?? uploads[i].tries
         uploads[i].state = s.state
         uploads[i].report = s.report ?? uploads[i].report
         uploads[i].retryAt = s.retryAt
