@@ -196,6 +196,11 @@ class RecordingTest {
         assertTrue(stuck["b"]!!.settled)
         assertEquals("❌ Needs a look: it broke", stuck["b"]!!.stateLine(false))
         assertTrue(stuck.waiting.isEmpty())
+        // Hearing the same failure again (a gear change's reply) tells no one twice.
+        val again = stuck.told("b")
+            .heard(UploadStatus("b", UploadState.FAILED, UploadReport(why = "it broke"), stuck = true), t0)
+            .heard(UploadStatus("b", UploadState.FAILED, UploadReport(why = "it broke"), stuck = false), t0)
+        assertTrue(again.untold.isEmpty())
     }
 
     @Test

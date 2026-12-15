@@ -114,6 +114,12 @@ final class UploadTests: XCTestCase {
         log.heard(UploadStatus(id: "b", state: .failed, report: UploadReport(why: "it broke"), stuck: true))
         XCTAssertTrue(log["b"]!.settled)
         XCTAssertEqual(log["b"]?.stuck, true)
+        // Hearing the same failure again (a gear change's reply) tells no one twice.
+        log.told("a")
+        log.told("b")
+        log.heard(UploadStatus(id: "a", state: .failed, report: UploadReport(why: "no trackpoints"), stuck: false))
+        log.heard(UploadStatus(id: "b", state: .failed, report: UploadReport(why: "it broke"), stuck: true))
+        XCTAssertTrue(log.untold.isEmpty)
     }
 
     func testKeepsTheLastFewSettled() {

@@ -307,8 +307,10 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
             val promoted = u.state == UploadState.TRIAL && s.state != UploadState.TRIAL && s.state.rank >= 2
             // A failed one hears of a try, whether one is coming or it has tried enough: that
             // stands whatever its state does, and it's told again how it ends (dwp #84).
+            // The server always says stuck, so only news counts: hearing the same
+            // failure again (a gear change's reply) tells no one twice.
             val retrying = u.retrying || (u.state == UploadState.FAILED && s.state == UploadState.FAILED
-                && (s.retryAt != null || s.stuck != null))
+                && (s.retryAt != null || (s.stuck == true && u.stuck != true)))
             if (u.id != s.id || !(promoted || retrying || s.state.rank > u.state.rank)) u
             else u.copy(
                 state = s.state,

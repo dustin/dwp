@@ -284,8 +284,11 @@ public struct UploadLog: Codable, Sendable {
         let promoted = uploads[i].state == .trial && s.state != .trial && Self.rank(s.state) > 0
         // A failed one hears of a try, whether one is coming or it has tried
         // enough: that stands, and it's told again how it ends (dwp #84).
+        // The server always says stuck, so only news counts: hearing the
+        // same failure again (a gear change's reply) tells no one twice.
         let retrying = Self.retrying(uploads[i])
-            || (uploads[i].state == .failed && s.state == .failed && (s.retryAt != nil || s.stuck != nil))
+            || (uploads[i].state == .failed && s.state == .failed
+                && (s.retryAt != nil || (s.stuck == true && uploads[i].stuck != true)))
         guard promoted || retrying || Self.rank(s.state) > Self.rank(uploads[i].state) else { return }
         uploads[i].state = s.state
         uploads[i].report = s.report ?? uploads[i].report
