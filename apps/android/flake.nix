@@ -178,6 +178,30 @@
               a shell dumpsys gfxinfo $pkg | grep -E '^(Total frames rendered|Janky frames|[0-9]+th percentile|Number [A-Za-z ]+):' | tr -d '\r'
             ''}";
           };
+          # nix run .#screenshot-phone [out.png]: the phone's screen as it is
+          # (no frame), e.g. for Google Play's phone screenshots.
+          screenshot-phone = {
+            type = "app";
+            program = "${pkgs.writeShellScript "dwp-phone-screenshot" ''
+              set -euo pipefail
+              out=''${1:-phone-$(date +%Y%m%d-%H%M%S).png}
+              s=$(${serial} phone) || { echo "No phone connected (nix run .#try-phone starts one)" >&2; exit 1; }
+              ${adb} -s "$s" exec-out screencap -p > "$out"
+              echo "$out"
+            ''}";
+          };
+          # nix run .#screenshot-square [out.png]: the watch screen, square and
+          # unmasked (Google Play's Wear OS screenshots).
+          screenshot-square = {
+            type = "app";
+            program = "${pkgs.writeShellScript "dwp-wear-screenshot-square" ''
+              set -euo pipefail
+              out=''${1:-wear-$(date +%Y%m%d-%H%M%S).png}
+              s=$(${serial} watch) || { echo "No watch connected" >&2; exit 1; }
+              ${adb} -s "$s" exec-out screencap -p > "$out"
+              echo "$out"
+            ''}";
+          };
           # nix run .#adb -- devices
           adb = { type = "app"; program = adb; };
         };
