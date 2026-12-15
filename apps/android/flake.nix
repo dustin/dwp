@@ -67,8 +67,11 @@
           program = "${pkgs.writeShellScript "dwp-${kind}-apk" ''
             set -euo pipefail
             run=${lastRun}
-            rm -f ${apkName kind}
-            ${gh} run download "$run" -R dustin/dwp -n ${artifact kind}
+            tmp=$(mktemp -d)
+            ${gh} run download "$run" -R dustin/dwp -n ${artifact kind} -D "$tmp"
+            # The watch's artifact also has R8's mapping.txt (for retracing a crash).
+            find "$tmp" -type f \( -name '*.apk' -o -name mapping.txt \) -exec mv -f {} . \;
+            rm -rf "$tmp"
             echo "${apkName kind} from run $run"
           ''}";
         };
@@ -84,7 +87,8 @@
             if [ ! -f "$dir/$run.apk" ]; then
               tmp=$(mktemp -d)
               ${gh} run download "$run" -R dustin/dwp -n ${artifact kind} -D "$tmp"
-              mv "$tmp/${apkName kind}" "$dir/$run.apk"
+              mv "$(find "$tmp" -name '${apkName kind}')" "$dir/$run.apk"
+              m=$(find "$tmp" -name mapping.txt); [ -n "$m" ] && mv "$m" "$dir/$run.mapping.txt"
               rm -rf "$tmp"
             fi
             echo "${apkName kind} from run $run"
