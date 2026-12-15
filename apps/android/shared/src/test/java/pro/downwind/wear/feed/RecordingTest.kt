@@ -181,8 +181,7 @@ class RecordingTest {
         log = log.heard(
             UploadStatus("a", UploadState.FAILED, UploadReport(why = "duckdb failed"), retryAt = "2026-12-01T10:15:00-10:00"), t0,
         )
-        assertEquals("⏳ Will try again", log["a"]!!.stateLine(false))
-        assertEquals("⏳ Will try again: duckdb failed", failedLine(log["a"]!!, log["a"]!!.report?.why))
+        assertEquals("⏳ Will try again: duckdb failed", log["a"]!!.stateLine(false))
         assertEquals(listOf("a"), log.waiting.map { it.id })
         assertFalse(log["a"]!!.settled)
         log = log.heard(UploadStatus("a", UploadState.QUEUED), t0)
@@ -195,8 +194,7 @@ class RecordingTest {
         val stuck = UploadLog().accept(Upload("b", "x.gpx", "f", created = t0))
             .heard(UploadStatus("b", UploadState.FAILED, UploadReport(why = "it broke"), stuck = true), t0)
         assertTrue(stuck["b"]!!.settled)
-        assertEquals("❌ Needs a look", stuck["b"]!!.stateLine(false))
-        assertEquals("❌ Needs a look: it broke", failedLine(stuck["b"]!!, stuck["b"]!!.report?.why))
+        assertEquals("❌ Needs a look: it broke", stuck["b"]!!.stateLine(false))
         assertTrue(stuck.waiting.isEmpty())
         // Hearing the same failure again (a gear change's reply) tells no one twice.
         val again = stuck.told("b")
