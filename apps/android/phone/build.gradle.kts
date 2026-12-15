@@ -16,8 +16,8 @@ android {
         // only pairs apps that match.
         applicationId = "pro.downwind.app"
         minSdk = 30
-        // Play's floor for new phone apps (edge to edge is already on: enableEdgeToEdge).
-        targetSdk = 35
+        // Play's floor for new phone apps (2026-12: 36; edge to edge is already on: enableEdgeToEdge).
+        targetSdk = 36
         // CI's run number, so each build installs over the last; ×10 + 1 because the
         // watch app's builds share the Play app and every build there needs its own code.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt() * 10 + 1

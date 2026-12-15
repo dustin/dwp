@@ -14,7 +14,8 @@ android {
     defaultConfig {
         applicationId = "pro.downwind.app"
         minSdk = 30
-        targetSdk = 34
+        // Wear OS 5. Play's floor for watch apps trails the phone's.
+        targetSdk = 35
         // CI's run number, so each build installs over the last; ×10 + 2 because the
         // phone app's builds share the Play app and every build there needs its own code.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt() * 10 + 2
