@@ -305,10 +305,21 @@ struct UploadDetail: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        // After Try again, the new upload's own detail stands in for this
+        // one, toolbar and all: a second Done here would show beside its.
+        if let retried {
+            UploadDetail(id: retried)
+        } else {
+            detail
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+                }
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
         Group {
-            if let retried {
-                UploadDetail(id: retried)
-            } else if let retry, let u = uploads.log[id] {
+            if let retry, let u = uploads.log[id] {
                 UploadForm(file: retry, preset: (u.foil, u.board), sent: $retried)
             } else if let u = uploads.log[id] {
                 List {
@@ -363,9 +374,6 @@ struct UploadDetail: View {
             } else {
                 Text("That upload is gone.")
             }
-        }
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
         }
     }
 }
