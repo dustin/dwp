@@ -172,6 +172,33 @@ class RecordingTest {
     }
 
     @Test
+    fun aFailedUploadIsTriedAgain() {
+        var log = UploadLog().accept(Upload("a", "x.gpx", "f", created = t0))
+        log = log.heard(UploadStatus("a", UploadState.FAILED, UploadReport(why = "duckdb failed")), t0)
+        assertTrue(log.untold.map { it.id }.contains("a"))
+        // The server is trying it again: not settled, still asked about, and
+        // told again how it ends (dwp #84).
+        log = log.heard(
+            UploadStatus("a", UploadState.FAILED, UploadReport(why = "duckdb failed"), retryAt = "2026-12-01T10:15:00-10:00"), t0,
+        )
+        assertEquals("⏳ Will try again: duckdb failed", log["a"]!!.stateLine(false))
+        assertEquals(listOf("a"), log.waiting.map { it.id })
+        assertFalse(log["a"]!!.settled)
+        log = log.heard(UploadStatus("a", UploadState.QUEUED), t0)
+        assertEquals(UploadState.QUEUED, log["a"]!!.state)
+        assertNull(log["a"]!!.retryAt)
+        assertFalse(log["a"]!!.told)
+        log = log.heard(UploadStatus("a", UploadState.DONE), t0)
+        assertEquals(UploadState.DONE, log["a"]!!.state)
+        // A failure nothing will change stays failed, and one out of tries says so.
+        val stuck = UploadLog().accept(Upload("b", "x.gpx", "f", created = t0))
+            .heard(UploadStatus("b", UploadState.FAILED, UploadReport(why = "it broke"), stuck = true), t0)
+        assertTrue(stuck["b"]!!.settled)
+        assertEquals("❌ Needs a look: it broke", stuck["b"]!!.stateLine(false))
+        assertTrue(stuck.waiting.isEmpty())
+    }
+
+    @Test
     fun gearFromRunsCsv() {
         val csv = "ts,foil,board,distance_km\n" +
             "100,\"Axis, Spitfire 1180\",Kalama 105,10\n" +

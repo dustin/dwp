@@ -89,7 +89,12 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix="dwp-import-") as tmp:
         csv_path = os.path.join(tmp, "activity.csv")
         t0 = time.monotonic()
-        gpx_filter.main([args.gpx, "-o", csv_path])
+        try:
+            gpx_filter.main([args.gpx, "-o", csv_path])
+        # One line for a file that can't be imported at all, so the bot can
+        # tell it from a failure of ours (it won't try such a file again).
+        except (Exception, SystemExit) as e:
+            die(f"the file can't be imported: {e}")
         t1 = time.monotonic()
         # import.sql reads these with getenv(); import_sql fills them in.
         env = dict(os.environ, DWP_CSV=csv_path, DWP_GPX=args.gpx, DWP_FOIL=args.foil,

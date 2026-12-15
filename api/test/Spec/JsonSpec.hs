@@ -16,14 +16,15 @@ import           API.Units         (Latitude (..), Longitude (..), Speed (..),
                                     Timestamp (..))
 import           API.Uploads       (UploadReq (..), UploadRow (..),
                                     UploadState (..), UploadView (..),
-                                    parseUpload, uploadId)
+                                    finalReport, parseUpload, retryGap, stuckFor,
+                                    uploadId)
 import           Data.Aeson        (Object, Value (..), object, toJSON, (.=))
 import qualified Data.Aeson.Key    as K
 import qualified Data.Aeson.KeyMap as KM
 import           Data.Either       (isRight)
 import           Data.Scientific   (scientific)
 import           Data.Text         (Text)
-import           Data.Time         (UTCTime (..), fromGregorian)
+import           Data.Time         (NominalDiffTime, UTCTime (..), fromGregorian)
 import           Test.Hspec
 
 -- | The refusal, or Nothing when it passes.
@@ -48,13 +49,22 @@ spec = do
       toJSON (UploadView row) `shouldBe` object
         [ "id" .= ("u1" :: Text), "state" .= ("done" :: Text), "received" .= ("2026-12-01T10:00:00-10:00" :: Text)
         , "finished" .= Null, "report" .= object ["run" .= ("r1" :: Text)], "foil" .= ("f" :: Text), "board" .= Null
-        , "gearPending" .= True, "gearError" .= Null ]
+        , "gearPending" .= True, "gearError" .= Null, "retryAt" .= Null, "stuck" .= False ]
       toJSON (Changed (MsgId "m1") (UploadChanged row)) `shouldBe` object
         [ "id" .= ("m1" :: Text), "upload" .= object
           [ "id" .= ("u1" :: Text), "device" .= ("abcd" :: Text), "rider" .= ("walter" :: Text), "name" .= ("r.gpx" :: Text)
           , "foil" .= ("f" :: Text), "board" .= Null, "state" .= ("done" :: Text), "received" .= ("2026-12-01T10:00:00-10:00" :: Text)
           , "taken" .= Null, "report" .= object ["run" .= ("r1" :: Text)], "seq" .= (2 :: Int), "done" .= (1 :: Int)
-          , "run" .= ("r1" :: Text) ] ]
+          , "run" .= ("r1" :: Text), "tries" .= (1 :: Int), "stuck" .= False ] ]
+    it "tries a failed upload six times, and not one the file is at fault for" do
+      retryGap 1 `shouldBe` Just (900 :: NominalDiffTime)
+      retryGap 6 `shouldBe` Just (28800 :: NominalDiffTime)
+      retryGap 7 `shouldBe` (Nothing :: Maybe NominalDiffTime)
+      finalReport (Just (object ["final" .= True])) `shouldBe` True
+      finalReport (Just (object ["why" .= ("duckdb failed" :: Text)])) `shouldBe` False
+      stuckFor (Just (object ["why" .= ("it broke" :: Text)])) 7 `shouldBe` True
+      stuckFor (Just (object ["final" .= True])) 7 `shouldBe` False
+      stuckFor (Just (object [])) 1 `shouldBe` False
     it "checks an upload as Python did" do
       refusal (uploadId (obj [("id", "short")])) `shouldBe` Just "id is a UUID"
       refusal (parseUpload (obj [("name", "  ")])) `shouldBe` Just "name is a name of at most 200 characters"
@@ -130,7 +140,8 @@ spec = do
     row = UploadRow
       { id = "u1", device = Device "abcd", rider = Rider "walter", received = "2026-12-01T10:00:00-10:00", name = "r.gpx"
       , foil = "f", board = Nothing, state = Done, source = Nothing, taken = Nothing, finished = Nothing
-      , report = Just (object ["run" .= ("r1" :: Text)]), gearSeq = 2, gearDone = 1, gearError = Nothing }
+      , report = Just (object ["run" .= ("r1" :: Text)]), gearSeq = 2, gearDone = 1, gearError = Nothing
+      , tries = 1, retryAt = Nothing, stuck = False }
     export = ExportRow
       { id = "e1", device = Device "abcd", rider = Rider "walter", requested = Timestamp 10, state = ExDone, taken = Nothing
       , finished = Just (Timestamp 20), push = Nothing, url = Just "https://x", expires = Just (Timestamp 200)

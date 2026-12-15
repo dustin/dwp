@@ -356,7 +356,11 @@ struct RecentRuns: View {
         case .importing: return "⏳ Importing"
         case .done: return "✅ " + (u.report?.text?.components(separatedBy: "\n").first ?? "Imported")
         case .trial: return "🧪 Kept for comparison"
-        case .failed: return "❌ " + (u.report?.why ?? "Failed")
+        case .failed:
+            // a try of this one is coming, or it has tried enough (dwp #84)
+            if u.retryAt != nil { return "⏳ Will try again" }
+            if u.stuck == true { return "❌ Needs a look" }
+            return "❌ " + (u.report?.why ?? "Failed")
         case .held, .backup: return "📱 Phone's copy"  // phone-only states; never on the watch
         }
     }

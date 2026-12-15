@@ -7,6 +7,13 @@
 -- @{why}@). Foil and board can change at any time; a change made once the
 -- bot has taken the upload is counted (@gear_seq@) and waits until the bot
 -- has put it on the run (@gear_done@).
+--
+-- A failure isn't the end of it (dwp #84): an import that fails on our side
+-- rather than in the file is tried again on a schedule (@retryGap@), until
+-- it imports or the tries run out. What the file itself is at fault for
+-- (@finalReport@) isn't tried again, and one that's run out of tries is
+-- stuck: neither is a new state, because the apps read @state@ as a fixed
+-- set and an unknown one would cost them the whole uploads list.
 module API.Uploads
   ( -- * Requests
     UploadReq (..)
@@ -16,6 +23,9 @@ module API.Uploads
   , parseGear
   , maxBody
   , maxGearBody
+    -- * Trying again
+  , retryGap
+  , finalReport
     -- * Rows
   , UploadState (..)
   , stateText
@@ -24,6 +34,8 @@ module API.Uploads
   , UploadView (..)
   , gearPending
   , reportRun
+  , retrying
+  , stuckFor
     -- * The bot's moves
   , movesFrom
   ) where
@@ -38,9 +50,11 @@ import           Data.ByteString        (ByteString)
 import qualified Data.ByteString        as BS
 import qualified Data.ByteString.Base64 as B64
 import           Data.Char              (isAsciiLower, isAsciiUpper, isDigit)
+import           Data.Maybe             (listToMaybe)
 import           Data.Text              (Text)
 import qualified Data.Text              as T
 import qualified Data.Text.Encoding     as TE
+import           Data.Time              (NominalDiffTime)
 
 -- | Base64 of a long run's GPX, with room to spare.
 maxBody :: Int
@@ -50,6 +64,33 @@ maxGearBody :: Int
 maxGearBody = 16 * 1024
 
 -- * Requests
+
+-- * Trying again
+
+-- | The gaps between tries, after each failed one: 15m, 30m, 1h, 2h, 4h,
+-- 8h. An upload that fails a seventh time has none left (dwp #84).
+gaps :: [NominalDiffTime]
+gaps = [minutes 15, minutes 30, hours 1, hours 2, hours 4, hours 8]
+
+minutes :: Integer -> NominalDiffTime
+minutes m = fromInteger (m * 60)
+
+hours :: Integer -> NominalDiffTime
+hours h = minutes (h * 60)
+
+-- | When the next try comes after the @n@th failed one, Nothing once the
+-- upload is out of tries: it's stuck, for a person to look at.
+retryGap :: Int -> Maybe NominalDiffTime
+retryGap n
+  | n < 1 = Nothing
+  | otherwise = listToMaybe (drop (n - 1) gaps)
+
+-- | Whether the bot's report says the file itself is at fault, so trying
+-- again can't do any good.
+finalReport :: Maybe Value -> Bool
+finalReport = \case
+  Just (Object o) -> KM.lookup (K.fromText "final") o == Just (Bool True)
+  _               -> False
 
 -- | A signed @POST /app/uploads@: the run's GPX, decoded.
 data UploadReq = UploadReq
@@ -140,6 +181,15 @@ data UploadRow = UploadRow
   , gearSeq   :: Int
   , gearDone  :: Int
   , gearError :: Maybe Text
+    -- | How many times it's been queued for the bot: 1 for one that was
+    -- never tried again. The bot takes a queued upload whose @tries@ is
+    -- newer than the one it reported, and ignores an older one.
+  , tries     :: Int
+    -- | When the next try is due, if one is coming.
+  , retryAt   :: Maybe Text
+    -- | Out of tries: the import failed on our side and nothing is trying
+    -- it again, so a person has to look.
+  , stuck     :: Bool
   }
   deriving stock (Eq, Show)
 
@@ -147,11 +197,21 @@ instance ToJSON UploadRow where
   toJSON u = object
     [ "id" .= u.id, "device" .= u.device, "rider" .= u.rider, "name" .= u.name, "foil" .= u.foil
     , "board" .= u.board, "state" .= u.state, "received" .= u.received, "taken" .= u.taken
-    , "report" .= u.report, "seq" .= u.gearSeq, "done" .= u.gearDone, "run" .= reportRun u ]
+    , "report" .= u.report, "seq" .= u.gearSeq, "done" .= u.gearDone, "run" .= reportRun u
+    , "tries" .= u.tries, "stuck" .= u.stuck ]
 
 -- | Gear changed after the bot took the upload, not yet on the run.
 gearPending :: UploadRow -> Bool
 gearPending u = u.state `elem` [Importing, Done] && u.gearSeq > u.gearDone
+
+-- | Whether a try of this failed upload is coming.
+retrying :: UploadRow -> Bool
+retrying u = u.state == Failed && u.retryAt /= Nothing
+
+-- | Whether a failed upload is out of tries, for a person to look at: it
+-- failed on our side rather than in the file, and there's no try left.
+stuckFor :: Maybe Value -> Int -> Bool
+stuckFor report tries = not (finalReport report) && retryGap tries == Nothing
 
 -- | The run an import made, from its report.
 reportRun :: UploadRow -> Maybe Value
@@ -159,14 +219,15 @@ reportRun u = case u.report of
   Just (Object o) -> KM.lookup (K.fromText "run") o
   _               -> Nothing
 
--- | What a device sees of an upload.
+-- | What a device sees of an upload. @retryAt@ and @stuck@ say what a
+-- failure means: a try is coming, or none is and it needs a look.
 newtype UploadView = UploadView UploadRow
 
 instance ToJSON UploadView where
   toJSON (UploadView u) = object
     [ "id" .= u.id, "state" .= u.state, "received" .= u.received, "finished" .= u.finished
     , "report" .= u.report, "foil" .= u.foil, "board" .= u.board, "gearPending" .= gearPending u
-    , "gearError" .= u.gearError ]
+    , "gearError" .= u.gearError, "retryAt" .= u.retryAt, "stuck" .= u.stuck ]
 
 -- * The bot's moves
 

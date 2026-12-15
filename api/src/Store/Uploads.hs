@@ -9,21 +9,23 @@ module Store.Uploads
   , uploadsOf
   , uploadGpx
   , openUploads
+  , requeueDue
   ) where
 
 import           API.Check
-import           API.Time             (hstIso)
+import           API.Time             (hstIso, isoUtc)
 import           API.Types            (Device, Rider)
 import           API.Uploads
 import           Data.Aeson           (Value (..))
 import qualified Data.Aeson           as A
 import           Data.ByteString      (ByteString)
 import qualified Data.ByteString.Lazy as LBS
-import           Data.Maybe           (fromMaybe)
+import           Data.Foldable         (for_)
+import           Data.Maybe           (catMaybes, fromMaybe)
 import           Data.Text            (Text)
 import qualified Data.Text            as T
 import qualified Data.Text.Encoding   as TE
-import           Data.Time            (UTCTime)
+import           Data.Time            (UTCTime, addUTCTime)
 import           Store.Db
 import           Store.Events         (riderOf)
 
@@ -52,8 +54,8 @@ acceptUpload c who uid req now = do
           [ toField uid, toField who, toField r, toField at, toField q.name, toField q.foil, toField q.board
           , toField q.source, toField at, toField (jsonText (A.object ["why" A..= ("trial runs are no longer kept" :: Text)])) ]
       | otherwise = execute c
-          "INSERT OR IGNORE INTO uploads(id, device, rider, received, name, foil, board, gpx, state, source)\
-          \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)"
+          "INSERT OR IGNORE INTO uploads(id, device, rider, received, name, foil, board, gpx, state, source, tries)\
+          \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, 1)"
           [ toField uid, toField who, toField r, toField at, toField q.name, toField q.foil, toField q.board
           , toField q.gpx, toField q.source ]
 
@@ -76,6 +78,11 @@ setGear c who g = do
 -- | The bot moves an upload on: queued, importing, then done or failed.
 -- Taking it (importing) counts every gear change so far as done; done
 -- drops the GPX, which is in the dwp database now.
+--
+-- A failure is not the end of it (dwp #84): unless the bot says the file is
+-- at fault, the next try is scheduled ('retryGap'), and one that's out of
+-- tries is stuck. The GPX stays until the upload imports, so a retry can
+-- fetch it again.
 moveUpload :: Conn -> Text -> Maybe Value -> Maybe Value -> UTCTime -> IO (Check UploadRow)
 moveUpload c uid stateV report now = case (target, report) of
   (Nothing, _) -> pure (refuse "state is one of importing, done, failed")
@@ -86,16 +93,24 @@ moveUpload c uid stateV report now = case (target, report) of
       | u.state `notElem` from ->
           pure (refuse ("it's " <> stateText u.state <> ", not " <> T.intercalate " or " (map stateText from)))
       | otherwise -> do
-          move to
+          move u to
           orMissing <$> uploadRow c uid
   where
     target = stateV >>= asText >>= parseState >>= \s -> (s,) <$> movesFrom s
     at = hstIso now
-    move = \case
+    move u = \case
       Importing -> execute c "UPDATE uploads SET state = 'importing', taken = ?, gear_done = gear_seq WHERE id = ?" [toField at, toField uid]
+      Failed -> execute c
+        ("UPDATE uploads SET state = 'failed', finished = ?, report = ?, retry_at = ?, stuck = ? WHERE id = ?")
+        [ toField at, toField (jsonText (fromMaybe (A.object []) report)), toField (nextTry u)
+        , toField (stuckFor report u.tries), toField uid ]
       to -> execute c
         ("UPDATE uploads SET state = ?, finished = ?, report = ?" <> (if to == Done then ", gpx = NULL" else "") <> " WHERE id = ?")
         [toField (stateText to), toField at, toField (jsonText (fromMaybe (A.object []) report)), toField uid]
+    -- | The try after this one, when the failure is one worth having again:
+    -- a file the bot couldn't use won't have become usable by then.
+    nextTry u = fmap (\gap -> hstIso (addUTCTime gap now)) (gapOf u)
+    gapOf u = if finalReport report then Nothing else retryGap u.tries
     isObject = \case
       Object _ -> True
       _ -> False
@@ -137,11 +152,26 @@ openUploads :: Conn -> IO [UploadRow]
 openUploads c = map rowOf <$> query c
   (selectRow <> " WHERE state IN ('queued', 'importing') OR (state = 'done' AND gear_seq > gear_done) ORDER BY received") []
 
+-- | Failed uploads whose try is due, queued again for the bot, and
+-- returned as they now are. One transaction, so a tick that runs twice
+-- doesn't queue one twice: the earliest due first, and at most so many, so
+-- a backlog works off over ticks rather than all at once.
+requeueDue :: Conn -> UTCTime -> IO [UploadRow]
+requeueDue c now = do
+  due <- filter (isDue now) . map rowOf <$> query c
+    (selectRow <> " WHERE state = 'failed' AND retry_at IS NOT NULL AND stuck = 0 ORDER BY retry_at LIMIT 100") []
+  for_ due \r -> execute c
+    "UPDATE uploads SET state = 'queued', tries = tries + 1, retry_at = NULL WHERE id = ?" [toField r.id]
+  catMaybes <$> mapM (uploadRow c . (.id)) due
+  where
+    -- both are HST ISO text, so the strings order as the times do
+    isDue t r = maybe True (<= t) (isoUtc =<< r.retryAt)
+
 -- | Every column but the GPX.
 selectRow :: Text
 selectRow =
   "SELECT id, device, rider, received, name, foil, board, state, source, taken, finished, report,\
-  \ gear_seq, gear_done, gear_error FROM uploads"
+  \ gear_seq, gear_done, gear_error, tries, retry_at, stuck FROM uploads"
 
 rowOf :: Row -> UploadRow
 rowOf r =
@@ -161,6 +191,9 @@ rowOf r =
     , gearSeq = col "gear_seq" r
     , gearDone = col "gear_done" r
     , gearError = col "gear_error" r
+    , tries = col "tries" r
+    , retryAt = col "retry_at" r
+    , stuck = col "stuck" r
     }
   where
     stateT = col "state" r :: Text

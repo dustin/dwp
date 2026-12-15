@@ -26,6 +26,7 @@ module FX.Store
   , sync
   , listPeople
   , uploadGpx
+  , retryUploads
   , applyCommand
   , resync
   , linkedRiders
@@ -96,6 +97,8 @@ data Store :: Effect where
   -- | Devices heard from or changed since a time (everyone for Nothing).
   ListPeople :: Maybe UTCTime -> UTCTime -> Store m [DeviceRow]
   UploadGpx :: Text -> Store m (Maybe ByteString)
+  -- | Failed uploads whose try is due, queued again for the bot (once).
+  RetryUploads :: UTCTime -> Store m [UploadRow]
   ApplyCommand :: BotCommand -> UTCTime -> Store m (Check (Value, [Change]))
   -- | Everything still open, for the bot to hear again.
   Resync :: Store m [Change]

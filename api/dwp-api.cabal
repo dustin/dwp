@@ -63,6 +63,7 @@ library
       Store.SQLite
       Store.State
       Store.Uploads
+      Uploads.Loop
   other-modules:
       Paths_dwp_api
   hs-source-dirs:
@@ -200,8 +201,8 @@ test-suite test
       Spec.PushSpec
       Spec.SignedSpec
       Spec.StoreDbSpec
-      Spec.StoreSchemaSpec
       Spec.StoreEventsSpec
+      Spec.StoreSchemaSpec
       Spec.StreamSpec
       Spec.World
       Paths_dwp_api

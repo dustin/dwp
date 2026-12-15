@@ -1181,7 +1181,8 @@ class Bot:
         self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
         self.api = api_link.ApiLink(host, port, self.args.state_dir, handlers, log=log)
         uploads = phone_uploads.Uploads(os.path.join(self.args.state_dir, "app-uploads.json"), self.api.command,
-                                        lambda content: self.broadcast(content, "runs"))
+                                        lambda content: self.broadcast(content, "runs"),
+                                        lambda text: self.mx.notice(self.rooms[0], text))
         handlers["upload"] = uploads.on
         if self.args.export_upload and self.args.export_link:
             exports = app_exports.Exports(os.path.join(self.args.state_dir, "app-exports.json"), self.api.command,

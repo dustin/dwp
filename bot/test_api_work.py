@@ -1,6 +1,7 @@
 """The bot's work from dwp-api's messages (api_link.py): uploads, exports,
 link requests.  cd bot && python3 -m unittest test_api_work.py"""
 
+import json
 import os
 import sys
 import tempfile
@@ -16,7 +17,7 @@ import phone_uploads  # noqa: E402
 def upload(state, **kw):
     return {"id": "x", "upload": {"id": "u1", "device": "p", "rider": "dustin", "name": "r.gpx", "foil": "F4",
                                   "board": "Gator", "state": state, "taken": None, "report": None, "seq": 0,
-                                  "done": 0, "run": None, **kw}}
+                                  "done": 0, "run": None, "tries": 1, "stuck": False, **kw}}
 
 
 class Work(unittest.TestCase):
@@ -32,8 +33,11 @@ class Work(unittest.TestCase):
 
 
 class UploadsTest(Work):
+    def path(self):
+        return os.path.join(self.dir.name, "u.json")
+
     def uploads(self):
-        return phone_uploads.Uploads(os.path.join(self.dir.name, "u.json"), self.command, self.posts.append)
+        return phone_uploads.Uploads(self.path(), self.command, self.posts.append)
 
     def test_take_import_report_once(self):
         u = self.uploads()
@@ -49,6 +53,53 @@ class UploadsTest(Work):
         self.assertEqual(len(self.posts), 1)
         self.uploads().on(upload("queued"))  # after a restart, a late resend
         self.assertEqual(len(self.commands), 2)
+
+    def test_tried_again_when_queued_newer(self):
+        u = self.uploads()
+        u.on(upload("queued"))
+        with mock.patch.object(phone_uploads, "import_upload", return_value=("failed", {"why": "it broke"}, None)):
+            u.on(upload("importing"))
+        self.assertEqual(self.commands[1], ("upload", {"upload": "u1", "state": "failed", "report": {"why": "it broke"}}))
+        u.on(upload("queued"))  # a resend of the try it reported
+        self.assertEqual(len(self.commands), 2)
+        u.on(upload("queued", tries=2))  # dwp-api queued it again
+        self.assertEqual(self.commands[2], ("upload", {"upload": "u1", "state": "importing"}))
+        with mock.patch.object(phone_uploads, "import_upload", return_value=("done", {}, None)) as imp:
+            u.on(upload("importing", tries=2))
+        self.assertEqual(imp.call_count, 1)
+
+    def test_tried_again_after_a_restart(self):
+        u = self.uploads()
+        u.on(upload("queued"))
+        with mock.patch.object(phone_uploads, "import_upload", return_value=("failed", {"why": "it broke"}, None)):
+            u.on(upload("importing"))
+        u = self.uploads()  # restarted, with what it reported
+        u.on(upload("queued", tries=2))
+        self.assertEqual(self.commands, [("upload", {"upload": "u1", "state": "importing"}),
+                                         ("upload", {"upload": "u1", "state": "failed", "report": {"why": "it broke"}}),
+                                         ("upload", {"upload": "u1", "state": "importing"})])
+
+    def test_an_older_state_file_is_read(self):
+        with open(self.path(), "w") as f:
+            json.dump({"taking": [], "finished": ["u1"]}, f)
+        u = self.uploads()
+        u.on(upload("queued"))  # the try it reported
+        self.assertEqual(self.commands, [])
+        u.on(upload("queued", tries=2))
+        self.assertEqual(self.commands, [("upload", {"upload": "u1", "state": "importing"})])
+
+    def test_a_stuck_upload_is_said_aloud_once(self):
+        handoff = []
+        u = phone_uploads.Uploads(self.path(), self.command, self.posts.append, handoff.append)
+        stuck = upload("failed", stuck=True, report={"why": "duckdb failed (exit 1)\nand why"})
+        u.on(stuck)
+        u.on(stuck)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(handoff, ["📱 Dustin r.gpx did not import and I have stopped trying it: "
+                                   "duckdb failed (exit 1). Send the file again, or have a look at "
+                                   "why it did not work."])
+        phone_uploads.Uploads(self.path(), self.command, self.posts.append, handoff.append).on(stuck)
+        self.assertEqual(len(handoff), 1)
 
     def test_taken_before_a_restart_is_interrupted(self):
         self.uploads().on(upload("importing"))

@@ -53,6 +53,16 @@ enum UploadText {
         return nil
     }
 
+    /// How a failure stands: the server is trying it again, it has tried
+    /// enough and a person has to look, or nothing will change it (dwp #84).
+    /// @why@ is the bot's word on it, for the detail.
+    static func failed(_ u: Upload, why: String? = nil) -> String {
+        let end = why.map { ": " + $0 } ?? ""
+        if u.retryAt != nil { return "⏳ Will try again\(end)" }
+        if u.stuck == true { return "❌ Needs a look\(end)" }
+        return "❌ Failed\(end)"
+    }
+
     @MainActor
     static func state(_ u: Upload) -> String {
         switch u.state {
@@ -61,7 +71,7 @@ enum UploadText {
         case .queued: return "⏳ Waiting to import"
         case .importing: return "⏳ Importing"
         case .done: return "✅ Imported"
-        case .failed: return "❌ Failed"
+        case .failed: return UploadText.failed(u)
         case .trial: return "🧪 Kept for comparison (trial, not imported)"
         case .held: return "⌚︎ Waiting for your watch's copy of this run"
         case .backup: return "📱 Kept on the phone: your watch's run went instead"
@@ -339,7 +349,7 @@ struct UploadDetail: View {
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                         } else if u.state == .failed {
-                            Text("❌ " + (u.report?.why ?? "Failed"))
+                            Text(UploadText.failed(u, why: u.report?.why))
                         } else {
                             Text(UploadText.state(u))
                         }

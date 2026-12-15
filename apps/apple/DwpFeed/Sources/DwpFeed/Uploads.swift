@@ -99,9 +99,18 @@ public struct Upload: Codable, Sendable, Identifiable, Equatable {
     public var gearPending: Bool?
     /// Why the server couldn't put the latest change on the run.
     public var gearError: String?
+    /// When the server will try a failed import again (dwp #84).
+    public var retryAt: String?
+    /// The server has tried enough: the import failed on its side, and a
+    /// person has to look (dwp #84).
+    public var stuck: Bool?
 
     /// A gear change still on its way to the run.
     public var gearBusy: Bool { gearChanged == true || gearPending == true }
+
+    /// Finished: nothing more to send or ask. A failed one a try of which is
+    /// coming isn't — the server may yet import it.
+    public var settled: Bool { state.settled && !(state == .failed && retryAt != nil) }
 
     /// Recorded by the watch app (not a file shared to the phone).
     public var fromWatch: Bool { source?.hasPrefix("watch/") ?? false }
@@ -147,9 +156,14 @@ public struct UploadStatus: Codable, Sendable {
     public var board: String?
     public var gearPending: Bool?
     public var gearError: String?
+    /// When the server will try a failed import again, if it will (dwp #84).
+    public var retryAt: String?
+    /// The server has tried enough and a person has to look (dwp #84).
+    public var stuck: Bool?
 
     public init(id: String, state: UploadState, report: UploadReport? = nil, foil: String? = nil,
-                board: String? = nil, gearPending: Bool? = nil, gearError: String? = nil) {
+                board: String? = nil, gearPending: Bool? = nil, gearError: String? = nil,
+                retryAt: String? = nil, stuck: Bool? = nil) {
         self.id = id
         self.state = state
         self.report = report
@@ -157,6 +171,8 @@ public struct UploadStatus: Codable, Sendable {
         self.board = board
         self.gearPending = gearPending
         self.gearError = gearError
+        self.retryAt = retryAt
+        self.stuck = stuck
     }
 }
 
@@ -178,10 +194,15 @@ public struct UploadLog: Codable, Sendable {
 
     /// Not on the server yet.
     public var unsent: [Upload] { uploads.filter { $0.state == .accepted } }
-    /// On the server, not finished (or a gear change not on the run yet).
+    /// On the server, not finished (or a gear change not on the run yet, or
+    /// a failed one the server is trying again).
     public var waiting: [Upload] {
-        uploads.filter { $0.state == .queued || $0.state == .importing || ($0.gearPending == true && $0.state != .trial) }
+        uploads.filter { $0.state == .queued || $0.state == .importing || Self.retrying($0) || ($0.gearPending == true && $0.state != .trial) }
     }
+
+    /// A failed upload the server will try again: not finished, whatever its
+    /// state says (dwp #84).
+    static func retrying(_ u: Upload) -> Bool { u.state == .failed && u.retryAt != nil }
     /// Gear changes the server hasn't heard about, for uploads it has.
     public var gearUnsent: [Upload] { uploads.filter { $0.gearChanged == true && Self.rank($0.state) > 0 } }
 
@@ -214,7 +235,7 @@ public struct UploadLog: Codable, Sendable {
         if uploads[i].foil == foil && uploads[i].board == board { uploads[i].gearChanged = nil }
     }
     /// Finished, and nobody's been told.
-    public var untold: [Upload] { uploads.filter { $0.state.settled && !$0.told } }
+    public var untold: [Upload] { uploads.filter { $0.settled && !$0.told } }
     /// Phone runs waiting to hear about the watch's.
     public var held: [Upload] { uploads.filter { $0.state == .held } }
     /// Kept for comparison: still asked about now and then, since the
@@ -248,7 +269,8 @@ public struct UploadLog: Codable, Sendable {
     }
 
     /// What the server said. A state never goes backwards (a late reply to
-    /// an earlier ask can't undo a later one).
+    /// an earlier ask can't undo a later one), except that a failed upload
+    /// the server is trying again moves on to whatever it says next.
     public mutating func heard(_ s: UploadStatus, now: Date = Date()) {
         guard let i = uploads.firstIndex(where: { $0.id == s.id }) else { return }
         if let p = s.gearPending {
@@ -260,10 +282,16 @@ public struct UploadLog: Codable, Sendable {
             }
         }
         let promoted = uploads[i].state == .trial && s.state != .trial && Self.rank(s.state) > 0
-        guard promoted || Self.rank(s.state) > Self.rank(uploads[i].state) else { return }
+        // A failed one hears of a try, whether one is coming or it has tried
+        // enough: that stands, and it's told again how it ends (dwp #84).
+        let retrying = Self.retrying(uploads[i])
+            || (uploads[i].state == .failed && s.state == .failed && (s.retryAt != nil || s.stuck != nil))
+        guard promoted || retrying || Self.rank(s.state) > Self.rank(uploads[i].state) else { return }
         uploads[i].state = s.state
         uploads[i].report = s.report ?? uploads[i].report
-        if promoted { uploads[i].told = false; uploads[i].finished = nil }  // tell again how it ended
+        uploads[i].retryAt = s.retryAt
+        uploads[i].stuck = s.stuck
+        if promoted || retrying { uploads[i].told = false; uploads[i].finished = nil }  // tell again how it ended
         if s.state.settled { uploads[i].finished = now }
     }
 
@@ -296,7 +324,7 @@ public struct UploadLog: Codable, Sendable {
     /// Keep the newest `keep` settled uploads (and every unsettled one);
     /// returns the ids dropped (the app deletes their files).
     public mutating func prune() -> [String] {
-        let old = uploads.filter { $0.state.settled && !$0.gearBusy }.dropFirst(Self.keep).map(\.id)
+        let old = uploads.filter { $0.settled && !$0.gearBusy }.dropFirst(Self.keep).map(\.id)
         uploads.removeAll { old.contains($0.id) }
         return old
     }

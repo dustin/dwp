@@ -172,9 +172,19 @@ data class Upload(
     val gearPending: Boolean = false,
     /** Why the server couldn't put the latest change on the run. */
     val gearError: String? = null,
+    /** When the server will try a failed import again (dwp #84). */
+    val retryAt: String? = null,
+    /** The server has tried enough: the import failed on its side, and a person has to look (dwp #84). */
+    val stuck: Boolean? = null,
 ) {
     /** A gear change still on its way to the run. */
     val gearBusy: Boolean get() = gearChanged || gearPending
+
+    /** Finished: nothing more to send or ask. A failed one a try of which is coming isn't — the server may yet import it. */
+    val settled: Boolean get() = state.settled && !(state == UploadState.FAILED && retryAt != null)
+
+    /** A failed upload the server will try again: not finished, whatever its state says (dwp #84). */
+    val retrying: Boolean get() = state == UploadState.FAILED && retryAt != null
 
     /** Recorded by a watch (Wear OS "wear/", Apple Watch "watch/"). */
     val fromWatch: Boolean get() = source?.startsWith("wear/") == true || source?.startsWith("watch/") == true
@@ -202,6 +212,10 @@ data class UploadStatus(
     val board: String? = null,
     val gearPending: Boolean? = null,
     val gearError: String? = null,
+    /** When the server will try a failed import again, if it will (dwp #84). */
+    val retryAt: String? = null,
+    /** The server has tried enough and a person has to look (dwp #84). */
+    val stuck: Boolean? = null,
 )
 
 @Serializable
@@ -231,7 +245,8 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
 
     /** On the server, not finished (or a gear change not on the run yet). */
     val waiting: List<Upload> get() = uploads.filter {
-        it.state == UploadState.QUEUED || it.state == UploadState.IMPORTING || (it.gearPending && it.state != UploadState.TRIAL)
+        it.state == UploadState.QUEUED || it.state == UploadState.IMPORTING || it.retrying
+            || (it.gearPending && it.state != UploadState.TRIAL)
     }
 
     /** Gear changes the server hasn't heard about, for uploads it has. */
@@ -263,7 +278,7 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
     )
 
     /** Finished, and nobody's been told (phone app notifications). */
-    val untold: List<Upload> get() = uploads.filter { it.state.settled && !it.told }
+    val untold: List<Upload> get() = uploads.filter { it.settled && !it.told }
 
     /** Phone runs waiting to hear about the watch's. */
     val held: List<Upload> get() = uploads.filter { it.state == UploadState.HELD }
@@ -274,9 +289,10 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
     /**
      * What the server said. A state never goes backwards (a late reply to an
      * earlier ask can't undo a later one), except that a trial the server
-     * imports after all moves on (and is told about again). The iPhone
-     * takes a "queued" for that too; here only importing or later counts,
-     * so a late reply from before the trial can't undo it.
+     * imports after all moves on (and is told about again), and a failed one
+     * the server is trying again takes whatever it says next (dwp #84). The
+     * iPhone takes a "queued" for that too; here only importing or later
+     * counts, so a late reply from before the trial can't undo it.
      */
     fun heard(s: UploadStatus, now: Double): UploadLog = copy(
         uploads = uploads.map { u0 ->
@@ -289,12 +305,18 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
             )
             // Importing or finished, not a late "queued" from before it became a trial.
             val promoted = u.state == UploadState.TRIAL && s.state != UploadState.TRIAL && s.state.rank >= 2
-            if (u.id != s.id || !(promoted || s.state.rank > u.state.rank)) u
+            // A failed one hears of a try, whether one is coming or it has tried enough: that
+            // stands whatever its state does, and it's told again how it ends (dwp #84).
+            val retrying = u.retrying || (u.state == UploadState.FAILED && s.state == UploadState.FAILED
+                && (s.retryAt != null || s.stuck != null))
+            if (u.id != s.id || !(promoted || retrying || s.state.rank > u.state.rank)) u
             else u.copy(
                 state = s.state,
                 report = s.report ?: u.report,
-                finished = if (s.state.settled) now else if (promoted) null else u.finished,
-                told = if (promoted) false else u.told,
+                retryAt = s.retryAt,
+                stuck = s.stuck,
+                finished = if (s.state.settled) now else if (promoted || retrying) null else u.finished,
+                told = if (promoted || retrying) false else u.told,
             )
         },
     )
@@ -329,10 +351,24 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
 
     /** Keep the newest KEEP settled uploads (and every unsettled one); returns the ids dropped too. */
     fun prune(): Pair<UploadLog, List<String>> {
-        val old = uploads.filter { it.state.settled && !it.gearBusy }.drop(KEEP).map { it.id }.toSet()
+        val old = uploads.filter { it.settled && !it.gearBusy }.drop(KEEP).map { it.id }.toSet()
         return copy(uploads = uploads.filterNot { it.id in old }) to old.toList()
     }
 }
+
+/**
+ * How a failure stands: the server is trying it again, it has tried enough
+ * and a person has to look, or nothing will change it (dwp #84). @why@ is
+ * the bot's word on it, for the upload's own page.
+ */
+fun failedLine(u: Upload, why: String?): String = when {
+    u.retrying -> "⏳ Will try again" + why.suffix()
+    u.stuck == true -> "❌ Needs a look" + why.suffix()
+    else -> "❌ " + (why ?: "Failed")
+}
+
+/** ": the reason", for a line that already says what happened. */
+private fun String?.suffix(): String = this?.takeIf { it.isNotBlank() }?.let { ": " + it } ?: ""
 
 /** "⏳ Sending to downwind.pro" and so on, for the run lists. */
 fun Upload.stateLine(notLinked: Boolean): String = when (state) {
@@ -341,7 +377,7 @@ fun Upload.stateLine(notLinked: Boolean): String = when (state) {
     UploadState.IMPORTING -> "⏳ Importing"
     UploadState.DONE -> "✅ " + (report?.text?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Imported")
     UploadState.TRIAL -> "🧪 Kept for comparison"
-    UploadState.FAILED -> "❌ " + (report?.why ?: "Failed")
+    UploadState.FAILED -> failedLine(this, null)
     UploadState.HELD -> "⌚ Waiting for your watch's copy of this run"
     UploadState.BACKUP -> "📱 Kept on the phone: your watch's run went instead"
 }

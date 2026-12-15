@@ -10,6 +10,12 @@ imports with the gear the upload has when it takes it; a change made
 while it's importing or after comes as a done upload with newer gear,
 and the bot puts it on the run, the way !foil and !board do.
 
+A failure isn't the end of an upload (dwp #84): dwp-api queues a failed
+one again on a schedule, so an import that broke on our side is tried
+again once it's fixed. A file that can't be imported at all is said to be
+(dwp-api stops trying it), and one that's run out of tries is announced
+once, for a person to look at.
+
 Needs DWP_API_TOKEN_FILE for the GPX fetch, like app_people.py.
 """
 
@@ -27,6 +33,18 @@ from run_edits import resolve_gear
 INTERRUPTED = ("The import was interrupted before it finished. If the run isn't on the "
                "site, send the file again.")
 
+# add-run's line for a file it can't use at all (db/add-run): trying again
+# can't do anything about it, so dwp-api is told not to (dwp #84).
+BROKEN_FILE = "the file can't be imported"
+
+
+def hopeless(out):
+    """Whether add-run's failure is one another try can do anything about:
+    the file has nothing to import in it, or the foil names none or several.
+    Anything else (a duckdb that isn't there, a table not made yet) may well
+    work next time."""
+    return BROKEN_FILE in out or foil_lookup_failed(out) is not None
+
 
 def enabled():
     return bool(os.environ.get("DWP_API_TOKEN_FILE"))
@@ -43,12 +61,15 @@ def _gpx(uid):
 
 
 def import_upload(u, tmp):
-    """Import one upload; (state, report, (text, html) for the rooms or None)."""
+    """Import one upload; (state, report, (text, html) for the rooms or None).
+
+    A failed report says whether the file is at fault ("final"), and dwp-api
+    takes that as no more tries (dwp #84)."""
     rider, foil, board = u["rider"], u["foil"], u["board"]
     if board and not unspecified(board):
         board, why = resolve_gear(rider, "board", board)
         if why:
-            return "failed", {"why": why}, None
+            return "failed", {"why": why, "final": True}, None
     path = os.path.join(tmp, "upload.gpx")
     with open(path, "wb") as f:
         f.write(_gpx(u["id"]))
@@ -58,7 +79,8 @@ def import_upload(u, tmp):
         new = runs(rider) - before
     if not ok:
         why = foil_lookup_failed(out)
-        return "failed", {"why": why.split("Error: ")[-1].strip() if why else tail(out, 3)}, None
+        return "failed", {"why": why.split("Error: ")[-1].strip() if why else tail(out, 3),
+                          "final": hopeless(out)}, None
     r = latest(rider, new.pop()) if len(new) == 1 else None
     if not r:
         return "done", {"text": "Imported, but I couldn't tell which run it is."}, None
@@ -80,35 +102,46 @@ class Uploads:
     """The bot's half of an upload's state machine, driven by dwp-api's
     upload messages (api_link.py): a queued one is taken, an importing one
     the bot took is imported, a done one with newer gear gets it. Which
-    uploads this bot took, and which it finished, is kept in a state file,
-    so a restart neither imports twice nor leaves one hanging: an importing
-    upload the bot didn't take (or took before a restart) is reported
-    interrupted."""
+    uploads this bot took, and which it finished and on which try, is kept
+    in a state file, so a restart neither imports twice nor leaves one
+    hanging: an importing upload the bot didn't take (or took before a
+    restart) is reported interrupted.
+
+    A failure isn't the last word (dwp #84): dwp-api queues a failed upload
+    again on a schedule, and the bot takes one whose try is newer than the
+    one it reported and ignores an older one, which would import the run
+    twice. One that's run out of tries is said aloud once."""
 
     KEEP = 200  # finished ids remembered, against a late resend
 
-    def __init__(self, path, command, broadcast):
+    def __init__(self, path, command, broadcast, handoff=None):
         self.path, self.command, self.broadcast = path, command, broadcast
+        self.handoff = handoff
         try:
             with open(path) as f:
                 st = json.load(f)
         except (OSError, ValueError):
             st = {}
         self.taking = set(st.get("taking", []))  # asked for importing, not yet started
-        self.finished = st.get("finished", [])
+        finished = st.get("finished", [])
+        # an older state file kept the ids alone: they were on the first try
+        self.finished = {u: 1 for u in finished} if isinstance(finished, list) else dict(finished)
+        self.given_up = set(st.get("given_up", []))
         self.started = set()  # importing in this process
 
     def save(self):
         tmp = self.path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"taking": sorted(self.taking), "finished": self.finished[-self.KEEP:]}, f)
+            json.dump({"taking": sorted(self.taking),
+                       "finished": dict(list(self.finished.items())[-self.KEEP:]),
+                       "given_up": sorted(self.given_up)[-self.KEEP:]}, f)
         os.replace(tmp, self.path)
 
     def on(self, msg):
         u = msg["upload"]
-        uid, state = u["id"], u["state"]
-        if uid in self.finished and state in ("queued", "importing"):
-            return  # a resend from before we reported it
+        uid, state, tries = u["id"], u["state"], u.get("tries") or 1
+        if state in ("queued", "importing") and self.finished.get(uid, 0) >= tries:
+            return  # a resend from before we reported it, not a try again
         if state == "queued":
             if uid not in self.taking:
                 self.taking.add(uid)
@@ -121,9 +154,22 @@ class Uploads:
                 self.save()
                 self.run(u)
             elif uid not in self.started:  # taken before a restart, never finished
-                self.finish(uid, "failed", {"why": INTERRUPTED})
+                self.finish(u, "failed", {"why": INTERRUPTED})
         elif state == "done" and u["seq"] > u["done"]:
             regear([u], self.command)
+        elif state == "failed" and u.get("stuck") and uid not in self.given_up:
+            self.give_up(u)
+
+    def give_up(self, u):
+        """An upload that's out of tries isn't going to import on its own:
+        say so once, where it'll be seen (dwp #84)."""
+        self.given_up.add(u["id"])
+        self.save()
+        if self.handoff:
+            why = ((u.get("report") or {}).get("why") or "").strip().split("\n")[0]
+            self.handoff(f"📱 {u['rider'].title()} {u['name']} did not import and I have stopped "
+                         f"trying it: {why or 'no reason given'}. Send the file again, or have a "
+                         f"look at why it did not work.")
 
     def run(self, u):
         uid = u["id"]
@@ -134,16 +180,18 @@ class Uploads:
         except Exception as e:  # the app hears about it rather than waiting forever
             log(f"phone upload {uid} failed: {e!r}")
             state, report, said = "failed", {"why": f"the import broke: {e}"}, None
-        self.finish(uid, state, report)
+        self.finish(u, state, report)
         if said:
             self.broadcast({"msgtype": "m.notice", "body": said[0],
                             "format": "org.matrix.custom.html", "formatted_body": said[1]})
 
-    def finish(self, uid, state, report):
-        self.started.discard(uid)
-        self.finished.append(uid)
+    def finish(self, u, state, report):
+        """Report how the try of this upload went: dwp-api reads the try it
+        was on when it decides whether to try again."""
+        self.started.discard(u["id"])
+        self.finished[u["id"]] = u.get("tries") or 1
         self.save()
-        self.command("upload", {"upload": uid, "state": state, "report": report})
+        self.command("upload", {"upload": u["id"], "state": state, "report": report})
 
 
 def _gear_sql(u):

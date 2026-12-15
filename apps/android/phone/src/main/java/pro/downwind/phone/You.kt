@@ -46,6 +46,7 @@ import pro.downwind.wear.feed.GPXSummary
 import pro.downwind.wear.feed.Gear
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.Upload
+import pro.downwind.wear.feed.failedLine
 import pro.downwind.wear.feed.UploadState
 import pro.downwind.wear.record.RunPrefs
 import java.time.Instant
@@ -296,7 +297,7 @@ fun UploadDetail(id: String, retry: (SharedFile, Upload) -> Unit) {
                         Text("Not published yet: ${u.report?.publishError ?: "publish failed"}", fontSize = 13.sp, color = Secondary)
                     }
                 }
-                u.state == UploadState.FAILED -> Text("❌ " + (u.report?.why ?: "Failed"), fontSize = 15.sp)
+                u.state == UploadState.FAILED -> Text(failedLine(u, u.report?.why), fontSize = 15.sp)
                 else -> Text(Uploads.line(u), fontSize = 15.sp)
             }
         }

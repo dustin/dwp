@@ -28,6 +28,7 @@ import           Live.Effects             (flush, observe)
 import qualified Network.Wai.Handler.Warp as Warp
 import           Push.Loop                (pushLoop)
 import           Push.Senders             (senderFor)
+import           Uploads.Loop             (retryLoop)
 import           Store.Db                 (Db)
 import           Store.SQLite             (openStore, runStoreSQLite)
 import           System.Exit              (ExitCode (..))
@@ -69,9 +70,11 @@ serveAll :: Config -> Text -> Outbox -> FeedHandle -> (forall a. Eff Stack a -> 
 serveAll cfg token outbox feed run pusher = do
   limiter <- newLimiter
   streams <- newStreams streamLimits
-  link `concurrently_` observers `concurrently_` pusher `concurrently_` backend
+  link `concurrently_` observers `concurrently_` pusher `concurrently_` retries `concurrently_` backend
     `concurrently_` serve cfg.listenHost cfg.listenPort (rateLimit limiter . liveStream streams run)
   where
+    -- an import that failed is tried again until it works or can't (dwp #84)
+    retries = run retryLoop
     serve host port wrap = run do
       logInfoL ["dwp-api on ", T.pack host, ":", tshow port]
       a <- liftIO (scottyAppT defaultOptions run (app token))

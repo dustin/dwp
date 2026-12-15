@@ -36,6 +36,7 @@ import pro.downwind.wear.feed.GPXSummary
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.RunRecord
 import pro.downwind.wear.feed.Upload
+import pro.downwind.wear.feed.failedLine
 import pro.downwind.wear.feed.UploadLog
 import pro.downwind.wear.feed.UploadState
 import pro.downwind.wear.feed.UploadReply
@@ -431,7 +432,7 @@ object Uploads : RunSink {
         UploadState.QUEUED -> "⏳ Waiting to import"
         UploadState.IMPORTING -> "⏳ Importing"
         UploadState.DONE -> "✅ " + (u.report?.text?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Imported")
-        UploadState.FAILED -> "❌ " + (u.report?.why ?: "Failed")
+        UploadState.FAILED -> failedLine(u, u.report?.why)
         UploadState.TRIAL -> "🧪 Kept for comparison (trial, not imported)"
         UploadState.HELD -> "⌚ Waiting for your watch's copy of this run"
         UploadState.BACKUP -> "📱 Kept on the phone: your watch's run went instead"

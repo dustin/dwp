@@ -52,7 +52,7 @@ itself, so apps never ask separately:
 state: {
   account: {name, status: pending|linked|refused|expired, why},
   mine:    [{run, kind, cmd, ...}],        // group's latest per run and kind, today + yesterday
-  uploads: [{id, state, report, gearPending}],  // this rider's last 10
+  uploads: [{id, state, report, gearPending, retryAt, stuck}],  // this rider's last 10
   export:  {id, state, url, expires, runs, size, why} | null
 }
 ```
@@ -103,7 +103,7 @@ with gear pending, exports not finished). Shapes are in `api/src/API/Bus.hs`.
 | Kind | Body | Bot does |
 |------|------|----------|
 | `device` | `{id, device: {device, claim, claimed, rider, refused, why, hidden, note, n, last, ...}}` | posts a new claim in the main room; edits it once linked, refused or expired |
-| `upload` | `{id, upload: {id, device, rider, name, foil, board, state, taken, report, seq, done, run}}` | queued: takes it (`importing`), fetches the GPX, imports, reports `done`/`failed`. done with `seq > done`: puts the new gear on the run |
+| `upload` | `{id, upload: {id, device, rider, name, foil, board, state, taken, report, seq, done, run, tries, stuck}}` | queued: takes it (`importing`), fetches the GPX, imports, reports `done`/`failed`. done with `seq > done`: puts the new gear on the run. queued with `tries` newer than the one just reported: it's a try again; an older `tries` is a resend to ignore |
 | `export` | `{id, export: {id, rider, state, requested, taken}}` | queued: takes it (`building`), builds, reports |
 | `live` | `{id, event: started|ended|quiet|message, session, rider, spot, started, last, ended, km, replay, message?}` | posts to rooms with live on |
 | `result` | `{id, re, ok, why?, value?}` | answers the admin who sent command `re` |
@@ -116,9 +116,17 @@ item's new state message.
 | Kind | Body |
 |------|------|
 | `devices` | `{id, device (4+ chars of the hash), action: link|unlink|hide|unhide|refuse|forget, rider?, note?}` |
-| `upload` | `{id, upload, state: importing|done|failed, report?}` or `{id, upload, gear: seq, why?}` |
+| `upload` | `{id, upload, state: importing|done|failed, report?}` or `{id, upload, gear: seq, why?}`; a `failed` report may say `"final": true` when the file itself is at fault |
 | `export` | `{id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}` |
 | `hello` | `{id}`: sent by the bot on every connect; dwp-api sends everything still open again, as at its startup. The broker's session only holds what came after the bot's first subscribe, so this covers a bot that was never (or no longer) subscribed. |
+
+A phone upload whose import failed is tried again by dwp-api every 60s while
+its try is due (dwp #84): after each failure but the last, at +15m, +30m, +1h,
++2h, +4h, +8h, so a seventh failure ends it. Each try goes back to `queued`
+with `tries` one greater and the GPX kept, so the bot imports it again. A
+report the bot marks `"final": true` — a file with nothing to import in it —
+gets no more tries. Once out, the upload stands `failed` with `stuck: true`,
+the apps say so ("❌ Needs a look"), and the bot posts once in the main room.
 
 The bot's only HTTP left is on demand, never polling: `GET
 /backend/uploads/<id>/gpx` for an import, and `GET /backend/devices` for

@@ -80,6 +80,42 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(log.linked(), [])
     }
 
+    func testATryComesOfAFailedOne() {
+        var log = UploadLog()
+        log.accept(Upload(id: "a", fileName: "run.gpx", foil: "585", board: nil, summary: nil))
+        log.heard(UploadStatus(id: "a", state: .failed, report: UploadReport(why: "duckdb failed")))
+        XCTAssertTrue(log.untold.map(\.id).contains("a"))
+        // The server is trying it again: not settled, still asked about, and
+        // told again how it ends (dwp #84).
+        log.heard(UploadStatus(id: "a", state: .failed, report: UploadReport(why: "duckdb failed"),
+                               retryAt: "2026-12-01T10:15:00-10:00"))
+        XCTAssertEqual(log["a"]?.retryAt, "2026-12-01T10:15:00-10:00")
+        XCTAssertEqual(log.waiting.map(\.id), ["a"])
+        XCTAssertFalse(log["a"]!.settled)
+        XCTAssertEqual(log.prune(), [])  // kept, whatever the count
+        log.heard(UploadStatus(id: "a", state: .queued))
+        XCTAssertEqual(log["a"]?.state, .queued)
+        XCTAssertNil(log["a"]?.retryAt)
+        XCTAssertFalse(log["a"]!.told)
+        log.heard(UploadStatus(id: "a", state: .done))
+        XCTAssertEqual(log["a"]?.state, .done)
+        XCTAssertTrue(log.untold.map(\.id).contains("a"))
+    }
+
+    func testAFailureNothingWillChange() {
+        var log = UploadLog()
+        log.accept(Upload(id: "a", fileName: "run.gpx", foil: "585", board: nil, summary: nil))
+        // The file is at fault: no try is coming, and it stays failed.
+        log.heard(UploadStatus(id: "a", state: .failed, report: UploadReport(why: "no trackpoints"), stuck: false))
+        XCTAssertTrue(log.waiting.isEmpty)
+        XCTAssertTrue(log["a"]!.settled)
+        // Out of tries: the same, but it needs a look.
+        log.accept(Upload(id: "b", fileName: "b.gpx", foil: "585", board: nil, summary: nil))
+        log.heard(UploadStatus(id: "b", state: .failed, report: UploadReport(why: "it broke"), stuck: true))
+        XCTAssertTrue(log["b"]!.settled)
+        XCTAssertEqual(log["b"]?.stuck, true)
+    }
+
     func testKeepsTheLastFewSettled() {
         var log = UploadLog()
         for i in 0..<12 {

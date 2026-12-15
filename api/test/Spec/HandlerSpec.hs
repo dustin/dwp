@@ -15,6 +15,7 @@ import qualified Data.ByteString.Base64 as B64
 import qualified Data.ByteString.Lazy   as LBS
 import           Data.IORef             (atomicModifyIORef', newIORef,
                                          readIORef, writeIORef)
+import           Data.Foldable          (for_)
 import           Data.Scientific        (Scientific)
 import           Data.Text              (Text)
 import qualified Data.Text.Encoding     as TE
@@ -27,6 +28,7 @@ import           Network.Wai.Test       (SResponse, simpleBody, simpleHeaders,
                                          simpleStatus)
 import           Spec.World
 import           Test.Hspec
+import           Uploads.Loop             (retryTick)
 
 code :: SResponse -> Int
 code = statusCode . simpleStatus
@@ -206,6 +208,57 @@ spec = do
       at ["state", "uploads", "0", "gearPending"] (jsonBody r2) `shouldBe` Just (Bool False)
       at ["state", "uploads", "0", "report", "run"] (jsonBody r2) `shouldBe` Just (String "r1")
       code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 404
+
+    it "tries a failed upload again when its try is due, keeping the GPX for it" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("duckdb failed" :: Text)]]
+      r <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      at ["state", "uploads", "0", "retryAt"] (jsonBody r) `shouldBe` Just (String "2026-12-01T10:15:00-10:00")
+      at ["state", "uploads", "0", "stuck"] (jsonBody r) `shouldBe` Just (Bool False)
+      code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 200
+      runIn w retryTick `shouldReturn` 0  -- not due yet
+      earlier <- sentMessages w
+      writeIORef w.clock (addUTCTime 900 t0)
+      runIn w retryTick `shouldReturn` 1
+      later <- sentMessages w
+      [(u.state, u.tries, u.retryAt) | Changed _ (UploadChanged u) <- drop (length earlier) later]
+        `shouldBe` [(Queued, 2, Nothing)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r1" :: Text)]]
+      r2 <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      at ["state", "uploads", "0", "state"] (jsonBody r2) `shouldBe` Just (String "done")
+
+    it "leaves a failure the file is at fault for alone" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("no trackpoints" :: Text), "final" .= True]]
+      r <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      at ["state", "uploads", "0", "retryAt"] (jsonBody r) `shouldBe` Just Null
+      at ["state", "uploads", "0", "stuck"] (jsonBody r) `shouldBe` Just (Bool False)
+      writeIORef w.clock (addUTCTime 86400 t0)
+      runIn w retryTick `shouldReturn` 0
+
+    it "hands an upload that's out of tries to a person" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("it broke" :: Text)]]
+      -- six tries come due, each failing on our side; the seventh is the last
+      for_ [1 .. (6 :: Int)] \i -> do
+        writeIORef w.clock (addUTCTime (fromIntegral i * 86400) t0)
+        runIn w retryTick `shouldReturn` 1
+        bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+        bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("it broke" :: Text)]]
+      r <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      at ["state", "uploads", "0", "state"] (jsonBody r) `shouldBe` Just (String "failed")
+      at ["state", "uploads", "0", "retryAt"] (jsonBody r) `shouldBe` Just Null
+      at ["state", "uploads", "0", "stuck"] (jsonBody r) `shouldBe` Just (Bool True)
+      code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 200
 
     it "answers a resent upload with the first, from any of the rider's devices" do
       w <- newWorld
