@@ -11,6 +11,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # Play's upload key, if set (the Play bundles step).
+      UPLOAD_KEY: ${{ secrets.DWP_UPLOAD_KEYSTORE_B64 }}
     defaults:
       run:
         working-directory: ./apps/android
@@ -40,3 +43,22 @@ jobs:
         with:
           name: downwind-pro-phone
           path: apps/android/phone/build/outputs/apk/debug/phone-debug.apk
+      # Google Play: both app bundles, signed with the upload key (secrets
+      # DWP_UPLOAD_KEYSTORE_B64 and DWP_UPLOAD_PASSWORD), main only.
+      - name: Play bundles
+        if: github.event_name != 'pull_request' && env.UPLOAD_KEY != ''
+        env:
+          DWP_UPLOAD_PASSWORD: ${{ secrets.DWP_UPLOAD_PASSWORD }}
+        run: |
+          export DWP_UPLOAD_KEYSTORE="$RUNNER_TEMP/upload.p12"
+          echo "$UPLOAD_KEY" | base64 -d > "$DWP_UPLOAD_KEYSTORE"
+          ./gradlew --no-daemon :phone:bundlePlay :wear:bundlePlay
+          rm -f "$DWP_UPLOAD_KEYSTORE"
+      - name: Upload Play bundles
+        if: github.event_name != 'pull_request' && hashFiles('apps/android/phone/build/outputs/bundle/play/*.aab') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: downwind-pro-play
+          path: |
+            apps/android/phone/build/outputs/bundle/play/phone-play.aab
+            apps/android/wear/build/outputs/bundle/play/wear-play.aab

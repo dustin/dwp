@@ -16,9 +16,11 @@ android {
         // only pairs apps that match.
         applicationId = "pro.downwind.app"
         minSdk = 30
-        targetSdk = 34
-        // CI's run number, so each build installs over the last.
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        // Play's floor for new phone apps (edge to edge is already on: enableEdgeToEdge).
+        targetSdk = 35
+        // CI's run number, so each build installs over the last; ×10 + 1 because the
+        // watch app's builds share the Play app and every build there needs its own code.
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt() * 10 + 1
         versionName = "1.0"
     }
 
@@ -30,6 +32,27 @@ android {
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+        }
+        // Play's upload key (#play builds only), from CI's secrets; never in the repo.
+        // DWP_UPLOAD_KEYSTORE is a PKCS12 file whose key "upload" has the store's password.
+        System.getenv("DWP_UPLOAD_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }?.let { ks ->
+            create("upload") {
+                storeFile = ks
+                storePassword = System.getenv("DWP_UPLOAD_PASSWORD")
+                keyAlias = "upload"
+                keyPassword = System.getenv("DWP_UPLOAD_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        // For Google Play: an app bundle (bundlePlay) signed with the upload key; Play
+        // re-signs it with the app key, the same for phone and watch.
+        // Not shrunk: MapLibre, Firebase and Health Connect would each want R8 rules.
+        create("play") {
+            isDebuggable = false
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
     }
 

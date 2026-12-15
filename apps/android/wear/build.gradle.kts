@@ -15,8 +15,9 @@ android {
         applicationId = "pro.downwind.app"
         minSdk = 30
         targetSdk = 34
-        // CI's run number, so each build installs over the last.
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+        // CI's run number, so each build installs over the last; ×10 + 2 because the
+        // phone app's builds share the Play app and every build there needs its own code.
+        versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt() * 10 + 2
         versionName = "1.0"
     }
 
@@ -29,6 +30,16 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
+        // Play's upload key (#play builds only), from CI's secrets; never in the repo.
+        // DWP_UPLOAD_KEYSTORE is a PKCS12 file whose key "upload" has the store's password.
+        System.getenv("DWP_UPLOAD_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }?.let { ks ->
+            create("upload") {
+                storeFile = ks
+                storePassword = System.getenv("DWP_UPLOAD_PASSWORD")
+                keyAlias = "upload"
+                keyPassword = System.getenv("DWP_UPLOAD_PASSWORD")
+            }
+        }
     }
 
     // What people install (CI's wear-release.apk, nix run .#try-wear): R8-shrunk and
@@ -40,6 +51,13 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
+        }
+        // For Google Play: an app bundle (bundlePlay) signed with the upload key; Play
+        // re-signs it with the app key, the same for phone and watch.
+        create("play") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.findByName("upload") ?: signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
         }
     }
 
