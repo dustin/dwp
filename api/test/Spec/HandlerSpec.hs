@@ -219,6 +219,9 @@ spec = do
       at ["state", "uploads", "0", "retryAt"] (jsonBody r) `shouldBe` Just (String "2026-12-01T10:15:00-10:00")
       at ["state", "uploads", "0", "stuck"] (jsonBody r) `shouldBe` Just (Bool False)
       code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 200
+      -- a gear change with a try coming doesn't queue it a second time
+      rg <- signedPost w secretA "/app/uploads/gear" [("id", String uploadId), ("foil", "kujira"), ("board", Null)]
+      at ["upload", "state"] (jsonBody rg) `shouldBe` Just (String "failed")
       runIn w retryTick `shouldReturn` 0  -- not due yet
       earlier <- sentMessages w
       writeIORef w.clock (addUTCTime 900 t0)
@@ -242,6 +245,25 @@ spec = do
       writeIORef w.clock (addUTCTime 86400 t0)
       runIn w retryTick `shouldReturn` 0
 
+    it "tries a failure the gear is at fault for again once the gear is changed" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("no such foil" :: Text), "final" .= True]]
+      -- the rider changed the foil, so the import is worth having again
+      r <- signedPost w secretA "/app/uploads/gear" [("id", String uploadId), ("foil", "kujira"), ("board", Null)]
+      at ["upload", "state"] (jsonBody r) `shouldBe` Just (String "queued")
+      at ["upload", "retryAt"] (jsonBody r) `shouldBe` Just Null
+      at ["upload", "stuck"] (jsonBody r) `shouldBe` Just (Bool False)
+      sent <- sentMessages w
+      last [(u.state, u.tries, u.foil) | Changed _ (UploadChanged u) <- sent]
+        `shouldBe` (Queued, 2, "kujira")
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r1" :: Text)]]
+      r2 <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      at ["state", "uploads", "0", "state"] (jsonBody r2) `shouldBe` Just (String "done")
+
     it "hands an upload that's out of tries to a person" do
       w <- newWorld
       link w secretA
@@ -259,6 +281,12 @@ spec = do
       at ["state", "uploads", "0", "retryAt"] (jsonBody r) `shouldBe` Just Null
       at ["state", "uploads", "0", "stuck"] (jsonBody r) `shouldBe` Just (Bool True)
       code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 200
+      -- a bot that was away when it got stuck hears of it on hello
+      earlier <- length <$> sentMessages w
+      bot w "hello" []
+      sent <- sentMessages w
+      [(u.state, u.stuck) | Changed _ (UploadChanged u) <- drop earlier sent]
+        `shouldBe` [(Failed, True)]
 
     it "answers a resent upload with the first, from any of the rider's devices" do
       w <- newWorld
@@ -359,6 +387,22 @@ spec = do
       r2 <- getAuth w "/backend/sync?events=1&limit=1"
       at ["events", "0", "id"] (jsonBody r2) `shouldBe` Just (Number 2)
 
+    it "tries a failed upload again when a person asks" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      -- one that failed before the schedule was in, or the file is at fault:
+      -- either way no try is coming
+      bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("no such foil" :: Text), "final" .= True]]
+      code <$> authPost w "/backend/uploads/retry?id=nope" `shouldReturn` 400
+      r <- authPost w "/backend/uploads/retry"
+      (code r, at ["uploads", "0", "state"] (jsonBody r)) `shouldBe` (200, Just (String "queued"))
+      sent <- sentMessages w
+      last [(u.state, u.tries) | Changed _ (UploadChanged u) <- sent] `shouldBe` (Queued, 2)
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r1" :: Text)]]
+      code <$> authPost w "/backend/uploads/retry" `shouldReturn` 400  -- nothing failed left
+
     it "serves an upload's GPX to the bot" do
       w <- newWorld
       link w secretA
@@ -388,6 +432,7 @@ spec = do
     deviceText s' = case deviceFor s' of Device h -> h
     upload = [("id", String uploadId), ("name", "r.gpx"), ("foil", "f"), ("gpx", String gpx)]
     only = backendOnly :: Middleware
+    authPost w path = rawPost w [("Authorization", "Bearer sekrit")] path ""
     nextChunk ref = atomicModifyIORef' ref \case [] -> ([], ""); c : cs -> (cs, c)
     toJSONList :: [Value] -> Value
     toJSONList = Array . foldr (\x v -> pure x <> v) mempty

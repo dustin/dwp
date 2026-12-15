@@ -289,10 +289,11 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
     /**
      * What the server said. A state never goes backwards (a late reply to an
      * earlier ask can't undo a later one), except that a trial the server
-     * imports after all moves on (and is told about again), and a failed one
-     * the server is trying again takes whatever it says next (dwp #84). The
-     * iPhone takes a "queued" for that too; here only importing or later
-     * counts, so a late reply from before the trial can't undo it.
+     * imports after all moves on (and is told about again), and out of
+     * failed: an import can be tried again, so a failed upload takes
+     * whatever the server says about it next (dwp #84). The iPhone takes a
+     * "queued" for a trial too; here only importing or later counts, so a
+     * late reply from before the trial can't undo it.
      */
     fun heard(s: UploadStatus, now: Double): UploadLog = copy(
         uploads = uploads.map { u0 ->
@@ -305,12 +306,14 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
             )
             // Importing or finished, not a late "queued" from before it became a trial.
             val promoted = u.state == UploadState.TRIAL && s.state != UploadState.TRIAL && s.state.rank >= 2
-            // A failed one hears of a try, whether one is coming or it has tried enough: that
-            // stands whatever its state does, and it's told again how it ends (dwp #84).
-            // The server always says stuck, so only news counts: hearing the same
-            // failure again (a gear change's reply) tells no one twice.
-            val retrying = u.retrying || (u.state == UploadState.FAILED && s.state == UploadState.FAILED
-                && (s.retryAt != null || (s.stuck == true && u.stuck != true)))
+            // A failed one may be tried again, on a schedule or because its
+            // gear changed (dwp #84), so what the server says next stands and
+            // the upload is told again how it ends. The server always says
+            // stuck, so only news counts: hearing the same failure again (a
+            // gear change's reply) tells no one twice.
+            val retrying = u.state == UploadState.FAILED
+                && (s.state != UploadState.FAILED || s.retryAt != u.retryAt
+                    || (s.stuck == true && u.stuck != true))
             if (u.id != s.id || !(promoted || retrying || s.state.rank > u.state.rank)) u
             else u.copy(
                 state = s.state,
@@ -361,7 +364,7 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
 /**
  * How a failure stands: the server is trying it again, it has tried enough
  * and a person has to look, or nothing will change it (dwp #84). @why@ is
- * the bot's word on it, for the upload's own page.
+ * the bot's word on it, after a colon if there is one.
  */
 fun failedLine(u: Upload, why: String?): String = when {
     u.retrying -> "⏳ Will try again" + why.suffix()
@@ -379,7 +382,7 @@ fun Upload.stateLine(notLinked: Boolean): String = when (state) {
     UploadState.IMPORTING -> "⏳ Importing"
     UploadState.DONE -> "✅ " + (report?.text?.lineSequence()?.firstOrNull()?.takeIf { it.isNotBlank() } ?: "Imported")
     UploadState.TRIAL -> "🧪 Kept for comparison"
-    UploadState.FAILED -> failedLine(this, null)
+    UploadState.FAILED -> failedLine(this, report?.why)
     UploadState.HELD -> "⌚ Waiting for your watch's copy of this run"
     UploadState.BACKUP -> "📱 Kept on the phone: your watch's run went instead"
 }

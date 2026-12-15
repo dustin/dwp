@@ -27,6 +27,7 @@ module FX.Store
   , listPeople
   , uploadGpx
   , retryUploads
+  , retryFailed
   , applyCommand
   , resync
   , linkedRiders
@@ -99,6 +100,9 @@ data Store :: Effect where
   UploadGpx :: Text -> Store m (Maybe ByteString)
   -- | Failed uploads whose try is due, queued again for the bot (once).
   RetryUploads :: UTCTime -> Store m [UploadRow]
+  -- | Failed uploads queued again by hand: the one an id names, or every
+  -- one not being tried again.
+  RetryFailed :: Maybe Text -> Store m (Check [UploadRow])
   ApplyCommand :: BotCommand -> UTCTime -> Store m (Check (Value, [Change]))
   -- | Everything still open, for the bot to hear again.
   Resync :: Store m [Change]

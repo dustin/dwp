@@ -109,6 +109,7 @@ routes token =
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
   , (GET, "/backend/devices", bearer token >> devicesGet)
+  , (POST, "/backend/uploads/retry", bearer token >> retryPost)
   , (POST, "/backend/live/replay", bearer token >> replayPost)
   ]
 
@@ -330,6 +331,16 @@ gpxGet = do
       status status200
       setHeader "Content-Type" "application/gpx+xml"
       raw (LBS.fromStrict bytes)
+
+-- | Queue a failed upload again for the bot, by hand: every one that has
+-- failed with no try coming, or the one @id@ names. For asking after a fix
+-- of ours, once the schedule has run out or never applied (dwp #84).
+retryPost :: Api es => Action es ()
+retryPost = do
+  uid <- queryParamMaybe "id"
+  us <- orRefuse (retryFailed uid)
+  lift (mapM_ (tell . UploadChanged) us)
+  json (object ["uploads" .= map UploadView us])
 
 devicesGet :: Api es => Action es ()
 devicesGet = do

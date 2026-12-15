@@ -31,6 +31,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import xml.etree.ElementTree as ET
 
 DB_DIR = os.path.dirname(os.path.abspath(__file__))
 DWP_DB_DIR = os.environ.get("DWP_DB") or os.path.expanduser("~/.config/duckq/dwp")
@@ -91,10 +92,15 @@ def main(argv=None):
         t0 = time.monotonic()
         try:
             gpx_filter.main([args.gpx, "-o", csv_path])
-        # One line for a file that can't be imported at all, so the bot can
-        # tell it from a failure of ours (it won't try such a file again).
+        # One line for a file that can't be imported at all -- not XML, or
+        # nothing in it with a timestamp -- so the bot knows not to try it
+        # again (dwp #84). Anything else is a failure of ours (a full disk,
+        # a bug in the filter) and may well work next time, so it is left to
+        # say what it is.
         except (Exception, SystemExit) as e:
-            die(f"the file can't be imported: {e}")
+            if isinstance(e, (SystemExit, ET.ParseError)):
+                die(f"the file can't be imported: {e}")
+            die(f"the filter broke: {e}")
         t1 = time.monotonic()
         # import.sql reads these with getenv(); import_sql fills them in.
         env = dict(os.environ, DWP_CSV=csv_path, DWP_GPX=args.gpx, DWP_FOIL=args.foil,

@@ -83,6 +83,7 @@ passes `/backend`. Only for data too big or too bulky for MQTT messages.
 | `GET /backend/uploads/<id>/gpx` | bot import | the GPX file |
 | `GET /backend/devices?days=N` | bot `!people` | `{devices: [...]}`, devices with events or changes in the last N days |
 | `POST /backend/live/replay` | `dwp-live-replay` | `{last}`; replay batches into the live feed |
+| `POST /backend/uploads/retry[?id=<uuid>]` | a person | `{uploads: [...]}`: failed uploads with no try coming, queued again for the bot — the one `id` names, or all of them. For asking after a fix of ours, once the schedule has run out or never applied (dwp #84). 400 when none is waiting |
 
 ## MQTT: the bot
 
@@ -97,8 +98,9 @@ receiver treats a repeated id as done.
 
 State messages: each carries the whole item as it now stands, so a repeat
 or a late one settles the same way, and the bot never asks. At startup,
-and on the bot's `hello`, dwp-api sends everything still open again (open claims, uploads not done or
-with gear pending, exports not finished). Shapes are in `api/src/API/Bus.hs`.
+and on the bot's `hello`, dwp-api sends everything still open again (open claims,
+uploads not done, with gear pending or stuck, exports not finished). Shapes are in
+`api/src/API/Bus.hs`.
 
 | Kind | Body | Bot does |
 |------|------|----------|
@@ -124,9 +126,13 @@ A phone upload whose import failed is tried again by dwp-api every 60s while
 its try is due (dwp #84): after each failure but the last, at +15m, +30m, +1h,
 +2h, +4h, +8h, so a seventh failure ends it. Each try goes back to `queued`
 with `tries` one greater and the GPX kept, so the bot imports it again. A
-report the bot marks `"final": true` — a file with nothing to import in it —
-gets no more tries. Once out, the upload stands `failed` with `stuck: true`,
-the apps say so ("❌ Needs a look"), and the bot posts once in the main room.
+report the bot marks `"final": true` — a file with nothing to import in it, or
+a foil that names none or several — gets no more tries. Once out, the upload
+stands `failed` with `stuck: true`, the apps say so ("❌ Needs a look"), the bot
+posts once in the main room, and it is sent again on the bot's `hello` so a bot
+that was away still says so. A failed upload with no try coming is queued again
+by a gear change (`POST /app/uploads/gear`): the rider may have fixed the very
+foil or board the import refused.
 
 The bot's only HTTP left is on demand, never polling: `GET
 /backend/uploads/<id>/gpx` for an import, and `GET /backend/devices` for

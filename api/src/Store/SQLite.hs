@@ -55,6 +55,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
     Events.devices c (hstIso <$> since)
   UploadGpx uid -> reading db \c -> Uploads.uploadGpx c uid
   RetryUploads now -> writing db \c -> Uploads.requeueDue c now
+  RetryFailed mid -> writing db \c -> Uploads.requeueFailed c mid
   ApplyCommand cmd now -> transaction db \c -> Commands.applyCommand c cmd now
   Resync -> reading db Commands.resync
   LinkedRiders -> reading db Events.linkedRiders

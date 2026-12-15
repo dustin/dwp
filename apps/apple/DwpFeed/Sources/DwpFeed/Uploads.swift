@@ -269,8 +269,9 @@ public struct UploadLog: Codable, Sendable {
     }
 
     /// What the server said. A state never goes backwards (a late reply to
-    /// an earlier ask can't undo a later one), except that a failed upload
-    /// the server is trying again moves on to whatever it says next.
+    /// an earlier ask can't undo a later one), except out of failed: an
+    /// import can be tried again, so a failed upload takes whatever the
+    /// server says about it next.
     public mutating func heard(_ s: UploadStatus, now: Date = Date()) {
         guard let i = uploads.firstIndex(where: { $0.id == s.id }) else { return }
         if let p = s.gearPending {
@@ -282,13 +283,14 @@ public struct UploadLog: Codable, Sendable {
             }
         }
         let promoted = uploads[i].state == .trial && s.state != .trial && Self.rank(s.state) > 0
-        // A failed one hears of a try, whether one is coming or it has tried
-        // enough: that stands, and it's told again how it ends (dwp #84).
-        // The server always says stuck, so only news counts: hearing the
-        // same failure again (a gear change's reply) tells no one twice.
-        let retrying = Self.retrying(uploads[i])
-            || (uploads[i].state == .failed && s.state == .failed
-                && (s.retryAt != nil || (s.stuck == true && uploads[i].stuck != true)))
+        // A failed one may be tried again, on a schedule or because its gear
+        // changed (dwp #84), so what the server says next stands and the
+        // upload is told again how it ends. The server always says stuck, so
+        // only news counts: hearing the same failure again (a gear change's
+        // reply) tells no one twice.
+        let retrying = uploads[i].state == .failed
+            && (s.state != .failed || s.retryAt != uploads[i].retryAt
+                || (s.stuck == true && uploads[i].stuck != true))
         guard promoted || retrying || Self.rank(s.state) > Self.rank(uploads[i].state) else { return }
         uploads[i].state = s.state
         uploads[i].report = s.report ?? uploads[i].report

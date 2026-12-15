@@ -206,6 +206,23 @@ class RecordingTest {
     }
 
     @Test
+    fun aChangedGearTriesAFailureAgain() {
+        val log = UploadLog().accept(Upload("a", "x.gpx", "nobody", created = t0))
+            // The import named a foil to nobody: final, so no try is coming.
+            .heard(UploadStatus("a", UploadState.FAILED, UploadReport(why = "no such foil"), stuck = false), t0)
+        assertTrue(log.waiting.isEmpty())
+        assertTrue(log["a"]!!.settled)
+        // The rider changed the foil and the server is trying it again, so the
+        // upload takes it and is told how this one ends (dwp #84).
+        val next = log.heard(UploadStatus("a", UploadState.QUEUED), t0)
+        assertEquals(UploadState.QUEUED, next["a"]!!.state)
+        assertEquals(listOf("a"), next.waiting.map { it.id })
+        assertFalse(next["a"]!!.told)
+        assertFalse(next["a"]!!.settled)
+        assertEquals(UploadState.DONE, next.heard(UploadStatus("a", UploadState.DONE), t0)["a"]!!.state)
+    }
+
+    @Test
     fun gearFromRunsCsv() {
         val csv = "ts,foil,board,distance_km\n" +
             "100,\"Axis, Spitfire 1180\",Kalama 105,10\n" +

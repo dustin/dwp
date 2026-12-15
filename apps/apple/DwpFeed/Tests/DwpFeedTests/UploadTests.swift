@@ -102,6 +102,24 @@ final class UploadTests: XCTestCase {
         XCTAssertTrue(log.untold.map(\.id).contains("a"))
     }
 
+    func testAChangedGearTriesAFailureAgain() {
+        var log = UploadLog()
+        log.accept(Upload(id: "a", fileName: "run.gpx", foil: "nobody", board: nil, summary: nil))
+        // The import named a foil to nobody: final, so no try is coming.
+        log.heard(UploadStatus(id: "a", state: .failed, report: UploadReport(why: "no such foil"), stuck: false))
+        XCTAssertTrue(log.waiting.isEmpty)
+        XCTAssertTrue(log["a"]!.settled)
+        // The rider changed the foil and the server is trying it again, so
+        // the upload takes it and is told how this one ends (dwp #84).
+        log.heard(UploadStatus(id: "a", state: .queued))
+        XCTAssertEqual(log["a"]?.state, .queued)
+        XCTAssertEqual(log.waiting.map(\.id), ["a"])
+        XCTAssertFalse(log["a"]!.told)
+        XCTAssertFalse(log["a"]!.settled)
+        log.heard(UploadStatus(id: "a", state: .done))
+        XCTAssertEqual(log["a"]?.state, .done)
+    }
+
     func testAFailureNothingWillChange() {
         var log = UploadLog()
         log.accept(Upload(id: "a", fileName: "run.gpx", foil: "585", board: nil, summary: nil))
@@ -119,6 +137,7 @@ final class UploadTests: XCTestCase {
         log.told("b")
         log.heard(UploadStatus(id: "a", state: .failed, report: UploadReport(why: "no trackpoints"), stuck: false))
         log.heard(UploadStatus(id: "b", state: .failed, report: UploadReport(why: "it broke"), stuck: true))
+        log.heard(UploadStatus(id: "b", state: .failed, report: UploadReport(why: "it broke"), stuck: false))
         XCTAssertTrue(log.untold.isEmpty)
     }
 

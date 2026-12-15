@@ -358,8 +358,9 @@ struct RecentRuns: View {
         case .trial: return "🧪 Kept for comparison"
         case .failed:
             // a try of this one is coming, or it has tried enough (dwp #84)
-            if u.retryAt != nil { return "⏳ Will try again" }
-            if u.stuck == true { return "❌ Needs a look" }
+            let end = u.report?.why.map { ": " + $0 } ?? ""
+            if u.retryAt != nil { return "⏳ Will try again\(end)" }
+            if u.stuck == true { return "❌ Needs a look\(end)" }
             return "❌ " + (u.report?.why ?? "Failed")
         case .held, .backup: return "📱 Phone's copy"  // phone-only states; never on the watch
         }

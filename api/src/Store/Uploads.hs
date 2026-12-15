@@ -10,18 +10,20 @@ module Store.Uploads
   , uploadGpx
   , openUploads
   , requeueDue
+  , requeueFailed
   ) where
 
 import           API.Check
 import           API.Time             (hstIso, isoUtc)
 import           API.Types            (Device, Rider)
 import           API.Uploads
+import           Control.Monad         (when)
 import           Data.Aeson           (Value (..))
 import qualified Data.Aeson           as A
 import           Data.ByteString      (ByteString)
 import qualified Data.ByteString.Lazy as LBS
 import           Data.Foldable         (for_)
-import           Data.Maybe           (catMaybes, fromMaybe)
+import           Data.Maybe           (catMaybes, fromMaybe, isJust)
 import           Data.Text            (Text)
 import qualified Data.Text            as T
 import qualified Data.Text.Encoding   as TE
@@ -61,7 +63,10 @@ acceptUpload c who uid req now = do
 
 -- | New foil and board from a device of the upload's rider. Queued: the
 -- bot takes the gear as it is then. Importing or done: it waits to be put
--- on the run. Failed: nothing to do.
+-- on the run. Failed with a try coming: nothing to do, it will take the new
+-- gear with it. Failed with no try coming: queued again, since the rider
+-- may have changed the very gear the import refused, and a foil named to
+-- nobody is the commonest refusal there is (dwp #84).
 setGear :: Conn -> Device -> GearReq -> IO (Check UploadRow)
 setGear c who g = do
   rider <- riderOf c who
@@ -72,6 +77,9 @@ setGear c who g = do
           <> (if u.state `elem` [Queued, Importing, Done] then "gear_done" else "gear_seq + 1")
           <> ", gear_error = NULL WHERE id = ?")
         [toField g.foil, toField g.board, toField g.id]
+      when (u.state == Failed && u.retryAt == Nothing) $ execute c
+        "UPDATE uploads SET state = 'queued', tries = tries + 1, retry_at = NULL, stuck = 0 WHERE id = ?"
+        [toField g.id]
       orMissing <$> uploadRow c g.id
     _ -> pure (refuse "no such upload")
 
@@ -146,11 +154,14 @@ uploadsOf c who rider n = map rowOf <$> query c
 uploadGpx :: Conn -> Text -> IO (Maybe ByteString)
 uploadGpx c uid = (>>= col "gpx") <$> queryOne c "SELECT gpx FROM uploads WHERE id = ?" [toField uid]
 
--- | Uploads the bot still has to act on: not yet imported, or with gear
--- to put on the run. For the resync.
+-- | Uploads the bot still has to act on: not yet imported, with gear to put
+-- on the run, or out of tries and so to be handed to a person (a bot that
+-- was away when one got stuck has not said anything about it yet). For the
+-- resync.
 openUploads :: Conn -> IO [UploadRow]
 openUploads c = map rowOf <$> query c
-  (selectRow <> " WHERE state IN ('queued', 'importing') OR (state = 'done' AND gear_seq > gear_done) ORDER BY received") []
+  (selectRow <> " WHERE state IN ('queued', 'importing') OR (state = 'done' AND gear_seq > gear_done)"
+    <> " OR (state = 'failed' AND stuck) ORDER BY received") []
 
 -- | Failed uploads whose try is due, queued again for the bot, and
 -- returned as they now are. One transaction, so a tick that runs twice
@@ -164,8 +175,31 @@ requeueDue c now = do
     "UPDATE uploads SET state = 'queued', tries = tries + 1, retry_at = NULL WHERE id = ?" [toField r.id]
   catMaybes <$> mapM (uploadRow c . (.id)) due
   where
-    -- both are HST ISO text, so the strings order as the times do
+    -- The ORDER BY works on the stored text, which is one fixed format and
+    -- so orders as the times do; the comparison reads it back, since `now`
+    -- is a time and not text.
     isDue t r = maybe True (<= t) (isoUtc =<< r.retryAt)
+
+-- | Queue failed uploads again for the bot by hand: @Just uid@ for the one
+-- with that id, Nothing for every one that has failed and is not being
+-- tried again. For a person to ask after a fix of ours (dwp #84); the
+-- schedule is 'requeueDue'. Stuck ones are fair game -- someone has looked
+-- and is asking -- but the GPX has to still be there, which is what tells a
+-- real upload from one of the old trial builds, kept failed and never
+-- imported.
+requeueFailed :: Conn -> Maybe Text -> IO (Check [UploadRow])
+requeueFailed c mid = do
+  due <- map rowOf <$> query c
+    (selectRow <> " WHERE state = 'failed' AND retry_at IS NULL AND gpx IS NOT NULL"
+      <> (if isJust mid then " AND id = ?" else "") <> " ORDER BY received")
+    (maybe [] (\uid -> [toField uid]) mid)
+  case due of
+    [] -> pure (refuse "no failed upload with its GPX to try again")
+    _ -> do
+      for_ due \r -> execute c
+        "UPDATE uploads SET state = 'queued', tries = tries + 1, retry_at = NULL, stuck = 0 WHERE id = ?"
+        [toField r.id]
+      Right . catMaybes <$> mapM (uploadRow c . (.id)) due
 
 -- | Every column but the GPX.
 selectRow :: Text
