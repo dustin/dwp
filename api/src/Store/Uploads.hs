@@ -300,7 +300,7 @@ settleOld c now = do
   failed <- map rowOf <$> query c (selectRow <> " WHERE state = 'failed'") []
   copies <- map rowOf <$> query c (selectRow <> " WHERE state = 'done' AND received < ? ORDER BY received") [toField copiesBefore]
   for_ failed \u -> case copyOf u copies of
-    Just d -> execute c "UPDATE uploads SET state = 'done', finished = ?, report = ? WHERE id = ?"
+    Just d -> execute c "UPDATE uploads SET state = 'done', finished = ?, report = ?, retry_at = NULL, stuck = 0 WHERE id = ?"
       [toField (hstIso now), toField (jsonText (sameRunAs d.id d.report)), toField u.id]
     Nothing | not (finalReport u.report) && not u.stuck && u.retryAt == Nothing -> execute c
       "UPDATE uploads SET retry_at = ? WHERE id = ? AND gpx IS NOT NULL" [toField (hstIso now), toField u.id]
