@@ -89,7 +89,8 @@ tables =
   , "  refused TEXT,                          -- a claim that was turned down"
   , "  vouched_by TEXT,                       -- the phone that said this is its watch; links follow it"
   , "  claimed TEXT,                          -- when the claim came in; it expires after CLAIM_TTL"
-  , "  why TEXT                               -- why refused: \"not approved\", \"expired\""
+  , "  why TEXT,                              -- why refused: \"not approved\", \"expired\""
+  , "  quiet INTEGER NOT NULL DEFAULT 0       -- 1: its group's news notifies only as a guest's would (!quiet)"
   , ");"
   , "CREATE TABLE IF NOT EXISTS uploads(      -- GPX files from the phone app"
   , "  id TEXT PRIMARY KEY,                   -- the app's UUID, so a resend finds the first"
@@ -213,5 +214,5 @@ added =
                 , ("tries", "INTEGER NOT NULL DEFAULT 1"), ("retry_at", "TEXT"), ("stuck", "INTEGER NOT NULL DEFAULT 0")])
   , ("live_sessions", [("replay_of", "TEXT"), ("replay_started", "REAL"), ("foil", "TEXT"), ("board", "TEXT"), ("dest", "TEXT"), ("dest_lat", "REAL"), ("dest_lon", "REAL"), ("dest_seq", "INTEGER"), ("dest_at", "REAL"), ("escort", "TEXT"), ("escort_label", "TEXT"), ("escort_for", "TEXT"), ("went", "INTEGER")])
   , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")])
-  , ("devices", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT")])
+  , ("devices", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT"), ("quiet", "INTEGER NOT NULL DEFAULT 0")])
   ]

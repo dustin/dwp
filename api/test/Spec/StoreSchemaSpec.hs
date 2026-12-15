@@ -62,7 +62,7 @@ spec = do
       ["id", "device", "seq", "ts", "received", "cmd", "run", "at", "score"]
     columns db "devices" `shouldReturn`
       ["device", "hidden", "note", "changed", "rider", "claim"
-      , "refused", "vouched_by", "claimed", "why"]
+      , "refused", "vouched_by", "claimed", "why", "quiet"]
     -- the old table is gone, not left standing beside the new one
     columns db "people" `shouldReturn` []
     -- and what was in it came along
@@ -86,6 +86,6 @@ spec = do
     reading db migrate
     columns db "devices" `shouldReturn`
       [ "device", "hidden", "note", "changed", "rider", "claim"
-      , "refused", "vouched_by", "claimed", "why" ]
+      , "refused", "vouched_by", "claimed", "why", "quiet" ]
     columns db "people" `shouldReturn` []
     column db "devices" "device" `shouldReturn` ([] :: [Text])

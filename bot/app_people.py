@@ -9,6 +9,9 @@ device to a rider, hiding one from the public counts.
     !refuse <device>             turn down the name it claimed
     !hide <device> [note]        leave it out of the counts everyone sees
     !unhide <device>
+    !quiet <device>              its rider's runs and plans notify only people
+                                 who get guests' (for test riders)
+    !unquiet <device>
     !forget <device>             start the device again: no name, claim
                                  or notifications (its events stay)
 
@@ -33,9 +36,10 @@ import urllib.request
 from datetime import datetime, timedelta
 
 API = os.environ.get("DWP_API", "https://api.downwind.pro").rstrip("/")
-ACTIONS = {"!link": "link", "!unlink": "unlink", "!refuse": "refuse", "!hide": "hide", "!unhide": "unhide", "!forget": "forget"}
+ACTIONS = {"!link": "link", "!unlink": "unlink", "!refuse": "refuse", "!hide": "hide", "!unhide": "unhide", "!quiet": "quiet", "!unquiet": "unquiet", "!forget": "forget"}
 USAGE = {"link": "!link <device> <rider>", "unlink": "!unlink <device>", "refuse": "!refuse <device>",
          "hide": "!hide <device> [note]", "unhide": "!unhide <device>",
+         "quiet": "!quiet <device>", "unquiet": "!unquiet <device>",
          "forget": "!forget <device>"}
 
 
@@ -76,6 +80,8 @@ def describe(p):
         bits.append(f"\"{p['refused']}\" refused")
     if p.get("hidden"):
         bits.append("hidden")
+    if p.get("quiet"):
+        bits.append("quiet")
     if p.get("n") is not None:
         bits.append(f"{p['n']} events" + (f", last {p['last'][5:16].replace('T', ' ')}" if p.get("last") else ""))
     if p.get("runs"):
@@ -113,6 +119,7 @@ def change_text(cmd, words, riders, send, reply):
         body["note"] = " ".join(words[1:])
     done = {"link": f"now {body.get('rider')}", "unlink": "unlinked", "refuse": "claim refused",
             "hide": "hidden from the counts", "unhide": "counted again",
+            "quiet": "quiet: notifies like a guest", "unquiet": "notifies as usual",
             "forget": "forgotten"}[action]
 
     def answered(r):

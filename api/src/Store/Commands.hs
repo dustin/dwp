@@ -46,7 +46,7 @@ applyCommand c cmd now = case cmd.kind of
     -- a missing or non-text field is ""
     text k = fromMaybe "" (field k o >>= asText)
     blank who = DeviceRow
-      { device = who, first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, note = Nothing, rider = Nothing
+      { device = who, first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, quiet = 0, note = Nothing, rider = Nothing
       , claim = Nothing, refused = Nothing, vouchedBy = Nothing, claimed = Nothing, why = Nothing, changed = Nothing }
     done :: Text -> Text -> Change -> (Value, [Change])
     done k i ch = (object [K.fromText k .= i], [ch])

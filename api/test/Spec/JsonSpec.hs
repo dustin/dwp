@@ -127,7 +127,7 @@ spec = do
     toJSON (Changed (MsgId "m1") (DeviceChanged device)) `shouldBe` object
       [ "id" .= ("m1" :: Text), "device" .= object
         [ "device" .= ("abcd" :: Text), "first" .= Null, "last" .= Null, "n" .= (0 :: Int), "runs" .= Null, "hidden" .= (0 :: Int)
-        , "note" .= Null, "rider" .= Null, "claim" .= ("walter" :: Text), "refused" .= Null, "vouched_by" .= ("ef01" :: Text)
+        , "quiet" .= (0 :: Int), "note" .= Null, "rider" .= Null, "claim" .= ("walter" :: Text), "refused" .= Null, "vouched_by" .= ("ef01" :: Text)
         , "claimed" .= Null, "why" .= Null, "changed" .= Null ] ]
 
   it "sends a live point as an array" do
@@ -148,6 +148,6 @@ spec = do
       , finished = Just (Timestamp 20), push = Nothing, url = Just "https://x", expires = Just (Timestamp 200)
       , runs = Nothing, size = Nothing, why = Nothing, notified = False }
     device = DeviceRow
-      { device = Device "abcd", first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, note = Nothing
+      { device = Device "abcd", first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, quiet = 0, note = Nothing
       , rider = Nothing, claim = Just "walter", refused = Nothing, vouchedBy = Just (Device "ef01"), claimed = Nothing
       , why = Nothing, changed = Nothing }

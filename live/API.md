@@ -118,7 +118,7 @@ item's new state message.
 
 | Kind | Body |
 |------|------|
-| `devices` | `{id, device (4+ chars of the hash), action: link|unlink|hide|unhide|refuse|forget, rider?, note?}` |
+| `devices` | `{id, device (4+ chars of the hash), action: link|unlink|hide|unhide|quiet|unquiet|refuse|forget, rider?, note?}`; `quiet`: the device's group (its rider's devices, or its phone and that phone's watches) notifies only devices with `guests` on, as an unlinked device does |
 | `upload` | `{id, upload, state: importing|done|failed, report?}` or `{id, upload, gear: seq, why?}`; a `failed` report may say `"final": true` when the file itself is at fault |
 | `export` | `{id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}` |
 | `hello` | `{id}`: sent by the bot on every connect; dwp-api sends everything still open again, as at its startup. The broker's session only holds what came after the bot's first subscribe, so this covers a bot that was never (or no longer) subscribed. |

@@ -243,6 +243,15 @@ spec = do
     [(p.hidden, p.note) | p <- listed, p.device == phone] `shouldBe` [(1, Just "a note")]
     length listed `shouldBe` 2
     reading db (`devices` Just "2026-12-02") `shouldReturn` []
+
+  it "quiets a device and lets it speak again" do
+    db <- newDb
+    _ <- send db phone [ev 1 "going" run10 [at' "10:30"]] []
+    admin db "aaaaaa" Quiet Nothing `shouldReturn` Right phone
+    quiet db `shouldReturn` [1]
+    admin db "aaaaaa" Unquiet Nothing `shouldReturn` Right phone
+    quiet db `shouldReturn` [0]
   where
+    quiet db = (\ps -> [p.quiet | p <- ps, p.device == phone]) <$> reading db (`devices` Nothing)
     startedAt :: Int -> Int -> Timestamp
     startedAt h m = Timestamp (realToFrac (utcTimeToPOSIXSeconds (UTCTime (fromGregorian 2026 12 1) (fromIntegral ((h + 10) * 3600 + m * 60)))))

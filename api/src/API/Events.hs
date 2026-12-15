@@ -266,6 +266,7 @@ data DeviceRow = DeviceRow
   , n         :: Int
   , runs      :: Maybe Text
   , hidden    :: Int
+  , quiet     :: Int
   , note      :: Maybe Text
   , rider     :: Maybe Rider
   , claim     :: Maybe Text
@@ -280,17 +281,17 @@ data DeviceRow = DeviceRow
 instance ToJSON DeviceRow where
   toJSON p = object
     [ "device" .= p.device, "first" .= p.first, "last" .= p.last, "n" .= p.n, "runs" .= p.runs
-    , "hidden" .= p.hidden, "note" .= p.note, "rider" .= p.rider, "claim" .= p.claim, "refused" .= p.refused
+    , "hidden" .= p.hidden, "quiet" .= p.quiet, "note" .= p.note, "rider" .= p.rider, "claim" .= p.claim, "refused" .= p.refused
     , "vouched_by" .= p.vouchedBy, "claimed" .= p.claimed, "why" .= p.why, "changed" .= p.changed ]
 
 -- | What a room admin can do to a device (the bot's devices command).
-data PeopleAction = Hide | Unhide | Link | Unlink | Refuse | Forget
+data PeopleAction = Hide | Unhide | Quiet | Unquiet | Link | Unlink | Refuse | Forget
   deriving stock (Eq, Show, Enum, Bounded)
 
 parseAction :: Maybe Value -> Check PeopleAction
-parseAction v = orRefuse "action is one of hide, unhide, link, unlink, refuse, forget" (v >>= asText >>= (`lookup` names))
+parseAction v = orRefuse "action is one of hide, unhide, quiet, unquiet, link, unlink, refuse, forget" (v >>= asText >>= (`lookup` names))
   where
-    names = [("hide", Hide), ("unhide", Unhide), ("link", Link), ("unlink", Unlink), ("refuse", Refuse), ("forget", Forget)]
+    names = [("hide", Hide), ("unhide", Unhide), ("quiet", Quiet), ("unquiet", Unquiet), ("link", Link), ("unlink", Unlink), ("refuse", Refuse), ("forget", Forget)]
 
 tshow :: Show a => a -> Text
 tshow = T.pack . show

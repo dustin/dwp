@@ -243,6 +243,8 @@ change c prefix action rider note now
     sets = case action of
       Hide -> Just ("hidden = 1", [])
       Unhide -> Just ("hidden = 0", [])
+      Quiet -> Just ("quiet = 1", [])
+      Unquiet -> Just ("quiet = 0", [])
       Link -> Just ("rider = ?, claim = NULL, refused = NULL, why = NULL", [toField rider])
       Unlink -> Just ("rider = NULL", [])
       Refuse -> Just ("refused = coalesce(claim, refused), claim = NULL, why = 'not approved'", [])
@@ -273,7 +275,7 @@ devices c since = filter recent . map deviceRowOf <$> query c
   \ group_concat(DISTINCT run) AS runs FROM events GROUP BY device),\
   \ everyone AS (SELECT device FROM ev UNION SELECT device FROM devices)\
   \ SELECT x.device, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,\
-  \ coalesce(p.hidden, 0) AS hidden, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.claimed, p.why,\
+  \ coalesce(p.hidden, 0) AS hidden, coalesce(p.quiet, 0) AS quiet, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.claimed, p.why,\
   \ p.changed\
   \ FROM everyone x LEFT JOIN ev USING (device) LEFT JOIN devices p USING (device)\
   \ ORDER BY coalesce(ev.last, p.changed) DESC" []
@@ -293,6 +295,7 @@ deviceRowOf r =
     , n = col "n" r
     , runs = col "runs" r
     , hidden = col "hidden" r
+    , quiet = col "quiet" r
     , note = col "note" r
     , rider = Rider <$> col "rider" r
     , claim = col "claim" r

@@ -97,6 +97,17 @@ asksOf c devices = do
 -- Marks nothing.
 pushDue :: Conn -> Timestamp -> IO [Notice]
 pushDue c now = concat <$> sequence [runs c now, said c now, heading c now, nearlyThere c now, plans c now]
+  >>= traverse (hush c)
+
+-- | Mark a notice quiet when any device in its subject's group is quiet
+-- (!quiet): a test rider's news then goes only where a guest's would.
+hush :: Conn -> Notice -> IO Notice
+hush c n = do
+  devices <- group c whose
+  q <- exists c ("SELECT 1 FROM devices WHERE quiet AND device IN (" <> marks devices <> ")") (map toField devices)
+  pure n {quiet = q}
+  where
+    (_, whose, _) = subject n.about
 
 -- | Started and ended. A rider who starts again within 'restart' of their
 -- last session ending is carrying on: no second started, and the first
@@ -121,7 +132,7 @@ runs c now = do
         "SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND replay_of IS NULL AND started < ?\
         \ AND coalesce(ended, last, started) >= ?"
         [toField s.rider, toField s.id, toField s.started, toField (later (negate restart) s.started)]
-      pure [Notice s.id "started" s.started (carries || stale s.started) (Started s)]
+      pure [Notice s.id "started" s.started (carries || stale s.started) (Started s) False]
     ended s = case endOf s of
       Just end | now >= later (if replay s then 0 else restart) end -> do
         carried <- if replay s then pure False else exists c
@@ -129,7 +140,7 @@ runs c now = do
           [toField s.rider, toField s.id, toField s.started, toField (later restart end)]
         let skip = carried || stale end
         about <- if skip then pure (Ended s s.started) else Ended <$> withPoints c s <*> chainStart c s
-        pure [Notice s.id "ended" end skip about]
+        pure [Notice s.id "ended" end skip about False]
       -- still going, or waiting to see whether it carries on
       _ -> pure []
     -- the app ended it, or it went quiet
@@ -167,7 +178,7 @@ said c now = do
           \ ORDER BY t DESC LIMIT 1) WHERE urgent"
           [toField s.id, toField m.t, toField m.t, toField m.id]
         s' <- if not skip && m.urgent then withPoints c s else pure s
-        pure [Notice s.id ("message:" <> m.id) m.received skip (Said s' m after)]
+        pure [Notice s.id ("message:" <> m.id) m.received skip (Said s' m after) False]
         where
           skip = isJust s.replay || m.received < later (negate late) now
       where
@@ -184,7 +195,7 @@ heading c now = do
   where
     each s = do
       s' <- if skip then pure s else withPoints c s
-      pure (Notice s.id ("destination:" <> maybe "" tshow s.destSeq) at skip (Heading s'))
+      pure (Notice s.id ("destination:" <> maybe "" tshow s.destSeq) at skip (Heading s') False)
       where
         at = fromMaybe s.started s.destAt
         skip = isJust s.ended || at < later (negate late) now
@@ -215,7 +226,7 @@ nearlyThere c now = do
             _ -> pure []
     notice s quick mins n = do
       done <- exists c "SELECT 1 FROM push_sent WHERE session = ? AND kind = ?" [toField s.id, toField kind]
-      pure [Notice s.id kind now False (Arriving s n (Eta quick.km quick.kmh (Just mins)) today) | mins <= n, not done]
+      pure [Notice s.id kind now False (Arriving s n (Eta quick.km quick.kmh (Just mins)) today) False | mins <= n, not done]
       where
         kind = "arriving:" <> tshow (fromMaybe 0 s.destSeq) <> ":" <> tshow n
 
@@ -254,7 +265,7 @@ plans c now = do
         noticeFor received was = do
           also <- if going && not skip then alsoGoing c run rider device else pure Nothing
           pure [ Notice sid kind received skip
-                   (Plan PlanNote {rider, device, run, going, clock = fromMaybe "" at, moved = going && isJust was, also}) ]
+                   (Plan PlanNote {rider, device, run, going, clock = fromMaybe "" at, moved = going && isJust was, also}) False ]
           where
             at = if going then col "at" e else was
             -- the same plan again from another device, or nothing to take back

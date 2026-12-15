@@ -14,6 +14,7 @@ module Push.Notice
   , PushDevice (..)
   , AskRow (..)
   , wants
+  , subject
     -- * What it says
   , Alert (..)
   , alert
@@ -89,6 +90,7 @@ data Notice = Notice
   , at      :: Timestamp -- ^ when it happened
   , skip    :: Bool
   , about   :: About
+  , quiet   :: Bool -- ^ whose news it is is quiet (!quiet): it goes out as a guest's would
   }
 
 data About
@@ -142,7 +144,8 @@ data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired ::
 -- | Whether a device asked for this: never the
 -- rider's own; help (and the message after it) reaches everyone with help
 -- on; an arriving goes to who asked about that rider by name; the rest by
--- the device's switches, riders, replays and guests.
+-- the device's switches, riders, replays and guests (a quiet rider's news
+-- counts as a guest's).
 wants :: Notice -> PushDevice -> Bool
 wants n d
   | d.own == Just rider || d.device == whose = False
@@ -150,7 +153,7 @@ wants n d
   | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks && (not replay || d.replays)
   | not switched || urgent = False
   | replay && not d.replays = False
-  | not replay && rider == guestName whose = d.guests
+  | not replay && (n.quiet || rider == guestName whose) = d.guests
   | otherwise = maybe True (rider `elem`) d.riders
   where
     (rider, whose, replay) = subject n.about

@@ -237,6 +237,8 @@ HELP_PEOPLE = [
     ("!refuse 2924ab", "turn down the name it claimed"),
     ("!hide 2924ab app review", "leave it out of what everyone else sees (it still sees its own)"),
     ("!unhide 2924ab", "count it again"),
+    ("!quiet 2924ab", "its rider's runs and plans notify only people who get guests' (test riders); the whole rider or phone+watch"),
+    ("!unquiet 2924ab", "notify as usual again"),
     ("!forget 2924ab", "start that device again: no name, claim or notifications (its events stay)"),
     ("(a reply to a 📱 request) walter", "link that device to Walter; \"new <name>\" adds a new rider (after a ✅ on my ➕ question); ✅ takes the name asked for; 👎 refuses"),
 ]
