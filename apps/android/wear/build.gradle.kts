@@ -14,8 +14,10 @@ android {
     defaultConfig {
         applicationId = "pro.downwind.app"
         minSdk = 30
-        // Wear OS 5. Play's floor for watch apps trails the phone's.
-        targetSdk = 35
+        // Wear OS 4. Not 35 yet: Wear Compose 1.4.0 reads the reduce_motion setting,
+        // which Android refuses to apps targeting 35 (crash at launch, 2026-12-15).
+        // Play takes 34 for watch apps.
+        targetSdk = 34
         // CI's run number, so each build installs over the last; ×10 + 2 because the
         // phone app's builds share the Play app and every build there needs its own code.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt() * 10 + 2
