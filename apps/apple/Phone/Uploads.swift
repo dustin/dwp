@@ -35,10 +35,25 @@ final class Uploads: ObservableObject {
         dir = base.appendingPathComponent("uploads", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = base.appendingPathComponent("uploads.json")
-        log = (try? JSONDecoder().decode(UploadLog.self, from: Data(contentsOf: file))) ?? UploadLog()
+        var l = (try? JSONDecoder().decode(UploadLog.self, from: Data(contentsOf: file))) ?? UploadLog()
+        // A new version sends again what the server never took (dwp #84).
+        let d = dir
+        l.revive(version: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") {
+            FileManager.default.fileExists(atPath: d.appendingPathComponent("\($0).gpx").path)
+        }
+        log = l
         NotificationCenter.default.addObserver(forName: Runs.linked, object: nil, queue: .main) { _ in
             Task { @MainActor in Uploads.shared.linked() }
         }
+        save()
+    }
+
+    /// "Try again" on a failed upload: the server tries the same one again
+    /// (dwp #84), sent in the background.
+    func retry(_ id: String) {
+        log.askRetry(id)
+        save()
+        kick()
     }
 
     /// The name was just linked: what waited on it goes now.
@@ -140,7 +155,12 @@ final class Uploads: ObservableObject {
         for u in log.gearUnsent {
             if !(await sendGear(u)) { failed = true }
         }
-        if !log.waiting.isEmpty, !(await ask(log.waiting.map(\.id))) {
+        for u in log.retryUnsent {
+            if !(await sendRetry(u)) { failed = true }
+        }
+        // Failures too: the server tries them again itself (dwp #84).
+        let asked = Array(Set((log.waiting + log.failedOnServer).map(\.id)))
+        if !asked.isEmpty, !(await ask(asked)) {
             failed = true
         }
         tell()
@@ -151,7 +171,7 @@ final class Uploads: ObservableObject {
         if let until = notLinkedUntil, waitingForName, !log.unsent.isEmpty, log.waiting.isEmpty {
             again(after: until.timeIntervalSinceNow + 1)
             scheduleRefresh()
-        } else if !log.unsent.isEmpty || !log.waiting.isEmpty || !log.gearUnsent.isEmpty {
+        } else if !log.unsent.isEmpty || !log.waiting.isEmpty || !log.gearUnsent.isEmpty || !log.retryUnsent.isEmpty {
             again(after: failed ? 60 : 15)
             scheduleRefresh()
         } else if !log.held.isEmpty {
@@ -170,7 +190,8 @@ final class Uploads: ObservableObject {
 
     /// Ask iOS to wake the app to carry on while it's in the background.
     func scheduleRefresh() {
-        guard !log.unsent.isEmpty || !log.waiting.isEmpty || !log.held.isEmpty || !log.gearUnsent.isEmpty else { return }
+        guard !log.unsent.isEmpty || !log.waiting.isEmpty || !log.held.isEmpty || !log.gearUnsent.isEmpty
+                || !log.retryUnsent.isEmpty else { return }
         let req = BGAppRefreshTaskRequest(identifier: Self.refreshTask)
         req.earliestBeginDate = Date(timeIntervalSinceNow: 5 * 60)
         try? BGTaskScheduler.shared.submit(req)
@@ -214,6 +235,33 @@ final class Uploads: ObservableObject {
                 return true
             }
             log.refused(u.id, why: why.prefix(1).uppercased() + String(why.dropFirst()) + ".")
+            return true
+        default:
+            return false
+        }
+    }
+
+    private struct RetryBody: Encodable {
+        var key: String
+        var id: String
+        var gpx: String?
+    }
+
+    /// "Try again" to the server: the same upload, queued at once, with
+    /// this phone's GPX in case the server has none. A server that doesn't
+    /// know it never took it, so it's sent again. false: try again later.
+    private func sendRetry(_ u: Upload) async -> Bool {
+        guard let id = Identity.load() else { return false }
+        let body = RetryBody(key: id.publicKey, id: u.id, gpx: gpx(u.id)?.base64EncodedString())
+        guard let (status, reply) = await post(Self.api.appendingPathComponent("retry"), body, id,
+                                                 timeout: Self.sendTimeout) else { return false }
+        switch status {
+        case 200:
+            guard let r = try? JSONDecoder().decode(Reply.self, from: reply) else { return false }
+            log.retrySent(r.upload)
+            return true
+        case 400:
+            log.retryUnknown(u.id)
             return true
         default:
             return false

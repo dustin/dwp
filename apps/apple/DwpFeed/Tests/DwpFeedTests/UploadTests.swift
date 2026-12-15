@@ -138,6 +138,53 @@ final class UploadTests: XCTestCase {
         XCTAssertEqual(log["a"]?.tries, 2)
     }
 
+    func testTryAgainIsTheSameUpload() {
+        var log = UploadLog()
+        log.accept(Upload(id: "a", fileName: "run.gpx", foil: "585", board: nil, summary: nil))
+        log.heard(UploadStatus(id: "a", state: .failed, report: UploadReport(why: "no such foil"), stuck: false, tries: 1))
+        log.told("a")
+        log.askRetry("a")
+        XCTAssertEqual(log.retryUnsent.map(\.id), ["a"])
+        XCTAssertFalse(log["a"]!.settled)
+        log.retrySent(UploadStatus(id: "a", state: .queued, tries: 2))
+        XCTAssertTrue(log.retryUnsent.isEmpty)
+        XCTAssertEqual(log["a"]?.state, .queued)
+        XCTAssertFalse(log["a"]!.told)
+        // A server that never took it: sent again, the same upload.
+        log.accept(Upload(id: "b", fileName: "b.gpx", foil: "585", board: nil, summary: nil))
+        log.refused("b", why: "Too big.")
+        log.askRetry("b")
+        log.retryUnknown("b")
+        XCTAssertEqual(log.unsent.map(\.id), ["b"])
+    }
+
+    func testANewVersionSendsAgainWhatTheServerNeverTook() {
+        var log = UploadLog()
+        log.accept(Upload(id: "never", fileName: "x.gpx", foil: "585", board: nil, summary: nil))
+        log.refused("never", why: "Too big.")
+        log.accept(Upload(id: "server", fileName: "y.gpx", foil: "585", board: nil, summary: nil))
+        log.heard(UploadStatus(id: "server", state: .failed, report: UploadReport(why: "it broke"), stuck: true, tries: 7))
+        log.accept(Upload(id: "gone", fileName: "z.gpx", foil: "585", board: nil, summary: nil))
+        log.refused("gone", why: "The file is gone from the phone.")
+        XCTAssertEqual(log["never"]?.tries, 0)
+        // Failures the server has are still asked about; one it never took isn't.
+        XCTAssertEqual(log.failedOnServer.map(\.id), ["server"])
+        log.revive(version: "2") { $0 != "gone" }
+        XCTAssertEqual(log.unsent.map(\.id), ["never"])
+        XCTAssertEqual(log["server"]?.state, .failed)
+        XCTAssertEqual(log["gone"]?.state, .failed)
+        // Once a version.
+        log.refused("never", why: "Too big.")
+        log.revive(version: "2") { _ in true }
+        XCTAssertEqual(log["never"]?.state, .failed)
+        // Never pruned: the file waits for a version that can send it.
+        for i in 0..<12 {
+            log.accept(Upload(id: "d\(i)", fileName: "d.gpx", foil: "585", board: nil, summary: nil))
+            log.heard(UploadStatus(id: "d\(i)", state: .done))
+        }
+        XCTAssertFalse(log.prune().contains("never"))
+    }
+
     func testAFailureNothingWillChange() {
         var log = UploadLog()
         log.accept(Upload(id: "a", fileName: "run.gpx", foil: "585", board: nil, summary: nil))

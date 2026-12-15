@@ -51,8 +51,15 @@ final class RunUploads: NSObject, ObservableObject {
         bodies = base.appendingPathComponent("run-bodies", isDirectory: true)
         for d in [dir, bodies] { try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true) }
         file = base.appendingPathComponent("run-uploads.json")
-        log = (try? JSONDecoder().decode(UploadLog.self, from: Data(contentsOf: file))) ?? UploadLog()
+        var l = (try? JSONDecoder().decode(UploadLog.self, from: Data(contentsOf: file))) ?? UploadLog()
+        // A new version sends again what the server never took (dwp #84).
+        let d = dir
+        l.revive(version: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?") {
+            FileManager.default.fileExists(atPath: d.appendingPathComponent("\($0).gpx").path)
+        }
+        log = l
         super.init()
+        save()
         NotificationCenter.default.addObserver(forName: Runs.linked, object: nil, queue: .main) { _ in
             Task { @MainActor in RunUploads.shared.linked() }
         }
@@ -101,7 +108,8 @@ final class RunUploads: NSObject, ObservableObject {
         if (notLinkedUntil ?? .distantPast) < Date() {
             for u in log.unsent where !running.contains(u.id) { send(u) }
         }
-        if !log.waiting.isEmpty || !log.unsent.isEmpty { await ask() }
+        // Failures too: the server tries them again itself (dwp #84).
+        if !log.waiting.isEmpty || !log.unsent.isEmpty || !log.failedOnServer.isEmpty { await ask() }
         prune()
         save()
     }
@@ -185,7 +193,7 @@ final class RunUploads: NSObject, ObservableObject {
         guard !asking else { return }
         asking = true
         defer { asking = false }
-        let ids = Set((log.unsent + log.waiting).map(\.id))
+        let ids = Set((log.unsent + log.waiting + log.failedOnServer).map(\.id))
         guard !ids.isEmpty, let got = await AppAPI.state(Mine.self) else { return }
         for s in got.uploads where ids.contains(s.id) { log.heard(s) }
         if !log.waiting.isEmpty { retryLater() }

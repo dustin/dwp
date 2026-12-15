@@ -58,6 +58,7 @@ enum UploadText {
     /// @why@ is the bot's word on it, for the detail.
     static func failed(_ u: Upload, why: String? = nil) -> String {
         let end = why.map { ": " + $0 } ?? ""
+        if u.retryAsked == true { return "⏳ Trying again" }
         if u.retryAt != nil { return "⏳ Will try again\(end)" }
         if u.stuck == true { return "❌ Needs a look\(end)" }
         return "❌ Failed\(end)"
@@ -309,29 +310,19 @@ struct ShareSheet: View {
 struct UploadDetail: View {
     @EnvironmentObject var uploads: Uploads
     let id: String
-    @State private var retry: SharedFile?
-    @State private var retried: String?
     @State private var editGear = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        // After Try again, the new upload's own detail stands in for this
-        // one, toolbar and all: a second Done here would show beside its.
-        if let retried {
-            UploadDetail(id: retried)
-        } else {
-            detail
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                }
-        }
+        detail
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
     }
 
     @ViewBuilder private var detail: some View {
         Group {
-            if let retry, let u = uploads.log[id] {
-                UploadForm(file: retry, preset: (u.foil, u.board), sent: $retried)
-            } else if let u = uploads.log[id] {
+            if let u = uploads.log[id] {
                 List {
                     Section {
                         VStack(alignment: .leading, spacing: 4) {
@@ -370,9 +361,10 @@ struct UploadDetail: View {
                     if u.state == .done, let url = u.report?.url.flatMap(URL.init(string:)) {
                         Section { Link("Open run on downwind.pro", destination: url) }
                     }
-                    if u.state == .failed, let data = uploads.gpx(u.id) {
+                    // The same upload, tried again: nothing is imported twice (dwp #84).
+                    if u.state == .failed && u.retryAt == nil && u.retryAsked != true {
                         Section {
-                            Button("Try again") { retry = SharedFile(data: data, name: u.fileName) }
+                            Button("Try again") { uploads.retry(u.id) }
                         }
                     }
                 }

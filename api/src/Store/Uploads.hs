@@ -11,6 +11,8 @@ module Store.Uploads
   , openUploads
   , requeueDue
   , requeueFailed
+  , retryMine
+  , settleOld
   ) where
 
 import           API.Check
@@ -20,14 +22,15 @@ import           API.Uploads
 import           Control.Monad         (when)
 import           Data.Aeson           (Value (..))
 import qualified Data.Aeson           as A
+import qualified Data.Aeson.KeyMap    as KM
 import           Data.ByteString      (ByteString)
 import qualified Data.ByteString.Lazy as LBS
 import           Data.Foldable         (for_)
-import           Data.Maybe           (catMaybes, fromMaybe, isJust)
+import           Data.Maybe           (catMaybes, fromMaybe, isJust, listToMaybe)
 import           Data.Text            (Text)
 import qualified Data.Text            as T
 import qualified Data.Text.Encoding   as TE
-import           Data.Time            (UTCTime, addUTCTime)
+import           Data.Time            (UTCTime, addUTCTime, diffUTCTime)
 import           Store.Db
 import           Store.Events         (riderOf)
 
@@ -94,6 +97,11 @@ setGear c who g = do
 -- at fault, the next try is scheduled ('retryGap'), and one that's out of
 -- tries is stuck. The GPX stays until the upload imports, so a retry can
 -- fetch it again.
+--
+-- An import settles every failed upload of the rider's with the very same
+-- file too: a copy sent again ("Try again" in an older app, or the file
+-- shared twice) is the same run, so the failure it left is done with the
+-- run the copy made, rather than imported all over again.
 moveUpload :: Conn -> Text -> Maybe Value -> Maybe Value -> UTCTime -> IO (Check UploadRow)
 moveUpload c uid stateV report now = case (target, report) of
   (Nothing, _) -> pure (refuse "state is one of importing, done, failed")
@@ -115,9 +123,17 @@ moveUpload c uid stateV report now = case (target, report) of
         ("UPDATE uploads SET state = 'failed', finished = ?, report = ?, retry_at = ?, stuck = ? WHERE id = ?")
         [ toField at, toField (jsonText (fromMaybe (A.object []) report)), toField (nextTry u)
         , toField (stuckFor report u.tries), toField uid ]
-      to -> execute c
-        ("UPDATE uploads SET state = ?, finished = ?, report = ?" <> (if to == Done then ", gpx = NULL" else "") <> " WHERE id = ?")
-        [toField (stateText to), toField at, toField (jsonText (fromMaybe (A.object []) report)), toField uid]
+      Done -> do
+        execute c
+          "UPDATE uploads SET state = 'done', finished = ?, report = ?, gpx = NULL, retry_at = NULL, stuck = 0\
+          \ WHERE rider = ? AND state = 'failed' AND id <> ? AND gpx IS NOT NULL\
+          \ AND gpx = (SELECT gpx FROM uploads WHERE id = ?)"
+          [toField at, toField (jsonText (sameRunAs uid report)), toField u.rider, toField uid, toField uid]
+        finish Done
+      to -> finish to
+    finish to = execute c
+      ("UPDATE uploads SET state = ?, finished = ?, report = ?" <> (if to == Done then ", gpx = NULL" else "") <> " WHERE id = ?")
+      [toField (stateText to), toField at, toField (jsonText (fromMaybe (A.object []) report)), toField uid]
     -- | The try after this one, when the failure is one worth having again:
     -- a file the bot couldn't use won't have become usable by then.
     nextTry u = fmap (\gap -> hstIso (addUTCTime gap now)) (gapOf u)
@@ -125,6 +141,13 @@ moveUpload c uid stateV report now = case (target, report) of
     isObject = \case
       Object _ -> True
       _ -> False
+
+-- | The report of an upload another one imported for it: that one's, and
+-- which it was.
+sameRunAs :: Text -> Maybe Value -> Value
+sameRunAs uid = \case
+  Just (Object o) -> Object (KM.insert "sameAs" (String uid) o)
+  _ -> A.object ["sameAs" A..= uid]
 
 -- | The bot put gear change @seq@ on the run (or couldn't: why). A later
 -- change stays pending; one it already had changes nothing.
@@ -241,3 +264,54 @@ orMissing = Right . fromMaybe (dbError "upload missing after a write")
 
 jsonText :: Value -> Text
 jsonText = TE.decodeUtf8 . LBS.toStrict . A.encode
+
+-- | A device of the upload's rider asks for its failed upload to be tried
+-- again ("Try again", dwp #84): queued at once, the same upload rather than
+-- a copy, so nothing is imported twice. The device sends its GPX along: it
+-- goes in only when the server no longer has one (an upload from before
+-- GPX was kept, or an old trial build's). Not failed: nothing to do, and
+-- the reply says how it stands.
+retryMine :: Conn -> Device -> Text -> Maybe ByteString -> IO (Check UploadRow)
+retryMine c who uid sent = do
+  rider <- riderOf c who
+  uploadRow c uid >>= \case
+    Just u | mine who rider u -> do
+      when (u.state == Failed) do
+        for_ sent \g -> execute c "UPDATE uploads SET gpx = ? WHERE id = ? AND gpx IS NULL" [toField g, toField uid]
+        execute c
+          "UPDATE uploads SET state = 'queued', tries = tries + 1, retry_at = NULL, stuck = 0\
+          \ WHERE id = ? AND gpx IS NOT NULL"
+          [toField uid]
+      orMissing <$> uploadRow c uid
+    _ -> pure (refuse "no such upload")
+
+-- | At startup: failures from before uploads were tried again (dwp #84).
+--
+-- First the ones a copy imported for since: the same rider's file under the
+-- same name, sent again and done within a few days. Their GPX is kept, as
+-- the name is all that ties them. Only before the copies were caught as
+-- they import ('moveUpload'), which needs the file itself.
+--
+-- Then every other failure that still has its GPX and wasn't the file's
+-- fault gets one try now, under the schedule. Nothing made since can be
+-- left that way, so this finds nothing once they've been tried.
+settleOld :: Conn -> UTCTime -> IO ()
+settleOld c now = do
+  failed <- map rowOf <$> query c (selectRow <> " WHERE state = 'failed' AND stuck = 0 AND retry_at IS NULL") []
+  copies <- map rowOf <$> query c (selectRow <> " WHERE state = 'done' AND received < ? ORDER BY received") [toField copiesBefore]
+  for_ failed \u -> case copyOf u copies of
+    Just d -> execute c "UPDATE uploads SET state = 'done', finished = ?, report = ? WHERE id = ?"
+      [toField (hstIso now), toField (jsonText (sameRunAs d.id d.report)), toField u.id]
+    Nothing | not (finalReport u.report) -> execute c
+      "UPDATE uploads SET retry_at = ? WHERE id = ? AND gpx IS NOT NULL" [toField (hstIso now), toField u.id]
+    Nothing -> pure ()
+  where
+    copyOf u = listToMaybe . filter \d ->
+      d.rider == u.rider && d.name == u.name && u.received < copiesBefore && within u.received d.received
+    within a b = case (isoUtc a, isoUtc b) of
+      (Just t0, Just t1) -> t1 > t0 && diffUTCTime t1 t0 < 3 * 86400
+      _ -> False
+
+-- | When copies began to be caught as they import (dwp #84).
+copiesBefore :: Text
+copiesBefore = "2026-12-16"

@@ -27,6 +27,8 @@ import           Network.Wai            (Middleware)
 import           Network.Wai.Test       (SResponse, simpleBody, simpleHeaders,
                                          simpleStatus)
 import           Spec.World
+import           Store.Db               (execute, writing)
+import           Store.Uploads          (settleOld)
 import           Test.Hspec
 import           Uploads.Loop             (retryTick)
 
@@ -45,6 +47,10 @@ rate n v = object
 
 uploadId :: Text
 uploadId = "0F6C2A4E-1111-4111-8111-922233334444"
+
+-- | A second upload: a copy of the first, sent again.
+copyId :: Text
+copyId = "0F6C2A4E-2222-4222-8222-922233334444"
 
 gpx :: Text
 gpx = TE.decodeUtf8 (B64.encode "<gpx/>")
@@ -270,6 +276,69 @@ spec = do
       _ <- signedPost w secretA "/app/uploads" (upload <> [("trial", Bool True)])
       r <- signedPost w secretA "/app/uploads/gear" [("id", String uploadId), ("foil", "kujira"), ("board", Null)]
       at ["upload", "state"] (jsonBody r) `shouldBe` Just (String "failed")
+
+    it "settles a failure when a copy of the same file imports, without importing it again" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("no such foil" :: Text), "final" .= True]]
+      -- an older app's Try again: the same file, as a new upload
+      writeIORef w.clock (addUTCTime 60 t0)
+      _ <- signedPost w secretA "/app/uploads" (("id", String copyId) : drop 1 upload)
+      bot w "upload" ["upload" .= copyId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= copyId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r1" :: Text)]]
+      r <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      at ["state", "uploads", "1", "id"] (jsonBody r) `shouldBe` Just (String uploadId)
+      at ["state", "uploads", "1", "state"] (jsonBody r) `shouldBe` Just (String "done")
+      at ["state", "uploads", "1", "report", "run"] (jsonBody r) `shouldBe` Just (String "r1")
+      at ["state", "uploads", "1", "report", "sameAs"] (jsonBody r) `shouldBe` Just (String copyId)
+      code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 404
+
+    it "tries the same upload again when its device asks" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("it broke" :: Text), "final" .= True]]
+      r <- signedPost w secretA "/app/uploads/retry" [("id", String uploadId), ("gpx", String gpx)]
+      at ["upload", "state"] (jsonBody r) `shouldBe` Just (String "queued")
+      at ["upload", "tries"] (jsonBody r) `shouldBe` Just (Number 2)
+      -- asked again once it's on its way: nothing more
+      r2 <- signedPost w secretA "/app/uploads/retry" [("id", String uploadId)]
+      at ["upload", "tries"] (jsonBody r2) `shouldBe` Just (Number 2)
+      code <$> signedPost w secretB "/app/uploads/retry" [("id", String uploadId)] `shouldReturn` 400
+
+    it "gives an old trial build's upload the device's GPX when it asks for a try" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" (upload <> [("trial", Bool True)])
+      r <- signedPost w secretA "/app/uploads/retry" [("id", String uploadId), ("gpx", String gpx)]
+      at ["upload", "state"] (jsonBody r) `shouldBe` Just (String "queued")
+      code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 200
+
+    it "settles failures from before retries at startup: a copy that imported, or one more try" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("it broke" :: Text)]]
+      -- as an older server left it: no try coming
+      writing w.db \c -> execute c "UPDATE uploads SET retry_at = NULL" []
+      writing w.db \c -> settleOld c t0
+      runIn w retryTick `shouldReturn` 1
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("failed" :: Text), "report" .= object ["why" .= ("it broke" :: Text)]]
+      writing w.db \c -> execute c "UPDATE uploads SET retry_at = NULL" []
+      -- a copy under the same name imported the next day (different bytes:
+      -- an older app resent the file it had)
+      writeIORef w.clock (addUTCTime 86400 t0)
+      _ <- signedPost w secretA "/app/uploads"
+        [("id", String copyId), ("name", "r.gpx"), ("foil", "f"), ("gpx", String (TE.decodeUtf8 (B64.encode "<gpx> </gpx>")))]
+      bot w "upload" ["upload" .= copyId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= copyId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r1" :: Text)]]
+      writing w.db \c -> settleOld c (addUTCTime 90000 t0)
+      r <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      at ["state", "uploads", "1", "state"] (jsonBody r) `shouldBe` Just (String "done")
+      at ["state", "uploads", "1", "report", "sameAs"] (jsonBody r) `shouldBe` Just (String copyId)
+      runIn w retryTick `shouldReturn` 0
 
     it "hands an upload that's out of tries to a person" do
       w <- newWorld

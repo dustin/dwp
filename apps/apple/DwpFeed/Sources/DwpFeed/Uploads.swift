@@ -104,15 +104,18 @@ public struct Upload: Codable, Sendable, Identifiable, Equatable {
     /// The server has tried enough: the import failed on its side, and a
     /// person has to look (dwp #84).
     public var stuck: Bool?
-    /// Which of the server's tries the state is about (dwp #84).
+    /// Which of the server's tries the state is about (dwp #84): 0, the
+    /// server never took it.
     public var tries: Int?
+    /// "Try again" was tapped and the server hasn't heard yet (dwp #84).
+    public var retryAsked: Bool?
 
     /// A gear change still on its way to the run.
     public var gearBusy: Bool { gearChanged == true || gearPending == true }
 
     /// Finished: nothing more to send or ask. A failed one a try of which is
     /// coming isn't — the server may yet import it.
-    public var settled: Bool { state.settled && !(state == .failed && retryAt != nil) }
+    public var settled: Bool { state.settled && !(state == .failed && retryAt != nil) && retryAsked != true }
 
     /// Recorded by the watch app (not a file shared to the phone).
     public var fromWatch: Bool { source?.hasPrefix("watch/") ?? false }
@@ -185,6 +188,9 @@ public struct UploadStatus: Codable, Sendable {
 /// All of this device's uploads, newest first, saved as one file.
 public struct UploadLog: Codable, Sendable {
     public var uploads: [Upload] = []
+    /// The app version that last sent again what the server never took
+    /// (`revive`).
+    public var revivedFor: String?
 
     /// How many settled uploads are kept, so their reports can be read.
     public static let keep = 10
@@ -209,6 +215,56 @@ public struct UploadLog: Codable, Sendable {
     /// A failed upload the server will try again: not finished, whatever its
     /// state says (dwp #84).
     static func retrying(_ u: Upload) -> Bool { u.state == .failed && u.retryAt != nil }
+    /// "Try again"s the server hasn't heard about (dwp #84).
+    public var retryUnsent: [Upload] { uploads.filter { $0.retryAsked == true } }
+    /// Failed uploads the server has, still asked about: it tries them again
+    /// itself, and an import of a copy can settle one (dwp #84).
+    public var failedOnServer: [Upload] { uploads.filter { $0.state == .failed && $0.tries != 0 } }
+
+    /// "Try again" on a failed upload: the same upload, sent to the
+    /// server's retry (dwp #84).
+    public mutating func askRetry(_ id: String) {
+        guard let i = uploads.firstIndex(where: { $0.id == id }), uploads[i].state == .failed else { return }
+        uploads[i].retryAsked = true
+    }
+
+    /// The server took the "Try again": its word on the upload.
+    public mutating func retrySent(_ s: UploadStatus, now: Date = Date()) {
+        guard let i = uploads.firstIndex(where: { $0.id == s.id }) else { return }
+        uploads[i].retryAsked = nil
+        heard(s, now: now)
+    }
+
+    /// The server doesn't have it to try again: send it again, the same
+    /// upload.
+    public mutating func retryUnknown(_ id: String) {
+        guard let i = uploads.firstIndex(where: { $0.id == id }) else { return }
+        uploads[i].state = .accepted
+        uploads[i].retryAsked = nil
+        uploads[i].report = nil
+        uploads[i].finished = nil
+        uploads[i].retryAt = nil
+        uploads[i].stuck = nil
+    }
+
+    /// Once a new version of the app is running: failed uploads the server
+    /// may never have taken (refused before it had them, or from before the
+    /// app kept count), and whose file is still here, go again under the
+    /// same id (dwp #84). One the server has is answered as it stands and
+    /// changes nothing; one it never took is imported.
+    public mutating func revive(version: String, has: (String) -> Bool) {
+        guard revivedFor != version else { return }
+        revivedFor = version
+        for i in uploads.indices where uploads[i].state == .failed
+            && (uploads[i].tries == nil || uploads[i].tries == 0)
+            && uploads[i].retryAsked != true && has(uploads[i].id) {
+            uploads[i].state = .accepted
+            uploads[i].finished = nil
+            uploads[i].retryAt = nil
+            uploads[i].stuck = nil
+        }
+    }
+
     /// Gear changes the server hasn't heard about, for uploads it has.
     public var gearUnsent: [Upload] { uploads.filter { $0.gearChanged == true && Self.rank($0.state) > 0 } }
 
@@ -315,8 +371,10 @@ public struct UploadLog: Codable, Sendable {
     }
 
     /// The server refused it outright (not linked, not a GPX): failed here.
+    /// The server refused it outright (not a GPX, too big): failed here,
+    /// and the server never took it (tries 0).
     public mutating func refused(_ id: String, why: String, now: Date = Date()) {
-        heard(UploadStatus(id: id, state: .failed, report: UploadReport(why: why)), now: now)
+        heard(UploadStatus(id: id, state: .failed, report: UploadReport(why: why), tries: 0), now: now)
     }
 
     /// Runs the server turned away only because this device wasn't linked
@@ -341,9 +399,12 @@ public struct UploadLog: Codable, Sendable {
     }
 
     /// Keep the newest `keep` settled uploads (and every unsettled one);
-    /// returns the ids dropped (the app deletes their files).
+    /// returns the ids dropped (the app deletes their files). One the server
+    /// never took is kept, file and all, for a later version to send again
+    /// (dwp #84).
     public mutating func prune() -> [String] {
-        let old = uploads.filter { $0.settled && !$0.gearBusy }.dropFirst(Self.keep).map(\.id)
+        let old = uploads.filter { $0.settled && !$0.gearBusy && !($0.state == .failed && $0.tries == 0) }
+            .dropFirst(Self.keep).map(\.id)
         uploads.removeAll { old.contains($0.id) }
         return old
     }

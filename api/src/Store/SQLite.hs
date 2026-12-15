@@ -10,6 +10,7 @@ import           API.Time                   (hstIso)
 import           API.Units                  (timestamp)
 import           Data.Maybe                 (isJust)
 import           Data.Text                  (Text)
+import           Data.Time                  (getCurrentTime)
 import           Effectful                  (Eff, IOE, liftIO, (:>))
 import           Effectful.Dispatch.Dynamic (interpret)
 import           FX.Store
@@ -24,12 +25,13 @@ import           Store.Schema               (migrate)
 import qualified Store.State                as State
 import qualified Store.Uploads              as Uploads
 
--- | Open the file (":memory:" for a database of its own) and bring its
--- tables up to date.
+-- | Open the file (":memory:" for a database of its own), bring its
+-- tables up to date, and settle what older servers left ('Uploads.settleOld').
 openStore :: Text -> IO Db
 openStore path = do
   db <- openDb path
-  db <$ writing db migrate
+  t <- getCurrentTime
+  db <$ writing db \c -> migrate c >> Uploads.settleOld c t
 
 runStoreSQLite :: IOE :> es => Db -> Eff (Store : es) a -> Eff es a
 runStoreSQLite db = interpret \_ -> liftIO . \case
@@ -56,6 +58,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   UploadGpx uid -> reading db \c -> Uploads.uploadGpx c uid
   RetryUploads now -> writing db \c -> Uploads.requeueDue c now
   RetryFailed mid -> writing db \c -> Uploads.requeueFailed c mid
+  RetryMine who uid g -> transaction db \c -> Uploads.retryMine c who uid g
   ApplyCommand cmd now -> transaction db \c -> Commands.applyCommand c cmd now
   Resync -> reading db Commands.resync
   LinkedRiders -> reading db Events.linkedRiders

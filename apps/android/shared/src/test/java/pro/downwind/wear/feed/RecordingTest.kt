@@ -222,6 +222,47 @@ class RecordingTest {
     }
 
     @Test
+    fun tryAgainIsTheSameUpload() {
+        var log = UploadLog().accept(Upload("a", "x.gpx", "f", created = t0))
+            .heard(UploadStatus("a", UploadState.FAILED, UploadReport(why = "no such foil"), stuck = false, tries = 1), t0)
+            .told("a")
+        log = log.askRetry("a")
+        assertEquals(listOf("a"), log.retryUnsent.map { it.id })
+        assertFalse(log["a"]!!.settled)
+        assertEquals("⏳ Trying again", log["a"]!!.stateLine(false))
+        log = log.retrySent(UploadStatus("a", UploadState.QUEUED, tries = 2), t0)
+        assertTrue(log.retryUnsent.isEmpty())
+        assertEquals(UploadState.QUEUED, log["a"]!!.state)
+        assertFalse(log["a"]!!.told)
+        // A server that never took it: sent again, the same upload.
+        val unknown = UploadLog().accept(Upload("b", "x.gpx", "f", created = t0))
+            .refused("b", "Too big.", t0).askRetry("b").retryUnknown("b")
+        assertEquals(listOf("b"), unknown.unsent.map { it.id })
+    }
+
+    @Test
+    fun aNewVersionSendsAgainWhatTheServerNeverTook() {
+        val log = UploadLog()
+            .accept(Upload("never", "x.gpx", "f", created = t0)).refused("never", "Too big.", t0)
+            .accept(Upload("server", "y.gpx", "f", created = t0))
+            .heard(UploadStatus("server", UploadState.FAILED, UploadReport(why = "it broke"), stuck = true, tries = 7), t0)
+            .accept(Upload("gone", "z.gpx", "f", created = t0)).refused("gone", "The file is gone from the phone.", t0)
+        assertEquals(0, log["never"]!!.tries)
+        // Failures the server has are still asked about; one it never took isn't.
+        assertEquals(listOf("server"), log.failedOnServer.map { it.id })
+        val next = log.revive("2") { it != "gone" }
+        assertEquals(listOf("never"), next.unsent.map { it.id })
+        assertEquals(UploadState.FAILED, next["server"]!!.state)
+        assertEquals(UploadState.FAILED, next["gone"]!!.state)
+        // Once a version.
+        assertEquals(UploadState.FAILED, next.refused("never", "Too big.", t0).revive("2") { true }["never"]!!.state)
+        // Never pruned: the file waits for a version that can send it.
+        var many = UploadLog().accept(Upload("never", "x.gpx", "f", created = t0)).refused("never", "Too big.", t0)
+        for (i in 0 until 12) many = many.accept(Upload("d$i", "d.gpx", "f", created = t0)).heard(UploadStatus("d$i", UploadState.DONE), t0)
+        assertNotNull(many.prune().first["never"])
+    }
+
+    @Test
     fun aChangedGearTriesAFailureAgain() {
         val log = UploadLog().accept(Upload("a", "x.gpx", "nobody", created = t0))
             // The import named a foil to nobody: final, so no try is coming.

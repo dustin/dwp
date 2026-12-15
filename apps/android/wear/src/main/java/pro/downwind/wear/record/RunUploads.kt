@@ -61,6 +61,10 @@ object RunUploads : RunSink {
     fun init(context: Context) {
         ctx = context.applicationContext
         state.value = runCatching { recJson.decodeFromString(UploadLog.serializer(), file.readText()) }.getOrNull() ?: UploadLog()
+        // A new version sends again what the server never took (dwp #84).
+        val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).longVersionCode.toString() }.getOrDefault("?")
+        state.value = state.value.revive(version) { gpx(it).exists() }
+        save()
     }
 
     fun gpx(id: String) = File(dir, "$id.gpx")
@@ -102,7 +106,8 @@ object RunUploads : RunSink {
             if (System.currentTimeMillis() >= notLinked.value) {
                 for (u in state.value.unsent) send(u)
             }
-            if (state.value.waiting.isNotEmpty() || state.value.unsent.isNotEmpty()) ask()
+            // Failures too: the server tries them again itself (dwp #84).
+            if (state.value.waiting.isNotEmpty() || state.value.unsent.isNotEmpty() || state.value.failedOnServer.isNotEmpty()) ask()
             prune()
             save()
         } finally {
@@ -161,7 +166,7 @@ object RunUploads : RunSink {
     /** The server's word on everything not settled: the uploads in the device's state. */
     private suspend fun ask() {
         val signer = Runs.get(ctx).signer() ?: return
-        val ids = (state.value.unsent + state.value.waiting).map { it.id }.toSet()
+        val ids = (state.value.unsent + state.value.waiting + state.value.failedOnServer).map { it.id }.toSet()
         if (ids.isEmpty()) return
         val got = AppApi.state(signer, UploadStatuses.serializer()) ?: return
         val now = System.currentTimeMillis() / 1000.0

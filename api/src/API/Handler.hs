@@ -36,7 +36,7 @@ import           API.Units                 (Latitude (..), Longitude (..),
                                             Speed (..), Timestamp (..),
                                             timestamp)
 import           API.Uploads               (UploadView (..), parseGear,
-                                            parseUpload, uploadId)
+                                            parseRetry, parseUpload, uploadId)
 import qualified API.Uploads               as Uploads
 import           Control.Monad             (unless, when, (>=>))
 import           Control.Monad.Trans.Class (lift)
@@ -102,6 +102,7 @@ routes token =
   , (POST, "/app/live", livePost)
   , (POST, "/app/uploads", uploadsPost)
   , (POST, "/app/uploads/gear", gearPost)
+  , (POST, "/app/uploads/retry", retryMinePost)
   , (POST, "/app/push", pushPost)
   , (POST, "/app/exports", exportsPost)
   , (POST, "/app/health-extras", healthPost)
@@ -259,6 +260,17 @@ gearPost = do
   (who, o) <- signed Uploads.maxGearBody withKey
   g <- checked (parseGear o)
   u <- orRefuse (setGear who g)
+  lift (tell (UploadChanged u))
+  withState who ["upload" .= UploadView u]
+
+-- | "Try again" on a failed upload (dwp #84): the same upload, queued at
+-- once, rather than a copy that would leave the failure behind.
+retryMinePost :: Api es => Action es ()
+retryMinePost = do
+  (who, o) <- signed Uploads.maxBody withKey
+  uid <- checked (uploadId o)
+  g <- checked (parseRetry o)
+  u <- orRefuse (retryMine who uid g)
   lift (tell (UploadChanged u))
   withState who ["upload" .= UploadView u]
 

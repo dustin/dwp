@@ -21,6 +21,7 @@ module API.Uploads
   , parseUpload
   , GearReq (..)
   , parseGear
+  , parseRetry
   , maxBody
   , maxGearBody
     -- * Trying again
@@ -129,6 +130,16 @@ data GearReq = GearReq {id :: Text, foil :: Text, board :: Maybe Text}
 
 parseGear :: Object -> Check GearReq
 parseGear o = GearReq <$> uploadId o <*> named "foil" 100 o <*> optionalName "board" 100 o
+
+-- | A signed @POST /app/uploads/retry@'s GPX: the device's copy, for a
+-- server that no longer has one. Optional, but a GPX when it's there.
+parseRetry :: Object -> Check (Maybe ByteString)
+parseRetry o = case field "gpx" o >>= asText of
+  Nothing -> Right Nothing
+  Just raw -> case B64.decode (TE.encodeUtf8 raw) of
+    Right g | "<gpx" `BS.isInfixOf` BS.take 4096 g -> Right (Just g)
+    Right _ -> refuse "that isn't a GPX file"
+    Left _ -> refuse "gpx is base64"
 
 -- | A required name of at most @limit@ characters, trimmed.
 named :: Text -> Int -> Object -> Check Text

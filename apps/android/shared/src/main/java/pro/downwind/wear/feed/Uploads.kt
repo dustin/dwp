@@ -176,14 +176,16 @@ data class Upload(
     val retryAt: String? = null,
     /** The server has tried enough: the import failed on its side, and a person has to look (dwp #84). */
     val stuck: Boolean? = null,
-    /** Which of the server's tries the state is about (dwp #84). */
+    /** Which of the server's tries the state is about (dwp #84): 0, the server never took it. */
     val tries: Int? = null,
+    /** "Try again" was tapped and the server hasn't heard yet (dwp #84). */
+    val retryAsked: Boolean = false,
 ) {
     /** A gear change still on its way to the run. */
     val gearBusy: Boolean get() = gearChanged || gearPending
 
     /** Finished: nothing more to send or ask. A failed one a try of which is coming isn't — the server may yet import it. */
-    val settled: Boolean get() = state.settled && !(state == UploadState.FAILED && retryAt != null)
+    val settled: Boolean get() = state.settled && !(state == UploadState.FAILED && retryAt != null) && !retryAsked
 
     /** A failed upload the server will try again: not finished, whatever its state says (dwp #84). */
     val retrying: Boolean get() = state == UploadState.FAILED && retryAt != null
@@ -231,7 +233,11 @@ data class UploadReply(val upload: UploadStatus)
 
 /** All of this watch's runs, newest first, saved as one file. */
 @Serializable
-data class UploadLog(val uploads: List<Upload> = emptyList()) {
+data class UploadLog(
+    val uploads: List<Upload> = emptyList(),
+    /** The app version that last sent again what the server never took ('revive'). */
+    val revivedFor: String? = null,
+) {
     companion object {
         /** How many settled uploads are kept, so their reports can be read. */
         const val KEEP = 10
@@ -252,6 +258,52 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
         it.state == UploadState.QUEUED || it.state == UploadState.IMPORTING || it.retrying
             || (it.gearPending && it.state != UploadState.TRIAL)
     }
+
+    /** "Try again"s the server hasn't heard about (dwp #84). */
+    val retryUnsent: List<Upload> get() = uploads.filter { it.retryAsked }
+
+    /**
+     * Failed uploads the server has, still asked about: it tries them again
+     * itself, and an import of a copy can settle one (dwp #84).
+     */
+    val failedOnServer: List<Upload> get() = uploads.filter { it.state == UploadState.FAILED && it.tries != 0 }
+
+    /** "Try again" on a failed upload: the same upload, sent to the server's retry (dwp #84). */
+    fun askRetry(id: String): UploadLog = copy(
+        uploads = uploads.map { if (it.id == id && it.state == UploadState.FAILED) it.copy(retryAsked = true) else it },
+    )
+
+    /** The server took the "Try again": its word on the upload. */
+    fun retrySent(s: UploadStatus, now: Double): UploadLog =
+        copy(uploads = uploads.map { if (it.id == s.id) it.copy(retryAsked = false) else it }).heard(s, now)
+
+    /** The server doesn't have it to try again: send it again, the same upload. */
+    fun retryUnknown(id: String): UploadLog = copy(
+        uploads = uploads.map {
+            if (it.id != id) it
+            else it.copy(state = UploadState.ACCEPTED, retryAsked = false, report = null, finished = null, retryAt = null, stuck = null)
+        },
+    )
+
+    /**
+     * Once a new version of the app is running: failed uploads the server
+     * may never have taken (refused before it had them, or from before the
+     * app kept count), and whose file is still here, go again under the same
+     * id (dwp #84). One the server has is answered as it stands and changes
+     * nothing; one it never took is imported.
+     */
+    fun revive(version: String, has: (String) -> Boolean): UploadLog =
+        if (revivedFor == version) this
+        else copy(
+            revivedFor = version,
+            uploads = uploads.map {
+                if (it.state == UploadState.FAILED && (it.tries == null || it.tries == 0) && !it.retryAsked && has(it.id)) {
+                    it.copy(state = UploadState.ACCEPTED, finished = null, retryAt = null, stuck = null)
+                } else {
+                    it
+                }
+            },
+        )
 
     /** Gear changes the server hasn't heard about, for uploads it has. */
     val gearUnsent: List<Upload> get() = uploads.filter { it.gearChanged && it.state.rank > 0 }
@@ -362,13 +414,18 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
         },
     )
 
-    /** The server refused it outright (not a GPX, too old): failed here. */
+    /** The server refused it outright (not a GPX, too big): failed here, and the server never took it (tries 0). */
     fun refused(id: String, why: String, now: Double): UploadLog =
-        heard(UploadStatus(id, UploadState.FAILED, UploadReport(why = why)), now)
+        heard(UploadStatus(id, UploadState.FAILED, UploadReport(why = why), tries = 0), now)
 
-    /** Keep the newest KEEP settled uploads (and every unsettled one); returns the ids dropped too. */
+    /**
+     * Keep the newest KEEP settled uploads (and every unsettled one); returns
+     * the ids dropped too. One the server never took is kept, file and all,
+     * for a later version to send again (dwp #84).
+     */
     fun prune(): Pair<UploadLog, List<String>> {
-        val old = uploads.filter { it.settled && !it.gearBusy }.drop(KEEP).map { it.id }.toSet()
+        val old = uploads.filter { it.settled && !it.gearBusy && !(it.state == UploadState.FAILED && it.tries == 0) }
+            .drop(KEEP).map { it.id }.toSet()
         return copy(uploads = uploads.filterNot { it.id in old }) to old.toList()
     }
 }
@@ -379,6 +436,7 @@ data class UploadLog(val uploads: List<Upload> = emptyList()) {
  * the bot's word on it, after a colon if there is one.
  */
 fun failedLine(u: Upload, why: String?): String = when {
+    u.retryAsked -> "⏳ Trying again"
     u.retrying -> "⏳ Will try again" + why.suffix()
     u.stuck == true -> "❌ Needs a look" + why.suffix()
     else -> "❌ " + (why ?: "Failed")

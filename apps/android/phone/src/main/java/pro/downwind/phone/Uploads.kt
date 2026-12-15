@@ -97,9 +97,16 @@ object Uploads : RunSink {
         ctx = context.applicationContext
         state.value = runCatching { recJson.decodeFromString(UploadLog.serializer(), file.readText()) }.getOrNull() ?: UploadLog()
         dir.mkdirs()
+        // A new version sends again what the server never took (dwp #84).
+        state.value = state.value.revive(appVersion(ctx)) { path(it).exists() }
+        save()
     }
 
     private fun path(id: String) = File(dir, "$id.gpx")
+
+    /** This build's version code: a new one sends again what the server never took. */
+    private fun appVersion(c: Context): String =
+        runCatching { c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode.toString() }.getOrDefault("?")
 
     fun gpx(id: String): ByteArray? = runCatching { path(id).readBytes() }.getOrNull()
 
@@ -192,6 +199,12 @@ object Uploads : RunSink {
         Health.sync() // a new run, or a held one let go
     }
 
+    /** "Try again" on a failed upload: the server tries the same one again (dwp #84), sent in the background. */
+    fun retry(id: String) {
+        update { it.askRetry(id) }
+        kick()
+    }
+
     /** Change a run's foil and board (the You page), whatever state it's in: saved at once, sent on in the background. */
     fun setGear(id: String, foil: String, board: String?) {
         update { it.setGear(id, foil, board) }
@@ -229,12 +242,16 @@ object Uploads : RunSink {
                 for (u in state.value.unsent) if (!send(u)) failed = true
             }
             for (u in state.value.gearUnsent) if (!sendGear(u)) failed = true
-            val waiting = state.value.waiting.map { it.id }
+            for (u in state.value.retryUnsent) if (!sendRetry(u)) failed = true
+            // Failures too: the server tries them again itself (dwp #84).
+            val waiting = (state.value.waiting + state.value.failedOnServer).map { it.id }.distinct()
             if (waiting.isNotEmpty() && !ask(waiting)) failed = true
             tell()
             prune()
             val l = state.value
-            if (l.unsent.isNotEmpty() || l.waiting.isNotEmpty() || l.gearUnsent.isNotEmpty()) again(if (failed) 60_000 else 15_000)
+            if (l.unsent.isNotEmpty() || l.waiting.isNotEmpty() || l.gearUnsent.isNotEmpty() || l.retryUnsent.isNotEmpty()) {
+                again(if (failed) 60_000 else 15_000)
+            }
             UploadWorker.schedule(ctx)
         } finally {
             stepping.unlock()
@@ -243,7 +260,9 @@ object Uploads : RunSink {
 
     /** Anything left for the background: unsent, waiting on the import, or held for the watch's copy. */
     val unfinished: Boolean
-        get() = state.value.let { it.unsent.isNotEmpty() || it.waiting.isNotEmpty() || it.held.isNotEmpty() || it.gearUnsent.isNotEmpty() }
+        get() = state.value.let {
+            it.unsent.isNotEmpty() || it.waiting.isNotEmpty() || it.held.isNotEmpty() || it.gearUnsent.isNotEmpty() || it.retryUnsent.isNotEmpty()
+        }
 
     @Serializable
     private data class Body(
@@ -321,6 +340,33 @@ object Uploads : RunSink {
                     ?.ifEmpty { null } ?: "the server refused it"
                 val s = UploadStatus(u.id, u.state, gearPending = false, gearError = why.replaceFirstChar { c -> c.uppercase() } + ".")
                 update { it.gearSent(s, u.foil, u.board, now()) }
+                return true
+            }
+            else -> return false
+        }
+    }
+
+    @Serializable
+    private data class RetryBody(val key: String, val id: String, val gpx: String? = null)
+
+    /**
+     * "Try again" to the server: the same upload, queued at once, with this
+     * phone's GPX in case the server has none. A server that doesn't know it
+     * never took it, so it's sent again. false: try again later.
+     */
+    private suspend fun sendRetry(u: Upload): Boolean {
+        val signer = Runs.get(ctx).signer() ?: return false
+        val data = gpx(u.id)?.let { Base64.encodeToString(it, Base64.NO_WRAP) }
+        val body = recJson.encodeToString(RetryBody.serializer(), RetryBody(signer.publicKey, u.id, data)).toByteArray()
+        val r = Net.post("$API/retry", body, signer.sign(body), SEND_TIMEOUT_MS) ?: return false
+        when (r.status) {
+            200 -> {
+                val s = runCatching { recJson.decodeFromString(UploadReply.serializer(), r.body).upload }.getOrNull() ?: return false
+                update { it.retrySent(s, now()) }
+                return true
+            }
+            400 -> {
+                update { it.retryUnknown(u.id) }
                 return true
             }
             else -> return false

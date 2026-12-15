@@ -271,9 +271,13 @@ private fun HealthCard() {
     }
 }
 
-/** How one upload stands, and the bot's report once it's imported. A failed one can be tried again with other picks. */
+/**
+ * How one upload stands, and the bot's report once it's imported. A failed
+ * one can be tried again: the same upload, so nothing is imported twice
+ * (dwp #84); "Change equipment" tries it again with other picks.
+ */
 @Composable
-fun UploadDetail(id: String, retry: (SharedFile, Upload) -> Unit) {
+fun UploadDetail(id: String) {
     val context = LocalContext.current
     val log by Uploads.log.collectAsState()
     val runLog by Runs.get(context).log.collectAsState()
@@ -312,9 +316,8 @@ fun UploadDetail(id: String, retry: (SharedFile, Upload) -> Unit) {
                 Text("Open run on downwind.pro")
             }
         }
-        if (u.state == UploadState.FAILED) {
-            val data = Uploads.gpx(u.id)
-            if (data != null) Button(onClick = { retry(SharedFile(data, u.fileName), u) }) { Text("Try again") }
+        if (u.state == UploadState.FAILED && !u.retrying && !u.retryAsked) {
+            Button(onClick = { Uploads.retry(u.id) }) { Text("Try again") }
         }
     }
 }

@@ -234,7 +234,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                 when (top) {
                     Screen.You -> Framed("You", back) { YouScreen(open = { stack.add(Screen.Detail(it)) }, editScreen = { stack.add(Screen.Editor) }, editColors = { stack.add(Screen.RiderColors) }) }
                     is Screen.Detail -> Framed("Upload", back) {
-                        UploadDetail(top.id) { file, u -> stack.add(Screen.Share(file, u)) }
+                        UploadDetail(top.id)
                     }
                     is Screen.Share -> Framed("Upload run", back) {
                         UploadForm(top.file, top.preset, editName = { stack.add(Screen.Name) }) { id ->

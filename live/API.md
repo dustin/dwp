@@ -52,7 +52,7 @@ itself, so apps never ask separately:
 state: {
   account: {name, status: pending|linked|refused|expired, why},
   mine:    [{run, kind, cmd, ...}],        // group's latest per run and kind, today + yesterday
-  uploads: [{id, state, report, gearPending, retryAt, stuck}],  // this rider's last 10
+  uploads: [{id, state, report, gearPending, retryAt, stuck, tries}],  // this rider's last 10
   export:  {id, state, url, expires, runs, size, why} | null
 }
 ```
@@ -63,6 +63,7 @@ state: {
 | `POST /app/live` | `{key, session, spot, started, points: [{t, lat, lon, spd, hr}], messages?, foil?, board?, destination?, escort?, near?, alive?: {t, hr}, ended?}` (alive: recording with no new fix; keeps the run live) | `{last, messages?: [ids stored], near?: {now, riders, escorts}}` | memory |
 | `POST /app/uploads` *linked* | `{key, id (UUID), name, foil, board, source?, gpx (base64)}` | `{upload}` | disk |
 | `POST /app/uploads/gear` *linked* | `{key, id, foil, board}` | `{upload}` | disk |
+| `POST /app/uploads/retry` *linked* | `{key, id, gpx? (base64)}` | `{upload}` | disk |
 | `POST /app/push` | `{key, platform, app, token, riders, started, ended, messages, help, replays, guests, going, ask}`; `ask` = changes `[{rider, minutes: [..], every \| day}]` to the asks the device's group (its rider's devices, or its phone and that phone's watches) shares, `minutes: []` stops (see `api/src/API/Push.hs`) | the switches as stored, and `arriving`: what the group asks now | disk |
 | `POST /app/exports` *linked* | `{key, platform?, app?, token?}` | `{export}` | disk |
 | `POST /app/health-extras` *linked* | `{key, workouts: [{id, start, end, source, extras}]}` (see `api/src/API/Health.hs`; extras may carry activity, events [{t, type}] and hr_gaps [[from, to]] to explain recording gaps) | `{stored}` | disk |
@@ -132,7 +133,13 @@ stands `failed` with `stuck: true`, the apps say so ("❌ Needs a look"), the bo
 posts once in the main room, and it is sent again on the bot's `hello` so a bot
 that was away still says so. A failed upload with no try coming is queued again
 by a gear change (`POST /app/uploads/gear`): the rider may have fixed the very
-foil or board the import refused.
+foil or board the import refused. "Try again" in the apps is `POST
+/app/uploads/retry`: the same upload queued at once (the device's GPX goes in
+only if the server has none), never a copy. An import also settles every
+failed upload of the rider's with the identical GPX (a copy an older app sent
+again): done with the same run, `report.sameAs` naming the copy. At startup,
+failures from before retries are settled by a copy of the same name that
+imported, or else given one more try.
 
 The bot's only HTTP left is on demand, never polling: `GET
 /backend/uploads/<id>/gpx` for an import, and `GET /backend/devices` for
