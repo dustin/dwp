@@ -14,10 +14,10 @@ android {
     defaultConfig {
         applicationId = "pro.downwind.app"
         minSdk = 30
-        // Wear OS 4. Not 35 yet: Wear Compose 1.4.0 reads the reduce_motion setting,
-        // which Android refuses to apps targeting 35 (crash at launch, 2026-12-15).
-        // Play takes 34 for watch apps.
-        targetSdk = 34
+        // Play's floor for new watch apps. Needs Wear Compose 1.4.1 or later: 1.4.0 reads
+        // the reduce_motion setting, which Android refuses to apps targeting 35 (a crash at
+        // launch, 2026-12-15).
+        targetSdk = 35
         // CI's run number, so each build installs over the last; ×10 + 2 because the
         // phone app's builds share the Play app and every build there needs its own code.
         versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt() * 10 + 2
@@ -93,8 +93,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation("androidx.compose.foundation:foundation:1.7.5")
-    implementation("androidx.wear.compose:compose-foundation:1.4.0")
-    implementation("androidx.wear.compose:compose-material:1.4.0")
+    implementation("androidx.wear.compose:compose-foundation:1.4.1")
+    implementation("androidx.wear.compose:compose-material:1.4.1")
 
     implementation("androidx.wear.tiles:tiles:1.4.1")
     implementation("androidx.wear.protolayout:protolayout:1.2.1")
