@@ -9,6 +9,7 @@ import {renderRun, findCallouts, createBuoySwellMarker, findFastest1kSegment} fr
 import {beachColorScale} from "./components/beaches.js";
 import {responsiveRunsTable} from "./components/runs-table.js";
 import {responsiveSplitsTable} from "./components/splits-table.js";
+import {responsiveSegmentTable} from "./components/segment-table.js";
 import {lazy, lazyResize} from "./components/lazy.js";
 import {LIVE_BUOYS, REGION_BUOYS} from "./components/buoy-map.js";
 import {FOIL_THRESHOLD_KPH} from "./components/color.js";
@@ -225,7 +226,7 @@ function formatIndividualSwells(ts) {
 const onFoil = runCsv.map(d => ({...d, speed: d.speed > FOIL_THRESHOLD_KPH ? d.speed : null}));
 const offFoil = runCsv.map(d => ({...d, speed: d.speed > FOIL_THRESHOLD_KPH ? null : d.speed}));
 
-const segments = tl.computeSegments(runCsv);
+const segments = tl.segmentStats(tl.computeSegments(runCsv));
 
 // Plot evaluates a tip's title for every point up front, so describe each
 // segment once and share the text across its points.
@@ -234,22 +235,19 @@ function segmentTip(d) {
   const seg = segments.find(s => d.ts >= s.start && d.ts <= s.end);
   if (!seg) return null;
   if (!segmentDescs.has(seg)) {
-    const speeds = seg.data.map(d => d.speed);
-    const hrs = seg.data.map(d => d.hr).filter(h => h !== null);
-    const [mindist, maxdist] = d3.extent(seg.data.map(d => d.distance));
-    const dist = maxdist - mindist;
-    const landdist = d3.mean(seg.data, d => d.distance_to_land);
+    // A GPS spike can outrun the max the watch reported for the whole run.
+    const maxSpeed = Math.min(seg.speed_max ?? Infinity, runMeta.max_speed_kmh ?? Infinity);
     segmentDescs.set(seg, [
-      `${seg.onFoil ? 'On' : 'Off'} foil segment`,
+      `${seg.up ? 'Up (on foil)' : 'Down (off foil)'} segment`,
       `Duration: ${fmt.timeDiff(seg.start, seg.end)}`,
-      `Distance Traveled: ${fmt.distanceM(dist)}`,
-      `Nearest Land: ${fmt.distanceM(landdist)}`,
-      `Max speed: ${fmt.speed(Math.min(d3.max(speeds), runMeta.max_speed_kmh ?? Infinity))}`,
-      `Average speed: ${fmt.speed(d3.mean(speeds))}`,
-      `Pace: ${fmt.pace(d3.mean(speeds))}`,
-      `Average HR: ${fmt.hr(d3.mean(hrs))}`,
-      `Max HR: ${fmt.hr(d3.max(hrs))}`,
-      `Min HR: ${fmt.hr(d3.min(hrs))}`
+      `Distance Traveled: ${fmt.distanceM(seg.distance)}`,
+      `Nearest Land: ${known(seg.land_avg, fmt.distanceM)}`,
+      `Max speed: ${known(maxSpeed, fmt.speed)}`,
+      `Average speed: ${known(seg.speed_avg, fmt.speed)}`,
+      `Pace: ${seg.speed_avg ? fmt.pace(seg.speed_avg) : '—'}`,
+      `Average HR: ${known(seg.hr_avg, fmt.hr)}`,
+      `Max HR: ${known(seg.hr_max, fmt.hr)}`,
+      `Min HR: ${known(seg.hr_min, fmt.hr)}`
     ].join('\n'));
   }
   return segmentDescs.get(seg);
@@ -276,6 +274,12 @@ function segmentTip(d) {
             }))
         ]
     }))
+}</div>
+
+<!-- The same segments the tip above describes, without the hover (dwp #85). -->
+<div class="card">${
+    noTrack ? html`<p>No GPS track, so no segments.</p>` :
+    lazy(() => responsiveSegmentTable(Inputs, htl, segments), {height: 400})
 }</div>
 
 ```js

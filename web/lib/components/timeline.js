@@ -166,6 +166,46 @@ export function computeSegments(data) {
   ).segments;
 }
 
+// The numbers a segment's row shows (dwp #85): what computeSegments
+// returns, each segment carrying its own stats, so the table and the
+// speed chart's tip read one definition rather than two that drift.
+//
+// Land distance and heart rate can be unknown on a point — a point past
+// MAX_LAND_DIST is not looking at the right coastline (data.js), and a
+// synth point has no HR. d3 skips the nulls, so a segment with none of a
+// value reads undefined throughout; the table says so rather than printing
+// NaN.
+//
+// As in computeSplits, pace is 60/kph in decimal minutes and the fastest
+// speed is the lowest pace, so pace_max is the best pace, not the slowest.
+export function segmentStats(segments) {
+  return segments.map(seg => {
+    const speeds = seg.data.map(d => d.speed);
+    const lands = seg.data.map(d => d.distance_to_land);
+    const hrs = seg.data.map(d => d.hr);
+    const [first, last] = d3.extent(seg.data, d => d.distance);
+    const avgSpeed = d3.mean(speeds);
+    const maxSpeed = d3.max(speeds);
+    return {
+      ...seg,
+      // Up on the foil, down off it.
+      up: seg.onFoil,
+      duration: seg.end - seg.start,
+      distance: last - first,
+      land_min: d3.min(lands),
+      land_avg: d3.mean(lands),
+      land_max: d3.max(lands),
+      speed_avg: avgSpeed,
+      speed_max: maxSpeed,
+      pace_avg: avgSpeed ? pace(avgSpeed) : null,
+      pace_max: maxSpeed ? pace(maxSpeed) : null,
+      hr_min: d3.min(hrs),
+      hr_avg: d3.mean(hrs),
+      hr_max: d3.max(hrs)
+    };
+  });
+}
+
 export function makeWindMarks(wind, wind2, idx, label, colors) {
   const color = colors[idx](d3.mean(wind, d => d.wavg));
   const altColor = colors[idx == 0 ? 1 : 0](d3.mean(wind2, d => d.wavg));
