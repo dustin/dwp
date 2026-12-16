@@ -8,8 +8,9 @@ import           API.Exports       (ExportRow (..), ExportState (..),
                                     ExportView (..))
 import           API.Health        (WorkoutReq (..), parseWorkouts)
 import           API.Live          (LivePoint (..))
-import           API.Push          (Ask (..), Registration (..),
-                                    parseAskChanges, parseRegistration)
+import           API.Push          (Ask (..), Platform (..), Registration (..),
+                                    Target (..), parseAskChanges,
+                                    parseRegistration)
 import           API.State         (DeviceState (..))
 import           API.Types
 import           API.Units         (Latitude (..), Longitude (..), Speed (..),
@@ -18,7 +19,8 @@ import           API.Uploads       (UploadReq (..), UploadRow (..),
                                     UploadState (..), UploadView (..),
                                     finalReport, parseUpload, retryGap, stuckFor,
                                     uploadId)
-import           Data.Aeson        (Object, Value (..), object, toJSON, (.=))
+import           Data.Aeson        (Object, Value (..), object, toJSON, toJSONList,
+                                    (.=))
 import qualified Data.Aeson.Key    as K
 import qualified Data.Aeson.KeyMap as KM
 import           Data.Either       (isRight)
@@ -95,8 +97,6 @@ spec = do
     it "checks the target and the asks in Python's order" do
       refusal (parseRegistration (obj [("token", "abc"), ("platform", "apns"), ("app", "pro.downwind.app")])) `shouldBe` Just "token is the push token as hex"
       refusal (parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "other")])) `shouldBe` Just "app is one of pro.downwind.app, pro.downwind.app.watch"
-      refusal (parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app"), ("riders", Null)]))
-        `shouldBe` Just "riders is \"all\" or a list of at most 50 names"
     it "keeps an FCM token's case, and lowers an APNs one" do
       ((.target) <$> parseRegistration (obj [("token", "AbC:d-e_f"), ("platform", "fcm"), ("app", "pro.downwind.app")])) `shouldSatisfy` isRight
       parseRegistration (obj [("arriving", Number 30)]) `shouldBe` Right Unregister
@@ -111,6 +111,27 @@ spec = do
         `shouldBe` Just "each ask is {rider, minutes (up to 10, each 1 to 120), every}"
       refusal (parseAskChanges (obj [("ask", toJSON [object ["rider" .= ("walter" :: Text), "minutes" .= [5 :: Int], "day" .= ("today" :: Text)]])]))
         `shouldBe` Just "a today-only ask has its day, YYYY-MM-DD"
+
+  describe "notify" do
+    it "folds with any winning, and Ignore as the identity" do
+      Ignore <> Notify `shouldBe` Notify
+      Notify <> Ignore `shouldBe` Notify
+      Notify <> Notify `shouldBe` Notify
+      Ignore <> Ignore `shouldBe` Ignore
+      mempty `shouldBe` (Ignore :: Notify)
+      foldr (<>) Ignore [] `shouldBe` Ignore
+      map notifyText [Ignore, Notify] `shouldBe` ["ignore", "notify"]
+
+    it "keeps the switches booleans on the wire, whatever a crew says" do
+      parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app"), ("started", Bool True)])
+        `shouldBe` Right Register {target = Target Apns "pro.downwind.app" "abcdef0123", started = Notify, ended = Ignore, messages = Ignore, help = True, replays = False, guests = False, going = Ignore}
+      toJSON Notify `shouldBe` Bool True
+      toJSON Ignore `shouldBe` Bool False
+
+    it "ignores the riders an app still sends" do
+      let base = [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app")]
+      parseRegistration (obj base)
+        `shouldBe` parseRegistration (obj (base <> [("riders", toJSONList ["walter" :: Text])]))
 
   describe "health extras" do
     it "keeps the known extras, in range, and the times as written" do

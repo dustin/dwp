@@ -19,6 +19,7 @@ module API.Push
   ) where
 
 import           API.Check
+import           API.Types                 (Notify (..))
 import           Control.Monad             ((>=>))
 import           Data.Aeson                (Object, ToJSON (..), Value (..),
                                             object, (.=))
@@ -36,8 +37,7 @@ import           Data.Time                 (Day, defaultTimeLocale, parseTimeM,
 maxBody :: Int
 maxBody = 8 * 1024
 
-maxRiders, maxAsks, maxArriving, maxTimes :: Int
-maxRiders = 50
+maxAsks, maxArriving, maxTimes :: Int
 maxAsks = 50
 maxArriving = 120
 maxTimes = 10
@@ -95,47 +95,47 @@ instance ToJSON Ask where
 -- | Where a device's alerts go and which switches it has on. With no
 -- token it's dropped. One with every switch off stays: its group's
 -- arriving asks still reach it.
+--
+-- There is no list of riders a device follows: its rider's memberships of
+-- crews say that now ('API.Crews'), and an app's @riders@ is ignored.
+--
+-- The four switches a crew can say something about are 'Notify's, so a crew
+-- joins with them ('API.Crews'); the apps still send them as booleans, and
+-- 'help', 'replays' and 'guests' are the device's alone.
 data Registration
   = Unregister
   | Register
       { target   :: Target
-      , riders   :: Maybe [Text] -- ^ Nothing: everyone
-      , started  :: Bool
-      , ended    :: Bool
-      , messages :: Bool
+      , started  :: Notify
+      , ended    :: Notify
+      , messages :: Notify
       , help     :: Bool -- ^ urgent messages from anyone: on unless it says false
       , replays  :: Bool
       , guests   :: Bool
-      , going    :: Bool
+      , going    :: Notify
       }
   deriving stock (Eq, Show)
 
 -- | A signed @POST /app/push@ body's registration. (Its @ask@ changes are
 -- 'parseAskChanges'; an old app's @arriving@ list is ignored.)
 parseRegistration :: Object -> Check Registration
-parseRegistration o =
-  if field "token" o == Nothing
-    then Right Unregister
-    else do
-      t <- pushTarget o
-      riders <- parseRiders
-      pure Register
-        { target = t, riders, started, ended, messages, help
-        , replays = isTrue (field "replays" o), guests = isTrue (field "guests" o), going }
+parseRegistration o | field "token" o == Nothing = Right Unregister
+parseRegistration o = do
+    t <- pushTarget o
+    pure Register
+      { target = t, started, ended, messages, help
+      , replays = isTrue (field "replays" o), guests = isTrue (field "guests" o), going }
   where
-    started = isTrue (field "started" o)
-    ended = isTrue (field "ended" o)
-    messages = isTrue (field "messages" o)
+    started = switchOf o "started"
+    ended = switchOf o "ended"
+    messages = switchOf o "messages"
     help = field "help" o /= Just (Bool False)
-    going = isTrue (field "going" o)
-    -- "all", or missing, is everyone; a null isn't
-    parseRiders
-      | not (has "riders" o) = Right Nothing
-      | otherwise = case field "riders" o of
-          Just (String "all") -> Right Nothing
-          v -> Just . Set.toAscList . Set.fromList . map T.toLower <$> orRefuse
-            ("riders is \"all\" or a list of at most " <> T.pack (show maxRiders) <> " names")
-            (v >>= asList >>= keep ((<= maxRiders) . length) >>= traverse (asText >=> keep (\r -> T.length r > 0 && T.length r <= 20)))
+    going = switchOf o "going"
+
+-- | A switch as an app sends it: a JSON true, missing or anything else
+-- being off, as 'isTrue' had it.
+switchOf :: Object -> Text -> Notify
+switchOf o k = if isTrue (field k o) then Notify else Ignore
 
 -- | A body's @ask@: changes to the group's asks, one per rider (the last
 -- wins), each @{rider, minutes: [..], every}@ or with @day@ for today
@@ -161,15 +161,17 @@ parseAskChanges o = case field "ask" o of
       (asText d >>= parseTimeM False defaultTimeLocale "%Y-%-m-%-d" . T.unpack)
 
 -- | What @POST /app/push@ answers: the registration as stored, and what
--- the device's group asks now.
+-- the device's group asks now. The switches go back as the booleans the
+-- apps sent, whatever a crew says of them. There is no @riders@: the
+-- device's rider's crews say who it follows now.
 registrationReply :: Registration -> [Ask] -> Value
 registrationReply reg arriving = case reg of
-  Unregister -> reply Null False False False False False False False
-  Register {riders, started, ended, messages, help, replays, guests, going} ->
-    reply (maybe (String "all") toJSON riders) started ended messages help replays guests going
+  Unregister -> reply Ignore Ignore Ignore False False False Ignore
+  Register {started, ended, messages, help, replays, guests, going} ->
+    reply started ended messages help replays guests going
   where
-    reply riders started ended messages help replays guests going = object
-      [ "ok" .= True, "riders" .= riders, "started" .= started, "ended" .= ended
+    reply started ended messages help replays guests going = object
+      [ "ok" .= True, "started" .= started, "ended" .= ended
       , "messages" .= messages, "help" .= help, "replays" .= replays, "guests" .= guests
       , "arriving" .= arriving, "going" .= going ]
 

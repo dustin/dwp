@@ -12,10 +12,12 @@ changed after its max(seq), a page at a time until both come back short.
 Events are inserted (an id the database already has is skipped, so it's
 safe to rerun and catches up after any gap; the log on aws1 is never pruned,
 so a restored database just pulls again), workouts replace their row in
-run_health, and rider_devices is replaced with dwp-api's devices (linked
-riders, claims, hidden). It never creates or changes tables: run_events,
-rider_devices and run_health must already exist (schema.sql). Run it with
-the conditions job.
+run_health, rider_devices is replaced with dwp-api's devices (linked
+riders, claims, hidden), and the crew memberships are replaced with
+dwp-api's, the crews they name coming from the memberships themselves. It
+never creates or changes tables: run_events, rider_devices, run_health,
+crews and crew_members must already exist (schema.sql). Run it with the
+conditions job.
 """
 
 import json
@@ -92,6 +94,28 @@ def row(e):
             day, spot, int(hour), e["at"], e["score"])
 
 
+MEMBER_COLS = [("crew", "VARCHAR"), ("rider", "VARCHAR"), ("going", "BOOLEAN"),
+               ("started", "BOOLEAN"), ("ended", "BOOLEAN"), ("messages", "BOOLEAN")]
+
+
+def save_members(members):
+    """Replace the crew memberships, and the crews they name. dwp-api holds
+    them all and they are small, so the whole set is replaced each run rather
+    than diffed -- unlike rider_devices, which keeps only the devices
+    something has been said about. A crew is only a name, so the crews come
+    from the memberships rather than being sent."""
+    rows = [(m["crew"], m["rider"], m["going"], m["started"], m["ended"], m["messages"]) for m in members]
+    duckdb(temp_table("new_members", MEMBER_COLS, rows) + """
+        begin transaction;
+        delete from crew_members;
+        delete from crews;
+        insert into crew_members by name select * from new_members;
+        insert into crews(name) select distinct crew from new_members;
+        commit;
+        """, what="crew members replace")
+    return len(rows)
+
+
 def save_events(events):
     rows = [row(e) for e in events]
     duckdb(temp_table("new_events", COLS, rows) + """
@@ -120,8 +144,11 @@ def main():
         if len(got["events"]) < got["limit"] and len(got["workouts"]) < got["limit"]:
             break
     devices = save_devices(got["devices"])
+    # an older dwp-api sends no memberships; leaving the tables alone beats emptying them
+    members = save_members(got["members"]) if "members" in got else None
     print(f"run-events-sync: {n_events} new events, up to id {last}; {devices} devices; "
-          f"{n_health} workouts' health extras")
+          f"{n_health} workouts' health extras"
+          + (f"; {members} crew memberships" if members is not None else ""))
 
 
 if __name__ == "__main__":

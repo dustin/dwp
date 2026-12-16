@@ -429,14 +429,14 @@ spec = do
       w <- newWorld
       r <- signedPost w secretA "/app/push"
         [ ("platform", "apns"), ("app", "pro.downwind.app"), ("token", "ABCDEF0123"), ("started", Bool True)
-        , ("riders", toJSONList ["Walter", "dustin", "walter"])
+        , ("riders", toJSONList ["Walter", "dustin", "walter"]) -- ignored: the crews say who it follows
         , ("ask", toJSONList [object ["rider" .= ("Walter" :: Text), "minutes" .= [10 :: Int], "every" .= True]]) ]
-      at ["riders"] (jsonBody r) `shouldBe` Just (toJSONList ["dustin", "walter"])
+      at ["riders"] (jsonBody r) `shouldBe` Nothing
       at ["arriving"] (jsonBody r) `shouldBe` Just (toJSONList [object ["rider" .= ("walter" :: Text), "minutes" .= [10 :: Int], "day" .= Null]])
       at ["help"] (jsonBody r) `shouldBe` Just (Bool True)
       at ["state", "account"] (jsonBody r) `shouldBe` Just (object [])
       r2 <- signedPost w secretA "/app/push" [("token", Null)]
-      (at ["ok"] (jsonBody r2), at ["riders"] (jsonBody r2)) `shouldBe` (Just (Bool True), Just Null)
+      (at ["ok"] (jsonBody r2), at ["riders"] (jsonBody r2)) `shouldBe` (Just (Bool True), Nothing)
 
   describe "the bot's hello" do
     it "hears again of open claims, uploads and exports" do

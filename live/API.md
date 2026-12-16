@@ -64,7 +64,7 @@ state: {
 | `POST /app/uploads` *linked* | `{key, id (UUID), name, foil, board, source?, gpx (base64)}` | `{upload}` | disk |
 | `POST /app/uploads/gear` *linked* | `{key, id, foil, board}` | `{upload}` | disk |
 | `POST /app/uploads/retry` *linked* | `{key, id, gpx? (base64)}` | `{upload}` | disk |
-| `POST /app/push` | `{key, platform, app, token, riders, started, ended, messages, help, replays, guests, going, ask}`; `ask` = changes `[{rider, minutes: [..], every \| day}]` to the asks the device's group (its rider's devices, or its phone and that phone's watches) shares, `minutes: []` stops (see `api/src/API/Push.hs`) | the switches as stored, and `arriving`: what the group asks now | disk |
+| `POST /app/push` | `{key, platform, app, token, started, ended, messages, help, replays, guests, going, ask}`; a `riders` an older app sends is ignored — the device's rider's crew memberships say who it hears about now; `ask` = changes `[{rider, minutes: [..], every \| day}]` to the asks the device's group (its rider's devices, or its phone and that phone's watches) shares, `minutes: []` stops (see `api/src/API/Push.hs`) | the switches as stored, and `arriving`: what the group asks now | disk |
 | `POST /app/exports` *linked* | `{key, platform?, app?, token?}` | `{export}` | disk |
 | `POST /app/health-extras` *linked* | `{key, workouts: [{id, start, end, source, extras}]}` (see `api/src/API/Health.hs`; extras may carry activity, events [{t, type}] and hr_gaps [[from, to]] to explain recording gaps) | `{stored}` | disk |
 
@@ -80,7 +80,7 @@ passes `/backend`. Only for data too big or too bulky for MQTT messages.
 
 | Route | Caller | Returns |
 |-------|--------|---------|
-| `GET /backend/sync?events=N&health=M&limit=L` | `db/run-events-sync` on pitrick | `{events, workouts, devices, limit}`: up to `limit` events after id N and workouts' health extras after seq M, oldest first, plus every device something was said about (small, sent whole). Ask again from the last id and seq until both lists are short |
+| `GET /backend/sync?events=N&health=M&limit=L` | `db/run-events-sync` on pitrick | `{events, workouts, devices, members, limit}`: up to `limit` events after id N and workouts' health extras after seq M, oldest first, plus every device something was said about and every crew membership (small, sent whole). Ask again from the last id and seq until both lists are short |
 | `GET /backend/uploads/<id>/gpx` | bot import | the GPX file |
 | `GET /backend/devices?days=N` | bot `!people` | `{devices: [...]}`, devices with events or changes in the last N days |
 | `POST /backend/live/replay` | `dwp-live-replay` | `{last}`; replay batches into the live feed |
@@ -149,6 +149,16 @@ The bot's only HTTP left is on demand, never polling: `GET
 
 - Push alerts over APNs and FCM (`api/src/Push/`): run started/ended, messages,
   destinations, arrivals, going plans, finished exports.
+- Who hears them: a device's own switches, and its rider's memberships of crews
+  (`crews`, `crew_members`). A crew is a named set of riders, and each rider's
+  membership says which of going, start, end and messages *they* want to hear
+  about in it; a rider can be in several, and what they hear is the *any* of
+  those memberships — they fold with a semigroup whose `<>` is "any", so a crew
+  can add to a device's own switches but never take away. A crew with nobody in
+  it says nothing, and so does a device with no memberships: it hears every
+  rider its own switches allow. `push_devices` keeps no list of riders it
+  follows; an app's `riders` is ignored. Crews are made by hand in the log for
+  now, and copied to the dwp database by `db/run-events-sync`.
 - `went` inferred from live sessions (`api/src/Live/Feed.hs`).
 - Claim expiry on a timer.
 

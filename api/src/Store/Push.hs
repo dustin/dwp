@@ -12,16 +12,15 @@ module Store.Push
   , takeFinishedExports
   ) where
 
+import           API.Crews            (memberships)
 import           API.Events           (checkRun, runDay)
 import           API.Exports          (ExportRow (..))
 import           API.Live             (guestName)
 import           API.Push
 import           API.Time             (hst, hstDay, hstIso, isoUtc)
-import           API.Types            (Device (..), Rider (..))
+import           API.Types            (Device (..), Notify (..), Rider (..))
 import           API.Units            (Timestamp, later, timestamp, utcTime)
 import           Control.Applicative  ((<|>))
-import qualified Data.Aeson           as A
-import qualified Data.ByteString.Lazy as LBS
 import           Data.Foldable        (for_)
 import           Data.Int             (Int64)
 import           Data.List            (sort)
@@ -30,7 +29,6 @@ import           Data.Maybe           (catMaybes, fromMaybe, isJust, isNothing,
                                        mapMaybe)
 import           Data.Text            (Text)
 import qualified Data.Text            as T
-import qualified Data.Text.Encoding   as TE
 import           Data.Time            (Day, addUTCTime, defaultTimeLocale,
                                        localTimeToUTC, nominalDay, parseTimeM,
                                        showGregorian)
@@ -39,6 +37,7 @@ import           Database.SQLite3     (SQLData)
 import           Live.Feed            (Eta (..), Message (..), Session (..),
                                        active, etaOf, etaOver)
 import           Push.Notice
+import           Store.Crews          (memberRows)
 import           Store.Db
 import           Store.Events         (group)
 import           Store.Exports        (markNotified, unnotified)
@@ -52,17 +51,17 @@ register :: Conn -> Device -> Registration -> [Ask] -> Timestamp -> IO [Ask]
 register c who reg cs now = do
   case reg of
     Unregister -> execute c "DELETE FROM push_devices WHERE device = ?" [toField who]
-    Register {target = t, riders, started, ended, messages, help, replays, guests, going} -> execute c
-      "INSERT INTO push_devices(device, platform, app, token, riders, started, ended, updated, replays,\
-      \ messages, help, guests, arriving, going) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)\
+    Register {target = t, started, ended, messages, help, replays, guests, going} -> execute c
+      "INSERT INTO push_devices(device, platform, app, token, started, ended, updated, replays,\
+      \ messages, help, guests, arriving, going) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)\
       \ ON CONFLICT(device) DO UPDATE SET\
-      \ platform = excluded.platform, app = excluded.app, token = excluded.token, riders = excluded.riders,\
+      \ platform = excluded.platform, app = excluded.app, token = excluded.token,\
       \ started = excluded.started, ended = excluded.ended, updated = excluded.updated,\
       \ replays = excluded.replays, messages = excluded.messages, help = excluded.help, guests = excluded.guests,\
       \ arriving = excluded.arriving, going = excluded.going"
       [ toField who, toField (platformText t.platform), toField t.app, toField t.token
-      , toField (TE.decodeUtf8 . LBS.toStrict . A.encode <$> riders), toField started, toField ended, toField now
-      , toField replays, toField messages, toField help, toField guests, toField going ]
+      , toField (asFlag started), toField (asFlag ended), toField now
+      , toField replays, toField (asFlag messages), toField help, toField guests, toField (asFlag going) ]
   execute c "DELETE FROM push_asks WHERE day < ?" [toField (dayText (hstDay (utcTime now)))]
   devices <- group c who
   for_ cs (change devices)
@@ -324,26 +323,30 @@ nextPushDue c now = do
 
 -- * Who hears it
 
--- | Every registered device, with its rider and its group's arriving asks.
+-- | Every registered device, with its rider, its group's arriving asks, and
+-- what its rider says in the crews it is in.
 pushDevices :: Conn -> IO [PushDevice]
 pushDevices c = do
   asks <- M.fromListWith (flip (<>)) . map (\r -> (col "device" r :: Device, [askOf r])) <$> query c "SELECT * FROM push_asks" []
+  members <- memberRows c
   rows <- query c "SELECT d.*, p.rider AS own FROM push_devices d LEFT JOIN devices p USING (device)" []
   catMaybes <$> for rows \r -> do
     devices <- group c (col "device" r)
-    pure (deviceOf (concatMap (\d -> M.findWithDefault [] d asks) devices) r)
+    pure (deviceOf (concatMap (\d -> M.findWithDefault [] d asks) devices) members r)
   where
     askOf r = AskRow {rider = col "rider" r, minutes = col "minutes" r, day = col "day" r >>= dayOf, fired = col "fired" r >>= dayOf}
-    deviceOf asks r = do
+    deviceOf asks cs r = do
       platform <- parsePlatform (col "platform" r)
+      let own = col "own" r :: Maybe Rider
       pure PushDevice
         { device = col "device" r
         , target = Target {platform, app = col "app" r, token = col "token" r}
-        , riders = col "riders" r >>= A.decodeStrict . TE.encodeUtf8
-        , started = col "started" r, ended = col "ended" r, messages = col "messages" r, help = col "help" r
-        , replays = col "replays" r, guests = col "guests" r, going = col "going" r
-        , own = col "own" r
-        , asks }
+        , started = asNotify (col "started" r), ended = asNotify (col "ended" r)
+        , messages = asNotify (col "messages" r), help = col "help" r
+        , replays = col "replays" r, guests = col "guests" r, going = asNotify (col "going" r)
+        , own
+        , asks
+        , crews = memberships own cs }
 
 -- | A token the push service says is gone.
 dropDevice :: Conn -> Device -> Text -> IO ()
@@ -384,6 +387,16 @@ exists c sql params = isJust <$> queryOne c sql params
 
 marks :: [a] -> Text
 marks xs = T.intercalate ", " ("?" <$ xs)
+
+-- | A switch push_devices keeps as an INTEGER, as a 'Notify'.
+asNotify :: Bool -> Notify
+asNotify = \case
+  True -> Notify
+  False -> Ignore
+
+-- | The other way, for storing one back.
+asFlag :: Notify -> Bool
+asFlag = (== Notify)
 
 tshow :: Show a => a -> Text
 tshow = T.pack . show

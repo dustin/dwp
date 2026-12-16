@@ -413,6 +413,31 @@ CREATE TABLE rider_devices(
   vouched_by VARCHAR  -- the phone whose link this watch follows
 );
 
+-- A named set of riders who hear about each other's going, start, end and
+-- messages, copied from dwp-api (aws1) on each db/run-events-sync. dwp-api
+-- is what decides who is told; this is here so the warehouse can answer it.
+-- A crew is a name and a roster: what anyone hears about in it is said by
+-- each rider on their own membership, and what a rider hears is the any of
+-- those memberships -- dwp-api folds them with a semigroup whose <> is "any",
+-- so a crew can add to a device's own switches but never take away from them.
+-- A crew with nobody in it says nothing, so the sync rebuilds this table from
+-- the membership rows rather than being sent it.
+CREATE TABLE crews(
+  name VARCHAR PRIMARY KEY -- lower case, as a rider
+);
+
+-- Who's in a crew, and what that rider wants to hear about in it. A rider can
+-- be in several crews, each with its own say.
+CREATE TABLE crew_members(
+  crew VARCHAR,   -- crews.name
+  rider VARCHAR,  -- riders.rider
+  going BOOLEAN,   -- a rider saying they're going (or not going) to a run
+  started BOOLEAN, -- a rider starting a run
+  ended BOOLEAN,   -- a run finishing, or going quiet
+  messages BOOLEAN,-- quick messages from a rider in the crew
+  PRIMARY KEY(crew, rider)
+);
+
 -- Health extras per workout from the phone apps (live/app_health.py,
 -- synced by db/run-events-sync): what Apple Health / Health Connect knows
 -- that a GPX doesn't, some of it only after the run. Keyed by the

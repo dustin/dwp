@@ -34,13 +34,14 @@ module Push.Notice
   , fixed
   ) where
 
+import           API.Crews            (Flags (..), Member (..), covered)
 import           API.Events           (runDay, runSpot)
 import           API.Exports          (ExportRow (..), ExportState (..))
 import           API.Live             (Destination (..), LivePoint (..),
                                        guestName)
 import           API.Push             (Target (..))
 import           API.Time             (hst, hstDay)
-import           API.Types            (Device (..), Rider (..))
+import           API.Types            (Device (..), Notify (..), Rider (..))
 import           API.Units            (Latitude (..), Longitude (..),
                                        Timestamp (..), elapsed, utcTime)
 import           Data.Aeson           (Object, Value (..), encode, object, (.=))
@@ -122,20 +123,23 @@ noticeKind = \case
   Arriving {} -> "arriving"
   Plan p -> if p.going then "going" else "not-going"
 
--- | A push_devices row, with the rider it's linked to and its group's arriving asks.
+-- | A push_devices row, with the rider it's linked to, its group's arriving
+-- asks, and what its rider says in the crews it is in. The four switches a
+-- crew can say something about are 'Notify's, so a membership joins with
+-- them; the rest are the device's alone and stay booleans.
 data PushDevice = PushDevice
   { device   :: Device
   , target   :: Target
-  , riders   :: Maybe [Rider] -- ^ Nothing: everyone
-  , started  :: Bool
-  , ended    :: Bool
-  , messages :: Bool
+  , started  :: Notify
+  , ended    :: Notify
+  , messages :: Notify
   , help     :: Bool
   , replays  :: Bool
   , guests   :: Bool
-  , going    :: Bool
+  , going    :: Notify
   , own      :: Maybe Rider
   , asks     :: [AskRow]
+  , crews    :: [Member]
   }
 
 -- | A push_asks row: a today-only ask (day) is used once fired.
@@ -144,30 +148,48 @@ data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired ::
 -- | Whether a device asked for this: never the
 -- rider's own; help (and the message after it) reaches everyone with help
 -- on; an arriving goes to who asked about that rider by name; the rest by
--- the device's switches, riders, replays and guests (a quiet rider's news
--- counts as a guest's).
+-- the device's switches and what its rider's crews say, replays and guests
+-- (a quiet rider's news counts as a guest's). There is no list of riders a
+-- device follows: a crew membership says that now, and it can only add.
 wants :: Notice -> PushDevice -> Bool
 wants n d
   | d.own == Just rider || d.device == whose = False
   | Said _ m after <- n.about, d.help && (m.urgent || after) = True
   | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks && (not replay || d.replays)
-  | not switched || urgent = False
+  | not heard || urgent = False
   | replay && not d.replays = False
   | not replay && (n.quiet || rider == guestName whose) = d.guests
-  | otherwise = maybe True (rider `elem`) d.riders
+  | otherwise = True
   where
     (rider, whose, replay) = subject n.about
-    switched = case n.about of
+    -- the device's own switch, joined with the any of its rider's memberships
+    -- in crews that have this rider. A crew can add; it can never take away,
+    -- and a rider in no crew folds to Ignore, so it is just its own switch.
+    heard = (own <> crew) == Notify
+    own = case n.about of
       Started _   -> d.started
       Ended {}    -> d.ended
       Said {}     -> d.messages
       Heading _   -> d.messages
       Plan _      -> d.going
-      Arriving {} -> False
+      Arriving {} -> Ignore
+    crew = foldr (<>) Ignore [says n.about m.flags | m <- d.crews, covered rider m]
     urgent = case n.about of
       Said _ m _ -> m.urgent
       _          -> False
     asked minutes day a = a.rider == rider && a.minutes == minutes && maybe True (\d' -> d' == day && isNothing a.fired) a.day
+
+-- | What a membership says of a kind. 'Ignore' for the kinds a membership
+-- says nothing about: a destination rides the device's own 'messages', and
+-- an arriving is answered by an ask, not by a crew.
+says :: About -> Flags -> Notify
+says about fs = case about of
+  Started _   -> fs.fStarted
+  Ended {}    -> fs.fEnded
+  Said {}     -> fs.fMessages
+  Plan _      -> fs.fGoing
+  Heading {}  -> Ignore
+  Arriving {} -> Ignore
 
 -- | Whose news it is: the rider, their device, and whether it's a replay.
 subject :: About -> (Rider, Device, Bool)

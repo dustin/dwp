@@ -7,9 +7,13 @@ module API.Types
     Device (..)
   , Rider (..)
   , Refusal (..)
+    -- * Whether to tell
+  , Notify (..)
+  , notifyText
+  , notifyOf
   ) where
 
-import           Data.Aeson (FromJSON, ToJSON)
+import           Data.Aeson (FromJSON, ToJSON (..), Value (..))
 import           Data.Text  (Text)
 
 -- * Identity
@@ -29,3 +33,38 @@ newtype Rider = Rider Text
 -- a bot command's result.
 newtype Refusal = Refusal Text
   deriving stock (Eq, Show)
+
+-- * Whether to tell
+
+-- | Whether a source wants to be told about a kind of news. 'Ignore' is the
+-- identity of '<>', so a source that says nothing about a kind adds nothing:
+-- folding a device's own switch with the crews it is in needs no case for
+-- "it is in no crew", which a 'Bool' would.
+data Notify = Ignore | Notify
+  deriving stock (Eq, Ord, Show, Enum, Bounded)
+
+instance Semigroup Notify where
+  Notify <> _ = Notify
+  Ignore   <> b = b
+
+instance Monoid Notify where
+  mempty = Ignore
+
+-- | As the crews table keeps it: 'ignore' or 'notify'.
+notifyText :: Notify -> Text
+notifyText = \case
+  Ignore -> "ignore"
+  Notify -> "notify"
+
+-- | To the sync, which stores the crews as booleans, as the rest of the dwp
+-- database keeps its flags.
+instance ToJSON Notify where
+  toJSON Notify = Bool True
+  toJSON Ignore = Bool False
+
+-- | As the crews table keeps it, for the rows the sync brings back.
+notifyOf :: Text -> Maybe Notify
+notifyOf = \case
+  "ignore" -> Just Ignore
+  "notify" -> Just Notify
+  _ -> Nothing

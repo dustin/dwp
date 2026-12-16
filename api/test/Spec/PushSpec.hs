@@ -2,17 +2,18 @@
 -- it, what it says, and what the push services' answers mean.
 module Spec.PushSpec (spec) where
 
-import           API.Types                  (Device)
+import           API.Types                  (Device, Notify (..), notifyText)
 import           API.Units                  (Timestamp (..), later, timestamp)
 import           Bus.Commands               (handleCommand)
 import           Control.Monad              (void)
+import           Data.Foldable              (for_)
 import           Crypto.Hash.Algorithms     (SHA256 (..))
 import           Crypto.Number.Serialize    (os2ip)
 import qualified Crypto.PubKey.ECC.ECDSA    as ECDSA
 import           Crypto.PubKey.ECC.Generate (generate)
 import           Crypto.PubKey.ECC.Types    (CurveName (..), getCurveByName)
 import           Data.Aeson                 (Value (..), encode, object,
-                                             toJSONList, (.=))
+                                             toJSON, toJSONList, (.=))
 import qualified Data.Aeson.KeyMap          as KM
 import           Data.Aeson.Types           (Pair)
 import           Data.ByteString            (ByteString)
@@ -34,6 +35,7 @@ import           Push.Notice
 import           Push.Replies               (Outcome (..), apnsOutcome,
                                              fcmOutcome)
 import           Spec.World
+import           Store.Db                   (execute, toField, writing)
 import           Test.Hspec
 
 spec :: Spec
@@ -81,7 +83,7 @@ spec = do
     it "lets a call for help reach everyone with help on, time sensitive" do
       w <- newWorld
       walter w secretA
-      register w fan [("started", Bool False), ("ended", Bool False), ("riders", toJSONList ["dustin" :: Text])]
+      register w fan [("started", Bool False), ("ended", Bool False)]
       live w secretA [-60] [("messages", toJSONList [object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .= ("Need help" :: Text), "urgent" .= True]])]
       alerts <- sending w (later 1 now0)
       map (\(_, a) -> a.title) alerts `shouldBe` ["Walter: Need help"]
@@ -93,6 +95,60 @@ spec = do
             Object o -> fmap (\case Object aps -> KM.lookup "interruption-level" aps; _ -> Nothing) (KM.lookup "aps" o) == Just (Just (String "time-sensitive"))
             _ -> False
         _ -> expectationFailure "one alert"
+
+  describe "crews" do
+    it "tells the crew about each other's runs, never their own" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      nobody w secretA
+      nobody w secretB
+      crew w "maui" [("walter", silent), ("jeff", (Ignore, Notify, Ignore, Ignore))]
+      live w secretA [-60, -30] []
+      ticks w now0 `shouldReturn` [(deviceFor secretB, "Walter started a run at Maliko")]
+
+    it "hears the any of the crews a rider is in" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      nobody w secretA
+      nobody w secretB
+      -- jeff wants the starts in one crew and the ends in the other
+      crew w "one" [("walter", silent), ("jeff", (Ignore, Notify, Ignore, Ignore))]
+      crew w "two" [("walter", silent), ("jeff", (Ignore, Ignore, Notify, Ignore))]
+      live w secretA [-60, -30] []
+      ticks w now0 `shouldReturn` [(deviceFor secretB, "Walter started a run at Maliko")]
+      live w secretA [-10] [("ended", Bool True)]
+      ticks w (later restart now0) `shouldReturn` [(deviceFor secretB, "Walter finished a run at Maliko")]
+
+    it "hears what each rider says, not what the crew says" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      nobody w secretA
+      nobody w secretB
+      -- maui is made to hear the starts, but jeff has turned it off for maui
+      crew w "maui" [("walter", (Ignore, Notify, Ignore, Ignore)), ("jeff", silent)]
+      live w secretA [-60, -30] []
+      ticks w now0 `shouldReturn` []
+
+    it "cannot silence a device that wants to hear" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      void $ signedPost w secretB "/app/push"
+        (target <> [("started", Bool True), ("ended", Bool False), ("messages", Bool False), ("going", Bool False)])
+      crew w "maui" [("walter", silent), ("jeff", silent)]
+      live w secretA [-60, -30] []
+      ticks w now0 `shouldReturn` [(deviceFor secretB, "Walter started a run at Maliko")]
+
+    it "leaves a device outside the crew alone" do
+      w <- newWorld
+      link w secretA "walter"
+      nobody w secretB -- unlinked, so in no crew
+      crew w "maui" [("walter", (Ignore, Notify, Ignore, Ignore))]
+      live w secretA [-60, -30] []
+      ticks w now0 `shouldReturn` []
 
   describe "nearly there asks" do
     it "shares a group's asks: asking on the watch is asking on the phone" do
@@ -188,9 +244,36 @@ collect got who _ a = Delivered <$ liftIO (modifyIORef' got (<> [(who, a)]))
 
 -- | Device s is walter: it claims, the bot links it.
 walter :: World -> ByteString -> IO ()
-walter w s = do
-  _ <- signedPost w s "/app/events" [("events", toJSONList ([] :: [Value])), ("claim", "walter")]
-  bot w "devices" ["device" .= deviceFor s, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)]
+walter w s = link w s "walter"
+
+-- | Device s is that rider: it claims, the bot links it.
+link :: World -> ByteString -> Text -> IO ()
+link w s rider = do
+  _ <- signedPost w s "/app/events" [("events", toJSONList ([] :: [Value])), ("claim", toJSON rider)]
+  bot w "devices" ["device" .= deviceFor s, "action" .= ("link" :: Text), "rider" .= rider]
+
+-- | A device with every switch off, so only a crew can make it hear
+-- anything.
+nobody :: World -> ByteString -> IO ()
+nobody w s = void $ signedPost w s "/app/push" $
+  [ ("platform", "apns"), ("app", "pro.downwind.app"), ("token", String (T.replicate 32 "ab"))
+  , ("started", Bool False), ("ended", Bool False), ("messages", Bool False)
+  , ("going", Bool False) ]
+
+-- | A membership that says nothing about any of the four kinds.
+silent :: (Notify, Notify, Notify, Notify)
+silent = (Ignore, Ignore, Ignore, Ignore)
+
+-- | A crew in the log, as it would be made by hand: the name, and for each
+-- rider in it the four kinds *they* want to hear about (going, start, end,
+-- messages). Each rider says their own piece; the crew says nothing.
+crew :: World -> Text -> [(Text, (Notify, Notify, Notify, Notify))] -> IO ()
+crew w name members = writing w.db \c -> do
+  execute c "INSERT INTO crews(name) VALUES (?)" [toField name]
+  for_ members \(rider, (going, started, ended, messages)) ->
+    execute c "INSERT INTO crew_members(crew, rider, going, started, ended, messages) VALUES (?, ?, ?, ?, ?, ?)"
+      [ toField name, toField rider, toField (notifyText going), toField (notifyText started)
+      , toField (notifyText ended), toField (notifyText messages) ]
 
 bot :: World -> Text -> [Pair] -> IO ()
 bot w kind fields = runIn w (handleCommand kind (encode (object (("id" .= ("c1" :: Text)) : fields)))) `shouldReturn` Right ()

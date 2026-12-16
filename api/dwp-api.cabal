@@ -19,6 +19,7 @@ library
       API.Bus
       API.Check
       API.Counts
+      API.Crews
       API.Events
       API.Exports
       API.Handler
@@ -53,6 +54,7 @@ library
       Push.Replies
       Push.Senders
       Store.Commands
+      Store.Crews
       Store.Db
       Store.Events
       Store.Exports

@@ -10,9 +10,9 @@ import           Data.Text     (Text)
 import qualified Data.Text     as T
 import           Store.Db      (Conn, script, tableColumns)
 
--- | Create what's missing, add the columns older files lack, and move
--- tables that were replaced. Renames come first, so the tables below are
--- only ever made under the names they have now.
+-- | Create what's missing, add the columns older files lack, drop the ones
+-- that are gone, and move tables that were replaced. Renames come first, so
+-- the tables below are only ever made under the names they have now.
 migrate :: Conn -> IO ()
 migrate c = do
   for_ renamedColumns \(table, column) -> do
@@ -29,6 +29,10 @@ migrate c = do
     have <- tableColumns c table
     for_ [new | new@(name, _) <- cols, name `notElem` have] \(name, kind) ->
       script c ("ALTER TABLE " <> table <> " ADD COLUMN " <> name <> " " <> kind)
+  for_ dropped \(table, column) -> do
+    have <- tableColumns c table
+    when (column `elem` have) $
+      script c ("ALTER TABLE " <> table <> " DROP COLUMN " <> column)
   for_ replaced \(old, move) -> do
     have <- tableColumns c old
     unless (null have) (script c (move <> "; DROP TABLE " <> old))
@@ -55,6 +59,12 @@ renamedColumns =
   , ("exports", "person")
   , ("workout_health", "person")
   ]
+
+-- | Columns removed once they shipped, by table: gone from an older file
+-- too, since nothing reads them. The crews' memberships say who a device
+-- follows now, so push_devices keeps no list of its own.
+dropped :: [(Text, Text)]
+dropped = [("push_devices", "riders")]
 
 -- | Tables that were replaced, and how their rows move to the new one.
 replaced :: [(Text, Text)]
@@ -146,12 +156,11 @@ tables =
   , "  platform TEXT NOT NULL,                  -- apns, apns-sandbox, fcm"
   , "  app TEXT NOT NULL,                       -- bundle id: the APNs topic"
   , "  token TEXT NOT NULL,"
-  , "  riders TEXT,                             -- JSON list of riders; null: everyone"
   , "  started INTEGER NOT NULL,"
   , "  ended INTEGER NOT NULL,"
   , "  updated REAL NOT NULL,"
   , "  replays INTEGER NOT NULL DEFAULT 0,      -- 1: replays notify too"
-  , "  messages INTEGER NOT NULL DEFAULT 0,     -- 1: quick messages from riders it follows"
+  , "  messages INTEGER NOT NULL DEFAULT 0,     -- 1: quick messages from other riders"
   , "  help INTEGER NOT NULL DEFAULT 1,         -- 1: urgent messages from anyone"
   , "  guests INTEGER NOT NULL DEFAULT 0,       -- 1: unknown riders (devices not linked) too"
   , "  arriving INTEGER NOT NULL DEFAULT 0,     -- minutes: a rider that close to their destination (0: off)"
@@ -199,6 +208,18 @@ tables =
   , "  PRIMARY KEY (rider, workout)"
   , ");"
   , "CREATE INDEX IF NOT EXISTS workout_health_seq ON workout_health(seq);"
+  , "CREATE TABLE IF NOT EXISTS crews(        -- a named set of riders who hear about each other"
+  , "  name TEXT PRIMARY KEY                   -- lower case, as a rider"
+  , ");"
+  , "CREATE TABLE IF NOT EXISTS crew_members( -- who's in a crew, and what that rider wants in it"
+  , "  crew TEXT NOT NULL,"
+  , "  rider TEXT NOT NULL,"
+  , "  going TEXT NOT NULL DEFAULT 'ignore',    -- ignore | notify: a rider saying they're going"
+  , "  started TEXT NOT NULL DEFAULT 'ignore',  -- a rider starting a run"
+  , "  ended TEXT NOT NULL DEFAULT 'ignore',    -- a run finishing, or going quiet"
+  , "  messages TEXT NOT NULL DEFAULT 'ignore', -- quick messages from a rider in the crew"
+  , "  PRIMARY KEY(crew, rider)"
+  , ") WITHOUT ROWID;"
   , "CREATE TABLE IF NOT EXISTS mqtt_outbox(  -- messages not yet acknowledged by the broker (mqtt_link.py)"
   , "  id INTEGER PRIMARY KEY,"
   , "  topic TEXT NOT NULL,"

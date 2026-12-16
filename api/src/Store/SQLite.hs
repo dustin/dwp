@@ -15,6 +15,7 @@ import           Effectful                  (Eff, IOE, liftIO, (:>))
 import           Effectful.Dispatch.Dynamic (interpret)
 import           FX.Store
 import qualified Store.Commands             as Commands
+import qualified Store.Crews                as Crews
 import           Store.Db
 import qualified Store.Events               as Events
 import qualified Store.Exports              as Exports
@@ -51,6 +52,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
       <$> Events.after c events limit
       <*> Health.workoutsAfter c health limit
       <*> (filter (isJust . (.changed)) <$> Events.devices c Nothing)
+      <*> Crews.memberRows c
       <*> pure limit
   ListPeople since now -> writing db \c -> do
     Events.expire c now

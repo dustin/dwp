@@ -14,7 +14,8 @@ the apps match some) and a store module (`Store.*`: its SQL).
 
 | Module | What it holds |
 | --- | --- |
-| `API.Types` | Who a device is, a refusal, and the live feed's shapes |
+| `API.Types` | Who a device is, a refusal, whether to tell (`Notify`), and the live feed's shapes |
+| `API.Crews` | Crews: a named set of riders, and what each rider wants to hear about in one |
 | `API.Units` | What the plain numbers mean: `Timestamp` (epoch seconds), `Latitude`, `Longitude`, `Speed` |
 | `API.Time` | ISO times as the database keeps them, and Hawaiʻi days |
 | `API.Check` | Reading a JSON body field by field, as the first server did |
@@ -38,7 +39,7 @@ the apps match some) and a store module (`Store.*`: its SQL).
 | `Push.Senders`, `Push.Http`, `Push.Jwt`, `Push.Keys`, `Push.Replies` | APNs (ES256 JWT) and FCM (OAuth from a service account) over HTTP/2 |
 | `Store.Db`, `Store.Schema` | The SQLite connection, transactions, and the log's schema |
 | `Store.SQLite` | `FX.Store` on SQLite |
-| `Store.Events`, `Store.Uploads`, `Store.Exports`, `Store.Health`, `Store.Push`, `Store.Live`, `Store.State`, `Store.Commands` | Each part's SQL |
+| `Store.Events`, `Store.Uploads`, `Store.Exports`, `Store.Health`, `Store.Crews`, `Store.Push`, `Store.Live`, `Store.State`, `Store.Commands` | Each part's SQL |
 | `Bus.Commands` | A `dwp/bot/*` command: apply it, send the new state, then the result |
 | `Bus.MQTT` | The net-mqtt link: QoS 1, a persistent session, reconnects |
 | `Bus.Outbox` | The durable outbox (`mqtt_outbox`): a message stays until the broker has it |

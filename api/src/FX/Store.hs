@@ -51,6 +51,7 @@ module FX.Store
 import           API.Bus         (BotCommand, Change)
 import           API.Check       (Check)
 import           API.Counts      (Latest)
+import           API.Crews       (MemberRow)
 import           API.Events      (DeviceRow, EventBatch, StoredEvent)
 import           API.Exports     (ExportRow)
 import           API.Health      (WorkoutReq, WorkoutRow)
@@ -71,11 +72,12 @@ import           Live.Feed       (Feed, Pending, Session)
 import           Push.Notice     (Notice, PushDevice)
 
 -- | GET /backend/sync: events after an id and workouts after a seq, at
--- most @limit@ of each, and every device with a devices row.
-data SyncPage = SyncPage {events :: [StoredEvent], workouts :: [WorkoutRow], devices :: [DeviceRow], limit :: Int}
+-- most @limit@ of each, every device with a devices row, and every crew
+-- membership.
+data SyncPage = SyncPage {events :: [StoredEvent], workouts :: [WorkoutRow], devices :: [DeviceRow], members :: [MemberRow], limit :: Int}
 
 instance ToJSON SyncPage where
-  toJSON p = object ["events" .= p.events, "workouts" .= p.workouts, "devices" .= p.devices, "limit" .= p.limit]
+  toJSON p = object ["events" .= p.events, "workouts" .= p.workouts, "devices" .= p.devices, "members" .= p.members, "limit" .= p.limit]
 
 data Store :: Effect where
   -- | A checked batch and the address it came from: the seq to ack.
