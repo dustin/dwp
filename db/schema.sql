@@ -423,7 +423,8 @@ CREATE TABLE rider_devices(
 -- A crew with nobody in it says nothing, so the sync rebuilds this table from
 -- the membership rows rather than being sent it.
 CREATE TABLE crews(
-  name VARCHAR PRIMARY KEY -- lower case, as a rider
+  id UUID PRIMARY KEY, -- what crew_members points at; the name is not the key
+  "name" VARCHAR NOT NULL -- as the site shows it
 );
 
 -- Who's in a crew, and what that rider wants to hear about in it. A rider can
@@ -432,8 +433,8 @@ CREATE TABLE crews(
 -- the rest of this file keeps: this is the half of it people query, and a
 -- warehouse of 1s and 0s is what the named type in dwp-api is here to end.
 CREATE TABLE crew_members(
-  crew VARCHAR,   -- crews.name
-  rider VARCHAR,  -- riders.rider
+  crew UUID,     -- crews.id
+  rider VARCHAR, -- riders.rider
   going VARCHAR,   -- ignore | notify: a rider saying they're going (or not going) to a run
   started VARCHAR, -- ignore | notify: a rider starting a run
   ended VARCHAR,   -- ignore | notify: a run finishing, or going quiet

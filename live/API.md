@@ -80,7 +80,7 @@ passes `/backend`. Only for data too big or too bulky for MQTT messages.
 
 | Route | Caller | Returns |
 |-------|--------|---------|
-| `GET /backend/sync?events=N&health=M&limit=L` | `db/run-events-sync` on pitrick | `{events, workouts, devices, members, limit}`: up to `limit` events after id N and workouts' health extras after seq M, oldest first, plus every device something was said about and every crew membership (small, sent whole). Ask again from the last id and seq until both lists are short |
+| `GET /backend/sync?events=N&health=M&limit=L` | `db/run-events-sync` on pitrick | `{events, workouts, devices, crews, members, limit}`: up to `limit` events after id N and workouts' health extras after seq M, oldest first, plus every device something was said about, every crew and every crew membership (small, sent whole). Ask again from the last id and seq until both lists are short |
 | `GET /backend/uploads/<id>/gpx` | bot import | the GPX file |
 | `GET /backend/devices?days=N` | bot `!people` | `{devices: [...]}`, devices with events or changes in the last N days |
 | `POST /backend/live/replay` | `dwp-live-replay` | `{last}`; replay batches into the live feed |
@@ -150,8 +150,9 @@ The bot's only HTTP left is on demand, never polling: `GET
 - Push alerts over APNs and FCM (`api/src/Push/`): run started/ended, messages,
   destinations, arrivals, going plans, finished exports.
 - Who hears them: a device's own switches, and its rider's memberships of crews
-  (`crews`, `crew_members`). A crew is a named set of riders, and each rider's
-  membership says which of going, start, end and messages *they* want to hear
+  (`crews`, `crew_members`). A crew is a set of riders known by a uuid and
+  shown by a name — the name is not the key, so it can be changed — and each
+  rider's membership says which of going, start, end and messages *they* want to hear
   about in it; a rider can be in several, and what they hear is the *any* of
   those memberships — they fold with a semigroup whose `<>` is "any", so a crew
   can add to a device's own switches but never take away. A crew with nobody in

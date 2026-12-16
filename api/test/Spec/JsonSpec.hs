@@ -2,7 +2,7 @@ module Spec.JsonSpec (spec) where
 
 import           API.Bus           (ApiMessage (..), Change (..), MsgId (..))
 import           API.Check         (Check, pyRepr)
-import           API.Crews         (MemberRow (..))
+import           API.Crews         (CrewId (..), MemberRow (..))
 import           API.Events        (Account (..), AccountStatus (..),
                                     DeviceRow (..))
 import           API.Exports       (ExportRow (..), ExportState (..),
@@ -130,7 +130,7 @@ spec = do
       toJSON Ignore `shouldBe` Bool False
 
     it "keeps the sync's flags as the words, not the apps' booleans" do
-      let m = MemberRow {crew = "maui", rider = Rider "jeff", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
+      let m = MemberRow {crew = CrewId "maui", rider = Rider "jeff", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
       case toJSON m of
         Object o -> do
           KM.lookup (K.fromText "going") o `shouldBe` Just (String "notify")

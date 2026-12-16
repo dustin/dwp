@@ -1,7 +1,7 @@
 -- | Crews: a named set of riders who hear about each other's going, start,
--- end and messages. A crew is a name and a roster; everything that decides
--- who is told lives on the membership, so each rider says for themselves what
--- they want to hear about in each crew they are in.
+-- end and messages. A crew is an id, a name and a roster; everything that
+-- decides who is told lives on the membership, so each rider says for
+-- themselves what they want to hear about in each crew they are in.
 --
 -- What a rider hears is the *any* of the crews in play: 'Flags' is a monoid
 -- whose '<>' turns a kind on when either side has it on, and 'mempty' (every
@@ -9,7 +9,9 @@
 -- kind contributes. So folding a device's own switch with its memberships
 -- needs no case for "it is in no crew", which a 'Bool' would.
 module API.Crews
-  ( Flags (..)
+  ( CrewId (..)
+  , Flags (..)
+  , CrewRow (..)
   , Member (..)
   , MemberRow (..)
     -- * Who a crew speaks for
@@ -18,11 +20,17 @@ module API.Crews
   ) where
 
 import           API.Types       (Notify (..), Rider (..), notifyText)
-import           Data.Aeson      (ToJSON (..), object, (.=))
+import           Data.Aeson      (FromJSON, ToJSON (..), object, (.=))
 import qualified Data.Map.Strict as M
 import qualified Data.Set        as Set
 import           Data.Set        (Set)
 import           Data.Text       (Text)
+
+-- | A crew's id: a uuid, as the log keeps it. A crew is known by this and not
+-- by its name, so a name can be changed without repointing a membership.
+newtype CrewId = CrewId Text
+  deriving stock (Eq, Ord, Show)
+  deriving newtype (FromJSON, ToJSON)
 
 -- | What a rider wants to hear about in a crew.
 data Flags = Flags
@@ -42,15 +50,26 @@ instance Monoid Flags where
 -- | A rider's membership of a crew: what they want to hear about in it, and
 -- the rest of the crew, since a crew only speaks for its own.
 data Member = Member
-  { crew    :: Text
+  { crew    :: CrewId -- ^ which crew, by its id rather than its name
   , members :: Set Rider -- ^ everyone in the crew
   , flags   :: Flags
   }
 
+-- | A crews row, as the sync sends it. The id is what 'crew_members' points
+-- at; the name is what a person reads, and nothing here decides anything by
+-- it.
+data CrewRow = CrewRow
+  { crew :: CrewId
+  , name :: Text
+  }
+
+instance ToJSON CrewRow where
+  toJSON c = object ["id" .= c.crew, "name" .= c.name]
+
 -- | A crew_members row, as the store reads it and as the sync sends it: the
 -- four flags flat, one row per rider in a crew.
 data MemberRow = MemberRow
-  { crew     :: Text
+  { crew     :: CrewId
   , rider    :: Rider
   , going    :: Notify
   , started  :: Notify

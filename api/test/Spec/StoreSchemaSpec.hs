@@ -100,7 +100,7 @@ spec = do
   it "makes the crew tables, with each rider's flags as ignore or notify" do
     db <- openDb ":memory:"
     reading db migrate
-    columns db "crews" `shouldReturn` ["name"]
+    columns db "crews" `shouldReturn` ["id", "name"]
     columns db "crew_members" `shouldReturn` ["crew", "rider", "going", "started", "ended", "messages"]
 
   it "drops the riders a device used to follow, and keeps the rows" do

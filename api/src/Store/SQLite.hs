@@ -52,6 +52,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
       <$> Events.after c events limit
       <*> Health.workoutsAfter c health limit
       <*> (filter (isJust . (.changed)) <$> Events.devices c Nothing)
+      <*> Crews.crewRows c
       <*> Crews.memberRows c
       <*> pure limit
   ListPeople since now -> writing db \c -> do

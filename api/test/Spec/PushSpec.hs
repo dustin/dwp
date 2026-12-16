@@ -264,16 +264,21 @@ nobody w s = void $ signedPost w s "/app/push" $
 silent :: (Notify, Notify, Notify, Notify)
 silent = (Ignore, Ignore, Ignore, Ignore)
 
--- | A crew in the log, as it would be made by hand: the name, and for each
--- rider in it the four kinds *they* want to hear about (going, start, end,
--- messages). Each rider says their own piece; the crew says nothing.
+-- | A crew in the log, as it would be made by hand: an id and a name, and for
+-- each rider in it the four kinds *they* want to hear about (going, start,
+-- end, messages). Each rider says their own piece; the crew says nothing.
 crew :: World -> Text -> [(Text, (Notify, Notify, Notify, Notify))] -> IO ()
 crew w name members = writing w.db \c -> do
-  execute c "INSERT INTO crews(name) VALUES (?)" [toField name]
+  execute c "INSERT INTO crews(id, name) VALUES (?, ?)" [toField (crewId name), toField name]
   for_ members \(rider, (going, started, ended, messages)) ->
     execute c "INSERT INTO crew_members(crew, rider, going, started, ended, messages) VALUES (?, ?, ?, ?, ?, ?)"
-      [ toField name, toField rider, toField (notifyText going), toField (notifyText started)
+      [ toField (crewId name), toField rider, toField (notifyText going), toField (notifyText started)
       , toField (notifyText ended), toField (notifyText messages) ]
+
+-- | A crew's id. A uuid is what the log keeps one under; a name is not an id,
+-- so the tests make one that stands out rather than pretend it is a uuid.
+crewId :: Text -> Text
+crewId name = "crew-" <> name
 
 bot :: World -> Text -> [Pair] -> IO ()
 bot w kind fields = runIn w (handleCommand kind (encode (object (("id" .= ("c1" :: Text)) : fields)))) `shouldReturn` Right ()
