@@ -10,21 +10,28 @@ import           Bus.Outbox               (Outbox, newOutbox, runBusOutbox)
 import           Config                   (Config (..), loadConfig)
 import           Control.Concurrent       (myThreadId, throwTo)
 import           Control.Concurrent.Async (concurrently_)
-import           Control.Exception        (SomeException, finally, try)
+import           Control.Exception        (SomeException, displayException,
+                                           finally, try)
+import           Control.Monad            (when)
+import           Control.Monad.Trans.Class (lift)
 import           Data.Foldable            (for_)
 import           Data.String              (fromString)
 import           Data.Text                (Text)
 import qualified Data.Text                as T
+import qualified Data.Text.Encoding       as TE
 import           Data.Time                (getCurrentTime)
 import           Effectful                (Eff, IOE, liftIO, runEff)
 import           FX.Bus                   (Bus)
 import           FX.Clock                 (Clock, runClockIO)
 import           FX.Live                  (FeedHandle, Live, newFeedHandle,
                                            runLiveSTM, setRiders)
-import           FX.Logging               (LogFX, logInfoL, runLogFX, tshow)
+import           FX.Logging               (LogFX, logErrorL, logInfoL, runLogFX,
+                                           tshow)
 import           FX.Store                 (Store, linkedRiders, loadFeed)
 import           FX.Wake                  (Wake, Waker, newWaker, runWake)
 import           Live.Effects             (flush, observe)
+import           Network.HTTP.Types       (status500)
+import qualified Network.Wai              as Wai
 import qualified Network.Wai.Handler.Warp as Warp
 import           Push.Loop                (pushLoop)
 import           Push.Senders             (senderFor)
@@ -34,7 +41,10 @@ import           Store.SQLite             (openStore, runStoreSQLite)
 import           System.Exit              (ExitCode (..))
 import           System.Posix.Signals     (Handler (..), installHandler,
                                            sigTERM)
-import           Web.Scotty.Trans         (defaultOptions, scottyAppT)
+import           Web.Scotty.Trans         (Handler (..), Options (verbose),
+                                           ScottyT, defaultHandler,
+                                           defaultOptions, request,
+                                           scottyAppT, status)
 
 -- | The effects the server runs in.
 type Stack = '[Store, Live, Bus, Wake, Clock, LogFX, IOE]
@@ -77,8 +87,11 @@ serveAll cfg token outbox feed run pusher = do
     retries = run retryLoop
     serve host port wrap = run do
       logInfoL ["dwp-api on ", T.pack host, ":", tshow port]
-      a <- liftIO (scottyAppT defaultOptions run (app token))
-      liftIO (Warp.runSettings (Warp.setHost (fromString host) (Warp.setPort port Warp.defaultSettings)) (wrap a))
+      a <- liftIO (scottyAppT quiet run (logFailures >> app token))
+      liftIO (Warp.runSettings (warpSettings host port) (wrap a))
+    warpSettings host port = Warp.setOnException warpFailure . Warp.setHost (fromString host) $ Warp.setPort port Warp.defaultSettings
+    -- what Warp would print itself (it leaves out client disconnects)
+    warpFailure _ e = when (Warp.defaultShouldDisplayException e) $ run (logErrorL ["warp: ", T.pack (displayException e)])
     -- a command that fails is logged; the link goes on
     onCommand kind body = try @SomeException (run (handleCommand kind body)) >>= \case
       Right (Right ()) -> pure ()
@@ -87,3 +100,16 @@ serveAll cfg token outbox feed run pusher = do
     link = for_ cfg.mqtt \uri -> run (runLink uri cfg.mqttClient outbox onCommand)
     backend = for_ cfg.backendListen \(h, p) -> serve h p backendOnly
     observers = run (observe feed)
+
+-- | Scotty without its own printing to stderr: 'logFailures' logs instead.
+quiet :: Options
+quiet = defaultOptions {verbose = 0}
+
+-- | A request that throws is logged, with its method and path, and is a 500.
+-- Nothing in "API.Handler" throws scotty's own errors, so this one handler
+-- sees everything.
+logFailures :: ScottyT (Eff Stack) ()
+logFailures = defaultHandler $ Handler \(e :: SomeException) -> do
+  req <- request
+  lift (logErrorL [TE.decodeUtf8Lenient (Wai.requestMethod req), " ", TE.decodeUtf8Lenient (Wai.rawPathInfo req), " failed: ", T.pack (displayException e)])
+  status status500
