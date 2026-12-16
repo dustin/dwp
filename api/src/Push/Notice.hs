@@ -125,26 +125,22 @@ noticeKind = \case
   Plan p -> if p.going then "going" else "not-going"
 
 -- | A push_devices row, with the rider it's linked to, its group's arriving
--- asks, and what its rider says in the crews it is in. The four switches a
--- crew can say something about are 'Notify's, so a membership joins with
--- them; the rest are the device's alone and stay booleans.
+-- asks, and what its rider says in the crews it is in. A crew says the four
+-- kinds as 'Notify's, so a membership joins with them; the rest is the
+-- device's alone and stays a boolean.
 --
--- The four are what the "any registered user" crew says: a device speaking
--- for itself and for every rider known to it. 'guests' is the "any anonymous
--- user" crew's one switch. Neither crew has a roster or a row of its own
--- ('API.Crews' names them both).
+-- The two crews that cover everyone are the device's own: 'registered' for a
+-- rider we know, 'unregistered' for one we don't. Neither has a roster or a
+-- row of its own ('API.Crews' names them both).
 data PushDevice = PushDevice
-  { device   :: Device
-  , target   :: Target
-  , started  :: Notify
-  , ended    :: Notify
-  , messages :: Notify
-  , help     :: Bool
-  , guests   :: Bool
-  , going    :: Notify
-  , own      :: Maybe Rider
-  , asks     :: [AskRow]
-  , crews    :: [Member]
+  { device       :: Device
+  , target       :: Target
+  , registered   :: Flags
+  , unregistered :: Flags
+  , help         :: Bool
+  , own          :: Maybe Rider
+  , asks         :: [AskRow]
+  , crews        :: [Member]
   }
 
 -- | A push_asks row: a today-only ask (day) is used once fired.
@@ -152,8 +148,7 @@ data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired ::
 
 -- | Whether a device asked for this: never the rider's own; help (and the
 -- message after it) reaches everyone with help on; an arriving goes to who
--- asked about that rider by name; the rest by the crews, an anonymous
--- rider's news needing the anonymous crew's switch too. There is no list of
+-- asked about that rider by name; the rest by the crews. There is no list of
 -- riders a device follows: a crew membership says that now, and it can only
 -- add.
 wants :: Notice -> PushDevice -> Bool
@@ -162,24 +157,17 @@ wants n d
   | Said _ m after <- n.about, d.help && (m.urgent || after) = True
   | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks
   | not heard || urgent = False
-  | anonymous && not d.guests = False
   | otherwise = True
   where
     (rider, whose) = subject n.about
-    -- what the registered crew says, joined with the any of the crews that
-    -- have this rider. A crew can add; it can never take away, and a rider
-    -- in no crew folds to Ignore, so it is just the device's own switches.
-    heard = (own <> crew) == Notify
-    own = case n.about of
-      Started _   -> d.started
-      Ended {}    -> d.ended
-      Said {}     -> d.messages
-      Heading _   -> d.messages
-      Plan _      -> d.going
-      Arriving {} -> Ignore
+    -- What the crews that cover this rider say, joined. A crew can add; it can
+    -- never take away, and a rider in no crew folds to Ignore, so it is just
+    -- whichever of the two that covers everyone speaks for them.
+    heard = (says n.about everyone <> crew) == Notify
+    everyone = if unknown then d.unregistered else d.registered
     crew = foldr (<>) Ignore [says n.about m.flags | m <- d.crews, covered rider m]
-    -- the anonymous crew: a quiet rider, or one under a made-up name
-    anonymous = n.quiet || rider == guestName whose
+    -- the unregistered crew: a quiet rider, or one under a made-up name
+    unknown = n.quiet || rider == guestName whose
     urgent = case n.about of
       Said _ m _ -> m.urgent
       _          -> False

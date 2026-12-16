@@ -4,8 +4,8 @@ import           API.Bus           (ApiMessage (..), Change (..), MsgId (..))
 import           API.Check         (Check, pyRepr)
 import           API.Crews         (CrewId (..), CrewRow (..), CrewSet (..),
                                     CrewView (..), Flags (..), MemberRow (..),
-                                    anonymousCrew, crewViews, parseCrewSet,
-                                    registeredCrew)
+                                    crewViews, parseCrewSet, registeredCrew,
+                                    unregisteredCrew)
 import           API.Events        (Account (..), AccountStatus (..),
                                     DeviceRow (..))
 import           API.Exports       (ExportRow (..), ExportState (..),
@@ -138,8 +138,13 @@ spec = do
       map notifyText [Ignore, Notify] `shouldBe` ["ignore", "notify"]
 
     it "keeps the switches booleans on the wire, whatever a crew says" do
-      parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app"), ("started", Bool True)])
-        `shouldBe` Right Register {target = Target Apns "pro.downwind.app" "abcdef0123", started = Notify, ended = Ignore, messages = Ignore, help = True, guests = False, going = Ignore}
+      parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app"), ("started", Bool True)
+                             , ("unregistered_ended", Bool True)])
+        `shouldBe` Right Register
+          { target = Target Apns "pro.downwind.app" "abcdef0123"
+          , registered = Flags Ignore Notify Ignore Ignore
+          , unregistered = Flags Ignore Ignore Notify Ignore
+          , help = True }
       toJSON Notify `shouldBe` Bool True
       toJSON Ignore `shouldBe` Bool False
 
@@ -151,34 +156,35 @@ spec = do
           KM.lookup (K.fromText "started") o `shouldBe` Just (String "ignore")
         _ -> expectationFailure "the sync's row is an object"
 
-    it "ignores the riders and the replays an app still sends" do
+    it "ignores the riders, the replays and the guests an app still sends" do
       let base = [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app")]
       parseRegistration (obj base)
-        `shouldBe` parseRegistration (obj (base <> [("riders", toJSONList ["walter" :: Text]), ("replays", Bool True)]))
+        `shouldBe` parseRegistration (obj (base <> [ ("riders", toJSONList ["walter" :: Text])
+                                                   , ("replays", Bool True), ("guests", Bool True)]))
 
   describe "crews" do
     it "gives the two crews that cover everyone reserved ids, and no roster" do
       -- reserved, so a crew made by hand can never be given one by accident:
       -- pinned here because a uuid that fails to parse would fall back to nil
       toJSON registeredCrew `shouldBe` String "00000000-0000-0000-0000-000000000001"
-      toJSON anonymousCrew `shouldBe` String "00000000-0000-0000-0000-000000000002"
-      crewViews (Rider "dustin") (Flags Ignore Notify Ignore Notify) Notify [] []
+      toJSON unregisteredCrew `shouldBe` String "00000000-0000-0000-0000-000000000002"
+      crewViews (Rider "dustin") (Flags Ignore Notify Ignore Notify) (Flags Notify Ignore Notify Ignore) [] []
         `shouldBe` [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = Flags Ignore Notify Ignore Notify}
-                   , AnonymousCrew {cvId = anonymousCrew, cvName = "Any Anonymous User", cvGuests = Notify} ]
+                   , CrewView {cvId = unregisteredCrew, cvName = "Unregistered users", cvRiders = [], cvFlags = Flags Notify Ignore Notify Ignore} ]
 
     it "shows a crew the rider is in, with its roster and its flags" do
       let cs = [CrewRow {crew = maui, name = "Maui"}]
           ms = [ MemberRow {crew = maui, rider = Rider "dustin", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
                , MemberRow {crew = maui, rider = Rider "walter", going = Ignore, started = Notify, ended = Ignore, messages = Notify} ]
-          shown = crewViews (Rider "dustin") mempty Ignore cs ms
-      map (.cvId) shown `shouldBe` [maui, registeredCrew, anonymousCrew]
+          shown = crewViews (Rider "dustin") mempty mempty cs ms
+      map (.cvId) shown `shouldBe` [maui, registeredCrew, unregisteredCrew]
       case shown of
         (CrewView {cvName, cvRiders} : _) -> do
           cvName `shouldBe` "Maui"
           cvRiders `shouldBe` [Rider "dustin", Rider "walter"]
         _ -> expectationFailure "the crew it is in is shown first"
       -- a rider in no crew sees only the two that cover everyone
-      map (.cvId) (crewViews (Rider "jeff") mempty Ignore cs ms) `shouldBe` [registeredCrew, anonymousCrew]
+      map (.cvId) (crewViews (Rider "jeff") mempty mempty cs ms) `shouldBe` [registeredCrew, unregisteredCrew]
 
     it "wants a uuid and all four flags, as booleans" do
       let body = obj [("crew", "11111111-1111-1111-1111-111111111111"), ("going", Bool True), ("started", Bool False), ("ended", Bool True), ("messages", Bool False)]

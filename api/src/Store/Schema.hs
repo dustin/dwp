@@ -63,9 +63,11 @@ renamedColumns =
 -- | Columns removed once they shipped, by table: gone from an older file
 -- too, since nothing reads them. The crews' memberships say who a device
 -- follows now, so push_devices keeps no list of its own; a replay is not
--- news, so it keeps no switch of its own either.
+-- news, so it keeps no switch of its own either; and the two crews that
+-- cover everyone each say the four kinds, so one guest switch is not enough
+-- for either of them.
 dropped :: [(Text, Text)]
-dropped = [("push_devices", "riders"), ("push_devices", "replays")]
+dropped = [ ("push_devices", "riders"), ("push_devices", "replays"), ("push_devices", "guests") ]
 
 -- | Tables that were replaced, and how their rows move to the new one.
 replaced :: [(Text, Text)]
@@ -163,9 +165,14 @@ tables =
   , "  replays INTEGER NOT NULL DEFAULT 0,      -- 1: replays notify too"
   , "  messages INTEGER NOT NULL DEFAULT 0,     -- 1: quick messages from other riders"
   , "  help INTEGER NOT NULL DEFAULT 1,         -- 1: urgent messages from anyone"
-  , "  guests INTEGER NOT NULL DEFAULT 0,       -- 1: unknown riders (devices not linked) too"
   , "  arriving INTEGER NOT NULL DEFAULT 0,     -- minutes: a rider that close to their destination (0: off)"
-  , "  going INTEGER NOT NULL DEFAULT 0         -- 1: riders saying they're going to a run"
+  , "  going INTEGER NOT NULL DEFAULT 0,        -- 1: riders saying they're going to a run"
+    -- "any registered user" is the four above; "unregistered users" is the same
+    -- four for a rider we don't know, and neither has a crew_members row.
+  , "  unregistered_going INTEGER NOT NULL DEFAULT 0, "
+  , "  unregistered_started INTEGER NOT NULL DEFAULT 0, "
+  , "  unregistered_ended INTEGER NOT NULL DEFAULT 0, "
+  , "  unregistered_messages INTEGER NOT NULL DEFAULT 0"
   , ");"
   , "CREATE TABLE IF NOT EXISTS push_asks(     -- \"tell me when they're close\" (dwp #75): a device's group asks"
   , "  device TEXT NOT NULL,                    -- the device that asked (its group shares the ask)"
@@ -236,7 +243,9 @@ added =
   [ ("uploads", [("source", "TEXT"), ("gear_seq", "INTEGER NOT NULL DEFAULT 0"), ("gear_done", "INTEGER NOT NULL DEFAULT 0"), ("gear_error", "TEXT")
                 , ("tries", "INTEGER NOT NULL DEFAULT 1"), ("retry_at", "TEXT"), ("stuck", "INTEGER NOT NULL DEFAULT 0")])
   , ("live_sessions", [("replay_of", "TEXT"), ("replay_started", "REAL"), ("foil", "TEXT"), ("board", "TEXT"), ("dest", "TEXT"), ("dest_lat", "REAL"), ("dest_lon", "REAL"), ("dest_seq", "INTEGER"), ("dest_at", "REAL"), ("escort", "TEXT"), ("escort_label", "TEXT"), ("escort_for", "TEXT"), ("went", "INTEGER")])
-  , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")])
+  , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")
+                    , ("unregistered_going", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_started", "INTEGER NOT NULL DEFAULT 0")
+                    , ("unregistered_ended", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_messages", "INTEGER NOT NULL DEFAULT 0")])
   , ("devices", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT")
                 , ("quiet", "INTEGER NOT NULL DEFAULT 0")
                 , ("via", "TEXT"), ("model", "TEXT"), ("os", "TEXT"), ("ver", "TEXT"), ("ip", "TEXT")])

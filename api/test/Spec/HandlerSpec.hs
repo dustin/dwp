@@ -452,8 +452,10 @@ spec = do
       r <- signedPost w secretA "/app/push"
         [ ("platform", "apns"), ("app", "pro.downwind.app"), ("token", "ABCDEF0123"), ("started", Bool True)
         , ("riders", toJSONList ["Walter", "dustin", "walter"]) -- ignored: the crews say who it follows
+        , ("guests", Bool True) -- ignored: it is a crew now, with four of its own
         , ("ask", toJSONList [object ["rider" .= ("Walter" :: Text), "minutes" .= [10 :: Int], "every" .= True]]) ]
       at ["riders"] (jsonBody r) `shouldBe` Nothing
+      at ["unregistered_started"] (jsonBody r) `shouldBe` Just (Bool False)
       at ["arriving"] (jsonBody r) `shouldBe` Just (toJSONList [object ["rider" .= ("walter" :: Text), "minutes" .= [10 :: Int], "day" .= Null]])
       at ["help"] (jsonBody r) `shouldBe` Just (Bool True)
       at ["state", "account"] (jsonBody r) `shouldBe` Just (object [])
@@ -469,8 +471,11 @@ spec = do
       at ["crews", "0", "riders"] (jsonBody r) `shouldBe` Just (toJSONList ["walter"])
       at ["crews", "0", "started"] (jsonBody r) `shouldBe` Just (Bool True)
       at ["crews", "1", "name"] (jsonBody r) `shouldBe` Just (String "Any Registered User")
-      at ["crews", "2", "name"] (jsonBody r) `shouldBe` Just (String "Any Anonymous User")
-      at ["crews", "2", "started"] (jsonBody r) `shouldBe` Nothing -- one switch, not four
+      at ["crews", "1", "virtual"] (jsonBody r) `shouldBe` Just (String "registered")
+      at ["crews", "2", "name"] (jsonBody r) `shouldBe` Just (String "Unregistered users")
+      at ["crews", "2", "virtual"] (jsonBody r) `shouldBe` Just (String "unregistered")
+      at ["crews", "0", "virtual"] (jsonBody r) `shouldBe` Just Null -- a real crew says nothing
+      at ["crews", "2", "going"] (jsonBody r) `shouldBe` Just (Bool False) -- the same four as any crew
       -- an unlinked device is in no crew, and says so rather than showing an empty list
       r2 <- signedPost w secretB "/app/crews" []
       at ["error"] (jsonBody r2) `shouldBe` Just (String "this device isn't linked to a rider yet")

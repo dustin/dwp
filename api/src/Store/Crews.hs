@@ -77,14 +77,17 @@ views c who r = do
   cs <- crewRows c
   ms <- memberRows c
   switches <- queryOne c "SELECT * FROM push_devices WHERE device = ?" [toField who]
-  pure (crewViews r (ownFlags switches) (ownGuests switches) cs ms)
+  pure (crewViews r (registered switches) (unregistered switches) cs ms)
   where
+    registered s = flagsOf "going" "started" "ended" "messages" s
+    unregistered s = flagsOf "unregistered_going" "unregistered_started" "unregistered_ended" "unregistered_messages" s
     -- push_devices keeps its switches as the 0s and 1s they have always
     -- been; a device that hasn't registered says nothing of its own, and so
     -- is off for both virtual crews
-    ownFlags s = maybe mempty (\row -> Flags (asNotify (col "going" row)) (asNotify (col "started" row))
-                                             (asNotify (col "ended" row)) (asNotify (col "messages" row))) s
-    ownGuests s = maybe Ignore (\row -> asNotify (col "guests" row)) s
+    flagsOf go st en me s = maybe mempty four s
+      where
+        four row = Flags (asNotify (col go row)) (asNotify (col st row))
+                         (asNotify (col en row)) (asNotify (col me row))
 
 asNotify :: Bool -> Notify
 asNotify = \case

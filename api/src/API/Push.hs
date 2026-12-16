@@ -19,6 +19,7 @@ module API.Push
   ) where
 
 import           API.Check
+import           API.Crews                 (Flags (..))
 import           API.Types                 (Notify (..))
 import           Control.Monad             ((>=>))
 import           Data.Aeson                (Object, ToJSON (..), Value (..),
@@ -100,20 +101,17 @@ instance ToJSON Ask where
 -- crews say that now ('API.Crews'), and an app's @riders@ is ignored. A
 -- replay is not news, so an app's @replays@ is too.
 --
--- The four switches a crew can say something about are 'Notify's, and they
--- are the "any registered user" crew ('API.Crews'): the apps still send them
--- as booleans. 'guests' is the "any anonymous user" crew's one switch, and
--- 'help' the device's alone.
+-- The two crews that cover everyone are the device's own: 'registered' is
+-- "any registered user", the four flat switches, and 'unregistered' is
+-- "unregistered users", the same four under @unregistered_@. Each is 'Notify's,
+-- which the apps still send as booleans; 'help' is the device's alone.
 data Registration
   = Unregister
   | Register
-      { target   :: Target
-      , started  :: Notify
-      , ended    :: Notify
-      , messages :: Notify
-      , help     :: Bool -- ^ urgent messages from anyone: on unless it says false
-      , guests   :: Bool
-      , going    :: Notify
+      { target       :: Target
+      , registered   :: Flags
+      , unregistered :: Flags
+      , help         :: Bool -- ^ urgent messages from anyone: on unless it says false
       }
   deriving stock (Eq, Show)
 
@@ -124,19 +122,13 @@ parseRegistration o | field "token" o == Nothing = Right Unregister
 parseRegistration o = do
     t <- pushTarget o
     pure Register
-      { target = t, started, ended, messages, help
-      , guests = isTrue (field "guests" o), going }
+      { target = t, registered, unregistered, help = field "help" o /= Just (Bool False) }
   where
-    started = switchOf o "started"
-    ended = switchOf o "ended"
-    messages = switchOf o "messages"
-    help = field "help" o /= Just (Bool False)
-    going = switchOf o "going"
-
--- | A switch as an app sends it: a JSON true, missing or anything else
--- being off, as 'isTrue' had it.
-switchOf :: Object -> Text -> Notify
-switchOf o k = if isTrue (field k o) then Notify else Ignore
+    registered = Flags (switchOf "going") (switchOf "started") (switchOf "ended") (switchOf "messages")
+    unregistered = Flags (switchOf "unregistered_going") (switchOf "unregistered_started")
+                         (switchOf "unregistered_ended") (switchOf "unregistered_messages")
+    -- as API.Crews.switchOf has it: a JSON true, missing or anything else off
+    switchOf k = if isTrue (field k o) then Notify else Ignore
 
 -- | A body's @ask@: changes to the group's asks, one per rider (the last
 -- wins), each @{rider, minutes: [..], every}@ or with @day@ for today
@@ -163,18 +155,19 @@ parseAskChanges o = case field "ask" o of
 
 -- | What @POST /app/push@ answers: the registration as stored, and what
 -- the device's group asks now. The switches go back as the booleans the
--- apps sent, whatever a crew says of them. There is no @riders@: the
--- device's rider's crews say who it follows now.
+-- apps sent, whatever a crew says of them. There is no @riders@ and no
+-- @guests@: the device's rider's crews say who it follows now.
 registrationReply :: Registration -> [Ask] -> Value
 registrationReply reg arriving = case reg of
-  Unregister -> reply Ignore Ignore Ignore False False Ignore
-  Register {started, ended, messages, help, guests, going} ->
-    reply started ended messages help guests going
+  Unregister -> reply mempty mempty False
+  Register {registered, unregistered, help} -> reply registered unregistered help
   where
-    reply started ended messages help guests going = object
-      [ "ok" .= True, "started" .= started, "ended" .= ended
-      , "messages" .= messages, "help" .= help, "guests" .= guests
-      , "arriving" .= arriving, "going" .= going ]
+    reply r u help = object
+      [ "ok" .= True, "help" .= help, "arriving" .= arriving
+      , "going" .= r.fGoing, "started" .= r.fStarted
+      , "ended" .= r.fEnded, "messages" .= r.fMessages
+      , "unregistered_going" .= u.fGoing, "unregistered_started" .= u.fStarted
+      , "unregistered_ended" .= u.fEnded, "unregistered_messages" .= u.fMessages ]
 
 tshow :: Show a => a -> Text
 tshow = T.pack . show

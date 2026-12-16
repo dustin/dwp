@@ -12,7 +12,7 @@ module Store.Push
   , takeFinishedExports
   ) where
 
-import           API.Crews            (memberships)
+import           API.Crews            (Flags (..), memberships)
 import           API.Events           (checkRun, runDay)
 import           API.Exports          (ExportRow (..))
 import           API.Live             (guestName)
@@ -51,17 +51,26 @@ register :: Conn -> Device -> Registration -> [Ask] -> Timestamp -> IO [Ask]
 register c who reg cs now = do
   case reg of
     Unregister -> execute c "DELETE FROM push_devices WHERE device = ?" [toField who]
-    Register {target = t, started, ended, messages, help, guests, going} -> execute c
+    Register {target = t, registered, unregistered, help} -> execute c
       "INSERT INTO push_devices(device, platform, app, token, started, ended, updated,\
-      \ messages, help, guests, arriving, going) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)\
+      \ messages, help, arriving, going, unregistered_going, unregistered_started,\
+      \ unregistered_ended, unregistered_messages) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)\
       \ ON CONFLICT(device) DO UPDATE SET\
       \ platform = excluded.platform, app = excluded.app, token = excluded.token,\
       \ started = excluded.started, ended = excluded.ended, updated = excluded.updated,\
-      \ messages = excluded.messages, help = excluded.help, guests = excluded.guests,\
-      \ arriving = excluded.arriving, going = excluded.going"
-      [ toField who, toField (platformText t.platform), toField t.app, toField t.token
-      , toField (asFlag started), toField (asFlag ended), toField now
-      , toField (asFlag messages), toField help, toField guests, toField (asFlag going) ]
+      \ messages = excluded.messages, help = excluded.help, arriving = excluded.arriving,\
+      \ going = excluded.going, unregistered_going = excluded.unregistered_going,\
+      \ unregistered_started = excluded.unregistered_started,\
+      \ unregistered_ended = excluded.unregistered_ended,\
+      \ unregistered_messages = excluded.unregistered_messages"
+      -- in the columns' order: the registered four, help, going, then the
+      -- unregistered four (arriving is the 0 in the VALUES above)
+      ( [ toField who, toField (platformText t.platform), toField t.app, toField t.token
+        , toField (asFlag registered.fStarted), toField (asFlag registered.fEnded)
+        , toField now, toField (asFlag registered.fMessages), toField help
+        , toField (asFlag registered.fGoing) ]
+          <> map (toField . asFlag) [ unregistered.fGoing, unregistered.fStarted
+                                    , unregistered.fEnded, unregistered.fMessages ] )
   execute c "DELETE FROM push_asks WHERE day < ?" [toField (dayText (hstDay (utcTime now)))]
   devices <- group c who
   for_ cs (change devices)
@@ -332,15 +341,18 @@ pushDevices c = do
     pure (deviceOf (concatMap (\d -> M.findWithDefault [] d asks) devices) members r)
   where
     askOf r = AskRow {rider = col "rider" r, minutes = col "minutes" r, day = col "day" r >>= dayOf, fired = col "fired" r >>= dayOf}
+    -- one crew's four, by the columns they're kept in
+    flagsOf go st en me r =
+      Flags (asNotify (col go r)) (asNotify (col st r)) (asNotify (col en r)) (asNotify (col me r))
     deviceOf asks cs r = do
       platform <- parsePlatform (col "platform" r)
       let own = col "own" r :: Maybe Rider
       pure PushDevice
         { device = col "device" r
         , target = Target {platform, app = col "app" r, token = col "token" r}
-        , started = asNotify (col "started" r), ended = asNotify (col "ended" r)
-        , messages = asNotify (col "messages" r), help = col "help" r
-        , guests = col "guests" r, going = asNotify (col "going" r)
+        , registered = flagsOf "going" "started" "ended" "messages" r
+        , unregistered = flagsOf "unregistered_going" "unregistered_started" "unregistered_ended" "unregistered_messages" r
+        , help = col "help" r
         , own
         , asks
         , crews = memberships own cs }

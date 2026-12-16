@@ -299,9 +299,8 @@ crewsPost = do
   withState who ["crews" .= cs]
 
 -- | What this device's rider says in one crew, and the list after it. The
--- two virtual crews are not set here: "any registered user" is the
--- registration and "any anonymous user" is its guests, both of which
--- /app/push carries.
+-- two virtual crews are not set here: they are this device's own switches,
+-- which /app/push carries.
 crewFlagsPost :: Api es => Action es ()
 crewFlagsPost = do
   (who, o) <- signed Crews.maxBody withKey

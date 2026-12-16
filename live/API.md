@@ -64,8 +64,8 @@ state: {
 | `POST /app/uploads` *linked* | `{key, id (UUID), name, foil, board, source?, gpx (base64)}` | `{upload}` | disk |
 | `POST /app/uploads/gear` *linked* | `{key, id, foil, board}` | `{upload}` | disk |
 | `POST /app/uploads/retry` *linked* | `{key, id, gpx? (base64)}` | `{upload}` | disk |
-| `POST /app/push` | `{key, platform, app, token, started, ended, messages, help, guests, going, ask}`; a `riders` or a `replays` an older app sends is ignored — the device's rider's crew memberships say who it hears about now, and a replay is not news; `ask` = changes `[{rider, minutes: [..], every \| day}]` to the asks the device's group (its rider's devices, or its phone and that phone's watches) shares, `minutes: []` stops (see `api/src/API/Push.hs`) | the switches as stored, and `arriving`: what the group asks now | disk |
-| `POST /app/crews` *linked* | `{key}` | `crews`: the crews the device's rider is in, then the two that cover everyone, each `{id, name, riders, going, started, ended, messages}` — the last has `{id, name, riders: [], guests}` instead of the four | disk |
+| `POST /app/push` | `{key, platform, app, token, started, ended, messages, help, going, unregistered_going, unregistered_started, unregistered_ended, unregistered_messages, ask}`; the first four switches are "any registered user" and the last four "unregistered users". A `riders`, a `replays` or a `guests` an older app sends is ignored — the device's rider's crew memberships say who it hears about now, a replay is not news, and each crew that covers everyone says the four kinds; `ask` = changes `[{rider, minutes: [..], every \| day}]` to the asks the device's group (its rider's devices, or its phone and that phone's watches) shares, `minutes: []` stops (see `api/src/API/Push.hs`) | the switches as stored, and `arriving`: what the group asks now | disk |
+| `POST /app/crews` *linked* | `{key}` | `crews`: the crews the device's rider is in, then the two that cover everyone, each `{id, name, riders, virtual, going, started, ended, messages}` | disk |
 | `POST /app/crews/flags` *linked* | `{key, crew (UUID), going, started, ended, messages}`; all four, so a body that meant to turn one off doesn't turn the rest off with it. Refused `not in that crew` for a crew the rider isn't in — a crew is made by hand, and a device may only say what it already agreed to | `crews`, as above | disk |
 | `POST /app/exports` *linked* | `{key, platform?, app?, token?}` | `{export}` | disk |
 | `POST /app/health-extras` *linked* | `{key, workouts: [{id, start, end, source, extras}]}` (see `api/src/API/Health.hs`; extras may carry activity, events [{t, type}] and hr_gaps [[from, to]] to explain recording gaps) | `{stored}` | disk |
@@ -156,18 +156,20 @@ The bot's only HTTP left is on demand, never polling: `GET
   have the rider — they fold with a semigroup whose `<>` is "any", so a crew
   can add but never take away. A crew with nobody in it says nothing, and so
   does a rider in no crew.
-- Three kinds of crew, and `POST /app/crews` lists all of them. A **real** one
-  is a set of riders known by a uuid and shown by a name — the name is not the
-  key, so it can be changed — made by hand in the log and copied to the dwp
-  database by `db/run-events-sync`; each rider's membership says which of
-  going, start, end and messages *they* want to hear about in it. Two are
-  **virtual**, made in `api/src/API/Crews.hs` with no row and no roster, to
-  cover the riders no real crew has: **Any Registered User** is the device's
-  own four switches (what it says for itself and for every rider known to it),
-  and **Any Anonymous User** is its one `guests` switch, which gates a quiet
-  rider's or a made-up name's news whatever the kind. Both are set by
-  `POST /app/push`, not by `POST /app/crews/flags`. `push_devices` keeps no
-  list of riders it follows; an app's `riders` is ignored.
+- Three kinds of crew, and `POST /app/crews` lists all of them, each saying the
+  same four kinds. A **real** one is a set of riders known by a uuid and shown
+  by a name — the name is not the key, so it can be changed — made by hand in
+  the log and copied to the dwp database by `db/run-events-sync`; each rider's
+  membership says which of going, start, end and messages *they* want to hear
+  about in it. Two are **virtual**, made in `api/src/API/Crews.hs` with no row
+  and no roster, to cover the riders no real crew has: **Any Registered User**
+  is the device's own four switches (what it says for itself and for every
+  rider known to it) and **Unregistered users** is the same four for a quiet
+  rider's or a made-up name's news. Each rider is covered by exactly one of
+  them, so which one speaks depends only on whether the rider is known. Both
+  are set by `POST /app/push`, not by `POST /app/crews/flags`.
+  `push_devices` keeps no list of riders it follows; an app's `riders` is
+  ignored.
 - `went` inferred from live sessions (`api/src/Live/Feed.hs`).
 - Claim expiry on a timer.
 
