@@ -1,18 +1,17 @@
 import DwpFeed
 import SwiftUI
 
-// The You page's Health sections (HealthExtras.swift): whether it's on and
-// when it last looked, Send older workouts with its progress, the last two
-// weeks of workouts with where each stands, and All workouts by month.
-// Everything is drawn from the saved log, never from Health itself.
+// The You page's Health card and the Workouts page it opens (HealthExtras.swift):
+// whether Apple Health is on and when it last looked, Send older workouts with
+// its progress, and — off on its own page, so it stays out of the way — every
+// workout the phone has seen with where each stands. Everything is drawn from
+// the saved log, never from Health itself.
 
 struct HealthSections: View {
     @ObservedObject private var health = HealthExtras.shared
     @State private var asking = false
 
     var body: some View {
-        let recent = health.log.sorted.filter { $0.start > Date().addingTimeInterval(-HealthExtras.lookback) }
-        let counts = health.log.counts(runs: health.runs)
         Section {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -44,23 +43,11 @@ struct HealthSections: View {
                         Button("All of them") { health.sendOlder(days: nil) }
                     }
             }
+            NavigationLink("Workouts (\(health.log.items.count))") { WorkoutsView() }
         } header: {
             Text("Health")
         } footer: {
-            Text("The last two weeks are checked every time. " + Self.summary(counts))
-        }
-        Section {
-            if recent.isEmpty {
-                Text("No water workouts in Health in the last two weeks.").font(.footnote).foregroundStyle(.secondary)
-            }
-            ForEach(recent) { WorkoutRow(item: $0, runs: health.runs) }
-            if health.log.items.count > recent.count {
-                NavigationLink("All workouts (\(health.log.items.count))") { AllWorkoutsView() }
-            }
-        } header: {
-            Text("Workouts")
-        } footer: {
-            Text("\"Waiting for the site\" clears after the next publish, usually within the hour.")
+            Text("The last two weeks are checked every time.")
         }
     }
 
@@ -114,23 +101,31 @@ struct WorkoutRow: View {
     }
 }
 
-/// Every workout the phone has seen, by month, newest first; months start
-/// folded, and "Not on a run" shows only the ones that aren't.
-struct AllWorkoutsView: View {
+/// Every workout the phone has seen, by month and newest first, opened from
+/// the You page's Health card. The newest month starts open and the rest are
+/// folded; "Not on a run" shows only the ones that aren't on one.
+struct WorkoutsView: View {
     @ObservedObject private var health = HealthExtras.shared
-    @State private var open: Set<String> = []
+    /// nil until the page has appeared: then the newest month opens.
+    @State private var open: Set<String>?
     @State private var notOnRun = false
 
     var body: some View {
         let months = health.log.months(runs: health.runs)
+        let shown = { (items: [HealthLog.Item]) in
+            notOnRun ? items.filter { HealthLog.state($0, runs: health.runs) != .onRun } : items
+        }
         List {
             Toggle("Not on a run", isOn: $notOnRun)
+            if months.isEmpty {
+                Text("No workouts in Health yet.").font(.footnote).foregroundStyle(.secondary)
+            }
             ForEach(months, id: \.month) { m in
-                let items = notOnRun ? m.items.filter { HealthLog.state($0, runs: health.runs) != .onRun } : m.items
+                let items = shown(m.items)
                 if !items.isEmpty {
                     DisclosureGroup(isExpanded: Binding(
-                        get: { notOnRun || open.contains(m.month) },
-                        set: { if $0 { open.insert(m.month) } else { open.remove(m.month) } })) {
+                        get: { notOnRun || open?.contains(m.month) == true },
+                        set: { if $0 { open?.insert(m.month) } else { open?.remove(m.month) } })) {
                         ForEach(items) { WorkoutRow(item: $0, runs: health.runs) }
                     } label: {
                         VStack(alignment: .leading, spacing: 2) {
@@ -140,7 +135,10 @@ struct AllWorkoutsView: View {
                     }
                 }
             }
+            Text("\"Waiting for the site\" clears after the next publish, usually within the hour.")
+                .font(.footnote).foregroundStyle(.secondary)
         }
-        .navigationTitle("All workouts")
+        .navigationTitle("Workouts")
+        .onAppear { if open == nil { open = [months.first?.month ?? ""] } }
     }
 }

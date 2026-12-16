@@ -1,9 +1,9 @@
 import Foundation
 
 /// What the phone knows about the rider's water workouts and their Health
-/// extras (Phone/HealthExtras.swift), saved so the You page's Health
-/// section and the All workouts list draw from it alone, never from Health
-/// itself, however many workouts there are.
+/// extras (Phone/HealthExtras.swift), saved so the You page's Health card and
+/// the Workouts page it opens draw from it alone, never from Health itself,
+/// however many workouts there are.
 public struct HealthLog: Codable, Sendable, Equatable {
     public struct Item: Codable, Sendable, Equatable, Identifiable {
         public var id: String
