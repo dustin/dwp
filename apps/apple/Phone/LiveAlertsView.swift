@@ -31,13 +31,6 @@ struct NotificationsView: View {
                                    value: asked.isEmpty ? "Nobody" : asked.map(\.rider.capitalized).joined(separator: ", "))
                 }
                 if alerts.prefs.follows {
-                    NavigationLink {
-                        LiveAlertRiders()
-                    } label: {
-                        LabeledContent("Riders", value: alerts.prefs.everyone ? "Everyone"
-                                       : alerts.prefs.riders.isEmpty ? "Nobody"
-                                       : alerts.prefs.riders.map(\.capitalized).joined(separator: ", "))
-                    }
                     Toggle("Replays too", isOn: $alerts.prefs.replays)
                     Toggle("Unknown riders too", isOn: $alerts.prefs.guests)
                 }
@@ -177,30 +170,3 @@ private struct ArrivalSheet: View {
     }
 }
 
-private struct LiveAlertRiders: View {
-    @ObservedObject private var alerts = LiveAlerts.shared
-
-    var body: some View {
-        List {
-            Toggle("Everyone", isOn: $alerts.prefs.everyone)
-            if !alerts.prefs.everyone {
-                Section {
-                    ForEach(choices, id: \.self) { r in
-                        Toggle(r.capitalized, isOn: Binding(
-                            get: { alerts.prefs.riders.contains(r) },
-                            set: { on in
-                                var rs = Set(alerts.prefs.riders)
-                                if on { rs.insert(r) } else { rs.remove(r) }
-                                alerts.prefs.riders = rs.sorted()
-                            }))
-                    }
-                }
-            }
-        }
-        .navigationTitle("Riders")
-        .onAppear { alerts.loadRiders() }
-    }
-
-    /// The published riders, plus any picked before (so one can be unpicked).
-    private var choices: [String] { Array(Set(alerts.riders + alerts.prefs.riders)).sorted() }
-}

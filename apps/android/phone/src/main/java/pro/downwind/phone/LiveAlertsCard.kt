@@ -15,7 +15,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,8 +46,6 @@ fun LiveAlertsCard() {
             ask.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
-    LaunchedEffect(p.follows, p.everyone) { if (p.follows && !p.everyone) LiveAlerts.loadRiders() }
-
     Text("NOTIFY ME", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
     Toggle("When someone says they're going", p.going) { v -> set { it.copy(going = v) } }
     Toggle("When someone starts a run", p.started) { v -> set { it.copy(started = v) } }
@@ -85,17 +82,6 @@ fun LiveAlertsCard() {
         )
     }
     if (p.follows) {
-        Toggle("Everyone", p.everyone) { v -> set { it.copy(everyone = v) } }
-        if (!p.everyone) {
-            // The published riders, plus any picked before (so one can be unpicked).
-            val choices = (riders + p.riders).toSortedSet().toList()
-            if (choices.isEmpty()) Text("Loading riders…", fontSize = 14.sp, color = Secondary)
-            choices.forEach { r ->
-                Toggle(r.replaceFirstChar { it.uppercase() }, r in p.riders, indent = true) { on ->
-                    set { it.copy(riders = (if (on) it.riders + r else it.riders - r).toSortedSet().toList()) }
-                }
-            }
-        }
         Toggle("Replays too", p.replays) { v -> set { it.copy(replays = v) } }
         Toggle("Unknown riders too", p.guests) { v -> set { it.copy(guests = v) } }
     }

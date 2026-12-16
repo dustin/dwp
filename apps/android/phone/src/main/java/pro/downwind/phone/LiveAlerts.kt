@@ -30,7 +30,6 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -71,8 +70,6 @@ object LiveAlerts {
     data class Prefs(
         val started: Boolean = false,
         val ended: Boolean = false,
-        val everyone: Boolean = true,
-        val riders: List<String> = emptyList(),
         /** Replays (dwp-live-replay) notify too: off unless asked for. */
         val replays: Boolean = false,
         /** Unknown riders (devices not linked, live under a made-up name) notify too: off unless asked for. */
@@ -82,7 +79,7 @@ object LiveAlerts {
     ) {
         /** A switch is on. ("Nearly there" asks are the group's: Asks.) */
         val on: Boolean get() = started || ended || going
-        /** Following riders (the Riders choice applies; asks name their own rider). */
+        /** Following other riders (asks name their own rider). */
         val follows: Boolean get() = started || ended || going
     }
 
@@ -208,7 +205,6 @@ object LiveAlerts {
                 put("platform", "fcm")
                 put("app", ctx.packageName)
                 put("token", want.token?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("riders", if (p.everyone) JsonPrimitive("all") else JsonArray(p.riders.map { JsonPrimitive(it) }))
                 put("started", p.started)
                 put("ended", p.ended)
                 put("replays", p.replays)

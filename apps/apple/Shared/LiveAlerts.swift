@@ -30,8 +30,6 @@ final class LiveAlerts: ObservableObject {
     struct Prefs: Codable, Equatable {
         var started = false
         var ended = false
-        var everyone = true
-        var riders: [String] = []
         /// Replays (dwp-live-replay) notify too: off unless asked for.
         var replays = false
         /// Unknown riders (devices not linked, live under a made-up name) notify too: off unless asked for.
@@ -41,7 +39,7 @@ final class LiveAlerts: ObservableObject {
         /// or its rider's devices): the server's list, with changes not yet
         /// sent laid over it.
         var asks: [Ask] = []
-        /// Quick messages from the riders followed.
+        /// Quick messages from other riders.
         var messages = false
         /// Urgent quick messages ("Need help") from anyone: on unless turned off.
         var help = true
@@ -60,8 +58,6 @@ final class LiveAlerts: ObservableObject {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             started = try c.decodeIfPresent(Bool.self, forKey: .started) ?? false
             ended = try c.decodeIfPresent(Bool.self, forKey: .ended) ?? false
-            everyone = try c.decodeIfPresent(Bool.self, forKey: .everyone) ?? true
-            riders = try c.decodeIfPresent([String].self, forKey: .riders) ?? []
             replays = try c.decodeIfPresent(Bool.self, forKey: .replays) ?? false
             guests = try c.decodeIfPresent(Bool.self, forKey: .guests) ?? false
             asks = (try? c.decodeIfPresent([Ask].self, forKey: .asks)) ?? []  // older shapes: the server has them
@@ -312,7 +308,7 @@ final class LiveAlerts: ObservableObject {
         let platform = "apns"
         #endif
         let req = PushRegistration(key: id.publicKey, platform: platform, app: Bundle.main.bundleIdentifier ?? "",
-                                   token: want.token, riders: prefs.everyone ? nil : prefs.riders,
+                                   token: want.token,
                                    started: prefs.started, ended: prefs.ended, messages: prefs.messages,
                                    help: prefs.help, replays: prefs.replays, guests: prefs.guests, ask: changes,
                                    going: prefs.going)
@@ -349,13 +345,13 @@ final class LiveAlerts: ObservableObject {
     }
 }
 
-/// POST /app/push. riders null: everyone.
+/// POST /app/push. There is no list of riders followed: the rider's crews
+/// on the server say who a device hears about.
 private struct PushRegistration: Encodable {
     var key: String
     var platform: String
     var app: String
     var token: String?
-    var riders: [String]?
     var started: Bool
     var ended: Bool
     var messages: Bool
@@ -371,7 +367,6 @@ private struct PushRegistration: Encodable {
         try c.encode(platform, forKey: .platform)
         try c.encode(app, forKey: .app)
         try c.encode(token, forKey: .token)  // null unregisters
-        if let riders { try c.encode(riders, forKey: .riders) } else { try c.encode("all", forKey: .riders) }
         try c.encode(started, forKey: .started)
         try c.encode(ended, forKey: .ended)
         try c.encode(messages, forKey: .messages)
@@ -383,7 +378,7 @@ private struct PushRegistration: Encodable {
         try c.encode(going, forKey: .going)
     }
 
-    enum CodingKeys: String, CodingKey { case key, platform, app, token, riders, started, ended, messages, help, replays, guests, ask, going }
+    enum CodingKeys: String, CodingKey { case key, platform, app, token, started, ended, messages, help, replays, guests, ask, going }
 }
 
 /// One of POST /app/push's ask changes: {rider, minutes, every, day}.

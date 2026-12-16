@@ -101,7 +101,6 @@ object WearPush {
                 put("app", ctx.packageName)
                 put("token", token?.let { JsonPrimitive(it) } ?: JsonNull)
                 // Only the asks: the rest comes through the phone app.
-                put("riders", "all")
                 put("started", false)
                 put("ended", false)
                 put("messages", false)
