@@ -50,19 +50,20 @@ instance Semigroup Notify where
 instance Monoid Notify where
   mempty = Ignore
 
--- | As the crews table keeps it: 'ignore' or 'notify'.
+-- | As the log and the warehouse keep it: 'ignore' or 'notify'.
 notifyText :: Notify -> Text
 notifyText = \case
   Ignore -> "ignore"
   Notify -> "notify"
 
--- | To the sync, which stores the crews as booleans, as the rest of the dwp
--- database keeps its flags.
+-- | To the apps, which read a switch as a JSON true and everything else as
+-- off. The sync does not use this: it sends 'notifyText', so the warehouse
+-- keeps the words rather than the booleans.
 instance ToJSON Notify where
   toJSON Notify = Bool True
   toJSON Ignore = Bool False
 
--- | As the crews table keeps it, for the rows the sync brings back.
+-- | As the log keeps it, for the rows the store reads back.
 notifyOf :: Text -> Maybe Notify
 notifyOf = \case
   "ignore" -> Just Ignore

@@ -17,7 +17,7 @@ module API.Crews
   , memberships
   ) where
 
-import           API.Types       (Notify (..), Rider (..))
+import           API.Types       (Notify (..), Rider (..), notifyText)
 import           Data.Aeson      (ToJSON (..), object, (.=))
 import qualified Data.Map.Strict as M
 import qualified Data.Set        as Set
@@ -58,10 +58,15 @@ data MemberRow = MemberRow
   , messages :: Notify
   }
 
+-- | To the sync, which keeps the flags as the log does — 'ignore' or
+-- 'notify', not the booleans the apps are sent. A warehouse full of 1s and 0s
+-- is the boolean blindness 'API.Types.Notify' is here to end, and this is the
+-- half of it people actually query.
 instance ToJSON MemberRow where
   toJSON m = object
-    [ "crew" .= m.crew, "rider" .= m.rider, "going" .= m.going, "started" .= m.started
-    , "ended" .= m.ended, "messages" .= m.messages ]
+    [ "crew" .= m.crew, "rider" .= m.rider, "going" .= notifyText m.going
+    , "started" .= notifyText m.started, "ended" .= notifyText m.ended
+    , "messages" .= notifyText m.messages ]
 
 -- | Whether a crew has a rider. A crew only speaks for its own: a membership
 -- in it says "we want to hear about *our* riders' runs", not about everyone's.

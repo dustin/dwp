@@ -94,8 +94,8 @@ def row(e):
             day, spot, int(hour), e["at"], e["score"])
 
 
-MEMBER_COLS = [("crew", "VARCHAR"), ("rider", "VARCHAR"), ("going", "BOOLEAN"),
-               ("started", "BOOLEAN"), ("ended", "BOOLEAN"), ("messages", "BOOLEAN")]
+MEMBER_COLS = [("crew", "VARCHAR"), ("rider", "VARCHAR"), ("going", "VARCHAR"),
+               ("started", "VARCHAR"), ("ended", "VARCHAR"), ("messages", "VARCHAR")]
 
 
 def save_members(members):

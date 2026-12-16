@@ -2,6 +2,7 @@ module Spec.JsonSpec (spec) where
 
 import           API.Bus           (ApiMessage (..), Change (..), MsgId (..))
 import           API.Check         (Check, pyRepr)
+import           API.Crews         (MemberRow (..))
 import           API.Events        (Account (..), AccountStatus (..),
                                     DeviceRow (..))
 import           API.Exports       (ExportRow (..), ExportState (..),
@@ -127,6 +128,14 @@ spec = do
         `shouldBe` Right Register {target = Target Apns "pro.downwind.app" "abcdef0123", started = Notify, ended = Ignore, messages = Ignore, help = True, replays = False, guests = False, going = Ignore}
       toJSON Notify `shouldBe` Bool True
       toJSON Ignore `shouldBe` Bool False
+
+    it "keeps the sync's flags as the words, not the apps' booleans" do
+      let m = MemberRow {crew = "maui", rider = Rider "jeff", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
+      case toJSON m of
+        Object o -> do
+          KM.lookup (K.fromText "going") o `shouldBe` Just (String "notify")
+          KM.lookup (K.fromText "started") o `shouldBe` Just (String "ignore")
+        _ -> expectationFailure "the sync's row is an object"
 
     it "ignores the riders an app still sends" do
       let base = [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app")]

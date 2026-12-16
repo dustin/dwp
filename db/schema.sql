@@ -428,13 +428,16 @@ CREATE TABLE crews(
 
 -- Who's in a crew, and what that rider wants to hear about in it. A rider can
 -- be in several crews, each with its own say.
+-- The flags are the log's own words, 'ignore' or 'notify', not the booleans
+-- the rest of this file keeps: this is the half of it people query, and a
+-- warehouse of 1s and 0s is what the named type in dwp-api is here to end.
 CREATE TABLE crew_members(
   crew VARCHAR,   -- crews.name
   rider VARCHAR,  -- riders.rider
-  going BOOLEAN,   -- a rider saying they're going (or not going) to a run
-  started BOOLEAN, -- a rider starting a run
-  ended BOOLEAN,   -- a run finishing, or going quiet
-  messages BOOLEAN,-- quick messages from a rider in the crew
+  going VARCHAR,   -- ignore | notify: a rider saying they're going (or not going) to a run
+  started VARCHAR, -- ignore | notify: a rider starting a run
+  ended VARCHAR,   -- ignore | notify: a run finishing, or going quiet
+  messages VARCHAR,-- ignore | notify: quick messages from a rider in the crew
   PRIMARY KEY(crew, rider)
 );
 
