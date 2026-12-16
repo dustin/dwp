@@ -103,13 +103,13 @@ spec = do
     columns db "crews" `shouldReturn` ["id", "name"]
     columns db "crew_members" `shouldReturn` ["crew", "rider", "going", "started", "ended", "messages"]
 
-  it "drops the riders a device used to follow, and keeps the rows" do
+  it "drops the riders and the replays a device used to have, and keeps the rows" do
     db <- openDb ":memory:"
     reading db (`script` oldPush)
     reading db migrate
     columns db "push_devices" `shouldReturn`
       [ "device", "platform", "app", "token", "started", "ended", "updated"
-      , "replays", "messages", "help", "guests", "arriving", "going" ]
+      , "messages", "help", "guests", "arriving", "going" ]
     column db "push_devices" "token" `shouldReturn` (["tok"] :: [Text])
 
   it "is a no-op on a file that is already up to date" do

@@ -8,6 +8,10 @@
 -- kind 'API.Types.Ignore') is what a membership that says nothing about a
 -- kind contributes. So folding a device's own switch with its memberships
 -- needs no case for "it is in no crew", which a 'Bool' would.
+--
+-- Two crews cover the riders no real crew has: "any registered user", which
+-- is a device's own switches, and "any anonymous user", which is its one
+-- guest switch. Neither has a row or a roster, so both are made here.
 module API.Crews
   ( CrewId (..)
   , Flags (..)
@@ -17,20 +21,49 @@ module API.Crews
     -- * Who a crew speaks for
   , covered
   , memberships
+    -- * The crews that cover everyone
+  , registeredCrew
+  , anonymousCrew
+    -- * What the apps are shown
+  , CrewView (..)
+  , crewViews
+    -- * Changing a real crew
+  , CrewSet (..)
+  , parseCrewSet
+  , maxBody
   ) where
 
+import           API.Check       (Check, asText, field, has, isTrue, orRefuse, refuse)
 import           API.Types       (Notify (..), Rider (..), notifyText)
-import           Data.Aeson      (FromJSON, ToJSON (..), object, (.=))
+import           Data.Aeson      (FromJSON (..), Object, ToJSON (..), Value (..), object,
+                                  (.=))
+import           Data.Aeson.Types (typeMismatch)
 import qualified Data.Map.Strict as M
 import qualified Data.Set        as Set
+import           Data.Maybe      (fromMaybe)
 import           Data.Set        (Set)
 import           Data.Text       (Text)
+import           Data.UUID       (UUID, fromText, nil, toText)
 
--- | A crew's id: a uuid, as the log keeps it. A crew is known by this and not
--- by its name, so a name can be changed without repointing a membership.
-newtype CrewId = CrewId Text
+-- | A crew's body is small: a crew and four flags.
+maxBody :: Int
+maxBody = 4 * 1024
+
+-- | A crew's id: a uuid, as both databases declare it, and as a crew is known
+-- by rather than by its name — so a name can be changed without repointing a
+-- membership.
+newtype CrewId = CrewId UUID
   deriving stock (Eq, Ord, Show)
-  deriving newtype (FromJSON, ToJSON)
+
+instance ToJSON CrewId where
+  toJSON (CrewId u) = String (toText u)
+
+instance FromJSON CrewId where
+  parseJSON v = case v of
+    String t -> case fromText t of
+      Just u -> pure (CrewId u)
+      Nothing -> typeMismatch "a uuid" v
+    _ -> typeMismatch "a uuid" v
 
 -- | What a rider wants to hear about in a crew.
 data Flags = Flags
@@ -39,6 +72,7 @@ data Flags = Flags
   , fEnded    :: Notify -- ^ a run finishing, or going quiet
   , fMessages :: Notify -- ^ quick messages from a rider in the crew
   }
+  deriving stock (Eq, Show)
 
 instance Semigroup Flags where
   a <> b = Flags (a.fGoing <> b.fGoing) (a.fStarted <> b.fStarted)
@@ -105,3 +139,95 @@ memberships own rows =
     -- each of its own rows.
     rosters = M.fromListWith (<>) [(r.crew, Set.singleton r.rider) | r <- rows]
     flagsOf r = Flags r.going r.started r.ended r.messages
+
+-- * The crews that cover everyone
+
+-- | Every rider we know who is in no real crew. It is what a device says for
+-- itself, so its flags are the device's own four switches; it has no row and
+-- no roster.
+registeredCrew :: CrewId
+registeredCrew = reserved "00000000-0000-0000-0000-000000000001"
+
+-- | A rider we don't know: a quiet device, or one live under a made-up name.
+-- One switch decides all of its news, so it is not kindwise like the rest,
+-- and its id is reserved as 'registeredCrew's is.
+anonymousCrew :: CrewId
+anonymousCrew = reserved "00000000-0000-0000-0000-000000000002"
+
+-- | A reserved id: nil but for the last digit, which a uuid made at random
+-- never picks, so a crew made by hand can never be given one by accident.
+-- Written as text because "Data.UUID" has no way to build one from words.
+reserved :: Text -> CrewId
+reserved t = CrewId (fromMaybe nil (fromText t))
+
+-- * What the apps are shown
+
+-- | A crew as the app is shown it: the real ones and the two virtual ones in
+-- one list, so the screen has one thing to lay out. The riders are the
+-- crew's roster, empty for a virtual crew, which has none to give.
+data CrewView
+  = CrewView
+      { cvId     :: CrewId
+      , cvName   :: Text
+      , cvRiders :: [Rider]
+      , cvFlags  :: Flags
+      }
+  | AnonymousCrew
+      { cvId     :: CrewId
+      , cvName   :: Text
+      , cvGuests :: Notify -- ^ its one switch: a guest's news, whatever the kind
+      }
+  deriving stock (Eq, Show)
+
+-- | Every crew says it is virtual or not, so an app need not know which ids
+-- are the reserved ones: a real crew is one with a roster to give, and the
+-- two that cover everyone are not.
+instance ToJSON CrewView where
+  toJSON v = case v of
+    CrewView {cvId, cvName, cvRiders, cvFlags} -> object $
+      [ "id" .= cvId, "name" .= cvName, "riders" .= cvRiders, "virtual" .= (cvId == registeredCrew) ]
+        <> [ "going" .= cvFlags.fGoing, "started" .= cvFlags.fStarted
+           , "ended" .= cvFlags.fEnded, "messages" .= cvFlags.fMessages ]
+    AnonymousCrew {cvId, cvName, cvGuests} -> object
+      [ "id" .= cvId, "name" .= cvName, "riders" .= ([] :: [Rider]), "virtual" .= True, "guests" .= cvGuests ]
+
+-- | The crews to show a rider: the ones they are in, then the two that cover
+-- everyone. 'own' is the device's own switches, which are "any registered
+-- user"'s, and 'guests' is "any anonymous user"'s one switch.
+crewViews :: Rider -> Flags -> Notify -> [CrewRow] -> [MemberRow] -> [CrewView]
+crewViews own ownFlags guests crews members =
+  [ CrewView {cvId = m.crew, cvName = named m.crew, cvRiders = Set.toList m.members, cvFlags = m.flags}
+  | m <- memberships (Just own) members ]
+    <> [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = ownFlags}
+       , AnonymousCrew {cvId = anonymousCrew, cvName = "Any Anonymous User", cvGuests = guests} ]
+  where
+    names = M.fromList [(r.crew, r.name) | r <- crews]
+    named cid = M.findWithDefault "?" cid names
+
+-- * Changing a real crew
+
+-- | What @POST /app/crews/flags@ changes: one real crew's four flags. The
+-- two virtual crews are not here — "any registered user" is the registration
+-- itself and "any anonymous user" is its @guests@, and @POST /app/push@
+-- already carries both.
+data CrewSet = CrewSet
+  { setCrew  :: CrewId
+  , setFlags :: Flags
+  }
+  deriving stock (Eq, Show)
+
+-- | A signed @POST /app/crews/flags@ body: the crew, and all four flags as
+-- the booleans the apps send. All four, so a body that meant to turn one off
+-- doesn't turn the rest off with it.
+parseCrewSet :: Object -> Check CrewSet
+parseCrewSet o = do
+  cid <- orRefuse "crew is a uuid" (fmap CrewId (field "crew" o >>= asText >>= fromText))
+  _ <- traverse must kinds
+  pure CrewSet
+    { setCrew = cid
+    , setFlags = Flags (switchOf o "going") (switchOf o "started") (switchOf o "ended") (switchOf o "messages") }
+  where
+    kinds = ["going", "started", "ended", "messages"]
+    -- as API.Push.switchOf has it: a JSON true, missing or anything else off
+    switchOf body k = if isTrue (field k body) then Notify else Ignore
+    must k = if has k o then Right () else refuse "a crew's flags are going, started, ended and messages"

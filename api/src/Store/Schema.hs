@@ -62,9 +62,10 @@ renamedColumns =
 
 -- | Columns removed once they shipped, by table: gone from an older file
 -- too, since nothing reads them. The crews' memberships say who a device
--- follows now, so push_devices keeps no list of its own.
+-- follows now, so push_devices keeps no list of its own; a replay is not
+-- news, so it keeps no switch of its own either.
 dropped :: [(Text, Text)]
-dropped = [("push_devices", "riders")]
+dropped = [("push_devices", "riders"), ("push_devices", "replays")]
 
 -- | Tables that were replaced, and how their rows move to the new one.
 replaced :: [(Text, Text)]

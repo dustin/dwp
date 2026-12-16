@@ -2,7 +2,8 @@
 -- it, what it says, and what the push services' answers mean.
 module Spec.PushSpec (spec) where
 
-import           API.Types                  (Device, Notify (..), notifyText)
+import           API.Crews                  (CrewId (..))
+import           API.Types                  (Device, Notify (..))
 import           API.Units                  (Timestamp (..), later, timestamp)
 import           Bus.Commands               (handleCommand)
 import           Control.Monad              (void)
@@ -26,6 +27,7 @@ import qualified Data.Text                  as T
 import qualified Data.Text.Encoding         as TE
 import           Data.Time                  (addUTCTime)
 import           Data.Time.Clock.POSIX      (utcTimeToPOSIXSeconds)
+import qualified Data.UUID.V4               as UUID4
 import           Effectful                  (IOE, liftIO, (:>))
 import           FX.Store                   (pushDevices)
 import           FX.Wake                    (waitWoken)
@@ -268,17 +270,16 @@ silent = (Ignore, Ignore, Ignore, Ignore)
 -- each rider in it the four kinds *they* want to hear about (going, start,
 -- end, messages). Each rider says their own piece; the crew says nothing.
 crew :: World -> Text -> [(Text, (Notify, Notify, Notify, Notify))] -> IO ()
-crew w name members = writing w.db \c -> do
-  execute c "INSERT INTO crews(id, name) VALUES (?, ?)" [toField (crewId name), toField name]
-  for_ members \(rider, (going, started, ended, messages)) ->
-    execute c "INSERT INTO crew_members(crew, rider, going, started, ended, messages) VALUES (?, ?, ?, ?, ?, ?)"
-      [ toField (crewId name), toField rider, toField (notifyText going), toField (notifyText started)
-      , toField (notifyText ended), toField (notifyText messages) ]
-
--- | A crew's id. A uuid is what the log keeps one under; a name is not an id,
--- so the tests make one that stands out rather than pretend it is a uuid.
-crewId :: Text -> Text
-crewId name = "crew-" <> name
+crew w name members = do
+  -- a uuid, as both databases declare one under; the tests never name a crew
+  -- by its id, so a fresh one each time is all any of them needs
+  cid <- UUID4.nextRandom
+  writing w.db \c -> do
+    execute c "INSERT INTO crews(id, name) VALUES (?, ?)" [toField (CrewId cid), toField name]
+    for_ members \(rider, (going, started, ended, messages)) ->
+      execute c "INSERT INTO crew_members(crew, rider, going, started, ended, messages) VALUES (?, ?, ?, ?, ?, ?)"
+        [ toField (CrewId cid), toField rider, toField going, toField started
+        , toField ended, toField messages ]
 
 bot :: World -> Text -> [Pair] -> IO ()
 bot w kind fields = runIn w (handleCommand kind (encode (object (("id" .= ("c1" :: Text)) : fields)))) `shouldReturn` Right ()

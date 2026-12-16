@@ -3,7 +3,8 @@
 -- finds the notices ("Store.Push"); "Push.Loop" sends them.
 --
 -- Each (session, kind) is handled once, whatever the sends do. Never for
--- escorts, never to the rider's own devices; replays say they're replays.
+-- escorts, never to the rider's own devices, and never for a replay: a run
+-- playing again is not news.
 module Push.Notice
   ( -- * What's due
     Notice (..)
@@ -127,6 +128,11 @@ noticeKind = \case
 -- asks, and what its rider says in the crews it is in. The four switches a
 -- crew can say something about are 'Notify's, so a membership joins with
 -- them; the rest are the device's alone and stay booleans.
+--
+-- The four are what the "any registered user" crew says: a device speaking
+-- for itself and for every rider known to it. 'guests' is the "any anonymous
+-- user" crew's one switch. Neither crew has a roster or a row of its own
+-- ('API.Crews' names them both).
 data PushDevice = PushDevice
   { device   :: Device
   , target   :: Target
@@ -134,7 +140,6 @@ data PushDevice = PushDevice
   , ended    :: Notify
   , messages :: Notify
   , help     :: Bool
-  , replays  :: Bool
   , guests   :: Bool
   , going    :: Notify
   , own      :: Maybe Rider
@@ -145,26 +150,25 @@ data PushDevice = PushDevice
 -- | A push_asks row: a today-only ask (day) is used once fired.
 data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired :: Maybe Day}
 
--- | Whether a device asked for this: never the
--- rider's own; help (and the message after it) reaches everyone with help
--- on; an arriving goes to who asked about that rider by name; the rest by
--- the device's switches and what its rider's crews say, replays and guests
--- (a quiet rider's news counts as a guest's). There is no list of riders a
--- device follows: a crew membership says that now, and it can only add.
+-- | Whether a device asked for this: never the rider's own; help (and the
+-- message after it) reaches everyone with help on; an arriving goes to who
+-- asked about that rider by name; the rest by the crews, an anonymous
+-- rider's news needing the anonymous crew's switch too. There is no list of
+-- riders a device follows: a crew membership says that now, and it can only
+-- add.
 wants :: Notice -> PushDevice -> Bool
 wants n d
   | d.own == Just rider || d.device == whose = False
   | Said _ m after <- n.about, d.help && (m.urgent || after) = True
-  | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks && (not replay || d.replays)
+  | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks
   | not heard || urgent = False
-  | replay && not d.replays = False
-  | not replay && (n.quiet || rider == guestName whose) = d.guests
+  | anonymous && not d.guests = False
   | otherwise = True
   where
-    (rider, whose, replay) = subject n.about
-    -- the device's own switch, joined with the any of its rider's memberships
-    -- in crews that have this rider. A crew can add; it can never take away,
-    -- and a rider in no crew folds to Ignore, so it is just its own switch.
+    (rider, whose) = subject n.about
+    -- what the registered crew says, joined with the any of the crews that
+    -- have this rider. A crew can add; it can never take away, and a rider
+    -- in no crew folds to Ignore, so it is just the device's own switches.
     heard = (own <> crew) == Notify
     own = case n.about of
       Started _   -> d.started
@@ -174,6 +178,8 @@ wants n d
       Plan _      -> d.going
       Arriving {} -> Ignore
     crew = foldr (<>) Ignore [says n.about m.flags | m <- d.crews, covered rider m]
+    -- the anonymous crew: a quiet rider, or one under a made-up name
+    anonymous = n.quiet || rider == guestName whose
     urgent = case n.about of
       Said _ m _ -> m.urgent
       _          -> False
@@ -191,17 +197,17 @@ says about fs = case about of
   Heading {}  -> Ignore
   Arriving {} -> Ignore
 
--- | Whose news it is: the rider, their device, and whether it's a replay.
-subject :: About -> (Rider, Device, Bool)
+-- | Whose news it is: the rider, and the device that said it.
+subject :: About -> (Rider, Device)
 subject = \case
-  Plan p -> (p.rider, p.device, False)
+  Plan p -> (p.rider, p.device)
   Started s -> of_ s
   Ended s _ -> of_ s
   Said s _ _ -> of_ s
   Heading s -> of_ s
   Arriving s _ _ _ -> of_ s
   where
-    of_ s = (s.rider, s.device, isJust s.replay)
+    of_ s = (s.rider, s.device)
 
 -- | What a notification says, and the data the apps act on.
 data Alert = Alert {title :: Text, body :: Text, data_ :: Object, urgent :: Bool}
@@ -216,10 +222,10 @@ follow = "https://downwind.pro/live.html"
 alert :: Notice -> Alert
 alert n = case n.about of
   Plan p -> planAlert n.session n.at p
-  Started s
-    | isJust s.replay -> plain s ("Replay: " <> who s <> "'s run" <> where_ s) "Playing again now. Tap to watch."
-    | otherwise -> plain s (who s <> " started a run" <> where_ s) "Tap to follow live."
-  Ended s began -> plain s (endTitle s) (if isJust s.replay || isJust s.ended then how s began else "No signal for 15 min (" <> how s began <> ").")
+  -- a replay is never sent (Store.Push.runs leaves it out), so none of the
+  -- wording for one is here
+  Started s -> plain s (who s <> " started a run" <> where_ s) "Tap to follow live."
+  Ended s began -> plain s (endTitle s) (if isJust s.ended then how s began else "No signal for 15 min (" <> how s began <> ").")
   Said s m after ->
     (base s [("text", String m.text), ("urgent", Bool m.urgent)])
       { title = who s <> ": " <> m.text
@@ -227,11 +233,11 @@ alert n = case n.about of
       , urgent = m.urgent }
   Heading s ->
     (base s [("destination", toText (s.destination >>= (.name)))])
-      { title = replayed s <> who s <> " is heading to " <> destName s
+      { title = who s <> " is heading to " <> destName s
       , body = maybe "" hhmm s.destAt <> where_ s <> "." <> heading s <> " Tap for the map." }
   Arriving s minutes e _ ->
     (base s [("destination", toText (s.destination >>= (.name)))])
-      { title = replayed s <> who s <> " is about " <> tshow (max 1 (fromMaybe minutes e.minutes)) <> " min from " <> destName s
+      { title = who s <> " is about " <> tshow (max 1 (fromMaybe minutes e.minutes)) <> " min from " <> destName s
       , body = fixed 1 e.km <> " km to go at " <> fixed 1 (fromMaybe 0 e.kmh) <> " km/h. Tap for the map." }
   where
     plain s title body = (base s []) {title, body}
@@ -240,7 +246,6 @@ alert n = case n.about of
       [ ("kind", String (noticeKind n.about)), ("rider", String (riderText s.rider)), ("session", String s.id)
       , ("replay", Bool (isJust s.replay)), ("url", String (follow <> "?riders=" <> riderText s.rider)) ]
     endTitle s
-      | isJust s.replay = "Replay of " <> who s <> "'s run" <> where_ s <> " ended"
       | isJust s.ended = who s <> " finished a run" <> where_ s
       | otherwise = who s <> "'s run" <> where_ s <> " went quiet"
     -- how long and how far, from the run's first session
@@ -260,7 +265,6 @@ alert n = case n.about of
       Just e | Just m <- e.minutes -> " " <> fixed 1 e.km <> " km, about " <> tshow m <> " min at the current speed."
       Just e -> " " <> fixed 1 e.km <> " km away."
       Nothing -> ""
-    replayed s = if isJust s.replay then "Replay: " else ""
     destName s = fromMaybe "" (s.destination >>= (.name))
     lat (Latitude x) = x
     lon (Longitude x) = x

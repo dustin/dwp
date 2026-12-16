@@ -23,6 +23,8 @@ module FX.Store
   , requestExport
   , storeWorkouts
   , registerPush
+  , crewViews
+  , setCrewFlags
   , sync
   , listPeople
   , uploadGpx
@@ -51,7 +53,7 @@ module FX.Store
 import           API.Bus         (BotCommand, Change)
 import           API.Check       (Check)
 import           API.Counts      (Latest)
-import           API.Crews       (CrewRow, MemberRow)
+import           API.Crews       (CrewRow, CrewSet, CrewView, MemberRow)
 import           API.Events      (DeviceRow, EventBatch, StoredEvent)
 import           API.Exports     (ExportRow)
 import           API.Health      (WorkoutReq, WorkoutRow)
@@ -96,6 +98,11 @@ data Store :: Effect where
   -- | A registration and changes to the device's group's arriving asks:
   -- what the group asks now.
   RegisterPush :: Device -> Registration -> [Ask] -> UTCTime -> Store m [Ask]
+  -- | The crews this device is shown: its rider's, then the two that cover
+  -- everyone. Refused for a device that isn't linked to a rider.
+  CrewViews :: Device -> Store m (Check [CrewView])
+  -- | What this device's rider says in one crew, and the list after it.
+  SetCrewFlags :: Device -> CrewSet -> Store m (Check [CrewView])
   -- | Events after an id, workouts after a seq, at most so many of each.
   Sync :: Int -> Int -> Int -> UTCTime -> Store m SyncPage
   -- | Devices heard from or changed since a time (everyone for Nothing).

@@ -51,17 +51,17 @@ register :: Conn -> Device -> Registration -> [Ask] -> Timestamp -> IO [Ask]
 register c who reg cs now = do
   case reg of
     Unregister -> execute c "DELETE FROM push_devices WHERE device = ?" [toField who]
-    Register {target = t, started, ended, messages, help, replays, guests, going} -> execute c
-      "INSERT INTO push_devices(device, platform, app, token, started, ended, updated, replays,\
-      \ messages, help, guests, arriving, going) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)\
+    Register {target = t, started, ended, messages, help, guests, going} -> execute c
+      "INSERT INTO push_devices(device, platform, app, token, started, ended, updated,\
+      \ messages, help, guests, arriving, going) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)\
       \ ON CONFLICT(device) DO UPDATE SET\
       \ platform = excluded.platform, app = excluded.app, token = excluded.token,\
       \ started = excluded.started, ended = excluded.ended, updated = excluded.updated,\
-      \ replays = excluded.replays, messages = excluded.messages, help = excluded.help, guests = excluded.guests,\
+      \ messages = excluded.messages, help = excluded.help, guests = excluded.guests,\
       \ arriving = excluded.arriving, going = excluded.going"
       [ toField who, toField (platformText t.platform), toField t.app, toField t.token
       , toField (asFlag started), toField (asFlag ended), toField now
-      , toField replays, toField (asFlag messages), toField help, toField guests, toField (asFlag going) ]
+      , toField (asFlag messages), toField help, toField guests, toField (asFlag going) ]
   execute c "DELETE FROM push_asks WHERE day < ?" [toField (dayText (hstDay (utcTime now)))]
   devices <- group c who
   for_ cs (change devices)
@@ -106,15 +106,15 @@ hush c n = do
   q <- exists c ("SELECT 1 FROM devices WHERE quiet AND device IN (" <> marks devices <> ")") (map toField devices)
   pure n {quiet = q}
   where
-    (_, whose, _) = subject n.about
+    (_, whose) = subject n.about
 
 -- | Started and ended. A rider who starts again within 'restart' of their
 -- last session ending is carrying on: no second started, and the first
--- one's end waits to see.
+-- one's end waits to see. A replay is not news and is not here at all.
 runs :: Conn -> Timestamp -> IO [Notice]
 runs c now = do
   rows <- query c
-    "SELECT s.* FROM live_sessions s WHERE s.last IS NOT NULL AND s.escort IS NULL AND\
+    "SELECT s.* FROM live_sessions s WHERE s.last IS NOT NULL AND s.escort IS NULL AND s.replay_of IS NULL AND\
     \ (NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'started')\
     \  OR NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'ended'))\
     \ ORDER BY s.started" []
@@ -125,16 +125,15 @@ runs c now = do
       st <- if "started" `elem` (handled :: [Text]) then pure [] else started s
       en <- if "ended" `elem` handled then pure [] else ended s
       pure (st <> en)
-    replay s = isJust s.replay
     started s = do
-      carries <- if replay s then pure False else exists c
+      carries <- exists c
         "SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND replay_of IS NULL AND started < ?\
         \ AND coalesce(ended, last, started) >= ?"
         [toField s.rider, toField s.id, toField s.started, toField (later (negate restart) s.started)]
       pure [Notice s.id "started" s.started (carries || stale s.started) (Started s) False]
     ended s = case endOf s of
-      Just end | now >= later (if replay s then 0 else restart) end -> do
-        carried <- if replay s then pure False else exists c
+      Just end | now >= later restart end -> do
+        carried <- exists c
           "SELECT 1 FROM live_sessions WHERE rider = ? AND id != ? AND replay_of IS NULL AND started > ? AND started <= ?"
           [toField s.rider, toField s.id, toField s.started, toField (later restart end)]
         let skip = carried || stale end
@@ -149,9 +148,7 @@ runs c now = do
 -- | When the run a session carries on began: back through the rider's
 -- sessions that each started within 'restart' of the last one ending.
 chainStart :: Conn -> Session -> IO Timestamp
-chainStart c s
-  | isJust s.replay = pure s.started
-  | otherwise = go [s.id] s.started
+chainStart c s = go [s.id] s.started
   where
     go seen start = queryOne c
       ( "SELECT id, started FROM live_sessions WHERE rider = ? AND replay_of IS NULL AND id NOT IN (" <> marks seen
@@ -188,7 +185,7 @@ said c now = do
 heading :: Conn -> Timestamp -> IO [Notice]
 heading c now = do
   rows <- query c
-    "SELECT * FROM live_sessions s WHERE dest_seq IS NOT NULL AND dest IS NOT NULL AND NOT EXISTS\
+    "SELECT * FROM live_sessions s WHERE s.replay_of IS NULL AND dest_seq IS NOT NULL AND dest IS NOT NULL AND NOT EXISTS\
     \ (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'destination:' || s.dest_seq)" []
   traverse (each . sessionRow) rows
   where
@@ -204,7 +201,7 @@ heading c now = do
 -- speed isn't enough): once per session, destination and minutes.
 nearlyThere :: Conn -> Timestamp -> IO [Notice]
 nearlyThere c now = do
-  rows <- query c "SELECT * FROM live_sessions WHERE ended IS NULL AND dest IS NOT NULL AND last >= ?"
+  rows <- query c "SELECT * FROM live_sessions WHERE replay_of IS NULL AND ended IS NULL AND dest IS NOT NULL AND last >= ?"
     [toField (later (negate active) now)]
   concat <$> traverse (each . sessionRow) rows
   where
@@ -305,7 +302,7 @@ alsoGoing c run rider device = do
 nextPushDue :: Conn -> Timestamp -> IO (Maybe Timestamp)
 nextPushDue c now = do
   ends <- query c
-    "SELECT s.ended, s.last, s.replay_of FROM live_sessions s WHERE s.last IS NOT NULL AND s.escort IS NULL\
+    "SELECT s.ended, s.last FROM live_sessions s WHERE s.last IS NOT NULL AND s.escort IS NULL AND s.replay_of IS NULL\
     \ AND NOT EXISTS (SELECT 1 FROM push_sent p WHERE p.session = s.id AND p.kind = 'ended')" []
   planned <- query c "SELECT received FROM events WHERE cmd IN ('going', 'not-going') AND received >= ?"
     [toField (hstIso (utcTime (later (negate (settle + 60)) now)))]
@@ -315,7 +312,7 @@ nextPushDue c now = do
     ts -> Just (later 1 (minimum ts))
   where
     endAt r = case (col "ended" r, col "last" r) of
-      (Just e, _) -> fresh (later (if isJust (col "replay_of" r :: Maybe Text) then 0 else restart) e)
+      (Just e, _) -> fresh (later restart e)
       (Nothing, Just l) -> fresh (later active l)
       _ -> Nothing
     fresh t = if t >= later (negate late) now then Just t else Nothing
@@ -343,7 +340,7 @@ pushDevices c = do
         , target = Target {platform, app = col "app" r, token = col "token" r}
         , started = asNotify (col "started" r), ended = asNotify (col "ended" r)
         , messages = asNotify (col "messages" r), help = col "help" r
-        , replays = col "replays" r, guests = col "guests" r, going = asNotify (col "going" r)
+        , guests = col "guests" r, going = asNotify (col "going" r)
         , own
         , asks
         , crews = memberships own cs }

@@ -2,7 +2,10 @@ module Spec.JsonSpec (spec) where
 
 import           API.Bus           (ApiMessage (..), Change (..), MsgId (..))
 import           API.Check         (Check, pyRepr)
-import           API.Crews         (CrewId (..), MemberRow (..))
+import           API.Crews         (CrewId (..), CrewRow (..), CrewSet (..),
+                                    CrewView (..), Flags (..), MemberRow (..),
+                                    anonymousCrew, crewViews, parseCrewSet,
+                                    registeredCrew)
 import           API.Events        (Account (..), AccountStatus (..),
                                     DeviceRow (..))
 import           API.Exports       (ExportRow (..), ExportState (..),
@@ -25,9 +28,12 @@ import           Data.Aeson        (Object, Value (..), object, toJSON, toJSONLi
 import qualified Data.Aeson.Key    as K
 import qualified Data.Aeson.KeyMap as KM
 import           Data.Either       (isRight)
+import           Data.Maybe        (fromMaybe)
 import           Data.Scientific   (scientific)
 import           Data.Text         (Text)
+import qualified Data.Text         as T
 import           Data.Time         (NominalDiffTime, UTCTime (..), fromGregorian)
+import           Data.UUID         (fromText)
 import           Test.Hspec
 
 -- | The refusal, or Nothing when it passes.
@@ -36,6 +42,14 @@ refusal = either (\(Refusal why) -> Just why) (const Nothing)
 
 obj :: [(Text, Value)] -> Object
 obj kvs = KM.fromList [(K.fromText k, v) | (k, v) <- kvs]
+
+-- | A crew's id: a uuid, as both databases declare it.
+uuid :: Text -> CrewId
+uuid t = CrewId (fromMaybe (error ("not a uuid: " <> T.unpack t)) (fromText t))
+
+-- | The crew the crew tests are about.
+maui :: CrewId
+maui = uuid "11111111-1111-1111-1111-111111111111"
 
 spec :: Spec
 spec = do
@@ -125,22 +139,57 @@ spec = do
 
     it "keeps the switches booleans on the wire, whatever a crew says" do
       parseRegistration (obj [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app"), ("started", Bool True)])
-        `shouldBe` Right Register {target = Target Apns "pro.downwind.app" "abcdef0123", started = Notify, ended = Ignore, messages = Ignore, help = True, replays = False, guests = False, going = Ignore}
+        `shouldBe` Right Register {target = Target Apns "pro.downwind.app" "abcdef0123", started = Notify, ended = Ignore, messages = Ignore, help = True, guests = False, going = Ignore}
       toJSON Notify `shouldBe` Bool True
       toJSON Ignore `shouldBe` Bool False
 
     it "keeps the sync's flags as the words, not the apps' booleans" do
-      let m = MemberRow {crew = CrewId "maui", rider = Rider "jeff", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
+      let m = MemberRow {crew = maui, rider = Rider "jeff", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
       case toJSON m of
         Object o -> do
           KM.lookup (K.fromText "going") o `shouldBe` Just (String "notify")
           KM.lookup (K.fromText "started") o `shouldBe` Just (String "ignore")
         _ -> expectationFailure "the sync's row is an object"
 
-    it "ignores the riders an app still sends" do
+    it "ignores the riders and the replays an app still sends" do
       let base = [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app")]
       parseRegistration (obj base)
-        `shouldBe` parseRegistration (obj (base <> [("riders", toJSONList ["walter" :: Text])]))
+        `shouldBe` parseRegistration (obj (base <> [("riders", toJSONList ["walter" :: Text]), ("replays", Bool True)]))
+
+  describe "crews" do
+    it "gives the two crews that cover everyone reserved ids, and no roster" do
+      -- reserved, so a crew made by hand can never be given one by accident:
+      -- pinned here because a uuid that fails to parse would fall back to nil
+      toJSON registeredCrew `shouldBe` String "00000000-0000-0000-0000-000000000001"
+      toJSON anonymousCrew `shouldBe` String "00000000-0000-0000-0000-000000000002"
+      crewViews (Rider "dustin") (Flags Ignore Notify Ignore Notify) Notify [] []
+        `shouldBe` [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = Flags Ignore Notify Ignore Notify}
+                   , AnonymousCrew {cvId = anonymousCrew, cvName = "Any Anonymous User", cvGuests = Notify} ]
+
+    it "shows a crew the rider is in, with its roster and its flags" do
+      let cs = [CrewRow {crew = maui, name = "Maui"}]
+          ms = [ MemberRow {crew = maui, rider = Rider "dustin", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
+               , MemberRow {crew = maui, rider = Rider "walter", going = Ignore, started = Notify, ended = Ignore, messages = Notify} ]
+          shown = crewViews (Rider "dustin") mempty Ignore cs ms
+      map (.cvId) shown `shouldBe` [maui, registeredCrew, anonymousCrew]
+      case shown of
+        (CrewView {cvName, cvRiders} : _) -> do
+          cvName `shouldBe` "Maui"
+          cvRiders `shouldBe` [Rider "dustin", Rider "walter"]
+        _ -> expectationFailure "the crew it is in is shown first"
+      -- a rider in no crew sees only the two that cover everyone
+      map (.cvId) (crewViews (Rider "jeff") mempty Ignore cs ms) `shouldBe` [registeredCrew, anonymousCrew]
+
+    it "wants a uuid and all four flags, as booleans" do
+      let body = obj [("crew", "11111111-1111-1111-1111-111111111111"), ("going", Bool True), ("started", Bool False), ("ended", Bool True), ("messages", Bool False)]
+      parseCrewSet body
+        `shouldBe` Right CrewSet {setCrew = uuid "11111111-1111-1111-1111-111111111111", setFlags = Flags Notify Ignore Notify Ignore}
+      refusal (parseCrewSet (obj [("going", Bool True), ("started", Bool False), ("ended", Bool True), ("messages", Bool False)]))
+        `shouldBe` Just "crew is a uuid"
+      refusal (parseCrewSet (obj [("crew", "maui"), ("going", Bool True), ("started", Bool False), ("ended", Bool True), ("messages", Bool False)]))
+        `shouldBe` Just "crew is a uuid"
+      refusal (parseCrewSet (obj [("crew", "11111111-1111-1111-1111-111111111111"), ("going", Bool True), ("started", Bool False), ("ended", Bool True)]))
+        `shouldBe` Just "a crew's flags are going, started, ended and messages"
 
   describe "health extras" do
     it "keeps the known extras, in range, and the times as written" do

@@ -29,7 +29,10 @@ module Store.Db
   , tableColumns
   ) where
 
-import           API.Types               (Device (..), Refusal, Rider (..))
+import           API.Crews               (CrewId (..))
+import           Data.UUID               (fromText, toText)
+import           API.Types               (Device (..), Notify (..), Refusal, Rider (..),
+                                          notifyText)
 import           API.Units               (Timestamp (..))
 import           Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import           Control.Exception       (Exception, SomeException, bracket,
@@ -207,6 +210,23 @@ instance FromField Device where
 instance FromField Rider where
   fromField = fmap Rider . fromField
 
+instance FromField CrewId where
+  fromField = \case
+    SQLText t -> case fromText t of
+      Just u -> Right (CrewId u)
+      Nothing -> Left ("not a uuid: " <> T.unpack t)
+    v -> Left ("not a uuid: " <> show v)
+
+-- | A crew's flags, as the words the log keeps them: 'ignore' or 'notify'.
+-- Anything else is a column nobody wrote, and says so rather than reading
+-- as off.
+instance FromField Notify where
+  fromField = \case
+    SQLText "ignore" -> Right Ignore
+    SQLText "notify" -> Right Notify
+    SQLText t -> Left ("not ignore or notify: " <> T.unpack t)
+    v -> Left ("not ignore or notify: " <> show v)
+
 -- | Epoch seconds, in a REAL column.
 instance FromField Timestamp where
   fromField = fmap Timestamp . fromField
@@ -243,6 +263,12 @@ instance ToField Device where
 
 instance ToField Rider where
   toField (Rider r) = SQLText r
+
+instance ToField CrewId where
+  toField (CrewId u) = SQLText (toText u)
+
+instance ToField Notify where
+  toField = SQLText . notifyText
 
 instance ToField Timestamp where
   toField (Timestamp t) = SQLFloat t

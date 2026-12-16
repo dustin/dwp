@@ -15,7 +15,7 @@ the apps match some) and a store module (`Store.*`: its SQL).
 | Module | What it holds |
 | --- | --- |
 | `API.Types` | Who a device is, a refusal, whether to tell (`Notify`), and the live feed's shapes |
-| `API.Crews` | Crews: a named set of riders, and what each rider wants to hear about in one |
+| `API.Crews` | Crews: a named set of riders, what each rider wants to hear about in one, and the two virtual crews that cover everyone else |
 | `API.Units` | What the plain numbers mean: `Timestamp` (epoch seconds), `Latitude`, `Longitude`, `Speed` |
 | `API.Time` | ISO times as the database keeps them, and Hawaiʻi days |
 | `API.Check` | Reading a JSON body field by field, as the first server did |

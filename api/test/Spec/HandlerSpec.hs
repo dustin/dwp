@@ -2,6 +2,7 @@ module Spec.HandlerSpec (spec) where
 
 import           API.Bus                (ApiMessage (..), Change (..), apiKind)
 import qualified API.Events             as Events
+import           API.Crews               (CrewId (..))
 import           API.Handler            (backendOnly, readCapped)
 import           API.Types
 import           API.Uploads            (UploadRow (..), UploadState (..))
@@ -16,18 +17,22 @@ import qualified Data.ByteString.Lazy   as LBS
 import           Data.IORef             (atomicModifyIORef', newIORef,
                                          readIORef, writeIORef)
 import           Data.Foldable          (for_)
+import           Data.Maybe             (fromMaybe)
 import           Data.Scientific        (Scientific)
 import           Data.Text              (Text)
+import qualified Data.Text              as T
 import qualified Data.Text.Encoding     as TE
 import           Data.Time              (addUTCTime)
 import           Data.Time.Clock.POSIX  (posixSecondsToUTCTime,
                                          utcTimeToPOSIXSeconds)
+import           Data.UUID               (fromText)
+import qualified Data.UUID.V4            as UUID4
 import           Network.HTTP.Types     (statusCode)
 import           Network.Wai            (Middleware)
 import           Network.Wai.Test       (SResponse, simpleBody, simpleHeaders,
                                          simpleStatus)
 import           Spec.World
-import           Store.Db               (execute, writing)
+import           Store.Db               (execute, toField, writing)
 import           Store.Uploads          (settleOld)
 import           Test.Hspec
 import           Uploads.Loop             (retryTick)
@@ -67,6 +72,23 @@ link w s = do
   bot w "devices" ["device" .= h, "action" .= ("link" :: Text), "rider" .= ("walter" :: Text)]
   where
     Device h = deviceFor s
+
+-- | A crew's id: a uuid, as both databases declare it.
+uuid :: Text -> CrewId
+uuid t = CrewId (fromMaybe (error ("not a uuid: " <> T.unpack t)) (fromText t))
+
+-- | A crew in the log, as it would be made by hand, and its id: an id and a
+-- name, and for each rider in it the four kinds *they* want to hear about.
+crewIn :: World -> Text -> [(Text, (Notify, Notify, Notify, Notify))] -> IO CrewId
+crewIn w name members = do
+  cid <- UUID4.nextRandom
+  writing w.db \c -> do
+    execute c "INSERT INTO crews(id, name) VALUES (?, ?)" [toField (CrewId cid), toField name]
+    for_ members \(rider, (g, started, ended, messages)) ->
+      execute c "INSERT INTO crew_members(crew, rider, going, started, ended, messages) VALUES (?, ?, ?, ?, ?, ?)"
+        [ toField (CrewId cid), toField rider, toField g, toField started
+        , toField ended, toField messages ]
+  pure (CrewId cid)
 
 -- | The results the bot was sent: ok, or why not.
 results :: World -> IO [Either Text Value]
@@ -437,6 +459,38 @@ spec = do
       at ["state", "account"] (jsonBody r) `shouldBe` Just (object [])
       r2 <- signedPost w secretA "/app/push" [("token", Null)]
       (at ["ok"] (jsonBody r2), at ["riders"] (jsonBody r2)) `shouldBe` (Just (Bool True), Nothing)
+
+    it "lists the crews a device is in, then the two that cover everyone" do
+      w <- newWorld
+      link w secretA
+      _ <- crewIn w "Maui" [("walter", (Notify, Notify, Ignore, Ignore))]
+      r <- signedPost w secretA "/app/crews" []
+      at ["crews", "0", "name"] (jsonBody r) `shouldBe` Just (String "Maui")
+      at ["crews", "0", "riders"] (jsonBody r) `shouldBe` Just (toJSONList ["walter"])
+      at ["crews", "0", "started"] (jsonBody r) `shouldBe` Just (Bool True)
+      at ["crews", "1", "name"] (jsonBody r) `shouldBe` Just (String "Any Registered User")
+      at ["crews", "2", "name"] (jsonBody r) `shouldBe` Just (String "Any Anonymous User")
+      at ["crews", "2", "started"] (jsonBody r) `shouldBe` Nothing -- one switch, not four
+      -- an unlinked device is in no crew, and says so rather than showing an empty list
+      r2 <- signedPost w secretB "/app/crews" []
+      at ["error"] (jsonBody r2) `shouldBe` Just (String "this device isn't linked to a rider yet")
+
+    it "changes what its rider says in a crew, and refuses one it isn't in" do
+      w <- newWorld
+      link w secretA
+      cid <- crewIn w "Maui" [("walter", (Ignore, Ignore, Ignore, Ignore))]
+      r <- signedPost w secretA "/app/crews/flags"
+        [ ("crew", toJSON cid), ("going", Bool True), ("started", Bool False)
+        , ("ended", Bool True), ("messages", Bool False) ]
+      at ["crews", "0", "going"] (jsonBody r) `shouldBe` Just (Bool True)
+      at ["crews", "0", "ended"] (jsonBody r) `shouldBe` Just (Bool True)
+      -- and it is the log that answered, not the reply: ask again
+      r2 <- signedPost w secretA "/app/crews" []
+      at ["crews", "0", "ended"] (jsonBody r2) `shouldBe` Just (Bool True)
+      refused <- signedPost w secretA "/app/crews/flags"
+        [ ("crew", toJSON (uuid "22222222-2222-2222-2222-222222222222")), ("going", Bool True)
+        , ("started", Bool False), ("ended", Bool False), ("messages", Bool False) ]
+      at ["error"] (jsonBody refused) `shouldBe` Just (String "not in that crew")
 
   describe "the bot's hello" do
     it "hears again of open claims, uploads and exports" do

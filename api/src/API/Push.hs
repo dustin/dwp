@@ -97,11 +97,13 @@ instance ToJSON Ask where
 -- arriving asks still reach it.
 --
 -- There is no list of riders a device follows: its rider's memberships of
--- crews say that now ('API.Crews'), and an app's @riders@ is ignored.
+-- crews say that now ('API.Crews'), and an app's @riders@ is ignored. A
+-- replay is not news, so an app's @replays@ is too.
 --
--- The four switches a crew can say something about are 'Notify's, so a crew
--- joins with them ('API.Crews'); the apps still send them as booleans, and
--- 'help', 'replays' and 'guests' are the device's alone.
+-- The four switches a crew can say something about are 'Notify's, and they
+-- are the "any registered user" crew ('API.Crews'): the apps still send them
+-- as booleans. 'guests' is the "any anonymous user" crew's one switch, and
+-- 'help' the device's alone.
 data Registration
   = Unregister
   | Register
@@ -110,7 +112,6 @@ data Registration
       , ended    :: Notify
       , messages :: Notify
       , help     :: Bool -- ^ urgent messages from anyone: on unless it says false
-      , replays  :: Bool
       , guests   :: Bool
       , going    :: Notify
       }
@@ -124,7 +125,7 @@ parseRegistration o = do
     t <- pushTarget o
     pure Register
       { target = t, started, ended, messages, help
-      , replays = isTrue (field "replays" o), guests = isTrue (field "guests" o), going }
+      , guests = isTrue (field "guests" o), going }
   where
     started = switchOf o "started"
     ended = switchOf o "ended"
@@ -166,13 +167,13 @@ parseAskChanges o = case field "ask" o of
 -- device's rider's crews say who it follows now.
 registrationReply :: Registration -> [Ask] -> Value
 registrationReply reg arriving = case reg of
-  Unregister -> reply Ignore Ignore Ignore False False False Ignore
-  Register {started, ended, messages, help, replays, guests, going} ->
-    reply started ended messages help replays guests going
+  Unregister -> reply Ignore Ignore Ignore False False Ignore
+  Register {started, ended, messages, help, guests, going} ->
+    reply started ended messages help guests going
   where
-    reply started ended messages help replays guests going = object
+    reply started ended messages help guests going = object
       [ "ok" .= True, "started" .= started, "ended" .= ended
-      , "messages" .= messages, "help" .= help, "replays" .= replays, "guests" .= guests
+      , "messages" .= messages, "help" .= help, "guests" .= guests
       , "arriving" .= arriving, "going" .= going ]
 
 tshow :: Show a => a -> Text

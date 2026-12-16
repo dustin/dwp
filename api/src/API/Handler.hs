@@ -15,6 +15,8 @@ import           API.Bus                   (Change (..), changeMessage)
 import           API.Check                 (Check, asList, asNumber, asObject,
                                             asText, field, isTrue)
 import           API.Counts                (spotCounts)
+import           API.Crews                 (parseCrewSet)
+import qualified API.Crews                 as Crews
 import           API.Events                (EventBatch (..), parseBatch, spots)
 import qualified API.Events                as Events
 import           API.Exports               (ExportView (..))
@@ -105,6 +107,8 @@ routes token =
   , (POST, "/app/uploads/gear", gearPost)
   , (POST, "/app/uploads/retry", retryMinePost)
   , (POST, "/app/push", pushPost)
+  , (POST, "/app/crews", crewsPost)
+  , (POST, "/app/crews/flags", crewFlagsPost)
   , (POST, "/app/exports", exportsPost)
   , (POST, "/app/health-extras", healthPost)
   -- /backend: the token, on the tailnet listener
@@ -285,6 +289,25 @@ pushPost = do
     t <- now
     registerPush who reg changes t <* wakePush
   withState who (pairsOf (registrationReply reg asks))
+
+-- | The crews this device is shown: its rider's, then the two that cover
+-- everyone.
+crewsPost :: Api es => Action es ()
+crewsPost = do
+  (who, _) <- signed Crews.maxBody withKey
+  cs <- orRefuse (crewViews who)
+  withState who ["crews" .= cs]
+
+-- | What this device's rider says in one crew, and the list after it. The
+-- two virtual crews are not set here: "any registered user" is the
+-- registration and "any anonymous user" is its guests, both of which
+-- /app/push carries.
+crewFlagsPost :: Api es => Action es ()
+crewFlagsPost = do
+  (who, o) <- signed Crews.maxBody withKey
+  cs <- checked (parseCrewSet o)
+  views <- orRefuse (setCrewFlags who cs)
+  withState who ["crews" .= views]
 
 exportsPost :: Api es => Action es ()
 exportsPost = do
