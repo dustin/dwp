@@ -380,8 +380,10 @@ struct UploadDetail: View {
     }
 }
 
-/// The phone's "You" page: who this device is, then the last few uploads,
-/// newest first, with what's waiting and how each went.
+/// The phone's "You" page, top to bottom in the order it matters: who this
+/// device is, the screens you set up (each its own page, notifications among
+/// them), your runs, then the uploads newest first with what's waiting and
+/// how each went. Health and Your data come last: set once, rarely visited.
 struct YouView: View {
     @EnvironmentObject var runs: Runs
     @EnvironmentObject var uploads: Uploads
@@ -398,8 +400,8 @@ struct YouView: View {
                     NavigationLink("Run screen") { RunScreenEditor() }
                     NavigationLink("Rider colors") { RiderColorsEditor() }
                     NavigationLink("Messages") { QuickMessagesEditor() }
+                    NavigationLink("Notifications") { NotificationsView() }
                 }
-                Section("Notify me") { LiveAlertsView() }
                 if let rider = linkedRider {
                     Section("Your runs") {
                         if let st = gearStore.gear?.stats {
@@ -415,8 +417,6 @@ struct YouView: View {
                             Link("\(rider).downwind.pro", destination: site)
                         }
                     }
-                    Section("Your data") { DataExportView() }
-                    HealthSections()
                 }
                 Section("Uploads") {
                     if uploads.log.uploads.isEmpty {
@@ -437,6 +437,10 @@ struct YouView: View {
                             }
                         }
                     }
+                }
+                if let rider = linkedRider {
+                    HealthSections()
+                    Section("Your data") { DataExportView() }
                 }
             }
             .navigationTitle("You")

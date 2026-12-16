@@ -12,45 +12,50 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// "Notify me" on the You page.
-struct LiveAlertsView: View {
+/// Notification management, its own page opened from the You page.
+struct NotificationsView: View {
     @ObservedObject private var alerts = LiveAlerts.shared
 
     var body: some View {
-        Toggle("When someone says they're going", isOn: $alerts.prefs.going)
-        Toggle("When someone starts a run", isOn: $alerts.prefs.started)
-        Toggle("When they finish", isOn: $alerts.prefs.ended)
-        Toggle("Their messages from the water", isOn: $alerts.prefs.messages)
-        NavigationLink {
-            NearlyThere()
-        } label: {
-            let asked = alerts.prefs.asks.filter { $0.every || $0.day == LiveAlerts.today }
-            LabeledContent("When they're nearly there",
-                           value: asked.isEmpty ? "Nobody" : asked.map(\.rider.capitalized).joined(separator: ", "))
-        }
-        if alerts.prefs.follows {
-            NavigationLink {
-                LiveAlertRiders()
-            } label: {
-                LabeledContent("Riders", value: alerts.prefs.everyone ? "Everyone"
-                               : alerts.prefs.riders.isEmpty ? "Nobody"
-                               : alerts.prefs.riders.map(\.capitalized).joined(separator: ", "))
-            }
-            Toggle("Replays too", isOn: $alerts.prefs.replays)
-            Toggle("Unknown riders too", isOn: $alerts.prefs.guests)
-        }
-        Toggle("Help requests from any rider", isOn: $alerts.prefs.help)
-        if alerts.prefs.on {
-            Text("This phone: \(alerts.status)").font(.footnote).foregroundStyle(.secondary)
-        }
-        if alerts.denied && alerts.prefs.on {
-            Button("Notifications are off for Downwind Pro. Turn them on in Settings.") {
-                if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
-                    UIApplication.shared.open(url)
+        List {
+            Section {
+                Toggle("When someone says they're going", isOn: $alerts.prefs.going)
+                Toggle("When someone starts a run", isOn: $alerts.prefs.started)
+                Toggle("When they finish", isOn: $alerts.prefs.ended)
+                Toggle("Their messages from the water", isOn: $alerts.prefs.messages)
+                NavigationLink {
+                    NearlyThere()
+                } label: {
+                    let asked = alerts.prefs.asks.filter { $0.every || $0.day == LiveAlerts.today }
+                    LabeledContent("When they're nearly there",
+                                   value: asked.isEmpty ? "Nobody" : asked.map(\.rider.capitalized).joined(separator: ", "))
+                }
+                if alerts.prefs.follows {
+                    NavigationLink {
+                        LiveAlertRiders()
+                    } label: {
+                        LabeledContent("Riders", value: alerts.prefs.everyone ? "Everyone"
+                                       : alerts.prefs.riders.isEmpty ? "Nobody"
+                                       : alerts.prefs.riders.map(\.capitalized).joined(separator: ", "))
+                    }
+                    Toggle("Replays too", isOn: $alerts.prefs.replays)
+                    Toggle("Unknown riders too", isOn: $alerts.prefs.guests)
+                }
+                Toggle("Help requests from any rider", isOn: $alerts.prefs.help)
+                if alerts.prefs.on {
+                    Text("This phone: \(alerts.status)").font(.footnote).foregroundStyle(.secondary)
+                }
+                if alerts.denied && alerts.prefs.on {
+                    Button("Notifications are off for Downwind Pro. Turn them on in Settings.") {
+                        if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                    .font(.footnote)
                 }
             }
-            .font(.footnote)
         }
+        .navigationTitle("Notifications")
     }
 }
 
