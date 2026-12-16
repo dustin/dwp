@@ -291,11 +291,11 @@ data class RunLog(
      * Ask to be known as `name`, saying how I heard about it: both go with
      * the next send, events or not.
      */
-    fun claimName(name: String, via heard: String? = null): RunLog {
+    fun claimName(name: String, via: String? = null): RunLog {
         val n = name.trim().lowercase()
         // The same name again only when it was refused or nobody answered (expired).
         if (n.isEmpty() || (n == account?.name && account?.status != "refused" && account?.status != "expired")) return this
-        val how = heard?.trim()?.takeIf { it.isNotEmpty() }
+        val how = via?.trim()?.takeIf { it.isNotEmpty() }
         return copy(claim = n, via = how)
     }
 
