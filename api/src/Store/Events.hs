@@ -178,11 +178,11 @@ latestBy key = foldl' step M.empty
 -- and yesterday's runs: one per run and kind, in run order.
 mine :: Conn -> Device -> UTCTime -> IO [Mine]
 mine c who now = do
-  devices <- group c who
+  devs <- group c who
   rows <- query c
-    ("SELECT device, seq, ts, cmd, run, at, score FROM events WHERE device IN (" <> marks devices
+    ("SELECT device, seq, ts, cmd, run, at, score FROM events WHERE device IN (" <> marks devs
       <> ") AND substr(run, 1, 10) IN (?, ?) ORDER BY device, seq")
-    (map toField devices <> [toField (day (-1)), toField (day 0)])
+    (map toField devs <> [toField (day (-1)), toField (day 0)])
   pure (mapMaybe shown (M.elems (latestBy (\s -> (s.run, kindOfText s.cmd)) (map said rows))))
   where
     day n = T.pack (show (addDays n (hstDay now)))
@@ -199,12 +199,12 @@ marks xs = T.intercalate "," ("?" <$ xs)
 -- own counter.
 went :: Conn -> Device -> Text -> Timestamp -> UTCTime -> IO (Maybe Int64)
 went c who spot (Timestamp started) now = do
-  devices <- group c who
+  devs <- group c who
   plans <- latestBy (.run) . map said <$> query c
-    ("SELECT device, seq, ts, cmd, run, at, NULL AS score FROM events WHERE device IN (" <> marks devices
+    ("SELECT device, seq, ts, cmd, run, at, NULL AS score FROM events WHERE device IN (" <> marks devs
       <> ") AND run LIKE ? AND cmd IN ('going', 'not-going') ORDER BY device, seq")
-    (map toField devices <> [toField (startDay <> "/" <> spot <> "/%")])
-  wentTo c devices who (pick plans) start now
+    (map toField devs <> [toField (startDay <> "/" <> spot <> "/%")])
+  wentTo c devs who (pick plans) start now
   where
     start = posixSecondsToUTCTime (realToFrac started)
     local = localTimeOfDay (zonedTimeToLocalTime (utcToZonedTime hst start))
@@ -217,10 +217,10 @@ went c who spot (Timestamp started) now = do
 
 -- | Add a went for the run, unless the group already has one there.
 wentTo :: Conn -> [Device] -> Device -> Text -> UTCTime -> UTCTime -> IO (Maybe Int64)
-wentTo c devices who run start now = do
+wentTo c devs who run start now = do
   done <- queryOne c
-    ("SELECT 1 AS done FROM events WHERE device IN (" <> marks devices <> ") AND run = ? AND cmd = 'went' AND seq < 0")
-    (map toField devices <> [toField run])
+    ("SELECT 1 AS done FROM events WHERE device IN (" <> marks devs <> ") AND run = ? AND cmd = 'went' AND seq < 0")
+    (map toField devs <> [toField run])
   case done of
     Just _ -> pure Nothing
     Nothing -> do
