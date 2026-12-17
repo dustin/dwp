@@ -99,7 +99,7 @@ data Store :: Effect where
   -- what the group asks now.
   RegisterPush :: Device -> Registration -> [Ask] -> UTCTime -> Store m [Ask]
   -- | The crews this device is shown: its rider's, then the two that cover
-  -- everyone. Refused for a device that isn't linked to a rider.
+  -- everyone. A device with no rider gets only the two, which need no rider.
   CrewViews :: Device -> Store m (Check [CrewView])
   -- | What this device's rider says in one crew, and the list after it.
   SetCrewFlags :: Device -> CrewSet -> Store m (Check [CrewView])

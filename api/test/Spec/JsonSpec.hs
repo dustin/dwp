@@ -175,9 +175,18 @@ spec = do
       -- pinned here because a uuid that fails to parse would fall back to nil
       toJSON registeredCrew `shouldBe` String "00000000-0000-0000-0000-000000000001"
       toJSON unregisteredCrew `shouldBe` String "00000000-0000-0000-0000-000000000002"
-      crewViews (Rider "dustin") (Flags Ignore Notify Ignore Notify) (Flags Notify Ignore Notify Ignore) [] []
+      crewViews (Just (Rider "dustin")) (Flags Ignore Notify Ignore Notify) (Flags Notify Ignore Notify Ignore) [] []
         `shouldBe` [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = Flags Ignore Notify Ignore Notify}
                    , CrewView {cvId = unregisteredCrew, cvName = "Unregistered users", cvRiders = [], cvFlags = Flags Notify Ignore Notify Ignore} ]
+
+    -- A guest has no rider to ask about, but the two that cover everyone are
+    -- its own switches and have no roster, so there is nothing to withhold:
+    -- refusing the whole list left it with an empty screen and no way to say
+    -- what it wanted to hear.
+    it "gives a device with no rider the two that cover everyone, and no real crew" do
+      let cs = [CrewRow {crew = maui, name = "Maui"}]
+          ms = [ MemberRow {crew = maui, rider = Rider "dustin", going = Notify, started = Notify, ended = Notify, messages = Notify} ]
+      map (.cvId) (crewViews Nothing mempty mempty cs ms) `shouldBe` [registeredCrew, unregisteredCrew]
 
     -- The bytes both apps are written against, kept as a file so the two
     -- sides have one thing to disagree about. It is the reply /app/crews
@@ -190,13 +199,13 @@ spec = do
       let cs = [CrewRow {crew = sufferin, name = "Sufferin USA"}]
           ms = [ MemberRow {crew = sufferin, rider = Rider r, going = Notify, started = Ignore, ended = Ignore, messages = Ignore}
                | r <- ["apphia", "dustin", "jeff", "mariegrace", "walter"] ]
-      TE.decodeUtf8 (BL.toStrict (encode (crewViews (Rider "dustin") mempty mempty cs ms))) `shouldBe` bytes
+      TE.decodeUtf8 (BL.toStrict (encode (crewViews (Just (Rider "dustin")) mempty mempty cs ms))) `shouldBe` bytes
 
     it "shows a crew the rider is in, with its roster and its flags" do
       let cs = [CrewRow {crew = maui, name = "Maui"}]
           ms = [ MemberRow {crew = maui, rider = Rider "dustin", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
                , MemberRow {crew = maui, rider = Rider "walter", going = Ignore, started = Notify, ended = Ignore, messages = Notify} ]
-          shown = crewViews (Rider "dustin") mempty mempty cs ms
+          shown = crewViews (Just (Rider "dustin")) mempty mempty cs ms
       map (.cvId) shown `shouldBe` [maui, registeredCrew, unregisteredCrew]
       case shown of
         (CrewView {cvName, cvRiders} : _) -> do
@@ -204,7 +213,7 @@ spec = do
           cvRiders `shouldBe` [Rider "dustin", Rider "walter"]
         _ -> expectationFailure "the crew it is in is shown first"
       -- a rider in no crew sees only the two that cover everyone
-      map (.cvId) (crewViews (Rider "jeff") mempty mempty cs ms) `shouldBe` [registeredCrew, unregisteredCrew]
+      map (.cvId) (crewViews (Just (Rider "jeff")) mempty mempty cs ms) `shouldBe` [registeredCrew, unregisteredCrew]
 
     it "wants a uuid and all four flags, as booleans" do
       let body = obj [("crew", "11111111-1111-1111-1111-111111111111"), ("going", Bool True), ("started", Bool False), ("ended", Bool True), ("messages", Bool False)]

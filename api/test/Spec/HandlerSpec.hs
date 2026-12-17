@@ -476,9 +476,12 @@ spec = do
       at ["crews", "2", "virtual"] (jsonBody r) `shouldBe` Just (String "unregistered")
       at ["crews", "0", "virtual"] (jsonBody r) `shouldBe` Just Null -- a real crew says nothing
       at ["crews", "2", "going"] (jsonBody r) `shouldBe` Just (Bool False) -- the same four as any crew
-      -- an unlinked device is in no crew, and says so rather than showing an empty list
+      -- an unlinked device is in no crew, but still gets the two that cover
+      -- everyone: those are its own switches and ask nothing of a rider
       r2 <- signedPost w secretB "/app/crews" []
-      at ["error"] (jsonBody r2) `shouldBe` Just (String "this device isn't linked to a rider yet")
+      at ["crews", "0", "virtual"] (jsonBody r2) `shouldBe` Just (String "registered")
+      at ["crews", "1", "virtual"] (jsonBody r2) `shouldBe` Just (String "unregistered")
+      at ["crews", "2"] (jsonBody r2) `shouldBe` Nothing
 
     it "changes what its rider says in a crew, and refuses one it isn't in" do
       w <- newWorld

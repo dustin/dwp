@@ -188,13 +188,18 @@ instance ToJSON CrewView where
         | cid == unregisteredCrew = Just "unregistered"
         | otherwise = Nothing
 
--- | The crews to show a rider: the ones they are in, then the two that cover
--- everyone. 'own' is the device's own switches, which are the registered
--- crew's, and 'unknown' is the unregistered crew's.
-crewViews :: Rider -> Flags -> Flags -> [CrewRow] -> [MemberRow] -> [CrewView]
+-- | The crews to show a device: the ones its rider is in, then the two that
+-- cover everyone. 'own' is the device's own switches, which are the
+-- registered crew's, and 'unknown' is the unregistered crew's.
+--
+-- Nothing is the device's rider: it is a guest, in no real crew, and gets
+-- only the two. Those are the device's own switches and ask nothing of a
+-- rider, so refusing the whole list left a guest with no way to say what it
+-- wanted to hear at all.
+crewViews :: Maybe Rider -> Flags -> Flags -> [CrewRow] -> [MemberRow] -> [CrewView]
 crewViews own ownFlags unknown crews members =
   [ CrewView {cvId = m.crew, cvName = named m.crew, cvRiders = Set.toList m.members, cvFlags = m.flags}
-  | m <- memberships (Just own) members ]
+  | m <- memberships own members ]
     <> [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = ownFlags}
        , CrewView {cvId = unregisteredCrew, cvName = "Unregistered users", cvRiders = [], cvFlags = unknown} ]
   where

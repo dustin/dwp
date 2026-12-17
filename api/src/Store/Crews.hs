@@ -45,12 +45,15 @@ notLinked :: Text
 notLinked = "this device isn't linked to a rider yet"
 
 -- | What @POST /app/crews@ answers for a device: the crews its rider is in,
--- then the two that cover everyone. An unlinked device is in no crew and is
--- refused, as everywhere else a rider's own data is asked for.
+-- then the two that cover everyone.
+--
+-- A device that isn't linked to a rider is not refused here, unlike
+-- everywhere else a rider's own data is asked for: the two crews that cover
+-- everyone are this device's own switches and have no roster, so there is
+-- nothing about a rider to withhold. Refusing the whole list left a guest
+-- with an empty screen and no way to say what it wanted to hear.
 crewViewsFor :: Conn -> Device -> IO (Check [CrewView])
-crewViewsFor c who = riderOf c who >>= \case
-  Nothing -> pure (refuse notLinked)
-  Just r -> pure <$> views c who r
+crewViewsFor c who = riderOf c who >>= \r -> pure <$> views c who r
 
 -- | What @POST /app/crews/flags@ changes, and answers with the list
 -- @POST /app/crews@ gives: the crew, as this device's rider now says it. A
@@ -77,11 +80,11 @@ setCrewFlags c who cs = riderOf c who >>= \case
         n <- changes c
         if n == 0
           then pure (refuse "that crew's membership isn't where its id says it is")
-          else pure <$> views c who r
+          else pure <$> views c who (Just r)
 
 -- | The list both routes answer with: the crews, every membership, and what
--- the device says of its own two.
-views :: Conn -> Device -> Rider -> IO [CrewView]
+-- the device says of its own two. Nothing for a rider means no real crew.
+views :: Conn -> Device -> Maybe Rider -> IO [CrewView]
 views c who r = do
   cs <- crewRows c
   ms <- memberRows c
