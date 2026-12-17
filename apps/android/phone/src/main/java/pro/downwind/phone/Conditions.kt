@@ -36,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.BuoysFeed
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.ForecastHour
@@ -70,6 +71,8 @@ data class FetchStatus(
 data class UiState(
     val feeds: Map<Spot, SpotFeed> = emptyMap(),
     val summary: Summary? = null,
+    /** Every live buoy (buoys.json): the Buoys tab and buoy screens. */
+    val buoys: BuoysFeed? = null,
     val loading: Boolean = false,
     val failedAt: Instant? = null,
     val error: String? = null,
@@ -93,7 +96,7 @@ data class UiState(
 
 /** The spots' feeds and the summary. A failed fetch keeps the last good one and says so. */
 object Store {
-    private val state = MutableStateFlow(UiState(feeds = FeedCache.all(), summary = FeedCache.lastSummary()))
+    private val state = MutableStateFlow(UiState(feeds = FeedCache.all(), summary = FeedCache.lastSummary(), buoys = FeedCache.lastBuoys()))
     val ui: StateFlow<UiState> = state.asStateFlow()
 
     fun tick() = state.update { it.copy(now = Instant.now()) }
@@ -102,13 +105,17 @@ object Store {
         if (state.value.loading) return
         state.update { it.copy(loading = true, now = Instant.now()) }
         var summary: Summary? = null
+        var gotBuoys: BuoysFeed? = null
         val failures = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
         val results = coroutineScope {
             val sum = async { runCatching { FeedCache.fetchSummary() }.onFailure { failures.add(it) }.getOrNull() }
+            // Only their own screens: a failed fetch keeps the last ones, says nothing.
+            val buoys = async { runCatching { FeedCache.recentBuoys() }.getOrNull() }
             val spots = Spot.entries.map { s ->
                 async { s to runCatching { FeedCache.fetch(s) }.onFailure { failures.add(it) }.getOrNull() }
             }.awaitAll()
             summary = sum.await()
+            gotBuoys = buoys.await()
             spots
         }
         val ok = results.all { it.second != null } && summary != null
@@ -118,6 +125,7 @@ object Store {
             it.copy(
                 feeds = it.feeds + got,
                 summary = summary ?: it.summary,
+                buoys = gotBuoys ?: it.buoys,
                 loading = false,
                 fetchedAt = if (ok) at else it.fetchedAt,
                 failedAt = if (ok) null else at,

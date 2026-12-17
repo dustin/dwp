@@ -14,6 +14,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
 import androidx.compose.ui.graphics.Color
 import androidx.wear.compose.material.Chip
@@ -34,7 +35,12 @@ import java.time.Instant
  * The app opens on it; Start run is at the bottom. Mirrors apps/apple/Shared/PickView.swift.
  */
 @Composable
-fun PickPage(pick: Pick?, hours: List<ForecastHour>, counts: Counts?, now: Instant, status: FetchStatus, alerts: List<SurfAlert>, onStart: () -> Unit) {
+fun PickPage(
+    pick: Pick?, hours: List<ForecastHour>, counts: Counts?, now: Instant, status: FetchStatus, alerts: List<SurfAlert>,
+    onStart: () -> Unit,
+    /** Under Start run: the Conditions and Buoys buttons. */
+    more: ScalingLazyListScope.() -> Unit = {},
+) {
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = rememberScalingLazyListState(),
@@ -89,6 +95,7 @@ fun PickPage(pick: Pick?, hours: List<ForecastHour>, counts: Counts?, now: Insta
                 colors = ChipDefaults.primaryChipColors(backgroundColor = Color(0xFF2EA043), contentColor = Color.Black),
             )
         }
+        more()
     }
 }
 

@@ -36,10 +36,16 @@ public struct FeedClient: Sendable {
         try await get("summary.json")
     }
 
+    public func buoys() async throws -> BuoysFeed {
+        try await get("buoys.json")
+    }
+
     /// The last good copy on disk, however old (the views show its age).
     public func cachedSpot(_ spot: Spot) -> SpotFeed? { cached("\(spot.rawValue).json") }
 
     public func cachedSummary() -> Summary? { cached("summary.json") }
+
+    public func cachedBuoys() -> BuoysFeed? { cached("buoys.json") }
 
     func get<T: Decodable>(_ name: String) async throws -> T {
         var req = URLRequest(url: base.appendingPathComponent(name))

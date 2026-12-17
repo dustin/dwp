@@ -18,7 +18,8 @@ final class SwipeTests: XCTestCase {
     /// From the swipe to the app idle again (XCTest waits for that before
     /// each step): longer means the page did slow work after it came up.
     static let busyLimit: TimeInterval = 2.5
-    static let pages = ["page-pick", "page-out", "page-kihei", "page-maliko", "page-you"]
+    /// The spots and buoys open from the pick page now (dwp #87), not as pages.
+    static let pages = ["page-pick", "page-out", "page-you"]
 
     let app = XCUIApplication()
 

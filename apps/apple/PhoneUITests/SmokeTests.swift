@@ -25,8 +25,8 @@ final class SmokeTests: XCTestCase {
         let launch = Date().timeIntervalSince(start)
         print("launch to main screen: \(String(format: "%.2f", launch)) s")
 
-        // Spot pages.
-        for spot in ["Maliko", "Kīhei"] {
+        // Spot pages and the buoy list.
+        for spot in ["Maliko", "Buoys", "Kīhei"] {
             let b = app.buttons[spot].firstMatch
             XCTAssertTrue(b.waitForExistence(timeout: Self.stepLimit), "no \(spot) tab")
             b.tap()

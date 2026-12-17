@@ -51,6 +51,32 @@ class DecodeTest {
         assertEquals(true, f.buoys?.first()?.offline)
         assertEquals(3, f.buoys?.last()?.swells?.size)
         assertNull(f.tide?.enough)
+        assertNull(f.buoys?.last()?.kj) // an older feed: no kJ, no trend
+        assertNull(f.buoys?.last()?.swellTrend)
+    }
+
+    /** buoys.json from live-wind's run on real buoy CSVs, 2026-12-17 (three buoys of nine kept). */
+    @Test
+    fun buoys() {
+        val f = FeedClient.decodeBuoys(javaClass.classLoader!!.getResource("buoys.json")!!.readText())
+        assertEquals(listOf("pauwela", "waimea", "nw_hawaii"), f.buoys.map { it.site })
+        val now = FeedTime.instant("2026-12-17T12:00:00-10:00")!!
+        assertEquals(true, f.buoys[0].isOffline(now))
+        val w = f.buoy("waimea")!!
+        assertEquals(false, w.isOffline(now))
+        assertEquals(8.9, w.heightFt)
+        assertEquals(2172, w.kj)
+        assertEquals(3364, w.kjThen)
+        assertEquals(SwellTrend.DOWN, w.swellTrend)
+        assertEquals("off Oʻahu's North Shore", w.where)
+        assertEquals(2, w.otherSwells.size)
+        assertEquals(1709, w.otherSwells.first().kj)
+        assertEquals(2172, w.kjHistory?.last()?.kj)
+        val bins = w.spectrum!!.parsed
+        assertEquals(true, bins.isNotEmpty())
+        assertEquals(true, bins.all { it.freq in Spectrum.FREQ_LO..Spectrum.FREQ_HI })
+        assertNull(f.buoys[2].period) // no period in nw_hawaii's report
+        assertNull(f.buoys[2].kj)
     }
 
     @Test

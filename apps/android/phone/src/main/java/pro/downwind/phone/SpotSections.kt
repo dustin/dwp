@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
-import pro.downwind.wear.feed.Buoy
+import pro.downwind.wear.feed.BuoysFeed
 import pro.downwind.wear.feed.Compass
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Forecast
@@ -113,7 +113,10 @@ fun AlertLines(alerts: List<SurfAlert>, now: Instant) {
 }
 
 /** A spot's sections as list items, under the pick card and the spot picker. */
-fun LazyListScope.spotItems(spot: Spot, feed: SpotFeed?, now: Instant, status: FetchStatus) {
+fun LazyListScope.spotItems(
+    spot: Spot, feed: SpotFeed?, now: Instant, status: FetchStatus,
+    buoys: BuoysFeed? = null, openBuoy: (String) -> Unit = {},
+) {
     if (feed == null) {
         item { Heading(spot.label) }
         item { CircularProgressIndicator(Modifier.size(28.dp)) }
@@ -128,7 +131,7 @@ fun LazyListScope.spotItems(spot: Spot, feed: SpotFeed?, now: Instant, status: F
     item { RunCard(spot, feed.counts, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
     feed.water?.let { w -> item { Divider() }; item { WaterSection(w, now) } }
     feed.tide?.let { t -> item { Divider() }; item { TideSection(t, now) } }
-    feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, now) } }
+    feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, buoys, now, openBuoy) } }
     feed.forecast?.let { f -> item { Divider() }; forecastItems(f, now) }
 }
 
@@ -385,35 +388,3 @@ private fun motionNote(m: Water.Motion): String = buildList {
     m.whitecaps?.let { add("$it whitecap${if (it == 1) "" else "s"}") }
     if (m.opposed == true) add("against the run") else if (m.carries == true) add("finish carries")
 }.joinToString(" · ")
-
-// Swell
-
-/** Each buoy's latest report and top swells; an offline buoy says so. */
-@Composable
-fun SwellSection(buoys: List<Buoy>, now: Instant) = Section {
-    Heading("Swell")
-    buoys.forEach { b ->
-        val stamp = b.stamp
-        if (stamp != null && !offline(b, stamp, now)) {
-            T(b.label, Small, bold = true, modifier = Modifier.padding(top = 2.dp))
-            T(swellLine(b.heightFt, b.period, b.dir), Small)
-            T(Freshness.agoAndClock(stamp, now), Tiny, Secondary)
-            (b.swells ?: emptyList()).drop(1).forEach { s ->
-                T(swellLine(s.heightFt, s.period, s.dir), Tiny, Secondary)
-            }
-        } else {
-            T(b.label, Small, bold = true, modifier = Modifier.padding(top = 2.dp))
-            T(stamp?.let { "offline since ${Freshness.ago(it, now)}" } ?: "offline", Small, BadColor)
-        }
-    }
-}
-
-/** Over 3 hours since its last report, whatever the file said then. */
-private fun offline(b: Buoy, stamp: String, now: Instant): Boolean = b.offline || !within3h(stamp, now)
-
-/** "7.9 ft 11 s N" */
-private fun swellLine(h: Double?, p: Double?, d: Int?): String = listOfNotNull(
-    h?.let { "${one(it)} ft" },
-    p?.let { "${Math.round(it)} s" },
-    d?.let { Compass.name(it) },
-).joinToString(" ")

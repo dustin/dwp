@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
@@ -24,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +45,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.wear.compose.foundation.SwipeToDismissBox
+import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
 import androidx.wear.compose.material.MaterialTheme
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -56,6 +61,7 @@ import kotlinx.coroutines.launch
 import pro.downwind.wear.Pages
 import pro.downwind.wear.Runs
 import pro.downwind.wear.Updates
+import pro.downwind.wear.feed.BuoysFeed
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.feed.Pick
 import pro.downwind.wear.feed.Summary
@@ -68,8 +74,9 @@ import java.time.Duration
 import java.time.Instant
 
 /**
- * Today's pick first (with Start run), then Who's out, then one page per spot (the pick's first),
- * then your name and runs. While a run records, the run screen replaces them. Swipe sideways and scroll
+ * Today's pick (with Start run, then Conditions and Buoys, which open the
+ * spots' and buoys' screens over it), then Who's out, then your name and
+ * runs: three pages, not one per spot (dwp #87). While a run records, the run screen replaces them. Swipe sideways and scroll
  * (or turn the crown) for the rest. Refreshes on every return to the screen
  * and every 30 s while there. Each page keeps its own 10 s clock for ages
  * (rememberNow), so a tick redraws only the page on screen.
@@ -140,6 +147,8 @@ data class FetchStatus(
 data class UiState(
     val feeds: Map<Spot, SpotFeed> = emptyMap(),
     val summary: Summary? = null,
+    /** Every live buoy (buoys.json): the Buoys list and buoy screens. */
+    val buoys: BuoysFeed? = null,
     val loading: Boolean = false,
     val failedAt: Instant? = null,
     val error: String? = null,
@@ -164,7 +173,7 @@ data class UiState(
 
 /** The spots' feeds. A failed fetch keeps the last good one and says so. */
 class Store(app: Application) : AndroidViewModel(app) {
-    private val state = MutableStateFlow(UiState(feeds = FeedCache.all(), summary = FeedCache.lastSummary()))
+    private val state = MutableStateFlow(UiState(feeds = FeedCache.all(), summary = FeedCache.lastSummary(), buoys = FeedCache.lastBuoys()))
     val ui: StateFlow<UiState> = state.asStateFlow()
 
     /** The page a complication or tile asked for, until the pager has gone there. */
@@ -178,13 +187,18 @@ class Store(app: Application) : AndroidViewModel(app) {
         if (state.value.loading) return
         state.update { it.copy(loading = true, now = Instant.now()) }
         var summary: Summary? = null
+        var gotBuoys: BuoysFeed? = null
         val failures = java.util.Collections.synchronizedList(mutableListOf<Throwable>())
         val results = coroutineScope {
             val sum = async { runCatching { FeedCache.fetchSummary() }.onFailure { failures.add(it) }.getOrNull() }
+            // Only their own screens: a failed fetch keeps the last ones, says nothing.
+            // Not during a run: the radio is for the live track.
+            val buoys = async { if (Recorder.ui.value.running) null else runCatching { FeedCache.recentBuoys() }.getOrNull() }
             val spots = Spot.entries.map { s ->
                 async { s to runCatching { FeedCache.fetch(s) }.onFailure { failures.add(it) }.getOrNull() }
             }.awaitAll()
             summary = sum.await()
+            gotBuoys = buoys.await()
             spots
         }
         val ok = results.all { it.second != null } && summary != null
@@ -194,6 +208,7 @@ class Store(app: Application) : AndroidViewModel(app) {
             it.copy(
                 feeds = it.feeds + got,
                 summary = summary ?: it.summary,
+                buoys = gotBuoys ?: it.buoys,
                 loading = false,
                 fetchedAt = if (ok) at else it.fetchedAt,
                 failedAt = if (ok) null else at,
@@ -231,38 +246,56 @@ fun App(store: Store) {
     }
 }
 
+/** What's open over the pages (from the pick page, a complication or a tile). */
+sealed interface Route {
+    data object Conditions : Route
+    data object Buoys : Route
+    data class SpotPage(val spot: Spot) : Route
+    data class BuoyPage(val site: String) : Route
+}
+
 @Composable
 private fun Browse(store: Store, ui: UiState, onStart: () -> Unit) {
-    val order = ui.order
     val runs = Runs.get(LocalContext.current)
     val log by runs.log.collectAsState()
     val me = log.account?.takeIf { it.status == "linked" }?.name
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val life by lifecycle.currentStateFlow.collectAsState()
-    // Page 0 is Today's pick, then Who's out, the spots, and your name last.
-    val count = order.size + 3
+    // Today's pick, Who's out, your name. The spots and buoys open from the pick page.
+    val count = 3
     val pager = rememberPagerState { count }
+    val stack = remember { mutableStateListOf<Route>() }
     val requested by store.requestedPage.collectAsState()
-    LaunchedEffect(requested, order) {
+    LaunchedEffect(requested) {
         val page = requested ?: return@LaunchedEffect
-        val i = when (page) {
-            Pages.PICK -> 0
-            Pages.OUT -> 1
-            else -> order.indexOfFirst { it.file == page }.let { if (it < 0) -1 else it + 2 }
+        val spot = Spot.entries.firstOrNull { it.file == page }
+        when {
+            spot != null -> {
+                pager.scrollToPage(0)
+                stack.clear()
+                stack.add(Route.SpotPage(spot))
+            }
+            page == Pages.PICK -> {
+                stack.clear()
+                pager.scrollToPage(0)
+            }
+            page == Pages.OUT -> {
+                stack.clear()
+                pager.scrollToPage(1)
+            }
         }
-        if (i >= 0) pager.scrollToPage(i)
         store.requestedPage.value = null
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
-            key = { if (it == 0) "pick" else if (it == 1) "out" else order.getOrNull(it - 2)?.file ?: "you" },
+            key = { listOf("pick", "out", "you")[it] },
         ) { i ->
             // This page's own clock: ticks only while it is composed (on screen or mid-swipe).
             val now = rememberNow()
-            when {
-                i == 0 -> {
+            when (i) {
+                0 -> {
                     val pick = ui.pick
                     PickPage(
                         pick,
@@ -272,17 +305,17 @@ private fun Browse(store: Store, ui: UiState, onStart: () -> Unit) {
                         ui.status(now),
                         pick?.spot?.let { ui.feeds[it]?.alerts(now) } ?: emptyList(),
                         onStart,
-                    )
+                    ) {
+                        item { MenuChip("Conditions", conditionsLine(ui, now)) { stack.add(Route.Conditions) } }
+                        item { MenuChip("Buoys", buoysLine(ui.buoys, now)) { stack.add(Route.Buoys) } }
+                    }
                 }
                 // GPS, compass and polling start once the swipe has settled on this page.
-                i == 1 -> WhosOutPage(
+                1 -> WhosOutPage(
                     me,
-                    visible = pager.currentPage == 1 && !pager.isScrollInProgress && life.isAtLeast(Lifecycle.State.RESUMED),
+                    visible = stack.isEmpty() && pager.currentPage == 1 && !pager.isScrollInProgress &&
+                        life.isAtLeast(Lifecycle.State.RESUMED),
                 )
-                i < count - 1 -> {
-                    val spot = order[i - 2]
-                    SpotPage(spot, ui.feeds[spot], now, ui.status(now))
-                }
                 else -> AccountPage()
             }
         }
@@ -298,6 +331,32 @@ private fun Browse(store: Store, ui: UiState, onStart: () -> Unit) {
                         CircleShape,
                     ),
                 )
+            }
+        }
+        // What's open over the pages: swipe right (or back) to close it.
+        stack.lastOrNull()?.let { top ->
+            val pop: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
+            BackHandler(onBack = pop)
+            // A fresh swipe state per screen, so the next one doesn't open already dismissed.
+            key(stack.size, top) {
+                val dismiss = rememberSwipeToDismissBoxState()
+                SwipeToDismissBox(state = dismiss, onDismissed = pop) { isBackground ->
+                    if (isBackground) {
+                        Box(Modifier.fillMaxSize().background(Color.Black))
+                    } else {
+                        val now = rememberNow()
+                        when (top) {
+                            Route.Conditions -> ConditionsScreen(ui, now) { stack.add(Route.SpotPage(it)) }
+                            Route.Buoys -> BuoysScreen(ui.buoys, now) { stack.add(Route.BuoyPage(it)) }
+                            is Route.SpotPage -> Box(Modifier.fillMaxSize().background(Color.Black)) {
+                                SpotPage(top.spot, ui.feeds[top.spot], now, ui.status(now), ui.buoys) {
+                                    stack.add(Route.BuoyPage(it))
+                                }
+                            }
+                            is Route.BuoyPage -> BuoyScreen(ui.buoys?.buoy(top.site), now)
+                        }
+                    }
+                }
             }
         }
     }

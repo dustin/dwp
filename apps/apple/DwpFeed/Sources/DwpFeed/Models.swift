@@ -256,8 +256,11 @@ public struct Water: Codable, Sendable {
     }
 }
 
-/// A buoy's latest report (feet, seconds, degrees it comes from) and its
-/// top swells; offline when it hasn't reported for 3 hours.
+/// A buoy's latest report (feet, seconds, degrees it comes from): its
+/// dominant swell, with the reading's kJ and how that changed over 6 hours,
+/// and its top swells; offline when it hasn't reported for 3 hours.
+/// buoys.json entries also say where it is, the last 24 h of kJ and the
+/// latest spectrum (none of these in the spot files or older feeds).
 public struct Buoy: Codable, Sendable, Identifiable {
     public var site: String
     public var label: String
@@ -266,15 +269,92 @@ public struct Buoy: Codable, Sendable, Identifiable {
     public var heightFt: Double?
     public var period: Double?
     public var dir: Int?
+    /// Surfline-style kJ of the whole reading.
+    public var kj: Int?
+    /// kJ about 6 h before the report.
+    public var kjThen: Int?
+    /// "up", "down" or "steady" (a String, so a new word can't break the feed).
+    public var trend: String?
     public var swells: [Swell]?
+    public var `where`: String?
+    public var kjHistory: [KJPoint]?
+    public var spectrum: Spectrum?
 
     public var id: String { site }
+
+    public var swellTrend: SwellTrend? { trend.flatMap(SwellTrend.init(rawValue:)) }
+
+    /// Over 3 hours since its last report, whatever the file said then.
+    public func isOffline(now: Date) -> Bool {
+        guard let d = stamp.flatMap(FeedTime.date) else { return true }
+        return offline || now.timeIntervalSince(d) > 3 * 3600
+    }
+
+    /// The swells past the first (the first is the whole sea, as the
+    /// dominant line already shows it).
+    public var otherSwells: [Swell] { Array((swells ?? []).dropFirst()) }
+}
+
+/// Is the swell getting bigger: kJ now against 6 hours ago (within 15% is steady).
+public enum SwellTrend: String, Sendable {
+    case up, down, steady
+
+    public var arrow: String {
+        switch self {
+        case .up: return "↑"
+        case .down: return "↓"
+        case .steady: return "→"
+        }
+    }
+
+    public var word: String {
+        switch self {
+        case .up: return "building"
+        case .down: return "dropping"
+        case .steady: return "steady"
+        }
+    }
 }
 
 public struct Swell: Codable, Sendable, Hashable {
     public var heightFt: Double
     public var period: Double
     public var dir: Int
+    /// This swell's share of the reading's kJ.
+    public var kj: Int?
+}
+
+public struct KJPoint: Codable, Sendable, Hashable {
+    public var stamp: String
+    public var kj: Int
+}
+
+/// One spectrum reading: energy (m²/Hz) by frequency and the direction it
+/// comes from, 0.04-0.35 Hz (25-3 s), lowest frequency (longest period) first.
+public struct Spectrum: Codable, Sendable {
+    public var stamp: String
+    /// [frequency Hz, energy m²/Hz, direction degrees from]
+    public var bins: [[Double]]
+
+    public struct Bin: Sendable, Hashable {
+        public var freq: Double
+        public var energy: Double
+        public var dir: Int
+    }
+
+    public var parsed: [Bin] {
+        bins.compactMap { b in b.count >= 3 ? Bin(freq: b[0], energy: b[1], dir: Int(b[2])) : nil }
+    }
+
+    public static let freqRange = 0.04...0.35
+}
+
+/// live/watch/buoys.json: every live buoy, the North Shore's first.
+public struct BuoysFeed: Codable, Sendable {
+    public var updated: String
+    public var buoys: [Buoy]
+
+    public func buoy(_ site: String) -> Buoy? { buoys.first { $0.site == site } }
 }
 
 /// Today's pick, as the hub's Today's pick card makes it: the spot with the

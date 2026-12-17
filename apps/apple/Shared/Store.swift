@@ -11,6 +11,8 @@ import WidgetKit
 final class Store: ObservableObject {
     @Published var feeds: [Spot: SpotFeed] = [:]
     @Published var summary: Summary?
+    /// Every live buoy (buoys.json): the Buoys list and buoy pages.
+    @Published var buoys: BuoysFeed?
     @Published var loading = false
     @Published var failedAt: Date?
     /// When the feeds were last fetched successfully.
@@ -31,10 +33,12 @@ final class Store: ObservableObject {
                 if let f = client.cachedSpot(spot) { cached[spot] = f }
             }
             let summary = client.cachedSummary()
+            let buoys = client.cachedBuoys()
             await MainActor.run {
                 guard let self else { return }
                 for (spot, f) in cached where self.feeds[spot] == nil { self.feeds[spot] = f }
                 if self.summary == nil { self.summary = summary }
+                if self.buoys == nil { self.buoys = buoys }
             }
         }
     }
@@ -66,6 +70,7 @@ final class Store: ObservableObject {
     }
 
     private var running: Task<Void, Never>?
+    private var buoysAt: Date?
 
     /// Fetch everything now. A pull while the ticker is mid-refresh joins
     /// that refresh rather than doing nothing.
@@ -81,7 +86,8 @@ final class Store: ObservableObject {
     }
 
     /// Each file gets a second try a second later (a watch on Bluetooth
-    /// often misses one). The spots decide ok; the summary is only the pick.
+    /// often misses one). The spots decide ok; the summary is only the pick,
+    /// and the buoys only their pages (each shows its own age).
     private func fetch() async {
         loading = true
         defer { loading = false }
@@ -105,6 +111,14 @@ final class Store: ObservableObject {
             summary = s
         } else if let s = try? await client.summary() {
             summary = s
+        }
+        // Buoys report every 30-60 min: no need to fetch them every 30 s,
+        // nor during a run (the radio is for the live track).
+        if !recording, buoysAt.map({ Date().timeIntervalSince($0) > 300 }) ?? true {
+            if let b = try? await client.buoys() {
+                buoys = b
+                buoysAt = Date()
+            }
         }
         if ok {
             fetchedAt = Date()

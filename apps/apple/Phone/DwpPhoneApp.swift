@@ -75,7 +75,8 @@ struct PhoneView: View {
     @EnvironmentObject var uploads: Uploads
     @EnvironmentObject var recorder: Recorder
     @EnvironmentObject var live: LiveSender
-    @State private var picked: Spot?
+    /// The tab under Today's pick: a spot's rawValue, or "buoys".
+    @State private var picked: String?
     @State private var sheet: PhoneSheet?
 
     enum PhoneSheet: Identifiable {
@@ -121,7 +122,7 @@ struct PhoneView: View {
             // Ticks every 10 s so ages count up while the screen is on.
             TimelineView(.periodic(from: .now, by: 10)) { tl in
                 let order = store.order(now: tl.date)
-                let spot = picked ?? order[0]
+                let tab = picked ?? order[0].rawValue
                 let pick = store.pick(now: tl.date)
                 VStack(spacing: 8) {
                     PickView(pick: pick, hours: pick?.spot.flatMap { store.feeds[$0]?.forecast?.hours } ?? [],
@@ -130,19 +131,26 @@ struct PhoneView: View {
                         .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
                         .padding(.horizontal)
                     // Surf alerts: the pick card names them; the spot page below lists its own.
-                    Picker("Spot", selection: Binding(get: { spot }, set: { picked = $0 })) {
+                    Picker("Spot", selection: Binding(get: { tab }, set: { picked = $0 })) {
                         ForEach(order) { s in
-                            Text(s.label).tag(s)
+                            Text(s.label).tag(s.rawValue)
                         }
+                        Text("Buoys").tag("buoys")
                     }
                     .pickerStyle(.segmented)
                     .padding(.horizontal)
-                    SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,
-                             status: FetchStatus(store: store, now: tl.date))
-                        // In a Task of its own: refresh() changes the store, the
-                        // view redraws, and SwiftUI cancels .refreshable's own
-                        // task, which cancels the fetches ("Can't update").
-                        .refreshable { await Task { await store.refresh() }.value }
+                    Group {
+                        if let spot = Spot(rawValue: tab) {
+                            SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,
+                                     status: FetchStatus(store: store, now: tl.date))
+                        } else {
+                            ScrollView { BuoyList(now: tl.date).padding(.horizontal, SpotPage.inset) }
+                        }
+                    }
+                    // In a Task of its own: refresh() changes the store, the
+                    // view redraws, and SwiftUI cancels .refreshable's own
+                    // task, which cancels the fetches ("Can't update").
+                    .refreshable { await Task { await store.refresh() }.value }
                 }
             }
             .navigationBarTitleDisplayMode(.inline)

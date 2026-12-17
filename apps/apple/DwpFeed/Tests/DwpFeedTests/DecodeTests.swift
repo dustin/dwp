@@ -59,6 +59,32 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(f.buoys?.first?.offline, true)
         XCTAssertEqual(f.buoys?.last?.swells?.count, 3)
         XCTAssertNil(f.tide?.enough)
+        XCTAssertNil(f.buoys?.last?.kj)  // an older feed: no kJ, no trend
+        XCTAssertNil(f.buoys?.last?.swellTrend)
+    }
+
+    /// buoys.json from live-wind's run on real buoy CSVs, 2026-12-17 (three buoys of nine kept).
+    func testBuoys() throws {
+        let f = try JSONDecoder().decode(BuoysFeed.self, from: fixture("buoys"))
+        XCTAssertEqual(f.buoys.map(\.site), ["pauwela", "waimea", "nw_hawaii"])
+        let now = FeedTime.date("2026-12-17T12:00:00-10:00")!
+        XCTAssertTrue(f.buoys[0].isOffline(now: now))
+        let w = try XCTUnwrap(f.buoy("waimea"))
+        XCTAssertFalse(w.isOffline(now: now))
+        XCTAssertEqual(w.heightFt, 8.9)
+        XCTAssertEqual(w.kj, 2172)
+        XCTAssertEqual(w.kjThen, 3364)
+        XCTAssertEqual(w.swellTrend, .down)
+        XCTAssertEqual(w.where, "off Oʻahu's North Shore")
+        XCTAssertEqual(w.otherSwells.count, 2)
+        XCTAssertEqual(w.otherSwells.first?.kj, 1709)
+        XCTAssertEqual(w.kjHistory?.last?.kj, 2172)
+        let bins = try XCTUnwrap(w.spectrum?.parsed)
+        XCTAssertFalse(bins.isEmpty)
+        XCTAssertTrue(bins.allSatisfy { Spectrum.freqRange.contains($0.freq) })
+        // No period in nw_hawaii's report: still decodes, no kJ.
+        XCTAssertNil(f.buoys[2].period)
+        XCTAssertNil(f.buoys[2].kj)
     }
 
     func testTideHeight() throws {

@@ -36,6 +36,8 @@ object FeedClient {
 
     fun decodeSummary(text: String): Summary = json.decodeFromString(Summary.serializer(), text)
 
+    fun decodeBuoys(text: String): BuoysFeed = json.decodeFromString(BuoysFeed.serializer(), text)
+
     /** Short, so a server that's down costs a few seconds, not a stuck screen. */
     const val TIMEOUT_MS = 4_000
 
@@ -81,6 +83,8 @@ object FeedCache {
         }
         val f = File(d, "summary.json")
         runCatching { if (summary == null) summary = Instant.ofEpochMilli(f.lastModified()) to FeedClient.decodeSummary(f.readText()) }
+        val b = File(d, "buoys.json")
+        runCatching { if (buoys == null) buoys = Instant.ofEpochMilli(b.lastModified()) to FeedClient.decodeBuoys(b.readText()) }
     }
 
     private fun keep(name: String, text: String) {
@@ -149,6 +153,28 @@ object FeedCache {
     }
 
     fun lastSummary(): Summary? = summary?.second
+
+    @Volatile private var buoys: Pair<Instant, BuoysFeed>? = null
+
+    suspend fun fetchBuoys(): BuoysFeed {
+        val text = FeedClient.get("buoys.json")
+        val b = FeedClient.decodeBuoys(text)
+        buoys = Instant.now() to b
+        withContext(Dispatchers.IO) { keep("buoys.json", text) }
+        return b
+    }
+
+    /**
+     * Like recent(), for buoys.json; buoys report every 30-60 min, so five
+     * minutes old is recent enough.
+     */
+    suspend fun recentBuoys(maxAge: Duration = Duration.ofMinutes(5), fetch: Boolean = true): BuoysFeed? {
+        buoys?.let { (at, b) -> if (!fetch || Duration.between(at, Instant.now()) < maxAge) return b }
+        if (!fetch) return null
+        return quick(buoys?.second) { fetchBuoys() } ?: buoys?.second
+    }
+
+    fun lastBuoys(): BuoysFeed? = buoys?.second
 }
 
 // Times

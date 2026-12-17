@@ -246,8 +246,10 @@ data class Water(
 }
 
 /**
- * A buoy's latest report (feet, seconds, degrees it comes from) and its top
- * swells; offline when it hasn't reported for 3 hours.
+ * A buoy's latest report (feet, seconds, degrees it comes from): its dominant
+ * swell, the reading's kJ and how that changed over 6 hours, and its top
+ * swells; offline when it hasn't reported for 3 hours. buoys.json entries
+ * also say where it is, the last 24 h of kJ and the latest spectrum.
  */
 @Serializable
 data class Buoy(
@@ -258,14 +260,69 @@ data class Buoy(
     val heightFt: Double? = null,
     val period: Double? = null,
     val dir: Int? = null,
+    /** Surfline-style kJ of the whole reading. */
+    val kj: Int? = null,
+    /** kJ about 6 h before the report. */
+    val kjThen: Int? = null,
+    /** "up", "down" or "steady" (a String, so a new word can't break the feed). */
+    val trend: String? = null,
     val swells: List<Swell>? = null,
-)
+    val where: String? = null,
+    val kjHistory: List<KJPoint>? = null,
+    val spectrum: Spectrum? = null,
+) {
+    val swellTrend: SwellTrend? get() = SwellTrend.entries.firstOrNull { it.key == trend }
+
+    /** Over 3 hours since its last report, whatever the file said then. */
+    fun isOffline(now: Instant): Boolean {
+        val t = FeedTime.instant(stamp) ?: return true
+        return offline || Duration.between(t, now) > Duration.ofHours(3)
+    }
+
+    /** The swells past the first (the first is the whole sea, as the dominant line shows it). */
+    val otherSwells: List<Swell> get() = swells.orEmpty().drop(1)
+}
+
+/** Is the swell getting bigger: kJ now against 6 hours ago (within 15% is steady). */
+enum class SwellTrend(val key: String, val arrow: String, val word: String) {
+    UP("up", "↑", "building"),
+    DOWN("down", "↓", "dropping"),
+    STEADY("steady", "→", "steady"),
+}
+
+@Serializable
+data class KJPoint(val stamp: String, val kj: Int)
+
+/**
+ * One spectrum reading: energy (m²/Hz) by frequency and the direction it
+ * comes from, 0.04-0.35 Hz, lowest frequency (longest period) first.
+ * bins are [frequency Hz, energy m²/Hz, direction degrees from].
+ */
+@Serializable
+data class Spectrum(val stamp: String, val bins: List<List<Double>>) {
+    data class Bin(val freq: Double, val energy: Double, val dir: Int)
+
+    val parsed: List<Bin> get() = bins.filter { it.size >= 3 }.map { Bin(it[0], it[1], it[2].toInt()) }
+
+    companion object {
+        const val FREQ_LO = 0.04
+        const val FREQ_HI = 0.35
+    }
+}
+
+/** live/watch/buoys.json: every live buoy, the North Shore's first. */
+@Serializable
+data class BuoysFeed(val updated: String, val buoys: List<Buoy>) {
+    fun buoy(site: String): Buoy? = buoys.firstOrNull { it.site == site }
+}
 
 @Serializable
 data class Swell(
     val heightFt: Double,
     val period: Double,
     val dir: Int,
+    /** This swell's share of the reading's kJ. */
+    val kj: Int? = null,
 )
 
 /**

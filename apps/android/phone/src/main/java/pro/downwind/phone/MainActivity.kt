@@ -78,6 +78,7 @@ sealed interface Screen {
     data object Name : Screen
     data object Start : Screen
     data object Live : Screen
+    data class Buoy(val site: String) : Screen
     /** The live map on one rider: a tapped live run alert. */
     data class LiveOn(val rider: String) : Screen
     /** session: which of the rider's runs (a replay can be out beside a real one). */
@@ -256,6 +257,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                         Column(Modifier.padding(16.dp)) { AccountCard() }
                     }
                     Screen.Start -> Framed("Record a run", back) { StartRunScreen { stack.clear() } }
+                    is Screen.Buoy -> Framed(ui.buoys?.buoy(top.site)?.label ?: "Buoy", back) { BuoyScreen(top.site) }
                     Screen.Live -> Framed("Live", back) { LiveMapScreen { r, s -> stack.add(Screen.Rider(r, s)) } }
                     is Screen.LiveOn -> Framed("Live", back) { LiveMapScreen(focus = top.rider) { r, s -> stack.add(Screen.Rider(r, s)) } }
                     is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider, top.session) }
@@ -288,9 +290,11 @@ private fun Framed(title: String, back: () -> Unit, content: @Composable () -> U
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Home(ui: UiState, open: (Screen) -> Unit) {
-    var picked by remember { mutableStateOf<Spot?>(null) }
+    // A spot's file name, or "buoys".
+    var picked by remember { mutableStateOf<String?>(null) }
     val order = ui.order
-    val spot = picked ?: order[0]
+    val tab = picked ?: order[0].file
+    val spot = Spot.entries.firstOrNull { it.file == tab }
     val pick = ui.pick
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
@@ -320,16 +324,21 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
                 }
                 item {
                     SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                        order.forEachIndexed { i, s ->
+                        val tabs = order.map { it.file to it.label } + ("buoys" to "Buoys")
+                        tabs.forEachIndexed { i, (key, label) ->
                             SegmentedButton(
-                                selected = s == spot,
-                                onClick = { picked = s },
-                                shape = SegmentedButtonDefaults.itemShape(i, order.size),
-                            ) { Text(s.label) }
+                                selected = key == tab,
+                                onClick = { picked = key },
+                                shape = SegmentedButtonDefaults.itemShape(i, tabs.size),
+                            ) { Text(label) }
                         }
                     }
                 }
-                spotItems(spot, ui.feeds[spot], ui.now, ui.status)
+                if (spot != null) {
+                    spotItems(spot, ui.feeds[spot], ui.now, ui.status, ui.buoys) { open(Screen.Buoy(it)) }
+                } else {
+                    buoyItems(ui.buoys, ui.now) { open(Screen.Buoy(it)) }
+                }
             }
         }
     }
