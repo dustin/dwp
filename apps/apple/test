@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The apps' checks on the Mac, from anywhere:  apps/apple/test
-# DwpFeed's tests, then the smoke test (PhoneUITests/) in a simulator:
+# DwpFeed's tests, then the DwpPhone scheme's tests in a simulator: the golden
+# crew wire bytes read back (PhoneTests/) and the smoke test (PhoneUITests/) —
 # main screen up fast, pages switch, every toolbar screen opens and closes;
 # then the watch's swipe test (WatchUITests/): every page lands within a
 # time limit. apps/apple/profile records the swipe test under Instruments.

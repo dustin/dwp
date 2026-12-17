@@ -24,7 +24,15 @@ the Apple package's fixtures and resources. The APKs are the
 To put the phone app on a phone, download the APK on it and open it (allow
 installing from that app when asked); the watch is in `wear/README.md`.
 
-Locally, with the Android SDK (Android Studio, or `ANDROID_HOME` set):
+Locally, the same check from anywhere:
+
+```sh
+apps/android/test                    # enters `nix develop .#` if this shell has no JDK or SDK
+```
+
+`flake.nix` here declares a `devShell` with JDK 17 and an Android SDK (API
+36), so no Android Studio or Homebrew is needed. Inside one, or with
+`ANDROID_HOME` set already:
 
 ```sh
 cd apps/android

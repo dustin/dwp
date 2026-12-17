@@ -9,6 +9,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.core.app.NotificationManagerCompat
 import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Wearable
@@ -36,7 +37,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.parseToJsonElement
 import kotlinx.serialization.json.put
 import pro.downwind.wear.AppApi
 import pro.downwind.wear.Asks
@@ -109,17 +109,26 @@ object LiveAlerts {
      * before [Prefs.registered] existed: the four at the top level, plus a
      * `guests`. Those open all four of "unregistered users", so an upgrade
      * doesn't quietly stop telling anybody.
+     *
+     * The new shape is read as such only when the file is that shape. Every
+     * field of [Prefs] has a default and the json ignores unknown keys, so an
+     * old file decoded happily as a new one and came out all off — the
+     * migration below never ran, and upgraded phones went back to everything
+     * except help without a word.
      */
-    private fun read(text: String): Prefs? =
-        runCatching { json.decodeFromString(Prefs.serializer(), text) }.getOrNull()
-            ?: runCatching {
-                val o = json.parseToJsonElement(text).jsonObject
-                val flat = Flags(o.on("going"), o.on("started"), o.on("ended"), o.on("messages"))
-                val guests = o.on("guests")
-                // An old file with no `help` meant the server's own default: on.
-                val help = if (o.containsKey("help")) o.on("help") else true
-                Prefs(registered = flat, unregistered = Flags(guests, guests, guests, guests), help = help)
-            }.getOrNull()
+    private fun read(text: String): Prefs? {
+        val o = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+        if (o != null && (o.containsKey("registered") || o.containsKey("unregistered"))) {
+            return runCatching { json.decodeFromString(Prefs.serializer(), text) }.getOrNull()
+        }
+        return o?.let { old ->
+            val flat = Flags(old.on("going"), old.on("started"), old.on("ended"), old.on("messages"))
+            val guests = old.on("guests")
+            // An old file with no `help` meant the server's own default: on.
+            val help = if (old.containsKey("help")) old.on("help") else true
+            Prefs(registered = flat, unregistered = Flags(guests, guests, guests, guests), help = help)
+        }
+    }
 
     private fun JsonObject.on(key: String) = (this[key] as? JsonPrimitive)?.content == "true"
 
@@ -167,8 +176,31 @@ object LiveAlerts {
     @Serializable
     private data class CrewList(val crews: List<Crew> = emptyList())
 
-    /** Something to register for: a switch, or the group's asks. */
-    private fun wanted(p: Prefs) = p.on || Asks.any
+    /**
+     * Something to register for: one of this phone's own switches, a real
+     * crew that says something, or the group's asks. The crews are part of it
+     * because a real crew's flags live on its membership, not in [Prefs] — a
+     * phone that turned its own switches and help off and kept only a crew on
+     * would otherwise send `token: null`, and dwp-api takes the row it pushes
+     * to away with it, so the crew's news never arrives either.
+     */
+    private fun wanted(p: Prefs) = p.on || Asks.any || crewsState.value.any { it.real && flags(it, p).on }
+
+    /**
+     * Whether to ask for notification permission now: this phone has
+     * something to say, and hasn't been asked yet. "Hasn't been asked" is
+     * remembered rather than read off a switch going from off to on —
+     * "help requests" is on from the start, so on a fresh install nothing
+     * ever went from off to on, and the phone could go its whole life
+     * unasked and then find notifications off.
+     */
+    fun wantsPermission(): Boolean =
+        Build.VERSION.SDK_INT >= 33 && !store.getBoolean("askedPermission", false) && wanted(prefsState.value)
+
+    /** This phone has been asked; don't ask again, however little is on. */
+    fun askedPermission() {
+        store.edit().putBoolean("askedPermission", true).apply()
+    }
 
     /** What dwp-api last took: resend only when it changes. The asks go as changes (Asks). */
     @Serializable
@@ -195,11 +227,23 @@ object LiveAlerts {
 
     /**
      * The crews this phone is shown: its rider's, then the two that cover
-     * everyone. An unlinked phone is in none and dwp-api says so, so the list
-     * is left as it was.
+     * everyone. A phone that isn't linked to a rider is in no real crew and
+     * is shown only the two, which are its own switches.
+     *
+     * Seeded from what the last launch kept, so the screen is not an empty
+     * list every time; dwp-api's answer replaces it when it comes.
      */
     private val crewsState = MutableStateFlow<List<Crew>>(emptyList())
     val crews: StateFlow<List<Crew>> = crewsState.asStateFlow()
+
+    /**
+     * Bumped for every crew request. Replies can come back out of order —
+     * flipping two toggles quickly sends two requests, and the first one's
+     * answer arriving last would put the screen back to what it was while
+     * dwp-api already holds the newer one. A reply is taken only while its
+     * own number is still the newest.
+     */
+    @Volatile private var crewSeq = 0
 
     /** Why the last crew request didn't work, for the screen that asked to say. */
     private val crewNoteState = MutableStateFlow<String?>(null)
@@ -217,6 +261,9 @@ object LiveAlerts {
         val s = store
         prefsState.value = s.getString("prefs", null)?.let(::read) ?: Prefs()
         ridersState.value = s.getString("riders", null)?.split(",")?.filter { it.isNotEmpty() } ?: emptyList()
+        crewsState.value = s.getString("crews", null)?.let { kept ->
+            runCatching { json.decodeFromString(CrewList.serializer(), kept) }.getOrNull()
+        }?.crews ?: emptyList()
         Asks.init(ctx)
         Asks.onChange = { refresh() }
         val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -281,9 +328,20 @@ object LiveAlerts {
     }
 
     /** Which crews this phone is in, and the two that cover everyone. */
-    fun loadCrews() = scope.launch {
-        crewRequest(AppApi.app("crews")) { key -> buildJsonObject { put("key", key) } }
-            ?.let { crewsState.value = it }
+    fun loadCrews() {
+        val seq = crewSeq + 1
+        crewSeq = seq
+        scope.launch {
+            val found = crewRequest(AppApi.app("crews")) { key -> buildJsonObject { put("key", key) } }
+            if (seq != crewSeq) return@launch // answered after a newer request went out
+            found?.let { keep(it) }
+        }
+    }
+
+    /** Take a list of crews as what this phone's crews are: on screen, and kept so the next launch has them without asking. */
+    private fun keep(list: List<Crew>) {
+        crewsState.value = list
+        store.edit().putString("crews", json.encodeToString(CrewList.serializer(), CrewList(list))).apply()
     }
 
     /**
@@ -311,9 +369,12 @@ object LiveAlerts {
         else -> {
             // What it says now, to put back if dwp-api won't take the change: a
             // switch left lit over a crew that still says no is worse than one
-            // that goes back on its own.
-            val before = crewsState.value
-            crewsState.value = before.map { crewOf(it.id, crew.id, f) }
+            // that goes back on its own. Only this crew is put back — a whole
+            // list as it was would undo a change that did succeed.
+            val before = flags(crew)
+            val seq = crewSeq + 1
+            crewSeq = seq
+            crewsState.value = crewsState.value.map { crewOf(it, crew.id, f) }
             scope.launch {
                 val after = crewRequest(AppApi.app("crews/flags")) { key ->
                     buildJsonObject {
@@ -325,7 +386,11 @@ object LiveAlerts {
                         put("messages", f.messages)
                     }
                 }
-                crewsState.value = after ?: before
+                if (seq != crewSeq) return@launch // an older reply, after a newer one went out
+                crewsState.value = after ?: crewsState.value.map { crewOf(it, crew.id, before) }
+                // A crew may be the only thing this phone has on, so the next
+                // registration is due however the switches read.
+                refresh()
             }
         }
     }

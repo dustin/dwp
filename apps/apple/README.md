@@ -232,6 +232,12 @@ Data Layer instead of WatchConnectivity.
 - `swift test` in `DwpFeed/` (any Mac or Linux with Swift).
 - `apps/apple/test` on the Mac (or ⌘U on the DwpPhone scheme): the same
   package and smoke tests locally.
+- `PhoneTests/CrewTests.swift` reads `api/test/golden/crews.json`, the exact
+  bytes dwp-api sends, and says the phone reads them back — the other half of
+  a Haskell test (`api/test/Spec/JsonSpec.hs`) that says the generator makes
+  those bytes. It is a unit test running in the app, not a UI test: a UI
+  testing bundle is a separate process, so `@testable import DwpPhone` there
+  compiles and then has nothing to link the app's symbols against.
 - The "iPhone app" GitHub workflow (`.github/workflows/apple.yml`), on
   demand from Actions → Run workflow: package tests, a simulator build, a
   hang probe (screenshot and thread sample 12 s after launch, artifact

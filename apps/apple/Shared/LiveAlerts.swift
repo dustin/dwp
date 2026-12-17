@@ -218,12 +218,26 @@ final class LiveAlerts: ObservableObject {
     private var sending = false
     private var retry: Task<Void, Never>?
 
+    /// Anything this device has to register for. Not [Prefs.on], which is only
+    /// what this device says of its own two: a real crew's flags live on the
+    /// membership, not in [Prefs]. A device that turned its own switches and
+    /// help off and kept only a crew on would otherwise send `token: null`,
+    /// and dwp-api takes the row it pushes to away with it — so the crew's
+    /// news never arrives either.
+    var something: Bool {
+        prefs.on || crews.contains { $0.real && ($0.flags?.on ?? false) }
+    }
+
     private init() {
         let d = UserDefaults.standard
         prefs = (d.data(forKey: "liveAlerts").flatMap { try? JSONDecoder().decode(Prefs.self, from: $0) }) ?? Prefs()
         riders = d.stringArray(forKey: "riders") ?? []
         token = d.string(forKey: "pushToken")
         pending = (d.data(forKey: "askChanges").flatMap { try? JSONDecoder().decode([Ask].self, from: $0) }) ?? []
+        // The crews as of the last launch, so the You page is not an empty
+        // list on every one of them. Stale by however long the phone has been
+        // off, and loadCrews() replaces it as soon as dwp-api answers.
+        crews = (d.data(forKey: "crews").flatMap { try? JSONDecoder().decode([Crew].self, from: $0) }) ?? []
     }
 
     private var sent: Sent? {
@@ -236,7 +250,7 @@ final class LiveAlerts: ObservableObject {
         #if os(iOS)
         Pairing.shared.sendToWatch()  // the watch registers with the same settings
         #endif
-        if prefs.on { ask() } else { kick() }
+        if something { ask() } else { kick() }
     }
 
     #if os(watchOS)
@@ -264,8 +278,8 @@ final class LiveAlerts: ObservableObject {
         let current = prefs.asks.filter { $0.every || $0.day == Self.today }  // yesterday's are done
         if current != prefs.asks { prefs.asks = current }
         fetch = sent?.token != nil || !prefs.asks.isEmpty  // asks the phone or watch made since
-        guard prefs.on || sent?.token != nil || !pending.isEmpty else { return }
-        if prefs.on {
+        guard something || sent?.token != nil || !pending.isEmpty else { return }
+        if something {
             Task {
                 let s = await UNUserNotificationCenter.current().notificationSettings()
                 denied = s.authorizationStatus == .denied
@@ -294,7 +308,7 @@ final class LiveAlerts: ObservableObject {
     func got(token data: Data) {
         let hex = data.map { String(format: "%02x", $0) }.joined()
         if hex != token { token = hex }
-        if prefs.on && status != "on" { status = "registering" }
+        if something && status != "on" { status = "registering" }
         kick()
     }
 
@@ -348,6 +362,8 @@ final class LiveAlerts: ObservableObject {
     /// The crews this device is shown: its rider's, then the two that cover
     /// everyone. Only the real ones are changed from here — the two virtual
     /// ones are this device's own switches, which POST /app/push carries.
+    /// Kept in UserDefaults, so the screen has them the moment it opens rather
+    /// than an empty list and a spinner on every launch.
     @Published private(set) var crews: [Crew] = []
 
     /// Why the last crew request didn't work, for the crew's own page to say.
@@ -355,23 +371,39 @@ final class LiveAlerts: ObservableObject {
     /// this is where a refusal lands — and where it used to go unheard.
     @Published var crewNote: String?
 
-    /// Which crews this device is in. An unlinked device is in none and
-    /// dwp-api says so, so the list is left as it was.
+    /// Bumped for every crew request; a reply is taken only while it is
+    /// still the newest. Flipping two toggles quickly sends two requests, and
+    /// the first one's answer coming back last would put the screen back to
+    /// what it was while dwp-api already holds the newer one.
+    private var crewSeq = 0
+
+    /// Which crews this device is in, then asked for again. An unlinked device
+    /// is in no real crew and is shown only the two that cover everyone.
     func loadCrews() {
+        let seq = crewSeq &+ 1
+        crewSeq = seq
         guard let id = Identity.load() else {
             crewNote = "this phone has no key of its own yet"
             return
         }
         Task {
             let out = await crewList(AppAPI.app("crews"), body: CrewKey(key: id.publicKey))
+            guard seq == crewSeq else { return } // answered after a newer request went out
             if let found = out.crews {
-                crews = found
+                keep(found)
                 crewNote = nil
             } else {
                 crewNote = out.why
                 log("crews: \(out.why ?? "no answer")")
             }
         }
+    }
+
+    /// Take a list of crews as what this device's crews are: on screen, and
+    /// kept so the next launch has them without asking.
+    private func keep(_ list: [Crew]) {
+        crews = list
+        UserDefaults.standard.set(try? JSONEncoder().encode(list), forKey: "crews")
     }
 
     /// What one crew says right now, which is where its toggles read from and
@@ -401,19 +433,27 @@ final class LiveAlerts: ObservableObject {
             // a switch left lit over a crew that still says no is worse than
             // one that goes back on its own.
             let before = flags(crew)
+            let seq = crewSeq &+ 1
+            crewSeq = seq
             patch(crew.id, f)
             guard let id = Identity.load() else { crewNote = "can't sign without this phone's key"; return }
             let body = CrewFlags(key: id.publicKey, crew: crew.id, going: f.going, started: f.started,
                                  ended: f.ended, messages: f.messages)
             Task {
                 let out = await crewList(AppAPI.app("crews/flags"), body: body)
+                // An older reply, after a newer request went out: the newer
+                // one's answer is the one to keep.
+                guard seq == crewSeq else { return }
                 guard let found = out.crews else {
                     crewNote = out.why
                     patch(crew.id, before)
                     log("setCrewFlags \(crew.name): \(out.why ?? "no answer")")
                     return
                 }
-                crews = found
+                keep(found)
+                // A crew may be the only thing this device has on, so the next
+                // registration is due however the switches read.
+                kick()
             }
         }
     }
@@ -421,7 +461,7 @@ final class LiveAlerts: ObservableObject {
     /// A real crew's flags, changed here at once: dwp-api's reply replaces
     /// them, and says whether it took.
     private func patch(_ id: String, _ f: Flags) {
-        crews = crews.map { crew in
+        keep(crews.map { crew in
             guard crew.id == id else { return crew }
             var out = crew
             out.going = f.going
@@ -429,7 +469,7 @@ final class LiveAlerts: ObservableObject {
             out.ended = f.ended
             out.messages = f.messages
             return out
-        }
+        })
     }
 
     /// A crew request's answer. `crews` is the list dwp-api gave; `why` says
@@ -493,7 +533,7 @@ final class LiveAlerts: ObservableObject {
         defer { sending = false }
         var switches = prefs
         switches.asks = []
-        let want = Sent(prefs: switches, token: prefs.on ? token : nil)
+        let want = Sent(prefs: switches, token: something ? token : nil)
         let changes = pending
         let fetching = fetch
         guard want != sent || !changes.isEmpty || fetching else {

@@ -56,7 +56,7 @@ struct NotificationsView: View {
                 if !alerts.status.isEmpty {
                     Text("This phone: \(alerts.status)").font(.footnote).foregroundStyle(.secondary)
                 }
-                if alerts.denied && alerts.prefs.on {
+                if alerts.denied && alerts.something {
                     Button("Notifications are off for Downwind Pro. Turn them on in Settings.") {
                         if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
                             UIApplication.shared.open(url)

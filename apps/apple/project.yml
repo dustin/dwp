@@ -24,7 +24,7 @@ schemes:
       config: Debug
     test:
       config: Debug
-      targets: [DwpPhoneUITests]
+      targets: [DwpPhoneTests, DwpPhoneUITests]
   DwpWatch:
     build:
       targets:
@@ -122,6 +122,27 @@ targets:
         # iPhone and iPad: on iPad it runs full screen (the live display), not
         # in an iPhone-sized window.
         TARGETED_DEVICE_FAMILY: "1,2"
+  # The golden wire bytes: api/test/golden/crews.json is what dwp-api sends,
+  # and this says the phone reads it back (PhoneTests/CrewTests.swift).
+  #
+  # A unit test running in the app, not a UI test running beside it. That
+  # distinction is the whole point: a UI-testing bundle gets the app's
+  # swiftmodule, so `@testable import DwpPhone` there compiles, and then the
+  # linker has nothing to find the app's symbols in — it is a separate
+  # process. The test that caught the broken Flags initializer failed to link
+  # for exactly that reason.
+  DwpPhoneTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [PhoneTests]
+    dependencies:
+      - target: DwpPhone
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: pro.downwind.app.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/DwpPhone.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/DwpPhone"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        GENERATE_INFOPLIST_FILE: YES
   # Launch and basic-use checks in the simulator (PhoneUITests/), run on
   # demand by .github/workflows/apple.yml.
   DwpPhoneUITests:

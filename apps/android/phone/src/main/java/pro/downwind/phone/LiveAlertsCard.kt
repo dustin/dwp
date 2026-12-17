@@ -2,8 +2,6 @@ package pro.downwind.phone
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -96,7 +94,9 @@ fun LiveAlertsCard(openCrews: () -> Unit) {
 
 /**
  * The crews this phone is shown: the ones its rider is in, then the two that
- * cover everyone. An unlinked phone is in none, and dwp-api says so.
+ * cover everyone. A phone that isn't linked to a rider is in no real crew and
+ * is shown only the two, which are its own switches — so there is still
+ * something to set here, however the name goes.
  */
 @Composable
 fun CrewsScreen(open: (String) -> Unit) {
@@ -126,23 +126,24 @@ fun CrewsScreen(open: (String) -> Unit) {
 @Composable
 private fun HelpSwitch() {
     val p by LiveAlerts.prefs.collectAsState()
-    notificationSwitch("Help requests from any rider", p.help) { LiveAlerts.update { it.copy(help = !it.help) } }
+    notificationSwitch("Help requests from any rider", p.help) { LiveAlerts.update { p -> p.copy(help = !p.help) } }
 }
 
 /**
- * A switch that asks for notification permission the first time anything of
- * yours turns on: dwp-api can't tell anybody anything until it can.
+ * A switch that asks for notification permission the first time this phone
+ * has something to say: dwp-api can't tell anybody anything until it can.
+ * "Something to say" is a switch, a crew that says something, or an ask — and
+ * "the first time" is remembered, not read off a switch going from off to on.
+ * Help requests are on from the start, so nothing ever went from off to on and
+ * a fresh install could go unasked and then find notifications off.
  */
 @Composable
-private fun notificationSwitch(label: String, on: Boolean, change: () -> Unit) {
-    val context = LocalContext.current
+private fun notificationSwitch(label: String, on: Boolean, change: (Boolean) -> Unit) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { LiveAlerts.refresh() }
-    Toggle(label, on) {
-        val was = LiveAlerts.prefs.value.on
-        change()
-        if (!was && LiveAlerts.prefs.value.on && Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
+    Toggle(label, on) { what ->
+        change(what)
+        if (LiveAlerts.wantsPermission()) {
+            LiveAlerts.askedPermission()
             ask.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }

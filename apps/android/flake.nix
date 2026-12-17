@@ -112,8 +112,32 @@
           ''}";
         };
         tryWear = try "wear" "watch" wearEmulator "pro.downwind.wear.ui.MainActivity";
+        # A JDK and an Android SDK, enough to build and test both apps from the
+        # command line (./test, and the Android CI workflow, which has temurin
+        # 17 and an SDK the runner brings). Declared here rather than assumed
+        # installed, so the check runs the same on every machine.
+        jdk = pkgs.jdk17;
+        # Both compileSdk numbers the modules use, against AGP 8.9.1 — the same
+        # numbers CI builds with. The watch and shared are 35, the phone 36,
+        # and AGP reaches for its own default build-tools per module; the nix
+        # store is read-only, so a version left out here is one AGP cannot
+        # install for itself and the build stops.
+        sdk = (pkgs.androidenv.composeAndroidPackages {
+          buildToolsVersions = [ "35.0.0" "36.1.0" ];
+          platformVersions = [ "35" "36" ];
+          platformToolsVersion = "36.0.0";
+          includeSources = false;
+          includeSystemImages = false;
+        }).androidsdk;
+        sdkHome = "${sdk}/libexec/android-sdk";
       in
       {
+        devShells.default = pkgs.mkShell {
+          packages = [ jdk sdk pkgs.android-tools ];
+          JAVA_HOME = jdk.home;
+          ANDROID_HOME = sdkHome;
+          ANDROID_SDK_ROOT = sdkHome;
+        };
         apps = {
           try-wear = tryWear;
           try-phone = try "phone" "phone" phoneEmulator "pro.downwind.phone.MainActivity";

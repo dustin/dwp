@@ -14,13 +14,19 @@ import XCTest
 /// decoded JSON was correct the whole way down. Only the last step was wrong,
 /// and only a test that starts at the wire and ends at the screen would have
 /// shown it.
+///
+/// Which is also why this is in PhoneTests/ (a unit test running in the app)
+/// and not in PhoneUITests/ (a UI test running beside it in its own process):
+/// the latter is given the app's swiftmodule, so this compiles there, and then
+/// has nothing to link the app's symbols against. It failed to link.
 final class CrewTests: XCTestCase {
     /// The golden, found from this file's own path so the two sides can't
     /// drift: one file, two consumers, no copy to fall out of step.
     private var golden: URL {
         URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()   // PhoneUITests
+            .deletingLastPathComponent()   // PhoneTests
             .deletingLastPathComponent()   // apps/apple
+            .deletingLastPathComponent()   // apps
             .deletingLastPathComponent()   // the repo
             .appendingPathComponent("api/test/golden/crews.json")
     }
