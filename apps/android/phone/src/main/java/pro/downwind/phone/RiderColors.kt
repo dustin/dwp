@@ -39,17 +39,26 @@ import pro.downwind.wear.record.RunPrefs
 /**
  * Rider colors (like apps/apple/Phone/RiderColorsEditor.swift): who's who at
  * a glance on the watch radar, the Near field, Who's out and the live map.
- * Tap a rider for the colors. Sent to the watch with the run screen.
+ * Tap a rider for the colors. Sent to the watch with the run screen. The
+ * riders in this phone's crews come first, under a heading of their own;
+ * everyone else after.
  */
 @Composable
 fun RiderColorsScreen() {
     val picks by RunPrefs.riderColors.collectAsState()
     val known by LiveAlerts.riders.collectAsState()
+    val crews by LiveAlerts.crews.collectAsState()
     var open by remember { mutableStateOf<String?>(null) }
     val added = remember { mutableStateListOf<String>() }
     var name by remember { mutableStateOf("") }
-    LaunchedEffect(Unit) { LiveAlerts.loadRiders() }
-    val riders = (known.map { it.lowercase() } + picks.keys + added).toSortedSet().toList()
+    LaunchedEffect(Unit) {
+        LiveAlerts.loadRiders()
+        LiveAlerts.loadCrews()
+    }
+    // everyone in a real crew this phone's rider is in (themselves too)
+    val crewRiders = crews.filter { it.real }.flatMap { it.riders }.map { it.lowercase() }.toSortedSet().toList()
+    val riders = (known.map { it.lowercase() } + picks.keys + added + crewRiders).toSortedSet().toList()
+    val others = riders.filter { it !in crewRiders }
     fun add() {
         val n = name.trim().lowercase()
         if (n.isEmpty()) return
@@ -62,21 +71,12 @@ fun RiderColorsScreen() {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        items(riders, key = { it }) { r ->
-            val hue = RiderHue.of(r, picks)
-            Column(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(12.dp)) {
-                Row(
-                    Modifier.fillMaxWidth().clickable { open = if (open == r) null else r },
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(Modifier.size(22.dp).background(RiderColor.of(r), CircleShape))
-                    Text(r.replaceFirstChar { it.uppercase() }, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Text(hue?.label ?: "Auto", fontSize = 14.sp, color = Secondary)
-                }
-                if (open == r) Swatches(r, hue)
-            }
+        if (crewRiders.isNotEmpty()) {
+            item(key = "crews") { Heading("YOUR CREWS") }
+            items(crewRiders, key = { "crew:$it" }) { r -> RiderRow(r, picks, open == r) { open = if (open == r) null else r } }
+            item(key = "others") { Heading("EVERYONE ELSE") }
         }
+        items(others, key = { it }) { r -> RiderRow(r, picks, open == r) { open = if (open == r) null else r } }
         item(key = "add") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(name, { name = it }, Modifier.weight(1f), singleLine = true,
@@ -90,6 +90,29 @@ fun RiderColorsScreen() {
                 fontSize = 13.sp, color = Secondary,
             )
         }
+    }
+}
+
+/** A section's heading, as the You page's. */
+@Composable
+private fun Heading(text: String) =
+    Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.padding(top = 8.dp))
+
+/** One rider: their color, and the swatches when open. */
+@Composable
+private fun RiderRow(r: String, picks: Map<String, String>, isOpen: Boolean, toggle: () -> Unit) {
+    val hue = RiderHue.of(r, picks)
+    Column(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { toggle() },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(22.dp).background(RiderColor.of(r), CircleShape))
+            Text(r.replaceFirstChar { it.uppercase() }, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            Text(hue?.label ?: "Auto", fontSize = 14.sp, color = Secondary)
+        }
+        if (isOpen) Swatches(r, hue)
     }
 }
 

@@ -25,7 +25,8 @@ final class RiderColorsStore: ObservableObject {
 }
 
 /// Rider colors: who's who at a glance on the radar, the Near field, Who's
-/// out and the live map. Tap a rider for the colors.
+/// out and the live map. Tap a rider for the colors. The riders in this
+/// device's crews come first, in a section of their own; everyone else after.
 struct RiderColorsEditor: View {
     @ObservedObject private var store = RiderColorsStore.shared
     @ObservedObject private var alerts = LiveAlerts.shared
@@ -35,35 +36,48 @@ struct RiderColorsEditor: View {
 
     var body: some View {
         List {
-            Section {
-                ForEach(riders, id: \.self) { r in
-                    VStack(alignment: .leading, spacing: 10) {
-                        Button {
-                            withAnimation { open = open == r ? nil : r }
-                        } label: {
-                            HStack {
-                                Circle().fill(RiderColor.of(r)).frame(width: 22, height: 22)
-                                Text(r.capitalized).foregroundStyle(.primary)
-                                Spacer()
-                                Text(store.hue(r)?.label ?? "Auto").foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        if open == r { Swatches(rider: r) }
-                    }
+            if !crewRiders.isEmpty {
+                Section("Your crews") {
+                    ForEach(crewRiders, id: \.self, content: row)
                 }
+            }
+            Section {
+                ForEach(others, id: \.self, content: row)
                 HStack {
                     TextField("Add a rider by name…", text: $name)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .onSubmit(add)
                     Button("Add", action: add).disabled(clean.isEmpty)
                 }
+            } header: {
+                if !crewRiders.isEmpty { Text("Everyone else") }
             } footer: {
                 Text("Used on the watch radar, the Near field, Who's out and the live map. Anyone asking for help is always red.")
             }
         }
         .navigationTitle("Rider colors")
-        .onAppear { alerts.loadRiders() }
+        .onAppear {
+            alerts.loadRiders()
+            alerts.loadCrews()
+        }
+    }
+
+    /// One rider: their color, and the swatches when open.
+    private func row(_ r: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button {
+                withAnimation { open = open == r ? nil : r }
+            } label: {
+                HStack {
+                    Circle().fill(RiderColor.of(r)).frame(width: 22, height: 22)
+                    Text(r.capitalized).foregroundStyle(.primary)
+                    Spacer()
+                    Text(store.hue(r)?.label ?? "Auto").foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            if open == r { Swatches(rider: r) }
+        }
     }
 
     private var clean: String { name.trimmingCharacters(in: .whitespaces).lowercased() }
@@ -77,7 +91,18 @@ struct RiderColorsEditor: View {
     }
 
     private var riders: [String] {
-        Array(Set(alerts.riders.map { $0.lowercased() } + store.raw.keys + added)).sorted()
+        Array(Set(alerts.riders.map { $0.lowercased() } + store.raw.keys + added + crewRiders)).sorted()
+    }
+
+    /// Everyone in a real crew this device's rider is in (themselves too).
+    private var crewRiders: [String] {
+        Array(Set(alerts.crews.filter(\.real).flatMap(\.riders).map { $0.lowercased() })).sorted()
+    }
+
+    /// Everyone else: known riders, ones with a color picked, ones added here.
+    private var others: [String] {
+        let crew = Set(crewRiders)
+        return riders.filter { !crew.contains($0) }
     }
 }
 
