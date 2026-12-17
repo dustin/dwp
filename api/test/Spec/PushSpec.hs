@@ -144,6 +144,25 @@ spec = do
       live w secretA [-60, -30] []
       ticks w now0 `shouldReturn` [(deviceFor secretB, "Walter started a run at Maliko")]
 
+    it "skips a crew row typed wrong rather than stopping everyone's news" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      register w fan []
+      nobody w secretB
+      crew w "maui" [("walter", silent), ("jeff", (Ignore, Notify, Ignore, Ignore))]
+      -- by hand, as a crew is made: a flag that isn't ignore or notify, and a
+      -- crew id that isn't a uuid (dwp #93, #94)
+      writing w.db \c -> do
+        execute c "INSERT INTO crews(id, name) VALUES ('maui', 'typo')" []
+        execute c "INSERT INTO crew_members(crew, rider, going, started, ended, messages)\
+                  \ VALUES ('maui', 'jeff', 'ignore', 'Notify', 'ignore', 'ignore')" []
+      live w secretA [-60, -30] []
+      got <- ticks w now0
+      got `shouldMatchList`
+        [ (deviceFor fan, "Walter started a run at Maliko")
+        , (deviceFor secretB, "Walter started a run at Maliko") ]
+
     it "leaves a device outside the crew alone" do
       w <- newWorld
       link w secretA "walter"

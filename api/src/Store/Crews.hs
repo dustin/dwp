@@ -15,29 +15,44 @@ import           API.Check       (Check, refuse)
 import           API.Crews       (CrewRow (..), CrewSet (..), CrewView (..), Flags (..),
                                   MemberRow (..), crewViews)
 import           API.Types       (Device (..), Notify (..), Rider (..))
+import           Data.Either     (rights)
 import           Data.Text       (Text)
-import           Store.Db        (Conn, changes, col, execute, query, queryOne, toField)
+import           Store.Db        (Conn, Row, changes, col, colEither, execute, query, queryOne,
+                                  toField)
 import           Store.Events    (riderOf)
 
 -- | Every crew, by its id and its name.
+--
+-- Crews are written by hand, so a row that doesn't read (an id that isn't a
+-- uuid) is left out rather than thrown: one typo must not stop the push loop
+-- or the sync for everyone (dwp #93, #94).
 crewRows :: Conn -> IO [CrewRow]
-crewRows c = map crewOf <$> query c "SELECT * FROM crews ORDER BY name" []
-  where
-    crewOf r = CrewRow {crew = col "id" r, name = col "name" r}
+crewRows c = rights . map crewOf <$> query c "SELECT * FROM crews ORDER BY name" []
+
+-- | One crews row, or why it doesn't read.
+crewOf :: Row -> Either String CrewRow
+crewOf r = CrewRow <$> colEither "id" r <*> colEither "name" r
 
 -- | Every membership: a crew, a rider, and that rider's four flags for it. A
 -- crew with nobody in it says nothing and so is not here.
+--
+-- A membership that doesn't read (a crew id that isn't a uuid, a flag that
+-- isn't @ignore@ or @notify@) is left out, as 'crewRows' leaves out a bad
+-- crew: it says nothing, which a crew can always say, and every other device's
+-- news, urgent help included, still goes out (dwp #94).
 memberRows :: Conn -> IO [MemberRow]
-memberRows c = map memberOf <$> query c "SELECT * FROM crew_members ORDER BY crew, rider" []
-  where
-    memberOf r = MemberRow
-      { crew = col "crew" r
-      , rider = col "rider" r
-      , going = col "going" r
-      , started = col "started" r
-      , ended = col "ended" r
-      , messages = col "messages" r
-      }
+memberRows c = rights . map memberOf <$> query c "SELECT * FROM crew_members ORDER BY crew, rider" []
+
+-- | One crew_members row, or why it doesn't read.
+memberOf :: Row -> Either String MemberRow
+memberOf r =
+  MemberRow
+    <$> colEither "crew" r
+    <*> colEither "rider" r
+    <*> colEither "going" r
+    <*> colEither "started" r
+    <*> colEither "ended" r
+    <*> colEither "messages" r
 
 -- * What a device is shown and may change
 

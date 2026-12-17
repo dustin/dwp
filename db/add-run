@@ -96,9 +96,11 @@ def main(argv=None):
         # nothing in it with a timestamp -- so the bot knows not to try it
         # again (dwp #84). Anything else is a failure of ours (a full disk,
         # a bug in the filter) and may well work next time, so it is left to
-        # say what it is.
+        # say what it is. gpx_filter gives up on a file with sys.exit("why"),
+        # a string; argparse exits with a number on arguments we passed wrong,
+        # which is ours to fix and worth retrying (dwp #90).
         except (Exception, SystemExit) as e:
-            if isinstance(e, (SystemExit, ET.ParseError)):
+            if isinstance(e, ET.ParseError) or (isinstance(e, SystemExit) and isinstance(e.code, str)):
                 die(f"the file can't be imported: {e}")
             die(f"the filter broke: {e}")
         t1 = time.monotonic()

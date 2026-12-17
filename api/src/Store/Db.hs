@@ -24,6 +24,7 @@ module Store.Db
   , FromField (..)
   , ToField (..)
   , col
+  , colEither
   , DbError (..)
   , dbError
   , tableColumns
@@ -156,6 +157,14 @@ col :: FromField a => Text -> Row -> a
 col name (Row m) = case M.lookup name m of
   Nothing -> dbError ("no column " <> T.unpack name)
   Just v -> either (\why -> dbError (T.unpack name <> ": " <> why)) id (fromField v)
+
+-- | A column of a row, or why it can't be read as the type the code expects.
+-- For tables people write by hand (the crews), where a bad row is theirs to
+-- fix and must not stop everything that reads the table.
+colEither :: FromField a => Text -> Row -> Either String a
+colEither name (Row m) = case M.lookup name m of
+  Nothing -> Left ("no column " <> T.unpack name)
+  Just v -> either (\why -> Left (T.unpack name <> ": " <> why)) Right (fromField v)
 
 -- | A row that isn't what the code expects: a bug, not a refusal.
 dbError :: String -> a

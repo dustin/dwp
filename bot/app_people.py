@@ -165,7 +165,7 @@ def about(p):
     hardware, and where the ask came from. Empty when an older app asked."""
     bits = []
     if p.get("model") or p.get("os") or p.get("ver"):
-        hw = " ".join(b for b in (p.get("model"), p.get("os") and f"OS {p['os']}", p.get("ver") and f"app {p['ver']}") if b)
+        hw = " ".join(b for b in (p.get("model"), p.get("os"), p.get("ver") and f"app {p['ver']}") if b)
         bits.append(hw)
     if p.get("via"):
         bits.append(f"heard via \"{p['via']}\"")

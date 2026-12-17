@@ -126,7 +126,9 @@ class Uploads:
         finished = st.get("finished", [])
         # an older state file kept the ids alone: they were on the first try
         self.finished = {u: 1 for u in finished} if isinstance(finished, list) else dict(finished)
-        self.given_up = set(st.get("given_up", []))
+        # in the order they were given up on, so trimming drops the oldest
+        # (a set, sorted, dropped by uuid and could tell one again: dwp #88)
+        self.given_up = dict.fromkeys(st.get("given_up", []))
         self.started = set()  # importing in this process
 
     def save(self):
@@ -134,7 +136,7 @@ class Uploads:
         with open(tmp, "w") as f:
             json.dump({"taking": sorted(self.taking),
                        "finished": dict(list(self.finished.items())[-self.KEEP:]),
-                       "given_up": sorted(self.given_up)[-self.KEEP:]}, f)
+                       "given_up": list(self.given_up)[-self.KEEP:]}, f)
         os.replace(tmp, self.path)
 
     def on(self, msg):
@@ -163,7 +165,7 @@ class Uploads:
     def give_up(self, u):
         """An upload that's out of tries isn't going to import on its own:
         say so once, where it'll be seen (dwp #84)."""
-        self.given_up.add(u["id"])
+        self.given_up[u["id"]] = None
         self.save()
         if self.handoff:
             why = ((u.get("report") or {}).get("why") or "").strip().split("\n")[0]
