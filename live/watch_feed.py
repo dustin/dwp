@@ -4,6 +4,8 @@ live-wind writes, at most every WATCH_EVERY seconds:
 
     live/watch/kihei.json    Kīhei station (+ Wailea), rating, forecast, tide, surf alerts
     live/watch/maliko.json   Hoʻokipa (+ Kanaha), rating, forecast, tide, buoys
+    live/watch/buoys.json    every live buoy: dominant swell, kJ and its trend,
+                             swells, the last 24 h of kJ and the latest spectrum
     live/watch/summary.json  each spot's lead reading and the rating, for a
                              best-bet complication
 
@@ -31,7 +33,11 @@ BUOY_FRESH = 3 * HOUR  # a buoy with no report this recent is offline
 FORECAST_DAYS = 3  # days after today with an hourly outlook
 # NOAA CO-OPS tide stations (web/lib/components/tides.js STATIONS).
 TIDE_STATIONS = {"kahului": ("1615680", "Kahului Harbor"), "kihei": ("TPT2797", "Kīhei (Maʻalaea Bay)")}
-TREND_SPAN, TREND_STEP = 3600, 600  # the sparkline: last hour, every 10 min
+TREND_SPAN, TREND_STEP = 3600, 600
+KJ_BACK = 6 * HOUR  # a buoy's kJ trend: now against this long ago
+KJ_STEADY = 0.15  # within this share of then, the kJ is steady
+KJ_HOURS = 24  # the kJ history in buoys.json
+SPECTRUM_FREQ = (0.04, 0.35)  # Hz, the web's spectrum (spectrum.js FREQ_DOMAIN)  # the sparkline: last hour, every 10 min
 
 # Each watch spot: its stations (the first leads), the forecast and rating
 # keys, and where the sun is figured from (forecast.js SPOTS).
@@ -43,6 +49,21 @@ SPOTS = {
                "rating": "ns", "at": (20.933, -156.357),
                "tide": ("kahului", "Kaʻa", None), "buoys": [("pauwela", "Pauwela"), ("waimea", "Waimea")]},
 }
+
+
+# Every live buoy (web/lib/components/buoy-map.js LIVE_BUOYS), the North
+# Shore's first (REGION_BUOYS), for live/watch/buoys.json.
+BUOYS = [
+    ("pauwela", "Pauwela", "off Maui's North Shore"),
+    ("waimea", "Waimea Bay", "off Oʻahu's North Shore"),
+    ("mokapu", "Mokapu Point", "off Oʻahu's windward side"),
+    ("n_hawaii", "N Hawaii", "245 nm northeast of Honolulu"),
+    ("nw_hawaii", "NW Hawaii", "188 nm northwest of Kauaʻi"),
+    ("hilo", "Hilo", "off Hawaiʻi Island's east side"),
+    ("barbers_point", "Barbers Point", "off Kalaeloa, Oʻahu's southwest corner"),
+    ("sw_hawaii", "SW Hawaii", "215 nm south-southwest of Hilo"),
+    ("se_hawaii", "SE Hawaii", "205 nm southeast of Hilo"),
+]
 
 
 LABELS = {"kihei": "Kīhei", "wailea": "Wailea", "hookipa": "Hoʻokipa", "kanaha": "Kanaha"}
@@ -267,29 +288,110 @@ def parse_swell(text):
 
 
 def parse_partitions(text):
-    """swell_partition rows: {t, rank, height m, period, dir}."""
+    """swell_partition rows: {t, rank, height m, period, dir, energy, kj}.
+    kj is the reading's Surfline-style kJ (on every rank), None when the
+    buoy had no spectrum near it."""
     out = []
     for row in csv.DictReader(io.StringIO(text)):
         try:
             out.append({"t": _ts(row["ts"]), "rank": int(row["rank"]), "height": float(row["height"]),
-                        "period": float(row["period"]), "dir": float(row["direction"])})
+                        "period": float(row["period"]), "dir": float(row["direction"]),
+                        "energy": float(row["energy"]) if row.get("energy") else None,
+                        "kj": float(row["surfline_kj"]) if row.get("surfline_kj") else None})
         except (KeyError, ValueError):
             continue
     return out
 
 
+def parse_spectrum(text):
+    """swell_spectrum rows: {t, freq Hz, energy m²/Hz, dir}."""
+    out = []
+    for row in csv.DictReader(io.StringIO(text)):
+        try:
+            out.append({"t": _ts(row["ts"]), "freq": float(row["freq"]), "energy": float(row["energy"]),
+                        "dir": float(row["direction"])})
+        except (KeyError, ValueError):
+            continue
+    return out
+
+
+def _kj_by_time(parts):
+    """{t: the reading's kJ} from swell_partition rows."""
+    return {p["t"]: p["kj"] for p in parts if p["rank"] == 1 and p.get("kj") is not None}
+
+
+def kj_trend(kjs, t):
+    """(kJ KJ_BACK before t, "up" | "down" | "steady"), from the reading
+    nearest then (within an hour), or (None, None) with none."""
+    then = min((u for u in kjs if abs(u - (t - KJ_BACK)) <= HOUR),
+               key=lambda u: abs(u - (t - KJ_BACK)), default=None)
+    if then is None or t not in kjs or not kjs[then]:
+        return None, None
+    was, ratio = kjs[then], kjs[t] / kjs[then]
+    return round(was), "up" if ratio > 1 + KJ_STEADY else "down" if ratio < 1 - KJ_STEADY else "steady"
+
+
+def _swell_kjs(top, kj, parts):
+    """Each swell's share of its reading's kJ, as swellKJShares (web
+    spectral-partitions.js) does it: energy × period², scaled so all that
+    reading's swells (ranks past 1) add up to its kJ. Rank 1, the whole
+    sea, gets kj."""
+    def share(p):
+        same = [q for q in parts if q["t"] == p["t"] and q["rank"] > 1 and q.get("energy") is not None]
+        total = sum(q["energy"] * q["period"] ** 2 for q in same)
+        if p["rank"] == 1 or p.get("energy") is None or p.get("kj") is None or total <= 0:
+            return None
+        return round(p["kj"] * p["energy"] * p["period"] ** 2 / total)
+    return [(None if kj is None else round(kj)) if p["rank"] == 1 else share(p) for p in top]
+
+
 def buoy(site, label, swell, parts, now):
-    """A buoy's latest report and its top swells; offline when the last
-    report is over BUOY_FRESH old (or there is none in what was read)."""
+    """A buoy's latest report (its dominant swell), kJ and its trend, and
+    its top swells; offline when the last report is over BUOY_FRESH old
+    (or there is none in what was read)."""
     last = max(swell, key=lambda r: r["t"], default=None)
     if not last:
         return {"site": site, "label": label, "offline": True, "stamp": None}
-    top = sorted((p for p in parts if p["t"] == last["t"]), key=lambda p: p["rank"])[:3]
+    # The swells come from the spectrum, which can lag the report: take
+    # the latest reading that split into swells, if within BUOY_FRESH.
+    split = max((p["t"] for p in parts if p["rank"] > 1 and last["t"] - p["t"] <= BUOY_FRESH), default=None)
+    # First the whole sea, as the report has it (what the apps lead with).
+    head = [{"t": last["t"], "rank": 1, "height": last["height"], "period": last["period"],
+             "dir": last["dir"]}]
+    rest = sorted((p for p in parts if p["t"] == split and p["rank"] > 1), key=lambda p: p["rank"])
+    # Older apps need every swell's period and direction.
+    top = [p for p in head + rest if p["period"] is not None and p["dir"] is not None][:3]
+    kjs = _kj_by_time(parts)
+    kj = kjs.get(last["t"])
+    was, trend = kj_trend(kjs, last["t"])
     return {"site": site, "label": label, "offline": now - last["t"] > BUOY_FRESH,
             "stamp": hst(last["t"]), "heightFt": round(last["height"] * FT, 1),
             "period": _r1(last["period"]), "dir": None if last["dir"] is None else round(last["dir"]),
-            "swells": [{"heightFt": round(p["height"] * FT, 1), "period": round(p["period"], 1),
-                        "dir": round(p["dir"])} for p in top]}
+            "kj": None if kj is None else round(kj), "kjThen": was, "trend": trend,
+            "swells": [{"heightFt": round(p["height"] * FT, 1), "period": _r1(p["period"]),
+                        "dir": None if p["dir"] is None else round(p["dir"]), "kj": k} for p, k in zip(top, _swell_kjs(top, kj, parts))]}
+
+
+def spectrum(rows):
+    """The latest spectrum reading, {stamp, bins: [[freq, energy, dir]]}
+    over SPECTRUM_FREQ, or None."""
+    last = max((r["t"] for r in rows), default=None)
+    if last is None:
+        return None
+    lo, hi = SPECTRUM_FREQ
+    bins = sorted((r for r in rows if r["t"] == last and lo <= r["freq"] <= hi), key=lambda r: r["freq"])
+    return {"stamp": hst(last), "bins": [[r["freq"], round(r["energy"], 3), round(r["dir"])] for r in bins]}
+
+
+def buoy_detail(site, label, where, swell, parts, spec, now):
+    """buoy() plus where it is, its kJ over the last KJ_HOURS ([[stamp,
+    kJ]]) and its latest spectrum: one entry of buoys.json."""
+    out = buoy(site, label, swell, parts, now)
+    out["where"] = where
+    out["kjHistory"] = [[hst(t), round(k)] for t, k in sorted(_kj_by_time(parts).items())
+                        if now - t <= KJ_HOURS * HOUR]
+    out["spectrum"] = spectrum(spec)
+    return out
 
 
 # MARK: tides
@@ -453,7 +555,7 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
           alerts=None):
     """{key: object} for every watch file. recent is Weather.recent(),
     extra Weather.extra, rating Weather.rating, forecasts {site: rows},
-    buoys {site: (swell rows, partition rows)}, tides {station: extremes},
+    buoys {site: (swell rows, partition rows, spectrum rows)}, tides {station: extremes},
     motion and cams Weather.motion and Weather.cams, counts {spot:
     {runs: [...]}} (dwp-api GET /public/runs) for today's runs, alerts live/alerts.json's alerts."""
     buoys, tides, motion, cams, counts = buoys or {}, tides or {}, motion or {}, cams or {}, counts or {}
@@ -469,7 +571,7 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
             obj["forecast"] = forecast(s["forecast"], rows, lead, now, s["at"])
         station, tide_spot, enough = s["tide"]
         obj["tide"] = tide(station, tide_spot, enough, tides[station], now) if tides.get(station) else None
-        obj["buoys"] = [buoy(site, label, *buoys.get(site, ([], [])), now) for site, label in s["buoys"]]
+        obj["buoys"] = [buoy(site, label, *buoys.get(site, ([], [], []))[:2], now) for site, label in s["buoys"]]
         if s.get("water"):
             obj["water"] = water(s["water"], motion.get(s["water"]), cams.get(s["water"]))
         obj["counts"] = counts.get(spot) or {"runs": []}
@@ -486,6 +588,9 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
                            {spot: files[f"live/watch/{spot}.json"]["alerts"] for spot in SPOTS})
     summary["best"] = next((k for k, v in summary["spots"].items() if v["rating"] and v["rating"]["best"]), None)
     files["live/watch/summary.json"] = summary
+    files["live/watch/buoys.json"] = {
+        "updated": hst(now),
+        "buoys": [buoy_detail(site, label, where, *buoys.get(site, ([], [], [])), now) for site, label, where in BUOYS]}
     return files
 
 

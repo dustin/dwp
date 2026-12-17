@@ -15,10 +15,10 @@ Either can fail: live wind without history beats none.
 
     live-wind [--mqtt HOST[:PORT]] [--seed-cmd CMD] [--dry-run]
 
-It also writes the watch app's live/watch/{kihei,maliko,summary}.json
+It also writes the watch app's live/watch/{kihei,maliko,summary,buoys}.json
 (watch_feed.py), at most every WATCH_EVERY seconds, reading the published
 wind_forecast CSVs (over the CDN) for the forecast part every FORECAST_EVERY seconds,
-the buoys' swell CSVs every BUOY_EVERY and NOAA tide predictions every TIDE_EVERY.
+the buoys' swell, partition and spectrum CSVs every BUOY_EVERY and NOAA tide predictions every TIDE_EVERY.
 
 Uploads with rclone (RCLONE_CONFIG picks the config) to $DWP_DEST
 (default s3:db.downwind.pro).
@@ -175,25 +175,27 @@ class Forecasts(Every):
 
 
 class Buoys(Every):
-    """Each buoy's swell and swell_partition rows, yesterday and today."""
+    """Each buoy's swell, swell_partition and swell_spectrum rows, yesterday
+    and today."""
 
     every = BUOY_EVERY
+    tables = (("swell", watch_feed.parse_swell), ("swell_partition", watch_feed.parse_partitions),
+              ("swell_spectrum", watch_feed.parse_spectrum))
 
     def keys(self):
-        return {site for s in watch_feed.SPOTS.values() for site, _ in s["buoys"]}
+        return {site for site, _, _ in watch_feed.BUOYS} | \
+            {site for s in watch_feed.SPOTS.values() for site, _ in s["buoys"]}
 
     def read(self, site, now):
-        swell, parts = [], []
+        out = ([], [], [])
         for day in watch_feed.forecast_days(now, back=1, ahead=0):
-            body = fetch(f"{FORECAST_BASE}swell/site%3D{site}/day%3D{day}/data.csv")
-            if body:
-                swell += watch_feed.parse_swell(body.decode())
-            body = fetch(f"{FORECAST_BASE}swell_partition/site%3D{site}/day%3D{day}/data.csv")
-            if body:
-                parts += watch_feed.parse_partitions(body.decode())
-        # Always a (truthy) pair: an offline buoy reads nothing, and says so
-        # rather than keeping an old read.
-        return (swell, parts)
+            for rows, (table, parse) in zip(out, self.tables):
+                body = fetch(f"{FORECAST_BASE}{table}/site%3D{site}/day%3D{day}/data.csv")
+                if body:
+                    rows += parse(body.decode())
+        # Always a (truthy) triple: an offline buoy reads nothing, and says
+        # so rather than keeping an old read.
+        return out
 
 
 class Tides(Every):
