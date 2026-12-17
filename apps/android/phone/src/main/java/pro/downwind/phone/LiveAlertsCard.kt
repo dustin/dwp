@@ -42,6 +42,9 @@ fun LiveAlertsCard(openCrews: () -> Unit) {
     val list by Asks.list.collectAsState()
     var nearly by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { LiveAlerts.loadCrews() }
+    val riders by LiveAlerts.riders.collectAsState()
+    // askChoices reads these three: worked out again when any of them comes in
+    val choices = remember(riders, crews, list) { LiveAlerts.askChoices }
     val asked = list.filter { it.every || it.day == Asks.today() }
     Text("NOTIFY ME", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
     Row(
@@ -53,7 +56,7 @@ fun LiveAlertsCard(openCrews: () -> Unit) {
     }
     // When they're nearly there (#75): a bell per rider, in a list that opens here.
     Row(
-        Modifier.fillMaxWidth().clickable { nearly = !nearly }.padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().clickable { nearly = !nearly; if (nearly) LiveAlerts.loadRiders() }.padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("When they're nearly there", fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -63,7 +66,7 @@ fun LiveAlertsCard(openCrews: () -> Unit) {
         )
     }
     if (nearly) {
-        LiveAlerts.askChoices.forEach { r ->
+        choices.forEach { r ->
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r.replaceFirstChar { it.uppercase() }, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 asked.firstOrNull { it.rider == r }?.let {
@@ -161,19 +164,17 @@ private fun section(crew: LiveAlerts.Crew, open: (String) -> Unit) {
     }
 }
 
-/**
- * What a crew is, in a word or two: its roster, or — for one that covers
- * everyone — what its four say together.
- */
+/** What a crew tells this phone, in a word: On, Off or Some of the four. A real crew also says how many riders it has. */
 private fun summary(crew: LiveAlerts.Crew): String {
-    if (crew.real) return if (crew.riders.size == 1) "1 rider" else "${crew.riders.size} riders"
     val f = LiveAlerts.flags(crew)
     val on = listOf(f.going, f.started, f.ended, f.messages).count { it }
-    return when {
-        on == 0 -> "Off"
-        on == 4 -> "On"
+    val says = when (on) {
+        0 -> "Off"
+        4 -> "On"
         else -> "Some"
     }
+    if (!crew.real) return says
+    return (if (crew.riders.size == 1) "1 rider" else "${crew.riders.size} riders") + " · " + says
 }
 
 /**

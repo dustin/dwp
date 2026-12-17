@@ -151,7 +151,7 @@ final class LiveAlerts: ObservableObject {
         var standsFor: String {
             virtual == "unregistered"
                 ? "A rider who isn't linked, or is live under a made-up name."
-                : "Every rider we know who isn't in a crew of their own."
+                : "Every rider we know, in a crew or not. A crew can add to this, never take away."
         }
     }
 
@@ -371,24 +371,39 @@ final class LiveAlerts: ObservableObject {
     /// this is where a refusal lands — and where it used to go unheard.
     @Published var crewNote: String?
 
-    /// Bumped for every crew request; a reply is taken only while it is
-    /// still the newest. Flipping two toggles quickly sends two requests, and
-    /// the first one's answer coming back last would put the screen back to
-    /// what it was while dwp-api already holds the newer one.
+    /// Bumped for every change to a real crew's flags; a change's list is
+    /// taken only while it is still the newest. Flipping two toggles quickly
+    /// sends two requests, and the first one's answer coming back last would
+    /// put the screen back to what it was while dwp-api already holds the
+    /// newer one.
     private var crewSeq = 0
+    /// The newest change to each crew, by crew id: a change that failed puts
+    /// its own crew back unless a newer change to that same crew went out.
+    /// Kept apart from loadCrews(), so a list asked for while a change was in
+    /// flight (going back to the list, offline on a beach) can't stop that
+    /// change from putting its toggle back when it fails.
+    private var crewLatest: [String: Int] = [:]
+    /// Changes not answered yet. A list asked for meanwhile may predate them,
+    /// so it isn't taken; the change's own answer carries the whole list.
+    private var crewsInFlight = 0
+    /// Bumped for every list asked for, so an older list can't replace a newer one.
+    private var loadSeq = 0
 
     /// Which crews this device is in, then asked for again. An unlinked device
     /// is in no real crew and is shown only the two that cover everyone.
     func loadCrews() {
-        let seq = crewSeq &+ 1
-        crewSeq = seq
+        loadSeq &+= 1
+        let seq = loadSeq
+        let changes = crewSeq
         guard let id = Identity.load() else {
             crewNote = "this phone has no key of its own yet"
             return
         }
         Task {
             let out = await crewList(AppAPI.app("crews"), body: CrewKey(key: id.publicKey))
-            guard seq == crewSeq else { return } // answered after a newer request went out
+            // answered after a newer list was asked for, or while a change to a
+            // crew went out or is still in flight: that change's answer wins
+            guard seq == loadSeq, changes == crewSeq, crewsInFlight == 0 else { return }
             if let found = out.crews {
                 keep(found)
                 crewNote = nil
@@ -433,27 +448,35 @@ final class LiveAlerts: ObservableObject {
             // a switch left lit over a crew that still says no is worse than
             // one that goes back on its own.
             let before = flags(crew)
-            let seq = crewSeq &+ 1
-            crewSeq = seq
-            patch(crew.id, f)
             guard let id = Identity.load() else { crewNote = "can't sign without this phone's key"; return }
+            crewSeq &+= 1
+            let seq = crewSeq
+            crewLatest[crew.id] = seq
+            crewsInFlight += 1
+            patch(crew.id, f)
             let body = CrewFlags(key: id.publicKey, crew: crew.id, going: f.going, started: f.started,
                                  ended: f.ended, messages: f.messages)
             Task {
                 let out = await crewList(AppAPI.app("crews/flags"), body: body)
-                // An older reply, after a newer request went out: the newer
-                // one's answer is the one to keep.
-                guard seq == crewSeq else { return }
+                crewsInFlight -= 1
                 guard let found = out.crews else {
-                    crewNote = out.why
-                    patch(crew.id, before)
+                    // Put this crew back, unless a newer change to it went out:
+                    // that one's answer says what it is.
+                    if crewLatest[crew.id] == seq {
+                        crewNote = out.why
+                        patch(crew.id, before)
+                    }
                     log("setCrewFlags \(crew.name): \(out.why ?? "no answer")")
                     return
                 }
+                // An older answer, after a newer change went out: the newer
+                // one's list is the one to keep.
+                guard seq == crewSeq else { return }
                 keep(found)
                 // A crew may be the only thing this device has on, so the next
-                // registration is due however the switches read.
-                kick()
+                // registration is due however the switches read, and it may
+                // be the first thing to ask for permission or a token.
+                refresh()
             }
         }
     }
@@ -505,11 +528,12 @@ final class LiveAlerts: ObservableObject {
         return CrewOut(crews: reply.crews)
     }
 
-    /// Riders to pick from for an ask: everyone across the crews this device
-    /// is in, plus whoever is already asked about. A complete list of every
-    /// rider isn't kept on the screen.
+    /// Riders to pick from for an ask: every rider (runs/riders.csv, cached),
+    /// everyone across the crews this device is in, and whoever is already
+    /// asked about. An ask names its own rider, so it isn't limited to crews:
+    /// a guest, or a rider in no crew, would otherwise have nobody to pick.
     var askChoices: [String] {
-        Array(Set(crews.flatMap(\.riders) + prefs.asks.map(\.rider))).sorted()
+        Array(Set(riders + crews.flatMap(\.riders) + prefs.asks.map(\.rider))).sorted()
     }
 
     func kick() {

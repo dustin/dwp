@@ -70,18 +70,15 @@ struct NotificationsView: View {
         .onAppear { alerts.loadCrews() }
     }
 
-    /// What a crew is, in a word or two: its roster, or — for one that covers
-    /// everyone — what its four say together.
+    /// What a crew tells this device, in a word: On, Off or Some of the four.
+    /// A real crew also says how many riders it has.
     private func summary(_ crew: LiveAlerts.Crew) -> String {
-        if crew.real {
-            let n = crew.riders.count
-            return n == 1 ? "1 rider" : "\(n) riders"
-        }
         let f = alerts.flags(crew)
         let on = [f.going, f.started, f.ended, f.messages].filter { $0 }.count
-        if on == 0 { return "Off" }
-        if on == 4 { return "On" }
-        return "Some"
+        let says = on == 0 ? "Off" : on == 4 ? "On" : "Some"
+        guard crew.real else { return says }
+        let n = crew.riders.count
+        return (n == 1 ? "1 rider" : "\(n) riders") + " · " + says
     }
 }
 
@@ -174,7 +171,10 @@ private struct NearlyThere: View {
             }
         }
         .navigationTitle("Nearly there")
-        .onAppear { alerts.loadCrews() }
+        .onAppear {
+            alerts.loadCrews()
+            alerts.loadRiders()
+        }
     }
 }
 

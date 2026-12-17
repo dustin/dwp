@@ -38,6 +38,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import pro.downwind.wear.AppApi
 import pro.downwind.wear.Asks
 import pro.downwind.wear.Runs
@@ -168,7 +170,7 @@ object LiveAlerts {
             get() = if (virtual == "unregistered") {
                 "A rider who isn't linked, or is live under a made-up name."
             } else {
-                "Every rider we know who isn't in a crew of their own."
+                "Every rider we know, in a crew or not. A crew can add to this, never take away."
             }
     }
 
@@ -237,21 +239,42 @@ object LiveAlerts {
     val crews: StateFlow<List<Crew>> = crewsState.asStateFlow()
 
     /**
-     * Bumped for every crew request. Replies can come back out of order —
+     * Bumped for every change to a real crew. Replies can come back out of order —
      * flipping two toggles quickly sends two requests, and the first one's
      * answer arriving last would put the screen back to what it was while
      * dwp-api already holds the newer one. A reply is taken only while its
      * own number is still the newest.
      */
-    @Volatile private var crewSeq = 0
+    private val crewSeq = AtomicInteger(0)
+
+    /**
+     * The newest change to each crew, by crew id: a change that failed puts
+     * its own crew back unless a newer change to that same crew went out.
+     * Kept apart from [loadCrews], so a list asked for while a change was in
+     * flight (going back to the list, offline on a beach) can't stop that
+     * change from putting its toggle back when it fails.
+     */
+    private val crewLatest = ConcurrentHashMap<String, Int>()
+
+    /** Changes not answered yet: a list asked for meanwhile may predate them, so it isn't taken. */
+    private val crewsInFlight = AtomicInteger(0)
+
+    /** Bumped for every list asked for, so an older list can't replace a newer one. */
+    private val loadSeq = AtomicInteger(0)
 
     /** Why the last crew request didn't work, for the screen that asked to say. */
     private val crewNoteState = MutableStateFlow<String?>(null)
     val crewNote: StateFlow<String?> = crewNoteState.asStateFlow()
 
-    /** Riders to pick from for an ask: everyone across the crews, plus whoever is already asked about. */
+    /**
+     * Riders to pick from for an ask: every rider (runs/riders.csv, cached),
+     * everyone across the crews, and whoever is already asked about. An ask
+     * names its own rider, so it isn't limited to crews: a guest, or a rider
+     * in no crew, would otherwise have nobody to pick.
+     */
     val askChoices: List<String>
-        get() = (crewsState.value.flatMap { it.riders } + Asks.list.value.map { it.rider }).toSortedSet().toList()
+        get() = (ridersState.value + crewsState.value.flatMap { it.riders } + Asks.list.value.map { it.rider })
+            .toSortedSet().toList()
 
     private val store get() = ctx.getSharedPreferences("liveAlerts", Context.MODE_PRIVATE)
 
@@ -329,11 +352,13 @@ object LiveAlerts {
 
     /** Which crews this phone is in, and the two that cover everyone. */
     fun loadCrews() {
-        val seq = crewSeq + 1
-        crewSeq = seq
+        val seq = loadSeq.incrementAndGet()
+        val changes = crewSeq.get()
         scope.launch {
             val found = crewRequest(AppApi.app("crews")) { key -> buildJsonObject { put("key", key) } }
-            if (seq != crewSeq) return@launch // answered after a newer request went out
+            // answered after a newer list was asked for, or while a change to a
+            // crew went out or is still in flight: that change's answer wins
+            if (seq != loadSeq.get() || changes != crewSeq.get() || crewsInFlight.get() != 0) return@launch
             found?.let { keep(it) }
         }
     }
@@ -372,8 +397,9 @@ object LiveAlerts {
             // that goes back on its own. Only this crew is put back — a whole
             // list as it was would undo a change that did succeed.
             val before = flags(crew)
-            val seq = crewSeq + 1
-            crewSeq = seq
+            val seq = crewSeq.incrementAndGet()
+            crewLatest[crew.id] = seq
+            crewsInFlight.incrementAndGet()
             crewsState.value = crewsState.value.map { crewOf(it, crew.id, f) }
             scope.launch {
                 val after = crewRequest(AppApi.app("crews/flags")) { key ->
@@ -386,8 +412,15 @@ object LiveAlerts {
                         put("messages", f.messages)
                     }
                 }
-                if (seq != crewSeq) return@launch // an older reply, after a newer one went out
-                crewsState.value = after ?: crewsState.value.map { crewOf(it, crew.id, before) }
+                crewsInFlight.decrementAndGet()
+                if (after == null) {
+                    // Put this crew back, unless a newer change to it went out:
+                    // that one's answer says what it is.
+                    if (crewLatest[crew.id] == seq) keep(crewsState.value.map { crewOf(it, crew.id, before) })
+                    return@launch
+                }
+                if (seq != crewSeq.get()) return@launch // an older answer, after a newer change went out
+                keep(after)
                 // A crew may be the only thing this phone has on, so the next
                 // registration is due however the switches read.
                 refresh()
