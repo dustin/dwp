@@ -191,6 +191,14 @@ Data Layer instead of WatchConnectivity.
   stats from the rider's runs.csv with a link to their site, then
   the last 10 uploads with their state (waiting to send, waiting to import,
   importing, imported with the bot's report, failed with why).
+- Notifications (You → "Notifications"): a list of crews, each saying the
+  same four kinds — going, start, end and messages. The ones this device's
+  rider is in, then the two that cover everyone: "Any Registered User" and
+  "Unregistered users", both of which are this device's own switches. Each
+  opens what that crew says; a real crew's four are this rider's own in it,
+  saved to dwp-api (`POST /app/crews/flags`), and any crew that says notify
+  wins. Each rider is covered by exactly one of the two. Help requests and
+  "when they're nearly there" keep their own guards. A replay never notifies.
 - GPX upload: share a .gpx to the app ("Open in Downwind Pro"). Pick the
   foil and board (the linked rider's gear from their runs.csv, most recently
   used first and the default; "New…" for one never ridden) and upload. It's

@@ -84,6 +84,10 @@ sealed interface Screen {
     data class Rider(val rider: String, val session: String? = null) : Screen
     data object Editor : Screen
     data object RiderColors : Screen
+    /** The crews this phone's rider is in, then the two that cover everyone. */
+    data object Crews : Screen
+    /** What one crew says. */
+    data class Crew(val id: String) : Screen
 }
 
 /**
@@ -232,7 +236,12 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                 BackHandler { stack.removeAt(stack.lastIndex) }
                 val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
                 when (top) {
-                    Screen.You -> Framed("You", back) { YouScreen(open = { stack.add(Screen.Detail(it)) }, editScreen = { stack.add(Screen.Editor) }, editColors = { stack.add(Screen.RiderColors) }) }
+                    Screen.You -> Framed("You", back) {
+                        YouScreen(
+                            open = { stack.add(Screen.Detail(it)) }, editScreen = { stack.add(Screen.Editor) },
+                            editColors = { stack.add(Screen.RiderColors) }, openCrews = { stack.add(Screen.Crews) },
+                        )
+                    }
                     is Screen.Detail -> Framed("Upload", back) {
                         UploadDetail(top.id)
                     }
@@ -252,6 +261,11 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider, top.session) }
                     Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
                     Screen.RiderColors -> Framed("Rider colors", back) { RiderColorsScreen() }
+                    Screen.Crews -> Framed("Notifications", back) { CrewsScreen(open = { stack.add(Screen.Crew(it)) }) }
+                    is Screen.Crew -> {
+                        val crews by LiveAlerts.crews.collectAsState()
+                        Framed(crews.firstOrNull { it.id == top.id }?.name ?: "Notifications", back) { CrewNotifications(top.id) }
+                    }
                 }
             }
         }

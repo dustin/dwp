@@ -8,6 +8,8 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -15,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,34 +31,31 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pro.downwind.wear.Asks
 
-/** "Notify me" on the You page, like apps/apple/Phone/LiveAlertsView.swift. */
+/**
+ * "Notify me" on the You page, like apps/apple/Phone/LiveAlertsView.swift.
+ * Who hears what is a matter of crews now, so this card links to the list;
+ * the asks stay here, since they name their own rider rather than a crew.
+ */
 @Composable
-fun LiveAlertsCard() {
+fun LiveAlertsCard(openCrews: () -> Unit) {
     val context = LocalContext.current
-    val p by LiveAlerts.prefs.collectAsState()
     val denied by LiveAlerts.denied.collectAsState()
-    val riders by LiveAlerts.riders.collectAsState()
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { LiveAlerts.refresh() }
-    fun set(f: (LiveAlerts.Prefs) -> LiveAlerts.Prefs) {
-        val was = LiveAlerts.prefs.value.on
-        LiveAlerts.update(f)
-        // Ask only when a switch is turned on.
-        if (!was && LiveAlerts.prefs.value.on && Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-    Text("NOTIFY ME", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
-    Toggle("When someone says they're going", p.going) { v -> set { it.copy(going = v) } }
-    Toggle("When someone starts a run", p.started) { v -> set { it.copy(started = v) } }
-    Toggle("When they finish", p.ended) { v -> set { it.copy(ended = v) } }
-    // When they're nearly there (#75): a bell per rider, in a list that opens here.
-    var nearly by remember { mutableStateOf(false) }
+    val crews by LiveAlerts.crews.collectAsState()
     val list by Asks.list.collectAsState()
+    var nearly by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { LiveAlerts.loadCrews() }
     val asked = list.filter { it.every || it.day == Asks.today() }
+    Text("NOTIFY ME", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
     Row(
-        Modifier.fillMaxWidth().clickable { nearly = !nearly; if (nearly) LiveAlerts.loadRiders() }.padding(vertical = 12.dp),
+        Modifier.fillMaxWidth().clickable { openCrews() }.padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Crews and who they tell", fontSize = 15.sp, modifier = Modifier.weight(1f))
+        Text("${crews.count { it.real }} crews", fontSize = 15.sp, color = MaterialTheme.colorScheme.primary)
+    }
+    // When they're nearly there (#75): a bell per rider, in a list that opens here.
+    Row(
+        Modifier.fillMaxWidth().clickable { nearly = !nearly }.padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("When they're nearly there", fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -65,9 +65,7 @@ fun LiveAlertsCard() {
         )
     }
     if (nearly) {
-        val choices = (riders + list.map { it.rider }).toSortedSet().toList()
-        if (choices.isEmpty()) Text("Loading riders…", fontSize = 14.sp, color = Secondary)
-        choices.forEach { r ->
+        LiveAlerts.askChoices.forEach { r ->
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(r.replaceFirstChar { it.uppercase() }, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 asked.firstOrNull { it.rider == r }?.let {
@@ -81,24 +79,131 @@ fun LiveAlertsCard() {
             fontSize = 12.sp, color = Secondary, modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
         )
     }
-    if (p.follows) {
-        Toggle("Replays too", p.replays) { v -> set { it.copy(replays = v) } }
-        Toggle("Unknown riders too", p.guests) { v -> set { it.copy(guests = v) } }
+    if (denied) {
+        Text(
+            "Notifications are off for Downwind Pro. Turn them on in Settings.",
+            fontSize = 13.sp, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.clickable {
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                    )
+                }
+            },
+        )
     }
-    if (p.on) {
-        if (denied) {
-            Text(
-                "Notifications are off for Downwind Pro. Turn them on in Settings.",
-                fontSize = 13.sp, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clickable {
-                    runCatching {
-                        context.startActivity(
-                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                        )
-                    }
-                },
-            )
+}
+
+/**
+ * The crews this phone is shown: the ones its rider is in, then the two that
+ * cover everyone. An unlinked phone is in none, and dwp-api says so.
+ */
+@Composable
+fun CrewsScreen(open: (String) -> Unit) {
+    val crews by LiveAlerts.crews.collectAsState()
+    val note by LiveAlerts.crewNote.collectAsState()
+    LaunchedEffect(Unit) { LiveAlerts.loadCrews() }
+    Column(
+        Modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // An empty list is a failure, not an empty crew: say which.
+        if (crews.isEmpty()) {
+            Text(note ?: "Asking dwp-api which crews you're in…", fontSize = 14.sp, color = Secondary)
+        } else {
+            note?.let { Text(it, fontSize = 13.sp, color = Secondary) }
         }
+        crews.forEach { crew -> section(crew, open) }
+        HelpSwitch()
+    }
+}
+
+/**
+ * Urgent quick messages ("Need help") from any rider: on unless turned off, as
+ * on the iPhone. Here rather than inside a crew, since it isn't a crew's to
+ * say — and the only switch a phone that is in no crew has.
+ */
+@Composable
+private fun HelpSwitch() {
+    val p by LiveAlerts.prefs.collectAsState()
+    notificationSwitch("Help requests from any rider", p.help) { LiveAlerts.update { it.copy(help = !it.help) } }
+}
+
+/**
+ * A switch that asks for notification permission the first time anything of
+ * yours turns on: dwp-api can't tell anybody anything until it can.
+ */
+@Composable
+private fun notificationSwitch(label: String, on: Boolean, change: () -> Unit) {
+    val context = LocalContext.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { LiveAlerts.refresh() }
+    Toggle(label, on) {
+        val was = LiveAlerts.prefs.value.on
+        change()
+        if (!was && LiveAlerts.prefs.value.on && Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
+
+/** One crew: its name and what it is, opening what it says. */
+@Composable
+private fun section(crew: LiveAlerts.Crew, open: (String) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable { open(crew.id) }.padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(crew.name, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Text(summary(crew), fontSize = 14.sp, color = Secondary)
+    }
+}
+
+/**
+ * What a crew is, in a word or two: its roster, or — for one that covers
+ * everyone — what its four say together.
+ */
+private fun summary(crew: LiveAlerts.Crew): String {
+    if (crew.real) return if (crew.riders.size == 1) "1 rider" else "${crew.riders.size} riders"
+    val f = LiveAlerts.flags(crew)
+    val on = listOf(f.going, f.started, f.ended, f.messages).count { it }
+    return when {
+        on == 0 -> "Off"
+        on == 4 -> "On"
+        else -> "Some"
+    }
+}
+
+/**
+ * What one crew says. A real crew's four flags go to dwp-api; the two that
+ * cover everyone are this phone's own switches.
+ */
+@Composable
+fun CrewNotifications(id: String) {
+    val crews by LiveAlerts.crews.collectAsState()
+    val p by LiveAlerts.prefs.collectAsState()
+    val note by LiveAlerts.crewNote.collectAsState()
+    val crew = crews.firstOrNull { it.id == id }
+    if (crew == null) {
+        Text("That crew is gone.", fontSize = 15.sp, color = Secondary, modifier = Modifier.padding(16.dp))
+        return
+    }
+    val riders = crew.riders.joinToString(", ") { r -> r.replaceFirstChar { c -> c.uppercase() } }
+    // Read from and written to the one place, so a toggle doesn't snap back
+    // while a real crew's request is in flight. Collecting crews and prefs
+    // above is what recomposes this when either changes.
+    val current = LiveAlerts.flags(crew, p)
+    Column(
+        Modifier.fillMaxWidth().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        notificationSwitch("When someone says they're going", current.going) { LiveAlerts.setCrewFlags(crew, current.copy(going = it)) }
+        notificationSwitch("When someone starts a run", current.started) { LiveAlerts.setCrewFlags(crew, current.copy(started = it)) }
+        notificationSwitch("When they finish", current.ended) { LiveAlerts.setCrewFlags(crew, current.copy(ended = it)) }
+        notificationSwitch("Their messages from the water", current.messages) { LiveAlerts.setCrewFlags(crew, current.copy(messages = it)) }
+        Text(if (riders.isEmpty()) crew.standsFor else riders, fontSize = 12.sp, color = Secondary)
+        note?.let { Text(it, fontSize = 13.sp, color = Secondary) }
     }
 }
 

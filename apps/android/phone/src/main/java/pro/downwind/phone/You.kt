@@ -159,7 +159,7 @@ private fun Heading(text: String) = Text(text, fontSize = 13.sp, fontWeight = Fo
 
 /** The You page: who this device is, the rider's runs, the watch, then the last uploads. */
 @Composable
-fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> Unit) {
+fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> Unit, openCrews: () -> Unit) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
@@ -222,7 +222,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                 )
             }
         }
-        item { Panel { LiveAlertsCard() } }
+        item { Panel { LiveAlertsCard(openCrews) } }
         item { Panel { HealthCard() } }
         if (rider != null) item { Panel { HealthExtrasCard() } }
         item { Heading("UPLOADS") }

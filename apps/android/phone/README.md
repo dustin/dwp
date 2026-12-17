@@ -12,6 +12,17 @@ Compose (Material 3), dark like the watches. It needs Android 11 or later.
   your runs.csv with a link to your site, the watch, the Run screen editor,
   and the last 10 uploads with their state. Tap one for the bot's report,
   the run's page, or Try again.
+- Notifications (You → "Crews and who they tell"): a list of crews, each
+  saying the same four kinds — going, start, end and messages. The ones your
+  rider is in, then the two that cover everyone: "Any Registered User" and
+  "Unregistered users", both of which are this phone's own switches. Each
+  opens what that crew says; a real crew's four are your own in it, saved to
+  dwp-api (`POST /app/crews/flags`), and any crew that says notify wins. Each
+  rider is covered by exactly one of the two. "When they're nearly there"
+  stays on the You page, since an ask names its own rider rather than a crew.
+  A replay never notifies. Urgent help requests from any rider are a switch of
+  their own at the bottom of the crew list, on unless turned off — they aren't
+  any one crew's to say.
 - GPX upload: share or open a .gpx with Downwind Pro. Pick the foil and
   board (your gear, most recent first; "New…" for one never ridden) and
   Upload. It's accepted at once; sending, the import and the report happen

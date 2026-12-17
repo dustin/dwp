@@ -2,6 +2,7 @@ package pro.downwind.phone
 
 import android.annotation.SuppressLint
 import android.app.Notification
+import android.util.Log
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -31,8 +32,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.parseToJsonElement
 import kotlinx.serialization.json.put
 import pro.downwind.wear.AppApi
 import pro.downwind.wear.Asks
@@ -61,27 +65,107 @@ object LiveAlerts {
     private val API = AppApi.app("push")
     private const val RIDERS = "https://d2qwe1xndvncw9.cloudfront.net/runs/riders.csv"
     const val CHANNEL = "live"
+    /** What the crew requests log as, in logcat. */
+    private const val TAG = "LiveAlerts"
     const val EXTRA_RIDER = "liveRider"
     /** Phone → watch: one alert to show (the message's data, as JSON). */
     const val ALERT = "/dwp/alert"
     private const val TIMEOUT = 10_000
 
+    /** The four kinds a crew says something about. */
     @Serializable
-    data class Prefs(
+    data class Flags(
+        val going: Boolean = false,
         val started: Boolean = false,
         val ended: Boolean = false,
-        /** Replays (dwp-live-replay) notify too: off unless asked for. */
-        val replays: Boolean = false,
-        /** Unknown riders (devices not linked, live under a made-up name) notify too: off unless asked for. */
-        val guests: Boolean = false,
-        /** Riders saying they're going to a run (and moving or taking it back). */
-        val going: Boolean = false,
+        val messages: Boolean = false,
+    ) {
+        /** Anything on. */
+        val on: Boolean get() = going || started || ended || messages
+    }
+
+    @Serializable
+    data class Prefs(
+        /** "Any registered user": what this phone says for itself and for every rider known to it. */
+        val registered: Flags = Flags(),
+        /** "Unregistered users": the same four for a rider we don't know. */
+        val unregistered: Flags = Flags(),
+        /**
+         * Urgent quick messages ("Need help") from any rider: on unless turned
+         * off, as on the iPhone. It counts towards [on] because a phone with
+         * nothing else on still has something to register for — dwp-api sends
+         * help requests to whichever devices are registered.
+         */
+        val help: Boolean = true,
     ) {
         /** A switch is on. ("Nearly there" asks are the group's: Asks.) */
-        val on: Boolean get() = started || ended || going
+        val on: Boolean get() = registered.on || unregistered.on || help
         /** Following other riders (asks name their own rider). */
-        val follows: Boolean get() = started || ended || going
+        val follows: Boolean get() = registered.on || unregistered.on
     }
+
+    /**
+     * Settings as this phone saved them, which may be the shape it saved
+     * before [Prefs.registered] existed: the four at the top level, plus a
+     * `guests`. Those open all four of "unregistered users", so an upgrade
+     * doesn't quietly stop telling anybody.
+     */
+    private fun read(text: String): Prefs? =
+        runCatching { json.decodeFromString(Prefs.serializer(), text) }.getOrNull()
+            ?: runCatching {
+                val o = json.parseToJsonElement(text).jsonObject
+                val flat = Flags(o.on("going"), o.on("started"), o.on("ended"), o.on("messages"))
+                val guests = o.on("guests")
+                // An old file with no `help` meant the server's own default: on.
+                val help = if (o.containsKey("help")) o.on("help") else true
+                Prefs(registered = flat, unregistered = Flags(guests, guests, guests, guests), help = help)
+            }.getOrNull()
+
+    private fun JsonObject.on(key: String) = (this[key] as? JsonPrimitive)?.content == "true"
+
+    /**
+     * One crew as POST /app/crews shows it: the real ones and the two that
+     * cover everyone, each saying the same four kinds.
+     */
+    @Serializable
+    data class Crew(
+        val id: String,
+        val name: String,
+        val riders: List<String> = emptyList(),
+        /**
+         * Which of the two that cover everyone this is — "registered" or
+         * "unregistered" — or null for a real one. dwp-api says so, so this
+         * need not know the reserved ids.
+         */
+        val virtual: String? = null,
+        val going: Boolean? = null,
+        val started: Boolean? = null,
+        val ended: Boolean? = null,
+        val messages: Boolean? = null,
+    ) {
+        /** A set of riders this phone is in, as opposed to one that covers everyone. Only these are changed through POST /app/crews/flags. */
+        val real: Boolean get() = virtual == null
+
+        /** What this crew says, or null before the list arrives. */
+        val flags: Flags?
+            get() = if (going != null && started != null && ended != null && messages != null) {
+                Flags(going, started, ended, messages)
+            } else {
+                null
+            }
+
+        /** What a virtual crew stands for, for the screen to say. */
+        val standsFor: String
+            get() = if (virtual == "unregistered") {
+                "A rider who isn't linked, or is live under a made-up name."
+            } else {
+                "Every rider we know who isn't in a crew of their own."
+            }
+    }
+
+    /** What POST /app/crews answers: the crews, and what this phone keeps of them. */
+    @Serializable
+    private data class CrewList(val crews: List<Crew> = emptyList())
 
     /** Something to register for: a switch, or the group's asks. */
     private fun wanted(p: Prefs) = p.on || Asks.any
@@ -109,13 +193,29 @@ object LiveAlerts {
     private val ridersState = MutableStateFlow<List<String>>(emptyList())
     val riders: StateFlow<List<String>> = ridersState.asStateFlow()
 
+    /**
+     * The crews this phone is shown: its rider's, then the two that cover
+     * everyone. An unlinked phone is in none and dwp-api says so, so the list
+     * is left as it was.
+     */
+    private val crewsState = MutableStateFlow<List<Crew>>(emptyList())
+    val crews: StateFlow<List<Crew>> = crewsState.asStateFlow()
+
+    /** Why the last crew request didn't work, for the screen that asked to say. */
+    private val crewNoteState = MutableStateFlow<String?>(null)
+    val crewNote: StateFlow<String?> = crewNoteState.asStateFlow()
+
+    /** Riders to pick from for an ask: everyone across the crews, plus whoever is already asked about. */
+    val askChoices: List<String>
+        get() = (crewsState.value.flatMap { it.riders } + Asks.list.value.map { it.rider }).toSortedSet().toList()
+
     private val store get() = ctx.getSharedPreferences("liveAlerts", Context.MODE_PRIVATE)
 
     /** At app start: reads a few small prefs, nothing else. */
     fun init(context: Context) {
         ctx = context.applicationContext
         val s = store
-        prefsState.value = s.getString("prefs", null)?.let { runCatching { json.decodeFromString(Prefs.serializer(), it) }.getOrNull() } ?: Prefs()
+        prefsState.value = s.getString("prefs", null)?.let(::read) ?: Prefs()
         ridersState.value = s.getString("riders", null)?.split(",")?.filter { it.isNotEmpty() } ?: emptyList()
         Asks.init(ctx)
         Asks.onChange = { refresh() }
@@ -180,6 +280,91 @@ object LiveAlerts {
         }
     }
 
+    /** Which crews this phone is in, and the two that cover everyone. */
+    fun loadCrews() = scope.launch {
+        crewRequest(AppApi.app("crews")) { key -> buildJsonObject { put("key", key) } }
+            ?.let { crewsState.value = it }
+    }
+
+    /**
+     * What one crew says right now, which is where its toggles read from and
+     * write to: for a crew that covers everyone, this phone's own switches,
+     * which it owns; for a real one, dwp-api's.
+     */
+    fun flags(crew: Crew, p: Prefs = prefsState.value): Flags = when (crew.virtual) {
+        "registered" -> p.registered
+        "unregistered" -> p.unregistered
+        else -> crew.flags ?: Flags()
+    }
+
+    /**
+     * Change what one crew says. The two that cover everyone are this phone's
+     * own switches, so they change here and go with the next POST /app/push;
+     * a real crew's go to dwp-api, and change here at once too, so the toggle
+     * is right while the request is in flight. Refused for a crew the rider
+     * isn't in: a crew is made by hand, and this only changes what was already
+     * agreed.
+     */
+    fun setCrewFlags(crew: Crew, f: Flags) = when (crew.virtual) {
+        "registered" -> update { it.copy(registered = f) }
+        "unregistered" -> update { it.copy(unregistered = f) }
+        else -> {
+            // What it says now, to put back if dwp-api won't take the change: a
+            // switch left lit over a crew that still says no is worse than one
+            // that goes back on its own.
+            val before = crewsState.value
+            crewsState.value = before.map { crewOf(it.id, crew.id, f) }
+            scope.launch {
+                val after = crewRequest(AppApi.app("crews/flags")) { key ->
+                    buildJsonObject {
+                        put("key", key)
+                        put("crew", crew.id)
+                        put("going", f.going)
+                        put("started", f.started)
+                        put("ended", f.ended)
+                        put("messages", f.messages)
+                    }
+                }
+                crewsState.value = after ?: before
+            }
+        }
+    }
+
+    /** A real crew's flags, changed here at once: dwp-api's reply replaces them. */
+    private fun crewOf(crew: Crew, id: String, f: Flags) =
+        if (crew.id == id) crew.copy(going = f.going, started = f.started, ended = f.ended, messages = f.messages) else crew
+
+    /**
+     * POST a crew request to [url], signed with this phone's key. Answers with
+     * the crews, or null and says in [crewNote] what went wrong. Every way this
+     * can fail — no key, no network, a refusal, a route that isn't there, a
+     * reply that isn't a crew list — used to look the same: a list that stayed
+     * empty, a toggle that went back on its own, with nothing to say which.
+     */
+    private suspend fun crewRequest(url: String, body: (String) -> JsonObject): List<Crew>? {
+        val signer = Runs.get(ctx).signer() ?: return why("this phone has no key of its own yet")
+        val bytes = body(signer.publicKey).toString().toByteArray()
+        val r = Net.post(url, bytes, signer.sign(bytes), TIMEOUT) ?: return why("can't reach $url")
+        if (r.status != 200) return why("dwp-api said ${r.status}: ${r.body}")
+        val got = runCatching { json.decodeFromString(CrewList.serializer(), r.body) }.getOrNull()
+            ?: return why("dwp-api said 200, but not a crew list: ${r.body}")
+        crewNoteState.value = null
+        log("crews: ${got.crews.size}")
+        return got.crews
+    }
+
+    /** Say why a crew request didn't work, on the screen that asked for it. */
+    private suspend fun why(what: String): List<Crew>? {
+        crewNoteState.value = what
+        log(what)
+        return null
+    }
+
+    /** One line about what a crew request did, in logcat. */
+    private fun log(what: String) {
+        Log.d(TAG, what)
+    }
+
     private fun retryLater() {
         if (retry?.isActive == true) return
         retry = scope.launch {
@@ -205,12 +390,16 @@ object LiveAlerts {
                 put("platform", "fcm")
                 put("app", ctx.packageName)
                 put("token", want.token?.let { JsonPrimitive(it) } ?: JsonNull)
-                put("started", p.started)
-                put("ended", p.ended)
-                put("replays", p.replays)
-                put("guests", p.guests)
+                put("started", p.registered.started)
+                put("ended", p.registered.ended)
+                put("messages", p.registered.messages)
+                put("going", p.registered.going)
+                put("unregistered_started", p.unregistered.started)
+                put("unregistered_ended", p.unregistered.ended)
+                put("unregistered_messages", p.unregistered.messages)
+                put("unregistered_going", p.unregistered.going)
+                put("help", p.help)
                 put("ask", Asks.changesJson(changes))
-                put("going", p.going)
             }.toString().toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT)
             when (r?.status) {

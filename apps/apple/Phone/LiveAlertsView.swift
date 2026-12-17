@@ -12,17 +12,34 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Notification management, its own page opened from the You page.
+/// Notification management, its own page opened from the You page. A list of
+/// crews — the ones this device's rider is in, then the two that cover
+/// everyone — each opening what that crew says. All three say the same four
+/// kinds; the two virtual ones are this device's own switches, which
+/// POST /app/push carries. Only a real crew is changed through
+/// POST /app/crews/flags.
 struct NotificationsView: View {
     @ObservedObject private var alerts = LiveAlerts.shared
 
     var body: some View {
         List {
+            Section("Crews") {
+                ForEach(alerts.crews) { crew in
+                    NavigationLink {
+                        CrewNotifications(id: crew.id)
+                    } label: {
+                        LabeledContent(crew.name, value: summary(crew))
+                    }
+                }
+                if alerts.crews.isEmpty {
+                    // An empty list is a failure, not an empty crew: say which.
+                    Text(alerts.crewNote ?? "Asking dwp-api which crews you're in…")
+                        .font(.footnote).foregroundStyle(.secondary)
+                } else if let note = alerts.crewNote {
+                    Text(note).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
             Section {
-                Toggle("When someone says they're going", isOn: $alerts.prefs.going)
-                Toggle("When someone starts a run", isOn: $alerts.prefs.started)
-                Toggle("When they finish", isOn: $alerts.prefs.ended)
-                Toggle("Their messages from the water", isOn: $alerts.prefs.messages)
                 NavigationLink {
                     NearlyThere()
                 } label: {
@@ -30,12 +47,13 @@ struct NotificationsView: View {
                     LabeledContent("When they're nearly there",
                                    value: asked.isEmpty ? "Nobody" : asked.map(\.rider.capitalized).joined(separator: ", "))
                 }
-                if alerts.prefs.follows {
-                    Toggle("Replays too", isOn: $alerts.prefs.replays)
-                    Toggle("Unknown riders too", isOn: $alerts.prefs.guests)
-                }
                 Toggle("Help requests from any rider", isOn: $alerts.prefs.help)
-                if alerts.prefs.on {
+            }
+            Section {
+                // Shown whether or not anything is on: this is where a phone
+                // that isn't getting anywhere says why, and "everything is off"
+                // is exactly when that matters.
+                if !alerts.status.isEmpty {
                     Text("This phone: \(alerts.status)").font(.footnote).foregroundStyle(.secondary)
                 }
                 if alerts.denied && alerts.prefs.on {
@@ -49,6 +67,86 @@ struct NotificationsView: View {
             }
         }
         .navigationTitle("Notifications")
+        .onAppear { alerts.loadCrews() }
+    }
+
+    /// What a crew is, in a word or two: its roster, or — for one that covers
+    /// everyone — what its four say together.
+    private func summary(_ crew: LiveAlerts.Crew) -> String {
+        if crew.real {
+            let n = crew.riders.count
+            return n == 1 ? "1 rider" : "\(n) riders"
+        }
+        let f = alerts.flags(crew)
+        let on = [f.going, f.started, f.ended, f.messages].filter { $0 }.count
+        if on == 0 { return "Off" }
+        if on == 4 { return "On" }
+        return "Some"
+    }
+}
+
+/// What one crew says: the four kinds, as this device's rider wants them in
+/// it. A real crew's go to dwp-api; the two that cover everyone are this
+/// device's own switches.
+struct CrewNotifications: View {
+    @ObservedObject private var alerts = LiveAlerts.shared
+    /// Which crew, by id. Not the crew itself: a `Crew` is a value, so a copy
+    /// handed in here would keep the flags it was opened with and every toggle
+    /// on this page would snap back. Looked up instead, so the page follows
+    /// `alerts.crews` as it is patched and as dwp-api answers.
+    let id: String
+
+    private var crew: LiveAlerts.Crew? {
+        alerts.crews.first { $0.id == id }
+    }
+
+    var body: some View {
+        if let crew {
+            flags(crew)
+        } else {
+            Text("That crew is gone.").foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private func flags(_ crew: LiveAlerts.Crew) -> some View {
+        List {
+            Section {
+                Toggle("When someone says they're going", isOn: toggle(crew, \.going))
+                Toggle("When someone starts a run", isOn: toggle(crew, \.started))
+                Toggle("When they finish", isOn: toggle(crew, \.ended))
+                Toggle("Their messages from the water", isOn: toggle(crew, \.messages))
+            } header: {
+                Text(crew.name)
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(roster(crew))
+                    if let note = alerts.crewNote {
+                        Text(note).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .navigationTitle(crew.name)
+    }
+
+    /// The crew's riders, or what a virtual crew stands for when it has none.
+    private func roster(_ crew: LiveAlerts.Crew) -> String {
+        let names = crew.riders.map(\.capitalized).joined(separator: ", ")
+        return names.isEmpty ? crew.standsFor : names
+    }
+
+    /// One toggle: this kind, read and written back with the rest as they are.
+    /// Both come from alerts.flags, so a toggle doesn't snap back.
+    private func toggle(_ crew: LiveAlerts.Crew,
+                        _ kind: WritableKeyPath<LiveAlerts.Flags, Bool>) -> Binding<Bool> {
+        Binding(
+            get: { alerts.flags(crew)[keyPath: kind] },
+            set: { v in
+                var f = alerts.flags(crew)
+                f[keyPath: kind] = v
+                alerts.setCrewFlags(crew, f)
+            })
     }
 }
 
@@ -59,7 +157,7 @@ private struct NearlyThere: View {
     var body: some View {
         List {
             Section {
-                ForEach(choices, id: \.self) { r in
+                ForEach(alerts.askChoices, id: \.self) { r in
                     HStack {
                         Text(r.capitalized)
                         Spacer()
@@ -76,10 +174,8 @@ private struct NearlyThere: View {
             }
         }
         .navigationTitle("Nearly there")
-        .onAppear { alerts.loadRiders() }
+        .onAppear { alerts.loadCrews() }
     }
-
-    private var choices: [String] { Array(Set(alerts.riders + alerts.prefs.asks.map(\.rider))).sorted() }
 }
 
 /// The bell on a rider (live map cards, Nearly there): blue once asked;

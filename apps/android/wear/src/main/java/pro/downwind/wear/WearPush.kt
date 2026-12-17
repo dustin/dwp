@@ -105,8 +105,6 @@ object WearPush {
                 put("ended", false)
                 put("messages", false)
                 put("help", false)
-                put("replays", false)
-                put("guests", false)
                 put("going", false)
                 put("ask", Asks.changesJson(changes))
             }.toString().toByteArray()
