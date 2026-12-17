@@ -25,7 +25,7 @@ jobs:
         run: |
           cabal update
           cabal build all --dry-run
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ steps.setup.outputs.cabal-store }}
           key: cabal-${{ runner.os }}-${{ steps.setup.outputs.ghc-version }}-${{ hashFiles('api/dist-newstyle/cache/plan.json') }}
