@@ -16,7 +16,7 @@ import           API.Crews       (CrewRow (..), CrewSet (..), CrewView (..), Fla
                                   MemberRow (..), crewViews)
 import           API.Types       (Device (..), Notify (..), Rider (..))
 import           Data.Text       (Text)
-import           Store.Db        (Conn, col, execute, query, queryOne, toField)
+import           Store.Db        (Conn, changes, col, execute, query, queryOne, toField)
 import           Store.Events    (riderOf)
 
 -- | Every crew, by its id and its name.
@@ -61,14 +61,23 @@ setCrewFlags c who cs = riderOf c who >>= \case
   Nothing -> pure (refuse notLinked)
   Just r -> do
     mine <- memberRows c
-    if any (\m -> m.crew == cs.setCrew && m.rider == r) mine
-      then do
+    -- The membership is looked for as the uuid it is, so a crew whose id is
+    -- written in a form that parses but doesn't print back the same way would
+    -- be found here and missed by the UPDATE below, which compares the text
+    -- the column holds. 'changes' says which happened: an UPDATE that matched
+    -- no row is not a change, and answering with a list that looks like it took
+    -- is how that went unheard.
+    if not (any (\m -> m.crew == cs.setCrew && m.rider == r) mine)
+      then pure (refuse "not in that crew")
+      else do
         let f = cs.setFlags
         execute c "UPDATE crew_members SET going = ?, started = ?, ended = ?, messages = ? WHERE crew = ? AND rider = ?"
           [ toField f.fGoing, toField f.fStarted, toField f.fEnded, toField f.fMessages
           , toField cs.setCrew, toField r ]
-        pure <$> views c who r
-      else pure (refuse "not in that crew")
+        n <- changes c
+        if n == 0
+          then pure (refuse "that crew's membership isn't where its id says it is")
+          else pure <$> views c who r
 
 -- | The list both routes answer with: the crews, every membership, and what
 -- the device says of its own two.
