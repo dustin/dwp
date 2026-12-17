@@ -384,11 +384,11 @@ def spectrum(rows):
 
 
 def buoy_detail(site, label, where, swell, parts, spec, now):
-    """buoy() plus where it is, its kJ over the last KJ_HOURS ([[stamp,
-    kJ]]) and its latest spectrum: one entry of buoys.json."""
+    """buoy() plus where it is, its kJ over the last KJ_HOURS ([{stamp,
+    kJ}]) and its latest spectrum: one entry of buoys.json."""
     out = buoy(site, label, swell, parts, now)
     out["where"] = where
-    out["kjHistory"] = [[hst(t), round(k)] for t, k in sorted(_kj_by_time(parts).items())
+    out["kjHistory"] = [{"stamp": hst(t), "kj": round(k)} for t, k in sorted(_kj_by_time(parts).items())
                         if now - t <= KJ_HOURS * HOUR]
     out["spectrum"] = spectrum(spec)
     return out

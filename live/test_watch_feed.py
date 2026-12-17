@@ -67,7 +67,7 @@ class BuoyTest(unittest.TestCase):
         d = watch_feed.buoy_detail("waimea", "Waimea Bay", "off Oʻahu", self.swell, self.parts, self.spec, NOW)
         self.assertEqual(d["spectrum"]["stamp"], "2026-12-17T11:00:00-10:00")
         self.assertEqual(d["spectrum"]["bins"], [[0.07, 2.5, 312], [0.1, 0.75, 330]])
-        self.assertEqual([k for _, k in d["kjHistory"]], [3364, 2300, 2172])
+        self.assertEqual([h["kj"] for h in d["kjHistory"]], [3364, 2300, 2172])
         self.assertEqual(d["where"], "off Oʻahu")
 
     def test_build_writes_buoys_file(self):
