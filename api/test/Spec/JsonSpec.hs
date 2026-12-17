@@ -23,8 +23,9 @@ import           API.Uploads       (UploadReq (..), UploadRow (..),
                                     UploadState (..), UploadView (..),
                                     finalReport, parseUpload, retryGap, stuckFor,
                                     uploadId)
-import           Data.Aeson        (Object, Value (..), object, toJSON, toJSONList,
-                                    (.=))
+import           Data.Aeson        (Object, Value (..), encode, object, toJSON,
+                                    toJSONList, (.=))
+import qualified Data.ByteString.Lazy as BL
 import qualified Data.Aeson.Key    as K
 import qualified Data.Aeson.KeyMap as KM
 import           Data.Either       (isRight)
@@ -32,6 +33,8 @@ import           Data.Maybe        (fromMaybe)
 import           Data.Scientific   (scientific)
 import           Data.Text         (Text)
 import qualified Data.Text         as T
+import qualified Data.Text.Encoding  as TE
+import qualified Data.Text.IO        as TIO
 import           Data.Time         (NominalDiffTime, UTCTime (..), fromGregorian)
 import           Data.UUID         (fromText)
 import           Test.Hspec
@@ -50,6 +53,10 @@ uuid t = CrewId (fromMaybe (error ("not a uuid: " <> T.unpack t)) (fromText t))
 -- | The crew the crew tests are about.
 maui :: CrewId
 maui = uuid "11111111-1111-1111-1111-111111111111"
+
+-- | A real crew's id, as the golden wire bytes have it.
+sufferin :: CrewId
+sufferin = uuid "6f1c1d2e-3a4b-4c5d-8e9f-0a1b2c3d4e5f"
 
 spec :: Spec
 spec = do
@@ -171,6 +178,19 @@ spec = do
       crewViews (Rider "dustin") (Flags Ignore Notify Ignore Notify) (Flags Notify Ignore Notify Ignore) [] []
         `shouldBe` [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = Flags Ignore Notify Ignore Notify}
                    , CrewView {cvId = unregisteredCrew, cvName = "Unregistered users", cvRiders = [], cvFlags = Flags Notify Ignore Notify Ignore} ]
+
+    -- The bytes both apps are written against, kept as a file so the two
+    -- sides have one thing to disagree about. It is the reply /app/crews
+    -- gave a real phone on 2026-12-16, and the iPhone test in
+    -- apps/apple/PhoneUITests/CrewTests.swift parses this same file: a crew
+    -- that reads "notify" on one side and "off" on the other is the bug this
+    -- exists to catch, and it went unheard for a whole afternoon.
+    it "sends the bytes both apps are written against" do
+      bytes <- T.strip <$> TIO.readFile "test/golden/crews.json"
+      let cs = [CrewRow {crew = sufferin, name = "Sufferin USA"}]
+          ms = [ MemberRow {crew = sufferin, rider = Rider r, going = Notify, started = Ignore, ended = Ignore, messages = Ignore}
+               | r <- ["apphia", "dustin", "jeff", "mariegrace", "walter"] ]
+      TE.decodeUtf8 (BL.toStrict (encode (crewViews (Rider "dustin") mempty mempty cs ms))) `shouldBe` bytes
 
     it "shows a crew the rider is in, with its roster and its flags" do
       let cs = [CrewRow {crew = maui, name = "Maui"}]
