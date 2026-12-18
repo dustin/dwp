@@ -18,6 +18,16 @@ jobs:
         working-directory: ./apps/apple
     steps:
       - uses: actions/checkout@v7
+      - name: Newest Xcode
+        # The watch app uses watchOS 27 APIs (heart rate zones), which the
+        # runner's default Xcode may not have yet.
+        working-directory: .
+        run: |
+          ls -d /Applications/Xcode*.app
+          x=$(ls -d /Applications/Xcode_*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$x"
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i watch || true
       - name: Package tests
         working-directory: ./apps/apple/DwpFeed
         run: swift test
