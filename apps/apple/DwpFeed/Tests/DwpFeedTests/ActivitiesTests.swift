@@ -48,10 +48,10 @@ final class ActivitiesTests: XCTestCase {
         let g = GearList.from(csv: gearCSV)
         XCTAssertEqual(g.items.count, 5)  // "unspecified" isn't gear
         XCTAssertEqual(g.items.first?.name, "Duotone 5m")
-        XCTAssertEqual(g.names(kind: "foil", for: "wing"), ["ART 999"])  // gear for wings only
+        XCTAssertEqual(g.names(kind: "foil", for: "wing"), ["ART 999", "Orca 685"])  // a wing's first, then all
         XCTAssertEqual(g.names(kind: "foil", for: "sup_foil"), ["Orca 685", "ART 999"])
         XCTAssertEqual(g.names(kind: "board", for: "sup_foil"), ["Gator 95"])  // retired left out
-        XCTAssertEqual(g.names(kind: "board", for: "wing"), ["Gator 95"])  // none for wings yet: all
+        XCTAssertEqual(g.names(kind: "board", for: "wing"), ["Gator 95"])  // none ridden for wings: all
         XCTAssertTrue(GearList.from(csv: "").isEmpty)
     }
 

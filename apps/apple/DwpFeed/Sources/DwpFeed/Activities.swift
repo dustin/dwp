@@ -151,15 +151,13 @@ public struct GearList: Codable, Sendable, Equatable {
         return GearList(items: items(gear.foils, "foil") + items(gear.boards, "board"))
     }
 
-    /// The names of kind to offer for activity: the gear that goes with it
-    /// (gear.csv's activities; dwp #117), most recent first. Gear for one
-    /// activity stays out of another's list (downwind boards aren't SUPs),
-    /// unless none of that kind goes with it yet: then all of the kind.
-    /// Retired gear is left out.
+    /// The names of kind to offer for activity: every piece of that kind
+    /// that isn't retired, what's been ridden for the activity first (most
+    /// recent first), then the rest.
     public func names(kind: String, for activity: String) -> [String] {
         let mine = items.filter { $0.kind == kind && !$0.retired }
         let used = mine.filter { $0.activities.contains(activity) }
-        return (used.isEmpty ? mine : used).map(\.name)
+        return (used + mine.filter { !$0.activities.contains(activity) }).map(\.name)
     }
 }
 
