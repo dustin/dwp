@@ -114,5 +114,6 @@ export function windShort(a, g, d) {
   if (a == null || g == null) {
     return null;
   }
-  return `${a.toFixed(0)}g${g.toFixed(0)} kn${d == null ? '' : ` ${d.toFixed(0)}°`}`;
+  // Rounded, then wrapped: 359.7° reads 0°, not 360°.
+  return `${a.toFixed(0)}g${g.toFixed(0)} kn${d == null ? '' : ` ${Math.round(d) % 360}°`}`;
 }

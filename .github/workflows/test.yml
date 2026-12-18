@@ -57,6 +57,10 @@ jobs:
       - name: Test runs filter
         run: node tests/data-test.mjs
 
+      # wind-at.js's interpolation (dwp #115): the wind at a run point.
+      - name: Test wind along a run
+        run: node tests/wind-at-test.mjs
+
       # Cache the Playwright browser download, keyed on the installed
       # Playwright version so a version bump fetches matching browsers.
       - name: Get Playwright version

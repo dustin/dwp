@@ -9,7 +9,7 @@
 // imports under plain node (unlike tests/data-test.mjs's shimmed imports).
 
 import assert from 'node:assert';
-import { windAt, windSampler, MAX_WIND_GAP_MS } from '../lib/components/wind-at.js';
+import { windAt, windSampler, MAX_WIND_GAP_MS, HELD_EXACT_MS } from '../lib/components/wind-at.js';
 
 const t = min => new Date(Date.UTC(2026, 11, 10, 12, 0, 0) + min * 60_000);
 
@@ -70,8 +70,20 @@ test('past either end: the nearest reading, or nothing', () => {
   assert.equal(w.approx, false, 'a single reading is not an interpolation');
   assert.equal(windAt(wind, t(-MAX_WIND_GAP_MS / 60_000 - 1)), null);
   assert.equal(windAt(wind, t(5 + MAX_WIND_GAP_MS / 60_000 + 1)), null);
-  // Just inside, it holds.
-  assert.equal(windAt(wind, t(5 + MAX_WIND_GAP_MS / 60_000 - 1)).wavg, 20);
+  // Just inside, it holds, but that far from the reading it's a guess.
+  const held = windAt(wind, t(5 + MAX_WIND_GAP_MS / 60_000 - 1));
+  assert.equal(held.wavg, 20);
+  assert.equal(held.approx, true, 'held from 29 minutes away is marked ≈');
+  assert.equal(windAt(wind, t(5 + HELD_EXACT_MS / 60_000)).approx, false, 'one interval away still counts as read');
+});
+
+test('a moment that is not a time gives nothing', () => {
+  assert.equal(windAt(wind, undefined), null);
+  assert.equal(windAt(wind, new Date(NaN)), null);
+});
+
+test('the result is the readings, not the row', () => {
+  assert.deepEqual(Object.keys(windAt(wind, t(0))).sort(), ['approx', 'wavg', 'wdir', 'wgust', 'wlull']);
 });
 
 test('a reading missing a value leaves it missing', () => {
@@ -87,17 +99,34 @@ test('the sampler closes over the series', () => {
   assert.equal(windSampler([])(t(0)), null);
 });
 
-test('two rows pinned to the same timestamp', () => {
-  // fetchWind's inRange clones the last reading before it and pins it to the
-  // run start, so the run's first two rows can share a ts. Whichever one the
-  // bisect lands on, the answer has to be a reading and not a NaN.
-  const dup = [reading(0, 10, 0), reading(0, 30, 90), reading(5, 20, 0)];
-  const at = windAt(dup, t(0));
-  assert.equal(at.wavg, 30, 'the last row pinned to that instant');
-  assert.equal(at.approx, false);
-  const mid = windAt(dup, t(2.5));
-  assert.equal(mid.wavg, 25);
-  assert.equal(mid.approx, true);
+// fetchWind's inRange pins its first row to the run start and keeps the
+// real reading time in `at` (data.js). The run here starts at minute 0.
+const pinned = (row, at) => ({...row, at: t(at), ts: t(0)});
+
+test('a pinned reading counts from when it was really read', () => {
+  // Read two minutes before the run, pinned to its start.
+  const w = [pinned(reading(-2, 10, 0), -2), reading(3, 20, 0)];
+  const at0 = windAt(w, t(0));
+  assert.equal(at0.wavg, 14, 'two fifths of the way from minute -2 to 3');
+  assert.equal(at0.approx, true, 'not a reading at the start, though it is stamped there');
+});
+
+test('a stale reading pinned to the start is not wind at the start', () => {
+  // The station was down for three hours before the run.
+  const w = [pinned(reading(-180, 10, 0), -180), reading(20, 20, 0)];
+  assert.equal(windAt(w, t(0)), null, 'a three-hour hole stays a hole');
+  assert.equal(windAt(w, t(20)).wavg, 20);
+  // Only the pinned reading, and it's from long before: nothing.
+  assert.equal(windAt([pinned(reading(-180, 10, 0), -180)], t(0)), null);
+});
+
+test('the first in-run reading pinned back to the start', () => {
+  // No reading before the run; the first one, at minute 2, is pinned back.
+  const w = [pinned(reading(2, 10, 0), 2), reading(7, 20, 0)];
+  assert.equal(windAt(w, t(0)).wavg, 10, 'held from two minutes away');
+  assert.equal(windAt(w, t(0)).approx, false);
+  assert.equal(windAt(w, t(2)).approx, false, 'a real reading at minute 2');
+  assert.equal(windAt(w, t(4.5)).wavg, 15);
 });
 
 console.log(`\n${cases} cases passed`);

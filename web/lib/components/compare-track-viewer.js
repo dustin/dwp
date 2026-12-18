@@ -272,8 +272,8 @@ export function compareTrackViewer(
       // Past the end of a rider's track the cursor stays on its last point.
       const done = sameClock && elapsed > points[points.length - 1].elapsed + 5000 ? ' · finished' : '';
       // The wind at this rider's own moment (dwp #115), ≈ when interpolated.
-      // d.ts rather than the scrubbed clock: it's this run's timestamp, and
-      // winds[i] is clipped to this run's window.
+      // d.ts rather than the scrubbed clock: it's this run's timestamp. On
+      // the together page the one shared wind covers every rider's window.
       const w = windNow[i]?.(d.ts);
       const windText = w && fmt.windShort(w.wavg, w.wgust, w.wdir);
       return html`<span style=${`color: ${colors[i]}`}>${who}<b>${d.speed == null ? '–' : d.speed.toFixed(1)}</b> km/h

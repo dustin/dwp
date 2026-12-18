@@ -339,16 +339,22 @@ function inRange(meta, allRows) {
 
   // Clone the first row before pinning it to the run start: rows are
   // references into allRows, so mutating in place would corrupt the
-  // cached day data for other callers.
+  // cached day data for other callers. `at` keeps when it was really read,
+  // for anything that has to know how old the pinned reading is
+  // (wind-at.js, dwp #115): the reading before the run can be hours old
+  // when the station was down.
   if (lastBefore) {
-    return [{ ...lastBefore, ts: meta.ts }, ...inRange];
+    return [{ ...lastBefore, ts: meta.ts, at: lastBefore.ts }, ...inRange];
   }
   if (inRange.length === 0) {
     return [];
   }
   const [first, ...rest] = inRange;
-  return [{ ...first, ts: meta.ts }, ...rest];
+  return [{ ...first, ts: meta.ts, at: first.ts }, ...rest];
 }
+
+// A wind CSV field: an empty one is a missing value, not 0 (which +'' is).
+const windNum = v => (v == null || v === '' ? null : +v);
 
 export async function fetchWind(meta) {
   let site = undefined;
@@ -366,10 +372,10 @@ export async function fetchWind(meta) {
     .csv(runDataURL, row => ({
       ...row,
       ts: new Date(row.ts),
-      wavg: +row.wavg,
-      wdir: +row.wdir,
-      wgust: +row.wgust,
-      wlull: +row.wlull,
+      wavg: windNum(row.wavg),
+      wdir: windNum(row.wdir),
+      wgust: windNum(row.wgust),
+      wlull: windNum(row.wlull),
     }))
     .catch(err => [])
     .then(allRows => inRange(meta, allRows));
