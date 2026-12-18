@@ -44,6 +44,30 @@ CREATE TABLE riders(
   max_hr INTEGER -- their max heart rate for heart rate zones (bot !maxhr); null = worked out from their runs (db/dwp_publish.py riders_sql)
 );
 
+-- What riders do on the water (dwp #92/#98), published as
+-- runs/activities.csv for the site, the bot and the apps. Adding one is an
+-- insert. health is the Health workout word run_health.activity uses
+-- (paddle, surf, water, sail). Whether an activity rides a foil is
+-- activity_kinds having the 'foil' kind, not a column of its own.
+CREATE TABLE activities(
+  slug VARCHAR PRIMARY KEY, -- e.g. 'sup_foil'; what dwlist.activity holds
+  "name" VARCHAR, -- as the site shows it, e.g. 'SUP foil'
+  health VARCHAR
+);
+
+-- The kinds of gear there are (dwp #99's gear model builds on these).
+CREATE TABLE gear_kinds(
+  kind VARCHAR PRIMARY KEY, -- e.g. 'board', 'foil', 'wing'
+  "name" VARCHAR
+);
+
+-- Which gear kinds each activity takes (e.g. sup_foil: board + foil).
+CREATE TABLE activity_kinds(
+  activity VARCHAR, -- activities.slug
+  kind VARCHAR,     -- gear_kinds.kind
+  PRIMARY KEY (activity, kind)
+);
+
 CREATE TABLE dwlist(
   id UUID,
   rider VARCHAR, -- whose run this is: the subdomain, e.g. 'dustin'
@@ -59,7 +83,8 @@ CREATE TABLE dwlist(
   description VARCHAR,
   wind_speed_kn DOUBLE,
   wind_direction VARCHAR,
-  sport VARCHAR,
+  activity VARCHAR, -- what was ridden: an activities.slug, e.g. 'sup_foil'
+  downwind BOOLEAN, -- whether it was a downwinder; only downwinds count toward stats (dwp #98)
   feeling BIGINT,
   training_type BIGINT,
   board VARCHAR,

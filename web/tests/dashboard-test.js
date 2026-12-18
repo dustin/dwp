@@ -28,7 +28,9 @@ async function requiredLinks() {
   if (!res.ok) throw new Error(`${RUNS_CSV}: ${res.status}`);
   const rows = csvParse(await res.text());
   const recent = rows
-    .filter(r => r.id)
+    // Downwind runs only: a run that wasn't a downwinder has no run page
+    // (dwp #98), so its link would 404.
+    .filter(r => r.id && r.downwind !== 'false')
     .sort((a, b) => Number(b.ts) - Number(a.ts))
     .slice(0, RECENT_RUNS)
     .map(r => `${BASE_URL}/run.html?id=${r.id}`);

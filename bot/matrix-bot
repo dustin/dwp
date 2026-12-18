@@ -17,7 +17,9 @@ from the room each time) can act for any rider and publish:
     If the import fails, the file is kept for a day: "!retry" runs it
     again with the same caption, "!retry 585" with another foil.
     A room admin can import someone else's run by naming the rider first
-    in the caption: "walter 585", or just "walter".
+    in the caption: "walter 585", or just "walter". The caption can name
+    the activity too, after the rider: "wing 585" (an activities table
+    slug; add-run reads the GPX's <type> when the caption doesn't).
   * "!import [rider] <url> [foil] [board <board>]" downloads a zip of GPX
     files (like the Waterspeed export on the hub's waterspeed page), or
     one GPX, from an http(s) URL and imports every GPX as that rider's
@@ -31,9 +33,11 @@ from the room each time) can act for any rider and publish:
     "!sync" syncs every rider, and "!sync walter" just Walter.
     The bot also syncs every rider by itself at 16:00, 18:00 and 23:00
     Hawaii time, telling rooms with "runs" on about any new runs.
-  * "!last" summarizes the sender's latest run, "!last walter" Walter's.
-    Imports reply with the same summary, plus any records the run set
-    (bot/achievements.mjs, the web's achievements as JSON).
+  * "!last" summarizes the sender's latest downwind run, "!last walter"
+    Walter's (a run that wasn't a downwinder is listed on the site but
+    never counted, dwp #98). Imports reply with the same summary, plus
+    any records the run set (bot/achievements.mjs, the web's
+    achievements as JSON).
   * "!foil 585" changes the foil on the sender's latest run (matched like
     add-run's, or "new <full name>"), then re-exports. A room admin
     can name a rider first: "!foil walter orca 685"; anyone can give one of
@@ -41,6 +45,11 @@ from the room each time) can act for any rider and publish:
     the same for the board, matched the same way. A .gpx caption can
     name the board after the foil: "585 board gator" (or just
     "board gator", for the foil from that beach).
+  * "!activity wing" records the activity on the sender's latest run (an
+    activities table slug: sup_foil, prone, wing, parawing, kite,
+    foildrive, sup), then re-exports; "!downwind yes" (or "no") says
+    whether it was a downwinder. A run link or (room admins) a rider
+    works as with !foil.
   * "!glitch" drops the top-speed reading of the sender's latest run as a
     GPS glitch and recomputes its top speed; again drops the next one.
     "!glitch <run link>" does that run, "!glitch walter" Walter's latest
@@ -152,7 +161,7 @@ import live_runs  # noqa: E402
 import phone_uploads  # noqa: E402
 import app_exports  # noqa: E402
 from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
-from run_edits import GEAR, TRIM_AT, delete_run, glitch, resolve_gear, set_gear, split, trim, unsplit  # noqa: E402
+from run_edits import GEAR, TRIM_AT, delete_run, glitch, resolve_gear, set_activity, set_downwind, set_gear, split, trim, unsplit  # noqa: E402
 from diag import diag  # noqa: E402
 from importing import SYNC_LOCK, announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
 
@@ -192,6 +201,8 @@ HELP_RIDER = [
     ("!foil 585", "change your latest run's foil"),
     ("!foil <run link> 585", "change that run's foil (the same for !board)"),
     ("!board gator", "change your latest run's board (\"new <full name>\" for a new one)"),
+    ("!activity wing", "change your latest run's activity (an activities table slug)"),
+    ("!downwind no", "say your latest run wasn't a downwinder: it's listed, but not counted"),
     ("!glitch", "drop your latest run's top-speed reading as a GPS glitch (again for the next one)"),
     ("!glitch <run link>", "the same for that run; add undo to put its readings back"),
     ("!diag", "how your latest run was recorded: GPS gaps, Health workouts around it, the app's log"),
@@ -226,7 +237,7 @@ HELP_ADMIN = [
 ]
 # Commands only riders (riders.matrix) can run; anyone else gets a 🚫.
 USERS_EVERY = 300  # seconds between reads of riders.matrix
-RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!glitch", "!diag", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr"}
+RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!activity", "!downwind", "!glitch", "!diag", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr"}
 # The apps' people (bot/app_people.py), room admins only. Full names only,
 # not in COMMANDS, so short forms like !l (last) and !p (publish) still work.
 PEOPLE_COMMANDS = {"!people", *app_people.ACTIONS}
@@ -258,7 +269,7 @@ HELP_ROOMS = [
 ]
 # Any unambiguous start of a command works, since long commands are a pain
 # to type on a phone: "!c chart" is "!conditions chart", "!l" is "!last".
-COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "glitch", "diag", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export", "maxhr"]
+COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "activity", "downwind", "glitch", "diag", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export", "maxhr"]
 ROOM_SETTINGS = {"alerts": "run alerts", "sources": "data source alerts",
                  "runs": "new runs from scheduled syncs", "pinned": "pinned conditions",
                  "live": "riders starting and ending a run with live tracking"}
@@ -1479,6 +1490,12 @@ class Bot:
                     self.mx.notice(room, "Only room admins can import someone else's runs.",
                                    reply_to=eid)
                     return
+            # The caption can name the activity after the rider: "wing 585".
+            activity = ""
+            first = foil.split()[:1]
+            if first and first[0].lower() in self.activities():
+                activity = first[0].lower()
+                foil = foil[len(first[0]):].strip()
             fd, path = tempfile.mkstemp(suffix=".gpx", dir=self.tmp)
             try:
                 with os.fdopen(fd, "wb") as fh:
@@ -1489,9 +1506,9 @@ class Bot:
             if (room, sender) in self.pending:  # a newer file replaces one still waiting
                 os.unlink(self.pending.pop((room, sender))[1])
             if foil and FOIL.match(foil):
-                self.attempt(room, sender, eid, path, foil, whose)
+                self.attempt(room, sender, eid, path, foil, whose, activity)
             else:
-                self.pending[room, sender] = (eid, path, time.time(), None, whose)
+                self.pending[room, sender] = (eid, path, time.time(), None, whose, activity)
                 self.mx.notice(room, "Which foil? (e.g. 585, or - for your last "
                                      "one from that beach)", reply_to=eid)
             return
@@ -1530,7 +1547,9 @@ class Bot:
                                reply_to=eid)
         elif text.startswith("!last"):
             who = text.split()[1:2] or [rider]
-            r = latest(who[0]) if RIDER.fullmatch(who[0]) else None
+            # The latest downwind run: a run that wasn't a downwinder is
+            # listed on the site but never counted (dwp #98).
+            r = latest(who[0], downwind=True) if RIDER.fullmatch(who[0]) else None
             if r:
                 body, html = summary(r, who[0])
                 self.mx.notice(room, body, reply_to=eid, html=html)
@@ -1560,6 +1579,45 @@ class Bot:
                 self.mx.notice(room, "!foil takes a foil, like !foil 585 "
                                      "(or !foil walter orca 685, or a run's link first)",
                                reply_to=eid)
+        elif text.startswith("!activity"):
+            words = text.split()[1:]
+            target, dwid = rider, None
+            if words and (RUN_ID.search(words[0]) or words[0] in self.riders()):
+                target, dwid = self.run_target(words, rider)
+                if target is None:
+                    self.mx.notice(room, "No such run.", reply_to=eid)
+                    return
+                if target != rider and not self.room_admin(room, sender):
+                    self.mx.notice(room, "You can only change your own runs.",
+                                   reply_to=eid)
+                    return
+            if len(words) == 1:
+                set_activity(self.mx, room, eid, target, words[0], dwid)
+            else:
+                self.mx.notice(room, "!activity takes an activity, like !activity wing "
+                                     "(or !activity walter wing, or a run's link first)",
+                               reply_to=eid)
+        elif text.startswith("!downwind"):
+            words = text.split()[1:]
+            target, dwid = rider, None
+            if words and (RUN_ID.search(words[0]) or words[0] in self.riders()):
+                target, dwid = self.run_target(words, rider)
+                if target is None:
+                    self.mx.notice(room, "No such run.", reply_to=eid)
+                    return
+                if target != rider and not self.room_admin(room, sender):
+                    self.mx.notice(room, "You can only change your own runs.",
+                                   reply_to=eid)
+                    return
+            downwind = {"yes": True, "no": False}.get(words[-1].lower()) if words else None
+            if downwind is not None:
+                words = words[:-1]
+            if downwind is None or words:
+                self.mx.notice(room, "!downwind takes yes or no, like !downwind no "
+                                     "(or !downwind walter no, or a run's link first)",
+                               reply_to=eid)
+            else:
+                set_downwind(self.mx, room, eid, target, downwind, dwid)
         elif text.startswith("!diag"):
             words = text.split()[1:]
             target, dwid = self.run_target(words, rider)
@@ -1733,9 +1791,9 @@ class Bot:
             body, html = help_text(sections)
             self.mx.notice(room, body, reply_to=eid, html=html)
         elif (room, sender) in self.pending and FOIL.match(text):
-            gpx_eid, path, at, _, whose = self.pending.pop((room, sender))
+            gpx_eid, path, at, _, whose, activity = self.pending.pop((room, sender))
             if time.time() - at < PENDING_TTL:
-                self.attempt(room, sender, gpx_eid, path, text, whose)
+                self.attempt(room, sender, gpx_eid, path, text, whose, activity)
             else:
                 os.unlink(path)
         elif text.startswith("!retry"):
@@ -1747,12 +1805,12 @@ class Bot:
                 self.mx.notice(room, "There's no GPX of yours waiting. Send it again.",
                                reply_to=eid)
                 return
-            gpx_eid, path, _, tried, whose = p
+            gpx_eid, path, _, tried, whose, activity = p
             foil = text[len("!retry"):].strip() or tried
             if foil:
-                self.attempt(room, sender, gpx_eid, path, foil, whose)
+                self.attempt(room, sender, gpx_eid, path, foil, whose, activity)
             else:
-                self.pending[room, sender] = (gpx_eid, path, time.time(), None, whose)
+                self.pending[room, sender] = (gpx_eid, path, time.time(), None, whose, activity)
                 self.mx.notice(room, "Which foil? (e.g. 585, or - for your last "
                                      "one from that beach)", reply_to=eid)
 
@@ -1926,12 +1984,16 @@ class Bot:
         """Every rider: the riders table, the one list of riders."""
         return {row["rider"] for row in query("select rider from riders")}
 
-    def attempt(self, room, sender, eid, path, foil, rider):
+    def activities(self):
+        """Every activity slug: the activities table (dwp #98)."""
+        return {row["slug"] for row in query("select slug from activities")}
+
+    def attempt(self, room, sender, eid, path, foil, rider, activity=""):
         """Import; if that fails, the file waits for another foil or !retry."""
-        if import_gpx(self.mx, room, eid, path, foil, rider):
+        if import_gpx(self.mx, room, eid, path, foil, rider, activity):
             os.unlink(path)
         else:
-            self.pending[room, sender] = (eid, path, time.time(), foil, rider)
+            self.pending[room, sender] = (eid, path, time.time(), foil, rider, activity)
 
     def max_hr(self, room, eid, whose, value, own):
         """!maxhr: show whose max heart rate for the web's heart rate zones,

@@ -157,7 +157,7 @@ def gpx_start(run):
         title = f"{run['name']} ({title})"
     when = datetime.fromtimestamp(run["ts"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return (GPX_HEAD + f"  <metadata><name>{escape(title)}</name><time>{when}</time></metadata>\n"
-            f"  <trk><name>{escape(title)}</name><type>{escape(run.get('sport') or 'foil')}</type><trkseg>\n")
+            f"  <trk><name>{escape(title)}</name><type>{escape(run.get('activity') or 'foil')}</type><trkseg>\n")
 
 
 GPX_END = "  </trkseg></trk>\n</gpx>\n"
@@ -225,7 +225,9 @@ def _text(binary):
 
 
 def summary(db, rider):
-    """The README's numbers."""
+    """The README's numbers: downwind runs only (dwp #98) -- a run that
+    wasn't a downwinder is in the zip's runs.csv and GPX files, but doesn't
+    count toward the stats."""
     one = local(db, """
         select count(*) as runs, min(date)::varchar as first, max(date)::varchar as last,
                sum(distance_km) as km, sum(distance_on_foil) / 1000 as foil_km,
@@ -233,21 +235,21 @@ def summary(db, rider):
                max(max_speed_kmh) as top_kmh, max(max_speed_1k) as best_km_kmh,
                max(longest_segment_distance) / 1000 as longest_flight_km,
                avg(avg_foiling_hr) as avg_foiling_hr
-        from runs""")[0]
+        from runs where downwind""")[0]
     one["points"] = local(db, "select count(*) as n from trackpoints")[0]["n"]
     one["app_events"] = local(db, "select count(*) as n from app_events")[0]["n"]
     years = local(db, """
         select year(date) as year, count(*) as runs, sum(distance_km) as km,
                sum(distance_on_foil) / 1000 as foil_km
-        from runs group by 1 order by 1""")
+        from runs where downwind group by 1 order by 1""")
     gear = {k: local(db, f"""
         select coalesce({k}, 'unknown') as name, count(*) as runs, sum(distance_km) as km,
                min(date)::varchar as first, max(date)::varchar as last
-        from runs group by 1 order by runs desc, name""") for k in ("foil", "board")}
+        from runs where downwind group by 1 order by runs desc, name""") for k in ("foil", "board")}
     ends = local(db, """
         select coalesce(start_beach, 'Unknown') as start, coalesce(end_beach, 'Unknown') as finish,
                count(*) as runs, sum(distance_km) as km
-        from runs group by 1, 2 order by runs desc, start, finish limit 25""")
+        from runs where downwind group by 1, 2 order by runs desc, start, finish limit 25""")
     return one, years, gear, ends
 
 
@@ -395,8 +397,8 @@ def export(rider, out, workdir=None):
     try:
         db = os.path.join(os.path.abspath(tmp), f"{rider}.duckdb")
         server_copy(rider, db)
-        runs = local(db, "select id::varchar as id, ts, name, sport, start_beach, end_beach, start_region"
-                         " from runs order by ts")
+        runs = local(db, "select id::varchar as id, ts, name, activity, downwind, start_beach, end_beach,"
+                         " start_region from runs order by ts")
         if not runs:
             raise ExportError(f"{rider} has no runs")
         names = local(db, "select name from rider")

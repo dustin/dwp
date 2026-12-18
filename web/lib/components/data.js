@@ -52,14 +52,20 @@ const landDist = m => m != null && m <= MAX_LAND_DIST ? m : null;
 export const UNKNOWN_BEACH = 'Unknown';
 export const UNKNOWN_REGION = 'Elsewhere';
 
-export async function fetchMeta(f) {
+// The rider's runs, downwind ones only by default (dwp #98): a run that
+// wasn't a downwinder is listed on the runs table but never counted, so
+// it stays out of everything else, experience included. { all: true }
+// keeps every run, for the runs table. Older runs.csv files have no
+// downwind column at all, and every run in them is a downwind, so a
+// missing column counts.
+export async function fetchMeta(f, { all = false } = {}) {
   var normalizeFoil = function (fn) {
     return fn.replace(/\s+\d+\.\d+ cm2/, '');
   };
   return f()
     .csv({ typed: true })
     .then(data => addExperience(
-      data.map(d => {
+      (all ? data : data.filter(d => d.downwind !== false)).map(d => {
         const ts = new Date(d.ts * 1000);
         return {
           ...d,
@@ -138,6 +144,25 @@ export function fetchRiders() {
 
 // The riders with runs who take part in `flag`, e.g. ridersWith('hub').
 export const ridersWith = flag => fetchRiders().then(rs => rs.filter(r => r[flag] && r.runs !== 0));
+
+// What riders do on the water (the activities table, db/schema.sql),
+// published as runs/activities.csv by db/publish: slug, name, health (the
+// Health workout word the apps record), kinds (the gear kinds it takes,
+// comma separated). Whether an activity rides a foil is kinds having
+// 'foil'. Empty until the file is out, so pages fall back to the slug.
+let activitiesP = null;
+export function fetchActivities() {
+  activitiesP ??= d3.csv(`https://${DATAHOST}/runs/activities.csv`, d3.autoType)
+    // Nobody when it can't be read, so pages still draw.
+    .catch(() => [])
+    .then(rows => rows.map(r => ({
+      slug: r.slug,
+      name: r.name || r.slug,
+      health: r.health || null,
+      kinds: (r.kinds || '').split(',').filter(Boolean),
+    })));
+  return activitiesP;
+}
 
 // Each rider's files live under runs/rider=<rider>/ on the CDN (see
 // db/publish): runs.csv, crashes.csv and run_buoy.csv beside the

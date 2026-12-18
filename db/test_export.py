@@ -30,7 +30,8 @@ class ExportTest(unittest.TestCase):
                                               3: "gpx/2025/20251102-1400-run.gpx"})
 
     def test_gpx_is_well_formed(self):
-        run = {"ts": T, "start_beach": "Maliko", "end_beach": "Kanahā & co", "name": None, "sport": None}
+        run = {"ts": T, "start_beach": "Maliko", "end_beach": "Kanahā & co", "name": None,
+               "activity": "sup_foil", "downwind": True}
         doc = ex.gpx_start(run) + ex.trkpt(T + 0.25, 20.9, -156.3, 120) + ex.trkpt(T + 1, 20.9, -156.3, None) + ex.GPX_END
         root = ET.fromstring(doc.encode())
         ns = {"g": "http://www.topografix.com/GPX/1/1"}
@@ -39,6 +40,8 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(pts[0].find("g:time", ns).text, "2025-11-03T00:00:00.250Z")
         self.assertEqual(pts[1].find("g:time", ns).text, "2025-11-03T00:00:01Z")
         self.assertEqual(root.find(".//g:trk/g:name", ns).text, "Maliko → Kanahā & co")
+        # The run's activity, so re-importing reads it back (dwp #98).
+        self.assertEqual(root.find(".//g:trk/g:type", ns).text, "sup_foil")
 
     def test_readme_is_html(self):
         from datetime import datetime
@@ -67,6 +70,51 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(got, [["gpx", "id", "ts", "foil", "name", "tags"],
                                ["gpx/a.gpx", "1", str(T), "ART 999", "", '["a"]'],
                                ["", "2", str(T + 60), "Orca, 685", "x", "[]"]])
+
+    def test_non_downwind_run_listed_but_not_counted(self):
+        # A wing run that wasn't a downwinder (dwp #98): runs.csv and the
+        # GPX files carry every run, the README's numbers only the
+        # downwinds.
+        import csv
+        rows = [{"id": 1, "ts": T, "foil": "ART 999", "name": None, "tags": [],
+                 "activity": "sup_foil", "downwind": True},
+                {"id": 2, "ts": T + 60, "foil": None, "name": "wing", "tags": [],
+                 "activity": "wing", "downwind": False}]
+        real, ex.local = ex.local, lambda db, sql: rows
+        try:
+            got = list(csv.reader(ex.runs_csv("db", {"1": "gpx/a.gpx", "2": "gpx/b.gpx"},
+                                              {"1", "2"}).splitlines()))
+        finally:
+            ex.local = real
+        self.assertEqual([r[1] for r in got[1:]], ["1", "2"])  # both runs are listed
+        self.assertEqual(got[0][-2:], ["activity", "downwind"])
+        self.assertEqual(got[2][-2:], ["wing", "False"])
+
+        seen = []
+
+        def fake(db, sql):
+            seen.append(sql)
+            if "from trackpoints" in sql:
+                return [{"n": 0}]
+            if "from app_events" in sql:
+                return [{"n": 0}]
+            if "order by runs desc" in sql:
+                return []  # gear and ends
+            if "group by 1 order by 1" in sql:
+                return []  # years
+            return [{"runs": 0, "first": None, "last": None, "km": 0, "foil_km": 0,
+                     "hours": 0, "foil_hours": 0, "top_kmh": None, "best_km_kmh": None,
+                     "longest_flight_km": None, "avg_foiling_hr": None}]
+
+        real, ex.local = ex.local, fake
+        try:
+            ex.summary("db", "dustin")
+        finally:
+            ex.local = real
+        stats = [s for s in seen if "from runs" in s]
+        self.assertEqual(len(stats), 5)  # the totals, the years, each gear, the ends
+        for s in stats:
+            self.assertIn("where downwind", s)
 
 
 if __name__ == "__main__":

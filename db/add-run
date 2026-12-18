@@ -8,7 +8,14 @@
 Filters the GPX with gpxconvert/gpx_filter.py, runs import.sql against
 the database with DWP_FOIL set to the second argument and DWP_CSV to the
 filtered CSV, then runs publish (unless --no-publish).  Leave the foil out to reuse the
-one from the rider's latest run that started at the same beach.
+one from the rider's latest run of the same activity that started at the
+same beach.
+
+What was ridden is the activity: --activity names one (an activities
+table slug), or the GPX's <type> when it names one -- the apps write
+"sup", which is a SUP foil downwind.  Everything else is a SUP foil
+downwind too, unless --not-downwind says it wasn't a downwinder; only
+downwinds count toward stats (dwp #98).
 
 import.sql resolves DWP_FOIL to the one known foil it names (688 means
 F4 Hammerhead 688), and fails the import if it names none or several.
@@ -26,6 +33,7 @@ rclone.
 """
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -49,6 +57,20 @@ def die(msg):
     sys.exit(1)
 
 
+def activity_slugs():
+    """The activities table's slugs, or () when the database has no
+    activities table yet (before db/migrate-activity.sql)."""
+    try:
+        r = subprocess.run(["duckdb", "--init", "quack-init.sql", "-json"],
+                           cwd=DWP_DB_DIR, input="use dwp;\nselect slug from activities;",
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            return ()
+        return tuple(row["slug"] for row in json.loads(r.stdout or "[]"))
+    except Exception:
+        return ()
+
+
 def run(cmd, cwd=None, env=None, input=None):
     print("+ " + " ".join(cmd), file=sys.stderr)
     r = subprocess.run(cmd, cwd=cwd, env=env, input=input, text=True)
@@ -67,9 +89,15 @@ def main(argv=None):
                     help="the foil is new: record its name exactly as given")
     ap.add_argument("--rider", default="dustin",
                     help="whose run this is (default: dustin)")
-    ap.add_argument("--board", help="board to record (default: the rider's latest)")
+    ap.add_argument("--board", help="board to record (default: the rider's latest of the same activity)")
     ap.add_argument("--no-foil", action="store_true", help="record no foil, to set later")
     ap.add_argument("--no-board", action="store_true", help="record no board, to set later")
+    ap.add_argument("--activity", default="",
+                    help="what was ridden, an activities table slug (default: the "
+                         "GPX's <type> when it names one, else sup_foil)")
+    ap.add_argument("--not-downwind", action="store_true",
+                    help="the run wasn't a downwinder: list it, but don't count it "
+                         "toward stats (default: downwind)")
     ap.add_argument("--no-publish", action="store_true",
                     help="only import; run ./publish yourself afterwards "
                          "(for importing many files)")
@@ -104,11 +132,23 @@ def main(argv=None):
                 die(f"the file can't be imported: {e}")
             die(f"the filter broke: {e}")
         t1 = time.monotonic()
+        # The activity: --activity wins; else the GPX's <type> when it names
+        # a known slug ("sup" is the apps' word for a SUP foil downwind);
+        # else nothing, and import.sql defaults to sup_foil. A <type> that
+        # names no activity ("Stand Up Paddling", a Strava type) is
+        # ignored. Read after the filter, so a file that can't be parsed
+        # fails the way it always did (dwp #84).
+        activity = args.activity
+        if not activity:
+            t = (gpx_filter.gpx_type(args.gpx) or "").lower()
+            if t and (t == "sup" or t in activity_slugs()):
+                activity = t
         # import.sql reads these with getenv(); import_sql fills them in.
         env = dict(os.environ, DWP_CSV=csv_path, DWP_GPX=args.gpx, DWP_FOIL=args.foil,
                    DWP_RIDER=args.rider, DWP_BOARD=args.board or "",
                    DWP_NEW_FOIL="1" if args.new_foil else "",
-                   DWP_NO_FOIL="1" if args.no_foil else "", DWP_NO_BOARD="1" if args.no_board else "")
+                   DWP_NO_FOIL="1" if args.no_foil else "", DWP_NO_BOARD="1" if args.no_board else "",
+                   DWP_ACTIVITY=activity, DWP_DOWNWIND="0" if args.not_downwind else "1")
         sql = dwp_publish.import_sql(env)
         if args.echo:
             sql = sql.replace("use dwp;", ".echo on\nuse dwp;", 1)

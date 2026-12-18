@@ -18,7 +18,7 @@ import {renderCrashes} from "./components/crash-map.js";
 import * as fmt from "./components/formatters.js";
 import * as hst from "./components/hst.js";
 import * as tl from "./components/timeline.js";
-import {fetchMeta, riderFile, dryLimit, onePaddleUpLimit, runDataURL} from "./components/data.js";
+import {fetchMeta, fetchActivities, riderFile, dryLimit, onePaddleUpLimit, runDataURL} from "./components/data.js";
 import {beachList, beachColorScale, beachColorNamed as beachColorBy} from "./components/beaches.js";
 import {regionList, regionColorScale} from "./components/regions.js";
 import {foilColorScale, boardColorScale} from "./components/foils.js";
@@ -29,6 +29,9 @@ import {computeAchievements} from "./components/achievements.js";
 import {lazy, lazyResize} from "./components/lazy.js";
 import {prefetchPage} from "./components/prefetch.js";
 
+// Downwind runs only: everything on this page counts those alone (dwp
+// #98). A run that wasn't a downwinder is listed in the All Runs table
+// below, with its activity, and counts in nothing.
 const runCsv = await fetchMeta(() => riderFile('runs.csv'));
 
 const latestRun = runCsv[runCsv.findIndex(d => d.ts === d3.max(runCsv, d => d.ts))];
@@ -813,10 +816,21 @@ beach's arc, it'll highlight the places I've gone from that beach.
 
 ## All Runs
 
-Click through to view details.
+Every run, downwind or not, newest first, with what was ridden. Click
+through to view details (a run that wasn't a downwinder has no run page:
+it's listed here, and counts nowhere).
+
+```js
+const allRuns = await fetchMeta(() => riderFile('runs.csv'), {all: true});
+const activityNames = new Map((await fetchActivities()).map(a => [a.slug, a.name]));
+const tableRuns = allRuns.map(d => ({
+  ...d,
+  activity_name: d.activity ? (activityNames.get(d.activity) || d.activity) : null
+}));
+```
 
 <div class="card">${
-lazy(() => responsiveRunsTable(Inputs, htl, beachColor, runCsv.sort((a, b) => b.ts - a.ts), {
+lazy(() => responsiveRunsTable(Inputs, htl, beachColor, tableRuns.sort((a, b) => b.ts - a.ts), {
     columns: [
       "date",
       "linkedDate",
@@ -829,8 +843,9 @@ lazy(() => responsiveRunsTable(Inputs, htl, beachColor, runCsv.sort((a, b) => b.
       "max_speed_1k",
       "wind_data",
       "paddle_up_count",
-      "foil"
+      "foil",
+      "activity_name"
     ],
-    linkHref: d => `/run.html?id=${d.id}`
+    linkHref: d => d.downwind === false ? null : `/run.html?id=${d.id}`
   }), {height: 500})
 }</div>

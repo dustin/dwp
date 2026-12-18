@@ -1,6 +1,6 @@
 """matrix-bot's changes to a run already in the database: !foil and !board,
-!glitch, !trim, !split / !unsplit and !delete. Each is one transaction,
-then a publish.
+!activity and !downwind, !glitch, !trim, !split / !unsplit and !delete.
+Each is one transaction, then a publish.
 
 Only the Python standard library, like db/.
 """
@@ -76,6 +76,57 @@ def set_gear(mx, room, event_id, rider, kind, name, dwid=None):
         return
     text, html = summary(latest(rider, r["id"]), rider)
     was = r.get(kind) or "none"
+    mx.notice(room, f"✅ {kind} was {was}\n{text}", reply_to=event_id,
+              html=f"✅ {kind} was {escape(was)}<br>{html}")
+
+
+def set_activity(mx, room, event_id, rider, slug, dwid=None):
+    """Record the activity (an activities table slug, dwp #98) on run dwid,
+    else the rider's latest run, then re-export."""
+    r = latest(rider, dwid)
+    if not r:
+        mx.notice(room, f"No runs for {rider}.", reply_to=event_id)
+        return
+    slug = slug.strip().lower()
+    known = [row["slug"] for row in query("select slug from activities order by slug")]
+    if slug not in known:
+        mx.notice(room, f"🤔 no activity '{slug}'. The activities are: {', '.join(known)}.",
+                  reply_to=event_id)
+        return
+    _changed(mx, room, event_id, rider, r,
+             f"update dwlist set activity = {sql_str(slug)} where id = {sql_str(r['id'])};",
+             "activity", r.get("activity") or "none")
+
+
+def set_downwind(mx, room, event_id, rider, downwind, dwid=None):
+    """Say whether run dwid (else the rider's latest run) was a downwinder,
+    then re-export: only downwinds count toward stats."""
+    r = latest(rider, dwid)
+    if not r:
+        mx.notice(room, f"No runs for {rider}.", reply_to=event_id)
+        return
+    _changed(mx, room, event_id, rider, r,
+             f"update dwlist set downwind = {'true' if downwind else 'false'}"
+             f" where id = {sql_str(r['id'])};",
+             "downwind", "downwind" if r.get("downwind") else "not a downwind")
+
+
+def _changed(mx, room, event_id, rider, r, change, kind, was):
+    """One dwlist update, then a publish and the run's new summary: the
+    tail of !activity and !downwind, as set_gear is of !foil and !board."""
+    mx.react(room, event_id, "👀")
+    sql = f"use dwp; begin; {change} commit;"
+    ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
+    if ok:
+        try:
+            dwp_publish.run()
+        except dwp_publish.PublishError as e:
+            ok, out = False, str(e)
+    if not ok:
+        mx.notice(room, f"❌ couldn't change the {kind}:\n{tail(out)}", reply_to=event_id,
+                  html=f"❌ couldn't change the {kind}:<pre><code>{escape(tail(out))}</code></pre>")
+        return
+    text, html = summary(latest(rider, r["id"]), rider)
     mx.notice(room, f"✅ {kind} was {was}\n{text}", reply_to=event_id,
               html=f"✅ {kind} was {escape(was)}<br>{html}")
 

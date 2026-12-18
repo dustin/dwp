@@ -28,6 +28,7 @@ import urllib.request
 RUN_COLUMNS = """\
 rider varchar, id varchar, date date, time time, start_beach varchar, end_beach varchar,
 region varchar, board varchar, foil varchar, foil_confidence varchar,
+activity varchar, downwind boolean,
 name varchar, description varchar, distance_km double,
 distance_on_foil double, duration_sec double, duration_on_foil double,
 avg_speed_kmh double, max_speed_1k double, avg_foiling_hr double,
@@ -60,7 +61,7 @@ ends as (select dwid, arg_min(lat, ts) as lat0, arg_min(lon, ts) as lon0,
                 arg_max(lat, ts) as lat1, arg_max(lon, ts) as lon1
          from dws where dwid in (select id from r) group by dwid)
 select rider, id::varchar as id, date, time, start_beach, end_beach, region, board,
-       foil, foil_confidence, name, description, distance_km,
+       foil, foil_confidence, activity, downwind, name, description, distance_km,
        distance_on_foil, duration_sec, duration_on_foil, avg_speed_kmh,
        max_speed_1k, avg_foiling_hr, max_hr, paddle_up_count, """
     + island_sql("e.lat0", "e.lon0") + " as start_island, "
@@ -76,6 +77,7 @@ from dwlist a join dwlist b
   on b.rider <> a.rider and b.start_pos = a.start_pos
  and b.ts < a.ts + a.duration_sec and a.ts < b.ts + b.duration_sec
 where a.rider in ({riders}) and b.rider in ({riders})
+  and a.downwind and b.downwind
   and least(a.ts + a.duration_sec, b.ts + b.duration_sec) - greatest(a.ts, b.ts) >= 600"""
 
 # Fields a change may set, and the values each may take (None: any text).
@@ -103,6 +105,11 @@ and "runs with anyone" is len(with_riders) > 0.
 
 Filter runs by rider for a question about one rider ("my longest run":
 where rider = '{me}').
+
+activity is what was ridden (an activities table slug, usually sup_foil)
+and downwind says whether the run was a downwinder. Only downwinds count:
+add "and downwind" to any count, total, record or average a question asks
+for, unless it asks about runs that weren't downwinds.
 
 distance_km is km, distance_on_foil METRES (divide by 1000 for km),
 duration_* seconds, speeds km/h (max_speed_1k is the fastest 1 km),

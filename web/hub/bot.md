@@ -81,6 +81,9 @@ Attach a `.gpx` file in the room with the foil as its caption:
 - `585`: import it as your run on foil 585.
 - `585 board gator`: the same, on board gator. Without a board, it uses your
   latest run's board.
+- `wing 585`: the same, on the wing activity. The first word is an activity
+  (sup_foil, prone, wing, parawing, kite, foildrive, sup) when it names one;
+  otherwise the GPX's own type decides, and a SUP foil downwind is the default.
 - No caption: the bot asks which foil. Answer with the foil, or `-` for the last
   one you rode from that beach.
 - `new Axis Spitfire 1180`: a foil nobody has ridden yet, by its full name.
@@ -111,11 +114,13 @@ site) first to work on another one.
 
 | Command | What it does |
 | --- | --- |
-| `!last` | Your latest run: from → to, when, km and time on foil, foiling speed, best km, heart rate, dry or not, foil and board, and a link |
-| `!last walter` | Someone else's latest run |
+| `!last` | Your latest downwind run: from → to, when, km and time on foil, foiling speed, best km, heart rate, dry or not, foil and board, and a link |
+| `!last walter` | Someone else's latest downwind run |
 | `!foil 585` | Change your latest run's foil |
 | `!foil <run link> 585` | Change that run's foil |
 | `!board gator` | Change your latest run's board (`new <full name>` for a new one) |
+| `!activity wing` | Change your latest run's activity (an activities slug; a wing downwinder is `wing` with downwind yes) |
+| `!downwind no` | Say your latest run wasn't a downwinder: the site lists it, but nothing counts it |
 | `!glitch` | Drop your latest run's top speed as a GPS glitch; again drops the next highest |
 | `!glitch <run link> undo` | Put that run's readings back |
 | `!diag` | How your latest run was recorded: its GPS gaps, the workouts Apple Health had around it, and what the app saw |

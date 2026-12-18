@@ -15,7 +15,8 @@ const HEADERS = {
   max_speed_1k: 'Fastest km Pace',
   wind_data: 'Wind (kts)',
   paddle_up_count: 'Paddle Ups',
-  foil: 'Foil'
+  foil: 'Foil',
+  activity_name: 'Activity'
 };
 
 export function runsTableOptions(beachColor, htl, { columns, linkHref }) {
@@ -28,7 +29,11 @@ export function runsTableOptions(beachColor, htl, { columns, linkHref }) {
         format[c] = fmt.date;
         break;
       case 'linkedDate':
-        format[c] = d => htl.html`<a href="${linkHref(d)}">${fmt.time(d.date)}</a>`;
+        // linkHref may be null for a run with no run page (one that
+        // wasn't a downwinder, dwp #98): plain text then.
+        format[c] = d => linkHref(d)
+          ? htl.html`<a href="${linkHref(d)}">${fmt.time(d.date)}</a>`
+          : fmt.time(d.date);
         break;
       case 'distance_on_foil':
         format[c] = d => (d / 1000).toFixed(2);
@@ -81,14 +86,14 @@ const STYLE = `
 }
 .runs-count { font-size: 0.8rem; color: var(--theme-foreground-muted); margin-bottom: 0.3rem; }
 .runs-cards { display: flex; flex-direction: column; }
-.runs-narrow a.run-card {
+.runs-narrow .run-card {
   display: block;
   padding: 0.6rem 0.2rem;
   border-top: solid 1px var(--theme-foreground-faintest);
   color: var(--theme-foreground);
   text-decoration: none;
 }
-.runs-narrow a.run-card:first-child { border-top: none; }
+.runs-narrow .run-card:first-child { border-top: none; }
 .runs-narrow a.run-card:active { background: var(--theme-foreground-faintest); }
 .run-card-top { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
 .run-card-when { font-weight: 600; color: var(--theme-foreground-focus); white-space: nowrap; }
@@ -123,11 +128,13 @@ const CARD_STATS = {
   wind_data: d => (d.wind_data?.avg_avg && d.wind_data?.gust_max ? fmt.wind(d.wind_data.avg_avg, d.wind_data.gust_max, d.wind_data.avg_dir) : null),
   paddle_up_count: d => (d.paddle_up_count == null ? null : `${d.paddle_up_count} paddle up${d.paddle_up_count == 1 ? '' : 's'}`),
   region: d => d.region,
-  foil: d => d.foil
+  foil: d => d.foil,
+  activity_name: d => d.activity_name
 };
 
 function searchText(d) {
-  return [fmt.date(d.date), dayStamp(d.date), d.region, d.start_beach, d.end_beach, d.foil].join(' ').toLowerCase();
+  return [fmt.date(d.date), dayStamp(d.date), d.region, d.start_beach, d.end_beach, d.foil,
+          d.activity_name].join(' ').toLowerCase();
 }
 
 function runCard(d, beachColor, htl, { columns, linkHref }) {
@@ -136,7 +143,7 @@ function runCard(d, beachColor, htl, { columns, linkHref }) {
     .map(c => CARD_STATS[c](d))
     .filter(s => s != null && s !== '');
   const route = d.start_beach === d.end_beach ? [d.start_beach] : [d.start_beach, d.end_beach];
-  return htl.html`<a class="run-card" href=${linkHref(d)}>
+  const body = htl.html`
     <div class="run-card-top">
       <span class="run-card-when">${dayStamp(d.date)} ${fmt.clock(d.date)}</span>
       <span class="run-card-dist">${d.distance_km.toFixed(2)} km</span>
@@ -144,8 +151,12 @@ function runCard(d, beachColor, htl, { columns, linkHref }) {
     <div class="run-card-route"><span style=${`color: ${beachColor(d.start_beach)}`}>${route[0]}</span>${
       route[1] ? htl.html` → ${route[1]}` : ''}</div>
     ${stats.length ? htl.html`<div class="run-card-stats">${stats.map((s, i) =>
-      htl.html`${i ? ' · ' : ''}<span class="run-card-stat">${s}</span>`)}</div>` : ''}
-  </a>`;
+      htl.html`${i ? ' · ' : ''}<span class="run-card-stat">${s}</span>`)}</div>` : ''}`;
+  // No link for a run with no run page (one that wasn't a downwinder).
+  const href = linkHref(d);
+  return href
+    ? htl.html`<a class="run-card" href=${href}>${body}</a>`
+    : htl.html`<div class="run-card">${body}</div>`;
 }
 
 export function runsList(rows, beachColor, htl, opts) {

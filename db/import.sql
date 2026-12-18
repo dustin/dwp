@@ -19,12 +19,28 @@ SET VARIABLE rider = CASE
 END;
 SET VARIABLE csv_path = coalesce(nullif(getenv('DWP_CSV'), ''), '/tmp/activity.csv');
 SET VARIABLE tz = 'Pacific/Honolulu';
--- DWP_BOARD if given, else the board on the rider's latest run; none
--- with DWP_NO_BOARD (the app's "unspecified", to be set later).
+-- DWP_ACTIVITY if given, else the GPX's <type> when it names an activity
+-- (add-run works that out); 'sup', the word the apps write, is a SUP foil
+-- downwind, and so is nothing at all -- every import is a SUP foil
+-- downwind unless it says otherwise (dwp #98).
+SET VARIABLE activity = CASE
+  WHEN lower(coalesce(getenv('DWP_ACTIVITY'), '')) IN ('', 'sup') THEN 'sup_foil'
+  ELSE lower(getenv('DWP_ACTIVITY'))
+END;
+SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM activities WHERE slug = getvariable('activity'))
+  THEN error('no activity ' || getvariable('activity') || ' in the activities table; '
+             || 'add-run --activity names one') END;
+-- DWP_DOWNWIND=0 (add-run --not-downwind) says it wasn't a downwinder;
+-- only downwinds count toward stats.
+SET VARIABLE downwind = coalesce(getenv('DWP_DOWNWIND'), '') <> '0';
+-- DWP_BOARD if given, else the board on the rider's latest run of the
+-- same activity; none with DWP_NO_BOARD (the app's "unspecified", to be
+-- set later).
 SET VARIABLE board = CASE WHEN coalesce(getenv('DWP_NO_BOARD'), '') = '' THEN coalesce(
   nullif(getenv('DWP_BOARD'), ''),
   (SELECT board FROM dwlist
    WHERE rider = getvariable('rider') AND board IS NOT NULL
+     AND activity = getvariable('activity')
    ORDER BY ts DESC LIMIT 1),
   CASE WHEN getvariable('rider') = 'dustin' THEN 'Kalama Gator  95.0 lt' END) END;
 
@@ -131,11 +147,12 @@ DROP TABLE new_run_range;
 CREATE TEMP TABLE new_run AS
 SELECT gen_random_uuid() AS dwid;
 
-INSERT INTO dwlist (id, rider, sport, board, foil)
+INSERT INTO dwlist (id, rider, activity, downwind, board, foil)
 SELECT
   dwid,
   getvariable('rider'),
-  'Downwind',
+  getvariable('activity'),
+  getvariable('downwind'),
   getvariable('board'),
   getvariable('foil')
 FROM new_run;
@@ -183,13 +200,14 @@ DROP TABLE recorder_rows;
 CREATE TEMP TABLE restat AS SELECT dwid FROM new_run;
 -- @run-stats.sql
 
--- No DWP_FOIL: the foil from the rider's latest run that started here
--- (unless DWP_NO_FOIL says to leave it unset).
+-- No DWP_FOIL: the foil from the rider's latest run of the same activity
+-- that started here (unless DWP_NO_FOIL says to leave it unset).
 UPDATE dwlist AS l
 SET    foil = coalesce(
          (SELECT p.foil FROM dwlist p
           WHERE p.rider = l.rider AND p.start_pos = l.start_pos
             AND p.foil IS NOT NULL AND p.id <> l.id
+            AND p.activity = getvariable('activity')
           ORDER BY p.ts DESC LIMIT 1),
          error(CASE WHEN l.start_pos IS NULL
                  THEN 'the run doesn''t start near a known beach, so there''s no foil to take from an earlier run there; set DWP_FOIL'

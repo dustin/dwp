@@ -47,6 +47,10 @@ SET VARIABLE start_beach = 'Green Church';
 SET VARIABLE end_beach = 'Wailea';
 SET VARIABLE board = 'Kalama Gator  95.0 lt';
 SET VARIABLE foil = 'F4 Orca 685';
+-- What was ridden and whether it was a downwinder (dwp #98): an
+-- activities table slug; only downwinds count toward stats.
+SET VARIABLE activity = 'sup_foil';
+SET VARIABLE downwind = true;
 
 -- Bail out on a beach name that doesn't match exactly one beach.
 SELECT CASE
@@ -56,6 +60,8 @@ SELECT CASE
     THEN error('end_beach not found (or ambiguous): ' || getvariable('end_beach'))
   WHEN getvariable('end_time') <= getvariable('start_time')
     THEN error('end_time must be after start_time')
+  WHEN NOT EXISTS (SELECT 1 FROM activities WHERE slug = getvariable('activity'))
+    THEN error('activity not found in the activities table: ' || getvariable('activity'))
 END AS checks;
 
 -- Never overwrite a run that has a real track. Only this rider's runs
@@ -78,7 +84,7 @@ WHERE l.rider = getvariable('rider')
 
 INSERT INTO dwlist (
   id, rider, ts, date, time, distance_km, duration_sec, avg_speed_kmh, max_speed_kmh,
-  sport, board, foil, description, start_pos, end_pos,
+  activity, downwind, board, foil, description, start_pos, end_pos,
   paddle_up_count, avg_foiling_hr, max_hr
 )
 SELECT
@@ -92,7 +98,8 @@ SELECT
   (getvariable('distance_m') / 1000)
     / ((epoch(getvariable('end_time')) - epoch(getvariable('start_time'))) / 3600),
   getvariable('max_speed_ms') * 3.6,
-  'Downwind',
+  getvariable('activity'),
+  getvariable('downwind'),
   getvariable('board'),
   getvariable('foil'),
   'Entered by hand, no GPS track.',

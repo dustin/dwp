@@ -335,8 +335,11 @@ def import_run(gpx_path, rider, board, foil, tmp):
     except Exception as e:  # noqa: BLE001 - report and move on to the next run
         print(f"gpx_filter failed: {e}", file=sys.stderr)
         return False
+    # Only verdict "downwind" rows get here, and they're all SUP foil
+    # downwinds (dwp #98): say so rather than leaning on the defaults.
     env = dict(os.environ, DWP_CSV=csv_path, DWP_FOIL=foil, DWP_RIDER=rider,
-               DWP_BOARD=board, DWP_NEW_FOIL="1")
+               DWP_BOARD=board, DWP_NEW_FOIL="1",
+               DWP_ACTIVITY="sup_foil", DWP_DOWNWIND="1")
     r = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql"], cwd=DWP_DB_DIR, env=env,
                        input=dwp_publish.import_sql(env), text=True)
     return r.returncode == 0

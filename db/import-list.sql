@@ -4,6 +4,11 @@ use dwp;
 
 begin;
 
+-- Every Waterspeed run is a SUP foil downwind (dwp #98); edit here if one
+-- ever isn't.
+SET VARIABLE activity = 'sup_foil';
+SET VARIABLE downwind = true;
+
 merge into dwlist as l
   using (
     select
@@ -23,10 +28,11 @@ merge into dwlist as l
         duration_sec = ups.duration_sec, distance_km = ups.distance_km,
         feeling = ups.feeling, board = ups.board, foil = ups.foil
   when not matched then insert (
-    id, rider, filename, sport, ts, date, time,
+    id, rider, filename, activity, downwind, ts, date, time,
       max_speed_kmh, avg_speed_kmh, duration_sec, distance_km,
       feeling, board, foil
-  ) VALUES ( uuidv7(), 'dustin', ups.filename, 'Downwind', ups.ts, ups.date, ups.time,
+  ) VALUES ( uuidv7(), 'dustin', ups.filename, getvariable('activity'),
+      getvariable('downwind'), ups.ts, ups.date, ups.time,
       ups.max_speed_kmh, ups.avg_speed_kmh, ups.duration_sec, ups.distance_km,
       ups.feeling, ups.board, ups.foil
   );

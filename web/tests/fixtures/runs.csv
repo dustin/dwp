@@ -1,0 +1,4 @@
+id,ts,foil,board,start_beach,end_beach,region,distance_km,distance_on_foil,duration_sec,duration_on_foil,max_speed_kmh,max_speed_1k,paddle_up_count,longest_segment_distance,has_track,activity,downwind
+r1,1762128000,ART 999,Kalama Gator 95,Maliko,Ulua,North Shore,10.5,9000,3600,3000,31.2,24.0,3,4000,true,sup_foil,true
+r2,1762214400,,,Maliko,Kanaha,North Shore,5.0,0,1800,0,18.0,,0,0,true,wing,false
+r3,1762300800,ART 999,Kalama Gator 95,Maliko,Ulua,North Shore,12.0,11000,4000,3500,32.0,25.0,2,5000,true,sup_foil,true

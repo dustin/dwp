@@ -64,13 +64,18 @@ DRY_LIMIT = 0.97  # dryLimit in web/lib/components/data.js
 HST = ZoneInfo("Pacific/Honolulu")
 
 
-def latest(rider, dwid=None):
-    """A run's summary fields: dwid's, else the rider's latest."""
-    which = f"id = '{dwid}'" if dwid else f"rider = '{rider}' order by ts desc limit 1"
+def latest(rider, dwid=None, downwind=False):
+    """A run's summary fields: dwid's, else the rider's latest. With
+    downwind, the latest downwind run (!last shows that one: a run that
+    wasn't a downwinder is listed on the site but never counted); a dwid
+    always wins."""
+    which = f"id = '{dwid}'" if dwid else (
+        f"rider = '{rider}'" + (" and downwind" if downwind else "")
+        + " order by ts desc limit 1")
     rows = query(
         "select id::varchar as id, ts, start_beach, end_beach, foil, board, distance_km, "
         "distance_on_foil, duration_on_foil, avg_foiling_hr, min_foiling_hr, max_speed_1k, "
-        f"longest_segment_distance from dwlist_resolved where {which}")
+        f"longest_segment_distance, activity, downwind from dwlist_resolved where {which}")
     return rows[0] if rows else None
 
 

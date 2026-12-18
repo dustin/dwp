@@ -34,10 +34,13 @@ def unspecified(gear):
     return (gear or "").strip().lower() == "unspecified"
 
 
-def add_run_cmd(path, foil, board, rider, publish=True):
+def add_run_cmd(path, foil, board, rider, publish=True, activity=""):
     """./add-run for path with a caption's foil ("-" or "" for the one from
-    that beach, "new <name>" for a new one, "unspecified" for none yet) and
-    board (None: the latest; "unspecified": none yet)."""
+    that beach, "new <name>" for a new one, "unspecified" for none yet),
+    board (None: the latest; "unspecified": none yet) and activity (an
+    activities slug or "": the GPX's <type>, else a SUP foil downwind).
+    The activity goes on the end: the foil's slot in the middle is where
+    the bot's retries put it."""
     cmd = ["./add-run", path, "--rider", rider] + (
         ["--no-board"] if unspecified(board) else ["--board", board] if board else [])
     new_foil = re.match(r"new\s+(.+)", foil, re.I)
@@ -47,7 +50,8 @@ def add_run_cmd(path, foil, board, rider, publish=True):
         cmd[2:2] = [new_foil.group(1), "--new-foil"]
     elif foil and foil != "-":
         cmd.insert(2, foil)
-    return cmd + ([] if publish else ["--no-publish"])
+    return (cmd + ([] if publish else ["--no-publish"])
+            + (["--activity", activity] if activity else []))
 
 
 COMMITTED = re.compile(r"add-run: committed parse=([\d.]+)s db=([\d.]+)s")
@@ -223,7 +227,7 @@ def import_files(mx, room, event_id, files, foil, board, rider, fetched=None):
     announce(mx, room, event_id, rider, new)
 
 
-def import_gpx(mx, room, event_id, path, foil, rider):
+def import_gpx(mx, room, event_id, path, foil, rider, activity=""):
     foil, board = split_caption(foil)
     if board:
         board, why = resolve_gear(rider, "board", board)
@@ -234,7 +238,7 @@ def import_gpx(mx, room, event_id, path, foil, rider):
             return False
     mx.react(room, event_id, "👀")
     before = runs(rider)
-    ok, out = run(add_run_cmd(path, foil, board, rider, publish=False))
+    ok, out = run(add_run_cmd(path, foil, board, rider, publish=False, activity=activity))
     if not ok:
         why = foil_lookup_failed(out)
         if why:  # the foil lookup failed: ask again, the file waits

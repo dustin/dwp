@@ -169,6 +169,19 @@ def parse_gpx(path: str) -> list[Point]:
     return points
 
 
+def gpx_type(path: str) -> str | None:
+    """The GPX's first <type> element's text (in a track or in the
+    metadata), namespace stripped, or None. The apps write <type>sup</type>
+    and db/export writes the run's activity; add-run reads it to work out
+    what was ridden (dwp #98). Raises whatever ET.parse raises on a file
+    that isn't GPX."""
+    root = ET.parse(path).getroot()
+    for el in root.iter():
+        if _strip_ns(el.tag) == 'type' and el.text and el.text.strip():
+            return el.text.strip()
+    return None
+
+
 # ----------------------------------------------------------------
 # Geometry
 # ----------------------------------------------------------------

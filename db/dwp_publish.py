@@ -298,7 +298,7 @@ TABLES = [
           join dwlist_resolved l on x.dwid = l.id
           left join riders r on r.rider = l.rider
           where regexp_full_match(l.rider, '{RIDER.pattern}') and l.region is not null
-            and not x.synthetic and x.lat is not null
+            and l.downwind and not x.synthetic and x.lat is not null
           window w as (partition by x.dwid order by x.ts)
         ),
         s as (
@@ -358,7 +358,8 @@ TABLES = [
           join dwlist_resolved l on x.dwid = l.id
           left join riders r on r.rider = l.rider
           where regexp_full_match(l.rider, '{RIDER.pattern}') and l.region is not null
-            and coalesce(r.hub, true) and not x.synthetic and x.lat is not null
+            and coalesce(r.hub, true) and l.downwind
+            and not x.synthetic and x.lat is not null
         ),
         d as (
           select region, rider, dwid, t0, round(tsi - t0)::int as t,
@@ -704,15 +705,17 @@ def heatmap_fingerprints(tracks, hub, name="heatmap"):
     return {k: (digest(fps), True) for k, fps in parts.items()}
 
 
-def list_fingerprints(riders_rows, runs, tracks):
-    """key -> fingerprint for every rider's lists and runs/riders.csv: the
-    rider's runs (dwlist rows and tracks), and for together.csv and
-    riders.csv everyone's runs and the riders table. A list also reads
-    wind and buoy rows (export-lists.sql), but those don't change what it
-    shows once the run is in; --all exports every list for the rare day
-    they do."""
+def list_fingerprints(riders_rows, runs, tracks, activities_rows):
+    """key -> fingerprint for every rider's lists, runs/riders.csv and
+    runs/activities.csv: the rider's runs (dwlist rows and tracks), and for
+    together.csv and riders.csv everyone's runs and the riders table, and
+    for activities.csv the activities table. A list also reads wind and
+    buoy rows (export-lists.sql), but those don't change what it shows
+    once the run is in; --all exports every list for the rare day they
+    do."""
     riders_fp = digest([json.dumps(r, sort_keys=True) for r in riders_rows])
     all_runs = digest([r["h"] for r in runs])
+    acts_fp = digest([json.dumps(a, sort_keys=True) for a in activities_rows])
     by_rider, tracks_by_rider = {}, {}
     # Every rider in the riders table (the list of riders) has lists, empty
     # until their first run.
@@ -724,7 +727,9 @@ def list_fingerprints(riders_rows, runs, tracks):
     for r in tracks:
         tracks_by_rider.setdefault(r["rider"], []).append(f"{r['dwid']}:{r['fp']}")
     # RIDERS_CSV changes with riders_sql's columns, so a new format goes out.
-    out = {"runs/riders.csv": digest(RIDERS_CSV, riders_fp, all_runs)}
+    out = {"runs/riders.csv": digest(RIDERS_CSV, riders_fp, all_runs),
+           # The activities table, for the site, the bot and the apps.
+           "runs/activities.csv": digest(ACTIVITIES_CSV, acts_fp)}
     for rider, hs in by_rider.items():
         if not RIDER.fullmatch(rider):
             continue
@@ -746,6 +751,11 @@ def gather(cutoff):
         "manifest_count": "select count(*) as n from publish_manifest",
         "images": "select key, file from cam_images where file is not null",
         "riders": "select rider, name, hub, versus, compare, together, max_hr from riders order by rider",
+        "activities": """select a.slug, a."name", a.health,
+                          (select string_agg(k.kind, ',' order by k.kind)
+                             from activity_kinds ak join gear_kinds k on k.kind = ak.kind
+                            where ak.activity = a.slug) as kinds
+                         from activities a order by a.slug""",
         # A run's health extras (run_health) count as a change to it.
         "runs": """select l.rider, l.id::varchar as id, l.date::varchar as date,
                           hash(l)::varchar || coalesce('/' || m.seq, '') as h,
@@ -757,7 +767,7 @@ def gather(cutoff):
     for t in TABLES:
         if (sql := t.fp_sql(cutoff)) is not None:
             q["fp " + t.name] = sql
-    got = queries(q, what=f"manifest, {len(q) - 5} fingerprints")
+    got = queries(q, what=f"manifest, {len(q) - 6} fingerprints")
     fps = {t.name: fingerprint_rows(got["fp " + t.name], t.name) for t in TABLES if "fp " + t.name in got}
     riders_rows = got["riders"]
     hub_of = {r["rider"]: r["hub"] for r in riders_rows}
@@ -767,7 +777,7 @@ def gather(cutoff):
 
     fps["heatmap"] = heatmap_fingerprints(got["fp tracks"], hub)
     fps["replay"] = heatmap_fingerprints(got["fp tracks"], hub, "replay")
-    lists = list_fingerprints(riders_rows, got["runs"], got["fp tracks"])
+    lists = list_fingerprints(riders_rows, got["runs"], got["fp tracks"], got["activities"])
     return (Manifest.rows(got["manifest"]), got["manifest_count"][0]["n"],
             {r["key"]: r["file"] for r in got["images"]}, fps, lists)
 
@@ -943,22 +953,27 @@ def list_bucket():
     return out
 
 
-RIDERS_CSV = "v4: the riders table, runs count, max heart rate"
+RIDERS_CSV = "v5: the riders table, downwind runs count, max heart rate"
 # Like RIDERS_CSV for the rider lists (export-lists.sql): a new column sends
 # every rider's lists out again.
-LISTS_FORMAT = "v3: runs.csv recorder"
+LISTS_FORMAT = "v4: runs.csv activity and downwind"
+# The activities table (db/schema.sql), published as runs/activities.csv.
+ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 
 
 def riders_sql(path):
     """CLI script writing runs/riders.csv to path: every rider in the riders
     table, those with runs first in the order they started, with how many
-    runs they have (0 for a new rider) and their max heart rate for the
-    web's heart rate zones: max_hr_set (riders.max_hr, bot !maxhr) or else
-    max_hr_auto, the highest of their runs' 99th-percentile heart rates
-    over the last year (a percentile, so one spike doesn't count)."""
+    downwind runs they have (0 for a new rider, and for one whose runs are
+    all not downwinds) and their max heart rate for the web's heart rate
+    zones: max_hr_set (riders.max_hr, bot !maxhr) or else max_hr_auto, the
+    highest of their runs' 99th-percentile heart rates over the last year
+    (a percentile, so one spike doesn't count). Heart rate doesn't care
+    what you're riding, so max_hr_auto looks at every run."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     return to_csv(path) + """
-  with d as (select rider, min(ts) as first_ts, count(*) as runs
+  with d as (select rider, min(ts) as first_ts,
+                    count(*) filter (where downwind) as runs
              from dwlist where rider is not null group by rider),
   h as (select l.rider, quantile_disc(p.hr, 0.99) as p99
         from dws p join dwlist l on l.id = p.dwid
@@ -969,6 +984,20 @@ def riders_sql(path):
          coalesce(r.max_hr, a.max_hr_auto) as max_hr, r.max_hr as max_hr_set, a.max_hr_auto
   from riders r left join d using (rider) left join a using (rider)
   order by d.first_ts nulls last, rider;""" + CSV_END
+
+
+def activities_sql(path):
+    """CLI script writing runs/activities.csv to path: the activities table
+    with each activity's gear kinds flattened into a comma-separated
+    'kinds' column, for the site, the bot and the apps (dwp #98)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return to_csv(path) + """
+  select a.slug, a."name", a.health,
+         (select string_agg(k.kind, ',' order by k.kind)
+            from activity_kinds ak join gear_kinds k on k.kind = ak.kind
+           where ak.activity = a.slug) as kinds
+    from activities a
+   order by a.slug;""" + CSV_END
 
 
 def riders():
@@ -1024,7 +1053,7 @@ def _publish(manifest, dry_run, everything, aggregates):
             if m:
                 wanted.setdefault(m.group(1), []).append(m.group(2))
             else:
-                wanted[""] = ["riders"]
+                wanted[""] = ["riders", "activities"]
     log(f"lists: {len(list_fps)} in the database, {sum(map(len, wanted.values()))} to export")
 
     with tempfile.TemporaryDirectory(prefix="dwp-publish-") as tmp:
@@ -1048,9 +1077,14 @@ def _publish(manifest, dry_run, everything, aggregates):
             lists += [(f"runs/rider={r}/{n}.csv", os.path.join(lists_dir, r, n + ".csv"), list_fps[f"runs/rider={r}/{n}.csv"], SHORT, False)
                       for r, ns in riders_lists.items() for n in ns]
         if "" in wanted:
-            path = os.path.join(lists_dir, "riders.csv")
-            script.append(riders_sql(path))
-            lists.append(("runs/riders.csv", path, list_fps["runs/riders.csv"], SHORT, False))
+            if "riders" in wanted[""]:
+                path = os.path.join(lists_dir, "riders.csv")
+                script.append(riders_sql(path))
+                lists.append(("runs/riders.csv", path, list_fps["runs/riders.csv"], SHORT, False))
+            if "activities" in wanted[""]:
+                path = os.path.join(lists_dir, "activities.csv")
+                script.append(activities_sql(path))
+                lists.append(("runs/activities.csv", path, list_fps["runs/activities.csv"], SHORT, False))
         if script:
             duckdb("\n".join(script), what=f"export {len(files)} files, {len(lists)} lists")
         for t, big in bigs:
@@ -1149,7 +1183,8 @@ def orphans(manifest, delete=False, force=False, dry_run=False):
         if k.startswith(prefixes):
             inventory.add(k)
 
-    expected = {f"runs/rider={r}/{n}.csv" for r in riders() for n in LISTS} | {"runs/riders.csv"}
+    expected = ({f"runs/rider={r}/{n}.csv" for r in riders() for n in LISTS}
+                | {"runs/riders.csv", "runs/activities.csv"})
     for t in TABLES:
         expected |= set(fingerprints(t))
     orphaned = sorted(inventory - expected)

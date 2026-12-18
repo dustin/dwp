@@ -131,9 +131,10 @@ ORDER BY
 -- Rode together
 --
 -- Other riders' runs that went with each of this rider's runs: same start
--- beach, overlapping in time by at least ten minutes. The web reads this to
--- link a run to the cross-rider comparison (compare.html?r2=...), instead of
--- fetching every rider's list to look for overlaps.
+-- beach, overlapping in time by at least ten minutes, both of them
+-- downwinds. The web reads this to link a run to the cross-rider
+-- comparison (compare.html?r2=...), instead of fetching every rider's
+-- list to look for overlaps.
 
 .output "dwlists/together.csv"
   select
@@ -150,6 +151,7 @@ ORDER BY
   left join riders r on r.rider = b.rider
   where a.rider = getvariable('rider')
     and r.together is not false
+    and a.downwind and b.downwind
     and least(a.ts + a.duration_sec, b.ts + b.duration_sec) - greatest(a.ts, b.ts) >= 600
   order by a.ts, overlap_sec desc;
 .output
