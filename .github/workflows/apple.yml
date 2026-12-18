@@ -51,7 +51,8 @@ jobs:
         run: |
           ok=0
           xcodebuild build-for-testing -project DwpWatch.xcodeproj -scheme DwpPhone \
-            -destination "id=$UDID" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO > build-for-testing.log 2>&1 || ok=$?
+            -destination "id=$UDID" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO \
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS=\$(inherited) NO_HEALTH_ZONES" > build-for-testing.log 2>&1 || ok=$?
           # The compiler's own errors first: the tail alone often cuts them off.
           grep -E -A3 "(error|warning: .*will be an error):" build-for-testing.log | head -80 || true
           tail -40 build-for-testing.log

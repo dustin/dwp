@@ -664,27 +664,33 @@ extension Recorder {
     /// settings, or the ones it works out. The live updates (below) replace
     /// them with the workout's own.
     func loadZones() async {
+        #if !NO_HEALTH_ZONES  // CI's Xcode has no watchOS 27 SDK yet
         guard #available(watchOS 27.0, *) else { return }
         if let c = try? await health.preferredWorkoutZoneConfiguration(for: HKQuantityType(.heartRate)) {
             hrZones = Self.lowers(c)
         }
+        #endif
     }
 
+    #if !NO_HEALTH_ZONES
     @available(watchOS 27.0, *)
     nonisolated static func lowers(_ c: HKWorkoutZoneConfiguration) -> [Double]? {
         let bpm = HKUnit.count().unitDivided(by: .minute())
         let l = c.zones.sorted { $0.index < $1.index }.dropFirst().compactMap { $0.minimum?.doubleValue(for: bpm) }
         return l.isEmpty ? nil : l
     }
+    #endif
 }
 
 extension Recorder: HKLiveWorkoutBuilderDelegate {
+    #if !NO_HEALTH_ZONES
     @available(watchOS 27.0, *)
     nonisolated func workoutBuilder(_ b: HKLiveWorkoutBuilder, didUpdateWorkoutZone u: HKLiveWorkoutZoneUpdate) {
         guard let c = u.zoneGroup?.configuration, c.quantityType == HKQuantityType(.heartRate),
               let l = Self.lowers(c) else { return }
         Task { @MainActor in self.hrZones = l }
     }
+    #endif
 
     nonisolated func workoutBuilderDidCollectEvent(_ b: HKLiveWorkoutBuilder) {}
 

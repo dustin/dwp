@@ -336,6 +336,7 @@ final class HealthExtras: ObservableObject {
                 x.effort = await latest(related, .estimatedWorkoutEffortScore, unit: .appleEffortScore())
             }
         }
+        #if !NO_HEALTH_ZONES  // CI's Xcode has no iOS 27 SDK yet
         if #available(iOS 27.0, *), let g = w.zoneGroupsByType?[HKQuantityType(.heartRate)] {
             x.zones = g.zoneDurations.map {
                 Zone(lower: $0.zone.minimum?.doubleValue(for: Self.bpm),
@@ -343,6 +344,7 @@ final class HealthExtras: ObservableObject {
                      seconds: $0.duration.rounded())
             }
         }
+        #endif
         x.activity = Self.activity(w.workoutActivityType)
         let evs = (w.workoutEvents ?? []).prefix(100).map {
             Event(t: $0.dateInterval.start.timeIntervalSince1970.rounded(), type: Self.event($0.type))
