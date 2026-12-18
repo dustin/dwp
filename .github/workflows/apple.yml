@@ -39,9 +39,13 @@ jobs:
           xcrun simctl privacy "$udid" grant notifications pro.downwind.app || true
       - name: Build
         run: |
+          ok=0
           xcodebuild build-for-testing -project DwpWatch.xcodeproj -scheme DwpPhone \
-            -destination "id=$UDID" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO | tail -40
-          test "${PIPESTATUS[0]}" -eq 0
+            -destination "id=$UDID" -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO > build-for-testing.log 2>&1 || ok=$?
+          # The compiler's own errors first: the tail alone often cuts them off.
+          grep -E -A3 "(error|warning: .*will be an error):" build-for-testing.log | head -80 || true
+          tail -40 build-for-testing.log
+          test "$ok" -eq 0
       - name: Hang probe
         if: always()
         run: |
