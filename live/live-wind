@@ -183,7 +183,7 @@ class Buoys(Every):
               ("swell_spectrum", watch_feed.parse_spectrum))
 
     def keys(self):
-        return {site for site, _, _ in watch_feed.BUOYS} | \
+        return {b[0] for b in watch_feed.BUOYS} | \
             {site for s in watch_feed.SPOTS.values() for site, _ in s["buoys"]}
 
     def read(self, site, now):

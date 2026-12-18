@@ -73,7 +73,8 @@ class BuoyTest(unittest.TestCase):
     def test_build_writes_buoys_file(self):
         files = watch_feed.build({}, {}, None, {}, NOW, buoys={"waimea": (self.swell, self.parts, self.spec)})
         bj = files["live/watch/buoys.json"]
-        self.assertEqual([b["site"] for b in bj["buoys"]], [s for s, _, _ in watch_feed.BUOYS])
+        self.assertEqual([b["site"] for b in bj["buoys"]], [b[0] for b in watch_feed.BUOYS])
+        self.assertEqual((bj["buoys"][1]["lat"], bj["buoys"][1]["lon"]), (21.671, -158.118))
         self.assertEqual(files["live/watch/kihei.json"]["buoys"], [])
         self.assertEqual(files["live/watch/maliko.json"]["buoys"][1]["trend"], "down")
 

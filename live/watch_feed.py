@@ -52,17 +52,18 @@ SPOTS = {
 
 
 # Every live buoy (web/lib/components/buoy-map.js LIVE_BUOYS), the North
-# Shore's first (REGION_BUOYS), for live/watch/buoys.json.
+# Shore's first (REGION_BUOYS), for live/watch/buoys.json: site, label,
+# where, lat, lon.
 BUOYS = [
-    ("pauwela", "Pauwela", "off Maui's North Shore"),
-    ("waimea", "Waimea Bay", "off Oʻahu's North Shore"),
-    ("mokapu", "Mokapu Point", "off Oʻahu's windward side"),
-    ("n_hawaii", "N Hawaii", "245 nm northeast of Honolulu"),
-    ("nw_hawaii", "NW Hawaii", "188 nm northwest of Kauaʻi"),
-    ("hilo", "Hilo", "off Hawaiʻi Island's east side"),
-    ("barbers_point", "Barbers Point", "off Kalaeloa, Oʻahu's southwest corner"),
-    ("sw_hawaii", "SW Hawaii", "215 nm south-southwest of Hilo"),
-    ("se_hawaii", "SE Hawaii", "205 nm southeast of Hilo"),
+    ("pauwela", "Pauwela", "off Maui's North Shore", 21.018, -156.421),
+    ("waimea", "Waimea Bay", "off Oʻahu's North Shore", 21.671, -158.118),
+    ("mokapu", "Mokapu Point", "off Oʻahu's windward side", 21.414, -157.681),
+    ("n_hawaii", "N Hawaii", "245 nm northeast of Honolulu", 23.534, -153.752),
+    ("nw_hawaii", "NW Hawaii", "188 nm northwest of Kauaʻi", 24.475, -162.03),
+    ("hilo", "Hilo", "off Hawaiʻi Island's east side", 19.779, -154.97),
+    ("barbers_point", "Barbers Point", "off Kalaeloa, Oʻahu's southwest corner", 21.323, -158.149),
+    ("sw_hawaii", "SW Hawaii", "215 nm south-southwest of Hilo", 17.07, -157.755),
+    ("se_hawaii", "SE Hawaii", "205 nm southeast of Hilo", 17.504, -152.197),
 ]
 
 
@@ -383,11 +384,13 @@ def spectrum(rows):
     return {"stamp": hst(last), "bins": [[r["freq"], round(r["energy"], 3), round(r["dir"])] for r in bins]}
 
 
-def buoy_detail(site, label, where, swell, parts, spec, now):
-    """buoy() plus where it is, its kJ over the last KJ_HOURS ([{stamp,
+def buoy_detail(site, label, where, swell, parts, spec, now, at=None):
+    """buoy() plus where it is (words, and lat, lon from at), its kJ over the last KJ_HOURS ([{stamp,
     kJ}]) and its latest spectrum: one entry of buoys.json."""
     out = buoy(site, label, swell, parts, now)
     out["where"] = where
+    if at:
+        out["lat"], out["lon"] = at
     out["kjHistory"] = [{"stamp": hst(t), "kj": round(k)} for t, k in sorted(_kj_by_time(parts).items())
                         if now - t <= KJ_HOURS * HOUR]
     out["spectrum"] = spectrum(spec)
@@ -590,7 +593,8 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
     files["live/watch/summary.json"] = summary
     files["live/watch/buoys.json"] = {
         "updated": hst(now),
-        "buoys": [buoy_detail(site, label, where, *buoys.get(site, ([], [], [])), now) for site, label, where in BUOYS]}
+        "buoys": [buoy_detail(site, label, where, *buoys.get(site, ([], [], [])), now, at=(lat, lon))
+                  for site, label, where, lat, lon in BUOYS]}
     return files
 
 
