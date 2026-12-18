@@ -230,6 +230,16 @@
               echo "$out"
             ''}";
           };
+          # nix run .#play-release [run] [--notes "…"] [--dry-run]: a green CI
+          # build's bundles onto Play's testing tracks (phone: Internal testing,
+          # watch: Wear OS internal testing). See play-release.py and README.md.
+          play-release = {
+            type = "app";
+            program = "${pkgs.writeShellScript "dwp-play-release" ''
+              export DWP_GH=${gh}
+              exec ${pkgs.python3.withPackages (ps: [ ps.google-api-python-client ps.google-auth ])}/bin/python3 ${./play-release.py} "$@"
+            ''}";
+          };
           # nix run .#adb -- devices
           adb = { type = "app"; program = adb; };
         };

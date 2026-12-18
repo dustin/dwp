@@ -85,3 +85,25 @@ starting only once a swipe settles on it.
 The watch emulator's "…" panel has the crown (rotary input) and buttons.
 The AVDs are made once, in `~/.android-wear-dwp` and `~/.android-phone-dwp`;
 after changing `flake.nix`, remove the one you changed so it's made again.
+
+## Google Play
+
+CI builds signed app bundles on every push to main (artifact
+`downwind-pro-play`). To put the newest green one on the testing tracks:
+
+```sh
+nix run ./apps/android#play-release                          # phone + watch, rolled out to testers
+nix run ./apps/android#play-release -- --notes "What's new"   # with notes testers see
+nix run ./apps/android#play-release -- --dry-run              # upload and check only
+```
+
+Testers' phones and watches then update from Play by themselves.
+
+It needs a service account key, once:
+
+1. Google Cloud console: make (or pick) a project, enable the **Google Play
+   Android Developer API**, create a service account, and add a JSON key.
+   Save it as `~/.config/dwp/play-service-account.json` (or point
+   `DWP_PLAY_KEY` at it).
+2. Play Console → Users and permissions → Invite new users: the service
+   account's email, with the app's **Release to testing tracks** permission.
