@@ -425,7 +425,7 @@ def apply_sql(rider, changes, request):
         for kind, value in fields.items():
             if kind in ("foil", "board"):
                 for dwid in ids:
-                    parts.append(gear_sql(dwid, kind, value))
+                    parts.append(gear_sql(dwid, kind, value, rider))
     return f"use dwp; begin; {''.join(parts)}commit;"
 
 

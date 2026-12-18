@@ -48,25 +48,25 @@ def resolve_gear(rider, kind, name):
     return None, f"no {kind} matches '{name}'"
 
 
-def gear_sql(dwid, kind, value):
-    """SQL (no transaction) putting gear (kind) name value on run dwid: drop
-    the run's links of that kind, create the gear row when nobody has one
-    (the run's rider owns new gear), then link the run to it -- its own
-    rider's row preferred when two riders have the same name. value None
-    unlinks the kind (the gear row stays). The run's rider, from dwlist,
-    owns any new gear row."""
-    sql = (f"delete from run_gear where dwid = {sql_str(dwid)} and gear_id in "
-           f"(select id from gear where kind = {sql_str(kind)}); ")
+def gear_sql(dwid, kind, value, rider):
+    """SQL (no transaction) putting gear (kind) name value on run dwid, a
+    run of rider's: drop the run's links of that kind, give rider a gear
+    row of that name when they have none (gear is per rider, as import.sql
+    makes it, so another rider's same-named row is never shared), then link
+    the run to rider's row. value None unlinks the kind (the gear row
+    stays). Every statement does nothing unless dwid is rider's run, as the
+    dwlist updates this replaced did with their rider check."""
+    d, k, r = sql_str(dwid), sql_str(kind), sql_str(rider)
+    mine = f"exists (select 1 from dwlist where id = {d} and rider = {r})"
+    sql = (f"delete from run_gear where dwid = {d} and {mine} and gear_id in "
+           f"(select id from gear where kind = {k}); ")
     if value:
-        sql += (f"insert into gear select gen_random_uuid(), "
-                f"(select rider from dwlist where id = {sql_str(dwid)}), "
-                f"{sql_str(kind)}, {sql_str(value)}, false "
-                f"where not exists (select 1 from gear where kind = {sql_str(kind)} "
-                f'and "name" = {sql_str(value)}); ')
-        sql += (f"insert into run_gear select {sql_str(dwid)}, g.id from gear g "
-                f"where g.kind = {sql_str(kind)} and g.\"name\" = {sql_str(value)} "
-                f"order by (g.rider = (select rider from dwlist where id = {sql_str(dwid)})) "
-                f"desc, g.rider, g.id limit 1; ")
+        v = sql_str(value)
+        sql += (f"insert into gear select gen_random_uuid(), {r}, {k}, {v}, false "
+                f"where {mine} and not exists (select 1 from gear where rider = {r} "
+                f'and kind = {k} and "name" = {v}); ')
+        sql += (f"insert into run_gear select {d}, g.id from gear g "
+                f'where {mine} and g.rider = {r} and g.kind = {k} and g."name" = {v}; ')
     return sql
 
 
@@ -88,7 +88,7 @@ def set_gear(mx, room, event_id, rider, kind, name, dwid=None):
         mx.notice(room, f"🤔 {why}. {hint}", reply_to=event_id)
         return
     mx.react(room, event_id, "👀")
-    sql = f"use dwp; begin; {gear_sql(r['id'], kind, value)}commit;"
+    sql = f"use dwp; begin; {gear_sql(r['id'], kind, value, rider)}commit;"
     ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
     if ok:
         try:

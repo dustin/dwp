@@ -199,7 +199,7 @@ class Uploads:
 def _gear_sql(u):
     """(The SQL putting upload u's foil and board on its run, None), or
     (None, why not). Gear lives in the gear table (dwp #99): each kind is
-    resolved to a gear row -- created when nobody has one -- and the run
+    resolved to the rider's gear row -- created when they have none -- and the run
     links to it (run_gear); an absent kind keeps the run's."""
     parts = []
     for kind in ("foil", "board"):
@@ -208,7 +208,7 @@ def _gear_sql(u):
         value, why = resolve_gear(u["rider"], kind, u[kind])
         if why:
             return None, why
-        parts.append(gear_sql(u["run"], kind, value))
+        parts.append(gear_sql(u["run"], kind, value, u["rider"]))
     return ("".join(parts) or None), None
 
 

@@ -87,6 +87,18 @@ TABLES = [
     ("speed_exclusions", """
         select x.* from dwp.main.speed_exclusions x
         where x.dwid in (select id from dwp.main.dwlist where rider = {r})"""),
+    # The rider's gear (dwp #99), with any other gear their runs link to,
+    # and their runs' links to it.
+    ("gear", """
+        select g.* from dwp.main.gear g
+        where g.rider = {r}
+           or g.id in (select gear_id from dwp.main.run_gear where dwid in
+                       (select id from dwp.main.dwlist where rider = {r}))
+        order by g.kind, g.name"""),
+    ("run_gear", """
+        select rg.* from dwp.main.run_gear rg
+        where rg.dwid in (select id from dwp.main.dwlist where rider = {r})
+        order by rg.dwid"""),
     ("beaches", """
         select b.id, b.name, b.region from dwp.main.beaches b
         where b.id in (select start_pos from dwp.main.dwlist where rider = {r}
@@ -381,6 +393,9 @@ the run linked (joined from the gear tables, empty when it linked none); <code>n
 <dt>synth_points</dt><dd>Points made up for a stretch a recording missed (the stats count them; the GPX
 files don't have them).</dd>
 <dt>speed_exclusions</dt><dd>Readings left out of the top speed as GPS glitches.</dd>
+<dt>gear, run_gear</dt><dd>The rider's gear (<code>kind</code>: board, foil, wing, ...;
+<code>retired</code>: no longer ridden) and which runs took which piece (<code>dwid</code> is the run's
+<code>id</code>). <code>runs.board</code> and <code>runs.foil</code> are these, joined.</dd>
 <dt>beaches</dt><dd>The named beaches the runs started and ended at.</dd>
 <dt>rider</dt><dd>The rider's settings on the site; <code>max_hr</code> is the max heart rate set for
 heart rate zones (empty: worked out from the runs).</dd>
