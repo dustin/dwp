@@ -60,10 +60,19 @@ def sql_str(s):
 # limited to the rider's own rows.
 TABLES = [
     ("runs", """
-        select d.*, bs.name as start_beach, be.name as end_beach, bs.region as start_region
+        select d.*, bs.name as start_beach, be.name as end_beach, bs.region as start_region,
+               gb."name" as board, gf."name" as foil
         from dwp.main.dwlist d
         left join dwp.main.beaches bs on bs.id = d.start_pos
         left join dwp.main.beaches be on be.id = d.end_pos
+        left join (select rg.dwid, g."name" from dwp.main.run_gear rg
+                   join dwp.main.gear g on g.id = rg.gear_id where g.kind = 'board'
+                   qualify row_number() over (partition by rg.dwid order by g.id) = 1) gb
+            on gb.dwid = d.id
+        left join (select rg.dwid, g."name" from dwp.main.run_gear rg
+                   join dwp.main.gear g on g.id = rg.gear_id where g.kind = 'foil'
+                   qualify row_number() over (partition by rg.dwid order by g.id) = 1) gf
+            on gf.dwid = d.id
         where d.rider = {r} order by d.ts"""),
     ("trackpoints", """
         select p.* from dwp.main.dws p
@@ -360,7 +369,8 @@ and <code>distance_computed</code> in km as recorded and as computed; <code>dist
 <code>longest_segment_distance</code>, <code>max_distance</code> (furthest from land) and
 <code>distance_to_first_paddle_up</code> in <b>metres</b>. Durations <code>duration_sec</code>,
 <code>paused_sec</code>, <code>duration_on_foil</code> in seconds. Speeds in km/h (<code>max_speed_1k</code>:
-the fastest kilometre). Heart rates in bpm. <code>foil</code>, <code>board</code>, <code>name</code>,
+the fastest kilometre). Heart rates in bpm. <code>foil</code> and <code>board</code>: the gear
+the run linked (joined from the gear tables, empty when it linked none); <code>name</code>,
 <code>description</code> as entered; <code>start_beach</code>, <code>end_beach</code> and
 <code>start_region</code>: where the run started and ended (empty away from known beaches).</dd>
 <dt>trackpoints</dt>

@@ -105,6 +105,26 @@ INSERT OR IGNORE INTO activity_kinds (activity, kind) VALUES
   ('foildrive', 'foil'),
   ('sup', 'board');
 
+-- A piece of gear a rider has (dwp #99): what it is, whose it is, and
+-- whether they still ride it. One row per (rider, kind, name); a run links
+-- to its gear through run_gear, one row per kind it took. dwlist.board and
+-- dwlist.foil are gone: dwlist_resolved exposes board and foil through the
+-- joins below, so runs.csv and every reader keep those column names.
+CREATE TABLE gear(
+  id UUID PRIMARY KEY,
+  rider VARCHAR,   -- riders.rider: whose gear this is
+  kind VARCHAR,    -- gear_kinds.kind: board, foil, wing, ...
+  "name" VARCHAR,  -- as the rider names it, e.g. 'F4 Orca 685'
+  retired BOOLEAN, -- true: not riding it any more; runs still link to it
+  UNIQUE (rider, kind, "name")
+);
+
+CREATE TABLE run_gear(
+  dwid UUID,    -- dwlist.id
+  gear_id UUID, -- gear.id
+  PRIMARY KEY (dwid, gear_id)
+);
+
 CREATE TABLE dwlist(
   id UUID,
   rider VARCHAR, -- whose run this is: the subdomain, e.g. 'dustin'
@@ -124,8 +144,6 @@ CREATE TABLE dwlist(
   downwind BOOLEAN, -- whether it was a downwinder; only downwinds count toward stats (dwp #98)
   feeling BIGINT,
   training_type BIGINT,
-  board VARCHAR,
-  foil VARCHAR,
   filename VARCHAR,
 
   -- computed stats
@@ -149,11 +167,25 @@ CREATE TABLE dwlist(
 
 -- start_pos/end_pos are null for a run that didn't start or end near a
 -- known beach (run-stats.sql), so its beach names and region are null.
+-- board and foil are the run's gear (dwp #99): the name of its board and
+-- of its foil, null for a run that took neither. Each join is one row per
+-- run at most (run_gear holds every kind's link, so the kind filter goes
+-- in the join itself, not after it -- joining run_gear twice would
+-- cross-product the run's board and foil links).
 create or replace view dwlist_resolved as
-select d.*, bs.name as start_beach, be.name as end_beach, bs.region as region
+select d.*, bs.name as start_beach, be.name as end_beach, bs.region as region,
+       gb.name as board, gf.name as foil
 from dwlist d
 left join beaches bs on bs.id = start_pos
 left join beaches be on be.id = end_pos
+left join (select rg.dwid, g."name" from run_gear rg join gear g on g.id = rg.gear_id
+           where g.kind = 'board'
+           qualify row_number() over (partition by rg.dwid order by g.id) = 1) gb
+       on gb.dwid = d.id
+left join (select rg.dwid, g."name" from run_gear rg join gear g on g.id = rg.gear_id
+           where g.kind = 'foil'
+           qualify row_number() over (partition by rg.dwid order by g.id) = 1) gf
+       on gf.dwid = d.id
 order by date, time;
 
 -- A run's trim: only its trackpoints from start_ts to end_ts count toward

@@ -756,12 +756,23 @@ def gather(cutoff):
                              from activity_kinds ak join gear_kinds k on k.kind = ak.kind
                             where ak.activity = a.slug) as kinds
                          from activities a order by a.slug""",
-        # A run's health extras (run_health) count as a change to it.
+        # A run's health extras (run_health) and its gear (dwp #99, now
+        # through run_gear rather than dwlist columns) count as a change.
         "runs": """select l.rider, l.id::varchar as id, l.date::varchar as date,
-                          hash(l)::varchar || coalesce('/' || m.seq, '') as h,
+                          hash(l)::varchar
+                            || coalesce('/' || gb."name", '') || coalesce('/' || gf."name", '')
+                            || coalesce('/' || m.seq, '') as h,
                           b.region as region
                    from dwlist l left join beaches b on b.id = l.start_pos
                    left join run_health_match m on m.dwid = l.id
+                   left join (select rg.dwid, g."name" from run_gear rg
+                              join gear g on g.id = rg.gear_id where g.kind = 'board'
+                              qualify row_number() over (partition by rg.dwid order by g.id) = 1) gb
+                        on gb.dwid = l.id
+                   left join (select rg.dwid, g."name" from run_gear rg
+                              join gear g on g.id = rg.gear_id where g.kind = 'foil'
+                              qualify row_number() over (partition by rg.dwid order by g.id) = 1) gf
+                        on gf.dwid = l.id
                    where l.rider is not null""",
     }
     for t in TABLES:
@@ -956,7 +967,7 @@ def list_bucket():
 RIDERS_CSV = "v5: the riders table, downwind runs count, max heart rate"
 # Like RIDERS_CSV for the rider lists (export-lists.sql): a new column sends
 # every rider's lists out again.
-LISTS_FORMAT = "v4: runs.csv activity and downwind"
+LISTS_FORMAT = "v5: runs.csv board and foil from gear"
 # The activities table (db/schema.sql), published as runs/activities.csv.
 ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 

@@ -28,7 +28,7 @@ import urllib.request
 from app_people import API, Trouble
 from common import DWP_DB_DIR, achievements, escape, latest, log, run, runs, sql_str, summary, tail
 from importing import SYNC_LOCK, add_run_cmd, foil_lookup_failed, publish_timed, unspecified
-from run_edits import resolve_gear
+from run_edits import gear_sql, resolve_gear
 
 INTERRUPTED = ("The import was interrupted before it finished. If the run isn't on the "
                "site, send the file again.")
@@ -197,18 +197,19 @@ class Uploads:
 
 
 def _gear_sql(u):
-    """(The update putting upload u's foil and board on its run, None),
-    or (None, why not)."""
-    sets = []
+    """(The SQL putting upload u's foil and board on its run, None), or
+    (None, why not). Gear lives in the gear table (dwp #99): each kind is
+    resolved to a gear row -- created when nobody has one -- and the run
+    links to it (run_gear); an absent kind keeps the run's."""
+    parts = []
     for kind in ("foil", "board"):
         if u[kind] is None:  # no board picked: keep the run's
             continue
         value, why = resolve_gear(u["rider"], kind, u[kind])
         if why:
             return None, why
-        sets.append(f"{kind} = {sql_str(value) if value else 'null'}")
-    return (f"update dwlist set {', '.join(sets)} where id = {sql_str(u['run'])} "
-            f"and rider = {sql_str(u['rider'])};"), None
+        parts.append(gear_sql(u["run"], kind, value))
+    return ("".join(parts) or None), None
 
 
 def regear(changes, command):

@@ -1,6 +1,6 @@
-"""matrix-bot's changes to a run already in the database: !foil and !board,
-!activity and !downwind, !glitch, !trim, !split / !unsplit and !delete.
-Each is one transaction, then a publish.
+"""matrix-bot's changes to a run already in the database: !gear (and its
+!foil and !board shortcuts), !activity and !downwind, !glitch, !trim,
+!split / !unsplit and !delete. Each is one transaction, then a publish.
 
 Only the Python standard library, like db/.
 """
@@ -13,34 +13,34 @@ from common import HST, DWP_DB_DIR, escape, latest, query, run, sql_str, summary
 import dwp_publish  # db/, which common puts on the path
 
 
-GEAR = ("foil", "board")  # dwlist columns !foil and !board set
+GEAR = ("foil", "board")  # the gear kinds !foil and !board set (!gear takes any kind)
 
 
 NEW_EXAMPLE = {"foil": "Axis Spitfire 1180", "board": "Kalama Gator 95"}
 
 
-UNSPECIFIED = "unspecified"  # the apps' word for none yet: the run gets NULL
+UNSPECIFIED = "unspecified"  # the apps' word for none yet: the run gets none
 
 
 def resolve_gear(rider, kind, name):
-    """(name, None) for the one known foil or board (kind) name names, else
+    """(name, None) for the one known piece of gear (kind) name names, else
     (None, why).
 
     Matches like import.sql: a case-insensitive piece of the name, an exact
     name always winning; the rider's own first, then everyone's (a rider
     whose runs say "unknown" may share a foil with someone else).
-    "unspecified" is (None, None): the run has none, to be set later."""
-    assert kind in GEAR
+    "new <name>" passes through as a gear nobody has yet; "unspecified" is
+    (None, None): the run has none, to be set later."""
     if name.strip().lower() == UNSPECIFIED:
         return None, None
     new = re.match(r"new\s+(.+)", name, re.I)
     if new:
         return new.group(1).strip(), None
-    for where in (f"rider = '{rider}' and ", ""):
-        known = [row[kind] for row in query(
-            f"select distinct {kind} from dwlist where {where}{kind} is not null")]
-        exact = [f for f in known if f.lower() == name.lower()]
-        hits = exact or [f for f in known if name.lower() in f.lower()]
+    for own in (True, False):
+        cond = f"kind = {sql_str(kind)}" + (f" and rider = {sql_str(rider)}" if own else "")
+        known = [row["name"] for row in query(f'select distinct "name" from gear where {cond}')]
+        exact = [g for g in known if g.lower() == name.lower()]
+        hits = exact or [g for g in known if name.lower() in g.lower()]
         if len(hits) == 1:
             return hits[0], None
         if len(hits) > 1:
@@ -48,22 +48,47 @@ def resolve_gear(rider, kind, name):
     return None, f"no {kind} matches '{name}'"
 
 
+def gear_sql(dwid, kind, value):
+    """SQL (no transaction) putting gear (kind) name value on run dwid: drop
+    the run's links of that kind, create the gear row when nobody has one
+    (the run's rider owns new gear), then link the run to it -- its own
+    rider's row preferred when two riders have the same name. value None
+    unlinks the kind (the gear row stays). The run's rider, from dwlist,
+    owns any new gear row."""
+    sql = (f"delete from run_gear where dwid = {sql_str(dwid)} and gear_id in "
+           f"(select id from gear where kind = {sql_str(kind)}); ")
+    if value:
+        sql += (f"insert into gear select gen_random_uuid(), "
+                f"(select rider from dwlist where id = {sql_str(dwid)}), "
+                f"{sql_str(kind)}, {sql_str(value)}, false "
+                f"where not exists (select 1 from gear where kind = {sql_str(kind)} "
+                f'and "name" = {sql_str(value)}); ')
+        sql += (f"insert into run_gear select {sql_str(dwid)}, g.id from gear g "
+                f"where g.kind = {sql_str(kind)} and g.\"name\" = {sql_str(value)} "
+                f"order by (g.rider = (select rider from dwlist where id = {sql_str(dwid)})) "
+                f"desc, g.rider, g.id limit 1; ")
+    return sql
+
+
 def set_gear(mx, room, event_id, rider, kind, name, dwid=None):
-    """Record foil or board (kind) name on run dwid, else the rider's latest
-    run, then re-export."""
+    """Record gear (kind) name on run dwid, else the rider's latest run,
+    then re-export. The gear lives in the gear table (dwp #99): a piece with
+    that name is created if nobody has one, and the run links to it."""
     r = latest(rider, dwid)
     if not r:
         mx.notice(room, f"No runs for {rider}.", reply_to=event_id)
         return
     value, why = resolve_gear(rider, kind, name)
     if why:
-        mx.notice(room, f"🤔 {why}. If it's a {kind} nobody has ridden yet, send its "
-                        f"full name after \"new\", e.g. !{kind} new {NEW_EXAMPLE[kind]}.",
-                  reply_to=event_id)
+        example = NEW_EXAMPLE.get(kind)
+        hint = (f"If it's a {kind} nobody has ridden yet, send its full name "
+                f"after \"new\", e.g. !{kind} new {example}." if example else
+                f"If it's a {kind} nobody has ridden yet, send its full name "
+                f"after \"new\", e.g. !gear new a name.")
+        mx.notice(room, f"🤔 {why}. {hint}", reply_to=event_id)
         return
     mx.react(room, event_id, "👀")
-    sql = ("use dwp; begin; "
-           f"update dwlist set {kind} = {sql_str(value) if value else 'null'} where id = '{r['id']}'; commit;")
+    sql = f"use dwp; begin; {gear_sql(r['id'], kind, value)}commit;"
     ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
     if ok:
         try:
@@ -301,6 +326,7 @@ def split(mx, room, event_id, dwid, rider, sender, at):
     new = str(uuid.uuid4())
     change = (
         f"insert into dwlist select * replace ('{new}'::uuid as id) from dwlist where id = '{dwid}'; "
+        f"insert into run_gear select '{new}', gear_id from run_gear where dwid = '{dwid}'; "
         f"update dws set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
         f"update speed_exclusions set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
         f"insert into run_trims select '{new}', null, end_ts, reason, added_at from run_trims "
@@ -349,6 +375,7 @@ def unsplit(mx, room, event_id, dwid, rider, sender):
         "from joined where s is not null or e is not null; drop table joined; "
         f"update dws set dwid = '{dwid}' where dwid = '{nxt}'; "
         f"update speed_exclusions set dwid = '{dwid}' where dwid = '{nxt}'; "
+        f"delete from run_gear where dwid = '{nxt}'; "
         f"delete from dwlist where id = '{nxt}'; ")
     ok, out = db_change("unsplit", dwid, change, [dwid])
     if not ok:
@@ -362,12 +389,13 @@ def unsplit(mx, room, event_id, dwid, rider, sender):
 
 def delete_run(mx, room, event_id, dwid, rider, sender):
     """Delete run dwid from the database: its dwlist row, trackpoints, trims,
-    speed exclusions and recorder log in one commit, then re-publish (the lists drop it; its
-    track file in S3 is left for !publish orphans --delete)."""
+    speed exclusions, gear links and recorder log in one commit, then re-publish
+    (the lists drop it; its track file in S3 is left for !publish orphans --delete)."""
     mx.react(room, event_id, "👀")
     sql = ("use dwp; begin; "
            f"delete from speed_exclusions where dwid = '{dwid}'; "
            f"delete from run_trims where dwid = '{dwid}'; "
+           f"delete from run_gear where dwid = '{dwid}'; "
            f"delete from run_recorder where dwid = '{dwid}'; "
            f"delete from dws where dwid = '{dwid}'; "
            f"delete from dwlist where id = '{dwid}'; commit;")

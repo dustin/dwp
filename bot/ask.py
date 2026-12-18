@@ -24,6 +24,8 @@ import re
 import subprocess
 import urllib.request
 
+from run_edits import gear_sql
+
 # What the model sees of a run: table runs. Dates and times are Hawaii local.
 RUN_COLUMNS = """\
 rider varchar, id varchar, date date, time time, start_beach varchar, end_beach varchar,
@@ -409,12 +411,22 @@ def check_set(fields, resolve_gear):
 
 def apply_sql(rider, changes, request):
     """One transaction setting, for each (ids, fields) in changes,
-    fields on rider's runs ids. request is unused."""
-    updates = "".join(
-        f"update dwlist set {', '.join(f'{k} = {sql_str(v)}' for k, v in fields.items())} "
-        f"where rider = {sql_str(rider)} and id::varchar in ({', '.join(sql_str(i) for i in ids)}); "
-        for ids, fields in changes)
-    return f"use dwp; begin; {updates}commit;"
+    fields on rider's runs ids. The gear fields (foil, board) go through
+    the gear tables (dwp #99): each is resolved to a gear row and the run
+    links to it; the rest are dwlist columns. request is unused."""
+    parts = []
+    for ids, fields in changes:
+        plain = {k: v for k, v in fields.items() if k not in ("foil", "board")}
+        if plain:
+            parts.append(
+                f"update dwlist set {', '.join(f'{k} = {sql_str(v)}' for k, v in plain.items())} "
+                f"where rider = {sql_str(rider)} and id::varchar in "
+                f"({', '.join(sql_str(i) for i in ids)}); ")
+        for kind, value in fields.items():
+            if kind in ("foil", "board"):
+                for dwid in ids:
+                    parts.append(gear_sql(dwid, kind, value))
+    return f"use dwp; begin; {''.join(parts)}commit;"
 
 
 def answered_runs(path, rows, me=None, most=5):

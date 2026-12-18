@@ -119,6 +119,7 @@ site) first to work on another one.
 | `!foil 585` | Change your latest run's foil |
 | `!foil <run link> 585` | Change that run's foil |
 | `!board gator` | Change your latest run's board (`new <full name>` for a new one) |
+| `!gear wing my wing` | Change your latest run's gear of any kind (foil, board, wing, parawing, kite — `!foil`/`!board` are shortcuts) |
 | `!activity wing` | Change your latest run's activity (an activities slug; a wing downwinder is `wing` with downwind yes) |
 | `!downwind no` | Say your latest run wasn't a downwinder: the site lists it, but nothing counts it |
 | `!glitch` | Drop your latest run's top speed as a GPS glitch; again drops the next highest |
@@ -158,7 +159,7 @@ Admins can do everything above for any rider by naming them first:
 | a `.gpx` captioned `walter 585` | Import it as Walter's run |
 | `!import walter <url>` | Import a zip as Walter's runs |
 | `!sync` | Sync every rider (`!sync walter` for one) |
-| `!foil walter orca 685` | Change another rider's latest foil (`!board walter gator` too) |
+| `!foil walter orca 685` | Change another rider's latest foil (`!board walter gator`, `!gear walter wing my wing` too) |
 | `!glitch walter` | Drop another rider's top speed |
 | `!trim walter start 20m` | Trim another rider's latest run |
 | `!split walter 12:45` | Split another rider's latest run |

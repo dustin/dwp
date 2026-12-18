@@ -44,7 +44,10 @@ from the room each time) can act for any rider and publish:
     their runs' links first instead. "!board gator" does
     the same for the board, matched the same way. A .gpx caption can
     name the board after the foil: "585 board gator" (or just
-    "board gator", for the foil from that beach).
+    "board gator", for the foil from that beach). "!gear <kind> <name>"
+    is the general form (dwp #99): any gear_kinds kind -- foil, board,
+    wing, parawing, kite -- so "!gear wing my wing"; !foil and !board
+    are shortcuts for two of them.
   * "!activity wing" records the activity on the sender's latest run (an
     activities table slug: sup_foil, prone, wing, parawing, kite,
     foildrive, sup), then re-exports; "!downwind yes" (or "no") says
@@ -201,6 +204,7 @@ HELP_RIDER = [
     ("!foil 585", "change your latest run's foil"),
     ("!foil <run link> 585", "change that run's foil (the same for !board)"),
     ("!board gator", "change your latest run's board (\"new <full name>\" for a new one)"),
+    ("!gear wing my wing", "change your latest run's gear of any kind (foil and board are shortcuts)"),
     ("!activity wing", "change your latest run's activity (an activities table slug)"),
     ("!downwind no", "say your latest run wasn't a downwinder: it's listed, but not counted"),
     ("!glitch", "drop your latest run's top-speed reading as a GPS glitch (again for the next one)"),
@@ -228,6 +232,7 @@ HELP_ADMIN = [
     ("!sync walter", "sync one rider"),
     ("!foil walter orca 685", "change another rider's latest foil"),
     ("!board walter gator", "change another rider's latest board"),
+    ("!gear walter wing my wing", "change another rider's latest run's gear of any kind"),
     ("!glitch walter", "drop another rider's top-speed reading (or give a run link)"),
     ("!trim walter start 20m", "trim another rider's latest run (or give a run link)"),
     ("!split walter 12:45", "split another rider's latest run (or give a run link)"),
@@ -237,7 +242,7 @@ HELP_ADMIN = [
 ]
 # Commands only riders (riders.matrix) can run; anyone else gets a 🚫.
 USERS_EVERY = 300  # seconds between reads of riders.matrix
-RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!activity", "!downwind", "!glitch", "!diag", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr"}
+RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!gear", "!activity", "!downwind", "!glitch", "!diag", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr"}
 # The apps' people (bot/app_people.py), room admins only. Full names only,
 # not in COMMANDS, so short forms like !l (last) and !p (publish) still work.
 PEOPLE_COMMANDS = {"!people", *app_people.ACTIONS}
@@ -269,7 +274,7 @@ HELP_ROOMS = [
 ]
 # Any unambiguous start of a command works, since long commands are a pain
 # to type on a phone: "!c chart" is "!conditions chart", "!l" is "!last".
-COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "activity", "downwind", "glitch", "diag", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export", "maxhr"]
+COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "gear", "activity", "downwind", "glitch", "diag", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export", "maxhr"]
 ROOM_SETTINGS = {"alerts": "run alerts", "sources": "data source alerts",
                  "runs": "new runs from scheduled syncs", "pinned": "pinned conditions",
                  "live": "riders starting and ending a run with live tracking"}
@@ -1579,6 +1584,38 @@ class Bot:
                 self.mx.notice(room, "!foil takes a foil, like !foil 585 "
                                      "(or !foil walter orca 685, or a run's link first)",
                                reply_to=eid)
+        elif text.startswith("!gear"):
+            # The general form (dwp #99): !gear [rider|run link] <kind> <name>,
+            # any gear_kinds kind, where !foil and !board are shortcuts.
+            words = text.split()[1:]
+            target, dwid = rider, None
+            if words and (RUN_ID.search(words[0]) or words[0] in self.riders()):
+                target, dwid = self.run_target(words, rider)
+                if target is None:
+                    self.mx.notice(room, "No such run.", reply_to=eid)
+                    return
+                if target != rider and not self.room_admin(room, sender):
+                    self.mx.notice(room, "You can only change your own runs.",
+                                   reply_to=eid)
+                    return
+                words = words[1:]
+            kinds = [row["kind"] for row in query("select kind from gear_kinds order by kind")]
+            if not words:
+                self.mx.notice(room, f"!gear takes a kind and a name, like !gear foil orca 685 "
+                                     f"(the kinds are: {', '.join(kinds)}).",
+                               reply_to=eid)
+                return
+            kind = words[0].lower()
+            name = " ".join(words[1:])
+            if kind not in kinds:
+                self.mx.notice(room, f"No gear kind '{kind}'. The kinds are: {', '.join(kinds)}.",
+                               reply_to=eid)
+                return
+            if not name:
+                self.mx.notice(room, f"!gear {kind} takes a name, like !gear {kind} gator.",
+                               reply_to=eid)
+                return
+            set_gear(self.mx, room, eid, target, kind, name, dwid)
         elif text.startswith("!activity"):
             words = text.split()[1:]
             target, dwid = rider, None

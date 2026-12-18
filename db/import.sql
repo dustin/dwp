@@ -37,42 +37,45 @@ SET VARIABLE takes_foil = EXISTS (SELECT 1 FROM activity_kinds
 -- only downwinds count toward stats.
 SET VARIABLE downwind = coalesce(getenv('DWP_DOWNWIND'), '') <> '0';
 -- DWP_BOARD if given, else the board on the rider's latest run of the
--- same activity; none with DWP_NO_BOARD (the app's "unspecified", to be
--- set later), and none looked up for an activity without a board.
+-- same activity (their gear, dwp #99); none with DWP_NO_BOARD (the app's
+-- "unspecified", to be set later), and none looked up for an activity
+-- without a board.
 SET VARIABLE board = CASE WHEN coalesce(getenv('DWP_NO_BOARD'), '') = '' THEN coalesce(
   nullif(getenv('DWP_BOARD'), ''),
-  CASE WHEN getvariable('takes_board') THEN coalesce(
-    (SELECT board FROM dwlist
-     WHERE rider = getvariable('rider') AND board IS NOT NULL
-       AND activity = getvariable('activity')
-     ORDER BY ts DESC LIMIT 1),
-    CASE WHEN getvariable('rider') = 'dustin' THEN 'Kalama Gator  95.0 lt' END) END) END;
+  CASE WHEN getvariable('takes_board') THEN
+    (SELECT g."name" FROM dwlist l
+       JOIN run_gear rg ON rg.dwid = l.id
+       JOIN gear g ON g.id = rg.gear_id
+      WHERE g.kind = 'board' AND g.rider = getvariable('rider')
+        AND l.activity = getvariable('activity')
+      ORDER BY l.ts DESC LIMIT 1)
+  END) END;
 
 -- Resolve DWP_FOIL (any case-insensitive piece of a foil name, e.g. 688)
--- to the one foil in the rider's dwlist rows it names. An exact name always wins. With
--- DWP_NEW_FOIL set, DWP_FOIL is a foil not used before, taken as is.
--- Without DWP_FOIL, the foil is left NULL here and filled in once the start
--- beach is known: the rider's foil on their latest run from that beach.
--- With DWP_NO_FOIL (the app's "unspecified") the run has none, to be set
--- later.
+-- to the one foil of the rider's it names (the gear table, dwp #99). An
+-- exact name always wins. With DWP_NEW_FOIL set, DWP_FOIL is a foil not
+-- used before, taken as is. Without DWP_FOIL, the foil is left NULL here
+-- and filled in once the start beach is known: the rider's foil on their
+-- latest run from that beach. With DWP_NO_FOIL (the app's "unspecified")
+-- the run has none, to be set later.
 SET VARIABLE foil = (
-  WITH known AS (SELECT DISTINCT foil FROM dwlist
-                 WHERE foil IS NOT NULL AND rider = getvariable('rider')),
+  WITH known AS (SELECT "name" FROM gear
+                 WHERE kind = 'foil' AND rider = getvariable('rider')),
   hits AS (
-    SELECT foil FROM known
-    WHERE contains(lower(foil), lower(getenv('DWP_FOIL')))
-    QUALIFY NOT bool_or(lower(foil) = lower(getenv('DWP_FOIL'))) OVER ()
-         OR lower(foil) = lower(getenv('DWP_FOIL'))
+    SELECT "name" FROM known
+    WHERE contains(lower("name"), lower(getenv('DWP_FOIL')))
+    QUALIFY NOT bool_or(lower("name") = lower(getenv('DWP_FOIL'))) OVER ()
+         OR lower("name") = lower(getenv('DWP_FOIL'))
   )
   SELECT CASE
     WHEN coalesce(getenv('DWP_FOIL'), '') = '' THEN NULL
     WHEN coalesce(getenv('DWP_NEW_FOIL'), '') <> '' THEN getenv('DWP_FOIL')
-    WHEN count(*) = 1 THEN any_value(foil)
+    WHEN count(*) = 1 THEN any_value("name")
     WHEN count(*) = 0
       THEN error('no foil matches ''' || getenv('DWP_FOIL')
                  || ''' (add-run --new-foil to add one)')
     ELSE error('''' || getenv('DWP_FOIL') || ''' matches more than one foil: '
-               || string_agg(foil, ', ' ORDER BY foil))
+               || string_agg("name", ', ' ORDER BY "name"))
   END
   FROM hits
 );
@@ -136,12 +139,14 @@ SELECT 'replacing ' || count(*) || ' existing run(s): ' ||
 FROM existing_run;
 
 -- A re-import starts clean: the replaced run's trim, synthesized points
--- (synth_points in schema.sql) and top-speed exclusions go with it, and
--- nothing carries over to the new run.
+-- (synth_points in schema.sql), top-speed exclusions and gear links go with
+-- it, and nothing carries over to the new run. The gear itself stays: the
+-- rider may well take it out again.
 DELETE FROM run_trims WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM synth_points WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM speed_exclusions WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM run_recorder WHERE dwid IN (SELECT dwid FROM existing_run);
+DELETE FROM run_gear WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM dws WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM dwlist WHERE id IN (SELECT dwid FROM existing_run);
 
@@ -151,14 +156,12 @@ DROP TABLE new_run_range;
 CREATE TEMP TABLE new_run AS
 SELECT gen_random_uuid() AS dwid;
 
-INSERT INTO dwlist (id, rider, activity, downwind, board, foil)
+INSERT INTO dwlist (id, rider, activity, downwind)
 SELECT
   dwid,
   getvariable('rider'),
   getvariable('activity'),
-  getvariable('downwind'),
-  getvariable('board'),
-  getvariable('foil')
+  getvariable('downwind')
 FROM new_run;
 
 CREATE TEMP TABLE run_points_avg AS
@@ -206,23 +209,46 @@ CREATE TEMP TABLE restat AS SELECT dwid FROM new_run;
 
 -- No DWP_FOIL: the foil from the rider's latest run of the same activity
 -- that started here (unless DWP_NO_FOIL says to leave it unset, or the
--- activity takes no foil).
-UPDATE dwlist AS l
-SET    foil = coalesce(
-         (SELECT p.foil FROM dwlist p
-          WHERE p.rider = l.rider AND p.start_pos = l.start_pos
-            AND p.foil IS NOT NULL AND p.id <> l.id
+-- activity takes no foil). Their gear now (dwp #99), through run_gear.
+SET VARIABLE run_foil = CASE
+  WHEN coalesce(getenv('DWP_NO_FOIL'), '') <> '' OR NOT getvariable('takes_foil')
+    OR coalesce(getenv('DWP_FOIL'), '') <> ''
+    THEN getvariable('foil')
+  ELSE coalesce(
+         (SELECT g."name" FROM dwlist p
+            JOIN run_gear rg ON rg.dwid = p.id
+            JOIN gear g ON g.id = rg.gear_id
+          WHERE g.kind = 'foil' AND g.rider = p.rider
             AND p.activity = getvariable('activity')
+            AND p.start_pos = (SELECT start_pos FROM dwlist WHERE id = (SELECT dwid FROM new_run))
           ORDER BY p.ts DESC LIMIT 1),
-         error(CASE WHEN l.start_pos IS NULL
+         error(CASE WHEN (SELECT start_pos FROM dwlist WHERE id = (SELECT dwid FROM new_run)) IS NULL
                  THEN 'the run doesn''t start near a known beach, so there''s no foil to take from an earlier run there; set DWP_FOIL'
-                 ELSE 'no earlier run from beach ' || l.start_pos::VARCHAR
+                 ELSE 'no earlier run from beach '
+                      || (SELECT start_pos::VARCHAR FROM dwlist WHERE id = (SELECT dwid FROM new_run))
                       || ' to take a foil from; set DWP_FOIL' END))
-WHERE  l.id = (SELECT dwid FROM new_run) AND l.foil IS NULL
-  AND  coalesce(getenv('DWP_NO_FOIL'), '') = ''
-  AND  getvariable('takes_foil');
+  END;
 
-SELECT foil FROM dwlist WHERE id = (SELECT dwid FROM new_run);
+-- The run's gear (dwp #99): one gear row per name it resolved to -- an
+-- existing one wins, a new name is created -- and the run links to them.
+INSERT OR IGNORE INTO gear (id, rider, kind, "name", retired)
+SELECT gen_random_uuid(), getvariable('rider'), 'board', getvariable('board'), false
+WHERE getvariable('board') IS NOT NULL;
+
+INSERT OR IGNORE INTO gear (id, rider, kind, "name", retired)
+SELECT gen_random_uuid(), getvariable('rider'), 'foil', getvariable('run_foil'), false
+WHERE getvariable('run_foil') IS NOT NULL;
+
+INSERT OR IGNORE INTO run_gear (dwid, gear_id)
+SELECT (SELECT dwid FROM new_run), g.id
+FROM gear g
+WHERE g.rider = getvariable('rider')
+  AND ((g.kind = 'board' AND g."name" = getvariable('board'))
+    OR (g.kind = 'foil' AND g."name" = getvariable('run_foil')));
+
+SELECT g."name" AS foil
+FROM run_gear rg JOIN gear g ON g.id = rg.gear_id
+WHERE rg.dwid = (SELECT dwid FROM new_run) AND g.kind = 'foil';
 
 DROP TABLE new_run;
 
