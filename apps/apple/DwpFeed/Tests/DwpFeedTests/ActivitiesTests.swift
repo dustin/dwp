@@ -1,0 +1,109 @@
+@testable import DwpFeed
+import XCTest
+
+final class ActivitiesTests: XCTestCase {
+    let activitiesCSV = """
+        slug,name,health,kinds
+        wing,Wing,sail,"board,foil,wing"
+        sup_foil,SUP foil,paddle,"board,foil"
+        sup,SUP,paddle,board
+
+        """
+
+    let gearCSV = """
+        kind,name,retired,runs,last_ts,activities
+        wing,Duotone 5m,false,3,1764700000,wing
+        foil,ART 999,false,10,1764600000,"sup_foil,wing"
+        foil,Orca 685,false,40,1764650000,sup_foil
+        board,Gator 95,false,40,1764650000,sup_foil
+        board,Kalama 105,true,9,1764000000,sup_foil
+        foil,unspecified,false,2,1764000000,sup_foil
+
+        """
+
+    func testActivitiesFromCSVPutSUPFoilFirst() {
+        let list = Activity.from(csv: activitiesCSV)
+        XCTAssertEqual(list.map(\.slug), ["sup_foil", "wing", "sup"])
+        XCTAssertEqual(list[1].kinds, ["board", "foil", "wing"])
+        XCTAssertEqual(list[1].health, "sail")
+        XCTAssertEqual(Activity.from(csv: ""), Activity.builtIn)
+        XCTAssertEqual(Activity.from(csv: "slug,name\n"), Activity.builtIn)
+    }
+
+    func testFindAndShownKinds() {
+        let list = Activity.from(csv: activitiesCSV)
+        XCTAssertEqual(Activity.find(nil, in: list).slug, "sup_foil")
+        XCTAssertEqual(Activity.find("kite", in: list).name, "Kite")  // from the built-in list
+        XCTAssertEqual(Activity.find("hydro_bike", in: list).name, "Hydro Bike")
+        XCTAssertEqual(Activity.find("wing", in: list).shownKinds, ["wing", "foil", "board"])
+    }
+
+    func testChoiceLabelFoldsInDownwind() {
+        let list = Activity.builtIn
+        XCTAssertEqual(ActivityChoice().label(list), "SUP foil downwind")
+        XCTAssertEqual(ActivityChoice(slug: "wing", downwind: false).label(list), "Wing")
+    }
+
+    func testGearListFromCSV() {
+        let g = GearList.from(csv: gearCSV)
+        XCTAssertEqual(g.items.count, 5)  // "unspecified" isn't gear
+        XCTAssertEqual(g.items.first?.name, "Duotone 5m")
+        XCTAssertEqual(g.names(kind: "foil", for: "wing"), ["ART 999", "Orca 685"])
+        XCTAssertEqual(g.names(kind: "foil", for: "sup_foil"), ["Orca 685", "ART 999"])
+        XCTAssertEqual(g.names(kind: "board", for: "sup_foil"), ["Gator 95"])  // retired left out
+        XCTAssertTrue(GearList.from(csv: "").isEmpty)
+    }
+
+    func testGearListFromRunsGear() {
+        let g = GearList.from(gear: Gear(foils: ["Orca 685", "ART 999"], boards: ["Gator 95"]))
+        XCTAssertEqual(g.names(kind: "foil", for: "sup_foil"), ["Orca 685", "ART 999"])
+        XCTAssertEqual(g.names(kind: "board", for: "sup_foil"), ["Gator 95"])
+    }
+
+    func testGuessAndSummary() {
+        let g = GearList.from(csv: gearCSV)
+        let wing = Activity.find("wing", in: Activity.builtIn)
+        // Nothing remembered: the latest of each kind ridden for a wing.
+        var picks = GearPicks.guess(for: wing, spot: "kihei", gear: g) { _ in nil }
+        XCTAssertEqual(picks, ["wing": "Duotone 5m", "foil": "ART 999"])
+        XCTAssertEqual(GearPicks.summary(picks, for: wing), "Duotone 5m · ART 999")
+        // What was used at the spot wins, then anywhere.
+        let mem = [GearMemory.key("wing", "board", "kihei"): "Gator 95",
+                   GearMemory.key("wing", "foil", nil): "Orca 685"]
+        picks = GearPicks.guess(for: wing, spot: "kihei", gear: g) { mem[$0] }
+        XCTAssertEqual(picks, ["wing": "Duotone 5m", "foil": "Orca 685", "board": "Gator 95"])
+        // Nothing to guess: no summary, and the screen says "Gear".
+        let sup = Activity.find("sup", in: Activity.builtIn)
+        XCTAssertEqual(GearPicks.guess(for: sup, spot: nil, gear: g) { _ in nil }, [:])
+        XCTAssertNil(GearPicks.summary(["board": GearName.unspecified], for: sup))
+    }
+
+    func testMemorySavesSkipUnspecified() {
+        let saves = GearMemory.saves(["foil": "ART 999", "board": GearName.unspecified], activity: "wing", spot: "kihei")
+        XCTAssertEqual(saves.map(\.0), ["gear-wing-foil-kihei", "gear-wing-foil-any"])
+        XCTAssertEqual(saves.map(\.1), ["ART 999", "ART 999"])
+    }
+
+    func testGPXSaysWhatTheRunIs() throws {
+        var h = RunHeader(started: 1_764_700_000, spot: .kihei, foil: "ART 999", board: "Gator 95",
+                          live: false, app: "watch/1.0")
+        let plain = String(decoding: RunRecord(header: h).gpx(), as: UTF8.self)
+        XCTAssertFalse(plain.contains("dwp:run"))
+        XCTAssertFalse(plain.contains("<extensions>"))
+        XCTAssertTrue(plain.contains("<type>sup</type>"))
+
+        h.activity = "wing"
+        h.downwind = false
+        h.gear = ["wing": "Duotone 5m & co", "kite": GearName.unspecified]
+        let text = String(decoding: RunRecord(header: h).gpx(), as: UTF8.self)
+        XCTAssertTrue(text.contains("<type>wing</type>"))
+        XCTAssertTrue(text.contains("<extensions><dwp:run activity=\"wing\" downwind=\"false\">"))
+        XCTAssertTrue(text.contains("<dwp:gear kind=\"wing\">Duotone 5m &amp; co</dwp:gear>"))
+        XCTAssertFalse(text.contains("kind=\"kite\""))
+
+        // An old journal (no activity fields) still reads.
+        let old = #"{"session":"x","started":1,"live":false,"app":"watch/1.0"}"#
+        let decoded = try JSONDecoder().decode(RunHeader.self, from: Data(old.utf8))
+        XCTAssertNil(decoded.activity)
+    }
+}

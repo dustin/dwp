@@ -6,7 +6,7 @@ import Foundation
 //
 // The journal is one file per run, JSON lines, append only:
 //
-//   {"k":"start","s":{session, started, spot, foil, board, live, app}}
+//   {"k":"start","s":{session, started, spot, foil, board, live, app, activity, downwind, gear}}
 //   {"k":"f","f":{t, lat, lon, acc, spd, crs, alt}}      a GPS fix
 //   {"k":"h","h":{t, bpm}}                                 a heart rate sample
 //   {"k":"spot","spot":"kihei"}                            the spot, once known
@@ -92,6 +92,12 @@ public struct RunHeader: Codable, Sendable, Equatable {
     public var app: String
     /// The beach they mean to finish at (#62), changeable mid-run.
     public var destination: Destination?
+    /// What the run is (dwp #100): an activity slug (nil: a SUP foil, as
+    /// before there was a choice) and whether it's a downwinder (nil: yes).
+    public var activity: String?
+    public var downwind: Bool?
+    /// Gear of kinds other than foil and board (kind -> name), e.g. a wing.
+    public var gear: [String: String]?
 
     public init(session: String = UUID().uuidString, started: Double, spot: Spot?, foil: String?,
                 board: String?, live: Bool, app: String) {
@@ -219,8 +225,8 @@ public struct RunRecord: Sendable {
         xmlns="http://www.topografix.com/GPX/1/1" \
         xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" \
         xmlns:dwp="https://downwind.pro/xmlschemas/recorder/v1">
-        <metadata><time>\(Self.time(header.started))</time>\(recorderXML())</metadata>
-        <trk><name>\(Self.escape(name))</name><type>sup</type><trkseg>
+        <metadata><time>\(Self.time(header.started))</time>\(extensionsXML())</metadata>
+        <trk><name>\(Self.escape(name))</name><type>\(Self.escape(header.activity ?? "sup"))</type><trkseg>
 
         """
         s.reserveCapacity(fixes.count * 220)
@@ -238,13 +244,35 @@ public struct RunRecord: Sendable {
         return Data(s.utf8)
     }
 
+    /// The metadata's extensions: what the run is (runXML) and what the
+    /// recorder saw (recorderXML), or nothing when there's neither.
+    func extensionsXML() -> String {
+        let parts = runXML() + recorderXML()
+        return parts.isEmpty ? "" : "\n<extensions>" + parts + "</extensions>\n"
+    }
+
+    /// What the run is (dwp #100), for the import (db/recorder.py run_info):
+    /// the activity, whether it was a downwinder, and gear of kinds other
+    /// than foil and board. Nothing for a run started before there was a
+    /// choice.
+    func runXML() -> String {
+        guard header.activity != nil || header.downwind != nil || !(header.gear ?? [:]).isEmpty else { return "" }
+        var s = "<dwp:run activity=\"\(Self.escape(header.activity ?? Activity.defaultSlug))\" "
+            + "downwind=\"\(header.downwind ?? true)\">\n"
+        for (kind, name) in (header.gear ?? [:]).sorted(by: { $0.key < $1.key })
+        where !GearName.isUnspecified(name) && !name.isEmpty {
+            s += "<dwp:gear kind=\"\(Self.escape(kind))\">\(Self.escape(GearName.shown(name)))</dwp:gear>\n"
+        }
+        return s + "</dwp:run>\n"
+    }
+
     /// The recorder's events and the track's GPS gaps, in the metadata's
     /// extensions (the import reads only trkpts, so they ride along to the
     /// server's copy of the upload and the iCloud Drive file).
     func recorderXML() -> String {
         let gs = gaps()
         guard !events.isEmpty || !gs.isEmpty else { return "" }
-        var s = "\n<extensions><dwp:recorder>\n"
+        var s = "<dwp:recorder>\n"
         for e in events {
             s += "<dwp:event time=\"\(Self.time(e.t))\" kind=\"\(Self.escape(e.e))\">\(Self.escape(e.d ?? ""))</dwp:event>\n"
         }
@@ -255,7 +283,7 @@ public struct RunRecord: Sendable {
             s += "<dwp:gap from=\"\(Self.time(g.from))\" to=\"\(Self.time(g.to))\" "
                 + "seconds=\"\(Int((g.to - g.from).rounded()))\" beats=\"\(n)\"/>\n"
         }
-        return s + "</dwp:recorder></extensions>\n"
+        return s + "</dwp:recorder>"
     }
 
     /// "2026-12-02 10:18 Kīhei", in Hawaii time.

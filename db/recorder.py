@@ -43,3 +43,12 @@ def run_info(path):
                 if g.get("kind") and (g.text or "").strip()]
         return {"true": True, "false": False}.get(dw), gear
     return None, []
+
+
+def run_activity(path):
+    """The activity slug the GPX's dwp:run block names, lower case, or None.
+    It wins over <type>, where the apps' "sup" has always meant a SUP foil."""
+    for el in ET.parse(path).getroot().iter(f"{{{NS}}}run"):
+        a = (el.get("activity") or "").strip().lower()
+        return a or None
+    return None
