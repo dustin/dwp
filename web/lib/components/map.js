@@ -1,5 +1,6 @@
 import * as d3 from 'npm:d3';
 import * as fmt from './formatters.js';
+import {windAt} from './wind-at.js';
 import {FOIL_THRESHOLD_KPH} from './color.js';
 import {
   mapboxgl,
@@ -209,7 +210,10 @@ function mapHeight(width) {
 
 const coarsePointer = () => window.matchMedia?.('(pointer: coarse)').matches ?? false;
 
-function pointTooltip(d, firstTs) {
+// `wind` is the interpolated station reading at this point's moment
+// (windAt, dwp #115), or null when the run's region has no station or the
+// station was down.
+function pointTooltip(d, firstTs, wind) {
   if (d.synthetic)
     return [
       'Synthesized: not recorded, a guess',
@@ -217,19 +221,21 @@ function pointTooltip(d, firstTs) {
       `Time: about ${fmt.time(d.ts)}`,
       `Distance So Far: about ${(d.distance / 1000).toFixed(2)} km`,
     ];
-  return d.approximate
-    ? ['Approximate route: no GPS track', `for this run (${fmt.date(d.ts)}).`, `Odometer: ${fmt.distanceM(d.odometer)}`]
-    : [
-        `Date: ${fmt.date(d.ts)}`,
-        `Time: ${fmt.time(d.ts)}`,
-        `Time so far: ${fmt.timeDiff(firstTs, d.ts)}`,
-        `Distance So Far: ${(d.distance / 1000).toFixed(2)} km`,
-        `Odometer: ${fmt.distanceM(d.odometer)}`,
-        `On-foil Odometer: ${d.foil_odometer != null ? fmt.distanceM(d.foil_odometer) : 'unknown'}`,
-        `Speed: ${d.speed ? d.speed.toFixed(1) : 'N/A'} kph`,
-        `Heart Rate: ${d.hr ? d.hr : 'unknown'} bpm`,
-        `Nearest Land: ${d.distance_to_land ? (d.distance_to_land / 1000).toFixed(2) : 'unknown'} km`,
-      ];
+  if (d.approximate)
+    return ['Approximate route: no GPS track', `for this run (${fmt.date(d.ts)}).`, `Odometer: ${fmt.distanceM(d.odometer)}`];
+  const windText = wind && fmt.windShort(wind.wavg, wind.wgust, wind.wdir);
+  return [
+    `Date: ${fmt.date(d.ts)}`,
+    `Time: ${fmt.time(d.ts)}`,
+    `Time so far: ${fmt.timeDiff(firstTs, d.ts)}`,
+    `Distance So Far: ${(d.distance / 1000).toFixed(2)} km`,
+    `Odometer: ${fmt.distanceM(d.odometer)}`,
+    `On-foil Odometer: ${d.foil_odometer != null ? fmt.distanceM(d.foil_odometer) : 'unknown'}`,
+    `Speed: ${d.speed ? d.speed.toFixed(1) : 'N/A'} kph`,
+    `Heart Rate: ${d.hr ? d.hr : 'unknown'} bpm`,
+    `Nearest Land: ${d.distance_to_land ? (d.distance_to_land / 1000).toFixed(2) : 'unknown'} km`,
+    windText ? `Wind: ${wind.approx ? '≈' : ''}${windText}` : null,
+  ].filter(Boolean);
 }
 
 // One or more runs on a Mapbox GL map: each track as speed-colored lines
@@ -242,7 +248,12 @@ function pointTooltip(d, firstTs) {
 // `opts.additionalMarks({d3, svg, width, height})` gets the overlay and may
 // return `{updateOnZoom({transform, width, height})}`, called whenever the
 // map moves, with the view as a d3-zoom transform (see mapTransform).
+//
+// `opts.winds` is optional, parallel to `datas`: each entry a fetchWind
+// series, so the hover tooltip can say the wind at the point under the
+// cursor (dwp #115). A run whose region has no station has none.
 export function renderRun(width, datas, callouts = [], opts = { fastestSegments: null }) {
+  const winds = opts.winds || [];
   const colorizers = (opts.colorizers || datas.map(data => speedColor(data.map(d => d.speed)))).map((c, i) =>
     datas[i][0]?.approximate ? () => APPROXIMATE_COLOR : c
   );
@@ -362,7 +373,8 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
       .attr('stroke', 'white')
       .attr('stroke-width', 2.5);
 
-    tooltip.style('display', null).html(pointTooltip(d, datas[hit.dataset][0].ts).join('<br>'));
+    const wind = winds[hit.dataset]?.length ? windAt(winds[hit.dataset], d.ts) : null;
+    tooltip.style('display', null).html(pointTooltip(d, datas[hit.dataset][0].ts, wind).join('<br>'));
     const tw = tooltip.node().offsetWidth;
     const th = tooltip.node().offsetHeight;
     const left = Math.max(6, Math.min(width - tw - 6, p[0] - tw / 2));

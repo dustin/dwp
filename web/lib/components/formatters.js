@@ -106,3 +106,13 @@ export function wind(a, g, d) {
   }
   return a.toFixed(0) + 'g' + g.toFixed(0) + ' knots' + (d ? ' @' + d + '°' : '');
 }
+
+// The same, short enough for a readout that already carries a few numbers:
+// "18g24 kn 345°". Null when there's no average or gust to report, so a
+// caller can leave the whole slot out rather than print "unknown" inline.
+export function windShort(a, g, d) {
+  if (a == null || g == null) {
+    return null;
+  }
+  return `${a.toFixed(0)}g${g.toFixed(0)} kn${d == null ? '' : ` ${d.toFixed(0)}°`}`;
+}

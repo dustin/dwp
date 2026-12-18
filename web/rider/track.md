@@ -51,11 +51,14 @@ pager: false
   .track-readout {
     display: flex;
     justify-content: space-between;
-    gap: 0.75em;
+    /* The wind (dwp #115) is a fifth number; wrap it rather than overflow. */
+    flex-wrap: wrap;
+    gap: 0.4em 0.75em;
     font-variant-numeric: tabular-nums;
     margin-bottom: 6px;
   }
   .track-readout b { font-size: 17px; }
+  .track-readout-wind { opacity: 0.9; white-space: nowrap; }
   .track-strip { touch-action: none; cursor: ew-resize; height: 64px; }
   .track-strip svg { display: block; }
   .track-note { color: #bbb; font-size: 13px; padding: 4px 0; }

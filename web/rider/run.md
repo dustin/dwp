@@ -108,6 +108,8 @@ function formatIndividualSwells(ts) {
 <div>${synthSummary ? html`<p style="color: var(--theme-foreground-muted)"><b>Part of this track is synthesized.</b> The recording stopped at ${fmt.time(synthSummary.from)}; the gray dashed line is a guess at the rest, from a similar run fitted to where and when the run ended. Distance and total time include its ${synthSummary.km.toFixed(2)} km and ${fmt.seconds(synthSummary.sec)}; speeds, heart rate and foiling stats only use the recorded part.</p>` : ""}</div>
 
 <div class="card run-map-card"><div class="run-map-slot">${resize(width => renderRun(width, [runTrack], callouts, {
+  // The wind at the hovered point (dwp #115).
+  winds: [wind],
   additionalMarks: ({ d3, svg, width, height }) => {
     const scale = windRoseScale(width);
     const { size, centerX, centerY } = windRoseOrigin(16, 130, 0, scale);

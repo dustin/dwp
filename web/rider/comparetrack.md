@@ -57,6 +57,8 @@ pager: false
     margin-bottom: 6px;
   }
   .track-readout b { font-size: 17px; }
+  /* The wind at the scrubbed moment (dwp #115). */
+  .track-readout-wind { opacity: 0.9; white-space: nowrap; }
   .track-readout-compare { flex-direction: column; gap: 2px; }
   .track-readout-compare b { font-size: 15px; }
   .track-strip { touch-action: none; cursor: ew-resize; height: 64px; }

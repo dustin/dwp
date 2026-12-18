@@ -14,6 +14,7 @@ import * as d3 from 'npm:d3';
 import { html, svg } from 'npm:htl';
 import * as fmt from './formatters.js';
 import { calloutMarker, buoyMarker, windRoseInset, fitToContents, lineFeature, emptyCollection } from './track-viewer.js';
+import { windSampler } from './wind-at.js';
 import {
   mapboxgl,
   mapStyle,
@@ -154,6 +155,11 @@ export function compareTrackViewer(
     windBox.hidden = !windBox.hidden;
     windButton.setAttribute('aria-pressed', String(!windBox.hidden));
   });
+  // One sampler per run, for the wind at the scrubbed moment (dwp #115).
+  // A single wind covering several tracks is the together page's shared day
+  // -- every rider gets it, the same way its one rose is labelled once.
+  const shared = winds.length === 1 ? winds[0] : null;
+  const windNow = metas.map((_, i) => windSampler(winds[i]?.length ? winds[i] : shared ?? []));
   const chart = anyChart ? compareStrip(tracks, { onSelect: elapsed => select(elapsed), colors }) : null;
   // Fine steps beside the strip, which is too coarse on a phone: a tap is
   // one second, holding keeps stepping and speeds up. Arrow keys do the
@@ -265,8 +271,15 @@ export function compareTrackViewer(
       if (approximate[i]) return html`<span style=${`color: ${colors[i]}`}>${who}${fmt.clock(m.ts)}–${fmt.clock(ends[i])}</span>`;
       // Past the end of a rider's track the cursor stays on its last point.
       const done = sameClock && elapsed > points[points.length - 1].elapsed + 5000 ? ' · finished' : '';
+      // The wind at this rider's own moment (dwp #115), ≈ when interpolated.
+      // d.ts rather than the scrubbed clock: it's this run's timestamp, and
+      // winds[i] is clipped to this run's window.
+      const w = windNow[i]?.(d.ts);
+      const windText = w && fmt.windShort(w.wavg, w.wgust, w.wdir);
       return html`<span style=${`color: ${colors[i]}`}>${who}<b>${d.speed == null ? '–' : d.speed.toFixed(1)}</b> km/h
-        · <b>${d.hr ?? '–'}</b> bpm · <b>${(d.distance / 1000).toFixed(2)}</b> km${done}${gapsOf(i, elapsed)}</span>`;
+        · <b>${d.hr ?? '–'}</b> bpm · <b>${(d.distance / 1000).toFixed(2)}</b> km${done}${
+        windText ? html`<span class="track-readout-wind"> · ${w.approx ? '≈' : ''}${windText}</span>` : ''
+      }${gapsOf(i, elapsed)}</span>`;
     });
     readout.replaceChildren(...lines.filter(Boolean));
     drawGap(elapsed);

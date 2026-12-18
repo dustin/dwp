@@ -16,6 +16,7 @@
 import * as d3 from 'npm:d3';
 import { html, svg } from 'npm:htl';
 import * as fmt from './formatters.js';
+import { windSampler } from './wind-at.js';
 import { speedColor, APPROXIMATE_COLOR } from './map.js';
 import { addWindRose, windRoseScale, WIND_SPEED_COLORS } from './wind-rose.js';
 import { FOIL_THRESHOLD_KPH } from './color.js';
@@ -204,6 +205,8 @@ export function trackViewer(
   // away behind a button so it doesn't cover the track.
   const windBox = wind.length ? html`<div class="track-wind"></div>` : null;
   const windButton = wind.length ? html`<button class="track-wind-toggle" type="button">Wind</button>` : null;
+  // The wind at the picked moment, for the readout (dwp #115).
+  const windNow = wind.length ? windSampler(wind) : null;
   windButton?.addEventListener('click', () => {
     windBox.hidden = !windBox.hidden;
     windButton.setAttribute('aria-pressed', String(!windBox.hidden));
@@ -272,6 +275,11 @@ export function trackViewer(
     ]
       .filter(Boolean)
       .join(' · ');
+    // The wind at this moment, interpolated between the station's readings
+    // (dwp #115): ≈ when it was interpolated rather than read, and no slot at
+    // all when the station was down or the run's region has no station.
+    const w = approximate ? null : windNow?.(d.ts);
+    const windText = w && fmt.windShort(w.wavg, w.wgust, w.wdir);
     readout.replaceChildren(
       ...(approximate
         ? [html`<span>${fmt.clock(meta.ts)}–${fmt.clock(end)}</span>`, html`<span>${meta.paddle_up_count ?? 0} paddle ups</span>`]
@@ -280,7 +288,8 @@ export function trackViewer(
             html`<span><b>${d.speed == null ? '–' : d.speed.toFixed(1)}</b> km/h</span>`,
             html`<span><b>${d.hr ?? '–'}</b> bpm</span>`,
             html`<span><b>${(d.distance / 1000).toFixed(2)}</b> km</span>`,
-          ])
+            windText && html`<span class="track-readout-wind">${w.approx ? '≈' : ''}${windText}</span>`,
+          ].filter(Boolean))
     );
   }
 
