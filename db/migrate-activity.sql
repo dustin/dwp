@@ -50,8 +50,8 @@ INSERT OR IGNORE INTO gear_kinds (kind, "name") VALUES
 INSERT OR IGNORE INTO activities (slug, "name", health) VALUES
   ('sup_foil', 'SUP foil', 'paddle'),
   ('prone', 'Prone paddle', 'paddle'),
-  ('wing', 'Wing', 'paddle'),
-  ('parawing', 'Parawing', 'paddle'),
+  ('wing', 'Wing', 'sail'),
+  ('parawing', 'Parawing', 'sail'),
   ('kite', 'Kite', 'water'),
   ('foildrive', 'Foil drive', 'paddle'),
   ('sup', 'SUP', 'paddle');
@@ -73,6 +73,11 @@ INSERT OR IGNORE INTO activity_kinds (activity, kind) VALUES
   ('foildrive', 'board'),
   ('foildrive', 'foil'),
   ('sup', 'board');
+
+-- Wing and parawing were 'paddle' in the first version of this file;
+-- Apple Watch riders usually record winging as sailing.
+UPDATE activities SET health = 'sail'
+  WHERE slug IN ('wing', 'parawing') AND health = 'paddle';
 
 commit;
 

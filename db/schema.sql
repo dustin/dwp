@@ -81,8 +81,8 @@ INSERT OR IGNORE INTO gear_kinds (kind, "name") VALUES
 INSERT OR IGNORE INTO activities (slug, "name", health) VALUES
   ('sup_foil', 'SUP foil', 'paddle'),
   ('prone', 'Prone paddle', 'paddle'),
-  ('wing', 'Wing', 'paddle'),
-  ('parawing', 'Parawing', 'paddle'),
+  ('wing', 'Wing', 'sail'),
+  ('parawing', 'Parawing', 'sail'),
   ('kite', 'Kite', 'water'),
   ('foildrive', 'Foil drive', 'paddle'),
   ('sup', 'SUP', 'paddle');
