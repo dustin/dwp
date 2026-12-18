@@ -12,9 +12,14 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
+import pro.downwind.wear.feed.Activity
+import pro.downwind.wear.feed.ActivityChoice
 import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.Gear
+import pro.downwind.wear.feed.GearList
+import pro.downwind.wear.feed.GearMemory
 import pro.downwind.wear.feed.GearName
+import pro.downwind.wear.feed.GearPicks
 import pro.downwind.wear.feed.RiderHue
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Spot
@@ -43,6 +48,15 @@ object RunPrefs {
     private val colorState = MutableStateFlow<Map<String, String>>(emptyMap())
     /** Rider colors picked on the phone: rider (lowercased) → RiderHue key. */
     val riderColors: StateFlow<Map<String, String>> = colorState.asStateFlow()
+    private val activitiesState = MutableStateFlow(Activity.builtIn)
+    /** The activities the start screen offers (#100): runs/activities.csv, built in until fetched. */
+    val activities: StateFlow<List<Activity>> = activitiesState.asStateFlow()
+    private val gearListState = MutableStateFlow(GearList())
+    /** The rider's gear of every kind (gear.csv), for the start screen's gear pickers. */
+    val gearList: StateFlow<GearList> = gearListState.asStateFlow()
+    private val choiceState = MutableStateFlow(ActivityChoice())
+    /** The last activity picked: the next run starts as one of those. */
+    val choice: StateFlow<ActivityChoice> = choiceState.asStateFlow()
     private var fetched = 0L
     private var fetchedFor: String? = null
 
@@ -58,6 +72,63 @@ object RunPrefs {
             ?: RunScreen.standard
         colorState.value = prefs.getString("rider-colors", null)
             ?.let { runCatching { recJson.decodeFromString(COLORS, it) }.getOrNull() } ?: emptyMap()
+        activitiesState.value = prefs.getString("activities", null)
+            ?.let { runCatching { recJson.decodeFromString(ACTIVITIES, it) }.getOrNull() }?.ifEmpty { null } ?: Activity.builtIn
+        // Until there's a gear list: the foils and boards, as SUP foil gear.
+        gearListState.value = prefs.getString("gear-list", null)
+            ?.let { runCatching { recJson.decodeFromString(GearList.serializer(), it) }.getOrNull() }
+            ?: GearList.fromGear(state.value)
+        choiceState.value = prefs.getString("activity", null)
+            ?.let { runCatching { recJson.decodeFromString(ActivityChoice.serializer(), it) }.getOrNull() } ?: ActivityChoice()
+    }
+
+    private val ACTIVITIES = ListSerializer(Activity.serializer())
+
+    /** The activities, from the site or the phone. */
+    fun takeActivities(list: List<Activity>) {
+        if (list.isEmpty() || list == activitiesState.value) return
+        activitiesState.value = list
+        prefs.edit().putString("activities", recJson.encodeToString(ACTIVITIES, list)).apply()
+        onChange?.invoke()
+    }
+
+    /** The gear list, from the site or the phone. */
+    fun takeGearList(g: GearList) {
+        if (g == gearListState.value) return
+        gearListState.value = g
+        prefs.edit().putString("gear-list", recJson.encodeToString(GearList.serializer(), g)).apply()
+        onChange?.invoke()
+    }
+
+    fun activitiesJson(): String = recJson.encodeToString(ACTIVITIES, activitiesState.value)
+    fun gearListJson(): String = recJson.encodeToString(GearList.serializer(), gearListState.value)
+
+    fun setChoice(c: ActivityChoice) {
+        choiceState.value = c
+        prefs.edit().putString("activity", recJson.encodeToString(ActivityChoice.serializer(), c)).apply()
+    }
+
+    val activity: Activity get() = Activity.find(choiceState.value.slug, activitiesState.value)
+
+    /**
+     * The gear to start with at spot: what was used last for this activity
+     * there, else anywhere, else the latest ridden for it. The picks from
+     * before activities ("foil-kihei", "other" for no spot) were SUP foil's.
+     */
+    fun guess(spot: Spot?): Map<String, String> =
+        GearPicks.guess(activity, spot?.file, gearListState.value) { key ->
+            prefs.getString(key, null) ?: listOf("foil", "board").firstNotNullOfOrNull { kind ->
+                if (key == GearMemory.key(Activity.DEFAULT, kind, spot?.file)) {
+                    prefs.getString("$kind-${spot?.file ?: "other"}", null)
+                } else null
+            }
+        }
+
+    /** Remember what a run started with. Unspecified and new names aren't: they're for this run. */
+    fun used(picks: Map<String, String>, spot: Spot?) {
+        prefs.edit().apply {
+            for ((k, v) in GearMemory.saves(picks, choiceState.value.slug, spot?.file)) putString(k, v)
+        }.apply()
     }
 
     private val COLORS = MapSerializer(String.serializer(), String.serializer())
@@ -96,6 +167,15 @@ object RunPrefs {
             if (g.foils.isEmpty() && g.boards.isEmpty()) return@launch
             take(g)
         }
+        // The start screen's lists (#100). Until gear.csv is published, the
+        // foils and boards from runs.csv stand in.
+        scope.launch {
+            Net.get("${BASE}activities.csv", 10_000)?.takeIf { it.status == 200 }
+                ?.let { takeActivities(Activity.fromCsv(it.body)) }
+            val r = Net.get("${BASE}rider=$rider/gear.csv", 10_000)?.takeIf { it.status == 200 }
+            val list = r?.let { GearList.fromCsv(it.body) }
+            if (list != null && !list.isEmpty()) takeGearList(list)
+        }
     }
 
     /**
@@ -126,6 +206,8 @@ object RunPrefs {
         if (g == state.value) return
         state.value = g
         prefs.edit().putString("gear", recJson.encodeToString(Gear.serializer(), g)).apply()
+        // No gear.csv yet: the start screen picks from these.
+        if (prefs.getString("gear-list", null) == null) gearListState.value = GearList.fromGear(g)
         onChange?.invoke()
     }
 
@@ -136,22 +218,9 @@ object RunPrefs {
         onChange?.invoke()
     }
 
-    /** Last used at this spot, else the most recently used overall. */
-    fun foil(spot: Spot?): String? = prefs.getString("foil-${spot?.file ?: "other"}", null) ?: state.value.foils.firstOrNull()
-    fun board(spot: Spot?): String? = prefs.getString("board-${spot?.file ?: "other"}", null) ?: state.value.boards.firstOrNull()
-
     var live: Boolean
         get() = prefs.getBoolean("live", true)
         set(v) {
             prefs.edit().putBoolean("live", v).apply()
         }
-
-    /** Unspecified isn't remembered: it's for a one-off (new gear). */
-    fun used(spot: Spot?, foil: String?, board: String?) {
-        val key = spot?.file ?: "other"
-        prefs.edit().apply {
-            if (foil != null && !GearName.isUnspecified(foil)) putString("foil-$key", foil)
-            if (board == null) remove("board-$key") else if (!GearName.isUnspecified(board)) putString("board-$key", board)
-        }.apply()
-    }
 }

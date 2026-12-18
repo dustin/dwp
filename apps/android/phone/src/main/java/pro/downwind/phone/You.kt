@@ -375,7 +375,7 @@ private fun GearPanel(u: Upload) {
     }
 }
 
-private const val NEW = "\u0000new"
+internal const val NEW = "\u0000new"
 
 /** The name to send for a picker's selection and what's typed: null while a new one has no name yet (or "" is picked). */
 fun pickedGear(selection: String, typed: String): String? =

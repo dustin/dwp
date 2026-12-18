@@ -90,7 +90,20 @@ data class RunHeader(
     val app: String,
     /** The beach they mean to finish at (#62), changeable mid-run. */
     val destination: Destination? = null,
-)
+    /** What the run is (dwp #100): an activity slug (null: a SUP foil, as before there was a choice). */
+    val activity: String? = null,
+    /** Whether it's a downwinder (null: yes). */
+    val downwind: Boolean? = null,
+    /** Gear of kinds other than foil and board (kind → name), e.g. a wing. */
+    val gear: Map<String, String>? = null,
+) {
+    /** What the run is: the activity, Downwind, and GearPicks.final's picks (foil and board in their own fields). */
+    fun withChoice(choice: ActivityChoice, picks: Map<String, String>): RunHeader {
+        val extra = picks.filterKeys { it != "foil" && it != "board" }
+        return copy(activity = choice.slug, downwind = choice.downwind, foil = picks["foil"], board = picks["board"],
+            gear = extra.ifEmpty { null })
+    }
+}
 
 @Serializable
 private data class JournalLine(
@@ -142,9 +155,10 @@ data class RunRecord(
         s.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
         s.append("<gpx version=\"1.1\" creator=\"Downwind Pro ${escape(header.app)}\" ")
         s.append("xmlns=\"http://www.topografix.com/GPX/1/1\" ")
-        s.append("xmlns:gpxtpx=\"http://www.garmin.com/xmlschemas/TrackPointExtension/v1\">\n")
-        s.append("<metadata><time>${time(header.started)}</time></metadata>\n")
-        s.append("<trk><name>${escape(name)}</name><type>sup</type><trkseg>\n")
+        s.append("xmlns:gpxtpx=\"http://www.garmin.com/xmlschemas/TrackPointExtension/v1\" ")
+        s.append("xmlns:dwp=\"https://downwind.pro/xmlschemas/recorder/v1\">\n")
+        s.append("<metadata><time>${time(header.started)}</time>${runXml()}</metadata>\n")
+        s.append("<trk><name>${escape(name)}</name><type>${escape(header.activity ?: "sup")}</type><trkseg>\n")
         for (f in fixes) {
             if (!f.valid) continue
             s.append("<trkpt lat=\"").append(coord(f.lat)).append("\" lon=\"").append(coord(f.lon)).append("\">")
@@ -158,6 +172,23 @@ data class RunRecord(
         }
         s.append("</trkseg></trk>\n</gpx>\n")
         return s.toString().toByteArray()
+    }
+
+    /**
+     * What the run is (dwp #100), for the import (db/recorder.py run_info):
+     * the activity, whether it was a downwinder, and gear of kinds other
+     * than foil and board. Nothing for a run started before there was a choice.
+     */
+    fun runXml(): String {
+        val gear = header.gear ?: emptyMap()
+        if (header.activity == null && header.downwind == null && gear.isEmpty()) return ""
+        val s = StringBuilder("\n<extensions><dwp:run activity=\"${escape(header.activity ?: Activity.DEFAULT)}\" ")
+        s.append("downwind=\"${header.downwind ?: true}\">\n")
+        for ((kind, name) in gear.toSortedMap()) {
+            if (!GearPicks.isName(name)) continue
+            s.append("<dwp:gear kind=\"${escape(kind)}\">${escape(GearName.shown(name))}</dwp:gear>\n")
+        }
+        return s.append("</dwp:run></extensions>\n").toString()
     }
 
     /** "2026-12-02 10:18 Kīhei", in Hawaii time. */

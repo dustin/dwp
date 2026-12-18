@@ -31,6 +31,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
@@ -72,7 +73,9 @@ import pro.downwind.wear.feed.DistanceUnit
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Fix
 import pro.downwind.wear.feed.Field
+import pro.downwind.wear.feed.Activity
 import pro.downwind.wear.feed.GearName
+import pro.downwind.wear.feed.GearPicks
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.OutText
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -101,18 +104,26 @@ import java.util.Locale
 
 private fun nowS() = System.currentTimeMillis() / 1000.0
 
-/** Foil, board and Live, then Start. The spot comes from where the phone is. */
+/**
+ * What the run is, its gear, Heading to and Share live, then Start (#100,
+ * as on the iPhone): one line for the activity with Downwind folded in,
+ * one for the gear guess ("Gear" only when there's none). The spot comes
+ * from where the phone is.
+ */
 @Composable
 fun StartRunScreen(onDone: () -> Unit) {
     val context = LocalContext.current
-    val gear by RunPrefs.gear.collectAsState()
+    val gearList by RunPrefs.gearList.collectAsState()
+    val activities by RunPrefs.activities.collectAsState()
+    val choice by RunPrefs.choice.collectAsState()
+    val activity = Activity.find(choice.slug, activities)
     val rec by Recorder.ui.collectAsState()
     val watch by Pairing.watch.collectAsState()
     val spot = remember { Recorder.nearSpot() }
-    var foil by remember { mutableStateOf(RunPrefs.foil(spot) ?: "") }
-    var board by remember { mutableStateOf(RunPrefs.board(spot) ?: "") }
-    var newFoil by remember { mutableStateOf("") }
-    var newBoard by remember { mutableStateOf("") }
+    var gearPicked by remember { mutableStateOf(false) }
+    var gear by remember { mutableStateOf(RunPrefs.guess(spot)) }
+    // Another activity, or a fresh gear list: guess again unless they picked.
+    LaunchedEffect(choice.slug, gearList) { if (!gearPicked) gear = RunPrefs.guess(spot) }
     var live by remember { mutableStateOf(RunPrefs.live) }
     var denied by remember { mutableStateOf(false) }
     // Where they start and where they're headed (#62): the one last picked from this beach until they pick.
@@ -120,22 +131,17 @@ fun StartRunScreen(onDone: () -> Unit) {
     val from = remember { here?.let { Beach.startOf(Fix(t = 0.0, lat = it.first, lon = it.second), OutNow.beaches) } }
     var dest by remember { mutableStateOf(from?.let(RunPrefs::destination)) }
     var destPicked by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf<String?>(null) }
     val rider = linkedRider(Runs.get(context).log.collectAsState().value.account)
     LaunchedEffect(rider) { rider?.let { RunPrefs.refresh(it) } }
-    LaunchedEffect(gear) {
-        if (gear.foils.isNotEmpty() && foil !in gear.foils && !GearName.isUnspecified(foil)) foil = gear.foils.first()
-        if (board !in gear.boards && !GearName.isUnspecified(board)) board = gear.boards.firstOrNull() ?: GearName.UNSPECIFIED
-    }
 
     val start = {
         // New or Unspecified: the run goes in as typed, or without one, and can be changed on the You page.
-        val f = pickedGear(foil, newFoil) ?: GearName.UNSPECIFIED
-        val b = pickedGear(board, newBoard) ?: GearName.UNSPECIFIED
-        RunPrefs.used(spot, f, b)
+        val picks = GearPicks.final(gear, activity)
+        RunPrefs.used(picks, spot)
         RunPrefs.live = live
         if (destPicked) from?.let { RunPrefs.rememberDestination(it, dest) }
-        Recorder.start(f, b, live, dest)
+        Recorder.start(choice, picks, live, dest)
         onDone()
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
@@ -149,6 +155,72 @@ fun StartRunScreen(onDone: () -> Unit) {
         if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
     }.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
+    when (picking) {
+        "activity" -> AlertDialog(
+            onDismissRequest = { picking = null },
+            title = { Text("Activity") },
+            text = {
+                LazyColumn {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Downwind", fontSize = 17.sp, modifier = Modifier.weight(1f))
+                            Switch(checked = choice.downwind, onCheckedChange = { RunPrefs.setChoice(choice.copy(downwind = it)) })
+                        }
+                    }
+                    items(activities.size) { i ->
+                        val a = activities[i]
+                        TextButton(onClick = { RunPrefs.setChoice(choice.copy(slug = a.slug)); gearPicked = false; picking = null }) {
+                            Text(a.name + if (a.slug == choice.slug) " ✓" else "")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { picking = null }) { Text("Done") } },
+        )
+        "gear" -> AlertDialog(
+            onDismissRequest = { picking = null },
+            title = { Text("Gear") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (kind in activity.shownKinds) {
+                        val cur = gear[kind] ?: GearName.UNSPECIFIED
+                        val known = gearList.names(kind, activity.slug)
+                        val names = (if (GearPicks.isName(cur) && !cur.startsWith("new ") && cur !in known) listOf(cur) else emptyList()) + known
+                        GearPicker(
+                            kind.replaceFirstChar { it.uppercase() }, names, if (cur.startsWith("new ")) NEW else cur,
+                            { v -> gear = gear + (kind to if (v == NEW) "new " else v); gearPicked = true },
+                            "New $kind…", unspecified = true,
+                        )
+                        if (cur.startsWith("new ")) {
+                            OutlinedTextField(cur.removePrefix("new "), { gear = gear + (kind to "new $it"); gearPicked = true },
+                                singleLine = true, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { picking = null }) { Text("Done") } },
+        )
+        "dest" -> {
+            val options = remember { Beach.destinations(here, OutNow.beaches) }
+            AlertDialog(
+                onDismissRequest = { picking = null },
+                title = { Text("Heading to") },
+                text = {
+                    LazyColumn {
+                        item { TextButton(onClick = { dest = null; destPicked = true; picking = null }) { Text("None") } }
+                        items(options.size) { i ->
+                            val b = options[i]
+                            TextButton(onClick = { dest = Destination(b); destPicked = true; picking = null }) {
+                                Text(b.name + if (b.name == dest?.name) " ✓" else "")
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { picking = null }) { Text("Cancel") } },
+            )
+        }
+    }
+
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
@@ -156,37 +228,20 @@ fun StartRunScreen(onDone: () -> Unit) {
     ) {
         item { Text("New run", fontSize = 24.sp, fontWeight = FontWeight.Bold) }
         item {
-            Text("Starting from: " + (from ?: if (here == null) "where you start" else "no beach nearby"), fontSize = 15.sp, color = Secondary)
+            TextButton(onClick = { picking = "activity" }) {
+                Text(choice.label(activities) + " ›", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         item {
-            TextButton(onClick = { picking = true }) {
-                Text("Heading to: " + (dest?.name ?: "not set"), fontSize = 17.sp)
-            }
-            if (picking) {
-                val options = remember { Beach.destinations(here, OutNow.beaches) }
-                AlertDialog(
-                    onDismissRequest = { picking = false },
-                    title = { Text("Heading to") },
-                    text = {
-                        LazyColumn {
-                            item { TextButton(onClick = { dest = null; destPicked = true; picking = false }) { Text("None") } }
-                            items(options.size) { i ->
-                                val b = options[i]
-                                TextButton(onClick = { dest = Destination(b); destPicked = true; picking = false }) {
-                                    Text(b.name + if (b.name == dest?.name) " ✓" else "")
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
-                )
+            val summary = GearPicks.summary(gear, activity)
+            TextButton(onClick = { picking = "gear" }) {
+                Text((summary ?: "Gear") + " ›", fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (summary == null) Secondary else Color.Unspecified)
             }
         }
-        if (gear.foils.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GearFields(gear, foil, { foil = it }, board, { board = it }, newFoil, { newFoil = it }, newBoard, { newBoard = it })
-                }
+        item {
+            TextButton(onClick = { picking = "dest" }) {
+                Text("Heading to: " + (dest?.name ?: "not set"), fontSize = 17.sp)
             }
         }
         item {
@@ -198,6 +253,7 @@ fun StartRunScreen(onDone: () -> Unit) {
                 Switch(checked = live, onCheckedChange = { live = it })
             }
         }
+        item { Text("Only downwinds count toward your stats.", fontSize = 13.sp, color = Secondary) }
         if (watch.recording != null && Pairing.watchRecordingNow) {
             item {
                 Text(

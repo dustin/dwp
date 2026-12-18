@@ -18,6 +18,9 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import pro.downwind.wear.feed.Gear
+import pro.downwind.wear.feed.GearList
+import pro.downwind.wear.feed.Activity
+import kotlinx.serialization.builtins.ListSerializer
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.recJson
@@ -107,6 +110,12 @@ object Pairing {
         m.getString("gear")?.let { j -> runCatching { recJson.decodeFromString(Gear.serializer(), j) }.getOrNull() }
             ?.takeIf { it.foils.isNotEmpty() || it.boards.isNotEmpty() }
             ?.let { RunPrefs.take(it) }
+        m.getString("activities")?.let { j ->
+            runCatching { recJson.decodeFromString(ListSerializer(Activity.serializer()), j) }.getOrNull()
+        }?.let { RunPrefs.takeActivities(it) }
+        m.getString("gearList")?.let { j -> runCatching { recJson.decodeFromString(GearList.serializer(), j) }.getOrNull() }
+            ?.takeIf { !it.isEmpty() }
+            ?.let { RunPrefs.takeGearList(it) }
         m.getString("screen")?.let { j -> runCatching { recJson.decodeFromString(RunScreen.serializer(), j) }.getOrNull() }
             ?.takeIf { it.pages.isNotEmpty() }
             ?.let { RunPrefs.setScreen(it) }

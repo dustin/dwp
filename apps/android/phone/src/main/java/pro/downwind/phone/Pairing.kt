@@ -127,6 +127,9 @@ object Pairing {
                     // Only what the start screen needs.
                     req.dataMap.putString("gear", recJson.encodeToString(Gear.serializer(), Gear(g.foils, g.boards)))
                 }
+                // The start screen's lists (#100).
+                req.dataMap.putString("activities", RunPrefs.activitiesJson())
+                if (!RunPrefs.gearList.value.isEmpty()) req.dataMap.putString("gearList", RunPrefs.gearListJson())
                 req.dataMap.putString("screen", recJson.encodeToString(RunScreen.serializer(), RunPrefs.screen.value))
                 req.dataMap.putString("riderColors", RunPrefs.riderColorsJson())
                 // Live run alerts are on: the watch asks to show notifications (LiveAlerts).

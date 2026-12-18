@@ -92,6 +92,9 @@ import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.shown
 import pro.downwind.wear.feed.stateLine
 import pro.downwind.wear.record.LiveSender
+import pro.downwind.wear.feed.Activity
+import pro.downwind.wear.feed.GearPicks
+import androidx.activity.compose.BackHandler
 import pro.downwind.wear.record.Nearby
 import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.Recorder
@@ -105,18 +108,25 @@ import java.util.Locale
 private fun nowS() = System.currentTimeMillis() / 1000.0
 
 /**
- * Gear (once there's a history) and Live, then Start. No spot to pick: the
+ * What the run is, its gear, Heading to and Live, then Start (#100, as on
+ * the Apple Watch): one line for the activity with Downwind folded in, one
+ * for the gear guess ("Gear" only when there's none). No spot to pick: the
  * run's spot comes from where the watch is. Asks for location, sensors and
  * notifications on the first Start, so Start never waits on anything else.
  */
 @Composable
 fun StartScreen(onDone: () -> Unit) {
     val context = LocalContext.current
-    val gear by RunPrefs.gear.collectAsState()
+    val gearList by RunPrefs.gearList.collectAsState()
+    val activities by RunPrefs.activities.collectAsState()
+    val choice by RunPrefs.choice.collectAsState()
+    val activity = Activity.find(choice.slug, activities)
     val rec by Recorder.ui.collectAsState()
     val spot = remember { Recorder.nearSpot() }
-    var foil by remember { mutableStateOf(RunPrefs.foil(spot)) }
-    var board by remember { mutableStateOf(RunPrefs.board(spot)) }
+    var gearPicked by remember { mutableStateOf(false) }
+    var gear by remember { mutableStateOf(RunPrefs.guess(spot)) }
+    // Another activity, or a fresh gear list: guess again unless they picked.
+    LaunchedEffect(choice.slug, gearList) { if (!gearPicked) gear = RunPrefs.guess(spot) }
     var live by remember { mutableStateOf(RunPrefs.live) }
     var choosing by remember { mutableStateOf<String?>(null) }
     var denied by remember { mutableStateOf(false) }
@@ -127,10 +137,11 @@ fun StartScreen(onDone: () -> Unit) {
     var destPicked by remember { mutableStateOf(false) }
 
     val start = {
-        RunPrefs.used(spot, foil, board)
+        val picks = GearPicks.final(gear, activity)
+        RunPrefs.used(picks, spot)
         RunPrefs.live = live
         if (destPicked) from?.let { RunPrefs.rememberDestination(it, dest) }
-        Recorder.start(foil, board, live, dest)
+        Recorder.start(choice, picks, live, dest)
         onDone()
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
@@ -145,52 +156,76 @@ fun StartScreen(onDone: () -> Unit) {
         if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
     }.filter { context.checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
 
-    if (choosing == "dest") {
-        ScalingLazyColumn(
-            modifier = Modifier.fillMaxSize().background(Color.Black),
-            state = rememberScalingLazyListState(),
-            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 24.dp, bottom = 40.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            item { Text("Heading to", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-            item {
-                Chip(onClick = { dest = null; destPicked = true; choosing = null }, label = { Text("None") },
-                    colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth())
-            }
-            items(Beach.destinations(here, OutNow.beaches)) { b ->
-                Chip(
-                    onClick = { dest = Destination(b); destPicked = true; choosing = null },
-                    label = { Text(b.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    colors = if (b.name == dest?.name) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-        return
-    }
     val which = choosing
     if (which != null) {
-        // Unspecified: new gear, or not sure. It's set later on the phone.
-        val names = (if (which == "foil") gear.foils else gear.boards) + listOf(GearName.UNSPECIFIED)
         ScalingLazyColumn(
             modifier = Modifier.fillMaxSize().background(Color.Black),
             state = rememberScalingLazyListState(),
             contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 24.dp, bottom = 40.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            item { Text(if (which == "foil") "Foil" else "Board", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
-            items(names) { n ->
-                Chip(
-                    onClick = {
-                        if (which == "foil") foil = n else board = n
-                        choosing = null
-                    },
-                    label = { Text(GearName.shown(n), maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    colors = ChipDefaults.secondaryChipColors(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            when {
+                which == "dest" -> {
+                    item { Text("Heading to", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                    item {
+                        Chip(onClick = { dest = null; destPicked = true; choosing = null }, label = { Text("None") },
+                            colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth())
+                    }
+                    items(Beach.destinations(here, OutNow.beaches)) { b ->
+                        Chip(
+                            onClick = { dest = Destination(b); destPicked = true; choosing = null },
+                            label = { Text(b.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            colors = if (b.name == dest?.name) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                which == "activity" -> {
+                    // Downwind on top: it's the one that changes most.
+                    item {
+                        ToggleChip(
+                            checked = choice.downwind,
+                            onCheckedChange = { RunPrefs.setChoice(choice.copy(downwind = it)) },
+                            label = { Text("Downwind") },
+                            toggleControl = { androidx.wear.compose.material.Switch(checked = choice.downwind) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    items(activities) { a ->
+                        Chip(
+                            onClick = { RunPrefs.setChoice(choice.copy(slug = a.slug)); gearPicked = false; choosing = null },
+                            label = { Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            colors = if (a.slug == choice.slug) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                which == "gear" -> {
+                    item { Text("Gear", fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                    items(activity.shownKinds) { kind ->
+                        GearChip(kind.replaceFirstChar { it.uppercase() }, GearName.shown(gear[kind])) { choosing = "gear:$kind" }
+                    }
+                }
+                else -> {
+                    // One kind's gear. Unspecified: new gear, or not sure. It's set later on the phone.
+                    val kind = which.removePrefix("gear:")
+                    val cur = gear[kind]
+                    val known = gearList.names(kind, activity.slug)
+                    val names = (if (cur != null && GearPicks.isName(cur) && cur !in known) listOf(cur) else emptyList()) +
+                        known + listOf(GearName.UNSPECIFIED)
+                    item { Text(kind.replaceFirstChar { it.uppercase() }, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+                    items(names) { n ->
+                        Chip(
+                            onClick = { gear = gear + (kind to n); gearPicked = true; choosing = "gear" },
+                            label = { Text(GearName.shown(n), maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            colors = if (n == cur) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
         }
+        BackHandler { choosing = if (which.startsWith("gear:")) "gear" else null }
         return
     }
 
@@ -201,13 +236,12 @@ fun StartScreen(onDone: () -> Unit) {
         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 24.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        item { Text("Start run", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
-        if (gear.foils.isNotEmpty()) {
-            item { GearChip("Foil", foil?.let(GearName::shown) ?: "Pick one") { choosing = "foil" } }
+        item { LineChip(choice.label(activities), bold = true) { choosing = "activity" } }
+        item {
+            val summary = GearPicks.summary(gear, activity)
+            LineChip(summary ?: "Gear", dim = summary == null) { choosing = "gear" }
         }
-        if (gear.boards.isNotEmpty()) {
-            item { GearChip("Board", GearName.shown(board)) { choosing = "board" } }
-        }
+        item { GearChip("Heading to", dest?.name ?: "Not set") { choosing = "dest" } }
         item {
             ToggleChip(
                 checked = live,
@@ -218,8 +252,6 @@ fun StartScreen(onDone: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
-        item { Text("From " + (from ?: if (here == null) "where you start" else "no beach nearby"), fontSize = 12.sp, color = Secondary) }
-        item { GearChip("Heading to", dest?.name ?: "Not set") { choosing = "dest" } }
         val problem = if (denied) "Recording needs location: allow it for Downwind Pro in Settings." else rec.problem
         problem?.let { item { Text(it, fontSize = 11.sp, color = OldColor, textAlign = TextAlign.Center) } }
         item {
@@ -231,6 +263,20 @@ fun StartScreen(onDone: () -> Unit) {
             )
         }
     }
+}
+
+/** One unlabelled line, "SUP foil downwind ›" or the gear guess. */
+@Composable
+private fun LineChip(text: String, bold: Boolean = false, dim: Boolean = false, onClick: () -> Unit) {
+    Chip(
+        onClick = onClick,
+        label = {
+            Text("$text ›", fontSize = 14.sp, fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (dim) Secondary else Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        },
+        colors = ChipDefaults.secondaryChipColors(),
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 @Composable

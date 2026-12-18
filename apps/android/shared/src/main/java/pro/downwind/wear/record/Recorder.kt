@@ -42,6 +42,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.Beat
+import pro.downwind.wear.feed.ActivityChoice
 import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.Fix
 import pro.downwind.wear.feed.Journal
@@ -207,13 +208,14 @@ object Recorder {
         return l.latitude to l.longitude
     }
 
-    fun start(foil: String?, board: String?, live: Boolean, destination: Destination? = null) {
+    /** picks: GearPicks.final's, one per gear kind the activity takes (#100). */
+    fun start(choice: ActivityChoice, picks: Map<String, String>, live: Boolean, destination: Destination? = null) {
         scope.launch {
             val st = state.value
             if (st.phase == Phase.RUNNING || st.phase == Phase.SAVING) return@launch
             val now = System.currentTimeMillis() / 1000.0
-            val h = RunHeader(started = now, spot = nearSpot(), foil = foil, board = board, live = live, app = appVersion,
-                destination = destination)
+            val h = RunHeader(started = now, spot = nearSpot(), live = live, app = appVersion, destination = destination)
+                .withChoice(choice, picks)
             journal = runCatching { Journal.create(journal(h.session), h) }.getOrElse {
                 state.update { it.copy(problem = "Can't write the run to storage.") }
                 return@launch
