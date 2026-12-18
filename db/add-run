@@ -12,8 +12,8 @@ one from the rider's latest run of the same activity that started at the
 same beach.
 
 What was ridden is the activity: --activity names one (an activities
-table slug), or the GPX's <type> when it names one -- the apps write
-"sup", which is a SUP foil downwind.  Everything else is a SUP foil
+table slug, taken as given: "sup" is SUP without a foil), or the GPX's
+<type> when it names one -- there "sup", the apps' word, is a SUP foil.  Everything else is a SUP foil
 downwind too, unless --not-downwind says it wasn't a downwinder; only
 downwinds count toward stats (dwp #98).
 
@@ -141,7 +141,9 @@ def main(argv=None):
         activity = args.activity
         if not activity:
             t = (gpx_filter.gpx_type(args.gpx) or "").lower()
-            if t and (t == "sup" or t in activity_slugs()):
+            if t == "sup":  # the apps' word: a SUP foil (dwp #100 sends slugs)
+                activity = "sup_foil"
+            elif t and t in activity_slugs():
                 activity = t
         # import.sql reads these with getenv(); import_sql fills them in.
         env = dict(os.environ, DWP_CSV=csv_path, DWP_GPX=args.gpx, DWP_FOIL=args.foil,

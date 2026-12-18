@@ -68,6 +68,43 @@ CREATE TABLE activity_kinds(
   PRIMARY KEY (activity, kind)
 );
 
+-- The first activities and gear kinds, so a database made from this file
+-- can import (import.sql checks the activity). db/migrate-activity.sql
+-- has the same rows for a database from before them: keep the two in step.
+INSERT OR IGNORE INTO gear_kinds (kind, "name") VALUES
+  ('board', 'Board'),
+  ('foil', 'Foil'),
+  ('wing', 'Wing'),
+  ('parawing', 'Parawing'),
+  ('kite', 'Kite');
+
+INSERT OR IGNORE INTO activities (slug, "name", health) VALUES
+  ('sup_foil', 'SUP foil', 'paddle'),
+  ('prone', 'Prone paddle', 'paddle'),
+  ('wing', 'Wing', 'paddle'),
+  ('parawing', 'Parawing', 'paddle'),
+  ('kite', 'Kite', 'water'),
+  ('foildrive', 'Foil drive', 'paddle'),
+  ('sup', 'SUP', 'paddle');
+
+INSERT OR IGNORE INTO activity_kinds (activity, kind) VALUES
+  ('sup_foil', 'board'),
+  ('sup_foil', 'foil'),
+  ('prone', 'board'),
+  ('prone', 'foil'),
+  ('wing', 'board'),
+  ('wing', 'foil'),
+  ('wing', 'wing'),
+  ('parawing', 'board'),
+  ('parawing', 'foil'),
+  ('parawing', 'parawing'),
+  ('kite', 'board'),
+  ('kite', 'foil'),
+  ('kite', 'kite'),
+  ('foildrive', 'board'),
+  ('foildrive', 'foil'),
+  ('sup', 'board');
+
 CREATE TABLE dwlist(
   id UUID,
   rider VARCHAR, -- whose run this is: the subdomain, e.g. 'dustin'

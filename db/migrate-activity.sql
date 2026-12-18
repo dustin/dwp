@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS activity_kinds(
   PRIMARY KEY (activity, kind)
 );
 
+-- The same seed rows as db/schema.sql: keep the two in step.
 INSERT OR IGNORE INTO gear_kinds (kind, "name") VALUES
   ('board', 'Board'),
   ('foil', 'Foil'),
@@ -59,12 +60,15 @@ INSERT OR IGNORE INTO activity_kinds (activity, kind) VALUES
   ('sup_foil', 'board'),
   ('sup_foil', 'foil'),
   ('prone', 'board'),
+  ('prone', 'foil'),
   ('wing', 'board'),
   ('wing', 'foil'),
   ('wing', 'wing'),
   ('parawing', 'board'),
   ('parawing', 'foil'),
   ('parawing', 'parawing'),
+  ('kite', 'board'),
+  ('kite', 'foil'),
   ('kite', 'kite'),
   ('foildrive', 'board'),
   ('foildrive', 'foil'),

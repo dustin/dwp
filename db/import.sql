@@ -19,30 +19,34 @@ SET VARIABLE rider = CASE
 END;
 SET VARIABLE csv_path = coalesce(nullif(getenv('DWP_CSV'), ''), '/tmp/activity.csv');
 SET VARIABLE tz = 'Pacific/Honolulu';
--- DWP_ACTIVITY if given, else the GPX's <type> when it names an activity
--- (add-run works that out); 'sup', the word the apps write, is a SUP foil
--- downwind, and so is nothing at all -- every import is a SUP foil
--- downwind unless it says otherwise (dwp #98).
-SET VARIABLE activity = CASE
-  WHEN lower(coalesce(getenv('DWP_ACTIVITY'), '')) IN ('', 'sup') THEN 'sup_foil'
-  ELSE lower(getenv('DWP_ACTIVITY'))
-END;
+-- DWP_ACTIVITY if given (add-run works it out from --activity or the
+-- GPX's <type>, and turns the apps' "sup" into sup_foil), else a SUP foil:
+-- every import is a SUP foil downwind unless it says otherwise (dwp #98).
+-- The slug is taken as given, so 'sup' here is SUP without a foil.
+SET VARIABLE activity = coalesce(nullif(lower(getenv('DWP_ACTIVITY')), ''), 'sup_foil');
 SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM activities WHERE slug = getvariable('activity'))
   THEN error('no activity ' || getvariable('activity') || ' in the activities table; '
              || 'add-run --activity names one') END;
+-- The gear kinds the activity takes (activity_kinds): no board or foil is
+-- looked up for one that doesn't take it, e.g. no foil for sup.
+SET VARIABLE takes_board = EXISTS (SELECT 1 FROM activity_kinds
+  WHERE activity = getvariable('activity') AND kind = 'board');
+SET VARIABLE takes_foil = EXISTS (SELECT 1 FROM activity_kinds
+  WHERE activity = getvariable('activity') AND kind = 'foil');
 -- DWP_DOWNWIND=0 (add-run --not-downwind) says it wasn't a downwinder;
 -- only downwinds count toward stats.
 SET VARIABLE downwind = coalesce(getenv('DWP_DOWNWIND'), '') <> '0';
 -- DWP_BOARD if given, else the board on the rider's latest run of the
 -- same activity; none with DWP_NO_BOARD (the app's "unspecified", to be
--- set later).
+-- set later), and none looked up for an activity without a board.
 SET VARIABLE board = CASE WHEN coalesce(getenv('DWP_NO_BOARD'), '') = '' THEN coalesce(
   nullif(getenv('DWP_BOARD'), ''),
-  (SELECT board FROM dwlist
-   WHERE rider = getvariable('rider') AND board IS NOT NULL
-     AND activity = getvariable('activity')
-   ORDER BY ts DESC LIMIT 1),
-  CASE WHEN getvariable('rider') = 'dustin' THEN 'Kalama Gator  95.0 lt' END) END;
+  CASE WHEN getvariable('takes_board') THEN coalesce(
+    (SELECT board FROM dwlist
+     WHERE rider = getvariable('rider') AND board IS NOT NULL
+       AND activity = getvariable('activity')
+     ORDER BY ts DESC LIMIT 1),
+    CASE WHEN getvariable('rider') = 'dustin' THEN 'Kalama Gator  95.0 lt' END) END) END;
 
 -- Resolve DWP_FOIL (any case-insensitive piece of a foil name, e.g. 688)
 -- to the one foil in the rider's dwlist rows it names. An exact name always wins. With
@@ -201,7 +205,8 @@ CREATE TEMP TABLE restat AS SELECT dwid FROM new_run;
 -- @run-stats.sql
 
 -- No DWP_FOIL: the foil from the rider's latest run of the same activity
--- that started here (unless DWP_NO_FOIL says to leave it unset).
+-- that started here (unless DWP_NO_FOIL says to leave it unset, or the
+-- activity takes no foil).
 UPDATE dwlist AS l
 SET    foil = coalesce(
          (SELECT p.foil FROM dwlist p
@@ -214,7 +219,8 @@ SET    foil = coalesce(
                  ELSE 'no earlier run from beach ' || l.start_pos::VARCHAR
                       || ' to take a foil from; set DWP_FOIL' END))
 WHERE  l.id = (SELECT dwid FROM new_run) AND l.foil IS NULL
-  AND  coalesce(getenv('DWP_NO_FOIL'), '') = '';
+  AND  coalesce(getenv('DWP_NO_FOIL'), '') = ''
+  AND  getvariable('takes_foil');
 
 SELECT foil FROM dwlist WHERE id = (SELECT dwid FROM new_run);
 
