@@ -8,7 +8,9 @@
    "stamp": null,
    "where": "off Maui's North Shore",
    "kjHistory": [],
-   "spectrum": null
+   "spectrum": null,
+   "lat": 21.018,
+   "lon": -156.421
   },
   {
    "site": "waimea",
@@ -418,7 +420,9 @@
       56
      ]
     ]
-   }
+   },
+   "lat": 21.671,
+   "lon": -158.118
   },
   {
    "site": "nw_hawaii",
@@ -815,7 +819,9 @@
       104
      ]
     ]
-   }
+   },
+   "lat": 24.475,
+   "lon": -162.03
   }
  ]
 }

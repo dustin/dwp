@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.sp
 import pro.downwind.wear.feed.Buoy
 import pro.downwind.wear.feed.BuoysFeed
 import pro.downwind.wear.feed.Compass
+import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Freshness
 import pro.downwind.wear.feed.Spectrum
@@ -213,7 +214,8 @@ fun BuoyScreen(site: String) {
     val b = ui.buoys?.buoy(site)
     val context = LocalContext.current
     // The compass runs only while this screen (and so its rose) is up.
-    val heading = rememberHeading()
+    val where = rememberBearings()
+    val heading = where.heading
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
@@ -228,6 +230,7 @@ fun BuoyScreen(site: String) {
                 b.where?.let { T(it, Small, Secondary) }
                 // Buoys report every 30-60 min and reach us hours late: an age, not a warning.
                 b.stamp?.let { T(Freshness.agoAndClock(it, now), Tiny, Secondary) }
+                BuoyFrom.of(b, where.here)?.let { BuoyFromLine(it, heading) }
             }
         }
         if (b.isOffline(now)) {
@@ -301,8 +304,9 @@ fun BuoyScreen(site: String) {
                         Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        BuoyRose(rose, heading, Modifier.fillMaxWidth(0.95f))
-                        T(facingLine(heading), Tiny, Secondary)
+                        val from = BuoyFrom.of(b, where.here)
+                        BuoyRose(rose, heading, Modifier.fillMaxWidth(0.95f), buoy = from)
+                        T(facingLine(heading, from), Tiny, Secondary)
                     }
                 }
             }
@@ -337,17 +341,35 @@ fun SwellSection(buoys: List<Buoy>, full: BuoysFeed?, now: Instant, open: (Strin
 
 // Rose
 
-/** Which way the device faces while this is on screen (HeadingSensor); null without a compass. */
+/** Which way the device faces (null without a compass) and where it is (null without a fix), while on screen. */
+data class Bearings(val heading: Double?, val here: Pair<Double, Double>?)
+
 @Composable
-fun rememberHeading(): Double? {
+fun rememberBearings(): Bearings {
     val context = LocalContext.current
     var heading by remember { mutableStateOf<Double?>(null) }
+    var here by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     DisposableEffect(Unit) {
-        val s = HeadingSensor(context) { heading = it }
+        val s = HeadingSensor(context, onPosition = { lat, lon -> here = lat to lon }) { heading = it }
         s.start()
         onDispose { s.stop() }
     }
-    return heading
+    return Bearings(heading, here)
+}
+
+/** Where a buoy is from here: meters and bearing, or null without both positions. */
+data class BuoyFrom(val meters: Double, val bearing: Double) {
+    /** "200 km" */
+    val distance: String get() = Geo.distance(meters).let { (n, u) -> "$n $u" }
+
+    companion object {
+        fun of(b: Buoy, here: Pair<Double, Double>?): BuoyFrom? {
+            val (la, lo) = here ?: return null
+            val lat = b.lat ?: return null
+            val lon = b.lon ?: return null
+            return BuoyFrom(Geo.meters(la, lo, lat, lon), Geo.bearing(la, lo, lat, lon))
+        }
+    }
 }
 
 /** The swells to draw: the buoy's swells past the whole sea, else its dominant one. */
@@ -366,7 +388,7 @@ fun roseSwells(b: Buoy): List<Swell> {
  * with only a small grey N for north; north-up without a heading.
  */
 @Composable
-fun BuoyRose(swells: List<Swell>, heading: Double?, modifier: Modifier = Modifier, labels: Boolean = true) {
+fun BuoyRose(swells: List<Swell>, heading: Double?, modifier: Modifier = Modifier, labels: Boolean = true, buoy: BuoyFrom? = null) {
     val measurer = rememberTextMeasurer()
     val grey = Color(0xFF888888)
     Canvas(modifier.aspectRatio(1f)) {
@@ -420,10 +442,54 @@ fun BuoyRose(swells: List<Swell>, heading: Double?, modifier: Modifier = Modifie
             }, color)
             if (labels) label("${one(sw.heightFt)}′ ${Math.round(sw.period)}s", pt(sw.dir.toDouble(), sw.period * scale + 12.dp.toPx()), Color.White, 10)
         }
+        // Where the buoy is: a blue diamond on the rim, with its distance.
+        buoy?.let { from ->
+            val m = pt(from.bearing, r.toDouble())
+            val k = 6.dp.toPx()
+            drawPath(Path().apply {
+                moveTo(m.x, m.y - k)
+                lineTo(m.x + k, m.y)
+                lineTo(m.x, m.y + k)
+                lineTo(m.x - k, m.y)
+                close()
+            }, Blue)
+            if (labels) label(from.distance, pt(from.bearing, (r - 16.dp.toPx()).toDouble()), Blue, 10)
+        }
         drawCircle(grey, radius = 2.dp.toPx(), center = c)
     }
 }
 
+private val Blue = Color(0xFF0A84FF)
+
+/** The arrow to the buoy (turned with the compass), its distance and which way: "➤ 200 km WNW 295° from you". */
+@Composable
+fun BuoyFromLine(from: BuoyFrom, heading: Double?, long: Boolean = true) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(Modifier.size(12.dp)) {
+            val turn = Math.toRadians(from.bearing - (heading ?: 0.0))
+            val c = Offset(size.width / 2, size.height / 2)
+            fun at(a: Double, d: Float) = Offset((c.x + d * sin(turn + a)).toFloat(), (c.y - d * cos(turn + a)).toFloat())
+            val r = size.minDimension / 2
+            drawPath(Path().apply {
+                val tip = at(0.0, r)
+                moveTo(tip.x, tip.y)
+                val l = at(2.5, r)
+                lineTo(l.x, l.y)
+                val m = at(Math.PI, r * 0.35f)
+                lineTo(m.x, m.y)
+                val rr = at(-2.5, r)
+                lineTo(rr.x, rr.y)
+                close()
+            }, Blue)
+        }
+        T(from.distance, Small, bold = true)
+        val dir = Geo.compass(from.bearing)
+        T(if (long) "$dir ${Math.round(from.bearing).toInt() % 360}° from you" else dir, Small, Secondary)
+    }
+}
+
 /** "▲ facing NE 40°", or that the rose is north-up. */
-fun facingLine(heading: Double?): String =
-    heading?.let { h -> val d = Math.round(h).toInt() % 360; "▲ facing ${Compass.name(d)} $d°" } ?: "North up"
+fun facingLine(heading: Double?, buoy: BuoyFrom? = null): String = listOfNotNull(
+    heading?.let { h -> val d = Math.round(h).toInt() % 360; "▲ facing ${Compass.name(d)} $d°" } ?: "North up",
+    buoy?.let { "◆ buoy ${it.distance} ${Geo.compass(it.bearing)}" },
+).joinToString(" · ")

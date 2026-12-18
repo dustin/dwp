@@ -232,7 +232,7 @@ struct BuoyPage: View {
             }
         }
         .navigationTitle(store.buoys?.buoy(site)?.label ?? "Buoy")
-        // The compass runs only while the page (and so its rose) is up.
+        // The compass and position run only while the page is up.
         .onAppear { compass.start() }
         .onDisappear { compass.stop() }
     }
@@ -245,6 +245,13 @@ struct BuoyPage: View {
         // Buoys report every 30-60 min and reach us hours late: an age, not a warning.
         if let stamp = b.stamp {
             Text(Freshness.agoAndClock(stamp, now: now)).font(.caption2).foregroundStyle(.secondary)
+        }
+        if let from = BuoyFrom(b, from: compass.position) {
+            #if os(watchOS)
+            BuoyFromLine(from: from, heading: compass.heading, long: false)
+            #else
+            BuoyFromLine(from: from, heading: compass.heading)
+            #endif
         }
         if b.isOffline(now: now) {
             Text(b.stamp.map { "Offline since \(Freshness.ago($0, now: now))" } ?? "Offline")
@@ -296,10 +303,11 @@ struct BuoyPage: View {
             if !rose.isEmpty {
                 Divider()
                 Text("Rose").font(.headline)
-                BuoyRose(swells: rose, heading: compass.heading, labels: roseLabels)
+                let from = BuoyFrom(b, from: compass.position)
+                BuoyRose(swells: rose, heading: compass.heading, labels: roseLabels, buoy: from)
                     .frame(maxWidth: roseSize)
                     .frame(maxWidth: .infinity)
-                FacingLine(heading: compass.heading)
+                FacingLine(heading: compass.heading, buoy: from)
             }
         }
         #if os(iOS)
@@ -348,23 +356,52 @@ struct SwellSection: View {
 
 // MARK: - Rose
 
-/// Which way the device faces (degrees from true north) while a rose is on
-/// screen, from the compass; nil without one (the Simulator) or until it
-/// settles, and the rose stays north-up.
+/// Which way the device faces (degrees from true north) and where it is,
+/// while a buoy page is on screen. Heading nil without a compass (the
+/// Simulator) or until it settles, and the rose stays north-up; position
+/// nil without one (or no permission), and there's no arrow to the buoy.
 @MainActor
 final class HeadingWatch: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var heading: Double?
+    @Published private(set) var position: (lat: Double, lon: Double)?
     private let compass = CLLocationManager()
 
     override init() {
         super.init()
         compass.delegate = self
         compass.headingFilter = 5
+        // Buoys are kilometers away: a coarse fix, rarely, is plenty.
+        compass.desiredAccuracy = kCLLocationAccuracyKilometer
+        compass.distanceFilter = 500
     }
 
-    func start() { if CLLocationManager.headingAvailable() { compass.startUpdatingHeading() } }
+    func start() {
+        if CLLocationManager.headingAvailable() { compass.startUpdatingHeading() }
+        switch compass.authorizationStatus {
+        case .notDetermined: compass.requestWhenInUseAuthorization()
+        case .denied, .restricted: break
+        default: compass.startUpdatingLocation()
+        }
+    }
 
-    func stop() { compass.stopUpdatingHeading() }
+    func stop() {
+        compass.stopUpdatingHeading()
+        compass.stopUpdatingLocation()
+    }
+
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        MainActor.assumeIsolated {
+            let s = manager.authorizationStatus
+            if s == .authorizedWhenInUse || s == .authorizedAlways { manager.startUpdatingLocation() }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        MainActor.assumeIsolated {
+            guard let l = locations.last else { return }
+            position = (l.coordinate.latitude, l.coordinate.longitude)
+        }
+    }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading h: CLHeading) {
         MainActor.assumeIsolated {
@@ -384,6 +421,8 @@ struct BuoyRose: View {
     let swells: [Swell]
     let heading: Double?
     var labels = true
+    /// Where the buoy is from here: a blue marker on the rim, with its distance.
+    var buoy: BuoyFrom? = nil
 
     var body: some View {
         Canvas { ctx, size in
@@ -445,6 +484,20 @@ struct BuoyRose: View {
                              at: pt(Double(sw.dir), sw.period * scale + 12))
                 }
             }
+            if let buoy {
+                let m = pt(buoy.bearing, r)
+                var diamond = Path()
+                diamond.move(to: CGPoint(x: m.x, y: m.y - 6))
+                diamond.addLine(to: CGPoint(x: m.x + 6, y: m.y))
+                diamond.addLine(to: CGPoint(x: m.x, y: m.y + 6))
+                diamond.addLine(to: CGPoint(x: m.x - 6, y: m.y))
+                diamond.closeSubpath()
+                ctx.fill(diamond, with: .color(.blue))
+                if labels {
+                    ctx.draw(Text(buoy.distance).font(.system(size: 10)).foregroundColor(.blue),
+                             at: pt(buoy.bearing, r - 16))
+                }
+            }
             ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2, y: c.y - 2, width: 4, height: 4)), with: .color(.gray))
         }
         .aspectRatio(1, contentMode: .fit)
@@ -459,15 +512,53 @@ struct BuoyRose: View {
     }
 }
 
+/// Where a buoy is from the device: distance and bearing.
+struct BuoyFrom {
+    let meters: Double
+    let bearing: Double
+
+    init?(_ b: Buoy, from p: (lat: Double, lon: Double)?) {
+        guard let p, let lat = b.lat, let lon = b.lon else { return nil }
+        meters = Geo.meters(p.lat, p.lon, lat, lon)
+        bearing = Geo.bearing(p.lat, p.lon, lat, lon)
+    }
+
+    /// "200 km"
+    var distance: String { let (n, u) = Geo.distance(meters); return "\(n) \(u)" }
+}
+
+/// A small blue arrow pointing at the buoy (turned with the compass), its
+/// distance and which way it is: "➤ 200 km WNW 295° from you".
+struct BuoyFromLine: View {
+    let from: BuoyFrom
+    let heading: Double?
+    var long = true
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "location.north.fill")
+                .foregroundStyle(.blue)
+                .rotationEffect(.degrees(from.bearing - (heading ?? 0)))
+            Text(from.distance).fontWeight(.semibold)
+            Text(long ? "\(Geo.compass(from.bearing)) \(Int(from.bearing.rounded()) % 360)° from you"
+                      : Geo.compass(from.bearing))
+                .foregroundStyle(.secondary)
+        }
+        .font(.footnote)
+    }
+}
+
 /// "▲ facing NE 40°", or that the rose is north-up.
 struct FacingLine: View {
     let heading: Double?
+    var buoy: BuoyFrom? = nil
 
     var body: some View {
-        Text(heading.map { h in
+        Text([heading.map { h in
             let d = Int(h.rounded()) % 360
             return "▲ facing \(Compass.name(d)) \(d)°"
-        } ?? "North up")
+        } ?? "North up", buoy.map { "◆ buoy \($0.distance) \(Geo.compass($0.bearing))" }]
+            .compactMap { $0 }.joined(separator: " · "))
         .font(.caption2).foregroundStyle(.secondary)
         .frame(maxWidth: .infinity)
     }

@@ -268,6 +268,8 @@ data class Buoy(
     val trend: String? = null,
     val swells: List<Swell>? = null,
     val where: String? = null,
+    val lat: Double? = null,
+    val lon: Double? = null,
     val kjHistory: List<KJPoint>? = null,
     val spectrum: Spectrum? = null,
 ) {

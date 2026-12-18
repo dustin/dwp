@@ -69,6 +69,8 @@ class DecodeTest {
         assertEquals(3364, w.kjThen)
         assertEquals(SwellTrend.DOWN, w.swellTrend)
         assertEquals("off Oʻahu's North Shore", w.where)
+        assertEquals(21.671, w.lat)
+        assertEquals(-158.118, w.lon)
         assertEquals(2, w.otherSwells.size)
         assertEquals(1709, w.otherSwells.first().kj)
         assertEquals(2172, w.kjHistory?.last()?.kj)

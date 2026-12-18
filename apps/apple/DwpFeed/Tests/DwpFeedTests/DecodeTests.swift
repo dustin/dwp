@@ -76,6 +76,8 @@ final class DecodeTests: XCTestCase {
         XCTAssertEqual(w.kjThen, 3364)
         XCTAssertEqual(w.swellTrend, .down)
         XCTAssertEqual(w.where, "off Oʻahu's North Shore")
+        XCTAssertEqual(w.lat, 21.671)
+        XCTAssertEqual(w.lon, -158.118)
         XCTAssertEqual(w.otherSwells.count, 2)
         XCTAssertEqual(w.otherSwells.first?.kj, 1709)
         XCTAssertEqual(w.kjHistory?.last?.kj, 2172)

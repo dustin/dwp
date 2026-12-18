@@ -277,6 +277,8 @@ public struct Buoy: Codable, Sendable, Identifiable {
     public var trend: String?
     public var swells: [Swell]?
     public var `where`: String?
+    public var lat: Double?
+    public var lon: Double?
     public var kjHistory: [KJPoint]?
     public var spectrum: Spectrum?
 

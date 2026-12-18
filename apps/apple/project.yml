@@ -95,7 +95,7 @@ targets:
         # Uploads carry on in the background (Phone/Uploads.swift); runs
         # record with the screen locked (Phone/Recorder.swift).
         UIBackgroundModes: [fetch, location]
-        NSLocationWhenInUseUsageDescription: Your run's track, the spot you're at, and how far riders out now are from you.
+        NSLocationWhenInUseUsageDescription: Your run's track, the spot you're at, and how far riders out now and buoys are from you.
         BGTaskSchedulerPermittedIdentifiers: [pro.downwind.app.uploads]
         # Health extras per workout (Phone/HealthExtras.swift).
         NSHealthShareUsageDescription: Heart rate zones, resting heart rate, recovery, water temperature and effort from your water workouts go on your runs.
@@ -196,7 +196,7 @@ targets:
         WKBackgroundModes: [workout-processing]
         NSHealthShareUsageDescription: Heart rate during your runs goes on the run's track.
         NSHealthUpdateUsageDescription: Each run is saved to Health as a paddle workout with its route.
-        NSLocationWhenInUseUsageDescription: Your run's track, and the spot you're at.
+        NSLocationWhenInUseUsageDescription: Your run's track, the spot you're at, and how far buoys are from you.
     entitlements:
       path: App/DwpWatch.entitlements
       properties:
