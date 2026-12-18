@@ -127,7 +127,7 @@ REQUEST_WAIT = 30 * 60
 LOCK = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "dwp-publish.lock")
 DEST = (os.environ.get("DWP_DEST") or "s3:db.downwind.pro").rstrip("/") + "/"
 RIDER = re.compile(r"[a-z][a-z0-9-]*")
-LISTS = ["runs", "crashes", "run_buoy", "together"]
+LISTS = ["runs", "crashes", "run_buoy", "together", "gear"]
 # export-lists.sql's .output lines write here; publish points them at its
 # temp dir instead.
 LISTS_DIR = "dwlists/"
@@ -587,6 +587,10 @@ def import_sql(env):
     rec = recorder.rows(gpx) if gpx else []
     sql = temp_table("recorder_rows", [("ts", "VARCHAR"), ("kind", "VARCHAR"), ("detail", "VARCHAR"),
                                        ("until_ts", "VARCHAR"), ("beats", "INTEGER")], rec) + "\n" + sql
+    # Gear of kinds other than foil and board the app recorded (a wing, a
+    # kite: dwp #100), from the GPX's dwp:run block.
+    gear = [g for g in (recorder.run_info(gpx)[1] if gpx else []) if g[0] not in ("foil", "board")]
+    sql = temp_table("extra_gear", [("kind", "VARCHAR"), ("name", "VARCHAR")], gear) + "\n" + sql
     return beach_edges_sql() + "\n" + sql
 
 
@@ -705,7 +709,7 @@ def heatmap_fingerprints(tracks, hub, name="heatmap"):
     return {k: (digest(fps), True) for k, fps in parts.items()}
 
 
-def list_fingerprints(riders_rows, runs, tracks, activities_rows):
+def list_fingerprints(riders_rows, runs, tracks, activities_rows, gear_rows=()):
     """key -> fingerprint for every rider's lists, runs/riders.csv and
     runs/activities.csv: the rider's runs (dwlist rows and tracks), and for
     together.csv and riders.csv everyone's runs and the riders table, and
@@ -726,6 +730,9 @@ def list_fingerprints(riders_rows, runs, tracks, activities_rows):
             by_rider[r["rider"]].append(r["h"])
     for r in tracks:
         tracks_by_rider.setdefault(r["rider"], []).append(f"{r['dwid']}:{r['fp']}")
+    gear_by_rider = {}
+    for g in gear_rows:
+        gear_by_rider.setdefault(g["rider"], []).append(json.dumps(g, sort_keys=True))
     # RIDERS_CSV changes with riders_sql's columns, so a new format goes out.
     out = {"runs/riders.csv": digest(RIDERS_CSV, riders_fp, all_runs),
            # The activities table, for the site, the bot and the apps.
@@ -733,7 +740,7 @@ def list_fingerprints(riders_rows, runs, tracks, activities_rows):
     for rider, hs in by_rider.items():
         if not RIDER.fullmatch(rider):
             continue
-        own = digest(LISTS_FORMAT, hs, tracks_by_rider.get(rider, []))
+        own = digest(LISTS_FORMAT, hs, tracks_by_rider.get(rider, []), gear_by_rider.get(rider, []))
         for n in LISTS:
             out[f"runs/rider={rider}/{n}.csv"] = digest(all_runs, riders_fp) if n == "together" else own
     return out
@@ -756,29 +763,27 @@ def gather(cutoff):
                              from activity_kinds ak join gear_kinds k on k.kind = ak.kind
                             where ak.activity = a.slug) as kinds
                          from activities a order by a.slug""",
-        # A run's health extras (run_health) and its gear (dwp #99, now
-        # through run_gear rather than dwlist columns) count as a change.
+        # Each rider's gear, for gear.csv (a retired flag changes no run).
+        "gear": """select rider, kind, "name", retired from gear order by all""",
+        # A run's health extras (run_health) and its gear (dwp #99, every
+        # kind, through run_gear) count as a change.
         "runs": """select l.rider, l.id::varchar as id, l.date::varchar as date,
-                          hash(l)::varchar
-                            || coalesce('/' || gb."name", '') || coalesce('/' || gf."name", '')
+                          hash(l)::varchar || coalesce('/' || rg.gear, '')
                             || coalesce('/' || m.seq, '') as h,
                           b.region as region
                    from dwlist l left join beaches b on b.id = l.start_pos
                    left join run_health_match m on m.dwid = l.id
-                   left join (select rg.dwid, g."name" from run_gear rg
-                              join gear g on g.id = rg.gear_id where g.kind = 'board'
-                              qualify row_number() over (partition by rg.dwid order by g.id) = 1) gb
-                        on gb.dwid = l.id
-                   left join (select rg.dwid, g."name" from run_gear rg
-                              join gear g on g.id = rg.gear_id where g.kind = 'foil'
-                              qualify row_number() over (partition by rg.dwid order by g.id) = 1) gf
-                        on gf.dwid = l.id
+                   left join (select rg.dwid, string_agg(g.kind || ':' || g."name", ','
+                                                         order by g.kind, g."name") as gear
+                              from run_gear rg join gear g on g.id = rg.gear_id
+                              group by rg.dwid) rg
+                        on rg.dwid = l.id
                    where l.rider is not null""",
     }
     for t in TABLES:
         if (sql := t.fp_sql(cutoff)) is not None:
             q["fp " + t.name] = sql
-    got = queries(q, what=f"manifest, {len(q) - 6} fingerprints")
+    got = queries(q, what=f"manifest, {len(q) - 7} fingerprints")
     fps = {t.name: fingerprint_rows(got["fp " + t.name], t.name) for t in TABLES if "fp " + t.name in got}
     riders_rows = got["riders"]
     hub_of = {r["rider"]: r["hub"] for r in riders_rows}
@@ -788,7 +793,7 @@ def gather(cutoff):
 
     fps["heatmap"] = heatmap_fingerprints(got["fp tracks"], hub)
     fps["replay"] = heatmap_fingerprints(got["fp tracks"], hub, "replay")
-    lists = list_fingerprints(riders_rows, got["runs"], got["fp tracks"], got["activities"])
+    lists = list_fingerprints(riders_rows, got["runs"], got["fp tracks"], got["activities"], got["gear"])
     return (Manifest.rows(got["manifest"]), got["manifest_count"][0]["n"],
             {r["key"]: r["file"] for r in got["images"]}, fps, lists)
 
@@ -967,7 +972,7 @@ def list_bucket():
 RIDERS_CSV = "v5: the riders table, downwind runs count, max heart rate"
 # Like RIDERS_CSV for the rider lists (export-lists.sql): a new column sends
 # every rider's lists out again.
-LISTS_FORMAT = "v5: runs.csv board and foil from gear"
+LISTS_FORMAT = "v6: gear.csv"
 # The activities table (db/schema.sql), published as runs/activities.csv.
 ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 

@@ -156,6 +156,27 @@ ORDER BY
   order by a.ts, overlap_sec desc;
 .output
 
+-- The rider's gear (dwp #99/#100), for the apps' gear pickers: every piece
+-- they have, most recently ridden first, with how many runs took it, the
+-- last one's ts (epoch seconds) and the activities it was ridden for
+-- (comma separated slugs).
+
+.output "dwlists/gear.csv"
+  SELECT
+    g.kind,
+    g."name",
+    coalesce(g.retired, false) AS retired,
+    count(l.id) AS runs,
+    max(l.ts) AS last_ts,
+    array_to_string(list_sort(list_distinct(list(l.activity))), ',') AS activities
+  FROM gear g
+  LEFT JOIN run_gear rg ON rg.gear_id = g.id
+  LEFT JOIN dwlist l ON l.id = rg.dwid
+  WHERE g.rider = getvariable('rider')
+  GROUP BY g.kind, g."name", g.retired
+  ORDER BY last_ts DESC NULLS LAST, g.kind, g."name";
+.output
+
 -- The List
 
 .output "dwlists/runs.csv"

@@ -246,6 +246,22 @@ WHERE g.rider = getvariable('rider')
   AND ((g.kind = 'board' AND g."name" = getvariable('board'))
     OR (g.kind = 'foil' AND g."name" = getvariable('run_foil')));
 
+-- Gear of the activity's other kinds the app recorded (a wing, a kite:
+-- dwp #100), from the GPX (import_sql's extra_gear, empty for most): the
+-- rider's own row of that name, made if new, and the run's link to it.
+INSERT OR IGNORE INTO gear (id, rider, kind, "name", retired)
+SELECT gen_random_uuid(), getvariable('rider'), e.kind, e."name", false
+FROM extra_gear e
+WHERE e.kind IN (SELECT kind FROM activity_kinds WHERE activity = getvariable('activity'));
+
+INSERT OR IGNORE INTO run_gear (dwid, gear_id)
+SELECT (SELECT dwid FROM new_run), g.id
+FROM gear g JOIN extra_gear e ON e.kind = g.kind AND e."name" = g."name"
+WHERE g.rider = getvariable('rider')
+  AND e.kind IN (SELECT kind FROM activity_kinds WHERE activity = getvariable('activity'));
+
+DROP TABLE extra_gear;
+
 SELECT g."name" AS foil
 FROM run_gear rg JOIN gear g ON g.id = rg.gear_id
 WHERE rg.dwid = (SELECT dwid FROM new_run) AND g.kind = 'foil';
