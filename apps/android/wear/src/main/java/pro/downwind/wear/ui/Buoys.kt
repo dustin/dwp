@@ -47,6 +47,8 @@ import kotlin.math.PI
 import kotlin.math.sin
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.runtime.DisposableEffect
+import android.content.Context
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -247,11 +249,15 @@ fun BuoysScreen(buoys: BuoysFeed?, now: Instant, open: (String) -> Unit) = Scree
 fun BuoyScreen(b: Buoy?, now: Instant) {
     // The compass runs only while this screen (and so its rose) is up.
     val where = rememberBearings()
-    BuoyScreen(b, now, where.heading, b?.let { BuoyFrom.of(it, where.here) })
+    var northUp by rememberRoseNorthUp()
+    BuoyScreen(b, now, where.heading, if (northUp) null else where.heading, b?.let { BuoyFrom.of(it, where.here) }) {
+        northUp = !northUp
+    }
 }
 
+/** [heading] is the compass; [roseUp] is the rose's, null when north-up. [flip] switches between the two. */
 @Composable
-private fun BuoyScreen(b: Buoy?, now: Instant, heading: Double?, from: BuoyFrom?) = Screen {
+private fun BuoyScreen(b: Buoy?, now: Instant, heading: Double?, roseUp: Double?, from: BuoyFrom?, flip: () -> Unit) = Screen {
     if (b == null) {
         item { T("No buoy data yet", Small, Secondary) }
         return@Screen
@@ -299,8 +305,12 @@ private fun BuoyScreen(b: Buoy?, now: Instant, heading: Double?, from: BuoyFrom?
     }
     val rose = roseSwells(b)
     if (rose.isNotEmpty()) {
-        item { BuoyRose(rose, heading, Modifier.fillMaxWidth(0.9f), labels = false, buoy = from) }
-        item { T(facingLine(heading, from), Tiny, Secondary) }
+        // Tap the rose to switch between compass-turned and north-up.
+        item {
+            BuoyRose(rose, roseUp, Modifier.fillMaxWidth(0.9f).clickable(onClick = flip),
+                labels = false, buoy = from)
+        }
+        item { T(facingLine(roseUp, from), Tiny, Secondary) }
     }
 }
 
@@ -318,6 +328,18 @@ fun SwellSection(buoys: List<Buoy>, full: BuoysFeed?, now: Instant, open: (Strin
 // Rose
 
 /** Which way the device faces (null without a compass) and where it is (null without a fix), while on screen. */
+/** Whether the buoy rose is north-up instead of turned with the compass; kept on the device. */
+@Composable
+fun rememberRoseNorthUp(): MutableState<Boolean> {
+    val prefs = LocalContext.current.getSharedPreferences("buoys", Context.MODE_PRIVATE)
+    val state = remember { mutableStateOf(prefs.getBoolean("rose-north-up", false)) }
+    return object : MutableState<Boolean> by state {
+        override var value: Boolean
+            get() = state.value
+            set(v) { state.value = v; prefs.edit().putBoolean("rose-north-up", v).apply() }
+    }
+}
+
 data class Bearings(val heading: Double?, val here: Pair<Double, Double>?)
 
 @Composable

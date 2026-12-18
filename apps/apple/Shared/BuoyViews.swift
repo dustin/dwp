@@ -215,6 +215,7 @@ struct BuoysScreen: View {
 struct BuoyPage: View {
     @EnvironmentObject var store: Store
     @StateObject private var compass = HeadingWatch()
+    @AppStorage("buoy-rose-north-up") private var roseNorthUp = false
     let site: String
 
     var body: some View {
@@ -304,10 +305,16 @@ struct BuoyPage: View {
                 Divider()
                 Text("Rose").font(.headline)
                 let from = BuoyFrom(b, from: compass.position)
-                BuoyRose(swells: rose, heading: compass.heading, labels: roseLabels, buoy: from)
+                // Tap the rose to switch between compass-turned and north-up.
+                let heading = roseNorthUp ? nil : compass.heading
+                BuoyRose(swells: rose, heading: heading, labels: roseLabels, buoy: from)
                     .frame(maxWidth: roseSize)
                     .frame(maxWidth: .infinity)
-                FacingLine(heading: compass.heading, buoy: from)
+                    .contentShape(Rectangle())
+                    .onTapGesture { roseNorthUp.toggle() }
+                    .accessibilityIdentifier("buoy-rose")
+                    .accessibilityAddTraits(.isButton)
+                FacingLine(heading: heading, buoy: from)
             }
         }
         #if os(iOS)

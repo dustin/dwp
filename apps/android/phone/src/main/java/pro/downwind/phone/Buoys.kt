@@ -25,6 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import android.content.Context
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -216,6 +218,8 @@ fun BuoyScreen(site: String) {
     // The compass runs only while this screen (and so its rose) is up.
     val where = rememberBearings()
     val heading = where.heading
+    var northUp by rememberRoseNorthUp()
+    val roseHeading = if (northUp) null else heading
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
@@ -305,8 +309,9 @@ fun BuoyScreen(site: String) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         val from = BuoyFrom.of(b, where.here)
-                        BuoyRose(rose, heading, Modifier.fillMaxWidth(0.95f), buoy = from)
-                        T(facingLine(heading, from), Tiny, Secondary)
+                        // Tap the rose to switch between compass-turned and north-up.
+                        BuoyRose(rose, roseHeading, Modifier.fillMaxWidth(0.95f).clickable { northUp = !northUp }, buoy = from)
+                        T(facingLine(roseHeading, from), Tiny, Secondary)
                     }
                 }
             }
@@ -342,6 +347,18 @@ fun SwellSection(buoys: List<Buoy>, full: BuoysFeed?, now: Instant, open: (Strin
 // Rose
 
 /** Which way the device faces (null without a compass) and where it is (null without a fix), while on screen. */
+/** Whether the buoy rose is north-up instead of turned with the compass; kept on the device. */
+@Composable
+fun rememberRoseNorthUp(): MutableState<Boolean> {
+    val prefs = LocalContext.current.getSharedPreferences("buoys", Context.MODE_PRIVATE)
+    val state = remember { mutableStateOf(prefs.getBoolean("rose-north-up", false)) }
+    return object : MutableState<Boolean> by state {
+        override var value: Boolean
+            get() = state.value
+            set(v) { state.value = v; prefs.edit().putBoolean("rose-north-up", v).apply() }
+    }
+}
+
 data class Bearings(val heading: Double?, val here: Pair<Double, Double>?)
 
 @Composable
