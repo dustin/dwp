@@ -22,6 +22,10 @@ final class WatchPrefs: ObservableObject {
             ?? .standard
         messages = d.data(forKey: "quick-messages").flatMap { try? JSONDecoder().decode([QuickMessage].self, from: $0) }
             ?? QuickMessage.starting
+        // Until the phone sends a gear list: the foils and boards it sent before.
+        if RunChoiceStore.shared.gear.isEmpty, !foils.isEmpty || !boards.isEmpty {
+            RunChoiceStore.shared.setGear(GearList.from(gear: Gear(foils: foils, boards: boards)))
+        }
     }
 
     /// The phone's application context.
@@ -33,6 +37,16 @@ final class WatchPrefs: ObservableObject {
         if let b = ctx["boards"] as? [String], !b.isEmpty {
             boards = b
             d.set(b, forKey: "gear-boards")
+        }
+        // The start screen's lists (#100). A phone from before them sends
+        // only foils and boards: those are SUP foil gear.
+        if let data = ctx["activities"] as? Data, let a = try? JSONDecoder().decode([Activity].self, from: data) {
+            RunChoiceStore.shared.setActivities(a)
+        }
+        if let data = ctx["gear"] as? Data, let g = try? JSONDecoder().decode(GearList.self, from: data) {
+            RunChoiceStore.shared.setGear(g)
+        } else if !foils.isEmpty || !boards.isEmpty {
+            RunChoiceStore.shared.setGear(GearList.from(gear: Gear(foils: foils, boards: boards)))
         }
         if let data = ctx["screen"] as? Data, let s = try? JSONDecoder().decode(RunScreen.self, from: data) {
             screen = s
@@ -49,22 +63,11 @@ final class WatchPrefs: ObservableObject {
         }
     }
 
-    /// Last used at this spot, else the most recently used overall.
-    func foil(at spot: Spot?) -> String? { d.string(forKey: "foil-\(spot?.rawValue ?? "other")") ?? foils.first }
-    func board(at spot: Spot?) -> String? { d.string(forKey: "board-\(spot?.rawValue ?? "other")") ?? boards.first }
-
     var live: Bool {
         get { d.object(forKey: "live") as? Bool ?? true }
         set {
             d.set(newValue, forKey: "live")
             objectWillChange.send()
         }
-    }
-
-    /// Unspecified isn't remembered: it's for a one-off (new gear).
-    func used(spot: Spot?, foil: String?, board: String?) {
-        let key = spot?.rawValue ?? "other"
-        if let foil, !GearName.isUnspecified(foil) { d.set(foil, forKey: "foil-\(key)") }
-        if let board, !GearName.isUnspecified(board) { d.set(board, forKey: "board-\(key)") }
     }
 }

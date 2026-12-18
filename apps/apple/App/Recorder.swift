@@ -132,11 +132,16 @@ final class Recorder: NSObject, ObservableObject {
 
     // MARK: - Start
 
-    func start(spot: Spot?, foil: String?, board: String?, live: Bool, destination: Destination? = nil) async {
+    /// gear: GearPicks.final's, one per kind the activity takes.
+    func start(spot: Spot?, choice: ActivityChoice, activity: Activity, gear: [String: String], live: Bool,
+               destination: Destination? = nil) async {
         guard phase == .idle || isDone else { return }
         let now = Date()
-        var header = RunHeader(started: now.timeIntervalSince1970, spot: spot ?? nearSpot, foil: foil, board: board, live: live, app: Self.appVersion)
+        var header = RunHeader(started: now.timeIntervalSince1970, spot: spot ?? nearSpot, foil: nil, board: nil,
+                               live: live, app: Self.appVersion)
+        header.set(choice, gear: gear)
         header.destination = destination
+        workoutType = activity.workoutType
         do {
             journal = try Journal.create(at: Self.journal(header.session), header: header)
         } catch {
@@ -177,9 +182,12 @@ final class Recorder: NSObject, ObservableObject {
 
     private var isDone: Bool { if case .done = phase { return true } else { return false } }
 
+    /// The Health workout the run is saved as: the activity's (#100).
+    private var workoutType: HKWorkoutActivityType = .paddleSports
+
     private func startWorkout(at start: Date) {
         let config = HKWorkoutConfiguration()
-        config.activityType = .paddleSports
+        config.activityType = workoutType
         config.locationType = .outdoor
         do {
             let s = try HKWorkoutSession(healthStore: health, configuration: config)

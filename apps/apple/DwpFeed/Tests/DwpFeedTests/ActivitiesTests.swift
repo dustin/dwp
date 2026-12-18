@@ -12,12 +12,12 @@ final class ActivitiesTests: XCTestCase {
 
     let gearCSV = """
         kind,name,retired,runs,last_ts,activities
-        wing,Duotone 5m,false,3,1764700000,wing
-        foil,ART 999,false,10,1764600000,"sup_foil,wing"
-        foil,Orca 685,false,40,1764650000,sup_foil
-        board,Gator 95,false,40,1764650000,sup_foil
-        board,Kalama 105,true,9,1764000000,sup_foil
-        foil,unspecified,false,2,1764000000,sup_foil
+        wing,Duotone 5m,false,3,2025-12-02 18:00:00,wing
+        foil,Orca 685,false,40,2025-12-01 20:00:00,sup_foil
+        board,Gator 95,false,40,2025-12-01 20:00:00,sup_foil
+        foil,ART 999,false,10,2025-11-30 19:00:00,"sup_foil,wing"
+        board,Kalama 105,true,9,2025-11-01 19:00:00,sup_foil
+        foil,unspecified,false,2,2025-10-01 19:00:00,sup_foil
 
         """
 
@@ -48,9 +48,10 @@ final class ActivitiesTests: XCTestCase {
         let g = GearList.from(csv: gearCSV)
         XCTAssertEqual(g.items.count, 5)  // "unspecified" isn't gear
         XCTAssertEqual(g.items.first?.name, "Duotone 5m")
-        XCTAssertEqual(g.names(kind: "foil", for: "wing"), ["ART 999", "Orca 685"])
+        XCTAssertEqual(g.names(kind: "foil", for: "wing"), ["ART 999"])  // gear for wings only
         XCTAssertEqual(g.names(kind: "foil", for: "sup_foil"), ["Orca 685", "ART 999"])
         XCTAssertEqual(g.names(kind: "board", for: "sup_foil"), ["Gator 95"])  // retired left out
+        XCTAssertEqual(g.names(kind: "board", for: "wing"), ["Gator 95"])  // none for wings yet: all
         XCTAssertTrue(GearList.from(csv: "").isEmpty)
     }
 
@@ -76,6 +77,9 @@ final class ActivitiesTests: XCTestCase {
         let sup = Activity.find("sup", in: Activity.builtIn)
         XCTAssertEqual(GearPicks.guess(for: sup, spot: nil, gear: g) { _ in nil }, [:])
         XCTAssertNil(GearPicks.summary(["board": GearName.unspecified], for: sup))
+        XCTAssertEqual(GearPicks.summary(["board": "new Gator 85"], for: sup), "Gator 85")
+        XCTAssertEqual(GearPicks.final(["foil": "new ", "wing": "Duotone 5m", "kite": "x"], for: wing),
+                       ["foil": GearName.unspecified, "board": GearName.unspecified, "wing": "Duotone 5m"])
     }
 
     func testMemorySavesSkipUnspecified() {
@@ -92,9 +96,10 @@ final class ActivitiesTests: XCTestCase {
         XCTAssertFalse(plain.contains("<extensions>"))
         XCTAssertTrue(plain.contains("<type>sup</type>"))
 
-        h.activity = "wing"
-        h.downwind = false
-        h.gear = ["wing": "Duotone 5m & co", "kite": GearName.unspecified]
+        h.set(ActivityChoice(slug: "wing", downwind: false),
+              gear: ["foil": "ART 999", "wing": "Duotone 5m & co", "kite": GearName.unspecified])
+        XCTAssertEqual(h.foil, "ART 999")
+        XCTAssertNil(h.board)
         let text = String(decoding: RunRecord(header: h).gpx(), as: UTF8.self)
         XCTAssertTrue(text.contains("<type>wing</type>"))
         XCTAssertTrue(text.contains("<extensions><dwp:run activity=\"wing\" downwind=\"false\">"))

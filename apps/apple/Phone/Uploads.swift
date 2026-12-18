@@ -433,6 +433,33 @@ final class GearStore: ObservableObject {
             try? JSONEncoder().encode(fresh).write(to: cache(rider), options: .atomic)
             Pairing.shared.sendToWatch() // the watch's start screen picks from it
         }
+        Task { await loadChoices(rider: rider) }
+    }
+
+    /// The start screen's lists (#100): the activities and the rider's gear
+    /// of every kind. Until the server publishes gear.csv, the foils and
+    /// boards from runs.csv stand in.
+    private func loadChoices(rider: String) async {
+        let store = RunChoiceStore.shared
+        if let text = await Self.fetch(Self.base.appendingPathComponent("activities.csv")) {
+            store.setActivities(Activity.from(csv: text))
+        }
+        let url = Self.base.appendingPathComponent("rider=\(rider)").appendingPathComponent("gear.csv")
+        if let text = await Self.fetch(url) {
+            let list = GearList.from(csv: text)
+            if self.rider == rider, !list.isEmpty { store.setGear(list) }
+        } else if self.rider == rider, let g = gear {
+            store.setGear(GearList.from(gear: g))
+        }
+        Pairing.shared.sendToWatch()
+    }
+
+    private static func fetch(_ url: URL) async -> String? {
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 10  // the start screen has the kept copy meanwhile
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 }
 

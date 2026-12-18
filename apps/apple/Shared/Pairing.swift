@@ -134,6 +134,9 @@ final class Pairing: NSObject, WCSessionDelegate {
             ctx["boards"] = g.boards
             if let t = g.trips, let data = try? JSONEncoder().encode(t) { ctx["trips"] = data }
         }
+        let choices = RunChoiceStore.shared
+        if let a = try? JSONEncoder().encode(choices.activities) { ctx["activities"] = a }
+        if !choices.gear.isEmpty, let g = try? JSONEncoder().encode(choices.gear) { ctx["gear"] = g }
         if let screen = try? JSONEncoder().encode(RunScreenStore.shared.screen) { ctx["screen"] = screen }
         if let alerts = try? JSONEncoder().encode(LiveAlerts.shared.prefs) { ctx["liveAlerts"] = alerts }
         if let msgs = try? JSONEncoder().encode(QuickMessagesStore.shared.list) { ctx["messages"] = msgs }

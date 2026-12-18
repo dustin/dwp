@@ -13,10 +13,12 @@ struct StartRunView: View {
     @EnvironmentObject var recorder: Recorder
     @EnvironmentObject var store: Store
     @ObservedObject private var prefs = WatchPrefs.shared
+    @ObservedObject private var choice = RunChoiceStore.shared
     @State private var spot: Spot?
-    @State private var foil: String?
-    @State private var board: String?
+    /// The gear for this run, per kind: the guess until they pick.
+    @State private var gear: [String: String] = [:]
     @State private var picked = false
+    @State private var gearPicked = false
     /// Where they're headed (#62), by beach name: the one last picked from
     /// this start beach until they pick.
     @State private var dest: String?
@@ -29,37 +31,29 @@ struct StartRunView: View {
     private var from: String? { here.flatMap { DestinationMemory.start(Fix(t: 0, lat: $0.lat, lon: $0.lon)) } }
 
     var body: some View {
-        // A List, so each picker is one tidy "Foil  Spitfire ›" row. Gear rows
-        // only show once the phone has sent a gear list (a rider with runs).
+        // The approved order (#100): activity, gear, Heading to, Live, Start.
         List {
-            if !prefs.foils.isEmpty {
-                // Unspecified: new gear, or not sure. It's set later on the phone.
-                Picker("Foil", selection: $foil) {
-                    ForEach(prefs.foils, id: \.self) { Text($0).tag(Optional($0)) }
-                    Text("Unspecified").tag(Optional(GearName.unspecified))
-                }
-            }
-            if !prefs.boards.isEmpty {
-                Picker("Board", selection: $board) {
-                    ForEach(prefs.boards, id: \.self) { Text($0).tag(Optional($0)) }
-                    Text("Unspecified").tag(Optional(GearName.unspecified))
-                }
-            }
-            Toggle("Live", isOn: Binding(get: { prefs.live }, set: { prefs.live = $0 }))
-            LabeledContent("From", value: from ?? (here == nil ? "Finding you…" : "No beach near"))
+            ActivityLine()
+            GearLine(activity: choice.activity, gear: choice.gear,
+                     picks: Binding(get: { gear }, set: { gear = $0; gearPicked = true }))
             Picker("Heading to", selection: Binding(get: { dest }, set: { dest = $0; destPicked = true })) {
                 Text("None").tag(String?.none)
                 ForEach(Beach.destinations(near: here), id: \.name) { Text($0.name).tag(Optional($0.name)) }
             }
+            Toggle("Live", isOn: Binding(get: { prefs.live }, set: { prefs.live = $0 }))
             if let p = recorder.problem {
                 Text(p).font(.footnote).foregroundStyle(.yellow)
             }
             Button {
-                prefs.used(spot: spot, foil: foil, board: board)
+                let picks = GearPicks.final(gear, for: choice.activity)
+                choice.used(picks, spot: spot)
                 let d = dest.flatMap { n in Beach.all.first { $0.name == n } }.map(Destination.init)
                 if destPicked, let f = from { DestinationMemory.set(d, for: f) }
                 // The spot comes from GPS (Recorder: nearest within 15 km, else none).
-                Task { await recorder.start(spot: nil, foil: foil, board: board, live: prefs.live, destination: d) }
+                Task {
+                    await recorder.start(spot: nil, choice: choice.choice, activity: choice.activity, gear: picks,
+                                         live: prefs.live, destination: d)
+                }
             } label: {
                 Text("Start").font(.title3.bold()).frame(maxWidth: .infinity)
             }
@@ -83,11 +77,16 @@ struct StartRunView: View {
                 pickGear()
             }
         }
+        // Another activity takes other gear: guess again, picked or not.
+        .onChange(of: choice.choice.slug) { _, _ in
+            gearPicked = false
+            pickGear()
+        }
+        .onChange(of: choice.gear) { _, _ in pickGear() }
     }
 
     private func pickGear() {
-        foil = prefs.foil(at: spot)
-        board = prefs.board(at: spot)
+        if !gearPicked { gear = choice.guess(spot: spot) }
     }
 }
 

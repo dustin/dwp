@@ -6,15 +6,15 @@ import SwiftUI
 // RunScreenStore), the summary, and the big arrow to one rider. The live
 // map (Out now) is LiveMap.swift.
 
-/// Foil, board and Live, then Start. The spot comes from where the phone is.
+/// What the run is, its gear, where it's headed and Live, then Start
+/// (#100). The spot comes from where the phone is.
 struct StartRunSheet: View {
     @EnvironmentObject var recorder: Recorder
-    @ObservedObject private var gearStore = GearStore.shared
-    @AppStorage("run-foil") private var foil = ""
-    @AppStorage("run-board") private var board = ""
+    @ObservedObject private var choice = RunChoiceStore.shared
     @AppStorage("run-live") private var live = true
-    @State private var newFoil = ""
-    @State private var newBoard = ""
+    /// The gear for this run, per kind: the guess until they pick.
+    @State private var gear: [String: String] = [:]
+    @State private var gearPicked = false
     @Environment(\.dismiss) private var dismiss
     /// Where they're headed (#62): the one last picked from this start beach until they pick.
     @State private var dest: Destination?
@@ -31,20 +31,22 @@ struct StartRunSheet: View {
         NavigationStack {
             Form {
                 Section {
-                    LabeledContent("Starting from", value: from ?? (here == nil ? "Finding where you are…" : "No beach nearby"))
+                    ActivityLine()
+                    // New or Unspecified: the run goes in as typed, or
+                    // without one, and can be changed on the You page.
+                    GearLine(activity: choice.activity, gear: choice.gear,
+                             picks: Binding(get: { gear }, set: { gear = $0; gearPicked = true }), allowNew: true)
                     Button { picking = true } label: {
                         LabeledContent("Heading to", value: dest?.name ?? "Not set")
                     }
                     .foregroundStyle(.primary)
-                    if let g = gearStore.gear, !g.foils.isEmpty {
-                        // New or Unspecified: the run goes in as typed, or
-                        // without one, and can be changed on the You page.
-                        GearPickers(gear: g, foil: $foil, board: $board, newFoil: $newFoil, newBoard: $newBoard)
-                    }
                     Toggle("Share live", isOn: $live)
                 } footer: {
-                    if Pairing.watchRecordingNow {
-                        Text("Your watch is recording this run too. The phone keeps its copy as a backup, and the watch's (with heart rate) is the one that uploads.")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Only downwinds count toward your stats.")
+                        if Pairing.watchRecordingNow {
+                            Text("Your watch is recording this run too. The phone keeps its copy as a backup, and the watch's (with heart rate) is the one that uploads.")
+                        }
                     }
                 }
                 if let p = recorder.problem {
@@ -52,13 +54,10 @@ struct StartRunSheet: View {
                 }
                 Section {
                     Button {
-                        recorder.start(spot: nil, foil: GearPickers.picked(foil, typed: newFoil) ?? GearName.unspecified,
-                                       board: GearPickers.picked(board, typed: newBoard) ?? GearName.unspecified,
-                                       live: live, destination: dest)
+                        let picks = GearPicks.final(gear, for: choice.activity)
+                        choice.used(picks, spot: recorder.nearSpot)
+                        recorder.start(spot: nil, choice: choice.choice, gear: picks, live: live, destination: dest)
                         if destPicked, let f = from { DestinationMemory.set(dest, for: f) }
-                        // A new name is for this run; next time it's on the list.
-                        if foil == GearPickers.new { foil = "" }
-                        if board == GearPickers.new { board = "" }
                         dismiss()
                     } label: {
                         Text("Start").font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 44)
@@ -77,6 +76,13 @@ struct StartRunSheet: View {
                 }
             }
             .onChange(of: from) { _, f in if !destPicked { dest = f.flatMap { DestinationMemory.get($0) } } }
+            .onChange(of: recorder.nearSpot) { _, _ in pickGear() }
+            // Another activity takes other gear: guess again, picked or not.
+            .onChange(of: choice.choice.slug) { _, _ in
+                gearPicked = false
+                pickGear()
+            }
+            .onChange(of: choice.gear) { _, _ in pickGear() }
             .navigationTitle("New run")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
@@ -84,12 +90,12 @@ struct StartRunSheet: View {
         .onAppear {
             recorder.locate()
             if !destPicked { dest = from.flatMap { DestinationMemory.get($0) } }
-            if let g = gearStore.gear {
-                let keep = [GearPickers.new, GearName.unspecified]
-                if !g.foils.contains(foil), !keep.contains(foil) { foil = g.foils.first ?? GearName.unspecified }
-                if !g.boards.contains(board), !keep.contains(board) { board = g.boards.first ?? GearName.unspecified }
-            }
+            pickGear()
         }
+    }
+
+    private func pickGear() {
+        if !gearPicked { gear = choice.guess(spot: recorder.nearSpot) }
     }
 }
 

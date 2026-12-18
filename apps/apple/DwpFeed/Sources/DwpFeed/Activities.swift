@@ -101,15 +101,12 @@ public struct GearItem: Codable, Sendable, Equatable, Hashable {
     public var retired: Bool
     /// The activities it's been ridden for.
     public var activities: [String]
-    /// When it was last ridden (epoch seconds), nil for never.
-    public var last: Double?
 
-    public init(kind: String, name: String, retired: Bool = false, activities: [String] = [], last: Double? = nil) {
+    public init(kind: String, name: String, retired: Bool = false, activities: [String] = []) {
         self.kind = kind
         self.name = name
         self.retired = retired
         self.activities = activities
-        self.last = last
     }
 }
 
@@ -124,13 +121,13 @@ public struct GearList: Codable, Sendable, Equatable {
     public var isEmpty: Bool { items.isEmpty }
 
     /// From gear.csv (db/export-lists.sql: kind, name, retired, runs,
-    /// last_ts, activities), most recently ridden first.
+    /// last_ts, activities), in its order: most recently ridden first.
     public static func from(csv: String) -> GearList {
         let rows = CSV.parse(csv)
         guard let head = rows.first, let k = head.firstIndex(of: "kind"), let n = head.firstIndex(of: "name") else {
             return GearList()
         }
-        let r = head.firstIndex(of: "retired"), l = head.firstIndex(of: "last_ts"), a = head.firstIndex(of: "activities")
+        let r = head.firstIndex(of: "retired"), a = head.firstIndex(of: "activities")
         func cell(_ row: [String], _ i: Int?) -> String {
             i.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil } ?? ""
         }
@@ -140,31 +137,29 @@ public struct GearList: Codable, Sendable, Equatable {
                 return nil
             }
             return GearItem(kind: kind, name: name, retired: cell(row, r).lowercased() == "true",
-                            activities: cell(row, a).split(separator: ",").map(String.init),
-                            last: Double(cell(row, l)))
+                            activities: cell(row, a).split(separator: ",").map(String.init))
         }
-        return GearList(items: items.sorted { ($0.last ?? -1, $1.name) > ($1.last ?? -1, $0.name) })
+        return GearList(items: items)
     }
 
     /// Before gear.csv is out: the foils and boards from runs.csv, as if
     /// every one of them was a SUP foil's.
     public static func from(gear: Gear) -> GearList {
-        let n = Double(gear.foils.count + gear.boards.count)
         func items(_ names: [String], _ kind: String) -> [GearItem] {
-            names.enumerated().map { i, name in
-                GearItem(kind: kind, name: name, activities: [Activity.defaultSlug], last: n - Double(i))
-            }
+            names.map { GearItem(kind: kind, name: $0, activities: [Activity.defaultSlug]) }
         }
         return GearList(items: items(gear.foils, "foil") + items(gear.boards, "board"))
     }
 
-    /// The names of kind to offer for activity: what's been ridden for it,
-    /// most recent first, then the rest of that kind. Retired gear is left
-    /// out.
+    /// The names of kind to offer for activity: the gear that goes with it
+    /// (gear.csv's activities; dwp #117), most recent first. Gear for one
+    /// activity stays out of another's list (downwind boards aren't SUPs),
+    /// unless none of that kind goes with it yet: then all of the kind.
+    /// Retired gear is left out.
     public func names(kind: String, for activity: String) -> [String] {
         let mine = items.filter { $0.kind == kind && !$0.retired }
         let used = mine.filter { $0.activities.contains(activity) }
-        return (used + mine.filter { !$0.activities.contains(activity) }).map(\.name)
+        return (used.isEmpty ? mine : used).map(\.name)
     }
 }
 
@@ -174,8 +169,23 @@ public enum GearPicks {
     /// "5m · ART 999 · Kalama 85" in the activity's order, nil when nothing
     /// is picked (the start screen then says "Gear").
     public static func summary(_ picks: [String: String], for activity: Activity) -> String? {
-        let names = activity.shownKinds.compactMap { picks[$0] }.filter { !GearName.isUnspecified($0) && !$0.isEmpty }
+        let names = activity.shownKinds.compactMap { picks[$0] }.filter(isName).map { GearName.shown($0) }
         return names.isEmpty ? nil : names.joined(separator: " · ")
+    }
+
+    /// A pick that names gear: not Unspecified, and not a new one still
+    /// without a name.
+    public static func isName(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        return !t.isEmpty && !GearName.isUnspecified(t) && t != "new"
+    }
+
+    /// The picks to record: each of activity's kinds, Unspecified where
+    /// nothing (or a nameless new one) was picked.
+    public static func final(_ picks: [String: String], for activity: Activity) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: activity.kinds.map { k in
+            (k, picks[k].flatMap { isName($0) ? $0.trimmingCharacters(in: .whitespaces) : nil } ?? GearName.unspecified)
+        })
     }
 
     /// The guess for each of activity's kinds: the last one used for that
@@ -210,5 +220,18 @@ public enum GearMemory {
         picks.filter { !GearName.isUnspecified($0.value) && !$0.value.isEmpty && !$0.value.hasPrefix("new ") }
             .sorted { $0.key < $1.key }
             .flatMap { kind, name in [(key(activity, kind, spot), name), (key(activity, kind, nil), name)] }
+    }
+}
+
+extension RunHeader {
+    /// What the run is: the activity, Downwind, and the picks (from
+    /// GearPicks.final): foil and board in their own fields, the rest in gear.
+    public mutating func set(_ choice: ActivityChoice, gear picks: [String: String]) {
+        activity = choice.slug
+        downwind = choice.downwind
+        foil = picks["foil"]
+        board = picks["board"]
+        let extra = picks.filter { $0.key != "foil" && $0.key != "board" }
+        gear = extra.isEmpty ? nil : extra
     }
 }

@@ -95,12 +95,15 @@ final class Recorder: NSObject, ObservableObject {
 
     // MARK: - Start
 
-    func start(spot: Spot?, foil: String?, board: String?, live: Bool, destination: Destination? = nil) {
+    /// gear: GearPicks.final's, one per kind the activity takes.
+    func start(spot: Spot?, choice: ActivityChoice, gear: [String: String], live: Bool,
+               destination: Destination? = nil) {
         guard phase == .idle || isDone else { return }
         // Riding now, not escorting (#68): one live position per phone.
         if EscortSender.shared.on { Task { await EscortSender.shared.stop() } }
-        var header = RunHeader(started: Date().timeIntervalSince1970, spot: spot ?? nearSpot, foil: foil,
-                               board: board, live: live, app: Self.appVersion)
+        var header = RunHeader(started: Date().timeIntervalSince1970, spot: spot ?? nearSpot, foil: nil,
+                               board: nil, live: live, app: Self.appVersion)
+        header.set(choice, gear: gear)
         header.destination = destination
         do {
             try FileManager.default.createDirectory(at: Self.journals, withIntermediateDirectories: true)
