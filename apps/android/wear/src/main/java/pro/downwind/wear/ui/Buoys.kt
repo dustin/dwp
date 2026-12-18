@@ -44,6 +44,24 @@ import pro.downwind.wear.feed.one
 import java.time.Instant
 import kotlin.math.PI
 import kotlin.math.sin
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import pro.downwind.wear.feed.Swell
+import pro.downwind.wear.record.HeadingSensor
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sqrt
 
 // Buoys and the spot list on the watch (dwp #87): the pick page opens
 // Conditions (the spots) and Buoys (every buoy); a buoy opens its own screen.
@@ -225,7 +243,14 @@ fun BuoysScreen(buoys: BuoysFeed?, now: Instant, open: (String) -> Unit) = Scree
 
 /** One buoy: the dominant swell big, kJ and its trend, the spectrum, the last 24 h of kJ, its swells. */
 @Composable
-fun BuoyScreen(b: Buoy?, now: Instant) = Screen {
+fun BuoyScreen(b: Buoy?, now: Instant) {
+    // The compass runs only while this screen (and so its rose) is up.
+    val heading = rememberHeading()
+    BuoyScreen(b, now, heading)
+}
+
+@Composable
+private fun BuoyScreen(b: Buoy?, now: Instant, heading: Double?) = Screen {
     if (b == null) {
         item { T("No buoy data yet", Small, Secondary) }
         return@Screen
@@ -270,6 +295,11 @@ fun BuoyScreen(b: Buoy?, now: Instant) = Screen {
             }
         }
     }
+    val rose = roseSwells(b)
+    if (rose.isNotEmpty()) {
+        item { BuoyRose(rose, heading, Modifier.fillMaxWidth(0.9f), labels = false) }
+        item { T(facingLine(heading), Tiny, Secondary) }
+    }
 }
 
 /** A spot page's buoys (Maliko's), each tapping through to its screen when buoys.json has it as new. */
@@ -282,3 +312,96 @@ fun SwellSection(buoys: List<Buoy>, full: BuoysFeed?, now: Instant, open: (Strin
             if (f != null) Tappable({ open(b.site) }) { BuoyRow(f, now) } else BuoyRow(b, now, spectrum = false)
         }
     }
+
+// Rose
+
+/** Which way the device faces while this is on screen (HeadingSensor); null without a compass. */
+@Composable
+fun rememberHeading(): Double? {
+    val context = LocalContext.current
+    var heading by remember { mutableStateOf<Double?>(null) }
+    DisposableEffect(Unit) {
+        val s = HeadingSensor(context) { heading = it }
+        s.start()
+        onDispose { s.stop() }
+    }
+    return heading
+}
+
+/** The swells to draw: the buoy's swells past the whole sea, else its dominant one. */
+fun roseSwells(b: Buoy): List<Swell> {
+    if (b.otherSwells.isNotEmpty()) return b.otherSwells
+    val h = b.heightFt ?: return emptyList()
+    val p = b.period ?: return emptyList()
+    val d = b.dir ?: return emptyList()
+    return listOf(Swell(h, p, d, b.kj))
+}
+
+/**
+ * The swells as arrows coming in from their directions, distance out by
+ * period (rings at 5, 10, 15 s, more if needed), width by kJ, colored by
+ * direction (as the spectrum). Turned so up is the way the device faces,
+ * with only a small grey N for north; north-up without a heading.
+ */
+@Composable
+fun BuoyRose(swells: List<Swell>, heading: Double?, modifier: Modifier = Modifier, labels: Boolean = true) {
+    val measurer = rememberTextMeasurer()
+    val grey = Color(0xFF888888)
+    Canvas(modifier.aspectRatio(1f)) {
+        val s = minOf(size.width, size.height)
+        val c = Offset(size.width / 2, size.height / 2)
+        val r = s / 2 - 14.dp.toPx()
+        val ringMax = maxOf(15.0, Math.ceil((swells.maxOfOrNull { it.period } ?: 0.0) / 5) * 5)
+        val scale = r / ringMax
+        val up = heading ?: 0.0
+        fun pt(deg: Double, d: Double): Offset {
+            val t = Math.toRadians(deg - up)
+            return Offset((c.x + d * sin(t)).toFloat(), (c.y - d * cos(t)).toFloat())
+        }
+        fun label(text: String, at: Offset, color: Color, sizeSp: Int) {
+            val l = measurer.measure(text, TextStyle(color = color, fontSize = sizeSp.sp))
+            drawText(l, topLeft = Offset(at.x - l.size.width / 2f, at.y - l.size.height / 2f))
+        }
+        var ring = 5.0
+        while (ring <= ringMax) {
+            drawCircle(Color.White.copy(alpha = 0.12f), radius = (ring * scale).toFloat(), center = c, style = Stroke(1.dp.toPx()))
+            if (labels) label("${ring.toInt()}s", Offset(c.x + 10.dp.toPx(), (c.y - ring * scale + 7.dp.toPx()).toFloat()), grey, 9)
+            ring += 5
+        }
+        // North: a short tick and a small grey N, nothing louder.
+        drawLine(grey, pt(0.0, r - 2.0), pt(0.0, r + 2.0), 1.5.dp.toPx())
+        label("N", pt(0.0, r + 9.dp.toPx().toDouble()), grey, if (labels) 10 else 9)
+        // The way the device faces, when the compass says.
+        if (heading != null) {
+            drawPath(Path().apply {
+                moveTo(c.x - 4.dp.toPx(), 1f)
+                lineTo(c.x + 4.dp.toPx(), 1f)
+                lineTo(c.x, 7.dp.toPx())
+                close()
+            }, grey.copy(alpha = 0.7f))
+        }
+        val top = (swells.mapNotNull { it.kj }.maxOrNull() ?: 1).coerceAtLeast(1).toDouble()
+        // Biggest last, on top.
+        swells.sortedBy { it.kj ?: 0 }.forEach { sw ->
+            val from = pt(sw.dir.toDouble(), sw.period * scale)
+            val to = pt(sw.dir.toDouble(), maxOf(sw.period * scale - r * 0.45, sw.period * scale / 2))
+            val w = (2 + 5 * sqrt((sw.kj ?: 0) / top)).dp.toPx()
+            val a = atan2(to.y - from.y, to.x - from.x)
+            val head = w * 2.2f
+            val color = directionColor(sw.dir)
+            drawLine(color, from, Offset(to.x - cos(a) * head * 0.6f, to.y - sin(a) * head * 0.6f), w, cap = StrokeCap.Round)
+            drawPath(Path().apply {
+                moveTo(to.x, to.y)
+                lineTo(to.x - cos(a - 0.5f) * head, to.y - sin(a - 0.5f) * head)
+                lineTo(to.x - cos(a + 0.5f) * head, to.y - sin(a + 0.5f) * head)
+                close()
+            }, color)
+            if (labels) label("${one(sw.heightFt)}′ ${Math.round(sw.period)}s", pt(sw.dir.toDouble(), sw.period * scale + 12.dp.toPx()), Color.White, 10)
+        }
+        drawCircle(grey, radius = 2.dp.toPx(), center = c)
+    }
+}
+
+/** "▲ facing NE 40°", or that the rose is north-up. */
+fun facingLine(heading: Double?): String =
+    heading?.let { h -> val d = Math.round(h).toInt() % 360; "▲ facing ${Compass.name(d)} $d°" } ?: "North up"

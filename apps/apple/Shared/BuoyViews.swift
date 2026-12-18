@@ -1,3 +1,4 @@
+import CoreLocation
 import DwpFeed
 import DwpUI
 import SwiftUI
@@ -213,6 +214,7 @@ struct BuoysScreen: View {
 /// Reads the buoy from the store by site, so it stays current.
 struct BuoyPage: View {
     @EnvironmentObject var store: Store
+    @StateObject private var compass = HeadingWatch()
     let site: String
 
     var body: some View {
@@ -230,6 +232,9 @@ struct BuoyPage: View {
             }
         }
         .navigationTitle(store.buoys?.buoy(site)?.label ?? "Buoy")
+        // The compass runs only while the page (and so its rose) is up.
+        .onAppear { compass.start() }
+        .onDisappear { compass.stop() }
     }
 
     @ViewBuilder
@@ -287,6 +292,15 @@ struct BuoyPage: View {
                     .font(.footnote)
                 }
             }
+            let rose = BuoyRose.swells(b)
+            if !rose.isEmpty {
+                Divider()
+                Text("Rose").font(.headline)
+                BuoyRose(swells: rose, heading: compass.heading, labels: roseLabels)
+                    .frame(maxWidth: roseSize)
+                    .frame(maxWidth: .infinity)
+                FacingLine(heading: compass.heading)
+            }
         }
         #if os(iOS)
         if let url = URL(string: "https://downwind.pro/buoy/\(b.site).html") {
@@ -297,8 +311,10 @@ struct BuoyPage: View {
 
     #if os(watchOS)
     private let big: CGFloat = 24, spectrumHeight: CGFloat = 60, kjHeight: CGFloat = 36
+    private let roseSize: CGFloat = 170, roseLabels = false
     #else
     private let big: CGFloat = 34, spectrumHeight: CGFloat = 140, kjHeight: CGFloat = 80
+    private let roseSize: CGFloat = 300, roseLabels = true
     #endif
 }
 
@@ -327,5 +343,132 @@ struct SwellSection: View {
                 BuoyRow(buoy: b, now: now)
             }
         }
+    }
+}
+
+// MARK: - Rose
+
+/// Which way the device faces (degrees from true north) while a rose is on
+/// screen, from the compass; nil without one (the Simulator) or until it
+/// settles, and the rose stays north-up.
+@MainActor
+final class HeadingWatch: NSObject, ObservableObject, CLLocationManagerDelegate {
+    @Published private(set) var heading: Double?
+    private let compass = CLLocationManager()
+
+    override init() {
+        super.init()
+        compass.delegate = self
+        compass.headingFilter = 5
+    }
+
+    func start() { if CLLocationManager.headingAvailable() { compass.startUpdatingHeading() } }
+
+    func stop() { compass.stopUpdatingHeading() }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateHeading h: CLHeading) {
+        MainActor.assumeIsolated {
+            guard h.headingAccuracy >= 0 else { return }
+            heading = h.trueHeading >= 0 ? h.trueHeading : h.magneticHeading
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+}
+
+/// The swells as arrows coming in from their directions, distance out by
+/// period (rings at 5, 10, 15 s, more if needed), width by kJ, colored by
+/// direction (as the spectrum). Turned so up is the way the device faces,
+/// with only a small grey N for north; north-up without a heading.
+struct BuoyRose: View {
+    let swells: [Swell]
+    let heading: Double?
+    var labels = true
+
+    var body: some View {
+        Canvas { ctx, size in
+            let s = min(size.width, size.height)
+            let c = CGPoint(x: size.width / 2, y: size.height / 2)
+            let r = s / 2 - 14
+            let ringMax = max(15, ((swells.map(\.period).max() ?? 0) / 5).rounded(.up) * 5)
+            let scale = r / ringMax
+            let up = heading ?? 0
+            func pt(_ deg: Double, _ d: Double) -> CGPoint {
+                let t = (deg - up) * .pi / 180
+                return CGPoint(x: c.x + d * sin(t), y: c.y - d * cos(t))
+            }
+            for ring in stride(from: 5.0, through: ringMax, by: 5) {
+                let rr = ring * scale
+                ctx.stroke(Path(ellipseIn: CGRect(x: c.x - rr, y: c.y - rr, width: 2 * rr, height: 2 * rr)),
+                           with: .color(.white.opacity(0.12)), lineWidth: 1)
+                if labels {
+                    ctx.draw(Text("\(Int(ring))s").font(.system(size: 9)).foregroundColor(.gray),
+                             at: CGPoint(x: c.x + 10, y: c.y - rr + 7))
+                }
+            }
+            // North: a short tick and a small grey N, nothing louder.
+            var tick = Path()
+            tick.move(to: pt(0, r - 2))
+            tick.addLine(to: pt(0, r + 2))
+            ctx.stroke(tick, with: .color(.gray), lineWidth: 1.5)
+            ctx.draw(Text("N").font(.system(size: labels ? 10 : 9)).foregroundColor(.gray), at: pt(0, r + 9))
+            // The way the device faces, when the compass says.
+            if heading != nil {
+                var mark = Path()
+                mark.move(to: CGPoint(x: c.x - 4, y: 1))
+                mark.addLine(to: CGPoint(x: c.x + 4, y: 1))
+                mark.addLine(to: CGPoint(x: c.x, y: 7))
+                mark.closeSubpath()
+                ctx.fill(mark, with: .color(.gray.opacity(0.7)))
+            }
+            let top = Double(swells.compactMap(\.kj).max() ?? 1)
+            // Biggest last, on top.
+            for sw in swells.sorted(by: { ($0.kj ?? 0) < ($1.kj ?? 0) }) {
+                let from = pt(Double(sw.dir), sw.period * scale)
+                let to = pt(Double(sw.dir), max(sw.period * scale - r * 0.45, sw.period * scale / 2))
+                let w = 2 + 5 * sqrt(Double(sw.kj ?? 0) / max(top, 1))
+                let a = atan2(to.y - from.y, to.x - from.x), head = w * 2.2
+                var line = Path()
+                line.move(to: from)
+                line.addLine(to: CGPoint(x: to.x - cos(a) * head * 0.6, y: to.y - sin(a) * head * 0.6))
+                let color = directionColor(sw.dir)
+                ctx.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: w, lineCap: .round))
+                var tip = Path()
+                tip.move(to: to)
+                tip.addLine(to: CGPoint(x: to.x - cos(a - 0.5) * head, y: to.y - sin(a - 0.5) * head))
+                tip.addLine(to: CGPoint(x: to.x - cos(a + 0.5) * head, y: to.y - sin(a + 0.5) * head))
+                tip.closeSubpath()
+                ctx.fill(tip, with: .color(color))
+                if labels {
+                    ctx.draw(Text("\(String(format: "%.1f", sw.heightFt))′ \(Int(sw.period.rounded()))s")
+                                .font(.system(size: 10)).foregroundColor(.white),
+                             at: pt(Double(sw.dir), sw.period * scale + 12))
+                }
+            }
+            ctx.fill(Path(ellipseIn: CGRect(x: c.x - 2, y: c.y - 2, width: 4, height: 4)), with: .color(.gray))
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .accessibilityLabel("Swell rose")
+    }
+
+    /// The swells to draw: the buoy's swells past the whole sea, else its dominant one.
+    static func swells(_ b: Buoy) -> [Swell] {
+        if !b.otherSwells.isEmpty { return b.otherSwells }
+        guard let h = b.heightFt, let p = b.period, let d = b.dir else { return [] }
+        return [Swell(heightFt: h, period: p, dir: d, kj: b.kj)]
+    }
+}
+
+/// "▲ facing NE 40°", or that the rose is north-up.
+struct FacingLine: View {
+    let heading: Double?
+
+    var body: some View {
+        Text(heading.map { h in
+            let d = Int(h.rounded()) % 360
+            return "▲ facing \(Compass.name(d)) \(d)°"
+        } ?? "North up")
+        .font(.caption2).foregroundStyle(.secondary)
+        .frame(maxWidth: .infinity)
     }
 }

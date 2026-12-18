@@ -322,6 +322,13 @@ public struct Swell: Codable, Sendable, Hashable {
     public var dir: Int
     /// This swell's share of the reading's kJ.
     public var kj: Int?
+
+    public init(heightFt: Double, period: Double, dir: Int, kj: Int? = nil) {
+        self.heightFt = heightFt
+        self.period = period
+        self.dir = dir
+        self.kj = kj
+    }
 }
 
 public struct KJPoint: Codable, Sendable, Hashable {
