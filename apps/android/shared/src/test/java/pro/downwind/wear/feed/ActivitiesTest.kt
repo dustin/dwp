@@ -47,7 +47,7 @@ class ActivitiesTest {
     fun gearListFromCsv() {
         val g = GearList.fromCsv(gearCsv)
         assertEquals(5, g.items.size)
-        assertEquals(listOf("ART 999"), g.names("foil", "wing"))
+        assertEquals(listOf("ART 999", "Orca 685"), g.names("foil", "wing"))
         assertEquals(listOf("Orca 685", "ART 999"), g.names("foil", "sup_foil"))
         assertEquals(listOf("Gator 95"), g.names("board", "sup_foil"))
         assertEquals(listOf("Gator 95"), g.names("board", "wing"))

@@ -93,15 +93,14 @@ data class GearList(val items: List<GearItem> = emptyList()) {
     fun isEmpty() = items.isEmpty()
 
     /**
-     * The names of kind to offer for activity: the gear that goes with it
-     * (gear.csv's activities; dwp #117), most recent first. Gear for one
-     * activity stays out of another's list, unless none of that kind goes
-     * with it yet: then all of the kind. Retired gear is left out.
+     * The names of kind to offer for activity: every piece of that kind
+     * that isn't retired, what's been ridden for the activity first (most
+     * recent first), then the rest.
      */
     fun names(kind: String, activity: String): List<String> {
         val mine = items.filter { it.kind == kind && !it.retired }
-        val used = mine.filter { activity in it.activities }
-        return (used.ifEmpty { mine }).map { it.name }
+        val (used, rest) = mine.partition { activity in it.activities }
+        return (used + rest).map { it.name }
     }
 
     companion object {
