@@ -92,6 +92,11 @@ TABLES = [
         select e.* from dwp.main.run_events e
         where e.device in (select device from dwp.main.rider_devices where rider = {r})
         order by e.id"""),
+    # The activity tables in full (small, and the same for every rider), so
+    # runs.activity's slugs have their names and gear kinds (dwp #98).
+    ("activities", "select * from dwp.main.activities order by slug"),
+    ("gear_kinds", "select * from dwp.main.gear_kinds order by kind"),
+    ("activity_kinds", "select * from dwp.main.activity_kinds order by activity, kind"),
 ]
 
 
@@ -377,6 +382,10 @@ heart rate zones it was recorded with (JSON: lower and upper bpm and seconds in 
 the run it goes with (empty if none).</dd>
 <dt>app_devices, app_events</dt><dd>The phones and watches linked to the rider in the Downwind Pro apps,
 and their going / went / rating taps.</dd>
+<dt>activities, gear_kinds, activity_kinds</dt><dd>What can be ridden (<code>slug</code> is what
+<code>runs.activity</code> holds, <code>name</code> as the site shows it), the kinds of gear, and which
+gear kinds each activity takes. Only runs with <code>downwind</code> true count toward this page's
+numbers.</dd>
 </dl>
 
 <h3>runs.csv</h3>
