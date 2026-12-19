@@ -82,7 +82,7 @@ document.querySelector("#observablehq-main h1").textContent = downwindOnly ? "Do
 ```
 
 <style>
-  .scope-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: -0.5rem 0 0.5rem; font-size: 0.85rem; }
+  .scope-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: -0.5rem 0 0.5rem; font: 0.85rem var(--sans-serif); }
   .scope-picker:empty { display: none; }
   .scope-pill { font: inherit; border: 1px solid var(--theme-foreground-faint); border-radius: 999px; padding: 0.1rem 0.65rem; background: none; color: inherit; cursor: pointer; }
   .scope-pill.on { background: var(--theme-foreground-focus); border-color: var(--theme-foreground-focus); color: var(--theme-background); }
