@@ -55,7 +55,12 @@ enum UploadText {
 
     /// Whether the upload's activity rides a foil (yes when it doesn't say).
     static func takesFoil(_ u: Upload, activities: [Activity] = Activity.builtIn) -> Bool {
-        u.summary?.activity == nil || Activity.find(u.summary?.activity, in: activities).kinds.contains("foil")
+        takesFoil(u.summary, activities: activities)
+    }
+    /// Whether the run's activity rides a foil; a GPX that doesn't say
+    /// (older apps, other apps) is taken to, as every run once was.
+    static func takesFoil(_ s: GPXSummary?, activities: [Activity] = Activity.builtIn) -> Bool {
+        s?.activity == nil || Activity.find(s?.activity, in: activities).kinds.contains("foil")
     }
 
     /// How a gear change stands, if there is one.
@@ -95,6 +100,8 @@ enum UploadText {
 /// The foil and board pickers: the rider's gear, most recently used first,
 /// then a new one (typed in) or Unspecified (the run goes in without one,
 /// to be set later). With `keep`, a board row for leaving it as it is.
+/// Without `showFoil` (an activity that rides no foil, like a SUP), only
+/// the board.
 struct GearPickers: View {
     let gear: Gear
     @Binding var foil: String
@@ -102,18 +109,21 @@ struct GearPickers: View {
     @Binding var newFoil: String
     @Binding var newBoard: String
     var keepBoard = false
+    var showFoil = true
 
     /// The picker's tag for a new foil or board.
     static let new = "\u{0}new"
 
     var body: some View {
-        Picker("Foil", selection: $foil) {
-            ForEach(gear.foils, id: \.self) { Text($0).tag($0) }
-            Text("New foil…").tag(Self.new)
-            Text("Unspecified").tag(GearName.unspecified)
-        }
-        if foil == Self.new {
-            TextField("Full name, e.g. Axis Spitfire 1180", text: $newFoil)
+        if showFoil {
+            Picker("Foil", selection: $foil) {
+                ForEach(gear.foils, id: \.self) { Text($0).tag($0) }
+                Text("New foil…").tag(Self.new)
+                Text("Unspecified").tag(GearName.unspecified)
+            }
+            if foil == Self.new {
+                TextField("Full name, e.g. Axis Spitfire 1180", text: $newFoil)
+            }
         }
         Picker("Board", selection: $board) {
             if keepBoard { Text("As it is").tag("") }
@@ -188,7 +198,8 @@ struct UploadForm: View {
                 }
             } else {
                 Section {
-                    GearPickers(gear: gear, foil: $foil, board: $board, newFoil: $newFoil, newBoard: $newBoard)
+                    GearPickers(gear: gear, foil: $foil, board: $board, newFoil: $newFoil, newBoard: $newBoard,
+                                showFoil: UploadText.takesFoil(summary))
                 } header: {
                     Text("Equipment")
                 } footer: {
@@ -238,7 +249,10 @@ struct UploadForm: View {
         }
     }
 
-    private var pickedFoil: String? { GearPickers.picked(foil, typed: newFoil) }
+    /// Unspecified for an activity with no foil (a SUP): there's none to pick.
+    private var pickedFoil: String? {
+        UploadText.takesFoil(GPXSummary.read(file.data)) ? GearPickers.picked(foil, typed: newFoil) : GearName.unspecified
+    }
 
     /// nil: the latest run's board (none known yet, nothing typed).
     private var pickedBoard: String? { GearPickers.picked(board, typed: newBoard) }
@@ -267,7 +281,7 @@ struct GearEditor: View {
             Form {
                 Section {
                     GearPickers(gear: gear, foil: $foil, board: $board, newFoil: $newFoil, newBoard: $newBoard,
-                                keepBoard: upload.board == nil)
+                                keepBoard: upload.board == nil, showFoil: UploadText.takesFoil(upload))
                 } footer: {
                     Text(upload.state == .done || upload.state == .importing
                          ? "The run on downwind.pro changes too."
@@ -280,11 +294,11 @@ struct GearEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
-                        guard let f = GearPickers.picked(foil, typed: newFoil) else { return }
+                        guard let f = pickedFoil else { return }
                         uploads.setGear(upload.id, foil: f, board: GearPickers.picked(board, typed: newBoard))
                         dismiss()
                     }
-                    .disabled(GearPickers.picked(foil, typed: newFoil) == nil
+                    .disabled(pickedFoil == nil
                               || (board == GearPickers.new && GearPickers.picked(board, typed: newBoard) == nil))
                 }
             }
@@ -299,6 +313,17 @@ struct GearEditor: View {
                 newBoard = s.typed
             }
         }
+    }
+}
+
+extension GearEditor {
+    /// The foil to send: the picked one, or for an activity with no foil
+    /// the upload's own (Unspecified when it has none), left as it is.
+    var pickedFoil: String? {
+        guard UploadText.takesFoil(upload) else {
+            return upload.foil.isEmpty ? GearName.unspecified : upload.foil
+        }
+        return GearPickers.picked(foil, typed: newFoil)
     }
 }
 
