@@ -45,10 +45,12 @@ let
 
       # A replica starts empty (ATTACH creates the file) and its first
       # sync fills it; the real database must already be there.
-      if [ ! -f "$dir/dwp.duckdb" ] && [ ${lib.boolToString (!cfg.create)} = true ]; then
+      ${lib.optionalString (!cfg.create) ''
+      if [ ! -f "$dir/dwp.duckdb" ]; then
         echo "dwp-db: no $dir/dwp.duckdb" >&2
         exit 1
       fi
+      ''}
 
       # The token is rendered by sops at login, maybe after this starts.
       for _ in $(seq 60); do
