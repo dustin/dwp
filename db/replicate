@@ -76,7 +76,9 @@ def run(where, sql, rows=False):
     """sql on where's server (SRC or REP); with rows, the last result's rows."""
     args = ["duckdb", "-bail", "--init", "quack-init.sql"] + (["-json"] if rows else [])
     r = subprocess.run(args, cwd=where, input=sql, capture_output=True, text=True)
-    if r.returncode != 0 or "Error:" in r.stderr:
+    err = re.sub(r"\x1b\[[0-9;]*m", "", r.stderr)
+    if r.returncode != 0 or "Error" in err:
+        r.stderr = err
         raise Failed(f"duckdb ({'replica' if where == REP else 'database'}) failed:\n"
                      f"{r.stderr.strip()}\n--- sql:\n{sql[:1500]}")
     return last_json(r.stdout) if rows else None
@@ -163,6 +165,7 @@ def schema(src, rep, apply):
         log(what)
         if apply:
             run(REP, sql)
+    want_views = bool(views)
     for what, _ in views:
         log(what)
     # A view can name another view: make them in passes until no more
@@ -180,7 +183,14 @@ def schema(src, rep, apply):
                 log(f"warning: {what}: the replica couldn't make it: {err}")
             break
         views = [(w, s) for w, s, _ in failed]
-    return fresh, bool(changes or views)
+    if apply and want_views:
+        # Some CREATE VIEWs through quack end without an error and without
+        # the view; say which.
+        have = catalog(REP)["view"]
+        for v, ddl in src["view"].items():
+            if have.get(v) != ddl:
+                log(f"warning: view {v}: still missing or different on the replica")
+    return fresh, bool(changes or want_views)
 
 
 def copy_rows(t, where_sql=""):
