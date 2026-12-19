@@ -62,6 +62,10 @@ export async function fetchMeta(f, { all = false } = {}) {
   var normalizeFoil = function (fn) {
     return fn.replace(/\s+\d+\.\d+ cm2/, '');
   };
+  // An activity that rides no foil (a SUP) has no foil to be unknown:
+  // its foil is blank. Until activities.csv is read, every run rides one.
+  const noFoil = await fetchActivities()
+    .then(list => new Set(list.filter(a => !a.kinds.includes('foil')).map(a => a.slug)));
   return f()
     .csv({ typed: true })
     .then(data => addExperience(
@@ -79,7 +83,7 @@ export async function fetchMeta(f, { all = false } = {}) {
           max_distance: landDist(d.max_distance),
           longest_segment_start: new Date(d.longest_segment_start),
           longest_segment_end: new Date(d.longest_segment_end),
-          foil: normalizeFoil(d.foil || 'unknown foil'),
+          foil: d.foil ? normalizeFoil(d.foil) : noFoil.has(d.activity) ? '' : 'unknown foil',
           // Runs entered by hand (db/import-manual.sql) have no GPS track.
           // Older runs.csv exports have no has_track column at all.
           has_track: d.has_track !== false,

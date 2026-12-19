@@ -39,7 +39,7 @@ function tipHTML(run) {
     <div>${run.distance_km.toFixed(1)} km in ${fmt.seconds(run.duration_sec)}${run.has_track ? ` · ${(100 * run.pct_dist_on_foil).toFixed(0)}% on foil` : ''}</div>
     ${run.has_track ? html`<div>top ${run.max_speed_kmh.toFixed(1)} kph${run.max_speed_1k ? ` · best 1k ${fmt.pace(run.max_speed_1k)}` : ''}</div>` : ''}
     ${w.avg_avg ? html`<div>wind ${fmt.wind(w.avg_avg, w.gust_max, w.avg_dir)}</div>` : ''}
-    <div class="cal-tip-gear">${run.foil}</div>`;
+    <div class="cal-tip-gear">${run.foil || run.board || ""}</div>`;
 }
 
 let tipEl = null;
