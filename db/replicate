@@ -163,13 +163,23 @@ def schema(src, rep, apply):
         log(what)
         if apply:
             run(REP, sql)
-    for what, sql in views:
+    for what, _ in views:
         log(what)
-        if apply:
+    # A view can name another view: make them in passes until no more
+    # succeed.
+    while apply and views:
+        failed = []
+        for what, sql in views:
             try:
                 run(REP, sql)
             except Failed as e:
-                log(f"warning: {what}: the replica couldn't make it: {str(e).splitlines()[1:2]}")
+                err = [x for x in str(e).splitlines() if "Error" in x]
+                failed.append((what, sql, err[0] if err else str(e).splitlines()[-1]))
+        if len(failed) == len(views):
+            for what, _, err in failed:
+                log(f"warning: {what}: the replica couldn't make it: {err}")
+            break
+        views = [(w, s) for w, s, _ in failed]
     return fresh, bool(changes or views)
 
 
