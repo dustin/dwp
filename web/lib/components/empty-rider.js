@@ -23,9 +23,9 @@ const STYLE = `
 `;
 
 // 'runs', 'empty' (a rider with none yet) or 'unknown' (not a rider).
-// riders.csv's run count decides when it has one; otherwise (an older
-// riders.csv, or a rider it doesn't list yet) the rider's own runs.csv:
-// empty is a rider with no runs, missing is no rider.
+// riders.csv's run count decides when it's some; otherwise (none counted,
+// an older riders.csv, or a rider it doesn't list yet) the rider's own
+// runs.csv: empty is a rider with no runs, missing is no rider.
 async function state() {
   const riders = await fetchRiders();
   // riders.csv unreadable: say nothing rather than call anyone unknown.
@@ -33,7 +33,8 @@ async function state() {
   const me = riders.find(r => r.rider === rider);
   const name = me?.name ?? rider[0].toUpperCase() + rider.slice(1);
   if (me?.runs > 0) return {kind: 'runs'};
-  if (me?.runs === 0) return {kind: 'empty', name};
+  // riders.csv counts downwinds (dwp #98), so 0 may still be a rider whose
+  // runs are all other outings (a SUP, a wing session): runs.csv says.
   try {
     const rows = await riderFile('runs.csv').csv();
     return {kind: rows.length ? 'runs' : 'empty', name};

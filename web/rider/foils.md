@@ -32,8 +32,15 @@ const activityName = s => activityNames.get(s) || s || "Unknown";
 ```
 
 ```js
+// A rider with no foil runs: say so, and hide the rest of the page.
+document.documentElement.classList.toggle("no-foil-runs", !allRuns.length);
+if (!allRuns.length) display(html`<p class="no-foil-note">No foil runs yet. Your <a href="boards.html">boards</a> and <a href="activities.html">activities</a> have everything else.</p>`);
 const scope = view(scopePicker(allRuns, activityName));
 ```
+
+<style>
+  .no-foil-runs #observablehq-main > :not(h1):not(:has(.no-foil-note)) { display: none; }
+</style>
 
 ```js
 keepScopeInUrl(scope);

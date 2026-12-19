@@ -11,15 +11,15 @@ export const DEFAULT_ACTIVITY = "sup_foil";
 
 /** The choices runs offer: {downwindSwitch, activities: [{slug, count}]}
  *  for runs in scope (downwinds when downwindOnly). downwindSwitch is
- *  whether any run isn't a downwind, so the switch would change
- *  something; activities, most runs first, are offered (with All) only
+ *  whether some runs are downwinds and some aren't, so the switch would
+ *  change something; activities, most runs first, are offered (with All) only
  *  when there are two or more. */
 export function scopeChoices(runs, downwindOnly) {
   const inScope = downwindOnly ? runs.filter(d => d.downwind !== false) : runs;
   const counts = new Map();
   for (const d of inScope) counts.set(d.activity, (counts.get(d.activity) || 0) + 1);
   return {
-    downwindSwitch: runs.some(d => d.downwind === false),
+    downwindSwitch: runs.some(d => d.downwind === false) && runs.some(d => d.downwind !== false),
     total: inScope.length,
     activities: [...counts].map(([slug, count]) => ({slug, count}))
       .sort((a, b) => b.count - a.count || String(a.slug).localeCompare(String(b.slug))),
@@ -65,4 +65,12 @@ const ACTIVITY_COLORS = {
 };
 export function activityColor(slug) {
   return ACTIVITY_COLORS[slug] ?? "#9498a0";
+}
+
+/** Downwinds only, unless asked otherwise (downwindAsked false) where
+ *  that changes something; a rider with no downwinds at all sees every
+ *  outing, since downwinds only would show nothing. */
+export function pickDownwindOnly(runs, downwindAsked = true) {
+  if (!runs.some(d => d.downwind !== false)) return false;
+  return scopeChoices(runs, true).downwindSwitch ? downwindAsked : true;
 }

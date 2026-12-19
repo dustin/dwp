@@ -5,23 +5,26 @@
 // ?downwind=0) so links between them carry it.
 
 import {html} from "npm:htl";
-import {scopeChoices, pickActivity, ALL} from "./scope.js";
+import {scopeChoices, pickActivity, pickDownwindOnly, ALL} from "./scope.js";
 
 const comma = n => n.toLocaleString("en-US");
 
-/** An input whose value is {activity, downwindOnly, isDefault}, for
+/** An input whose value is {activity, downwindOnly, isDefault,
+ *  downwindDefault}, for
  *  view(). runs are the runs it may choose among (foils.html passes only
  *  foil activities'). The activity asked for is kept across the switch. */
 export function scopePicker(runs, activityName) {
   const q = new URLSearchParams(location.search);
   const form = html`<form class="scope-picker">`;
-  let downwindOnly = !scopeChoices(runs, true).downwindSwitch || q.get("downwind") !== "0";
+  const downwindDefault = pickDownwindOnly(runs);
+  let downwindOnly = pickDownwindOnly(runs, q.get("downwind") !== "0");
   let asked = q.get("activity");
   const changed = () => { render(); form.dispatchEvent(new Event("input", {bubbles: true})); };
   function render() {
     const choice = scopeChoices(runs, downwindOnly);
     const activity = pickActivity(asked, choice);
-    form.value = {activity, downwindOnly, isDefault: activity === pickActivity(null, choice)};
+    form.value = {activity, downwindOnly, isDefault: activity === pickActivity(null, choice),
+                  downwindDefault: downwindOnly === downwindDefault};
     const counts = new Map(choice.activities.map(a => [a.slug, a.count]));
     const pills = choice.activities.length > 1 ? [...choice.activities.map(a => a.slug), ALL] : [];
     form.replaceChildren(
@@ -41,7 +44,7 @@ export function scopePicker(runs, activityName) {
 export function scopeQuery(scope) {
   const p = new URLSearchParams();
   if (!scope.isDefault) p.set("activity", scope.activity);
-  if (!scope.downwindOnly) p.set("downwind", "0");
+  if (!scope.downwindDefault) p.set("downwind", scope.downwindOnly ? "1" : "0");
   return p.size ? `?${p}` : "";
 }
 

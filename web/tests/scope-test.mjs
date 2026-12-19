@@ -5,7 +5,7 @@
 //   node tests/scope-test.mjs
 
 import assert from 'node:assert';
-import {scopeChoices, pickActivity, scopeRuns, scopeRelevance, ALL} from '../lib/components/scope.js';
+import {scopeChoices, pickActivity, pickDownwindOnly, scopeRuns, scopeRelevance, ALL} from '../lib/components/scope.js';
 
 const activities = [
   {slug: 'sup_foil', kinds: ['board', 'foil']},
@@ -52,5 +52,16 @@ assert.deepEqual(scopeRelevance([run('wing', false)], activities, 'wing'),
   {foil: true, downwind: false, foilDownwind: false, all: false});
 // An activity the list doesn't know rides a foil, as every run once did.
 assert.equal(scopeRelevance([run('mystery')], activities, 'mystery').foil, true);
+
+// A rider with no downwinds sees every outing, and no switch: it would
+// only empty the page.
+const noDw = [run('sup', false), run('wing', false)];
+assert.equal(scopeChoices(noDw, true).downwindSwitch, false);
+assert.equal(pickDownwindOnly(noDw), false);
+assert.equal(pickDownwindOnly(noDw, true), false);
+assert.equal(pickDownwindOnly(walter), true);
+assert.equal(pickDownwindOnly(dustin), true);
+assert.equal(pickDownwindOnly(dustin, false), false);
+assert.deepEqual(scopeChoices(noDw, false).activities.map(a => a.slug), ['sup', 'wing']);
 
 console.log('scope: ok');
