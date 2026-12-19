@@ -22,6 +22,8 @@ With --import it imports the "import" rows and publishes once at the end.
 What each session becomes:
   - Sport (Venturi's API first, else Health's): sup foil -> sup_foil,
     sup -> sup, wing foil -> wing. Anything else is skipped for a look.
+    A SUP foil on a SUP board (Naish, Starboard) is a SUP: the rider
+    never foiled those, the app just kept the last sport.
   - Never a downwind: the rider's downwinds are all in already, so a
     session that isn't is something else.
   - Gear: Venturi's attachedGear. board -> board, front foil -> foil,
@@ -41,6 +43,7 @@ import csv
 import importlib.machinery
 import importlib.util
 import json
+import re
 import os
 import subprocess
 import sys
@@ -70,11 +73,16 @@ ws = _load_waterspeed()
 HST = timezone(timedelta(hours=-10))
 OVERLAP_S = 60
 ACTIVITY = {"sup foil": "sup_foil", "sup": "sup", "wing foil": "wing"}
+SUP_BOARD_RE = re.compile(r"(Naish|Starboard) ")
 KIND = {"board": "board", "front foil": "foil", "wing": "wing"}
 # Venturi's "<manufacturer> <product> <size>" -> the rider's gear name,
 # where they differ.
 GEAR = {
     "Naish Nalu S-Glass 106": "Naish Nalu 9 106L",
+    "Kalama Gator 95": "Kalama Gator AP 7'8\"",
+    "Kalama Barracuda 96": "Kalama Barracuda 7'10\"",
+    "Starboard Whopper 180": "Starboard Whopper 10'",
+    "Starboard Long board 101": "Starboard Longboard 101L",
     "KT Super K 70": "KT SuperK 70L",
     "KT Drifter 90": "KT Drifter 90L",
     "Duotone Unit D/LAB 5.5": "Duotone Unit DLAB 5.5",
@@ -118,8 +126,12 @@ def load_activities(path):
 
 
 def gear_name(g):
-    name = " ".join(str(g.get(k) or "").strip() for k in ("manufacturer", "productName", "sailSize"))
-    name = " ".join(name.split())
+    """ "<manufacturer> <product> <size>", the size left off when the
+    product name already ends with it ("F4 Piranha 744" + 744)."""
+    parts = [str(g.get(k) or "").strip() for k in ("manufacturer", "productName", "sailSize")]
+    if parts[2] and parts[1].split()[-1:] == [parts[2]]:
+        parts[2] = ""
+    name = " ".join(" ".join(parts).split())
     return GEAR.get(name, name)
 
 
@@ -195,6 +207,10 @@ def plan(sessions, acts, existing, gear):
                 if (kind, name) not in gear:
                     p["notes"].append(f"new {kind} {name!r}")
         p["gear_text"] = "; ".join(listed)
+        if act == "sup_foil" and SUP_BOARD_RE.match(p["board"]):
+            # Never foiled those boards: the sport was left on SUP foil.
+            p["notes"].append(f"SUP board {p['board']!r}: a SUP")
+            act = p["activity"] = "sup"
         if act == "sup" and p["foil"]:
             p["notes"].append(f"foil {p['foil']!r} dropped from a SUP")
             p["foil"] = ""
