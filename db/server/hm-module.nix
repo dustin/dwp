@@ -43,7 +43,9 @@ let
       dir=${lib.escapeShellArg cfg.dir}
       token_file=${lib.escapeShellArg cfg.tokenFile}
 
-      if [ ! -f "$dir/dwp.duckdb" ]; then
+      # A replica starts empty (ATTACH creates the file) and its first
+      # sync fills it; the real database must already be there.
+      if [ ! -f "$dir/dwp.duckdb" ] && [ ${lib.boolToString (!cfg.create)} = true ]; then
         echo "dwp-db: no $dir/dwp.duckdb" >&2
         exit 1
       fi
@@ -170,6 +172,11 @@ in
       # Not 9494, the big lake's port on dsstudio, so both can share a host.
       default = "quack:127.0.0.1:9495";
       description = "Quack listen URI. Keep it on localhost; put a TLS proxy in front.";
+    };
+    create = mkOption {
+      type = types.bool;
+      default = false;
+      description = "Start with an empty dwp.duckdb when there is none, for a replica its first sync fills. Off, a missing file stops the server.";
     };
     tokenFile = mkOption {
       type = types.str;
