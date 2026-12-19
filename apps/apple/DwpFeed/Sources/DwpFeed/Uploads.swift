@@ -560,6 +560,10 @@ public struct GPXSummary: Codable, Sendable, Equatable {
     public var end: Date?
     public var meters: Double
     public var points: Int
+    /// What the run was, from the apps' dwp:run block (dwp #100): nil for
+    /// a GPX without one (a SUP foil downwind, as every run was before).
+    public var activity: String? = nil
+    public var downwind: Bool? = nil
 
     public var duration: TimeInterval? {
         guard let start, let end else { return nil }
@@ -572,13 +576,15 @@ public struct GPXSummary: Codable, Sendable, Equatable {
         let parser = XMLParser(data: data)
         parser.delegate = reader
         guard parser.parse(), reader.sawGPX else { return nil }
-        return GPXSummary(start: reader.start, end: reader.end, meters: reader.meters, points: reader.points)
+        return GPXSummary(start: reader.start, end: reader.end, meters: reader.meters, points: reader.points,
+                          activity: reader.activity, downwind: reader.downwind)
     }
 
     private final class Reader: NSObject, XMLParserDelegate {
         var sawGPX = false
         var start: Date?, end: Date?
         var meters = 0.0, points = 0
+        var activity: String?, downwind: Bool?
         private var last: (Double, Double)?
         private var inPoint = false, inTime = false, text = ""
         private let iso: ISO8601DateFormatter = {
@@ -597,6 +603,9 @@ public struct GPXSummary: Codable, Sendable, Equatable {
             let local = name.split(separator: ":").last.map(String.init) ?? name
             switch local {
             case "gpx": sawGPX = true
+            case "run" where activity == nil:
+                activity = attributes["activity"].flatMap { $0.isEmpty ? nil : $0 }
+                downwind = attributes["downwind"].map { $0.lowercased() != "false" }
             case "trkpt":
                 inPoint = true
                 if let lat = attributes["lat"].flatMap(Double.init), let lon = attributes["lon"].flatMap(Double.init) {

@@ -106,6 +106,13 @@ final class ActivitiesTests: XCTestCase {
         XCTAssertTrue(text.contains("<dwp:gear kind=\"wing\">Duotone 5m &amp; co</dwp:gear>"))
         XCTAssertFalse(text.contains("kind=\"kite\""))
 
+        // The upload's summary reads what the run was back.
+        let summary = try XCTUnwrap(GPXSummary.read(RunRecord(header: h).gpx()))
+        XCTAssertEqual(summary.activity, "wing")
+        XCTAssertEqual(summary.downwind, false)
+        XCTAssertNil(try XCTUnwrap(GPXSummary.read(RunRecord(header: RunHeader(
+            started: 1, spot: nil, foil: nil, board: nil, live: false, app: "watch/1.0")).gpx())).activity)
+
         // An old journal (no activity fields) still reads.
         let old = #"{"session":"x","started":1,"live":false,"app":"watch/1.0"}"#
         let decoded = try JSONDecoder().decode(RunHeader.self, from: Data(old.utf8))

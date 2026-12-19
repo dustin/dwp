@@ -42,8 +42,20 @@ enum UploadText {
         return out
     }
 
-    static func gear(_ u: Upload) -> String {
-        ([GearName.shown(u.foil)] + [u.board].compactMap { $0 }.map { GearName.shown($0) }).joined(separator: " · ")
+    /// "F4 Hammerhead 585 · Kalama Gator" for a SUP foil downwind; anything
+    /// else says what it was first, and leaves out a foil it doesn't take:
+    /// "SUP · Naish Nalu 9 106L" (dwp #118).
+    static func gear(_ u: Upload, activities: [Activity] = Activity.builtIn) -> String {
+        let a = Activity.find(u.summary?.activity, in: activities)
+        let choice = ActivityChoice(slug: a.slug, downwind: u.summary?.downwind ?? true)
+        let label = a.slug == Activity.defaultSlug && choice.downwind ? [] : [choice.label(activities)]
+        let foil = takesFoil(u, activities: activities) ? [GearName.shown(u.foil)] : []
+        return (label + foil + [u.board].compactMap { $0 }.map { GearName.shown($0) }).joined(separator: " · ")
+    }
+
+    /// Whether the upload's activity rides a foil (yes when it doesn't say).
+    static func takesFoil(_ u: Upload, activities: [Activity] = Activity.builtIn) -> Bool {
+        u.summary?.activity == nil || Activity.find(u.summary?.activity, in: activities).kinds.contains("foil")
     }
 
     /// How a gear change stands, if there is one.
@@ -347,7 +359,9 @@ struct UploadDetail: View {
                     }
                     if u.state != .backup {
                         Section("Equipment") {
-                            LabeledContent("Foil", value: GearName.shown(u.foil))
+                            if UploadText.takesFoil(u) {
+                                LabeledContent("Foil", value: GearName.shown(u.foil))
+                            }
                             LabeledContent("Board", value: u.board.map { GearName.shown($0) }
                                            ?? (u.state == .done ? "As imported" : "Your latest run's"))
                             if let s = UploadText.gearState(u) { Text(s).font(.footnote) }
@@ -430,7 +444,9 @@ struct YouView: View {
                                 Text(([UploadText.gear(u)] + (u.fromWatch ? ["⌚︎"] : u.fromPhone ? ["📱"] : [])).joined(separator: " · "))
                                     .font(.footnote).foregroundStyle(.secondary)
                                 Text(u.state == .done
-                                     ? (u.report?.text?.components(separatedBy: "\n").first ?? UploadText.state(u))
+                                     // The route only: the bot's line ends with the time the title has.
+                                     ? (u.report?.text?.components(separatedBy: "\n").first?
+                                        .components(separatedBy: " · ").first ?? UploadText.state(u))
                                      : UploadText.state(u))
                                     .font(.footnote)
                                 if let g = UploadText.gearState(u) { Text(g).font(.footnote) }
