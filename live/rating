@@ -335,8 +335,9 @@ def stamp(now):
 
 
 def features(wq, readings, extra, motion, cam, now):
-    """("rate", state text, caps, mins) when the model should score it, or
-    ("publish", payload) for a "no can" that needs no model."""
+    """("rate", state text, caps, mins, the features behind the text) when
+    the model should score it, or ("publish", payload) for a "no can" that
+    needs no model."""
     floor = {"kihei": wq["kihei"]["floor"], "hookipa": wq["hookipa"]["floor"]}
     if sun_altitude(now) < DARK_SUN:
         return "publish", {"stamp": stamp(now), "rec": "no can", "dark": True, "kihei": 0, "ns": 0}
@@ -401,7 +402,7 @@ def features(wq, readings, extra, motion, cam, now):
     else:
         kmin = 2
     mins = {"kihei": kmin, "ns": 2 if h and h["avg"] >= floor["hookipa"] and h["cls"] == "good" else 0}
-    return "rate", describe(p, floor), caps, mins
+    return "rate", describe(p, floor), caps, mins, p
 
 
 # ---- the questions (Node-RED's "Questions"), with the floors from the table
@@ -489,6 +490,19 @@ def publish(host, port, topic, payload):
         s.sendall(b"\xe0\0")  # DISCONNECT
 
 
+# ---- the round log
+
+def keep(path, row):
+    """One line of JSON per rated round: the features, the caps and floors,
+    and jev's scores (null when it didn't answer), so a stand-in for jev can
+    be fitted from them later. A failed write is logged, never fatal."""
+    try:
+        with open(path, "a") as f:
+            f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+    except OSError as e:
+        log(f"round log {path}: {e!r}")
+
+
 # ---- main
 
 def seed(weather):
@@ -525,10 +539,13 @@ def round_once(args, weather, wq, surf=None):
     if out[0] == "publish":
         payload, state = out[1], None
     else:
-        _, state, caps, mins = out
+        _, state, caps, mins, feats = out
         scores, model = ask(args.jev, args.model, state, questions(
             {"kihei": stations["kihei"]["floor"], "hookipa": stations["hookipa"]["floor"]})) if args.jev else (None, None)
         payload = rate(scores, caps, mins, model, now, surf.now(now) if surf else ())
+        if args.log and not args.dry_run:
+            keep(args.log, {"stamp": payload["stamp"], "features": feats, "caps": caps, "mins": mins,
+                            "scores": scores, "model": model, "rating": payload})
         state += f"\n(caps {caps}, mins {mins})"
     if args.dry_run:
         print((state + "\n" if state else "") + json.dumps(payload, ensure_ascii=False), flush=True)
@@ -549,6 +566,7 @@ def main(argv=None):
     ap.add_argument("--warmup", type=int, default=20, help="seconds to listen before the first rating")
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--dry-run", action="store_true", help="print instead of publishing")
+    ap.add_argument("--log", metavar="FILE", help="append each rated round (features, jev's scores) as JSON lines")
     args = ap.parse_args(argv)
 
     host, _, port = args.mqtt.partition(":")
