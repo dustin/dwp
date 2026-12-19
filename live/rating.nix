@@ -26,7 +26,7 @@ let
   };
   command = [ (lib.getExe env) "--mqtt" cfg.mqtt "--topic" cfg.topic
               "--window" cfg.window "--every" (toString cfg.every) "--model" cfg.model ]
-    ++ lib.optionals (cfg.jev != null) [ "--jev" cfg.jev ];
+    ++ lib.optionals (cfg.jev != null) [ "--jev" cfg.jev ]
     # Each rated round as a JSON line, to fit a stand-in for jev from later.
     ++ [ "--log" "%S/dwp-rating/rounds.jsonl" ];
 in

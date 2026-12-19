@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Replay history through the run rating and jev, for a stand-in for jev.
+
+The live rating (live/rating) logs each round it asks jev about to a JSON
+lines file (--log). This makes the same lines for the past: it steps
+through every --step minutes inside --window (Hawaii time) from --since to
+--until, rebuilds what the rating would have seen then from the dwp
+database (the wind table for kihei, wailea and hookipa; cam_motion for the
+Wailea cam's water motion), works out the same features, caps and floors
+with the rating's own code, and asks jev for its scores. Lines carry
+"backfill": true. The old cam vision reads and the Pauwela buoy text aren't
+kept, so those rounds go without them (the rating ignores the vision read
+whenever there's a motion reading anyway).
+
+It appends to OUT and skips stamps already there, so it can be stopped and
+run again. Run it where duckq reaches the dwp database and jev answers
+(dsstudio):
+
+    live/rating-backfill --jev http://localhost:11434 --since 2026-10-12 \\
+        rounds-backfill.jsonl
+"""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from bisect import bisect_left, bisect_right
+from datetime import datetime, timedelta
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+
+def load_rating():
+    """live/rating as a module (it has no .py)."""
+    loader = importlib.machinery.SourceFileLoader("rating", os.path.join(HERE, "rating"))
+    spec = importlib.util.spec_from_loader("rating", loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+R = load_rating()
+SITES = R.SITES
+
+
+def last_json(out):
+    """The last JSON array in duckdb's output (the init file and DuckDB 2.0's
+    warnings may print first), as db/dwp_publish.py's last_json."""
+    out = re.sub(r"WARNING:.*?\n\s*\n", "", out, flags=re.S)
+    dec, i, rows = json.JSONDecoder(), 0, None
+    while (i := out.find("[", i)) >= 0:
+        try:
+            rows, i = dec.raw_decode(out, i)
+        except json.JSONDecodeError:
+            i += 1
+    return rows or []
+
+
+def query(db_dir, sql):
+    r = subprocess.run(["duckdb", "-bail", "-json", "--init", "quack-init.sql"], cwd=db_dir,
+                       input="use dwp;\n" + sql, capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"duckdb: {r.stderr.strip() or r.stdout.strip()}")
+    return last_json(r.stdout)
+
+
+def history(db_dir, since, until):
+    """{site: [readings oldest first]} and the Wailea motion readings, as
+    the live rating keeps them (epoch seconds in "t")."""
+    lo = (since - timedelta(hours=2)).strftime("%Y-%m-%d")
+    hi = (until + timedelta(days=1)).strftime("%Y-%m-%d")
+    sites = ", ".join(f"'{s}'" for s in SITES)
+    wind = query(db_dir, f"""
+        select site, epoch(ts) as t, wavg, wgust, wlull, wdir from wind
+         where site in ({sites}) and ts >= '{lo}'::timestamptz - interval 10 hour
+           and ts < '{hi}'::timestamptz + interval 10 hour
+         order by site, ts;""")
+    readings = {s: [] for s in SITES}
+    for w in wind:
+        readings[w["site"]].append({"t": float(w["t"]), "wavg": w["wavg"], "wgust": w["wgust"],
+                                    "wlull": w["wlull"], "wdir": w["wdir"]})
+    motion = [{"t": float(m["t"]), "skipped": m["skipped"], "dx": m["dx"], "left": m["left"] or 0,
+               "whitecaps": m["whitecaps"]}
+              for m in query(db_dir, f"""
+        select epoch(ts) as t, dx, "left", whitecaps, skipped from cam_motion
+         where site = 'wailea' and ts >= '{lo}'::timestamptz - interval 10 hour
+           and ts < '{hi}'::timestamptz + interval 10 hour
+         order by ts;""")]
+    return readings, motion
+
+
+def window_of(rows, now, minutes=90):
+    """The readings of the last `minutes` before `now`, as the live rating
+    keeps them."""
+    ts = [r["t"] for r in rows]
+    return rows[bisect_left(ts, now - minutes * 60):bisect_right(ts, now)]
+
+
+def latest(rows, now):
+    ts = [r["t"] for r in rows]
+    i = bisect_right(ts, now)
+    return dict(rows[i - 1]) if i else None
+
+
+def stamps(since, until, step, window):
+    lo, hi = window.split("-")
+    day = since
+    while day <= until:
+        t = datetime.combine(day, datetime.min.time(), R.HST)
+        end = t + timedelta(days=1)
+        while t < end:
+            hm = t.strftime("%H:%M")
+            if lo <= hm < hi:
+                yield t.timestamp()
+            t += timedelta(minutes=step)
+        day += timedelta(days=1)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("out", help="JSON lines file to append to")
+    ap.add_argument("--jev", required=True, help="jev's base URL, e.g. http://localhost:11434")
+    ap.add_argument("--model", default="clef-flash")
+    ap.add_argument("--since", required=True, help="first day, YYYY-MM-DD (HST)")
+    ap.add_argument("--until", help="last day, YYYY-MM-DD (HST; default yesterday)")
+    ap.add_argument("--step", type=int, default=10, help="minutes between rounds")
+    ap.add_argument("--window", default="07:00-17:00", help="HST hours to rate in")
+    ap.add_argument("--db", default=os.environ.get("DWP_DB") or os.path.expanduser("~/.config/duckq/dwp"),
+                    help="directory with quack-init.sql for the dwp database")
+    args = ap.parse_args(argv)
+
+    since = datetime.strptime(args.since, "%Y-%m-%d").date()
+    until = (datetime.strptime(args.until, "%Y-%m-%d").date() if args.until
+             else datetime.now(R.HST).date() - timedelta(days=1))
+    done = set()
+    if os.path.exists(args.out):
+        with open(args.out) as f:
+            done = {json.loads(line)["stamp"] for line in f if line.strip()}
+
+    readings, motion = history(args.db, since, until)
+    R.log("history: " + ", ".join(f"{s} {len(readings[s])}" for s in SITES)
+          + f", wailea motion {len(motion)}")
+    wq = R.WindQuality().stations()
+    asked = skipped = 0
+    t0 = time.time()
+    for now in stamps(since, until, args.step, args.window):
+        stamp = R.stamp(now)
+        if stamp in done:
+            continue
+        recent = {s: window_of(readings[s], now) for s in SITES}
+        out = R.features(wq, recent, {}, latest(motion, now), None, now)
+        if out[0] != "rate":
+            skipped += 1
+            continue
+        _, state, caps, mins, feats = out
+        scores, model = R.ask(args.jev, args.model, state, R.questions(
+            {"kihei": wq["kihei"]["floor"], "hookipa": wq["hookipa"]["floor"]}))
+        rating = R.rate(scores, caps, mins, model, now)
+        R.keep(args.out, {"stamp": stamp, "features": feats, "caps": caps, "mins": mins,
+                          "scores": scores, "model": model, "rating": rating, "backfill": True})
+        asked += 1
+        if asked % 50 == 0:
+            R.log(f"{asked} rounds asked ({skipped} no can), {(time.time() - t0) / asked:.1f}s each, at {stamp}")
+    R.log(f"done: {asked} rounds asked, {skipped} needed no model")
+
+
+if __name__ == "__main__":
+    main()
