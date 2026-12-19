@@ -100,12 +100,13 @@ def load_points(path):
     sql = (f"select session_id, sport, epoch(workout_start) ws, epoch(workout_end) we, "
            f"strftime(ts at time zone 'UTC', '%Y-%m-%dT%H:%M:%SZ') t, epoch(ts) e, lat, lon, "
            f"elevation, round(hr)::int hr from read_parquet('{path}') order by session_id, ts, seq")
-    out = subprocess.run(["duckdb", "-csv", "-c", sql], check=True, capture_output=True, text=True).stdout
+    out = subprocess.run(["duckdb", "-csv", "-nullvalue", "", "-c", sql],
+                         check=True, capture_output=True, text=True).stdout
     sessions = {}
     for r in csv.DictReader(out.splitlines()):
         s = sessions.setdefault(r["session_id"], dict(
             id=r["session_id"], sport=r["sport"], start=float(r["ws"]), end=float(r["we"]), points=[]))
-        s["points"].append(r)
+        s["points"].append({k: ("" if v == "NULL" else v) for k, v in r.items()})
     return sessions
 
 
