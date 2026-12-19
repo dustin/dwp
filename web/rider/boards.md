@@ -13,16 +13,37 @@ const gated = await riderGate();
 # Boards
 
 ```js
+// Every activity's boards (dwp #121), with the index's picker: one
+// activity or All, downwinds only or every outing, each offered only when
+// it changes something. The default (SUP foil downwinds for most riders)
+// is the page as it was. Foil-only parts hide without a foil.
 import * as fmt from "./components/formatters.js";
-import {fetchMeta, riderFile} from "./components/data.js";
+import {fetchMeta, fetchActivities, riderFile} from "./components/data.js";
 import {foilColorScale, boardList, boardColorScale} from "./components/foils.js";
+import {scopeRuns, scopeRelevance} from "./components/scope.js";
+import {scopePicker, keepScopeInUrl, markScope} from "./components/scope-picker.js";
 
-const runCsv = await fetchMeta(() => riderFile('runs.csv'));
+const allRuns = await fetchMeta(() => riderFile('runs.csv'), {all: true});
+const activityList = await fetchActivities();
+const activityNames = new Map(activityList.map(a => [a.slug, a.name]));
+const activityName = s => activityNames.get(s) || s || "Unknown";
+```
+
+```js
+const scope = view(scopePicker(allRuns, activityName));
+```
+
+```js
+keepScopeInUrl(scope);
+const runCsv = scopeRuns(allRuns, scope.activity, scope.downwindOnly);
+const show = scopeRelevance(runCsv, activityList, scope.activity);
+markScope(show);
 const latestRun = runCsv[runCsv.findIndex(d => d.ts === d3.max(runCsv, d => d.ts))];
 
 const boards = boardList(runCsv);
-const boardColor = boardColorScale(runCsv);
-const foilColor = foilColorScale(runCsv);
+// Colors from every run, so a board keeps its color whatever is chosen.
+const boardColor = boardColorScale(allRuns);
+const foilColor = foilColorScale(allRuns);
 ```
 
 ```js
@@ -34,7 +55,8 @@ const totals = {
   max_speed: d3.max(runCsv, d => d.max_speed_kmh),
   max_speed_1k: d3.max(runCsv, d => d.max_speed_1k),
   longest_seg: d3.max(runCsv, d => d.longest_segment_distance),
-  max_dist: d3.max(runCsv, d => d.max_distance)
+  max_dist: d3.max(runCsv, d => d.max_distance),
+  longest_run: d3.max(runCsv, d => d.distance_km)
 };
 
 totals.foil_time = d3.sum(runCsv, d => d.duration_on_foil);
@@ -42,10 +64,11 @@ totals.foil_dist = d3.sum(runCsv, d => d.distance_on_foil) / 1000;
 totals.foil_speed = d3.mean(runCsv, foilSpeed);
 totals.best_foil_speed = bestBy(runCsv, foilSpeed);
 
-totals.max_speed_id = runCsv.find(d => d.max_speed_kmh === totals.max_speed).id;
-totals.max_speed_1k_id = runCsv.find(d => d.max_speed_1k === totals.max_speed_1k).id;
-totals.longest_seg_id = runCsv.find(d => d.longest_segment_distance === totals.longest_seg).id;
-totals.max_dist_id = runCsv.find(d => d.max_distance === totals.max_dist).id;
+totals.max_speed_id = runCsv.find(d => d.max_speed_kmh === totals.max_speed)?.id;
+totals.max_speed_1k_id = runCsv.find(d => d.max_speed_1k === totals.max_speed_1k)?.id;
+totals.longest_seg_id = runCsv.find(d => d.longest_segment_distance === totals.longest_seg)?.id;
+totals.max_dist_id = runCsv.find(d => d.max_distance === totals.max_dist)?.id;
+totals.longest_run_id = runCsv.find(d => d.distance_km === totals.longest_run)?.id;
 ```
 
 ```js
@@ -76,6 +99,7 @@ const boardStats = new Map(boards.map(f => {
     max_speed: bestOf(rows, "max_speed_kmh"),
     max_speed_1k: bestOf(rows, "max_speed_1k"),
     longest_seg: bestOf(rows, "longest_segment_distance"),
+    longest_run: bestOf(rows, "distance_km"),
     max_dist: bestOf(rows, "max_distance"),
     first: d3.min(rows, d => d.ts),
     last: d3.max(rows, d => d.ts)
@@ -141,7 +165,7 @@ function boardBreakdown(items) {
       board: f, value: boardStats.get(f).sessions, text: fmt.comma(boardStats.get(f).sessions)
     })))}
   </div>
-  <div class="card">
+  <div class="card only-foil-downwind">
     <h2>Paddle Ups</h2>
     <span class="big">${fmt.comma(totals.paddle_ups)}</span>
     ${boardBreakdown(boards.map(f => ({
@@ -155,7 +179,7 @@ function boardBreakdown(items) {
       board: f, value: boardStats.get(f).time, text: fmt.seconds(boardStats.get(f).time)
     })))}
   </div>
-  <div class="card">
+  <div class="card only-foil">
     <h2>Time on Foil</h2>
     <span class="big">${fmt.seconds(totals.foil_time)}</span>
     ${boardBreakdown(boards.map(f => ({
@@ -169,17 +193,17 @@ function boardBreakdown(items) {
       board: f, value: boardStats.get(f).dist, text: fmt.comma(boardStats.get(f).dist.toFixed(2)) + " km"
     })))}
   </div>
-  <div class="card">
+  <div class="card only-foil">
     <h2>Distance on Foil</h2>
     <span class="big">${fmt.comma(totals.foil_dist.toFixed(2))} km</span>
     ${boardBreakdown(boards.map(f => ({
       board: f, value: boardStats.get(f).foil_dist, text: fmt.comma(boardStats.get(f).foil_dist.toFixed(2)) + " km"
     })))}
   </div>
-  <div class="card">
+  <div class="card only-foil">
     <h2>Longest Continuous Foiling Segment</h2>
-    <span class="big">${htl.html`<a href="/run.html?id=${totals.longest_seg_id}">
-        ${(totals.longest_seg / 1000).toFixed(2)} km</a>`}</span>
+    <span class="big">${totals.longest_seg_id ? htl.html`<a href="/run.html?id=${totals.longest_seg_id}">
+        ${(totals.longest_seg / 1000).toFixed(2)} km</a>` : ""}</span>
     ${boardBreakdown(boards.map(f => {
       const best = boardStats.get(f).longest_seg;
       return best ? {
@@ -189,10 +213,23 @@ function boardBreakdown(items) {
       } : { board: f, value: null };
     }))}
   </div>
+  <div class="card no-foil">
+    <h2>Longest Run</h2>
+    <span class="big">${htl.html`<a href="/run.html?id=${totals.longest_run_id}">
+        ${totals.longest_run.toFixed(2)} km</a>`}</span>
+    ${boardBreakdown(boards.map(f => {
+      const best = boardStats.get(f).longest_run;
+      return best ? {
+        board: f, value: best.distance_km,
+        text: best.distance_km.toFixed(2) + " km",
+        href: `/run.html?id=${best.id}`
+      } : { board: f, value: null };
+    }))}
+  </div>
   <div class="card">
     <h2>Furthest From Land</h2>
-    <span class="big">${htl.html`<a href="/run.html?id=${totals.max_dist_id}">
-        ${(totals.max_dist / 1000).toFixed(2)} km</a>`}</span>
+    <span class="big">${totals.max_dist_id ? htl.html`<a href="/run.html?id=${totals.max_dist_id}">
+        ${(totals.max_dist / 1000).toFixed(2)} km</a>` : "?"}</span>
     ${boardBreakdown(boards.map(f => {
       const best = boardStats.get(f).max_dist;
       return best ? {
@@ -215,18 +252,18 @@ function boardBreakdown(items) {
       } : { board: f, value: null };
     }))}
   </div>
-  <div class="card">
+  <div class="card only-foil">
     <h2>Avg Foiling Speed</h2>
-    <span class="big">${totals.foil_speed.toFixed(2)} kph</span>
+    <span class="big">${totals.foil_speed?.toFixed(2) ?? "?"} kph</span>
     ${boardBreakdown(boards.map(f => {
       const v = boardStats.get(f).foil_speed;
       return { board: f, value: v, text: v != null ? `${v.toFixed(2)} kph` : "" };
     }))}
   </div>
-  <div class="card">
+  <div class="card only-foil">
     <h2>Best Avg Foiling Speed</h2>
-    <span class="big">${htl.html`<a href="/run.html?id=${totals.best_foil_speed.id}">
-        ${foilSpeed(totals.best_foil_speed).toFixed(2)} kph</a>`}</span>
+    <span class="big">${totals.best_foil_speed ? htl.html`<a href="/run.html?id=${totals.best_foil_speed.id}">
+        ${foilSpeed(totals.best_foil_speed).toFixed(2)} kph</a>` : ""}</span>
     ${boardBreakdown(boards.map(f => {
       const best = boardStats.get(f).best_foil_speed;
       return best ? {
@@ -303,7 +340,7 @@ const boardFoils = d3.rollups(runCsv.filter(d => d.board),
     ]
   }))
 }</div>
-<div class="card">${
+<div class="card only-foil">${
   resize((width) => Plot.plot({
     title: "Foils Ridden on Each Board (km)",
     width, marginLeft: 160, color: { domain: foilColor.domain(), range: foilColor.range(), unknown: "#999", legend: true },
@@ -311,6 +348,18 @@ const boardFoils = d3.rollups(runCsv.filter(d => d.board),
     marks: [
       Plot.barX(boardFoils, { y: "board", x: "km", fill: "foil", sort: { fill: "-x" },
         title: d => `${d.board}\n${d.foil}\n${fmt.comma(d.km.toFixed(0))} km` })
+    ]
+  }))
+}</div>
+<div class="card no-foil">${
+  resize((width) => Plot.plot({
+    title: "Best 1 km by Board (kph)",
+    width, marginLeft: 160,
+    x: { label: "kph", grid: true }, y: { label: "", domain: boards },
+    marks: [
+      Plot.barX(boards.filter(b => boardStats.get(b).max_speed_1k), {
+        y: b => b, x: b => boardStats.get(b).max_speed_1k.max_speed_1k, fill: b => boardColor(b),
+        title: b => `${b}\n${fmt.pace(boardStats.get(b).max_speed_1k.max_speed_1k)}` })
     ]
   }))
 }</div>
@@ -340,9 +389,9 @@ Inputs.table(
   }).sort((a, b) => d3.descending(a.sessions, b.sessions)),
   {
     columns: [
-      "board", "sessions", "time", "dist", "paddle_ups", "avg_speed",
-      "max_speed", "max_speed_1k", "longest_seg", "max_dist",
-      "pct_dist_on_foil", "first", "last"
+      "board", "sessions", "time", "dist", ...(show.foilDownwind ? ["paddle_ups"] : []), "avg_speed",
+      "max_speed", "max_speed_1k", ...(show.foil ? ["longest_seg"] : []), "max_dist",
+      ...(show.foil ? ["pct_dist_on_foil"] : []), "first", "last"
     ],
     header: {
       board: "Board",

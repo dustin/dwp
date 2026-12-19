@@ -13,15 +13,38 @@ const gated = await riderGate();
 # Equipment
 
 ```js
+// Every foil activity's foils (dwp #121), with the index's picker limited
+// to activities that ride a foil: one or All, downwinds only or every
+// outing, each offered only when it changes something. The default is
+// the page as it was. Paddle ups and foiling heart rate are downwind
+// figures and hide otherwise.
 import * as fmt from "./components/formatters.js";
-import {fetchMeta, riderFile} from "./components/data.js";
+import {fetchMeta, fetchActivities, riderFile} from "./components/data.js";
 import {foilList, foilColorScale} from "./components/foils.js";
+import {scopeRuns, scopeRelevance} from "./components/scope.js";
+import {scopePicker, keepScopeInUrl, markScope} from "./components/scope-picker.js";
 
-const runCsv = await fetchMeta(() => riderFile('runs.csv'));
+const activityList = await fetchActivities();
+const takesFoil = s => activityList.find(a => a.slug === s)?.kinds.includes("foil") ?? true;
+const allRuns = (await fetchMeta(() => riderFile('runs.csv'), {all: true})).filter(d => takesFoil(d.activity));
+const activityNames = new Map(activityList.map(a => [a.slug, a.name]));
+const activityName = s => activityNames.get(s) || s || "Unknown";
+```
+
+```js
+const scope = view(scopePicker(allRuns, activityName));
+```
+
+```js
+keepScopeInUrl(scope);
+const runCsv = scopeRuns(allRuns, scope.activity, scope.downwindOnly);
+const show = scopeRelevance(runCsv, activityList, scope.activity);
+markScope(show);
 const latestRun = runCsv[runCsv.findIndex(d => d.ts === d3.max(runCsv, d => d.ts))];
 
 const foils = foilList(runCsv);
-const foilColor = foilColorScale(runCsv);
+// Colors from every run, so a foil keeps its color whatever is chosen.
+const foilColor = foilColorScale(allRuns);
 ```
 
 ```js
@@ -45,10 +68,10 @@ totals.pct_dist_on_foil = d3.mean(runCsv, d => d.pct_dist_on_foil);
 totals.min_hr = lowestBy(runCsv, minHr);
 totals.min_avg_hr = lowestBy(runCsv, avgHr);
 
-totals.max_speed_id = runCsv.find(d => d.max_speed_kmh === totals.max_speed).id;
-totals.max_speed_1k_id = runCsv.find(d => d.max_speed_1k === totals.max_speed_1k).id;
-totals.longest_seg_id = runCsv.find(d => d.longest_segment_distance === totals.longest_seg).id;
-totals.max_dist_id = runCsv.find(d => d.max_distance === totals.max_dist).id;
+totals.max_speed_id = runCsv.find(d => d.max_speed_kmh === totals.max_speed)?.id;
+totals.max_speed_1k_id = runCsv.find(d => d.max_speed_1k === totals.max_speed_1k)?.id;
+totals.longest_seg_id = runCsv.find(d => d.longest_segment_distance === totals.longest_seg)?.id;
+totals.max_dist_id = runCsv.find(d => d.max_distance === totals.max_dist)?.id;
 ```
 
 ```js
@@ -156,7 +179,7 @@ function foilBreakdown(items, order = d3.descending) {
       foil: f, value: foilStats.get(f).sessions, text: fmt.comma(foilStats.get(f).sessions)
     })))}
   </div>
-  <div class="card">
+  <div class="card only-foil-downwind">
     <h2>Paddle Ups</h2>
     <span class="big">${fmt.comma(totals.paddle_ups)}</span>
     ${foilBreakdown(foils.map(f => ({
@@ -193,8 +216,8 @@ function foilBreakdown(items, order = d3.descending) {
   </div>
   <div class="card">
     <h2>Longest Continuous Foiling Segment</h2>
-    <span class="big">${htl.html`<a href="/run.html?id=${totals.longest_seg_id}">
-        ${(totals.longest_seg / 1000).toFixed(2)} km</a>`}</span>
+    <span class="big">${totals.longest_seg_id ? htl.html`<a href="/run.html?id=${totals.longest_seg_id}">
+        ${(totals.longest_seg / 1000).toFixed(2)} km</a>` : "?"}</span>
     ${foilBreakdown(foils.map(f => {
       const best = foilStats.get(f).longest_seg;
       return best ? {
@@ -206,8 +229,8 @@ function foilBreakdown(items, order = d3.descending) {
   </div>
   <div class="card">
     <h2>Furthest From Land</h2>
-    <span class="big">${htl.html`<a href="/run.html?id=${totals.max_dist_id}">
-        ${(totals.max_dist / 1000).toFixed(2)} km</a>`}</span>
+    <span class="big">${totals.max_dist_id ? htl.html`<a href="/run.html?id=${totals.max_dist_id}">
+        ${(totals.max_dist / 1000).toFixed(2)} km</a>` : "?"}</span>
     ${foilBreakdown(foils.map(f => {
       const best = foilStats.get(f).max_dist;
       return best ? {
@@ -232,7 +255,7 @@ function foilBreakdown(items, order = d3.descending) {
   </div>
   <div class="card">
     <h2>Avg Foiling Speed</h2>
-    <span class="big">${totals.foil_speed.toFixed(2)} kph</span>
+    <span class="big">${totals.foil_speed?.toFixed(2) ?? "?"} kph</span>
     ${foilBreakdown(foils.map(f => {
       const v = foilStats.get(f).foil_speed;
       return { foil: f, value: v, text: v != null ? `${v.toFixed(2)} kph` : "" };
@@ -240,8 +263,8 @@ function foilBreakdown(items, order = d3.descending) {
   </div>
   <div class="card">
     <h2>Best Avg Foiling Speed</h2>
-    <span class="big">${htl.html`<a href="/run.html?id=${totals.best_foil_speed.id}">
-        ${foilSpeed(totals.best_foil_speed).toFixed(2)} kph</a>`}</span>
+    <span class="big">${totals.best_foil_speed ? htl.html`<a href="/run.html?id=${totals.best_foil_speed.id}">
+        ${foilSpeed(totals.best_foil_speed).toFixed(2)} kph</a>` : "?"}</span>
     ${foilBreakdown(foils.map(f => {
       const best = foilStats.get(f).best_foil_speed;
       return best ? {
@@ -272,7 +295,7 @@ function foilBreakdown(items, order = d3.descending) {
       return { foil: f, value: v, text: v != null ? `${(v * 100).toFixed(0)}%` : "" };
     }))}
   </div>
-  <div class="card">
+  <div class="card only-foil-downwind">
     <h2>Avg Foiling Heart Rate</h2>
     <span class="big">${totals.avg_hr != null ? fmt.hr(totals.avg_hr) : "—"}</span>
     ${foilBreakdown(foils.map(f => {
@@ -280,7 +303,7 @@ function foilBreakdown(items, order = d3.descending) {
       return { foil: f, value: v, text: v != null ? fmt.hr(v) : "" };
     }), d3.ascending)}
   </div>
-  <div class="card">
+  <div class="card only-foil-downwind">
     <h2>Lowest Foiling Heart Rate</h2>
     <span class="big">${totals.min_hr ? htl.html`<a href="/run.html?id=${totals.min_hr.id}">
         ${fmt.hr(totals.min_hr.min_foiling_hr)}</a>` : "—"}</span>
@@ -293,7 +316,7 @@ function foilBreakdown(items, order = d3.descending) {
       } : { foil: f, value: null };
     }), d3.ascending)}
   </div>
-  <div class="card">
+  <div class="card only-foil-downwind">
     <h2>Lowest Avg Foiling Heart Rate</h2>
     <span class="big">${totals.min_avg_hr ? htl.html`<a href="/run.html?id=${totals.min_avg_hr.id}">
         ${fmt.hr(totals.min_avg_hr.avg_foiling_hr)}</a>` : "—"}</span>
@@ -363,9 +386,9 @@ Inputs.table(
   }).sort((a, b) => d3.descending(a.sessions, b.sessions)),
   {
     columns: [
-      "foil", "sessions", "time", "dist", "paddle_ups", "avg_speed",
+      "foil", "sessions", "time", "dist", ...(show.foilDownwind ? ["paddle_ups"] : []), "avg_speed",
       "max_speed", "max_speed_1k", "longest_seg", "max_dist",
-      "pct_dist_on_foil", "avg_hr", "min_hr", "min_avg_hr", "first", "last"
+      "pct_dist_on_foil", ...(show.foilDownwind ? ["avg_hr", "min_hr", "min_avg_hr"] : []), "first", "last"
     ],
     header: {
       foil: "Foil",

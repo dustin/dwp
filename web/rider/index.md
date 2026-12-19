@@ -25,35 +25,8 @@ const activityName = s => activityNames.get(s) || s || "Unknown";
 ```
 
 ```js
-// One row: the activity pills (with All) and the Downwinds only switch,
-// each only when it would change something. Its value is {activity,
-// downwindOnly, isDefault}. The activity asked for is kept across the
-// switch, so turning it back off returns to it.
-function scopePicker() {
-  const q = new URLSearchParams(location.search);
-  const form = document.createElement("form");
-  form.className = "scope-picker";
-  let downwindOnly = !scopeChoices(allRuns, true).downwindSwitch || q.get("downwind") !== "0";
-  let asked = q.get("activity");
-  const changed = () => { render(); form.dispatchEvent(new Event("input", {bubbles: true})); };
-  function render() {
-    const choice = scopeChoices(allRuns, downwindOnly);
-    const activity = pickActivity(asked, choice);
-    form.value = {activity, downwindOnly, isDefault: activity === pickActivity(null, choice)};
-    const counts = new Map(choice.activities.map(a => [a.slug, a.count]));
-    const pills = choice.activities.length > 1 ? [...choice.activities.map(a => a.slug), ALL] : [];
-    form.replaceChildren(
-      ...pills.map(s => htl.html`<button type="button" class=${s === activity ? "scope-pill on" : "scope-pill"}
-        onclick=${() => { asked = s; changed(); }}>${s === ALL ? "All" : activityName(s)}<span class="scope-n">${
-        fmt.comma(s === ALL ? choice.total : counts.get(s))}</span></button>`),
-      ...(choice.downwindSwitch ? [htl.html`<label class="scope-dw"><input type="checkbox" checked=${downwindOnly}
-        onchange=${e => { downwindOnly = e.target.checked; changed(); }}> Downwinds only</label>`] : []));
-  }
-  form.onsubmit = e => e.preventDefault();
-  render();
-  return form;
-}
-const scope = view(scopePicker());
+import {scopePicker, scopeQuery, keepScopeInUrl, markScope} from "./components/scope-picker.js";
+const scope = view(scopePicker(allRuns, activityName));
 ```
 
 ```js
@@ -63,37 +36,22 @@ const {activity, downwindOnly} = scope;
 ```js
 // The choice lives in the URL (?activity=wing&downwind=0), left out when
 // it's the default, so a link shows the same thing.
-{
-  const p = new URLSearchParams(location.search);
-  if (scope.isDefault) p.delete("activity"); else p.set("activity", activity);
-  if (downwindOnly) p.delete("downwind"); else p.set("downwind", "0");
-  history.replaceState(history.state, "", `${location.pathname}${p.size ? `?${p}` : ""}${location.hash}`);
-}
+keepScopeInUrl(scope);
 // Every run in scope, and which parts of the page apply to them. Parts
 // marked only-foil, only-foil-downwind or not-all are hidden (with their
 // table of contents entries) when they don't.
 const runCsv = scopeRuns(allRuns, activity, downwindOnly);
 const show = scopeRelevance(runCsv, activityList, activity);
-const root = document.documentElement.classList;
-root.toggle("scope-no-foil", !show.foil);
-root.toggle("scope-no-foil-downwind", !show.foilDownwind);
-root.toggle("scope-all", show.all);
-// The trail heatmap and the Foils and Boards pages cover all of a rider's
-// downwinds and only those, so they show (and are linked) only when
-// that's what's chosen.
+markScope(show);
+// The trail heatmap covers all of a rider's downwinds and only those, so
+// it shows only when that's what's chosen.
 const allDownwinds = downwindOnly && runCsv.length === allRuns.filter(d => d.downwind !== false).length;
-root.toggle("scope-not-heatmap", !allDownwinds);
+document.documentElement.classList.toggle("scope-not-heatmap", !allDownwinds);
 document.querySelector("#observablehq-main h1").textContent = downwindOnly ? "Downwinding Summary" : "On the Water";
 ```
 
 <style>
-  .scope-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: -0.5rem 0 0.5rem; font: 0.85rem var(--sans-serif); }
-  .scope-picker:empty { display: none; }
-  .scope-pill { font: inherit; border: 1px solid var(--theme-foreground-faint); border-radius: 999px; padding: 0.1rem 0.65rem; background: none; color: inherit; cursor: pointer; }
-  .scope-pill.on { background: var(--theme-foreground-focus); border-color: var(--theme-foreground-focus); color: var(--theme-background); }
-  .scope-dw { display: inline-flex; align-items: center; gap: 0.3rem; margin-left: 0.5rem; color: var(--theme-foreground-muted); cursor: pointer; }
-  .scope-n { margin-left: 0.3rem; font-size: 0.75em; opacity: 0.7; font-variant-numeric: tabular-nums; }
-  .scope-no-foil .only-foil, .scope-no-foil-downwind .only-foil-downwind, .scope-all .not-all, .scope-not-heatmap .only-heatmap { display: none; }
+  .scope-not-heatmap .only-heatmap { display: none; }
   .scope-not-heatmap #observablehq-toc li:has(a[href="#where-i-ride"]),
   .scope-no-foil #observablehq-toc li:has(a[href="#on-dry-runs"]),
   .scope-no-foil #observablehq-toc li:has(a[href="#crash-density"]),
@@ -418,14 +376,14 @@ function tideRows(ex) {
     <div class="nav-rows">${activityCounts.slice(0, 5).map(([a, n]) => htl.html`
       <div class="nav-row"><span class="region-swatch" style=${`background:${activityColor(a)}`}></span>
         <span class="nav-row-name">${activityName(a)}</span><span class="nav-row-value">${fmt.comma(n)}</span></div>`)}</div>`)}
-  ${!allDownwinds ? "" : navCard("foils.html", "Foils", htl.html`
+  ${!show.foil ? "" : navCard(`foils.html${scopeQuery(scope)}`, "Foils", htl.html`
     <div class="nav-lead">${foilColor.domain().length} foils</div>
     <div class="nav-muted">Most used, last 3 months</div>
     <div class="nav-rows">${d3.rollups(runCsv.filter(d => d.ts >= hst.timeMonth.offset(latestRun.ts, -3)), v => d3.sum(v, d => d.distance_km), d => d.foil)
       .sort((a, b) => d3.descending(a[1], b[1])).slice(0, 4).map(([f, km]) => htl.html`
       <div class="nav-row"><span class="region-swatch" style=${`background:${foilColor(f)}`}></span>
         <span class="nav-row-name">${f}</span><span class="nav-row-value">${fmt.comma(Math.round(km))} km</span></div>`)}</div>`)}
-  ${!allDownwinds ? "" : navCard("boards.html", "Boards", htl.html`
+  ${navCard(`boards.html${scopeQuery(scope)}`, "Boards", htl.html`
     <div class="nav-lead">${boardColor.domain().length} boards</div>
     <div class="nav-muted">Most used, last 3 months</div>
     <div class="nav-rows">${d3.rollups(runCsv.filter(d => d.board && d.ts >= hst.timeMonth.offset(latestRun.ts, -3)), v => d3.sum(v, d => d.distance_km), d => d.board)
