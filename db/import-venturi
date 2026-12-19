@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""Import a rider's Venturi sessions that aren't in the database yet.
+
+    ./import-venturi venturi.parquet venturi-activities.jsonl -o plan.csv
+    ./import-venturi venturi.parquet venturi-activities.jsonl --import
+
+Venturi has no export. Its watch app saves each session to Apple Health
+with its route, so the tracks come from there: venturi.parquet is one row
+per trackpoint (session_id, sport, workout_start, workout_end, seq, ts,
+lat, lon, elevation, speed, course, h_acc, hr), written by a COPY from a
+healthimport database (the query is in the thread "Import old Venturi
+history" and in the docstring of to_gpx below). Health has the sport but
+not the gear, so venturi-activities.jsonl holds what Venturi's own API
+says about each session (sport, attachedGear), fetched with the iPhone
+app's login by the mitmproxy add-on venturi_gear.py. Without it every
+session goes in with no board or foil.
+
+Without --import it writes the plan (one row per session: import or skip,
+activity, board, foil, wing, and why) to -o (default plan.csv) and stops.
+With --import it imports the "import" rows and publishes once at the end.
+
+What each session becomes:
+  - Sport (Venturi's API first, else Health's): sup foil -> sup_foil,
+    sup -> sup, wing foil -> wing. Anything else is skipped for a look.
+  - Never a downwind: the rider's downwinds are all in already, so a
+    session that isn't is something else.
+  - Gear: Venturi's attachedGear. board -> board, front foil -> foil,
+    wing -> wing, named "<manufacturer> <product> <size>" unless GEAR
+    below renames it. A name the rider has no gear by yet is imported as
+    new gear and noted in the plan, so fix GEAR first if it's a typo.
+  - A session that overlaps one of the rider's runs already in the
+    database (within OVERLAP_S) is skipped, never replaced (as in
+    import-waterspeed, DWP_KEEP_EXISTING).
+
+Run it from db's nix dev shell (python3, duckdb), where the database is.
+"""
+
+import argparse
+import bisect
+import csv
+import importlib.machinery
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from xml.sax.saxutils import escape
+
+sys.dont_write_bytecode = True  # no __pycache__ for jj to sweep up
+DB_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(DB_DIR, "strava"))
+from triage import DWP_DB_DIR, die, existing_runs, upload  # noqa: E402
+
+
+def _load_waterspeed():
+    """import-waterspeed has no .py, so load it by path for import_one."""
+    path = os.path.join(DB_DIR, "import-waterspeed")
+    loader = importlib.machinery.SourceFileLoader("import_waterspeed", path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+ws = _load_waterspeed()
+
+HST = timezone(timedelta(hours=-10))
+OVERLAP_S = 60
+ACTIVITY = {"sup foil": "sup_foil", "sup": "sup", "wing foil": "wing"}
+KIND = {"board": "board", "front foil": "foil", "wing": "wing"}
+# Venturi's "<manufacturer> <product> <size>" -> the rider's gear name,
+# where they differ.
+GEAR = {
+    "Naish Nalu S-Glass 106": "Naish Nalu 9 106L",
+    "KT Super K 70": "KT SuperK 70L",
+    "KT Drifter 90": "KT Drifter 90L",
+    "Duotone Unit D/LAB 5.5": "Duotone Unit DLAB 5.5",
+}
+
+
+def load_points(path):
+    """{session_id: dict(sport, start, end, points=[...])} from the parquet."""
+    path = os.path.abspath(path)
+    sql = (f"select session_id, sport, epoch(workout_start) ws, epoch(workout_end) we, "
+           f"strftime(ts at time zone 'UTC', '%Y-%m-%dT%H:%M:%SZ') t, epoch(ts) e, lat, lon, "
+           f"elevation, round(hr)::int hr from read_parquet('{path}') order by session_id, ts, seq")
+    out = subprocess.run(["duckdb", "-csv", "-c", sql], check=True, capture_output=True, text=True).stdout
+    sessions = {}
+    for r in csv.DictReader(out.splitlines()):
+        s = sessions.setdefault(r["session_id"], dict(
+            id=r["session_id"], sport=r["sport"], start=float(r["ws"]), end=float(r["we"]), points=[]))
+        s["points"].append(r)
+    return sessions
+
+
+def known_gear(rider):
+    """{(kind, name)} of the rider's gear in the database."""
+    q = f"use dwp; select kind, \"name\" from gear where rider = '{rider}'"
+    out = subprocess.run(["duckdb", "--init", "quack-init.sql", "-noheader", "-csv", "-c", q],
+                         cwd=DWP_DB_DIR, check=True, capture_output=True, text=True).stdout
+    return {tuple(row) for row in csv.reader(out.splitlines()) if len(row) == 2}
+
+
+def load_activities(path):
+    """{session_id: Venturi's activity dict} from venturi_gear.py's output."""
+    acts = {}
+    if path:
+        with open(path) as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    if r.get("activity"):
+                        acts[r["id"]] = r["activity"]
+    return acts
+
+
+def gear_name(g):
+    name = " ".join(str(g.get(k) or "").strip() for k in ("manufacturer", "productName", "sailSize"))
+    name = " ".join(name.split())
+    return GEAR.get(name, name)
+
+
+def to_gpx(s):
+    """The session as a GPX 1.1 track with heart rate. The parquet came from:
+
+    copy (
+    with v as (
+      select w.metadata->>'com.venturi.sessionId' session_id, w.metadata->>'com.venturi.sport' sport,
+             w.start_ts workout_start, w.end_ts workout_end, r.file_path
+      from health.apple.workouts w join health.apple.workout_routes r on r.workout_id = w.id
+      where w.source = 'Venturi'),
+    p as (
+      select v.* exclude (file_path), rp.seq, rp.ts, rp.lat, rp.lon, rp.elevation, rp.speed,
+             rp.course, rp.h_acc
+      from v join health.apple.route_points rp using (file_path)),
+    hr as (
+      select start_ts ts, value_num bpm from health.apple.records
+      where type = 'HKQuantityTypeIdentifierHeartRate'
+        and start_ts between (select min(workout_start) from v) - interval 1 minute
+                         and (select max(workout_end) from v) + interval 1 minute)
+    select p.*, case when p.ts - hr.ts <= interval 10 second then hr.bpm end hr
+    from p asof left join hr on p.ts >= hr.ts
+    order by p.ts
+    ) to 'venturi.parquet' (format parquet);
+    """
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<gpx version="1.1" creator="Venturi via Apple Health" '
+           'xmlns="http://www.topografix.com/GPX/1/1" '
+           'xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">',
+           f'<metadata><name>{escape("Venturi " + s["id"])}</name></metadata>',
+           f'<trk><name>{escape(s["sport"] or "")}</name><trkseg>']
+    for p in s["points"]:
+        ele = f'<ele>{float(p["elevation"]):.1f}</ele>' if p["elevation"] else ""
+        hr = (f'<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>{p["hr"]}</gpxtpx:hr>'
+              f'</gpxtpx:TrackPointExtension></extensions>') if p["hr"] else ""
+        out.append(f'<trkpt lat="{p["lat"]}" lon="{p["lon"]}">{ele}<time>{p["t"]}</time>{hr}</trkpt>')
+    out.append("</trkseg></trk></gpx>")
+    return "\n".join(out).encode("utf-8")
+
+
+def plan(sessions, acts, existing, gear):
+    ex = sorted(existing)
+    out = []
+    for s in sorted(sessions.values(), key=lambda s: s["start"]):
+        pts = s["points"]
+        first, last = float(pts[0]["e"]), float(pts[-1]["e"])
+        a = acts.get(s["id"])
+        sport = (a or {}).get("activitySport") or s["sport"]
+        p = dict(id=s["id"], session=s, first=first, last=last, pts=len(pts), sport=sport,
+                 health_sport=s["sport"], venturi=a, notes=[], downwind=False,
+                 board="", foil="", wing="", gear_text="")
+        out.append(p)
+        if a is None:
+            p["notes"].append("no Venturi details: no gear")
+        elif (a.get("activitySport") or "") != (s["sport"] or ""):
+            p["notes"].append(f"Health said {s['sport']!r}")
+        act = ACTIVITY.get(sport)
+        if act is None:
+            p.update(action="skip", why=f"sport {sport!r} isn't imported")
+            continue
+        p["activity"] = act
+        listed = []
+        for g in (a or {}).get("attachedGear") or []:
+            kind, name = KIND.get(g.get("gearPiece")), gear_name(g)
+            listed.append(f"{g.get('gearPiece')}: {name}")
+            if kind is None:
+                p["notes"].append(f"{g.get('gearPiece')} {name!r} left out")
+            elif p[kind]:
+                p["notes"].append(f"two {kind}s, used the first")
+            else:
+                p[kind] = name
+                if (kind, name) not in gear:
+                    p["notes"].append(f"new {kind} {name!r}")
+        p["gear_text"] = "; ".join(listed)
+        if act == "sup" and p["foil"]:
+            p["notes"].append(f"foil {p['foil']!r} dropped from a SUP")
+            p["foil"] = ""
+        if act == "wing" and not p["foil"]:
+            p["notes"].append("wing with no foil")
+        i = bisect.bisect(ex, (last + OVERLAP_S, float("inf")))
+        if any(st - OVERLAP_S <= last and first <= en + OVERLAP_S for st, en in ex[max(0, i - 50):i]):
+            p.update(action="skip", why="overlaps a run already in the database")
+        else:
+            p.update(action="import", why="")
+    return out
+
+
+FIELDS = ["action", "date", "time", "sport", "activity", "board", "foil", "wing",
+          "km", "min", "spot", "rating", "why", "notes", "venturi_gear", "session"]
+
+
+def plan_row(p):
+    a = p["venturi"] or {}
+    when = datetime.fromtimestamp(p["first"], HST)
+    dist = a.get("distance")
+    return {
+        "action": p["action"], "date": when.date().isoformat(), "time": when.strftime("%H:%M"),
+        "sport": p["sport"], "activity": p.get("activity", ""),
+        "board": p["board"], "foil": p["foil"], "wing": p["wing"],
+        "km": f"{dist / 1000:.1f}" if dist else "",
+        "min": f"{(p['last'] - p['first']) / 60:.0f}",
+        "spot": a.get("spotName") or "", "rating": a.get("rating") or "",
+        "why": p["why"], "notes": "; ".join(p["notes"]), "venturi_gear": p["gear_text"],
+        "session": p["id"],
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("parquet", help="Venturi trackpoints from the Health database")
+    ap.add_argument("activities", nargs="?", help="venturi_gear.py's jsonl (sport and gear)")
+    ap.add_argument("--rider", default="dustin")
+    ap.add_argument("-o", "--output", default="plan.csv", help="where the plan goes (default plan.csv)")
+    ap.add_argument("--import", dest="do_import", action="store_true",
+                    help="import the plan's import rows, then publish once")
+    ap.add_argument("--retries", type=int, default=3)
+    args = ap.parse_args(argv)
+    if not args.rider.replace("-", "").isalnum():
+        die(f"odd rider name: {args.rider}")
+
+    sessions = load_points(args.parquet)
+    if not sessions:
+        die("no sessions in the parquet")
+    acts = load_activities(args.activities)
+    ps = plan(sessions, acts, existing_runs(args.rider), known_gear(args.rider))
+
+    with open(args.output, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w.writeheader()
+        w.writerows(plan_row(p) for p in ps)
+    counts = {}
+    for p in ps:
+        k = (p["action"], p.get("activity") or p["why"])
+        counts[k] = counts.get(k, 0) + 1
+    for (action, what), n in sorted(counts.items()):
+        print(f"{n:5d} {action} {what}", file=sys.stderr)
+    print(f"plan written to {args.output}", file=sys.stderr)
+    if not args.do_import:
+        return
+
+    todo = [p for p in ps if p["action"] == "import"]
+    failed = []
+    with tempfile.TemporaryDirectory(prefix="dwp-venturi-") as tmp:
+        for i, p in enumerate(todo, 1):
+            print(f"[{i}/{len(todo)}] {datetime.fromtimestamp(p['first'], HST):%Y-%m-%d %H:%M} "
+                  f"{p['activity']} {p['id']}", file=sys.stderr)
+            p["data"] = to_gpx(p["session"])
+            for attempt in range(1, args.retries + 2):
+                if ws.import_one(p, args.rider, tmp):
+                    break
+                if attempt <= args.retries:
+                    print(f"failed, retrying ({attempt}/{args.retries})", file=sys.stderr)
+                    time.sleep(5 * attempt)
+            else:
+                failed.append(p)
+    if len(failed) < len(todo):
+        upload()
+    print(f"imported {len(todo) - len(failed)} of {len(todo)}", file=sys.stderr)
+    for p in failed:
+        print(f"failed: {p['id']}", file=sys.stderr)
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
