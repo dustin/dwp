@@ -18,8 +18,9 @@ With --import it imports the "import" rows and publishes once at the end.
 
 What each row becomes:
   - Sport: Wingfoil -> wing, Parawing -> parawing, Downwind -> a SUP foil
-    downwind, SUP Paddle and Foil -> a SUP foil if a foil is listed, else a
-    SUP. Only Downwind rows are downwinds. Other sports are skipped.
+    downwind, Foil -> a SUP foil, SUP Paddle -> a SUP foil if a foil is
+    listed, else a SUP. Only Downwind rows are downwinds. Other sports are
+    skipped.
   - Equip 1-3 are unordered: each name is sorted into board, foil or wing
     by GEAR / FOIL_RE below and renamed to the rider's gear names.
   - A SUP board listed (SUP_BOARD_RE) makes it a plain SUP on that board,
@@ -28,6 +29,8 @@ What each row becomes:
   - No board listed: guessed. Wing: KT SuperK 70L from the first run on it,
     before that the KT Drifter. SUP foil: the foil board of the nearest run
     in time that lists one. SUP: the Naish Nalu 106L.
+  - A SUP foil with no foil listed: the foil of the nearest run in time on
+    the same board that lists one.
   - Two GPX files overlapping each other (Waterspeed "(Clone)"s): the
     longer one is imported.
   - A GPX that overlaps one of the rider's runs already in the database is
@@ -152,6 +155,9 @@ def plan(rows, gpx, existing):
                          for r in rows for b in kinds_of(r).get("board", [])
                          if not SUP_BOARD_RE.match(b) and b not in (SUPERK, DRIFTER))
     fb_ts = [t for t, _ in foil_boards]
+    # (time, board, foil) of every row that lists a foil board and a foil.
+    foils = [(float(r["Timestamp (from 1970)"]), k["board"][0], k["foil"][0])
+             for r in rows for k in [kinds_of(r)] if k.get("board") and k.get("foil")]
     superk_from = min((float(r["Timestamp (from 1970)"]) for r in rows
                        if SUPERK in kinds_of(r).get("board", [])), default=None)
     ex = sorted(existing)
@@ -171,7 +177,7 @@ def plan(rows, gpx, existing):
         for name in kinds.pop("?", []):
             p["notes"].append(f"unknown gear {name!r} left out")
         sup_boards = [b for b in kinds.get("board", []) if SUP_BOARD_RE.match(b)]
-        if sport in ("SUP Paddle", "Foil") and sup_boards:
+        if sport == "SUP Paddle" and sup_boards:
             dropped = [b for b in kinds["board"] if b not in sup_boards] + kinds.get("foil", [])
             if dropped:
                 p["notes"].append("SUP board listed, dropped " + ", ".join(dropped))
@@ -185,7 +191,9 @@ def plan(rows, gpx, existing):
             act = "parawing"
         elif sport == "Downwind":
             act, downwind = "sup_foil", True
-        elif sport in ("SUP Paddle", "Foil"):
+        elif sport == "Foil":
+            act = "sup_foil"
+        elif sport == "SUP Paddle":
             act = "sup_foil" if kinds.get("foil") else "sup"
         else:
             p.update(action="skip", why=f"sport {sport!r} isn't imported")
@@ -203,6 +211,12 @@ def plan(rows, gpx, existing):
             if guess:
                 kinds["board"] = [guess]
                 p["notes"].append("board guessed")
+        if act == "sup_foil" and not kinds.get("foil"):
+            board = kinds["board"][0] if kinds.get("board") else None
+            near = [(abs(t - first), f) for t, b, f in foils if b == board]
+            if near:
+                kinds["foil"] = [min(near)[1]]
+                p["notes"].append("foil guessed")
         for k in ("board", "foil", "wing"):
             if len(kinds.get(k, [])) > 1:
                 p["notes"].append(f"two {k}s listed, used the first")
