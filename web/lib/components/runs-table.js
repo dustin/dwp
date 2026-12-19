@@ -29,17 +29,17 @@ export function runsTableOptions(beachColor, htl, { columns, linkHref }) {
         format[c] = fmt.date;
         break;
       case 'linkedDate':
-        // linkHref may be null for a run with no run page (one that
-        // wasn't a downwinder, dwp #98): plain text then.
+        // linkHref may be null for a run with no page: plain text then.
         format[c] = d => linkHref(d)
           ? htl.html`<a href="${linkHref(d)}">${fmt.time(d.date)}</a>`
           : fmt.time(d.date);
         break;
+      // Blank for a run whose activity rides no foil (dwp #118).
       case 'distance_on_foil':
-        format[c] = d => (d / 1000).toFixed(2);
+        format[c] = d => d == null ? "" : (d / 1000).toFixed(2);
         break;
       case 'duration_on_foil':
-        format[c] = fmt.seconds;
+        format[c] = d => d == null ? "" : fmt.seconds(d);
         break;
       case 'duration_sec':
         format[c] = fmt.seconds;
@@ -121,9 +121,9 @@ const STYLE = `
 // Stats shown on the card's third line, in order, when the column is asked
 // for. Distance and the route have their own spots on the card.
 const CARD_STATS = {
-  distance_on_foil: d => `${(d.distance_on_foil / 1000).toFixed(2)} km on foil`,
+  distance_on_foil: d => (d.distance_on_foil == null ? null : `${(d.distance_on_foil / 1000).toFixed(2)} km on foil`),
   duration_sec: d => fmt.seconds(d.duration_sec),
-  duration_on_foil: d => `${fmt.seconds(d.duration_on_foil)} on foil`,
+  duration_on_foil: d => (d.duration_on_foil == null ? null : `${fmt.seconds(d.duration_on_foil)} on foil`),
   max_speed_1k: d => `${fmt.paceNoUnit(d.max_speed_1k)}/km`,
   wind_data: d => (d.wind_data?.avg_avg && d.wind_data?.gust_max ? fmt.wind(d.wind_data.avg_avg, d.wind_data.gust_max, d.wind_data.avg_dir) : null),
   paddle_up_count: d => (d.paddle_up_count == null ? null : `${d.paddle_up_count} paddle up${d.paddle_up_count == 1 ? '' : 's'}`),

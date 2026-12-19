@@ -19,6 +19,7 @@ import * as fmt from "./components/formatters.js";
 import * as hst from "./components/hst.js";
 import * as tl from "./components/timeline.js";
 import {fetchMeta, fetchActivities, riderFile, dryLimit, onePaddleUpLimit, runDataURL} from "./components/data.js";
+import {runRelevance} from "./components/relevance.js";
 import {beachList, beachColorScale, beachColorNamed as beachColorBy} from "./components/beaches.js";
 import {regionList, regionColorScale} from "./components/regions.js";
 import {foilColorScale, boardColorScale} from "./components/foils.js";
@@ -817,20 +818,44 @@ beach's arc, it'll highlight the places I've gone from that beach.
 ## All Runs
 
 Every run, downwind or not, newest first, with what was ridden. Click
-through to view details (a run that wasn't a downwinder has no run page:
-it's listed here, and counts nowhere).
+through to view details. Only downwinds count toward the stats above.
 
 ```js
 const allRuns = await fetchMeta(() => riderFile('runs.csv'), {all: true});
-const activityNames = new Map((await fetchActivities()).map(a => [a.slug, a.name]));
-const tableRuns = allRuns.map(d => ({
-  ...d,
-  activity_name: d.activity ? (activityNames.get(d.activity) || d.activity) : null
-}));
+const activityList = await fetchActivities();
+const activityNames = new Map(activityList.map(a => [a.slug, a.name]));
+// What doesn't apply to a run is blank (dwp #118, relevance.js): foiling
+// for an activity without a foil, paddle ups unless a foil downwind.
+const tableRuns = allRuns.map(d => {
+  const show = runRelevance(d, activityList);
+  const name = d.activity ? (activityNames.get(d.activity) || d.activity) : null;
+  return {
+    ...d,
+    activity_name: name && (d.downwind === false ? name : `${name} downwind`),
+    distance_on_foil: show.foil ? d.distance_on_foil : null,
+    duration_on_foil: show.foil ? d.duration_on_foil : null,
+    paddle_up_count: show.foilDownwind ? d.paddle_up_count : null,
+  };
+});
+// The activities this rider has runs of, for the filter.
+const ridden = new Set(allRuns.map(d => d.activity));
+```
+
+```js
+const runsKind = view(Inputs.radio(["All", "Downwind", "Not downwind"], {label: "Runs", value: "All"}));
+const runsActivity = view(Inputs.select(
+  [null, ...activityList.filter(a => ridden.has(a.slug)).map(a => a.slug)],
+  {label: "Activity", format: s => s == null ? "All" : activityNames.get(s) || s}));
+```
+
+```js
+const shownRuns = tableRuns.filter(d =>
+  (runsKind === "All" || (runsKind === "Downwind") === (d.downwind !== false))
+  && (runsActivity == null || d.activity === runsActivity));
 ```
 
 <div class="card">${
-lazy(() => responsiveRunsTable(Inputs, htl, beachColor, tableRuns.sort((a, b) => b.ts - a.ts), {
+lazy(() => responsiveRunsTable(Inputs, htl, beachColor, shownRuns.sort((a, b) => b.ts - a.ts), {
     columns: [
       "date",
       "linkedDate",
@@ -846,6 +871,6 @@ lazy(() => responsiveRunsTable(Inputs, htl, beachColor, tableRuns.sort((a, b) =>
       "foil",
       "activity_name"
     ],
-    linkHref: d => d.downwind === false ? null : `/run.html?id=${d.id}`
+    linkHref: d => `/run.html?id=${d.id}`
   }), {height: 500})
 }</div>

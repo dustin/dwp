@@ -21,7 +21,8 @@ import {partitionReading, spectralPartitions} from "./components/spectral-partit
 import {renderPartitionBubbles, renderPartitionCompass} from "./components/partitions.js";
 import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
-import {fetchMeta, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport} from "./components/data.js";
+import {runRelevance} from "./components/relevance.js";
+import {fetchMeta, fetchActivities, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport} from "./components/data.js";
 
 // Every run, downwind or not: any run's page opens (the lists elsewhere
 // show downwinds only).
@@ -38,6 +39,9 @@ const urlParams = new URLSearchParams(window.location.search);
 const thisId = urlParams.get("id");
 
 const runMeta = runMetaMap[thisId] || d3.greatest(allRuns.filter(d => d.downwind !== false), d => d.ts);
+// Which of the page's parts apply to this run (dwp #118, relevance.js):
+// show.foil, show.downwind, show.foilDownwind.
+const show = runRelevance(runMeta, await fetchActivities());
 // Other riders who did this run too, if any.
 const rodeWith = (await fetchTogether()).get(runMeta.id);
 // Entered by hand (db/import-manual.sql): summary numbers only, and the map
@@ -90,7 +94,7 @@ const midRunPartitions = partitionReading(midRunSpectrumReading);
 
 const fastestSegment = findFastest1kSegment(runCsv);
 
-const callouts = findCallouts(runMeta, runCsv, [fastestSegment]);
+const callouts = findCallouts(runMeta, runCsv, [fastestSegment], {foiling: show.foilDownwind});
 
 const swellPartitionsByTimestamp = new Map(
   swell.map(({ts, values}) => [ts.getTime(), values])
@@ -165,29 +169,29 @@ function formatIndividualSwells(ts) {
     <span class="big">${fmt.seconds(runMeta.duration_sec)}</span>
     ${synthSummary ? html`<div style="color: var(--theme-foreground-muted); font-size: 0.85em">* includes ${fmt.seconds(synthSummary.sec)} synthesized</div>` : ""}
   </div>
-  <div class="card">
+  ${show.foil ? html`<div class="card">
     <h2>Foiling Time</h2>
     <span class="big">
         ${known(runMeta.duration_on_foil, d => `${fmt.seconds(d)} (${(runMeta.pct_time_on_foil * 100).toFixed(0)}%)`)}
     </span>
-  </div>
+  </div>` : ""}
   <div class="card">
     <h2>Distance Traveled${synthSummary ? "*" : ""}</h2>
     <span class="big">${runMeta.distance_km.toFixed(2)} km</span>
     ${synthSummary ? html`<div style="color: var(--theme-foreground-muted); font-size: 0.85em">* includes ${synthSummary.km.toFixed(2)} km synthesized</div>` : ""}
   </div>
-  <div class="card">
+  ${show.foil ? html`<div class="card">
     <h2>Distance Traveled on Foil</h2>
     <span class="big">${known(runMeta.distance_on_foil, d => `${(d / 1000).toFixed(2)} km (${(runMeta.pct_dist_on_foil * 100).toFixed(0)}%)`)}</span>
-  </div>
-  <div class="card">
+  </div>` : ""}
+  ${show.foilDownwind ? html`<div class="card">
     <h2>First Paddle Up</h2>
     <span class="big">${noTrack ? "—" : runMeta.distance_to_first_paddle_up ? (runMeta.distance_to_first_paddle_up).toFixed(0) + " meters" : "LOL"}</span>
   </div>
   <div class="card">
     <h2>Paddle Ups</h2>
     <span class="big">${runMeta.paddle_up_count || 0}</span>
-  </div>
+  </div>` : ""}
 
   <div class="card">
     <h2>Max Speed</h2>
@@ -197,19 +201,22 @@ function formatIndividualSwells(ts) {
     <h2>Best 1k Pace</h2>
     <span class="big">${known(runMeta.max_speed_1k, fmt.pace)}</span>
   </div>
-  <div class="card">
+  ${show.foil ? html`<div class="card">
     <h2>Longest Continuous Foiling Segment</h2>
     <span class="big">
         ${known(runMeta.longest_segment_distance, d => `${(d / 1000).toFixed(2)} km / ${fmt.timeDiff(runMeta.longest_segment_start, runMeta.longest_segment_end)}`)}
     </span>
-  </div>
+  </div>` : ""}
   <div class="card">
     <h2>Furthest From Land</h2>
     <span class="big">${known(runMeta.max_distance, d => `${(d / 1000).toFixed(2)} km`)}</span>
   </div>
   <div class="card">
-    <h2>${noTrack ? "Heart Rate" : "Foiling Heart Rate"}</h2>
-    <span class="big">${noTrack ? known(runMeta.avg_foiling_hr, d => `${fmt.hr(d)} avg`) : html`${fmt.hr(runMeta.avg_foiling_hr || 0)} (min: ${fmt.hr(runMeta.min_foiling_hr || 0)})`}</span>
+    <h2>${noTrack || !show.foilDownwind ? "Heart Rate" : "Foiling Heart Rate"}</h2>
+    <span class="big">${noTrack ? known(runMeta.avg_foiling_hr, d => `${fmt.hr(d)} avg`)
+      : show.foilDownwind ? html`${fmt.hr(runMeta.avg_foiling_hr || 0)} (min: ${fmt.hr(runMeta.min_foiling_hr || 0)})`
+      // Not a foil downwind: the whole run's, when there is any.
+      : known(d3.mean(runCsv, d => d.hr), d => html`${fmt.hr(d)} avg (max: ${fmt.hr(d3.max(runCsv, d => d.hr))})`)}</span>
   </div>
   <div class="card">
       <h2>Conditions</h2>
@@ -217,18 +224,22 @@ function formatIndividualSwells(ts) {
           ${fmt.wind(runMeta.avg_wavg, runMeta.avg_wgust, runMeta.avg_wdir)}
       </span>
   </div>
-  <div class="card">
+  ${show.downwind ? html`<div class="card">
     <h2>Experience Going In</h2>
     <span class="big">${fmt.hours(runMeta.sec_before)}</span>
     <div class="muted">${fmt.hours(runMeta.foil_sec_before)} on foil · ${fmt.comma(Math.round(runMeta.odometer_km))} km (${fmt.comma(Math.round(runMeta.foil_km_before))} on foil) · run #${fmt.comma(runMeta.runs_before + 1)}</div>
-  </div>
+  </div>` : ""}
 </div>
 
 ## Speed
 
 ```js
-const onFoil = runCsv.map(d => ({...d, speed: d.speed > FOIL_THRESHOLD_KPH ? d.speed : null}));
-const offFoil = runCsv.map(d => ({...d, speed: d.speed > FOIL_THRESHOLD_KPH ? null : d.speed}));
+// On and off foil, for an activity that rides one. Without a foil it's
+// all one line, in a color that doesn't say "off foil" (dwp #118).
+const foilKph = show.foil ? FOIL_THRESHOLD_KPH : Infinity;
+const offColors = show.foil ? {fill: "#500", stroke: "#900"} : {fill: "#123", stroke: "steelblue"};
+const onFoil = runCsv.map(d => ({...d, speed: d.speed > foilKph ? d.speed : null}));
+const offFoil = runCsv.map(d => ({...d, speed: d.speed > foilKph ? null : d.speed}));
 
 const segments = tl.segmentStats(tl.computeSegments(runCsv));
 
@@ -236,6 +247,7 @@ const segments = tl.segmentStats(tl.computeSegments(runCsv));
 // segment once and share the text across its points.
 const segmentDescs = new Map();
 function segmentTip(d) {
+  if (!show.foil) return `${fmt.time(d.ts)}\n${fmt.speed(d.speed)}${d.hr ? `\n${fmt.hr(d.hr)}` : ""}`;
   const seg = segments.find(s => d.ts >= s.start && d.ts <= s.end);
   if (!seg) return null;
   if (!segmentDescs.has(seg)) {
@@ -264,10 +276,10 @@ function segmentTip(d) {
         title: "Speed",
         width, x: {tickFormat: fmt.clock},
         marks: [
-            Plot.areaY(runCsv, { x: "ts", y: d => d.speed <= FOIL_THRESHOLD_KPH ? d.speed : null, fill: "#500", stroke: "none" }),
-            Plot.areaY(runCsv, { x: "ts", y: d => d.speed > FOIL_THRESHOLD_KPH  ? d.speed : null, fill: "#030", stroke: "none" }),
+            Plot.areaY(runCsv, { x: "ts", y: d => d.speed <= foilKph ? d.speed : null, fill: offColors.fill, stroke: "none" }),
+            Plot.areaY(runCsv, { x: "ts", y: d => d.speed > foilKph  ? d.speed : null, fill: "#030", stroke: "none" }),
             Plot.lineY(onFoil, { x: "ts", y: "speed", stroke: "#050" }),
-            Plot.lineY(offFoil, { x: "ts", y: "speed", stroke: "#900" }),
+            Plot.lineY(offFoil, { x: "ts", y: "speed", stroke: offColors.stroke }),
             Plot.lineY(runCsv, { x: "ts", y: "avg_speed_1k", stroke: "#808",
                                  opacity: 0.5, strokeWidth: 5 }),
             Plot.crosshair(runCsv, {x: "ts", y: "speed"}),
@@ -281,10 +293,13 @@ function segmentTip(d) {
 }</div>
 
 <!-- The same segments the tip above describes, without the hover (dwp #85). -->
-<div class="card">${
+```js
+// Foil up and down segments: only for an activity that rides a foil.
+if (show.foil) display(html`<div class="card">${
     noTrack ? html`<p>No GPS track, so no segments.</p>` :
     lazy(() => responsiveSegmentTable(Inputs, htl, segments), {height: 400})
-}</div>
+}</div>`);
+```
 
 ```js
 const foilingSpeeds = runCsv.map(d => d.speed).filter(d => d > FOIL_THRESHOLD_KPH);
@@ -295,10 +310,10 @@ const foilingSpeeds = runCsv.map(d => d.speed).filter(d => d > FOIL_THRESHOLD_KP
       <h2>Average Speed</h2>
       <span class="big">${fmt.speed(runMeta.avg_speed_kmh)}</span>
     </div>
-    <div class="card">
+    ${show.foil ? html`<div class="card">
       <h2>Average Foiling Speed</h2>
       <span class="big">${noTrack ? "—" : html`${fmt.speed(d3.mean(foilingSpeeds))} (${fmt.pace(d3.mean(foilingSpeeds))})`}</span>
-    </div>
+    </div>` : ""}
     <div class="card">
       <h2>Max Speed</h2>
       <span class="big">${fmt.speed(runMeta.max_speed_kmh)}</span>
@@ -528,7 +543,8 @@ noTrack ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplits
       title: "Pace",
       color: { legend: true },
       clip: true,
-      y: { domain: [1, Math.min(5, Math.max(...splits.map(d => d.avg_pace)))]},
+      // Foil paces sit under 5 min/km; a paddle's are slower (dwp #118).
+      y: { domain: [1, show.foil ? Math.min(5, Math.max(...splits.map(d => d.avg_pace))) : Math.max(...splits.map(d => d.avg_pace))]},
       width, x: { interval: 1, label: "km" },
       marks: [
         Plot.barY(splits,{x:"split",y:"avg_pace", fill: "green", opacity: 0.2,
@@ -540,7 +556,7 @@ noTrack ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplits
 }</div>
 
 <div class="card">${
-  noTrack ? html`<p>No GPS track, so no heart rate by km.</p>` : lazyResize((width) => Plot.plot({
+  noTrack ? html`<p>No GPS track, so no heart rate by km.</p>` : !hasHr ? html`<p>No heart rate recorded.</p>` : lazyResize((width) => Plot.plot({
       title: "Heart Rate",
       color: { legend: true },
       width, x: { interval: 1, label: "km" },
@@ -555,7 +571,7 @@ noTrack ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplits
 }</div>
 
 <div class="card">${
-noTrack ? html`<p>No GPS track, so no heart rate over time.</p>` :
+noTrack ? html`<p>No GPS track, so no heart rate over time.</p>` : !hasHr ? html`<p>No heart rate recorded.</p>` :
 lazyResize((width) => {
   const maxSpeed = d3.max([...onFoil, ...offFoil], d => d.speed);
   const maxHr = d3.max(runCsv, d => d.hr);
@@ -567,10 +583,10 @@ lazyResize((width) => {
     x: {tickFormat: fmt.clock},
     y: { label: "Speed (knots)" },
     marks: [
-    Plot.areaY(runCsv, { x: "ts", y: d => d.speed <= FOIL_THRESHOLD_KPH ? d.speed : null, fill: "#500", stroke: "none" }),
-    Plot.areaY(runCsv, { x: "ts", y: d => d.speed > FOIL_THRESHOLD_KPH  ? d.speed : null, fill: "#030", stroke: "none" }),
+    Plot.areaY(runCsv, { x: "ts", y: d => d.speed <= foilKph ? d.speed : null, fill: offColors.fill, stroke: "none" }),
+    Plot.areaY(runCsv, { x: "ts", y: d => d.speed > foilKph  ? d.speed : null, fill: "#030", stroke: "none" }),
     Plot.lineY(onFoil,  { x: "ts", y: "speed", stroke: "#050" }),
-    Plot.lineY(offFoil, { x: "ts", y: "speed", stroke: "#900" }),
+    Plot.lineY(offFoil, { x: "ts", y: "speed", stroke: offColors.stroke }),
     Plot.axisY({ anchor: "left", label: "Speed (kph)" }),
       Plot.axisY(y2.ticks(), {
         anchor: "right",
@@ -624,10 +640,16 @@ const extras = [
 // health cards beside it; the zones chart full width below.
 const hrCards = [
   ...extras.map(([label, v, f]) => [label, f(v)]),
-  ["Min Foiling Heart Rate", noTrack ? "—" : fmt.hr(runMeta.min_foiling_hr || 0)],
-  ["Average Foiling Heart Rate", noTrack ? "—" : fmt.hr(runMeta.avg_foiling_hr || 0)],
-  ["Overall Average Heart Rate", noTrack ? known(runMeta.avg_foiling_hr, fmt.hr) : fmt.hr(d3.mean(runCsv.map(d => d.hr)))],
-  ["Max Heart Rate", noTrack ? known(runMeta.max_hr, fmt.hr) : fmt.hr(d3.max(runCsv.map(d => d.hr)))],
+  // Foiling heart rate is a foil downwind's (dwp #118); the rest only
+  // when there's heart rate at all.
+  ...(show.foilDownwind && (noTrack || hasHr) ? [
+    ["Min Foiling Heart Rate", noTrack ? "—" : fmt.hr(runMeta.min_foiling_hr || 0)],
+    ["Average Foiling Heart Rate", noTrack ? "—" : fmt.hr(runMeta.avg_foiling_hr || 0)],
+  ] : []),
+  ...(noTrack || hasHr ? [
+    ["Overall Average Heart Rate", noTrack ? known(runMeta.avg_foiling_hr, fmt.hr) : fmt.hr(d3.mean(runCsv.map(d => d.hr)))],
+    ["Max Heart Rate", noTrack ? known(runMeta.max_hr, fmt.hr) : fmt.hr(d3.max(runCsv.map(d => d.hr)))],
+  ] : []),
 ];
 const showZones = hasHr && hrBounds;
 display(html`<div class="grid grid-cols-4 hr-grid">
@@ -643,13 +665,12 @@ if (showZones) display(html`<div class="card">${lazyResize(width => zonesChart(r
   .hr-grid .card { margin: 0; }
 </style>
 
-## Compare
-
-You can compare this run to a similar run by clicking on one of the timestamps below.
-
 ```js
-const compares = view(Inputs.radio(["All", "Similar"],
-                      {label: "Run Selection", value: 'Similar'}));
+// Compare is for downwinds (dwp #118): the list holds only those.
+if (show.downwind) display(html`<h2 id="compare">Compare</h2>
+<p>You can compare this run to a similar run by clicking on one of the timestamps below.</p>`);
+const compares = show.downwind ? view(Inputs.radio(["All", "Similar"],
+                      {label: "Run Selection", value: 'Similar'})) : "Similar";
 
 const compareFuns = {
     All: d => true,
@@ -657,8 +678,8 @@ const compareFuns = {
 };
 ```
 
-<div class="card">${
-lazy(() => responsiveRunsTable(Inputs, htl, beachColor, allRuns.filter(d => d.downwind !== false && d.id != thisId && compareFuns[compares](d)).sort((a, b) => b.ts - a.ts), {
+```js
+if (show.downwind) display(html`<div class="card">${lazy(() => responsiveRunsTable(Inputs, htl, beachColor, allRuns.filter(d => d.downwind !== false && d.id != thisId && compareFuns[compares](d)).sort((a, b) => b.ts - a.ts), {
     columns: [
       "date",
       "linkedDate",
@@ -674,5 +695,5 @@ lazy(() => responsiveRunsTable(Inputs, htl, beachColor, allRuns.filter(d => d.do
       "foil"
     ],
     linkHref: d => `/compare.html?id1=${thisId}&id2=${d.id}`
-  }), {height: 500})
-}</div>
+  }), {height: 500})}</div>`);
+```

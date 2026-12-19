@@ -32,6 +32,9 @@ function addExperience(runs) {
   for (const r of d3.sort(runs, r => r.ts)) {
     Object.assign(r, { runs_before: runsBefore, sec_before: secBefore, foil_sec_before: foilSecBefore,
                        foil_km_before: foilKmBefore });
+    // Experience is downwinds' (dwp #98): a list with every run in it
+    // ({all: true}) gives the others the same numbers without adding theirs.
+    if (r.downwind === false) continue;
     runsBefore++;
     secBefore += r.duration_sec || 0;
     foilSecBefore += r.duration_on_foil || 0;

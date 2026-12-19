@@ -33,7 +33,10 @@ export function speedColor(speeds) {
   };
 }
 
-export function findCallouts(runMeta, data, fastestSegments = []) {
+// foiling: false for a run that isn't a foil downwind (dwp #118, the
+// "foil downwind" group in relevance.js): no foiling heart rate or on-foil
+// odometer marks.
+export function findCallouts(runMeta, data, fastestSegments = [], {foiling = true} = {}) {
   const callouts = [];
   // An approximate route has no speeds or positions worth pointing at;
   // only the lifetime odometer milestones below still mean something.
@@ -61,7 +64,7 @@ export function findCallouts(runMeta, data, fastestSegments = []) {
     }
   }
 
-  if (runMeta.min_foiling_hr) {
+  if (foiling && runMeta.min_foiling_hr) {
     const firstPaddleUp = runMeta.distance_to_first_paddle_up || 0;
     let lastMinHrTs = null;
     for (const reading of data.filter(d => d.speed > FOIL_THRESHOLD_KPH && d.hr === runMeta.min_foiling_hr && d.distance >= firstPaddleUp)) {
@@ -111,7 +114,7 @@ export function findCallouts(runMeta, data, fastestSegments = []) {
   }
 
   // The on-foil odometer (foil_odometer, from fetchRun), every 100 km.
-  for (let i = 1; i < data.length; i++) {
+  for (let i = 1; foiling && i < data.length; i++) {
     if (data[i].foil_odometer == null || data[i - 1].foil_odometer == null) continue;
     const prev = Math.floor(data[i - 1].foil_odometer / 100000);
     const curr = Math.floor(data[i].foil_odometer / 100000);
