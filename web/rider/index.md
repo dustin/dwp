@@ -25,21 +25,39 @@ const activityName = s => activityNames.get(s) || s || "Unknown";
 ```
 
 ```js
-const downwindOnly = scopeChoices(allRuns, true).downwindSwitch
-  ? view(Inputs.toggle({label: "Downwinds only", value: new URLSearchParams(location.search).get("downwind") !== "0"}))
-  : true;
+// One row: the activity pills (with All) and the Downwinds only switch,
+// each only when it would change something. Its value is {activity,
+// downwindOnly, isDefault}. The activity asked for is kept across the
+// switch, so turning it back off returns to it.
+function scopePicker() {
+  const q = new URLSearchParams(location.search);
+  const form = document.createElement("form");
+  form.className = "scope-picker";
+  let downwindOnly = !scopeChoices(allRuns, true).downwindSwitch || q.get("downwind") !== "0";
+  let asked = q.get("activity");
+  const changed = () => { render(); form.dispatchEvent(new Event("input", {bubbles: true})); };
+  function render() {
+    const choice = scopeChoices(allRuns, downwindOnly);
+    const activity = pickActivity(asked, choice);
+    form.value = {activity, downwindOnly, isDefault: activity === pickActivity(null, choice)};
+    const counts = new Map(choice.activities.map(a => [a.slug, a.count]));
+    const pills = choice.activities.length > 1 ? [...choice.activities.map(a => a.slug), ALL] : [];
+    form.replaceChildren(
+      ...pills.map(s => htl.html`<button type="button" class=${s === activity ? "scope-pill on" : "scope-pill"}
+        onclick=${() => { asked = s; changed(); }}>${s === ALL ? "All" : activityName(s)}<span class="scope-n">${
+        fmt.comma(s === ALL ? choice.total : counts.get(s))}</span></button>`),
+      ...(choice.downwindSwitch ? [htl.html`<label class="scope-dw"><input type="checkbox" checked=${downwindOnly}
+        onchange=${e => { downwindOnly = e.target.checked; changed(); }}> Downwinds only</label>`] : []));
+  }
+  form.onsubmit = e => e.preventDefault();
+  render();
+  return form;
+}
+const scope = view(scopePicker());
 ```
 
 ```js
-const scopeChoice = scopeChoices(allRuns, downwindOnly);
-const counts = new Map(scopeChoice.activities.map(a => [a.slug, a.count]));
-const pickedActivity = pickActivity(new URLSearchParams(location.search).get("activity"), scopeChoice);
-const activity = scopeChoice.activities.length > 1
-  ? view(Inputs.radio([...scopeChoice.activities.map(a => a.slug), ALL], {
-      value: pickedActivity,
-      format: s => htl.html`${s === ALL ? "All" : activityName(s)}<span class="scope-n">${fmt.comma(s === ALL ? scopeChoice.total : counts.get(s))}</span>`,
-    }))
-  : pickedActivity;
+const {activity, downwindOnly} = scope;
 ```
 
 ```js
@@ -47,7 +65,7 @@ const activity = scopeChoice.activities.length > 1
 // it's the default, so a link shows the same thing.
 {
   const p = new URLSearchParams(location.search);
-  if (activity === pickActivity(null, scopeChoice)) p.delete("activity"); else p.set("activity", activity);
+  if (scope.isDefault) p.delete("activity"); else p.set("activity", activity);
   if (downwindOnly) p.delete("downwind"); else p.set("downwind", "0");
   history.replaceState(history.state, "", `${location.pathname}${p.size ? `?${p}` : ""}${location.hash}`);
 }
@@ -64,10 +82,11 @@ document.querySelector("#observablehq-main h1").textContent = downwindOnly ? "Do
 ```
 
 <style>
-  form:has(.scope-n) > div { gap: 0.35rem; flex-wrap: wrap; }
-  form:has(.scope-n) label { border: 1px solid var(--theme-foreground-faint); border-radius: 999px; padding: 0.15rem 0.7rem; cursor: pointer; }
-  form:has(.scope-n) label:has(input:checked) { background: var(--theme-foreground-focus); border-color: var(--theme-foreground-focus); color: var(--theme-background); }
-  form:has(.scope-n) input { display: none; }
+  .scope-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin: -0.5rem 0 0.5rem; font-size: 0.85rem; }
+  .scope-picker:empty { display: none; }
+  .scope-pill { font: inherit; border: 1px solid var(--theme-foreground-faint); border-radius: 999px; padding: 0.1rem 0.65rem; background: none; color: inherit; cursor: pointer; }
+  .scope-pill.on { background: var(--theme-foreground-focus); border-color: var(--theme-foreground-focus); color: var(--theme-background); }
+  .scope-dw { display: inline-flex; align-items: center; gap: 0.3rem; margin-left: 0.5rem; color: var(--theme-foreground-muted); cursor: pointer; }
   .scope-n { margin-left: 0.3rem; font-size: 0.75em; opacity: 0.7; font-variant-numeric: tabular-nums; }
   .scope-no-foil .only-foil, .scope-no-foil-downwind .only-foil-downwind, .scope-all .not-all { display: none; }
   .scope-no-foil #observablehq-toc li:has(a[href="#on-dry-runs"]),

@@ -83,7 +83,8 @@ assert.deepEqual(all.map(r => r.id), ['r1', 'r2', 'r3']);
 const wing = all.find(r => r.id === 'r2');
 assert.equal(wing.activity, 'wing');
 assert.equal(wing.downwind, false);
-assert.equal(all.find(r => r.id === 'r3').runs_before, 2);
+// Experience still counts downwinds alone in the full list (#118).
+assert.equal(all.find(r => r.id === 'r3').runs_before, 1);
 
 // A runs.csv with no downwind column (published before the migration):
 // every run in it is a downwind, so all of them count.
