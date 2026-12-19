@@ -17,7 +17,7 @@ const gated = await riderGate();
 // downwinds only or every outing. Only choices that change something are
 // offered (scope.js), so a rider with one activity and only downwinds
 // sees no picker and the page as it always was.
-import {scopeChoices, pickActivity, scopeRuns, scopeRelevance, ALL} from "./components/scope.js";
+import {scopeChoices, pickActivity, scopeRuns, scopeRelevance, ALL, activityColor} from "./components/scope.js";
 const allRuns = await fetchMeta(() => riderFile('runs.csv'), {all: true});
 const activityList = await fetchActivities();
 const activityNames = new Map(activityList.map(a => [a.slug, a.name]));
@@ -236,7 +236,6 @@ function regionBreakdown(items) {
 ```js
 // With every activity at once, the totals split by activity instead.
 const scopeActivities = [...new Set(runCsv.map(d => d.activity))];
-const activityColor = d3.scaleOrdinal(scopeActivities, d3.schemeTableau10);
 const activityTotals = new Map(scopeActivities.map(a => {
   const rows = runCsv.filter(d => d.activity === a);
   return [a, {sessions: rows.length, time: d3.sum(rows, d => d.duration_sec), dist: d3.sum(rows, d => d.distance_km)}];
@@ -377,6 +376,10 @@ const tidesNow = (async () => {
 ```
 
 ```js
+// Every outing per activity, for the Activities card (activities.html,
+// dwp #120): shown only when there's more than one.
+const activityCounts = d3.rollups(allRuns, v => v.length, d => d.activity).sort((a, b) => d3.descending(a[1], b[1]));
+
 function navCard(href, title, body) {
   return htl.html`<a class="card nav-card" href=${href}>
     <div class="nav-card-title"><h2>${title}</h2><span class="nav-card-arrow">→</span></div>
@@ -411,6 +414,10 @@ function tideRows(ex) {
       latestRun.end_beach !== latestRun.start_beach ? htl.html` → <span style=${`color: ${beachColorNamed(latestRun.end_beach)}`}>${latestRun.end_beach}</span>` : ""}</div>
     <div class="nav-muted">${fmt.relativeTime(latestRun.ts)} · ${latestRun.distance_km.toFixed(1)} km${show.foil ? ` · ${(latestRun.pct_dist_on_foil * 100).toFixed(0)}% on foil` : ""}</div>
     <div class="nav-muted" style=${`color: ${foilColor(latestRun.foil)}`}>${latestRun.foil || latestRun.board || ""}</div>`)}
+  ${activityCounts.length < 2 ? "" : navCard("activities.html", "Activities", htl.html`
+    <div class="nav-rows">${activityCounts.slice(0, 5).map(([a, n]) => htl.html`
+      <div class="nav-row"><span class="region-swatch" style=${`background:${activityColor(a)}`}></span>
+        <span class="nav-row-name">${activityName(a)}</span><span class="nav-row-value">${fmt.comma(n)}</span></div>`)}</div>`)}
   ${!allDownwinds ? "" : navCard("foils.html", "Foils", htl.html`
     <div class="nav-lead">${foilColor.domain().length} foils</div>
     <div class="nav-muted">Most used, last 3 months</div>

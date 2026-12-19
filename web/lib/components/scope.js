@@ -57,3 +57,12 @@ export function scopeRelevance(runs, activities, activity) {
   const downwind = runs.every(d => d.downwind !== false);
   return {foil, downwind, foilDownwind: foil && downwind, all: activity === ALL};
 }
+
+// One color per activity, the same on every page (Observable 10).
+const ACTIVITY_COLORS = {
+  sup_foil: "#4269d0", sup: "#3ca951", wing: "#ff725c", parawing: "#a463f2",
+  prone: "#6cc5b0", foildrive: "#efb118", kite: "#ff8ab7",
+};
+export function activityColor(slug) {
+  return ACTIVITY_COLORS[slug] ?? "#9498a0";
+}
