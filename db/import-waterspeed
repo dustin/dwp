@@ -1,0 +1,336 @@
+#!/usr/bin/env python3
+"""Import a rider's whole Waterspeed history: SUP, wing, foil, not only
+downwinds.
+
+    ./import-waterspeed all-waterspeed.csv sup/*.zip wing/*.zip -o plan.csv
+    ./import-waterspeed all-waterspeed.csv sup/*.zip wing/*.zip --import
+
+The CSV is Waterspeed's activity list (the "export list" CSV: Timestamp,
+Sport, Name, Equip 1-3, ...). The rest are the GPX files from the bulk
+export userscript (web/hub-static/waterspeed-gpx-export.user.js): zips,
+GPX files or folders of them. A GPX belongs to the CSV row whose
+"Timestamp (from 1970)" is its first trackpoint's time (they agree to the
+second; the GPX's metadata time does not).
+
+Without --import it writes the plan (one row per GPX: import or skip,
+activity, board, foil, wing, and why) to -o (default plan.csv) and stops.
+With --import it imports the "import" rows and publishes once at the end.
+
+What each row becomes:
+  - Sport: Wingfoil -> wing, Parawing -> parawing, Downwind -> a SUP foil
+    downwind, SUP Paddle and Foil -> a SUP foil if a foil is listed, else a
+    SUP. Only Downwind rows are downwinds. Other sports are skipped.
+  - Equip 1-3 are unordered: each name is sorted into board, foil or wing
+    by GEAR / FOIL_RE below and renamed to the rider's gear names.
+  - A SUP board listed (SUP_BOARD_RE) makes it a plain SUP on that board,
+    whatever foil or foil board is listed beside it (the app kept the last
+    selection). Two SUP boards: the first.
+  - No board listed: guessed. Wing: KT SuperK 70L from the first run on it,
+    before that the KT Drifter. SUP foil: the foil board of the nearest run
+    in time that lists one. SUP: the Naish Nalu 106L.
+  - Two GPX files overlapping each other (Waterspeed "(Clone)"s): the
+    longer one is imported.
+  - A GPX that overlaps one of the rider's runs already in the database is
+    skipped, never replaced: those runs may have trims and gear edits.
+
+The wing goes in through a dwp:run block added to a copy of the GPX
+(recorder.run_info, the same path the apps use, dwp #100).
+
+Run it from db's nix dev shell (python3, duckdb).
+"""
+
+import argparse
+import bisect
+import csv
+import glob
+import io
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+from datetime import datetime, timedelta, timezone
+from xml.sax.saxutils import escape, quoteattr
+
+sys.dont_write_bytecode = True  # no __pycache__ for jj to sweep up
+DB_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(DB_DIR, "gpxconvert"))
+sys.path.insert(0, os.path.join(DB_DIR, "strava"))
+sys.path.insert(0, DB_DIR)
+import dwp_publish  # noqa: E402
+import gpx_filter  # noqa: E402
+import recorder  # noqa: E402
+from triage import DWP_DB_DIR, die, existing_runs, upload  # noqa: E402
+
+GPX = "{http://www.topografix.com/GPX/1/1}"
+HST = timezone(timedelta(hours=-10))
+OVERLAP_S = 300  # import.sql's buffer when it looks for the same run
+
+# Waterspeed's equipment names -> (kind, the rider's gear name). Foils are
+# FOIL_RE with the area suffix dropped ("Armstrong HA1325  1325.0 cm2" ->
+# "Armstrong HA1325"). A name in neither is reported and left out.
+GEAR = {
+    "Naish Nalu 106.0 lt": ("board", "Naish Nalu 9 106L"),
+    "Naish Nalu 120.0 lt": ("board", "Naish Nalu 120L"),
+    "Starboard Whopper 10.0 ft": ("board", "Starboard Whopper 10'"),
+    "Starboard Longboard 101.0 lt": ("board", "Starboard Longboard 101L"),
+    "Kalama barracuda 96.0 lt": ("board", "Kalama Barracuda 7'10\""),
+    "Kalama Gator 95.0 lt": ("board", "Kalama Gator AP 7'8\""),
+    "KT Super K 70.0 lt": ("board", "KT SuperK 70L"),
+    "KT Drifter 90.0 lt": ("board", "KT Drifter 90L"),
+    "Duotone Slick 3.5 m2": ("wing", "Duotone Slick 3.5"),
+    "Duotone Slick 2.5 m2": ("wing", "Duotone Slick 2.5"),
+    "Duotone dlab unit 5.5 m2": ("wing", "Duotone Unit DLAB 5.5"),
+    "North Nova Pro 3.5 m2": ("wing", "North Nova Pro 3.5"),
+    "BRM Maliko 2.9 m2": ("wing", "BRM Maliko 2.9"),
+}
+FOIL_RE = re.compile(r"(Armstrong|KT Atlas|F4|F-One) ")
+SUP_BOARD_RE = re.compile(r"(Naish|Starboard) ")
+SUPERK, DRIFTER, NALU = "KT SuperK 70L", "KT Drifter 90L", "Naish Nalu 9 106L"
+
+
+def gear_of(name):
+    """(kind, gear name) for one Equip cell, None when empty."""
+    name = " ".join(name.split())
+    if not name:
+        return None
+    if name in GEAR:
+        return GEAR[name]
+    if FOIL_RE.match(name):
+        return ("foil", re.sub(r" \d+(\.\d+)? cm2$", "", name))
+    return ("?", name)
+
+
+def kinds_of(row):
+    """{kind: [names]} from Equip 1-3, repeats dropped, order kept."""
+    kinds = {}
+    for col in ("Equip 1", "Equip 2", "Equip 3"):
+        g = gear_of(row.get(col) or "")
+        if g and g[1] not in kinds.setdefault(g[0], []):
+            kinds[g[0]].append(g[1])
+    return kinds
+
+
+def gpx_sources(paths):
+    """(label, bytes) for every GPX in the zips, files and folders given."""
+    for p in paths:
+        if os.path.isdir(p):
+            yield from gpx_sources(sorted(glob.glob(os.path.join(p, "**", "*"), recursive=True)))
+        elif p.lower().endswith(".zip"):
+            with zipfile.ZipFile(p) as z:
+                for n in sorted(z.namelist()):
+                    if n.lower().endswith(".gpx"):
+                        yield f"{os.path.basename(p)}:{n}", z.read(n)
+        elif p.lower().endswith(".gpx"):
+            with open(p, "rb") as f:
+                yield p, f.read()
+
+
+def span(data):
+    """(first, last) trackpoint times, epoch seconds, and the point count."""
+    times, n = [], 0
+    for pt in ET.parse(io.BytesIO(data)).getroot().iter(f"{GPX}trkpt"):
+        n += 1
+        t = pt.find(f"{GPX}time")
+        if t is not None and t.text:
+            times.append(datetime.fromisoformat(t.text.strip().replace("Z", "+00:00")).timestamp())
+    return (min(times), max(times), n) if times else (None, None, n)
+
+
+def hst(ts):
+    return datetime.fromtimestamp(ts, HST)
+
+
+def plan(rows, gpx, existing):
+    """One plan dict per GPX, in time order."""
+    by_ts = {round(float(r["Timestamp (from 1970)"])): r for r in rows}
+    # Foil boards by time, for guessing a SUP foil's board.
+    foil_boards = sorted((float(r["Timestamp (from 1970)"]), b)
+                         for r in rows for b in kinds_of(r).get("board", [])
+                         if not SUP_BOARD_RE.match(b) and b not in (SUPERK, DRIFTER))
+    fb_ts = [t for t, _ in foil_boards]
+    superk_from = min((float(r["Timestamp (from 1970)"]) for r in rows
+                       if SUPERK in kinds_of(r).get("board", [])), default=None)
+    ex = sorted(existing)
+    out = []
+    for label, data, (first, last, npts) in gpx:
+        p = dict(label=label, data=data, first=first, last=last, pts=npts, notes=[])
+        out.append(p)
+        if first is None:
+            p.update(action="skip", why="no timed trackpoints")
+            continue
+        r = next((by_ts[k] for k in (round(first), round(first) - 1, round(first) + 1) if k in by_ts), None)
+        p["row"] = r
+        if r is None:
+            p.update(action="skip", why="no CSV row starts at this time")
+            continue
+        sport, kinds = r["Sport"], kinds_of(r)
+        for name in kinds.pop("?", []):
+            p["notes"].append(f"unknown gear {name!r} left out")
+        sup_boards = [b for b in kinds.get("board", []) if SUP_BOARD_RE.match(b)]
+        if sport in ("SUP Paddle", "Foil") and sup_boards:
+            dropped = [b for b in kinds["board"] if b not in sup_boards] + kinds.get("foil", [])
+            if dropped:
+                p["notes"].append("SUP board listed, dropped " + ", ".join(dropped))
+            if len(sup_boards) > 1:
+                p["notes"].append("two SUP boards, used the first")
+            kinds = {"board": sup_boards[:1]}
+        downwind = False
+        if sport == "Wingfoil":
+            act = "wing"
+        elif sport == "Parawing":
+            act = "parawing"
+        elif sport == "Downwind":
+            act, downwind = "sup_foil", True
+        elif sport in ("SUP Paddle", "Foil"):
+            act = "sup_foil" if kinds.get("foil") else "sup"
+        else:
+            p.update(action="skip", why=f"sport {sport!r} isn't imported")
+            continue
+        if not kinds.get("board"):
+            guess = None
+            if act == "wing":
+                guess = SUPERK if superk_from is not None and first >= superk_from - 1 else DRIFTER
+            elif act == "sup_foil" and foil_boards:
+                i = bisect.bisect(fb_ts, first)
+                near = [foil_boards[j] for j in (i - 1, i) if 0 <= j < len(foil_boards)]
+                guess = min(near, key=lambda tb: abs(tb[0] - first))[1]
+            elif act == "sup":
+                guess = NALU
+            if guess:
+                kinds["board"] = [guess]
+                p["notes"].append("board guessed")
+        for k in ("board", "foil", "wing"):
+            if len(kinds.get(k, [])) > 1:
+                p["notes"].append(f"two {k}s listed, used the first")
+        p.update(activity=act, downwind=downwind,
+                 board=(kinds.get("board") or [""])[0], foil=(kinds.get("foil") or [""])[0],
+                 wing=(kinds.get("wing") or [""])[0])
+        i = bisect.bisect(ex, (last + OVERLAP_S, float("inf")))
+        if any(s - OVERLAP_S <= last and first <= e + OVERLAP_S for s, e in ex[max(0, i - 50):i]):
+            p.update(action="skip", why="overlaps a run already in the database")
+        else:
+            p.update(action="import", why="")
+    # Overlapping each other (a "(Clone)"): keep the one with more points.
+    live = sorted((p for p in out if p["action"] == "import"), key=lambda p: p["first"])
+    for a, b in zip(live, live[1:]):
+        if a["action"] == b["action"] == "import" and b["first"] < a["last"]:
+            short = a if a["pts"] < b["pts"] else b
+            short.update(action="skip", why="overlaps a longer recording in this batch")
+    return sorted(out, key=lambda p: p["first"] or 0)
+
+
+def with_run_block(data, p):
+    """The GPX with a dwp:run block in its metadata: the activity, whether
+    it was a downwind, and the wing (import_sql's extra_gear)."""
+    gear = f'<dwp:gear kind="wing">{escape(p["wing"])}</dwp:gear>' if p["wing"] else ""
+    block = (f'<extensions><dwp:run xmlns:dwp="{recorder.NS}" activity={quoteattr(p["activity"])} '
+             f'downwind="{"true" if p["downwind"] else "false"}">{gear}</dwp:run></extensions>')
+    text = data.decode("utf-8")
+    if "</metadata>" in text:
+        return text.replace("</metadata>", block + "</metadata>", 1)
+    return re.sub(r"(<gpx\b[^>]*>)", lambda m: m.group(1) + f"<metadata>{block}</metadata>", text, count=1)
+
+
+def import_one(p, rider, tmp):
+    gpx_path = os.path.join(tmp, "run.gpx")
+    csv_path = os.path.join(tmp, "activity.csv")
+    with open(gpx_path, "w", encoding="utf-8") as f:
+        f.write(with_run_block(p["data"], p))
+    try:
+        gpx_filter.main([gpx_path, "-o", csv_path])
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - report it, go on to the next
+        print(f"gpx_filter failed: {e}", file=sys.stderr)
+        return False
+    env = dict(os.environ, DWP_CSV=csv_path, DWP_GPX=gpx_path, DWP_RIDER=rider,
+               DWP_ACTIVITY=p["activity"], DWP_DOWNWIND="1" if p["downwind"] else "0",
+               DWP_BOARD=p["board"], DWP_NO_BOARD="" if p["board"] else "1",
+               # Names are the rider's own, exact: a new one is made, a
+               # known one is reused (gear is unique on rider, kind, name).
+               DWP_FOIL=p["foil"], DWP_NEW_FOIL="1" if p["foil"] else "",
+               DWP_NO_FOIL="" if p["foil"] else "1")
+    r = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql"], cwd=DWP_DB_DIR, env=env,
+                       input=dwp_publish.import_sql(env), text=True)
+    return r.returncode == 0
+
+
+FIELDS = ["action", "date", "time", "sport", "name", "activity", "downwind",
+          "board", "foil", "wing", "km", "min", "why", "notes", "file"]
+
+
+def plan_row(p):
+    r = p.get("row") or {}
+    when = hst(p["first"]) if p["first"] else None
+    return {
+        "action": p["action"], "date": when.date().isoformat() if when else "",
+        "time": when.strftime("%H:%M") if when else "", "sport": r.get("Sport", ""),
+        "name": (r.get("Name") or "").strip(), "activity": p.get("activity", ""),
+        "downwind": {True: "yes", False: "no"}.get(p.get("downwind"), ""),
+        "board": p.get("board", ""), "foil": p.get("foil", ""), "wing": p.get("wing", ""),
+        "km": f'{float(r[" Distance (km)"]):.1f}' if r.get(" Distance (km)") else "",
+        "min": f'{float(r["Duration (sec)"]) / 60:.0f}' if r.get("Duration (sec)") else "",
+        "why": p["why"], "notes": "; ".join(p["notes"]), "file": p["label"],
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("csv", help="Waterspeed's activity list CSV")
+    ap.add_argument("gpx", nargs="+", help="zips, GPX files or folders from the bulk export")
+    ap.add_argument("--rider", default="dustin")
+    ap.add_argument("-o", "--output", default="plan.csv", help="where the plan goes (default plan.csv)")
+    ap.add_argument("--import", dest="do_import", action="store_true",
+                    help="import the plan's import rows, then publish once")
+    ap.add_argument("--retries", type=int, default=3)
+    args = ap.parse_args(argv)
+
+    with open(args.csv, newline="", encoding="utf-8-sig") as f:
+        rows = list(csv.DictReader(f))
+    gpx = [(label, data, span(data)) for label, data in gpx_sources(args.gpx)]
+    if not gpx:
+        die("no GPX files found")
+    ps = plan(rows, gpx, existing_runs(args.rider))
+
+    with open(args.output, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w.writeheader()
+        w.writerows(plan_row(p) for p in ps)
+    counts = {}
+    for p in ps:
+        k = (p["action"], p.get("activity") or p["why"])
+        counts[k] = counts.get(k, 0) + 1
+    for (action, what), n in sorted(counts.items()):
+        print(f"{n:5d} {action} {what}", file=sys.stderr)
+    print(f"plan written to {args.output}", file=sys.stderr)
+    if not args.do_import:
+        return
+
+    todo = [p for p in ps if p["action"] == "import"]
+    failed = []
+    with tempfile.TemporaryDirectory(prefix="dwp-waterspeed-") as tmp:
+        for i, p in enumerate(todo, 1):
+            print(f"[{i}/{len(todo)}] {hst(p['first']):%Y-%m-%d %H:%M} {p['activity']} {p['label']}",
+                  file=sys.stderr)
+            for attempt in range(1, args.retries + 2):
+                if import_one(p, args.rider, tmp):
+                    break
+                if attempt <= args.retries:
+                    print(f"failed, retrying ({attempt}/{args.retries})", file=sys.stderr)
+                    time.sleep(5 * attempt)
+            else:
+                failed.append(p)
+    if len(failed) < len(todo):
+        upload()
+    print(f"imported {len(todo) - len(failed)} of {len(todo)}", file=sys.stderr)
+    for p in failed:
+        print(f"failed: {p['label']}", file=sys.stderr)
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
