@@ -78,6 +78,11 @@ const root = document.documentElement.classList;
 root.toggle("scope-no-foil", !show.foil);
 root.toggle("scope-no-foil-downwind", !show.foilDownwind);
 root.toggle("scope-all", show.all);
+// The trail heatmap and the Foils and Boards pages cover all of a rider's
+// downwinds and only those, so they show (and are linked) only when
+// that's what's chosen.
+const allDownwinds = downwindOnly && runCsv.length === allRuns.filter(d => d.downwind !== false).length;
+root.toggle("scope-not-heatmap", !allDownwinds);
 document.querySelector("#observablehq-main h1").textContent = downwindOnly ? "Downwinding Summary" : "On the Water";
 ```
 
@@ -88,7 +93,8 @@ document.querySelector("#observablehq-main h1").textContent = downwindOnly ? "Do
   .scope-pill.on { background: var(--theme-foreground-focus); border-color: var(--theme-foreground-focus); color: var(--theme-background); }
   .scope-dw { display: inline-flex; align-items: center; gap: 0.3rem; margin-left: 0.5rem; color: var(--theme-foreground-muted); cursor: pointer; }
   .scope-n { margin-left: 0.3rem; font-size: 0.75em; opacity: 0.7; font-variant-numeric: tabular-nums; }
-  .scope-no-foil .only-foil, .scope-no-foil-downwind .only-foil-downwind, .scope-all .not-all { display: none; }
+  .scope-no-foil .only-foil, .scope-no-foil-downwind .only-foil-downwind, .scope-all .not-all, .scope-not-heatmap .only-heatmap { display: none; }
+  .scope-not-heatmap #observablehq-toc li:has(a[href="#where-i-ride"]),
   .scope-no-foil #observablehq-toc li:has(a[href="#on-dry-runs"]),
   .scope-no-foil #observablehq-toc li:has(a[href="#crash-density"]),
   .scope-no-foil-downwind #observablehq-toc li:has(a[href="#paddling"]),
@@ -405,14 +411,14 @@ function tideRows(ex) {
       latestRun.end_beach !== latestRun.start_beach ? htl.html` → <span style=${`color: ${beachColorNamed(latestRun.end_beach)}`}>${latestRun.end_beach}</span>` : ""}</div>
     <div class="nav-muted">${fmt.relativeTime(latestRun.ts)} · ${latestRun.distance_km.toFixed(1)} km${show.foil ? ` · ${(latestRun.pct_dist_on_foil * 100).toFixed(0)}% on foil` : ""}</div>
     <div class="nav-muted" style=${`color: ${foilColor(latestRun.foil)}`}>${latestRun.foil || latestRun.board || ""}</div>`)}
-  ${!show.foil ? "" : navCard("foils.html", "Foils", htl.html`
+  ${!allDownwinds ? "" : navCard("foils.html", "Foils", htl.html`
     <div class="nav-lead">${foilColor.domain().length} foils</div>
     <div class="nav-muted">Most used, last 3 months</div>
     <div class="nav-rows">${d3.rollups(runCsv.filter(d => d.ts >= hst.timeMonth.offset(latestRun.ts, -3)), v => d3.sum(v, d => d.distance_km), d => d.foil)
       .sort((a, b) => d3.descending(a[1], b[1])).slice(0, 4).map(([f, km]) => htl.html`
       <div class="nav-row"><span class="region-swatch" style=${`background:${foilColor(f)}`}></span>
         <span class="nav-row-name">${f}</span><span class="nav-row-value">${fmt.comma(Math.round(km))} km</span></div>`)}</div>`)}
-  ${navCard("boards.html", "Boards", htl.html`
+  ${!allDownwinds ? "" : navCard("boards.html", "Boards", htl.html`
     <div class="nav-lead">${boardColor.domain().length} boards</div>
     <div class="nav-muted">Most used, last 3 months</div>
     <div class="nav-rows">${d3.rollups(runCsv.filter(d => d.board && d.ts >= hst.timeMonth.offset(latestRun.ts, -3)), v => d3.sum(v, d => d.distance_km), d => d.board)
@@ -534,7 +540,9 @@ const runZoneMix = runZones(runCsv, zoneRider?.maxHr);
 ```
 
 ```js
-if (runZoneMix.length >= 2) display(html`<h2 id="heart-rate-zones">Heart Rate Zones</h2>
+// Always display, if only nothing: a cell that displays nothing keeps
+// what it showed before, so switching to SUP would leave the zones up.
+display(runZoneMix.length < 2 ? html`` : html`<h2 id="heart-rate-zones">Heart Rate Zones</h2>
 <div>${Plot.legend({color: {domain: ZONE_NAMES, range: ZONE_COLORS}, swatchSize: 12})}</div>
 <div class="grid grid-cols-2" style="grid-auto-rows: auto;">
   <div class="card">${lazyResize(width => zoneMixChart(runZoneMix, width))}</div>
@@ -916,6 +924,8 @@ Below is a density map of recent crashes to identify hot spots.
 
 </div>
 
+<div class="only-heatmap">
+
 ## Where I Ride
 
 ```js
@@ -925,6 +935,8 @@ const riderHeat = await fetchRiderHeatmap(rider);
 ```
 
 ${riderHeatmapCard(riderHeat, runCsv, {resize})}
+
+</div>
 
 ## Starts and Ends
 
