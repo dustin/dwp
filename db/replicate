@@ -98,7 +98,10 @@ def replica_attach():
     m = re.search(r"ATTACH '(quack:[^']+)' AS \w+ \(TOKEN '([^']*)'\)", init)
     if not m or not m.group(2):
         raise Failed(f"no quack ATTACH with a token in {REP}/quack-init.sql")
-    return m.group(1), m.group(2)
+    # The replica's server shows its catalogs under the alias:
+    # dwp_replica.<catalog>.main.<table>.
+    use = re.search(r"^\s*USE\s+(\w+)\s*;", init, re.M | re.I)
+    return m.group(1), m.group(2), use.group(1) if use else "dwp"
 
 
 CATALOG = """
@@ -171,14 +174,17 @@ def schema(src, rep, apply):
 
 
 def copy_rows(t, where_sql=""):
-    uri, token = replica_attach()
-    run(SRC, f"""
+    uri, token, cat = replica_attach()
+    try:
+        run(SRC, f"""
 INSTALL quack; LOAD quack;
 DETACH DATABASE IF EXISTS {ALIAS};
 ATTACH {q(uri)} AS {ALIAS} (TOKEN {q(token)});
-INSERT INTO {ALIAS}.main.{ident(t)} SELECT * FROM main.{ident(t)} x {where_sql};
+INSERT INTO {ALIAS}.{ident(cat)}.main.{ident(t)} SELECT * FROM main.{ident(t)} x {where_sql};
 DETACH {ALIAS};
 """)
+    except Failed as e:
+        raise Failed(str(e).replace(token, "<token>")) from None
 
 
 def sync_table(t, src_fp, rep_fp, whole, apply):
