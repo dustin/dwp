@@ -61,6 +61,11 @@ jobs:
       - name: Test wind along a run
         run: node tests/wind-at-test.mjs
 
+      # scope.js (dwp #101): the rider page's activity picker and switch
+      # show only when they change something.
+      - name: Test rider page scope
+        run: node tests/scope-test.mjs
+
       # Cache the Playwright browser download, keyed on the installed
       # Playwright version so a version bump fetches matching browsers.
       - name: Get Playwright version

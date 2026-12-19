@@ -13,6 +13,70 @@ const gated = await riderGate();
 # Downwinding Summary
 
 ```js
+// What this page sums up (dwp #101): one activity's runs or all of them,
+// downwinds only or every outing. Only choices that change something are
+// offered (scope.js), so a rider with one activity and only downwinds
+// sees no picker and the page as it always was.
+import {scopeChoices, pickActivity, scopeRuns, scopeRelevance, ALL} from "./components/scope.js";
+const allRuns = await fetchMeta(() => riderFile('runs.csv'), {all: true});
+const activityList = await fetchActivities();
+const activityNames = new Map(activityList.map(a => [a.slug, a.name]));
+const activityName = s => activityNames.get(s) || s || "Unknown";
+```
+
+```js
+const downwindOnly = scopeChoices(allRuns, true).downwindSwitch
+  ? view(Inputs.toggle({label: "Downwinds only", value: new URLSearchParams(location.search).get("downwind") !== "0"}))
+  : true;
+```
+
+```js
+const scopeChoice = scopeChoices(allRuns, downwindOnly);
+const counts = new Map(scopeChoice.activities.map(a => [a.slug, a.count]));
+const pickedActivity = pickActivity(new URLSearchParams(location.search).get("activity"), scopeChoice);
+const activity = scopeChoice.activities.length > 1
+  ? view(Inputs.radio([...scopeChoice.activities.map(a => a.slug), ALL], {
+      value: pickedActivity,
+      format: s => htl.html`${s === ALL ? "All" : activityName(s)}<span class="scope-n">${fmt.comma(s === ALL ? scopeChoice.total : counts.get(s))}</span>`,
+    }))
+  : pickedActivity;
+```
+
+```js
+// The choice lives in the URL (?activity=wing&downwind=0), left out when
+// it's the default, so a link shows the same thing.
+{
+  const p = new URLSearchParams(location.search);
+  if (activity === pickActivity(null, scopeChoice)) p.delete("activity"); else p.set("activity", activity);
+  if (downwindOnly) p.delete("downwind"); else p.set("downwind", "0");
+  history.replaceState(history.state, "", `${location.pathname}${p.size ? `?${p}` : ""}${location.hash}`);
+}
+// Every run in scope, and which parts of the page apply to them. Parts
+// marked only-foil, only-foil-downwind or not-all are hidden (with their
+// table of contents entries) when they don't.
+const runCsv = scopeRuns(allRuns, activity, downwindOnly);
+const show = scopeRelevance(runCsv, activityList, activity);
+const root = document.documentElement.classList;
+root.toggle("scope-no-foil", !show.foil);
+root.toggle("scope-no-foil-downwind", !show.foilDownwind);
+root.toggle("scope-all", show.all);
+document.querySelector("#observablehq-main h1").textContent = downwindOnly ? "Downwinding Summary" : "On the Water";
+```
+
+<style>
+  form:has(.scope-n) > div { gap: 0.35rem; flex-wrap: wrap; }
+  form:has(.scope-n) label { border: 1px solid var(--theme-foreground-faint); border-radius: 999px; padding: 0.15rem 0.7rem; cursor: pointer; }
+  form:has(.scope-n) label:has(input:checked) { background: var(--theme-foreground-focus); border-color: var(--theme-foreground-focus); color: var(--theme-background); }
+  form:has(.scope-n) input { display: none; }
+  .scope-n { margin-left: 0.3rem; font-size: 0.75em; opacity: 0.7; font-variant-numeric: tabular-nums; }
+  .scope-no-foil .only-foil, .scope-no-foil-downwind .only-foil-downwind, .scope-all .not-all { display: none; }
+  .scope-no-foil #observablehq-toc li:has(a[href="#on-dry-runs"]),
+  .scope-no-foil #observablehq-toc li:has(a[href="#crash-density"]),
+  .scope-no-foil-downwind #observablehq-toc li:has(a[href="#paddling"]),
+  .scope-no-foil-downwind #observablehq-toc li:has(a[href="#heart-rate-on-foil-weekly"]) { display: none; }
+</style>
+
+```js
 import {renderChord} from "./components/chord.js";
 import {renderCrashes} from "./components/crash-map.js";
 import * as fmt from "./components/formatters.js";
@@ -29,12 +93,9 @@ import {runCalendar, isReverse} from "./components/calendar.js";
 import {computeAchievements} from "./components/achievements.js";
 import {lazy, lazyResize} from "./components/lazy.js";
 import {prefetchPage} from "./components/prefetch.js";
+```
 
-// Downwind runs only: everything on this page counts those alone (dwp
-// #98). A run that wasn't a downwinder is listed in the All Runs table
-// below, with its activity, and counts in nothing.
-const runCsv = await fetchMeta(() => riderFile('runs.csv'));
-
+```js
 const latestRun = runCsv[runCsv.findIndex(d => d.ts === d3.max(runCsv, d => d.ts))];
 
 // Most clicks from here open a run, so once this page is idle, fetch the run
@@ -52,13 +113,15 @@ const totals = {
   max_speed: d3.max(runCsv, d => d.max_speed_kmh),
   max_speed_1k: d3.max(runCsv, d => d.max_speed_1k),
   longest_seg: d3.max(runCsv, d => d.longest_segment_distance),
-  max_dist: d3.max(runCsv, d => d.max_distance)
+  max_dist: d3.max(runCsv, d => d.max_distance),
+  longest_run: d3.max(runCsv, d => d.distance_km)
 };
 
 totals.max_speed_id = runCsv.find(d => d.max_speed_kmh === totals.max_speed).id;
 totals.max_speed_1k_id = runCsv.find(d => d.max_speed_1k === totals.max_speed_1k).id;
-totals.longest_seg_id = runCsv.find(d => d.longest_segment_distance === totals.longest_seg).id;
-totals.max_dist_id = runCsv.find(d => d.max_distance === totals.max_dist).id;
+totals.longest_seg_id = runCsv.find(d => d.longest_segment_distance === totals.longest_seg)?.id;
+totals.max_dist_id = runCsv.find(d => d.max_distance === totals.max_dist)?.id;
+totals.longest_run_id = runCsv.find(d => d.distance_km === totals.longest_run).id;
 
 const beaches = beachList(runCsv);
 const beachColor = beachColorScale(runCsv);
@@ -89,7 +152,8 @@ const regionStats = new Map(regions.map(r => {
     max_speed: bestOf(rows, "max_speed_kmh"),
     max_speed_1k: bestOf(rows, "max_speed_1k"),
     longest_seg: bestOf(rows, "longest_segment_distance"),
-    max_dist: bestOf(rows, "max_distance")
+    max_dist: bestOf(rows, "max_distance"),
+    longest_run: bestOf(rows, "distance_km")
   }];
 }));
 
@@ -145,7 +209,21 @@ function regionBreakdown(items) {
 </style>
 
 ```js
+// With every activity at once, the totals split by activity instead.
+const scopeActivities = [...new Set(runCsv.map(d => d.activity))];
+const activityColor = d3.scaleOrdinal(scopeActivities, d3.schemeTableau10);
+const activityTotals = new Map(scopeActivities.map(a => {
+  const rows = runCsv.filter(d => d.activity === a);
+  return [a, {sessions: rows.length, time: d3.sum(rows, d => d.duration_sec), dist: d3.sum(rows, d => d.distance_km)}];
+}));
 function regionBar(field) {
+  if (show.all) {
+    const total = d3.sum(scopeActivities, a => activityTotals.get(a)[field]);
+    return htl.html`<div class="region-bar">${scopeActivities
+      .filter(a => activityTotals.get(a)[field] > 0)
+      .map(a => htl.html`<span title=${`${activityName(a)}: ${(activityTotals.get(a)[field] / total * 100).toFixed(0)}%`}
+        style=${`flex: ${activityTotals.get(a)[field]}; background: ${activityColor(a)}`}></span>`)}</div>`;
+  }
   const total = d3.sum(regions, r => regionStats.get(r)[field]);
   return htl.html`<div class="region-bar">${regions
     .filter(r => regionStats.get(r)[field] > 0)
@@ -164,7 +242,7 @@ function recordCard(title, run, text, field, fmtRegion) {
     <h2>${title}</h2>
     <span class="big">${text}</span>
     <div class="record-context"><span class="region-swatch" style=${`background:${regionColor(run.region)}`}></span>${route}</div>
-    <div class="record-sub">${recordDate(run.ts)} · <span style=${`color: ${foilColor(run.foil)}`}>${run.foil}</span></div>
+    <div class="record-sub">${recordDate(run.ts)} · ${run.foil ? htl.html`<span style=${`color: ${foilColor(run.foil)}`}>${run.foil}</span>` : run.board ?? ""}</div>
     <div class="record-others">${others.map(([r, best], i) => htl.html`${i ? " · " : ""}<span class="region-swatch" style=${`background:${regionColor(r)}`}></span> ${fmtRegion.fmt(best)}`)}</div>
   </a>`;
 }
@@ -212,7 +290,7 @@ function achievementsCard() {
   .record-others .region-swatch { width: 0.5rem; height: 0.5rem; min-width: 0.5rem; vertical-align: 0; }
 </style>
 
-<div class="stat-row-label">Totals <span class="legend">${regions.map(r => htl.html`<span><span class="region-swatch" style=${`background:${regionColor(r)}`}></span>${r}</span>`)}</span></div>
+<div class="stat-row-label">Totals <span class="legend">${show.all ? scopeActivities.map(a => htl.html`<span><span class="region-swatch" style=${`background:${activityColor(a)}`}></span>${activityName(a)}</span>`) : regions.map(r => htl.html`<span><span class="region-swatch" style=${`background:${regionColor(r)}`}></span>${r}</span>`)}</span></div>
 
 <div class="grid grid-cols-4" style="grid-auto-rows: auto;">
   <div class="card">
@@ -228,15 +306,17 @@ function achievementsCard() {
   <div class="card">
     <h2>Distance</h2>
     <span class="big">${fmt.comma(Math.round(totals.dist))} km</span>
-    <div class="muted">${fmt.comma(Math.round(totals.foil_dist))} km on foil (${(100 * totals.foil_dist / totals.dist).toFixed(0)}%)</div>
+    <div class="muted only-foil">${fmt.comma(Math.round(totals.foil_dist))} km on foil (${(100 * totals.foil_dist / totals.dist).toFixed(0)}%)</div>
     ${regionBar("dist")}
   </div>
-  <div class="card">
+  <div class="card only-foil-downwind">
     <h2>Paddle Ups</h2>
     <span class="big">${fmt.comma(totals.paddle_ups)}</span>
     ${regionBar("paddle_ups")}
   </div>
 </div>
+
+<div class="not-all">
 
 <div class="stat-row-label">Records</div>
 
@@ -245,11 +325,16 @@ function achievementsCard() {
     "max_speed", {key: "max_speed_kmh", fmt: d => d.max_speed_kmh.toFixed(1)})}
   ${recordCard("Best 1k Pace", byId.get(totals.max_speed_1k_id), fmt.pace(totals.max_speed_1k),
     "max_speed_1k", {key: "max_speed_1k", fmt: d => fmt.paceNoUnit(d.max_speed_1k)})}
-  ${recordCard("Longest Foiling Segment", byId.get(totals.longest_seg_id), `${(totals.longest_seg / 1000).toFixed(1)} km`,
-    "longest_seg", {key: "longest_segment_distance", fmt: d => (d.longest_segment_distance / 1000).toFixed(1)})}
-  ${recordCard("Furthest From Land", byId.get(totals.max_dist_id), `${(totals.max_dist / 1000).toFixed(1)} km`,
-    "max_dist", {key: "max_distance", fmt: d => (d.max_distance / 1000).toFixed(1)})}
-  ${achievementsCard()}
+  ${show.foil && totals.longest_seg_id
+    ? recordCard("Longest Foiling Segment", byId.get(totals.longest_seg_id), `${(totals.longest_seg / 1000).toFixed(1)} km`,
+        "longest_seg", {key: "longest_segment_distance", fmt: d => (d.longest_segment_distance / 1000).toFixed(1)})
+    : recordCard("Longest Run", byId.get(totals.longest_run_id), `${totals.longest_run.toFixed(1)} km`,
+        "longest_run", {key: "distance_km", fmt: d => d.distance_km.toFixed(1)})}
+  ${totals.max_dist_id ? recordCard("Furthest From Land", byId.get(totals.max_dist_id), `${(totals.max_dist / 1000).toFixed(1)} km`,
+    "max_dist", {key: "max_distance", fmt: d => (d.max_distance / 1000).toFixed(1)}) : ""}
+  ${show.foilDownwind && achievements.length ? achievementsCard() : ""}
+</div>
+
 </div>
 
 ```js
@@ -299,9 +384,9 @@ function tideRows(ex) {
   ${navCard(`/run.html?id=${latestRun.id}`, "Most Recent Run", htl.html`
     <div class="nav-lead"><span style=${`color: ${beachColorNamed(latestRun.start_beach)}`}>${latestRun.start_beach}</span>${
       latestRun.end_beach !== latestRun.start_beach ? htl.html` → <span style=${`color: ${beachColorNamed(latestRun.end_beach)}`}>${latestRun.end_beach}</span>` : ""}</div>
-    <div class="nav-muted">${fmt.relativeTime(latestRun.ts)} · ${latestRun.distance_km.toFixed(1)} km · ${(latestRun.pct_dist_on_foil * 100).toFixed(0)}% on foil</div>
-    <div class="nav-muted" style=${`color: ${foilColor(latestRun.foil)}`}>${latestRun.foil}</div>`)}
-  ${navCard("foils.html", "Foils", htl.html`
+    <div class="nav-muted">${fmt.relativeTime(latestRun.ts)} · ${latestRun.distance_km.toFixed(1)} km${show.foil ? ` · ${(latestRun.pct_dist_on_foil * 100).toFixed(0)}% on foil` : ""}</div>
+    <div class="nav-muted" style=${`color: ${foilColor(latestRun.foil)}`}>${latestRun.foil || latestRun.board || ""}</div>`)}
+  ${!show.foil ? "" : navCard("foils.html", "Foils", htl.html`
     <div class="nav-lead">${foilColor.domain().length} foils</div>
     <div class="nav-muted">Most used, last 3 months</div>
     <div class="nav-rows">${d3.rollups(runCsv.filter(d => d.ts >= hst.timeMonth.offset(latestRun.ts, -3)), v => d3.sum(v, d => d.distance_km), d => d.foil)
@@ -445,7 +530,7 @@ if (runZoneMix.length >= 2) display(html`<h2 id="heart-rate-zones">Heart Rate Zo
 <div class="cal-legend">
   ${regions.map(r => htl.html`<span><span class="region-swatch" style=${`background:${regionColor(r)}`}></span>${r}</span>`)}
   <span><svg width="14" height="12"><path d="M7,1L13,11L1,11Z" fill="var(--theme-foreground-faint)" stroke="var(--theme-foreground)"/></svg> reverse Kihei run (${runCsv.filter(isReverse).length})</span>
-  <span><svg width="12" height="12"><circle cx="6" cy="6" r="6" fill="var(--theme-foreground-faint)"/><path d="M6,1.2L7.1,4.5L10.6,4.5L7.8,6.6L8.8,9.9L6,7.9L3.2,9.9L4.2,6.6L1.4,4.5L4.9,4.5Z" fill="white"/></svg> dry run</span>
+  <span class="only-foil"><svg width="12" height="12"><circle cx="6" cy="6" r="6" fill="var(--theme-foreground-faint)"/><path d="M6,1.2L7.1,4.5L10.6,4.5L7.8,6.6L8.8,9.9L6,7.9L3.2,9.9L4.2,6.6L1.4,4.5L4.9,4.5Z" fill="white"/></svg> dry run</span>
   <span class="muted">dot size = distance</span>
 </div>
 ${lazy(() => runCalendar(runCsv, regionColor), {height: 700})}
@@ -473,6 +558,8 @@ ${lazy(() => runCalendar(runCsv, regionColor), {height: 700})}
 .cal-tip-tags { font-weight: 400; color: var(--theme-foreground-muted); }
 .cal-tip-gear { color: var(--theme-foreground-muted); }
 </style>
+
+<div class="only-foil">
 
 ## On Dry Runs
 
@@ -506,6 +593,8 @@ lazy(() => responsiveRunsTable(Inputs, htl, beachColor, runCsv.filter(d => d.dry
   }), {height: 500})
 }</div>
 
+</div>
+
 ## Distances
 
 ```js
@@ -534,7 +623,7 @@ ${Plot.legend({color: regionColorSpec})}
                  })
     )
   }</div>
-  <div class="card">${
+  <div class="card only-foil">${
     lazyResize(tl.tlRegion(runCsv, "Longest Segment on Foil",
       {y: { label: "km", tickFormat: d => (d/1000).toFixed(0) } },
       "longest_segment_start", "longest_segment_distance", regionColorSpec,
@@ -545,7 +634,7 @@ ${Plot.legend({color: regionColorSpec})}
       }
     ))
     }</div>
-    <div class="card">${
+    <div class="card only-foil-downwind">${
       lazyResize(tl.tlRegion(runCsv, "Distance to First Paddle Up", {y: { label: "meters" , domain: [0, 2000] }, clip: true },
         "ts", "distance_to_first_paddle_up",
         regionColorSpec,
@@ -557,7 +646,7 @@ ${Plot.legend({color: regionColorSpec})}
       ))
   }</div>
 
-  <div class="card">${
+  <div class="card only-foil">${
     lazyResize(tl.tlRegion(runCsv, "Percentage of Distance on Foil",
         {y: { label: "percent", tickFormat: d => (d * 100).toFixed(0), domain: [0, 1] }},
         "ts", "pct_dist_on_foil", regionColorSpec,
@@ -569,7 +658,7 @@ ${Plot.legend({color: regionColorSpec})}
       ))
   }</div>
 
-  <div class="card">${
+  <div class="card only-foil">${
     lazyResize(tl.tlRegion(runCsv, "Percentage of Time on Foil",
                  {y: { label: "percent", tickFormat: d => (d * 100).toFixed(0), domain: [0, 1] }},
                  "ts", "pct_time_on_foil",
@@ -585,7 +674,7 @@ ${Plot.legend({color: regionColorSpec})}
 
 </div>
 
-Each dot is a run; ★ is a dry run. The dark line is the median of the surrounding 25 runs.
+Each dot is a run${show.foil ? "; ★ is a dry run" : ""}. The dark line is the median of the surrounding 25 runs.
 
 
 
@@ -596,7 +685,7 @@ The on-foil odometer counts only the distance up on foil, not the paddling.
 Crossing times are interpolated across the run assuming a steady pace, so treat them as approximate.
 
 ```js
-const odometerKind = view(Inputs.radio(["Total", "On foil"], {label: "Odometer", value: "Total"}));
+const odometerKind = show.foil ? view(Inputs.radio(["Total", "On foil"], {label: "Odometer", value: "Total"})) : "Total";
 const odometerStepKm = view(Inputs.radio([100, 1000],
                             {label: "Milestone every", value: 1000, format: d => `${d} km`}));
 ```
@@ -622,7 +711,7 @@ function odometerCard(d) {
     <div class="run-card-route"><span style=${`color: ${beachColor(d.start_beach)}`}>${route[0]}</span>${
       route[1] ? htl.html` → ${route[1]}` : ""}</div>
     <div class="run-card-stats">
-      <span class="run-card-stat" style=${`color: ${foilColor(d.foil)}`}>${d.foil}</span> ·
+      <span class="run-card-stat" style=${`color: ${foilColor(d.foil)}`}>${d.foil || d.board || ""}</span> ·
       <span class="run-card-stat">${into.into.toFixed(1)} of ${into.total.toFixed(1)} km${odometerOnFoil ? " on foil" : ""} into the run</span>
     </div>
   </a>`;
@@ -631,7 +720,7 @@ function odometerCard(d) {
 
 <div class="card">${
 lazy(() => responsive(htl, Inputs.table(odometerCrossings, {
-  columns: ["milestone_km", "linked_ts", "region", "start_beach", "end_beach", "foil", "into_run_km"],
+  columns: ["milestone_km", "linked_ts", "region", "start_beach", "end_beach", ...(show.foil ? ["foil"] : []), "into_run_km"],
   header: {
     milestone_km: odometerOnFoil ? "On-foil Odometer (km)" : "Odometer (km)",
     linked_ts: "Crossed At",
@@ -653,6 +742,8 @@ lazy(() => responsive(htl, Inputs.table(odometerCrossings, {
 }), htl.html`<div class="runs-cards">${odometerCrossings.map(odometerCard)}</div>`), {height: 500})
 }</div>
 
+<div class="only-foil-downwind">
+
 ## Paddling
 
 The number of times I've had to paddle up on a run has changed quite a bit from
@@ -672,6 +763,8 @@ lazyResize(width => tl.tl(runCsv, "Paddle Ups", {color: { legend: true}},
                      ].join(' '))
       })(width))
 ```
+
+</div>
 
 </div>
 
@@ -714,6 +807,8 @@ lazyResize(width => Plot.plot({
 ```
 
 </div>
+
+<div class="only-foil-downwind">
 
 ## Heart Rate on Foil (weekly)
 
@@ -779,6 +874,10 @@ const hrs_avg = Array.from(
 
 </div>
 
+</div>
+
+<div class="only-foil">
+
 ## Crash Density
 
 ```js
@@ -795,6 +894,8 @@ const someCrashes = crashes.filter(d => d.ts > recently);
 Below is a density map of recent crashes to identify hot spots.
 
 <div class="card">${lazyResize(width => renderCrashes(width, someCrashes), {height: 600})}</div>
+
+</div>
 
 ## Where I Ride
 
@@ -818,12 +919,9 @@ beach's arc, it'll highlight the places I've gone from that beach.
 ## All Runs
 
 Every run, downwind or not, newest first, with what was ridden. Click
-through to view details. Only downwinds count toward the stats above.
+through to view details.${downwindOnly ? " Only downwinds count toward the stats above." : ""}
 
 ```js
-const allRuns = await fetchMeta(() => riderFile('runs.csv'), {all: true});
-const activityList = await fetchActivities();
-const activityNames = new Map(activityList.map(a => [a.slug, a.name]));
 // What doesn't apply to a run is blank (dwp #118, relevance.js): foiling
 // for an activity without a foil, paddle ups unless a foil downwind.
 const tableRuns = allRuns.map(d => {
