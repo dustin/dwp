@@ -23,7 +23,9 @@ import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
 import {fetchMeta, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport} from "./components/data.js";
 
-const allRuns = await fetchMeta(() => riderFile('runs.csv'));
+// Every run, downwind or not: any run's page opens (the lists elsewhere
+// show downwinds only).
+const allRuns = await fetchMeta(() => riderFile('runs.csv'), {all: true});
 
 const beachColor = beachColorScale(allRuns);
 
@@ -35,7 +37,7 @@ const runMetaMap = allRuns.reduce((m, r) => {
 const urlParams = new URLSearchParams(window.location.search);
 const thisId = urlParams.get("id");
 
-const runMeta = runMetaMap[thisId] || d3.greatest(allRuns, d => d.ts);
+const runMeta = runMetaMap[thisId] || d3.greatest(allRuns.filter(d => d.downwind !== false), d => d.ts);
 // Other riders who did this run too, if any.
 const rodeWith = (await fetchTogether()).get(runMeta.id);
 // Entered by hand (db/import-manual.sql): summary numbers only, and the map
@@ -656,7 +658,7 @@ const compareFuns = {
 ```
 
 <div class="card">${
-lazy(() => responsiveRunsTable(Inputs, htl, beachColor, allRuns.filter(d => d.id != thisId && compareFuns[compares](d)).sort((a, b) => b.ts - a.ts), {
+lazy(() => responsiveRunsTable(Inputs, htl, beachColor, allRuns.filter(d => d.downwind !== false && d.id != thisId && compareFuns[compares](d)).sort((a, b) => b.ts - a.ts), {
     columns: [
       "date",
       "linkedDate",

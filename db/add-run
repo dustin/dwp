@@ -134,18 +134,18 @@ def main(argv=None):
                 die(f"the file can't be imported: {e}")
             die(f"the filter broke: {e}")
         t1 = time.monotonic()
-        # The activity: --activity wins; else the app's dwp:run block when it
-        # names a known slug; else the GPX's <type> when it names
-        # a known slug ("sup" is the apps' word for a SUP foil downwind);
-        # else nothing, and import.sql defaults to sup_foil. A <type> that
-        # names no activity ("Stand Up Paddling", a Strava type) is
-        # ignored. Read after the filter, so a file that can't be parsed
-        # fails the way it always did (dwp #84).
-        activity = args.activity
-        if not activity:
-            a = recorder.run_activity(args.gpx)
-            if a and a in activity_slugs():
-                activity = a
+        # The activity: --activity wins; else the app's dwp:run block (dwp
+        # #100), taken as is: it names a slug from activities.csv, and
+        # import.sql refuses one the table doesn't have. (Checking it here
+        # against activity_slugs(), which says () when it can't read the
+        # table, let a SUP fall through to <type>sup</type> and import as a
+        # SUP foil.) Else the GPX's <type> when it names a known slug ("sup"
+        # in a GPX without the block is an older app's SUP foil); else
+        # nothing, and import.sql defaults to sup_foil. A <type> that names
+        # no activity ("Stand Up Paddling", a Strava type) is ignored. Read
+        # after the filter, so a file that can't be parsed fails the way it
+        # always did (dwp #84).
+        activity = args.activity or recorder.run_activity(args.gpx) or ""
         if not activity:
             t = (gpx_filter.gpx_type(args.gpx) or "").lower()
             if t == "sup":  # the apps' word: a SUP foil (dwp #100 sends slugs)

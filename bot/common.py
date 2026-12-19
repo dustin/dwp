@@ -74,8 +74,13 @@ def latest(rider, dwid=None, downwind=False):
         + " order by ts desc limit 1")
     rows = query(
         "select id::varchar as id, ts, start_beach, end_beach, foil, board, distance_km, "
-        "distance_on_foil, duration_on_foil, avg_foiling_hr, min_foiling_hr, max_speed_1k, "
-        f"longest_segment_distance, activity, downwind from dwlist_resolved where {which}")
+        "duration_sec, distance_on_foil, duration_on_foil, avg_foiling_hr, min_foiling_hr, "
+        "max_speed_1k, longest_segment_distance, activity, downwind, "
+        "(select a.\"name\" from activities a where a.slug = d.activity) as activity_name, "
+        # Foiling numbers only mean something for an activity that rides a
+        # foil (dwp #100): a SUP's wobbles above 11 km/h aren't flights.
+        "exists (select 1 from activity_kinds k where k.activity = d.activity and k.kind = 'foil') as foils "
+        f"from dwlist_resolved d where {which}")
     return rows[0] if rows else None
 
 
@@ -96,14 +101,22 @@ def summary(r, rider):
     head = (f"{r['start_beach'] or 'Unknown'} → {r['end_beach'] or 'Unknown'} · "
             f"{when:%a %b} {when.day} {when:%H:%M}")
     lines = []
-    foil_m, foil_s = r.get("distance_on_foil"), r.get("duration_on_foil")
-    if foil_m and foil_s:
+    # What it was, when it's not the everyday SUP foil downwind.
+    if r.get("activity") not in (None, "sup_foil") or r.get("downwind") is False:
+        name = r.get("activity_name") or r.get("activity") or "SUP foil"
+        lines.append(f"🏷️ {name}" + (" downwind" if r.get("downwind") is not False else " · not a downwind"))
+    foils = r.get("foils") is not False
+    foil_m, foil_s = (r.get("distance_on_foil"), r.get("duration_on_foil")) if foils else (None, None)
+    if not foils and r.get("distance_km"):
+        lines.append(f"📏 {r['distance_km']:.1f} km"
+                     + (f" in {dur(r['duration_sec'])}" if r.get("duration_sec") else ""))
+    elif foil_m and foil_s:
         lines.append(f"🏄 {foil_m / 1000:.1f} km on foil in {dur(foil_s)}")
         lines.append(f"⚡ {foil_m / foil_s * 3.6:.1f} km/h foiling"
                      + (f" · best km {pace(r['max_speed_1k'])}" if r.get("max_speed_1k") else ""))
     elif r.get("distance_km"):
         lines.append(f"📏 {r['distance_km']:.1f} km")
-    if r.get("avg_foiling_hr"):
+    if foils and r.get("avg_foiling_hr"):
         lines.append(f"❤️ {r['avg_foiling_hr']:.0f} avg · {r['min_foiling_hr']:.0f} min bpm")
     if foil_m and r.get("longest_segment_distance") is not None:
         frac = r["longest_segment_distance"] / foil_m
