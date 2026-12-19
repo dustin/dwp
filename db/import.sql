@@ -124,6 +124,10 @@ WHERE dwid IN (SELECT id FROM dwlist WHERE rider = getvariable('rider'))
 GROUP BY dwid
 HAVING min(ts) - INTERVAL '5 minutes' <= (SELECT end_ts FROM new_run_range)
    AND max(ts) + INTERVAL '5 minutes' >= (SELECT start_ts FROM new_run_range)
+   -- DWP_KEEP_EXISTING (db/import-waterspeed, which checks overlaps itself):
+   -- never replace anything. Two real sessions minutes apart (a SUP, then
+   -- another board) are within the 5-minute buffer of each other.
+   AND coalesce(getenv('DWP_KEEP_EXISTING'), '') = ''
 UNION
 -- A run entered by hand (import-manual.sql) has no trackpoints, so match
 -- it on its summary times instead, and the real track replaces it.
@@ -132,7 +136,8 @@ FROM dwlist l
 WHERE l.rider = getvariable('rider')
   AND NOT EXISTS (SELECT 1 FROM dws WHERE dws.dwid = l.id)
   AND to_timestamp(l.ts) - INTERVAL '5 minutes' <= (SELECT end_ts FROM new_run_range)
-  AND to_timestamp(l.ts + l.duration_sec) + INTERVAL '5 minutes' >= (SELECT start_ts FROM new_run_range);
+  AND to_timestamp(l.ts + l.duration_sec) + INTERVAL '5 minutes' >= (SELECT start_ts FROM new_run_range)
+  AND coalesce(getenv('DWP_KEEP_EXISTING'), '') = '';
 
 SELECT 'replacing ' || count(*) || ' existing run(s): ' ||
        coalesce(string_agg(dwid::VARCHAR, ', '), '(none)') AS reimport_notice

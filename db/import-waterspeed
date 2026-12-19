@@ -33,8 +33,11 @@ What each row becomes:
     the same board that lists one.
   - Two GPX files overlapping each other (Waterspeed "(Clone)"s): the
     longer one is imported.
-  - A GPX that overlaps one of the rider's runs already in the database is
-    skipped, never replaced: those runs may have trims and gear edits.
+  - A GPX that overlaps one of the rider's runs already in the database
+    (within OVERLAP_S) is skipped, never replaced: those runs may have
+    trims and gear edits. import.sql is told not to replace anything
+    (DWP_KEEP_EXISTING), since its 5-minute buffer would take a session
+    that started minutes after another for the same run.
 
 The wing goes in through a dwp:run block added to a copy of the GPX
 (recorder.run_info, the same path the apps use, dwp #100).
@@ -71,7 +74,10 @@ from triage import DWP_DB_DIR, die, existing_runs, upload  # noqa: E402
 
 GPX = "{http://www.topografix.com/GPX/1/1}"
 HST = timezone(timedelta(hours=-10))
-OVERLAP_S = 300  # import.sql's buffer when it looks for the same run
+# How close a run already in the database may come and still not be the
+# same session. Not import.sql's 5 minutes: a SUP and the next board's SUP
+# can be 4 minutes apart (2024-09-14).
+OVERLAP_S = 60
 
 # Waterspeed's equipment names -> (kind, the rider's gear name). Foils are
 # FOIL_RE with the area suffix dropped ("Armstrong HA1325  1325.0 cm2" ->
@@ -266,7 +272,9 @@ def import_one(p, rider, tmp):
                # Names are the rider's own, exact: a new one is made, a
                # known one is reused (gear is unique on rider, kind, name).
                DWP_FOIL=p["foil"], DWP_NEW_FOIL="1" if p["foil"] else "",
-               DWP_NO_FOIL="" if p["foil"] else "1")
+               DWP_NO_FOIL="" if p["foil"] else "1",
+               # Overlaps were checked above; never replace a run.
+               DWP_KEEP_EXISTING="1")
     r = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql"], cwd=DWP_DB_DIR, env=env,
                        input=dwp_publish.import_sql(env), text=True)
     return r.returncode == 0
