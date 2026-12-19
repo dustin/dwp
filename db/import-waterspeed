@@ -46,6 +46,7 @@ import argparse
 import bisect
 import csv
 import glob
+import hashlib
 import io
 import os
 import re
@@ -304,7 +305,19 @@ def main(argv=None):
 
     with open(args.csv, newline="", encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
-    gpx = [(label, data, span(data)) for label, data in gpx_sources(args.gpx)]
+    # The same recording more than once (a zip and its unzipped files, a
+    # folder given twice) counts once: same Waterspeed id, else same bytes.
+    gpx, seen, dupes = [], set(), 0
+    for label, data in gpx_sources(args.gpx):
+        ids = re.findall(r"\[([0-9a-f-]{36})\]", label)
+        key = ids[-1] if ids else hashlib.sha1(data).hexdigest()
+        if key in seen:
+            dupes += 1
+            continue
+        seen.add(key)
+        gpx.append((label, data, span(data)))
+    if dupes:
+        print(f"{dupes} duplicate GPX copies ignored", file=sys.stderr)
     if not gpx:
         die("no GPX files found")
     ps = plan(rows, gpx, existing_runs(args.rider))
