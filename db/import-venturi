@@ -84,7 +84,7 @@ KIND = {"board": "board", "front foil": "foil", "wing": "wing"}
 GEAR = {
     "Naish Nalu S-Glass 106": "Naish Nalu 9 106L",
     "Kalama Gator 95": "Kalama Gator AP 7'8\"",
-    "Kalama Gator 105": "Kalama Gator AP 8'8\"",
+    "Kalama Gator 105": "Kalama Gator LP 8'8\"",
     "Kalama Barracuda 96": "Kalama Barracuda 7'10\"",
     "Starboard Whopper 180": "Starboard Whopper 10'",
     "Starboard Long board 101": "Starboard Longboard 101L",
