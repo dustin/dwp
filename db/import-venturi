@@ -30,6 +30,7 @@ What each session becomes:
     wing -> wing, named "<manufacturer> <product> <size>" unless GEAR
     below renames it. A name the rider has no gear by yet is imported as
     new gear and noted in the plan, so fix GEAR first if it's a typo.
+  - Under MIN_S long: skipped (a start tapped by mistake).
   - Two sessions overlapping each other: the one with more points.
   - A session that overlaps one of the rider's runs already in the
     database (within OVERLAP_S) is skipped, never replaced (as in
@@ -73,6 +74,8 @@ ws = _load_waterspeed()
 
 HST = timezone(timedelta(hours=-10))
 OVERLAP_S = 60
+# Shorter than this is a start tapped by mistake (2026-12-13 08:18).
+MIN_S = 120
 ACTIVITY = {"sup foil": "sup_foil", "sup": "sup", "wing foil": "wing"}
 SUP_BOARD_RE = re.compile(r"(Naish|Starboard) ")
 KIND = {"board": "board", "front foil": "foil", "wing": "wing"}
@@ -191,6 +194,9 @@ def plan(sessions, acts, existing, gear):
         elif (a.get("activitySport") or "") != (s["sport"] or ""):
             p["notes"].append(f"Health said {s['sport']!r}")
         act = ACTIVITY.get(sport)
+        if last - first < MIN_S:
+            p.update(action="skip", why=f"under {MIN_S} s long")
+            continue
         if act is None:
             p.update(action="skip", why=f"sport {sport!r} isn't imported")
             continue
