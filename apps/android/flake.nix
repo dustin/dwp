@@ -231,8 +231,8 @@
             ''}";
           };
           # nix run .#play-release [run] [--notes "…"] [--dry-run]: a green CI
-          # build's phone and watch bundles onto Play's Internal testing, as one
-          # release. See play-release.py and README.md.
+          # build's bundles onto Play's Internal testing (phone track, and the
+          # Wear OS track for the watch). See play-release.py and README.md.
           play-release = {
             type = "app";
             program = "${pkgs.writeShellScript "dwp-play-release" ''

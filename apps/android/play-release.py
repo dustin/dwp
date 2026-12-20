@@ -1,6 +1,7 @@
-"""Put a CI build on Google Play's Internal testing: one release holding both
-bundles (Play gives watches the watch bundle, phones the phone one). Internal
-testing has no review and no store listing checks, up to 100 testers.
+"""Put a CI build on Google Play's Internal testing: the phone bundle on the
+phone track, the watch bundle on the Wear OS track (Wear OS is a dedicated form
+factor in Play Console, so watches only see that track). Internal testing has
+no review and no store listing checks, up to 100 testers.
 
     nix run ./apps/android#play-release                 # the newest green Android run
     nix run ./apps/android#play-release -- 49616373161  # that run
@@ -29,8 +30,9 @@ PACKAGE = "pro.downwind.app"
 REPO = "dustin/dwp"
 GH = os.environ.get("DWP_GH", "gh")
 KEY = os.environ.get("DWP_PLAY_KEY", os.path.expanduser("~/.config/dwp/play-service-account.json"))
-TRACK = "internal"
-KINDS = ("phone", "wear")
+# Which Play track each bundle goes on (form-factor tracks are "<form factor>:<track>").
+TRACKS = {"phone": "internal", "wear": "wear:internal"}
+KINDS = tuple(TRACKS)
 
 
 def gh(*args):
@@ -75,18 +77,20 @@ def main():
         edits = build("androidpublisher", "v3", credentials=creds, cache_discovery=False).edits()
         edit = edits.insert(packageName=PACKAGE, body={}).execute()["id"]
         print(f"Run {run} (#{number})")
-        codes = []
+        codes = {}
         for kind in KINDS:
             print(f"  uploading {kind}-play.aab…", flush=True)
             media = MediaFileUpload(bundles[kind][0], mimetype="application/octet-stream", resumable=True)
-            codes.append(str(edits.bundles().upload(packageName=PACKAGE, editId=edit, media_body=media).execute()["versionCode"]))
-        release = {"name": f"1.0 ({number})", "versionCodes": codes}
+            codes[kind] = str(edits.bundles().upload(packageName=PACKAGE, editId=edit, media_body=media).execute()["versionCode"])
+        release = {"name": f"1.0 ({number})"}
         if a.notes:
             release["releaseNotes"] = [{"language": "en-US", "text": a.notes}]
 
         def put(status):
-            edits.tracks().update(packageName=PACKAGE, editId=edit, track=TRACK,
-                                  body={"track": TRACK, "releases": [dict(release, status=status)]}).execute()
+            for kind, track in TRACKS.items():
+                r = dict(release, status=status, versionCodes=[codes[kind]])
+                edits.tracks().update(packageName=PACKAGE, editId=edit, track=track,
+                                      body={"track": track, "releases": [r]}).execute()
 
         put("completed")
         if a.dry_run:
@@ -104,7 +108,7 @@ def main():
             edits.commit(packageName=PACKAGE, editId=edit).execute()
             print(f"  Internal testing: {release['name']} saved as a draft; roll it out in Play Console")
             return
-        print(f"  Internal testing: {release['name']} rolled out (codes {', '.join(codes)})")
+        print(f"  Internal testing: {release['name']} rolled out (phone {codes['phone']} on internal, watch {codes['wear']} on wear:internal)")
         print("Testers get it from Play within the hour.")
 
 
