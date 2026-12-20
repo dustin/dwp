@@ -17,7 +17,7 @@
 #
 # Also a nightly dwp-db-maintenance (maintenance.sql) through the server,
 # optionally a nightly dwp-db-backup (backup.*), optionally dwp-db-replicate
-# (replicate.*: ../replicate every 10 min, to the replica on aws1), and
+# (replicate.*: ../replicate --watch, to the replica on aws1), and
 # dwp-db-local, a DuckDB CLI with the file attached directly.
 { config, lib, pkgs, ... }:
 let
@@ -155,22 +155,9 @@ let
 
   tools = pkgs.callPackage ../tools.nix { inherit duckdb; };
 
-  # ../replicate, then (only when it succeeded) the time as a retained
-  # message, so aws1's home-watch can say when the replica falls behind.
-  replicate = pkgs.writeShellApplication {
-    name = "dwp-db-replicate-run";
-    runtimeInputs = [ tools pkgs.mosquitto pkgs.coreutils ];
-    text = ''
-      export DWP_DB=${lib.escapeShellArg cfg.client}
-      export DWP_REPLICA=${lib.escapeShellArg cfg.replicate.replica}
-      dwp-replicate
-      ${lib.optionalString (cfg.replicate.mqtt != null) ''
-      mosquitto_pub -h ${lib.escapeShellArg cfg.replicate.mqtt} -q 1 -r \
-        -t dwp/db/replica/ok -m "$(date +%s)" \
-        || echo "dwp-db-replicate: couldn't publish dwp/db/replica/ok" >&2
-      ''}
-    '';
-  };
+  replicateCmd = [ (lib.getExe' tools "dwp-replicate") "--watch" cfg.replicate.mqtt
+                   "--every" (toString cfg.replicate.every) ]
+    ++ lib.optionals (cfg.replicate.ok != null) [ "--ok" cfg.replicate.ok ];
 
   maintenance = pkgs.writeShellApplication {
     name = "dwp-db-maintenance";
@@ -225,18 +212,23 @@ in
       description = "Run maintenance.sql nightly at 03:30.";
     };
     replicate = {
-      enable = mkEnableOption "pushing this database to its replica (dwp's db/replicate) every `every`";
+      enable = mkEnableOption "pushing this database to its replica (dwp's db/replicate --watch): right after writes, and at least every `every` seconds";
       every = mkOption {
+        type = types.int;
+        default = 600;
+        description = "Seconds between pushes when no write is heard.";
+      };
+      mqtt = mkOption {
         type = types.str;
-        default = "10min";
-        description = "systemd time span between pushes.";
+        default = "mqtt";
+        description = "Broker the writers announce on (dwp/db/changed, dwp/publish/status).";
       };
       replica = mkOption {
         type = types.str;
         default = "${config.home.homeDirectory}/.config/duckq/replica";
         description = "DWP_REPLICA: a directory whose quack-init.sql connects to the replica (duckq's @replica).";
       };
-      mqtt = mkOption {
+      ok = mkOption {
         type = types.nullOr types.str;
         default = null;
         example = "aws1";
@@ -298,19 +290,17 @@ in
         Install.WantedBy = [ "timers.target" ];
       };
       systemd.user.services.dwp-db-replicate = lib.mkIf cfg.replicate.enable {
-        Unit.Description = "dwp database push to its replica";
+        Unit = {
+          Description = "dwp database push to its replica";
+          After = [ "dwp-db.service" ];
+        };
         Service = {
-          Type = "oneshot";
-          ExecStart = lib.getExe replicate;
+          ExecStart = lib.escapeShellArgs replicateCmd;
+          Environment = [ "DWP_DB=${cfg.client}" "DWP_REPLICA=${cfg.replicate.replica}" ];
+          Restart = "always";
+          RestartSec = 60;
         };
-      };
-      systemd.user.timers.dwp-db-replicate = lib.mkIf cfg.replicate.enable {
-        Unit.Description = "dwp database push to its replica, every ${cfg.replicate.every}";
-        Timer = {
-          OnBootSec = "5min";
-          OnUnitInactiveSec = cfg.replicate.every;
-        };
-        Install.WantedBy = [ "timers.target" ];
+        Install.WantedBy = [ "default.target" ];
       };
       systemd.user.services.dwp-db-maintenance = lib.mkIf cfg.maintenance {
         Unit.Description = "dwp database maintenance";

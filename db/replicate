@@ -3,6 +3,12 @@
 
     ./replicate            push whatever differs, then check
     ./replicate --check    only say what differs (exit 1 if anything does)
+    ./replicate --tables dws,dwlist     only look at these tables
+    ./replicate --watch mqtt --ok aws1  stay up: sync right after writes
+                           (dwp/db/changed, which dwp_publish.duckdb() sends
+                           with the tables a write touched, or a finished
+                           publish) and at least every 10 min; publish
+                           dwp/db/replica/ok on aws1 after each good one
 
 Both sides through quack: DWP_DB (default ~/.config/duckq/dwp) is the
 database, DWP_REPLICA (default ~/.config/duckq/replica, duckq's @replica)
@@ -318,20 +324,17 @@ def sync_table(t, src_fp, rep_fp, whole, apply, st, full):
             copy_rows(t, cond)
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--check", action="store_true", help="only report what differs")
-    ap.add_argument("--full", action="store_true",
-                    help="hash the replica in full too, not what it held after the last push")
-    args = ap.parse_args(argv)
-    apply = not args.check
+def sync(apply=True, full=False, only=None):
+    """One pass; only: the tables to look at (with new ones), None for all."""
     t0 = time.monotonic()
     st = load_state()
-    full = args.check or args.full or time.time() - st["verified"] > FULL_EVERY
+    full = full or time.time() - st["verified"] > FULL_EVERY
+    if full:
+        only = None
 
     src, rep = catalog(SRC), catalog(REP)
     fresh, schema_changed = schema(src, rep, apply)
-    tables = sorted(src["table"])
+    tables = sorted(t for t in src["table"] if only is None or t in only or t in fresh)
     a = fingerprints(SRC, tables)
     have = [t for t in tables if t in rep["table"] and t not in fresh]
     if full:
@@ -345,12 +348,16 @@ def main(argv=None):
     for t in list(st["buckets"]):
         if t not in src["table"]:
             del st["buckets"][t]
+    for t in list(st["tables"]):
+        if t not in src["table"]:
+            del st["tables"][t]
 
     if not apply:
         log(f"{len(todo)} of {len(tables)} tables differ" + ("; schema differs" if schema_changed else ""))
         if todo or schema_changed:
             return 1
-        st.update(verified=time.time(), tables=a)
+        st["tables"].update(a)
+        st["verified"] = time.time()
         save_state(st)
         return 0
     if todo:
@@ -362,8 +369,8 @@ def main(argv=None):
         counts = {r["t"]: r["n"] for r in run(REP, sql, rows=True)}
         bad = [t for t in todo if after[t][0] != counts.get(t)]
         if bad:
-            st["tables"] = {t: v for t, v in st["tables"].items() if t not in todo}
             for t in todo:
+                st["tables"].pop(t, None)
                 st["buckets"].pop(t, None)
             save_state(st)
             log(f"still different after the copy (a write during the run?): {', '.join(bad)}")
@@ -371,11 +378,78 @@ def main(argv=None):
         a.update(after)
     if full:
         st["verified"] = time.time()
-    st["tables"] = a
+    st["tables"].update(a)
     save_state(st)
-    log(f"replica matches: {len(tables)} tables, {len(todo)} updated, "
-        f"{'full' if full else 'database side only'}, {time.monotonic() - t0:.0f}s")
+    what = "full" if full else ("database side only" if only is None else f"only {', '.join(tables) or 'schema'}")
+    log(f"replica matches: {len(tables)} tables looked at, {len(todo)} updated, {what}, "
+        f"{time.monotonic() - t0:.0f}s")
     return 0
+
+
+def watch(mqtt, ok_host, every, settle):
+    """Sync after writes: dwp/db/changed (writers name the tables they
+    wrote, "*" for any) or a finished publish (dwp/publish/status: imports
+    and the bot's edits end with one), settle seconds after the last;
+    and at least every `every` seconds whatever is heard."""
+    sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+    import dwp_mqtt
+    last_run, pending, since = 0.0, set(), None
+    while True:
+        try:
+            with dwp_mqtt.Client(mqtt, ["dwp/db/changed", "dwp/publish/status"],
+                                 name="dwp-replicate") as c:
+                skip_retained = time.time() + 2
+                while True:
+                    now = time.time()
+                    due = last_run + every
+                    if since is not None:
+                        due = min(due, since + settle)
+                    for topic, payload in c.messages(timeout=max(1, due - now)):
+                        if time.time() < skip_retained and topic == "dwp/publish/status":
+                            continue  # the retained one, from before we started
+                        names = payload.decode(errors="replace").split()
+                        if topic != "dwp/db/changed" or not names or "*" in names:
+                            pending.add("*")
+                        else:
+                            pending.update(names)
+                        since = time.time()
+                        break
+                    now = time.time()
+                    if since is not None and now - since < settle and now < last_run + every:
+                        continue
+                    if since is None and now < last_run + every:
+                        continue
+                    only = None if (not pending or "*" in pending or now >= last_run + every) else set(pending)
+                    pending, since = set(), None
+                    try:
+                        if sync(only=only) == 0 and ok_host:
+                            try:
+                                dwp_mqtt.send(ok_host, "dwp/db/replica/ok", str(int(time.time())), retain=True)
+                            except OSError as e:
+                                log(f"couldn't publish dwp/db/replica/ok on {ok_host}: {e}")
+                    except Failed as e:
+                        log(str(e))
+                    last_run = time.time()
+        except (OSError, ConnectionError) as e:
+            log(f"mqtt {mqtt}: {e}; again in 30s")
+            time.sleep(30)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--check", action="store_true", help="only report what differs")
+    ap.add_argument("--full", action="store_true",
+                    help="hash the replica in full too, not what it held after the last push")
+    ap.add_argument("--tables", help="comma-separated: only these tables (and new ones)")
+    ap.add_argument("--watch", metavar="MQTT", help="stay up, syncing after writes heard on this broker")
+    ap.add_argument("--ok", metavar="HOST", help="with --watch: broker for dwp/db/replica/ok after each good sync")
+    ap.add_argument("--every", type=int, default=600, help="with --watch: sync at least this often (s)")
+    ap.add_argument("--settle", type=int, default=15, help="with --watch: wait for writes to stop (s)")
+    args = ap.parse_args(argv)
+    if args.watch:
+        watch(args.watch, args.ok, args.every, args.settle)
+    only = set(args.tables.split(",")) if args.tables else None
+    return sync(apply=not args.check, full=args.check or args.full, only=only)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 dependencies, so it runs anywhere python3 does. live/mqtt_weather.py has
 its own copy of the framing for the weather feed.
 
-    send(host, topic, payload, retain=False)
+    send(host, topic, payload, retain=False, timeout=30)
     with Client(host, [topic, ...]) as c:
         for topic, payload in c.messages(timeout): ...
 """
@@ -57,8 +57,8 @@ def _addr(host):
 class Client:
     """A connection subscribed to topics (QoS 0)."""
 
-    def __init__(self, host, topics=(), name="dwp"):
-        self.sock = socket.create_connection(_addr(host), timeout=KEEPALIVE / 2)
+    def __init__(self, host, topics=(), name="dwp", timeout=KEEPALIVE / 2):
+        self.sock = socket.create_connection(_addr(host), timeout=timeout)
         self.sock.sendall(_packet(0x10, _str("MQTT") + bytes([4, 0x02]) + struct.pack(">H", KEEPALIVE)
                                   + _str(f"{name}-{socket.gethostname()}-{time.time_ns()}")))
         kind, body = _next(self.sock)
@@ -106,6 +106,6 @@ class Client:
                 yield body[2:2 + n].decode(), body[2 + n + (2 if kind & 0x06 else 0):]
 
 
-def send(host, topic, payload, retain=False):
-    with Client(host) as c:
+def send(host, topic, payload, retain=False, timeout=KEEPALIVE / 2):
+    with Client(host, timeout=timeout) as c:
         c.send(topic, payload, retain)

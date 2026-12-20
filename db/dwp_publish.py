@@ -440,6 +440,7 @@ def duckdb(sql, json_out=False, cmd=None, what=None):
     note("duckdb " + (what or " ".join(sql.split())[:60]), t0)
     if r.returncode != 0 or "Error:" in r.stderr:
         die(f"duckdb failed:\n{r.stderr}")
+    changed(sql)
     if not json_out:
         return None
     out = r.stdout.strip()
@@ -449,6 +450,26 @@ def duckdb(sql, json_out=False, cmd=None, what=None):
         return last_json(out)
     except json.JSONDecodeError:
         die(f"duckdb printed something other than JSON:\n{out[:2000]}\n--- stderr:\n{r.stderr[:2000]}")
+
+
+WRITE = re.compile(
+    r"\b(?:insert\s+(?:or\s+\w+\s+)?into|update|delete\s+from|merge\s+into|truncate(?:\s+table)?"
+    r"|create\s+(?:or\s+replace\s+)?table|drop\s+table(?:\s+if\s+exists)?)"
+    r"\s+(?:\"?dwp\"?\.)?(?:\"?main\"?\.)?\"?([A-Za-z_]\w*)", re.I)
+
+
+def changed(sql):
+    """Tell the replica's push (db/replicate --watch) which tables a write
+    touched: dwp/db/changed, best effort, a 2 s try at most. Temp tables
+    and other non-tables in the list are ignored there."""
+    names = {m.group(1).lower() for m in WRITE.finditer(sql)} - {"set"}
+    if not names:
+        return
+    import dwp_mqtt
+    try:
+        dwp_mqtt.send(MQTT, "dwp/db/changed", " ".join(sorted(names)), timeout=2)
+    except (OSError, ConnectionError):
+        pass
 
 
 def queries(named, what):
