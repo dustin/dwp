@@ -120,7 +120,26 @@ order by 1, 2;
 def catalog(where):
     out = {"table": {}, "view": {}}
     for r in run(where, CATALOG, rows=True):
-        out[r["kind"]][r["name"]] = r["sql"]
+        out[r["kind"]][r["name"]] = r["sql"] or ""
+    return out
+
+
+def schema_views():
+    """name -> CREATE VIEW from schema.sql beside this script: for views
+    whose duckdb_views().sql comes back empty (some on pitrick do)."""
+    path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "schema.sql")
+    try:
+        with open(path) as f:
+            text = f.read()
+    except OSError:
+        return {}
+    text = re.sub(r"--[^\n]*", "", text)
+    out = {}
+    for st in text.split(";"):
+        m = re.match(r"\s*create\s+(?:or\s+replace\s+)?view\s+(?:main\.)?\"?(\w+)\"?",
+                     st, re.I)
+        if m:
+            out[m.group(1)] = st.strip() + ";"
     return out
 
 
@@ -153,8 +172,18 @@ def schema(src, rep, apply):
     for t in rep["table"]:
         if t not in src["table"]:
             changes.append((f"table {t} gone", f"DROP TABLE main.{ident(t)};"))
-    views = []
+    views, fallback = [], schema_views()
     for v, ddl in src["view"].items():
+        if not ddl:
+            # No DDL from the database: make it from schema.sql if the
+            # replica lacks it, and otherwise trust what's there.
+            if v in rep["view"]:
+                continue
+            ddl = fallback.get(v, "")
+            if not ddl:
+                log(f"warning: view {v}: no DDL in the database or schema.sql")
+                continue
+            src["view"][v] = ddl
         if rep["view"].get(v) != ddl:
             drop = f"DROP VIEW IF EXISTS main.{ident(v)};\n" if v in rep["view"] else ""
             views.append((f"view {v}" + (" changed" if drop else " new"), drop + ddl))
@@ -188,7 +217,7 @@ def schema(src, rep, apply):
         # the view; say which.
         have = catalog(REP)["view"]
         for v, ddl in src["view"].items():
-            if have.get(v) != ddl:
+            if v not in have or (have[v] != ddl and not ddl.lower().startswith("create or replace")):
                 log(f"warning: view {v}: still missing or different on the replica")
     return fresh, bool(changes or want_views)
 
