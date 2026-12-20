@@ -1,0 +1,97 @@
+#!/usr/bin/env python3
+"""Fit the rating's stand-in for jev from rated rounds, and check it.
+
+    nix shell nixpkgs#python3Packages.scikit-learn -c \
+      live/rating-fit rounds-backfill.jsonl [more.jsonl ...]
+
+Reads rounds (rating-backfill's output, or the --log of live/rating): the
+features of each round and jev's scores for it. Fits gradient-boosted
+trees per side (Kīhei, north shore) on standin_x(features) from
+live/rating, so the inputs match what the rating computes, and writes
+live/rating-standin.json, which live/rating reads with nothing but the
+standard library. Before that it prints how well it does when each day
+is left out of its own fit (5 folds by day), against the middle-of-the-
+caps answer the rating gave without jev: the final ratings' error per
+side and how often the recommendation matches jev's.
+"""
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+import sys
+from datetime import datetime
+
+import numpy as np
+from sklearn.ensemble import GradientBoostingRegressor
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, HERE)
+loader = importlib.machinery.SourceFileLoader("rating", os.path.join(HERE, "rating"))
+R = importlib.util.module_from_spec(importlib.util.spec_from_loader("rating", loader))
+loader.exec_module(R)
+
+SIDES = ("kihei", "ns")
+PARAMS = dict(max_depth=3, n_estimators=300, learning_rate=0.05, subsample=0.8, random_state=0)
+
+
+def fit(X, y):
+    return GradientBoostingRegressor(**PARAMS).fit(X, y)
+
+
+def export(m):
+    trees = []
+    for est in m.estimators_[:, 0]:
+        t = est.tree_
+        trees.append([t.children_left.tolist(), t.children_right.tolist(), t.feature.tolist(),
+                      t.threshold.tolist(),
+                      [round(v, 6) for v in t.value[:, 0, 0].tolist()]])
+    return {"start": float(m.init_.constant_[0][0]), "rate": m.learning_rate, "trees": trees}
+
+
+def final(r, scores):
+    now = datetime.fromisoformat(r["stamp"].replace("Z", "+00:00")).timestamp()
+    return R.rate(scores, r["caps"], r["mins"], "x", now)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("rounds", nargs="+")
+    ap.add_argument("--out", default=os.path.join(HERE, "rating-standin.json"))
+    args = ap.parse_args()
+    rows = []
+    for path in args.rounds:
+        with open(path) as f:
+            rows += [r for r in map(json.loads, f) if r.get("scores") and r.get("model") != "stand-in"]
+    X = np.array([R.standin_x(r["features"]) for r in rows])
+    Y = np.array([[r["scores"][s] for s in SIDES] for r in rows])
+    days = np.array([r["stamp"][:10] for r in rows])
+    ud = sorted(set(days))
+    print(f"{len(rows)} rounds over {len(ud)} days")
+
+    pred = np.zeros_like(Y)
+    for k in range(5):
+        te = np.isin(days, ud[k::5])
+        for j in range(len(SIDES)):
+            pred[te, j] = fit(X[~te], Y[~te, j]).predict(X[te])
+    for name, P in (("middle of the caps", None), ("stand-in, day left out", pred)):
+        err, agree = [], 0
+        for i, r in enumerate(rows):
+            p = final(r, None if P is None else dict(zip(SIDES, np.clip(P[i], 0, 4))))
+            g = final(r, r["scores"])
+            err.append([abs(p[s] - g[s]) for s in SIDES])
+            agree += p["rec"] == g["rec"]
+        err = np.array(err)
+        print(f"{name}: error kihei {err[:, 0].mean():.2f}, ns {err[:, 1].mean():.2f}; "
+              f"recommendation matches jev {agree / len(rows):.1%}")
+
+    model = {"fitted": datetime.now().isoformat(timespec="seconds"), "rounds": len(rows),
+             "inputs": X.shape[1],
+             "sides": {s: export(fit(X, Y[:, j])) for j, s in enumerate(SIDES)}}
+    with open(args.out, "w") as f:
+        json.dump(model, f, separators=(",", ":"))
+    print(f"wrote {args.out} ({os.path.getsize(args.out) // 1024} KB)")
+
+
+if __name__ == "__main__":
+    main()

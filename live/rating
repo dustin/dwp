@@ -18,8 +18,11 @@ inside --window (Hawaii time):
      sides are light, it publishes "no can" without asking anything.
   3. Asks the jev model (--jev, a clef model on dsstudio) to score each side
      0-4 from those features, then clamps each score to the caps and floors
-     worked out in step 2. Without --jev, or when it doesn't answer, each
-     score is the middle of its caps and floors and "model" is null.
+     worked out in step 2. When jev doesn't answer (dsstudio asleep, or the
+     house is down), a stand-in fitted to jev's past answers
+     (rating-standin.json, made by rating-fit) scores instead, with
+     "model": "stand-in"; without that either, each score is the middle of
+     its caps and floors and "model" is null.
 
 The payload is what the site, the bot and the displays already read:
 {stamp, rec, kihei, ns, dark?, model}.
@@ -33,6 +36,7 @@ does one round (after --warmup seconds of listening) and exits.
 
 import argparse
 import json
+from array import array
 import math
 import os
 import socket
@@ -448,6 +452,71 @@ def ask(jev, model, state, qs, timeout=120):
         return None, None
 
 
+# ---- the stand-in for jev
+
+STANDIN = os.path.join(os.path.dirname(os.path.realpath(__file__)), "rating-standin.json")
+FINISHES = ("OPPOSED", "CARRIES", "DIES", "CARRIES STRONGLY", "DOUBTFUL", "UNKNOWN")
+CLASSES = ("magic", "good", "hard", "nogo")
+MISSING = -99.0
+
+
+def standin_x(f):
+    """The stand-in's inputs from features()' dict: rating-fit and
+    standin() must agree, so both use this."""
+    def num(v):
+        return MISSING if v is None else float(v)
+
+    def station(d, keys, with_cls):
+        width = len(keys) + 2 + (len(CLASSES) if with_cls else 0)
+        if not d:
+            return [MISSING] * width + [1.0]
+        a = math.radians(d["dir"]) if d.get("dir") is not None else None
+        v = [num(d.get(k)) for k in keys]
+        v += [MISSING, MISSING] if a is None else [math.sin(a), math.cos(a)]
+        if with_cls:
+            v += [1.0 if d.get("cls") == c else 0.0 for c in CLASSES]
+        return v + [0.0]
+
+    h, m = map(int, f["time_hst"].split(":"))
+    fin = (f.get("finish") or "").split(":")[0]
+    return ([h + m / 60]
+            + station(f.get("kihei"), ("avg", "gust", "trend_1h"), True)
+            + station(f.get("wailea"), ("avg", "gust"), False)
+            + station(f.get("hookipa"), ("avg", "gust", "trend_1h"), True)
+            + [1.0 if fin == c else 0.0 for c in FINISHES])
+
+
+def load_standin(path=STANDIN):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        log(f"no stand-in ({path}): {e!r}")
+        return None
+
+
+def standin(model, feats):
+    """{side: score} from the fitted trees (gradient boosting, squared
+    error: start + rate * the sum of each tree's leaf), or None."""
+    if not model:
+        return None
+    # The trees compare float32 inputs (sklearn's), so round them the same.
+    x = list(array("f", standin_x(feats)))
+    if len(x) != model["inputs"]:
+        log(f"stand-in wants {model['inputs']} inputs, features give {len(x)}")
+        return None
+    out = {}
+    for side, m in model["sides"].items():
+        total = 0.0
+        for left, right, feat, thr, val in m["trees"]:
+            i = 0
+            while left[i] != -1:
+                i = left[i] if x[feat[i]] <= thr[i] else right[i]
+            total += val[i]
+        out[side] = min(4.0, max(0.0, m["start"] + m["rate"] * total))
+    return out
+
+
 def rec(k, n):
     """Node-RED's "Check": one clear recommendation."""
     if k < GO and n < GO:
@@ -530,6 +599,9 @@ def in_window(window, now):
     return lo <= hm < hi
 
 
+STANDIN_MODEL = [None]
+
+
 def round_once(args, weather, wq, surf=None):
     now = time.time()
     stations = wq.stations()
@@ -542,6 +614,11 @@ def round_once(args, weather, wq, surf=None):
         _, state, caps, mins, feats = out
         scores, model = ask(args.jev, args.model, state, questions(
             {"kihei": stations["kihei"]["floor"], "hookipa": stations["hookipa"]["floor"]})) if args.jev else (None, None)
+        if scores is None:
+            scores = standin(STANDIN_MODEL[0], feats)
+            if scores:
+                model = "stand-in"
+                log("stand-in: " + ", ".join(f"{k} {v:.2f}" for k, v in scores.items()))
         payload = rate(scores, caps, mins, model, now, surf.now(now) if surf else ())
         if args.log and not args.dry_run:
             keep(args.log, {"stamp": payload["stamp"], "features": feats, "caps": caps, "mins": mins,
@@ -568,6 +645,7 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="print instead of publishing")
     ap.add_argument("--log", metavar="FILE", help="append each rated round (features, jev's scores) as JSON lines")
     args = ap.parse_args(argv)
+    STANDIN_MODEL[0] = load_standin()
 
     host, _, port = args.mqtt.partition(":")
     weather = Weather(host, int(port or 1883), topics=TOPICS)

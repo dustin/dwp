@@ -13,7 +13,7 @@ let
   cfg = config.services.dwp-rating;
   src = lib.fileset.toSource {
     root = ../.;
-    fileset = lib.fileset.unions [ ./rating ./mqtt_weather.py ../web/lib/data/wind-quality.json ];
+    fileset = lib.fileset.unions [ ./rating ./rating-standin.json ./mqtt_weather.py ../web/lib/data/wind-quality.json ];
   };
   env = pkgs.writeShellApplication {
     name = "dwp-rating";
