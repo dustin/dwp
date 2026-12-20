@@ -26,55 +26,68 @@ let
   duckdb = if lib.versionAtLeast pkgs.duckdb.version "2" then pkgs.duckdb
     else pkgs.callPackage ../../nix/duckdb.nix { inherit (pkgs) duckdb; };
 
-  sessionSql = pkgs.writeText "dwp-db-session.sql" ''
-    .output /dev/null
+  sessionBase = ''
     ${builtins.readFile ./init.sql}
     SET memory_limit = '${cfg.memoryLimit}';
     SET threads = ${toString cfg.threads};
     SET temp_directory = '${cfg.dir}/.tmp';
+  '';
+  sessionSql = pkgs.writeText "dwp-db-session.sql" ''
+    .output /dev/null
+    ${sessionBase}
     ATTACH '${cfg.dir}/dwp.duckdb' AS dwp;
     USE dwp;
     .output
   '';
+  # The server's: the file is attached after, read-only unless the lease
+  # lets this host write.
+  serverSql = pkgs.writeText "dwp-db-server-session.sql" ''
+    .output /dev/null
+    ${sessionBase}
+    .output
+  '';
 
   # The lease (dwp #125): a retained dwp/db/lease on aws1's broker,
-  # {"holder": "<host>", ...}, names the one host whose server may run, so
-  # pitrick and the power outage standby never both take writes (every
-  # writer goes through its host's server). dwp-failover moves it. With no
-  # lease published yet, any server runs. If the broker can't be reached,
-  # the last lease this host saw decides. While serving, a watcher stops
-  # the server the moment the lease names another host; the service
-  # manager's restarts then wait here until it comes back.
+  # {"holder": "<host>", "frozen": bool, "to": "<host>"}, says who may
+  # write, so pitrick and the power outage standby never both do (every
+  # writer goes through its host's server). This host's server attaches
+  # the file read-write only when it holds an unfrozen lease, or when a
+  # frozen lease is being handed to it (dwp-failover filling it); otherwise
+  # read-only, so reads (and the failover's checks) still work. With no
+  # lease published yet, read-write. If the broker can't be reached, the
+  # last lease this host saw decides. While serving, a watcher restarts
+  # the server whenever the lease changes what it should be.
   leaseCheck = ''
     me=${lib.escapeShellArg cfg.lease.host}
     lease_broker=${lib.escapeShellArg cfg.lease.mqtt}
     seen="''${XDG_STATE_HOME:-$HOME/.local/state}/dwp-db/lease"
     mkdir -p "$(dirname "$seen")"
+    # rw or ro for a lease message ("" or "null": none published).
+    lease_mode() {
+      jq -r --arg me "$me" '
+        if . == null then "rw"
+        elif (.holder == $me and (.frozen | not)) or (.frozen and .to == $me) then "rw"
+        else "ro" end' <<< "''${1:-null}" 2>/dev/null || echo ro
+    }
     # 0: the retained lease; 27: connected, none published within 10 s;
     # anything else: the broker can't be reached.
     rc=0
     msg=$(mosquitto_sub -h "$lease_broker" -t dwp/db/lease -C 1 -W 10 2>/dev/null) || rc=$?
     if [ "$rc" = 0 ] || [ "$rc" = 27 ]; then
-      holder=$(jq -r '.holder // empty' <<< "''${msg:-null}" 2>/dev/null || true)
-      printf '%s\n' "$holder" > "$seen"
+      printf '%s\n' "''${msg:-null}" > "$seen"
     else
-      holder=$(cat "$seen" 2>/dev/null || true)
-      echo "dwp-db: lease broker $lease_broker unreachable; last lease seen: ''${holder:-none}" >&2
+      msg=$(cat "$seen" 2>/dev/null || echo null)
+      echo "dwp-db: lease broker $lease_broker unreachable; using the last lease seen: $msg" >&2
     fi
-    if [ -n "$holder" ] && [ "$holder" != "$me" ]; then
-      echo "dwp-db: the lease is $holder's, not $me's; not serving" >&2
-      sleep 60  # the restart loop checks again
-      exit 1
-    fi
+    mode=$(lease_mode "$msg")
+    echo "dwp-db: lease $msg: serving $mode" >&2
     self=$$
     (
       while sleep 5 && kill -0 "$self" 2>/dev/null; do
-        mosquitto_sub -h "$lease_broker" -t dwp/db/lease 2>/dev/null | while read -r msg; do
-          h=$(jq -r '.holder // empty' <<< "$msg" 2>/dev/null || true)
-          [ -n "$h" ] || continue
-          printf '%s\n' "$h" > "$seen"
-          if [ "$h" != "$me" ]; then
-            echo "dwp-db: the lease moved to $h; stopping" >&2
+        mosquitto_sub -h "$lease_broker" -t dwp/db/lease 2>/dev/null | while read -r m; do
+          printf '%s\n' "$m" > "$seen"
+          if [ "$(lease_mode "$m")" != "$mode" ]; then
+            echo "dwp-db: lease now $m; restarting to serve $(lease_mode "$m")" >&2
             kill "$self" 2>/dev/null || true
             exit 0
           fi
@@ -89,6 +102,7 @@ let
     text = ''
       dir=${lib.escapeShellArg cfg.dir}
       token_file=${lib.escapeShellArg cfg.tokenFile}
+      mode=rw
       ${lib.optionalString (cfg.lease.mqtt != null) leaseCheck}
 
       # A replica starts empty (ATTACH creates the file) and its first
@@ -117,7 +131,9 @@ let
       # that never ends. .bail around quack_serve so a failure exits (and
       # the service manager restarts it) instead of idling unserved.
       exec duckdb < <(
-        printf '.read %s\n' ${sessionSql}
+        printf '.read %s\n' ${serverSql}
+        if [ "$mode" = ro ]; then ro=" (READ_ONLY)"; else ro=""; fi
+        printf ".output /dev/null\nATTACH '%s/dwp.duckdb' AS dwp%s;\nUSE dwp;\n.output\n" "$dir" "$ro"
         printf '.bail on\nINSTALL quack; LOAD quack;\n'
         printf "CALL quack_serve('%s', token = '%s');\n.bail off\n" \
           ${lib.escapeShellArg cfg.listen} "$token"
