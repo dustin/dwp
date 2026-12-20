@@ -566,8 +566,11 @@ public struct LiveBody: Codable, Sendable {
     public var near: Double?
     /// No new points: still recording (nil: left out).
     public var alive: LiveAlive?
+    /// Whether the run is a downwind (nil: left out, a downwind). Only
+    /// downwinds get an automatic went.
+    public var downwind: Bool?
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive, downwind }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -583,11 +586,14 @@ public struct LiveBody: Codable, Sendable {
         try c.encode(destination, forKey: .destination)
         try c.encodeIfPresent(near, forKey: .near)
         try c.encodeIfPresent(alive, forKey: .alive)
+        try c.encodeIfPresent(downwind, forKey: .downwind)
     }
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
                 messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
-                destination: Destination? = nil, near: Double? = nil, alive: LiveAlive? = nil) {
+                destination: Destination? = nil, near: Double? = nil, alive: LiveAlive? = nil,
+                downwind: Bool? = nil) {
+        self.downwind = downwind
         self.near = near
         self.alive = alive
         self.foil = foil

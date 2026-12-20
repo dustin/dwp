@@ -464,6 +464,8 @@ data class LiveBody(
     val destination: Destination? = null,
     /** Asks for riders nearby in the reply (Nearby): the newest point time from earlier replies; null: not asked. */
     val near: Double? = null,
+    /** Whether the run is a downwind (null: yes). Only downwinds get an automatic went. */
+    val downwind: Boolean? = null,
 )
 
 object Live {
@@ -474,7 +476,8 @@ object Live {
 
     fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean, near: Double? = null) =
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
-            foil = h.foil, board = h.board, destination = h.destination, near = near)
+            foil = h.foil, board = h.board, destination = h.destination, near = near,
+            downwind = h.downwind)
 
     /**
      * The points after `after` (the server's `last`), oldest first, at most

@@ -142,7 +142,8 @@ final class LiveSender: ObservableObject {
         let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
                             started: rec.header.started, points: points, ended: ended && !more, messages: said,
                             foil: rec.header.foil, board: rec.header.board, destination: rec.header.destination,
-                            near: ended ? nil : Nearby.shared.ask, alive: alive)
+                            near: ended ? nil : Nearby.shared.ask, alive: alive,
+                            downwind: rec.header.downwind)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }

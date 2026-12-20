@@ -30,7 +30,15 @@ batchOf :: Text -> Device -> [LivePoint] -> Extras -> Maybe Escort -> Bool -> [Q
 batchOf sid who points extras escort ended msgs =
   LiveBatch
     { session = sid, device = who, spot = Just "maliko", started = sec 1000
-    , points, messages = msgs, extras, escort, ended, near = Nothing, alive = Nothing }
+    , points, messages = msgs, extras, escort, ended, near = Nothing, alive = Nothing, downwind = Nothing }
+
+-- | A SUP outing (not a downwind): built whole, as 'batchOf' says.
+sup :: LiveBatch
+sup =
+  LiveBatch
+    { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
+    , points = [pointAt 1000 20.9, pointAt 1700 20.9], messages = [], extras = noExtras, escort = Nothing
+    , ended = False, near = Nothing, alive = Nothing, downwind = Just False }
 
 -- | Apply batches in turn, as walter unless the batch says another
 -- device; the feed and each batch's edges.
@@ -115,6 +123,10 @@ spec = do
         map (.kind) (fst (due (later active (sec 1800)) f')) `shouldBe` [WentDue]
         map (.kind) (fst (due (later active (sec 1800)) (markWent "s1" 7 f'))) `shouldBe` []
 
+  it "gives no went to a run that isn't a downwind" do
+    given (run [(walter, sec 1700, sup)]) \(f, _) ->
+      map (.kind) (fst (due (later active (sec 1700)) f)) `shouldBe` [WentQuiet]
+
   it "takes what's pending once, and forgets old sessions" do
     given (run [(walter, sec 1000, batch "s1" [1000, 1010] False [m])]) \(f, _) -> do
       given (take_ f) \(taken, f') -> do
@@ -136,7 +148,7 @@ spec = do
     noFix =
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000, points = [], messages = []
-        , extras = noExtras, escort = Nothing, ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)) }
+        , extras = noExtras, escort = Nothing, ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing }
     dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2))))
     lastOf = listToMaybe . reverse
     given x k = k x

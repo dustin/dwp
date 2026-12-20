@@ -139,6 +139,7 @@ data Session = Session
   , points      :: Map Timestamp Arrived
   , messages    :: Map Text Message
   , alive       :: Maybe Alive -- ^ the latest word from the app with no new fix
+  , downwind    :: Maybe Bool -- ^ what the app said the run is; Nothing: a downwind, as before
   }
   deriving stock (Eq, Show)
 
@@ -224,6 +225,7 @@ apply rider replay now b feed = case M.lookup b.session feed.sessions of
           , points
           , messages = M.union base.messages new
           , alive = newest b.alive base.alive
+          , downwind = b.downwind <|> base.downwind
           }
       edge k = Edge k b.session (isJust ses.escort)
       edges =
@@ -246,17 +248,18 @@ fresh rider replay b =
   Session
     { id = b.session, device = b.device, rider, spot = b.spot, started = b.started, last = Nothing, ended = Nothing
     , went = Nothing, replay, foil = Nothing, board = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
-    , escort = Nothing, points = M.empty, messages = M.empty, alive = Nothing }
+    , escort = Nothing, points = M.empty, messages = M.empty, alive = Nothing, downwind = Nothing }
 
--- | The conditions true of the state, found on each tick: a run that has
--- gone on long enough at a spot for its went (until it has one), and a
+-- | The conditions true of the state, found on each tick: a downwind run
+-- that has gone on long enough at a spot for its went (until it has one;
+-- went counts downwinds only, Dustin 2026-12-19), and a
 -- run gone quiet (once, until it speaks again).
 due :: Timestamp -> Feed -> ([Edge], Feed)
 due now feed = (wents <> quiets, feed {quiet = S.union feed.quiet (S.fromList (map (.session) quiets))})
   where
     runs = filter (isNothing . (.escort)) (M.elems feed.sessions)
     wents =
-      [ Edge WentDue s.id False | s <- runs, isNothing s.went, isNothing s.replay, isJust s.spot
+      [ Edge WentDue s.id False | s <- runs, isNothing s.went, isNothing s.replay, isJust s.spot, s.downwind /= Just False
       , elapsed s.started (fromMaybe (Timestamp 0) s.last) >= wentAfter ]
     quiets =
       [ Edge WentQuiet s.id False | s <- runs, isNothing s.ended, Just l <- [heard s]
@@ -270,7 +273,7 @@ markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
         { id = s.id, device = s.device, rider = s.rider, spot = s.spot, started = s.started, last = s.last
         , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board
         , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
-        , points = s.points, messages = s.messages, alive = s.alive }
+        , points = s.points, messages = s.messages, alive = s.alive, downwind = s.downwind }
 
 -- | Forget sessions nobody has heard from for 'liveKeep'.
 prune :: Timestamp -> Feed -> Feed
