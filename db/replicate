@@ -4,6 +4,10 @@
     ./replicate            push whatever differs, then check
     ./replicate --check    only say what differs (exit 1 if anything does)
     ./replicate --tables dws,dwlist     only look at these tables
+    ./replicate --pull     the replica's side reads the database's side
+                           (dwp-failover filling the new holder from aws1)
+                           A read-only database (dwp-db on a host without the
+                           lease) isn't pushed (exit 3) unless --from-readonly.
     ./replicate --watch mqtt --ok aws1  stay up: sync right after writes
                            (dwp/db/changed, which dwp_publish.duckdb() sends
                            with the tables a write touched, or a finished
@@ -114,10 +118,13 @@ def ident(s):
     return '"' + s.replace('"', '""') + '"'
 
 
-def replica_attach():
-    """The replica's URI and token, from its quack-init.sql, for the
-    database's server to ATTACH it."""
-    with open(os.path.join(REP, "quack-init.sql")) as f:
+PULL = [False]  # --pull: the replica's side's server does the inserts
+
+
+def replica_attach(where=None):
+    """A side's URI, token and catalog, from its quack-init.sql, for the
+    other side's server to ATTACH it (the replica's, unless where)."""
+    with open(os.path.join(where or REP, "quack-init.sql")) as f:
         init = f.read()
     m = re.search(r"ATTACH '(quack:[^']+)' AS \w+ \(TOKEN '([^']*)'\)", init)
     if not m or not m.group(2):
@@ -275,15 +282,30 @@ def schema(src, rep, apply):
 
 
 def copy_rows(t, where_sql=""):
-    uri, token, cat = replica_attach()
-    try:
-        run(SRC, f"""
+    if PULL[0]:
+        # The replica's side's server attaches the database's side and
+        # reads from it, for a host filling itself (dwp-failover).
+        uri, token, cat = replica_attach(SRC)
+        sql = f"""
+INSTALL quack; LOAD quack;
+DETACH DATABASE IF EXISTS {ALIAS}_src;
+ATTACH {q(uri)} AS {ALIAS}_src (TOKEN {q(token)});
+INSERT INTO main.{ident(t)} SELECT * FROM {ALIAS}_src.{ident(cat)}.main.{ident(t)} x {where_sql};
+DETACH {ALIAS}_src;
+"""
+        where = REP
+    else:
+        uri, token, cat = replica_attach()
+        sql = f"""
 INSTALL quack; LOAD quack;
 DETACH DATABASE IF EXISTS {ALIAS};
 ATTACH {q(uri)} AS {ALIAS} (TOKEN {q(token)});
 INSERT INTO {ALIAS}.{ident(cat)}.main.{ident(t)} SELECT * FROM main.{ident(t)} x {where_sql};
 DETACH {ALIAS};
-""")
+"""
+        where = SRC
+    try:
+        run(where, sql)
     except Failed as e:
         raise Failed(str(e).replace(token, "<token>")) from None
 
@@ -324,9 +346,19 @@ def sync_table(t, src_fp, rep_fp, whole, apply, st, full):
             copy_rows(t, cond)
 
 
-def sync(apply=True, full=False, only=None):
+def readonly(where):
+    rows = run(where, "select readonly from duckdb_databases() where database_name = current_database();", rows=True)
+    return bool(rows and rows[0]["readonly"])
+
+
+def sync(apply=True, full=False, only=None, from_readonly=False):
     """One pass; only: the tables to look at (with new ones), None for all."""
     t0 = time.monotonic()
+    if apply and not from_readonly and readonly(SRC):
+        # This host doesn't hold the lease (dwp-db serves read-only): its
+        # copy may be behind the holder's, which pushes instead.
+        log("the database is read-only here (not the lease holder); not pushing")
+        return 3
     st = load_state()
     full = full or time.time() - st["verified"] > FULL_EVERY
     if full:
@@ -441,6 +473,10 @@ def main(argv=None):
     ap.add_argument("--full", action="store_true",
                     help="hash the replica in full too, not what it held after the last push")
     ap.add_argument("--tables", help="comma-separated: only these tables (and new ones)")
+    ap.add_argument("--pull", action="store_true",
+                    help="the replica's side's server reads the database's side (a host filling itself)")
+    ap.add_argument("--from-readonly", action="store_true",
+                    help="push even though the database's side is read-only (dwp-failover's last sync)")
     ap.add_argument("--watch", metavar="MQTT", help="stay up, syncing after writes heard on this broker")
     ap.add_argument("--ok", metavar="HOST", help="with --watch: broker for dwp/db/replica/ok after each good sync")
     ap.add_argument("--every", type=int, default=600, help="with --watch: sync at least this often (s)")
@@ -448,8 +484,10 @@ def main(argv=None):
     args = ap.parse_args(argv)
     if args.watch:
         watch(args.watch, args.ok, args.every, args.settle)
+    PULL[0] = args.pull
     only = set(args.tables.split(",")) if args.tables else None
-    return sync(apply=not args.check, full=args.check or args.full, only=only)
+    return sync(apply=not args.check, full=args.check or args.full, only=only,
+                from_readonly=args.from_readonly)
 
 
 if __name__ == "__main__":
