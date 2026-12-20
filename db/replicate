@@ -39,6 +39,11 @@ HOME = os.path.expanduser("~")
 SRC = os.environ.get("DWP_DB", f"{HOME}/.config/duckq/dwp")
 REP = os.environ.get("DWP_REPLICA", f"{HOME}/.config/duckq/replica")
 ALIAS = "dwp_replica"
+# A row's hash, the same on both servers: DuckDB's hash() isn't (pitrick is
+# ARM, aws1 x86, and every bucket differed), so md5 of the row as text,
+# with timestamps as text in UTC (TZ below) whatever each server's zone.
+RH = "md5_number_lower(x::varchar)"
+TZ = "SET TimeZone = 'UTC';\n"
 ROWS_PER_BUCKET = 2000
 MAX_BUCKETS = 8192
 
@@ -75,7 +80,7 @@ def last_json(out):
 def run(where, sql, rows=False):
     """sql on where's server (SRC or REP); with rows, the last result's rows."""
     args = ["duckdb", "-bail", "--init", "quack-init.sql"] + (["-json"] if rows else [])
-    r = subprocess.run(args, cwd=where, input=sql, capture_output=True, text=True)
+    r = subprocess.run(args, cwd=where, input=TZ + sql, capture_output=True, text=True)
     err = re.sub(r"\x1b\[[0-9;]*m", "", r.stderr)
     if r.returncode != 0 or "Error" in err:
         r.stderr = err
@@ -147,14 +152,14 @@ def fingerprints(where, tables):
     if not tables:
         return {}
     sql = "\nunion all\n".join(
-        f"select {q(t)} as t, count(*) as n, coalesce(sum(hash(x)::hugeint), 0)::varchar as h "
+        f"select {q(t)} as t, count(*) as n, coalesce(sum({RH}::hugeint), 0)::varchar as h "
         f"from main.{ident(t)} x" for t in sorted(tables)) + ";"
     return {r["t"]: (r["n"], r["h"]) for r in run(where, sql, rows=True)}
 
 
 def buckets(where, t, n):
-    sql = (f"select (hash(x) % {n})::bigint as b, count(*) as c, "
-           f"sum(hash(x)::hugeint)::varchar as h from main.{ident(t)} x group by all;")
+    sql = (f"select ({RH} % {n})::bigint as b, count(*) as c, "
+           f"sum({RH}::hugeint)::varchar as h from main.{ident(t)} x group by all;")
     return {r["b"]: (r["c"], r["h"]) for r in run(where, sql, rows=True)}
 
 
@@ -172,7 +177,7 @@ def schema(src, rep, apply):
     for t in rep["table"]:
         if t not in src["table"]:
             changes.append((f"table {t} gone", f"DROP TABLE main.{ident(t)};"))
-    views, fallback = [], schema_views()
+    views, fallback, from_schema = [], schema_views(), set()
     for v, ddl in src["view"].items():
         if not ddl:
             # No DDL from the database: make it from schema.sql if the
@@ -184,6 +189,7 @@ def schema(src, rep, apply):
                 log(f"warning: view {v}: no DDL in the database or schema.sql")
                 continue
             src["view"][v] = ddl
+            from_schema.add(v)
         if rep["view"].get(v) != ddl:
             drop = f"DROP VIEW IF EXISTS main.{ident(v)};\n" if v in rep["view"] else ""
             views.append((f"view {v}" + (" changed" if drop else " new"), drop + ddl))
@@ -217,7 +223,7 @@ def schema(src, rep, apply):
         # the view; say which.
         have = catalog(REP)["view"]
         for v, ddl in src["view"].items():
-            if v not in have or (have[v] != ddl and not ddl.lower().startswith("create or replace")):
+            if v not in have or (v not in from_schema and have[v] != ddl):
                 log(f"warning: view {v}: still missing or different on the replica")
     return fresh, bool(changes or want_views)
 
@@ -261,7 +267,7 @@ def sync_table(t, src_fp, rep_fp, whole, apply):
         f"(replica {rep_fp[0]}, database {n_src})")
     if apply:
         keys = ", ".join(str(k) for k in diff)
-        cond = f"where (hash(x) % {n})::bigint in ({keys})"
+        cond = f"where ({RH} % {n})::bigint in ({keys})"
         run(REP, f"DELETE FROM main.{ident(t)} x {cond};")
         if rows:
             copy_rows(t, cond)
