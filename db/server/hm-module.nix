@@ -337,7 +337,9 @@ in
         assertion = cfg.lease.mqtt == null || cfg.lease.host != "";
         message = "services.dwp-db.lease.host must name this host when lease.mqtt is set";
       }]; }
-    { home.packages = [ maintenance local ] ++ lib.optional cfg.backup.enable backup; }
+    { home.packages = [ maintenance local ] ++ lib.optional cfg.backup.enable backup
+        # dwp-failover (../failover), for hosts that take turns holding it.
+        ++ lib.optional (cfg.lease.mqtt != null) tools; }
 
     (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
       systemd.user.services.dwp-db = {
