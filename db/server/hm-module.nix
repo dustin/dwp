@@ -37,12 +37,59 @@ let
     .output
   '';
 
+  # The lease (dwp #125): a retained dwp/db/lease on aws1's broker,
+  # {"holder": "<host>", ...}, names the one host whose server may run, so
+  # pitrick and the power outage standby never both take writes (every
+  # writer goes through its host's server). dwp-failover moves it. With no
+  # lease published yet, any server runs. If the broker can't be reached,
+  # the last lease this host saw decides. While serving, a watcher stops
+  # the server the moment the lease names another host; the service
+  # manager's restarts then wait here until it comes back.
+  leaseCheck = ''
+    me=${lib.escapeShellArg cfg.lease.host}
+    lease_broker=${lib.escapeShellArg cfg.lease.mqtt}
+    seen="''${XDG_STATE_HOME:-$HOME/.local/state}/dwp-db/lease"
+    mkdir -p "$(dirname "$seen")"
+    # 0: the retained lease; 27: connected, none published within 10 s;
+    # anything else: the broker can't be reached.
+    rc=0
+    msg=$(mosquitto_sub -h "$lease_broker" -t dwp/db/lease -C 1 -W 10 2>/dev/null) || rc=$?
+    if [ "$rc" = 0 ] || [ "$rc" = 27 ]; then
+      holder=$(jq -r '.holder // empty' <<< "''${msg:-null}" 2>/dev/null || true)
+      printf '%s\n' "$holder" > "$seen"
+    else
+      holder=$(cat "$seen" 2>/dev/null || true)
+      echo "dwp-db: lease broker $lease_broker unreachable; last lease seen: ''${holder:-none}" >&2
+    fi
+    if [ -n "$holder" ] && [ "$holder" != "$me" ]; then
+      echo "dwp-db: the lease is $holder's, not $me's; not serving" >&2
+      sleep 60  # the restart loop checks again
+      exit 1
+    fi
+    self=$$
+    (
+      while sleep 5 && kill -0 "$self" 2>/dev/null; do
+        mosquitto_sub -h "$lease_broker" -t dwp/db/lease 2>/dev/null | while read -r msg; do
+          h=$(jq -r '.holder // empty' <<< "$msg" 2>/dev/null || true)
+          [ -n "$h" ] || continue
+          printf '%s\n' "$h" > "$seen"
+          if [ "$h" != "$me" ]; then
+            echo "dwp-db: the lease moved to $h; stopping" >&2
+            kill "$self" 2>/dev/null || true
+            exit 0
+          fi
+        done
+      done
+    ) &
+  '';
+
   server = pkgs.writeShellApplication {
     name = "dwp-db-server";
-    runtimeInputs = [ duckdb pkgs.coreutils ];
+    runtimeInputs = [ duckdb pkgs.coreutils pkgs.mosquitto pkgs.jq ];
     text = ''
       dir=${lib.escapeShellArg cfg.dir}
       token_file=${lib.escapeShellArg cfg.tokenFile}
+      ${lib.optionalString (cfg.lease.mqtt != null) leaseCheck}
 
       # A replica starts empty (ATTACH creates the file) and its first
       # sync fills it; the real database must already be there.
@@ -211,6 +258,20 @@ in
       default = true;
       description = "Run maintenance.sql nightly at 03:30.";
     };
+    lease = {
+      mqtt = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "100.119.138.16";
+        description = "Broker holding the retained dwp/db/lease (aws1's); null: serve without checking.";
+      };
+      host = mkOption {
+        type = types.str;
+        default = "";
+        example = "pitrick";
+        description = "This host's name in the lease.";
+      };
+    };
     replicate = {
       enable = mkEnableOption "pushing this database to its replica (dwp's db/replicate --watch): right after writes, and at least every `every` seconds";
       every = mkOption {
@@ -256,6 +317,10 @@ in
   };
 
   config = lib.mkIf cfg.enable (lib.mkMerge [
+    { assertions = [{
+        assertion = cfg.lease.mqtt == null || cfg.lease.host != "";
+        message = "services.dwp-db.lease.host must name this host when lease.mqtt is set";
+      }]; }
     { home.packages = [ maintenance local ] ++ lib.optional cfg.backup.enable backup; }
 
     (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
