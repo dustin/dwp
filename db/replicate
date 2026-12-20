@@ -24,6 +24,10 @@ anywhere that has both; the heavy part runs on the servers.
   3. Every table's fingerprint again: exits 1 if any still differs (a
      write that landed mid-run; the next run gets it).
 
+What the replica held after the last good push is remembered
+(DWP_REPLICATE_STATE), so a routine run only hashes the database; the
+replica is hashed in full once a day, and on --check or --full.
+
 The replica only ever takes writes from here, so nothing on it is lost
 by replacing it.
 """
@@ -38,6 +42,13 @@ import time
 HOME = os.path.expanduser("~")
 SRC = os.environ.get("DWP_DB", f"{HOME}/.config/duckq/dwp")
 REP = os.environ.get("DWP_REPLICA", f"{HOME}/.config/duckq/replica")
+# What the replica held after the last good push (only this writes it), so
+# a routine run hashes only the database's side; aws1 (one thread) takes
+# about a minute to hash everything. Both sides are hashed in full when
+# this is missing or a day old, and on --check or --full.
+STATE = os.environ.get("DWP_REPLICATE_STATE",
+                       f"{HOME}/.local/state/dwp-replicate/replica.json")
+FULL_EVERY = 86400
 ALIAS = "dwp_replica"
 # A row's hash, the same on both servers: DuckDB's hash() isn't (pitrick is
 # ARM, aws1 x86, and every bucket differed), so md5 of the row as text,
@@ -157,6 +168,35 @@ def fingerprints(where, tables):
     return {r["t"]: (r["n"], r["h"]) for r in run(where, sql, rows=True)}
 
 
+def bucket_count(rows):
+    """A power of two near rows / ROWS_PER_BUCKET, so it stays put (and
+    the remembered buckets stay usable) while a table grows."""
+    n = max(1, rows // ROWS_PER_BUCKET)
+    return min(MAX_BUCKETS, 1 << (n.bit_length() - 1))
+
+
+def load_state():
+    try:
+        with open(STATE) as f:
+            st = json.load(f)
+        st["tables"] = {t: tuple(v) for t, v in st.get("tables", {}).items()}
+        st["buckets"] = {t: {"n": v["n"], "b": {int(k): tuple(x) for k, x in v["b"].items()}}
+                         for t, v in st.get("buckets", {}).items()}
+        return st
+    except (OSError, ValueError, KeyError):
+        return {"verified": 0, "tables": {}, "buckets": {}}
+
+
+def save_state(st):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump({"verified": st["verified"], "tables": st["tables"],
+                   "buckets": {t: {"n": v["n"], "b": {str(k): x for k, x in v["b"].items()}}
+                               for t, v in st["buckets"].items()}}, f)
+    os.replace(tmp, STATE)
+
+
 def buckets(where, t, n):
     sql = (f"select ({RH} % {n})::bigint as b, count(*) as c, "
            f"sum({RH}::hugeint)::varchar as h from main.{ident(t)} x group by all;")
@@ -242,9 +282,10 @@ DETACH {ALIAS};
         raise Failed(str(e).replace(token, "<token>")) from None
 
 
-def sync_table(t, src_fp, rep_fp, whole, apply):
+def sync_table(t, src_fp, rep_fp, whole, apply, st, full):
     n_src = src_fp[0]
     if whole or rep_fp is None or rep_fp[0] == 0:
+        st["buckets"].pop(t, None)
         log(f"{t}: copying all {n_src} rows")
         if apply:
             if rep_fp and rep_fp[0]:
@@ -252,11 +293,15 @@ def sync_table(t, src_fp, rep_fp, whole, apply):
             if n_src:
                 copy_rows(t)
         return
-    n = max(1, min(MAX_BUCKETS, max(n_src, rep_fp[0]) // ROWS_PER_BUCKET))
-    a, b = buckets(SRC, t, n), buckets(REP, t, n)
+    n = bucket_count(max(n_src, rep_fp[0]))
+    a = buckets(SRC, t, n)
+    known = st["buckets"].get(t)
+    b = known["b"] if known and known["n"] == n and not full else buckets(REP, t, n)
+    st["buckets"][t] = {"n": n, "b": a}
     diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
     rows = sum(a.get(k, (0, 0))[0] for k in diff)
     if len(diff) * 2 > n:
+        st["buckets"].pop(t, None)
         log(f"{t}: {len(diff)} of {n} buckets differ; replacing all {n_src} rows")
         if apply:
             run(REP, f"DELETE FROM main.{ident(t)};")
@@ -276,29 +321,60 @@ def sync_table(t, src_fp, rep_fp, whole, apply):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--check", action="store_true", help="only report what differs")
+    ap.add_argument("--full", action="store_true",
+                    help="hash the replica in full too, not what it held after the last push")
     args = ap.parse_args(argv)
     apply = not args.check
     t0 = time.monotonic()
+    st = load_state()
+    full = args.check or args.full or time.time() - st["verified"] > FULL_EVERY
 
     src, rep = catalog(SRC), catalog(REP)
     fresh, schema_changed = schema(src, rep, apply)
     tables = sorted(src["table"])
     a = fingerprints(SRC, tables)
-    b = fingerprints(REP, [t for t in tables if t in rep["table"] and t not in fresh])
+    have = [t for t in tables if t in rep["table"] and t not in fresh]
+    if full:
+        b = fingerprints(REP, have)
+    else:
+        b = {t: st["tables"][t] for t in have if t in st["tables"]}
+        b.update(fingerprints(REP, [t for t in have if t not in st["tables"]]))
     todo = [t for t in tables if t in fresh or a[t] != b.get(t)]
     for t in todo:
-        sync_table(t, a[t], b.get(t), t in fresh, apply)
+        sync_table(t, a[t], b.get(t), t in fresh, apply, st, full)
+    for t in list(st["buckets"]):
+        if t not in src["table"]:
+            del st["buckets"][t]
 
     if not apply:
         log(f"{len(todo)} of {len(tables)} tables differ" + ("; schema differs" if schema_changed else ""))
-        return 1 if todo or schema_changed else 0
+        if todo or schema_changed:
+            return 1
+        st.update(verified=time.time(), tables=a)
+        save_state(st)
+        return 0
     if todo:
-        a, b = fingerprints(SRC, todo), fingerprints(REP, todo)
-        bad = [t for t in todo if a[t] != b.get(t)]
+        # Counts only (hashing big tables again on aws1 is what this
+        # avoids); the daily full pass compares hashes.
+        sql = "\nunion all\n".join(f"select {q(t)} as t, count(*) as n from main.{ident(t)}"
+                                    for t in todo) + ";"
+        after = fingerprints(SRC, todo)
+        counts = {r["t"]: r["n"] for r in run(REP, sql, rows=True)}
+        bad = [t for t in todo if after[t][0] != counts.get(t)]
         if bad:
+            st["tables"] = {t: v for t, v in st["tables"].items() if t not in todo}
+            for t in todo:
+                st["buckets"].pop(t, None)
+            save_state(st)
             log(f"still different after the copy (a write during the run?): {', '.join(bad)}")
             return 1
-    log(f"replica matches: {len(tables)} tables, {len(todo)} updated, {time.monotonic() - t0:.0f}s")
+        a.update(after)
+    if full:
+        st["verified"] = time.time()
+    st["tables"] = a
+    save_state(st)
+    log(f"replica matches: {len(tables)} tables, {len(todo)} updated, "
+        f"{'full' if full else 'database side only'}, {time.monotonic() - t0:.0f}s")
     return 0
 
 
