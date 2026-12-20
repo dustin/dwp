@@ -1,5 +1,5 @@
 # The database tools that work from any host (cam-ingest, forecast-ingest,
-# wind-ingest, publish, publishd, update-buoys),
+# wind-ingest, publish, publishd, replicate, update-buoys),
 # with what they need on PATH (python3, DuckDB 2.0, rclone, curl, nc), so a service on
 # any host can run them without a checkout. They still find the database the
 # usual way: DWP_DB (default ~/.config/duckq/dwp, which nixos-configs' duckq
@@ -16,6 +16,7 @@ stdenvNoCC.mkDerivation {
     root = ./.;
     fileset = lib.fileset.unions [
       ./cam-ingest ./forecast-ingest ./wind-ingest ./run-events-sync ./publish ./publishd ./dwp_publish.py ./dwp_mqtt.py
+      ./replicate ./schema.sql
       ./export-lists.sql
       ./update-buoys ./swell/collect ./swell/update.sql ./swell/stdmet.sql ./swell/recent-export.sql
       ./cams/cams.py
@@ -26,7 +27,7 @@ stdenvNoCC.mkDerivation {
     share=$out/share/dwp-db
     mkdir -p $share $out/bin
     cp -r . $share/
-    for t in cam-ingest forecast-ingest wind-ingest run-events-sync publish publishd; do
+    for t in cam-ingest forecast-ingest wind-ingest run-events-sync publish publishd replicate; do
       makeWrapper ${python3}/bin/python3 $out/bin/dwp-$t \
         --add-flags $share/$t \
         --prefix PATH : ${lib.makeBinPath [ duckdb rclone ]} \
