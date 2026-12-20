@@ -92,7 +92,7 @@ CI builds signed app bundles on every push to main (artifact
 `downwind-pro-play`). To put the newest green one on the testing tracks:
 
 ```sh
-nix run ./apps/android#play-release                          # phone + watch, rolled out to testers
+nix run ./apps/android#play-release                          # phone + watch, one Internal testing release
 nix run ./apps/android#play-release -- --notes "What's new"   # with notes testers see
 nix run ./apps/android#play-release -- --dry-run              # upload and check only
 ```
