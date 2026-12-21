@@ -77,8 +77,19 @@ def segments(src, n, get):
         src = urllib.parse.urljoin(src, sub[-1])
         playlist = get(src).decode()
     lines = playlist.splitlines()
-    return [(float(re.match(r"#EXTINF:([\d.]+)", lines[i]).group(1)), urllib.parse.urljoin(src, lines[i + 1]))
+    segs = [(duration(lines[i]), urllib.parse.urljoin(src, lines[i + 1]))
             for i in range(len(lines) - 1) if lines[i].startswith("#EXTINF")][-n:]
+    if not segs:
+        raise OSError(f"no segments in {src}")
+    return segs
+
+
+def duration(extinf):
+    """The seconds in an #EXTINF line; a clear error for a malformed one."""
+    m = re.match(r"#EXTINF:\s*(\d+(?:\.\d*)?)", extinf)
+    if not m:
+        raise ValueError(f"bad HLS segment line {extinf!r}")
+    return float(m.group(1))
 
 
 def join(segs, get):
