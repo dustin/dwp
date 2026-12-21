@@ -338,7 +338,7 @@ def bearing(lat1, lon1, lat2, lon2):
     return (math.degrees(math.atan2(y, x)) + 360) % 360
 
 
-def metres(lat1, lon1, lat2, lon2):
+def meters(lat1, lon1, lat2, lon2):
     import math
     p1, p2 = math.radians(lat1), math.radians(lat2)
     a = (math.sin((p2 - p1) / 2) ** 2
@@ -366,7 +366,7 @@ def backfill(name, d, since):
             went = []
             for kind, (lo, hi) in cam["wedges"].items():
                 inside = [t for t, la, lo_ in track
-                          if lo <= bearing(lat, lon, la, lo_) < hi and metres(lat, lon, la, lo_) <= PANO_RANGE_M]
+                          if lo <= bearing(lat, lon, la, lo_) < hi and meters(lat, lon, la, lo_) <= PANO_RANGE_M]
                 if inside:
                     wants.setdefault(inside[len(inside) // 2], set()).add(kind)
                     went.append(kind)

@@ -49,7 +49,7 @@ def measure(path, out=None, water=WATER, land=LAND):
     fs = list(frames(path))
     per_s = FPS_SAMPLE / DT
     dxs, dys, lefts, rights, field = [], [], [], [], None
-    for (a, colour), (b, _) in zip(fs, fs[DT:]):
+    for (a, color), (b, _) in zip(fs, fs[DT:]):
         w = flow(crop(a, water), crop(b, water))
         still = flow(crop(a, land), crop(b, land)).reshape(-1, 2)
         w = w - np.median(still, axis=0)
@@ -63,7 +63,7 @@ def measure(path, out=None, water=WATER, land=LAND):
         lefts.append((dx < 0).mean())
         rights.append((dx > 0).mean())
         field = w if field is None else field + w
-        last = colour
+        last = color
     if not dxs:
         return None
     m = {"dx": round(float(np.median(dxs)), 2), "dy": round(float(np.median(dys)), 2),

@@ -350,7 +350,7 @@ TABLES = [
     # Downwind replays (web/lib/components/downwind-replay.js): every hub
     # rider's runs in a region, to play all at once. One point per
     # REPLAY_STEP seconds of each run, t seconds from its start; dx, dy
-    # the change in lon, lat (1e-5 degrees, about a metre) from the run's
+    # the change in lon, lat (1e-5 degrees, about a meter) from the run's
     # point before, so the first point is the absolute position. run
     # numbers the region's runs; its first row also carries the rider and
     # start (epoch seconds).
@@ -598,7 +598,7 @@ def import_sql(env):
         near = nearest_land.nearest_land(pos)
         cols += [("nearest_land_lat", "DOUBLE"), ("nearest_land_lon", "DOUBLE")]
         rows = [row + near.get(p, (None, None)) for row, p in zip(rows, pos)]
-        # And the average speed over the kilometre before it (avg_speed_1k.py).
+        # And the average speed over the kilometer before it (avg_speed_1k.py).
         import avg_speed_1k
         num = lambda v: float(v) if v else None  # noqa: E731
         avg = avg_speed_1k.avg_speed_1k(

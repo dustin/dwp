@@ -28,13 +28,13 @@ COASTLINE = "coastline.parquet"
 
 CELL = 0.01       # grid cell, degrees (about 1 km)
 MAX_RINGS = 150   # past ~150 km from any coast, fall back to scanning every edge
-# A planar distance of p degrees is at least this many metres on the sphere
+# A planar distance of p degrees is at least this many meters on the sphere
 # anywhere near Hawaii (cos 30N, with room to spare), for stopping the search.
 M_PER_DEG_MIN = 6371000.0 * math.pi / 180.0 * 0.86
 
 
 def haversine(lat1, lon1, lat2, lon2):
-    """Metres, exactly as DuckDB spatial's ST_Distance_Sphere (sgl.hpp
+    """Meters, exactly as DuckDB spatial's ST_Distance_Sphere (sgl.hpp
     haversine_distance) computes it, with points as ST_Point(lat, lon) and
     geometry_always_xy = false."""
     R = 6371000.0
@@ -160,7 +160,7 @@ class Coast:
         best = {}   # island -> (planar d2, px, py), over the edges seen so far
         ci, cj = int(x // CELL), int(y // CELL)
         seen = set()
-        win = None  # (metres, px, py)
+        win = None  # (meters, px, py)
         for r in range(MAX_RINGS + 2):
             # An island none of whose edges are seen yet is at least r - 1
             # cells away in the plane, so at least this far on the sphere.

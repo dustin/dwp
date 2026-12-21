@@ -43,7 +43,7 @@ module Live.Feed
   , helpShown
   , messageShown
   , wentAfter
-  , nearMetres
+  , nearMeters
   , trail
   ) where
 
@@ -101,8 +101,8 @@ escortTail :: NominalDiffTime
 escortTail = 10 * 60
 
 -- | Riders this close come back with a batch that asks for @near@.
-nearMetres :: Double
-nearMetres = 10_000
+nearMeters :: Double
+nearMeters = 10_000
 
 -- | Points in a first load.
 trail :: Int
@@ -431,9 +431,9 @@ etaOver window s d = etaFrom <$> lastPoint s <*> (lastPoint s >>= \l -> (.point)
   where
     etaFrom lastP firstP = Eta {km = round2 (toGo / 1000), kmh, minutes}
       where
-        toGo = metres (lastP.lat, lastP.lon) (d.lat, d.lon)
+        toGo = meters (lastP.lat, lastP.lon) (d.lat, d.lon)
         span_ = realToFrac (elapsed firstP.t lastP.t) :: Double
-        closing = (metres (firstP.lat, firstP.lon) (d.lat, d.lon) - toGo) / span_
+        closing = (meters (firstP.lat, firstP.lon) (d.lat, d.lon) - toGo) / span_
         kmh = if span_ >= 15 then Just (round1 (closing * 3.6)) else Nothing
         minutes = if span_ >= 15 && closing > 0.3 then Just (round (toGo / closing / 60)) else Nothing
 
@@ -461,7 +461,7 @@ escorts after latestToo now feed =
 lastPoint :: Session -> Maybe LivePoint
 lastPoint s = (.point) . snd <$> M.lookupMax s.points
 
--- | The others within 'nearMetres' of a session's latest point, live or
+-- | The others within 'nearMeters' of a session's latest point, live or
 -- asking for help: their points after a time, or just their latest.
 near :: Text -> Timestamp -> Timestamp -> Feed -> Snapshot
 near sid after now feed = case (M.lookup sid feed.sessions, M.lookup sid feed.sessions >>= lastPoint) of
@@ -485,7 +485,7 @@ near sid after now feed = case (M.lookup sid feed.sessions, M.lookup sid feed.se
         { rider = r.rider, session = r.session, spot = r.spot, started = r.started, last = r.last, ended = r.ended
         , state = r.state, replay = r.replay, message = r.message, foil = r.foil, board = r.board
         , destination = r.destination, eta = r.eta, alive = r.alive, points = [p] }
-    within a b = metres (a.lat, a.lon) (b.lat, b.lon) <= nearMetres
+    within a b = meters (a.lat, a.lon) (b.lat, b.lon) <= nearMeters
     lastOf = listToMaybe . reverse
 
 -- | What the bot hears of a run (the MQTT @live@ message).
@@ -518,7 +518,7 @@ facts e feed = LiveFacts {event, session = e.session, ses, km = maybe 0 trackKm 
 
 -- | How far the run has gone: its track's length.
 trackKm :: Session -> Double
-trackKm s = round2 (sum (zipWith (\a b -> metres (a.lat, a.lon) (b.lat, b.lon)) ps (drop 1 ps)) / 1000)
+trackKm s = round2 (sum (zipWith (\a b -> meters (a.lat, a.lon) (b.lat, b.lon)) ps (drop 1 ps)) / 1000)
   where
     ps = map (.point) (M.elems s.points)
 
@@ -532,9 +532,9 @@ position s t = case pointNear s t of
 pointNear :: Session -> Timestamp -> Maybe LivePoint
 pointNear s t = (.point) . snd <$> (M.lookupLE t s.points <|> M.lookupMin s.points)
 
--- | Great-circle metres.
-metres :: (Latitude, Longitude) -> (Latitude, Longitude) -> Double
-metres (Latitude la1', Longitude lo1) (Latitude la2', Longitude lo2) = 2 * 6371e3 * asin (sqrt h)
+-- | Great-circle meters.
+meters :: (Latitude, Longitude) -> (Latitude, Longitude) -> Double
+meters (Latitude la1', Longitude lo1) (Latitude la2', Longitude lo2) = 2 * 6371e3 * asin (sqrt h)
   where
     la1 = la1' * pi / 180
     la2 = la2' * pi / 180

@@ -147,14 +147,14 @@ FROM   (select dwid, max(dwp_haversine(lat, lon, nearest_land_lat, nearest_land_
         ) x
 WHERE l.id = x.dwid;
 
--- Best km: the fastest real kilometre, as a speed (km/h) the site shows as
+-- Best km: the fastest real kilometer, as a speed (km/h) the site shows as
 -- the time it took. For each point, the span back to the latest point at
 -- least 1000 m before it, distance over time; the run's best is the fastest
 -- such span. web/lib/components/fastest-km.js is the same definition over
 -- the published track (the map's highlight, the segment table's Best km).
 -- Synthesized points (synth_points) say nothing about how fast anyone went.
 -- Of several points at one distance (stopped), the start takes the last.
--- Null when the run never covers a kilometre.
+-- Null when the run never covers a kilometer.
 UPDATE dwlist AS l
 SET    max_speed_1k = x.best
 FROM   (with pts as (
@@ -171,7 +171,7 @@ FROM   (with pts as (
         ) x
 WHERE l.id = x.dwid;
 
--- A tracked run that no longer covers a kilometre (e.g. trimmed) has no
+-- A tracked run that no longer covers a kilometer (e.g. trimmed) has no
 -- best km.
 UPDATE dwlist AS l
 SET    max_speed_1k = null

@@ -48,7 +48,7 @@ newtype Longitude = Longitude Double
   deriving stock (Show)
   deriving newtype (Eq, Ord, FromJSON, ToJSON)
 
--- | Metres per second, as the devices measure it.
+-- | Meters per second, as the devices measure it.
 newtype Speed = Speed Double
   deriving stock (Show)
   deriving newtype (Eq, Ord, FromJSON, ToJSON)

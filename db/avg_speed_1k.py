@@ -1,4 +1,4 @@
-"""Each trackpoint's average speed over the kilometre before it, for
+"""Each trackpoint's average speed over the kilometer before it, for
 dws.avg_speed_1k: the mean speed of the run's points whose distance is
 within 1000 m back from (and up to) this one's, like the correlated
 subquery import.sql used to run, which compared every point with every

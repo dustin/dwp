@@ -12,7 +12,7 @@ import kotlin.math.sin
  * apps/apple/DwpFeed/Sources/DwpFeed/Radar.swift.
  */
 object Radar {
-    /** Ring distances to pick from (metres): the outer ring is the smallest that holds the nearest three. */
+    /** Ring distances to pick from (meters): the outer ring is the smallest that holds the nearest three. */
     val RINGS = listOf(250.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0)
     /** Older than this: dim; than HOLLOW_AFTER: hollow with its age; than GONE_AFTER: not shown. */
     const val DIM_AFTER = 60.0
@@ -23,7 +23,7 @@ object Radar {
     fun riders(rows: List<OutRow>): List<OutRow> =
         rows.filter { it.meters != null && !it.ended && it.age <= GONE_AFTER }.sortedBy { it.meters }
 
-    /** The outer ring for these riders (metres). */
+    /** The outer ring for these riders (meters). */
     fun outer(rows: List<OutRow>): Double {
         val far = rows.mapNotNull { it.meters }.sorted().take(3).lastOrNull() ?: return RINGS[1]
         return RINGS.firstOrNull { it >= far } ?: RINGS.last()
@@ -46,7 +46,7 @@ object Radar {
         return if (d < 0) d + 360 else d
     }
 
-    /** Where a rider sits on a radar of radius 1 centred on (0, 0), y down; `edge`: past the outer ring, drawn on it. */
+    /** Where a rider sits on a radar of radius 1 centered on (0, 0), y down; `edge`: past the outer ring, drawn on it. */
     data class Dot(val x: Double, val y: Double, val edge: Boolean)
 
     fun dot(meters: Double, bearing: Double, heading: Double?, outer: Double): Dot {

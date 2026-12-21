@@ -123,10 +123,10 @@ def connect(path):
 
 def km(db, sid):
     pts = db.execute("SELECT lat, lon FROM live_points WHERE session = ? ORDER BY t", (sid,)).fetchall()
-    return sum(metres(a, b) for a, b in zip(pts, pts[1:])) / 1000
+    return sum(meters(a, b) for a, b in zip(pts, pts[1:])) / 1000
 
 
-def metres(a, b):
+def meters(a, b):
     la1, la2 = math.radians(a["lat"]), math.radians(b["lat"])
     h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin(math.radians(b["lon"] - a["lon"]) / 2) ** 2
     return 2 * 6371e3 * math.asin(math.sqrt(h))

@@ -354,7 +354,7 @@ CREATE TABLE cam_images(
 
 -- NDBC standard meteorological readings, one row per buoy report
 -- (db/swell/stdmet.sql, from swell/collect): significant wave height in
--- metres, dominant period in seconds, mean wave direction in degrees true,
+-- meters, dominant period in seconds, mean wave direction in degrees true,
 -- water temperature in °C. day is the Hawaii day of ts. Older than the
 -- other tables (it came from the zig importer); recorded here as it is.
 CREATE TABLE swell(

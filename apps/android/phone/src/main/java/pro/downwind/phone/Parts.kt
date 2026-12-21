@@ -56,7 +56,7 @@ fun DwpTheme(content: @Composable () -> Unit) = MaterialTheme(
     androidx.compose.material3.Surface(color = Color.Black, contentColor = Color.White, content = content)
 }
 
-/** An arrow pointing up in a w×h box centred on c; rotate it to its heading. */
+/** An arrow pointing up in a w×h box centered on c; rotate it to its heading. */
 fun arrowPath(c: Offset, w: Float, h: Float): Path {
     val x = c.x - w / 2
     val y = c.y - h / 2

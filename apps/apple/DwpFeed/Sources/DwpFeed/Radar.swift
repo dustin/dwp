@@ -6,7 +6,7 @@ import Foundation
 // as you look. Everyone live nearby counts, guests too.
 
 public enum Radar {
-    /// Ring distances to pick from (metres): the outer ring is the smallest
+    /// Ring distances to pick from (meters): the outer ring is the smallest
     /// that holds the nearest three.
     public static let rings: [Double] = [250, 500, 1000, 2000, 5000, 10_000]
     /// A position older than this draws dim; older than hollowAfter, hollow
@@ -28,7 +28,7 @@ public enum Radar {
         }
     }
 
-    /// The outer ring for these riders (metres).
+    /// The outer ring for these riders (meters).
     public static func outer(_ rows: [OutRow]) -> Double {
         let near = rows.compactMap(\.meters).sorted().prefix(3)
         guard let far = near.last else { return rings[1] }
@@ -62,7 +62,7 @@ public enum Radar {
         return d < 0 ? d + 360 : d
     }
 
-    /// Where a rider sits on a radar of radius 1 centred on (0, 0), y down
+    /// Where a rider sits on a radar of radius 1 centered on (0, 0), y down
     /// as on screen; `edge` when they're past the outer ring (drawn on it).
     public struct Dot: Equatable, Sendable {
         public var x: Double

@@ -62,7 +62,7 @@ def run(cmd, cwd=None, env=None, stdin=None):
 
 
 def rings(wkt):
-    """A WKT shape's rings, each a list of (x, y) in local metres (see xy)."""
+    """A WKT shape's rings, each a list of (x, y) in local meters (see xy)."""
     return [[xy(float(lat), float(lon)) for lon, lat in
              (pair.split() for pair in ring.split(","))]
             for ring in re.findall(r"\(([^()]+)\)", wkt)]
@@ -79,8 +79,8 @@ def load_shapes(name, col):
 
 # --- geometry -------------------------------------------------------------
 
-# Everything here is Maui-sized, so a flat projection centred on 21N is
-# plenty: x and y in metres.
+# Everything here is Maui-sized, so a flat projection centered on 21N is
+# plenty: x and y in meters.
 COS_LAT = math.cos(math.radians(21))
 
 
@@ -122,14 +122,14 @@ class Shapes:
         return n % 2 == 1
 
     def near(self, p, r):
-        """Whether any edge is within r metres (r up to one cell)."""
+        """Whether any edge is within r meters (r up to one cell)."""
         i, j = int(p[0] // self.cell), int(p[1] // self.cell)
         return any(seg_dist(p, a, b) <= r
                    for di in (-1, 0, 1) for dj in (-1, 0, 1)
                    for a, b in self.grid.get((i + di, j + dj), ()))
 
     def distance(self, p):
-        """Metres to the nearest edge, 0 inside. Fine for small shapes."""
+        """Meters to the nearest edge, 0 inside. Fine for small shapes."""
         if self.inside(p):
             return 0.0
         return min(seg_dist(p, a, b) for edges in self.rows.values() for a, b in edges)

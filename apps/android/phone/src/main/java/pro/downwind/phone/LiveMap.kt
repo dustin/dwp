@@ -284,7 +284,7 @@ fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: Str
                 (style.getSource("escorts") as? GeoJsonSource)?.setGeoJson(heads)
                 val on = focus?.let { f -> trails.firstOrNull { it.rider.equals(f, ignoreCase = true) } }?.points?.lastOrNull()
                 if (!fitted && on != null) {
-                    // A tapped alert: centred on that rider.
+                    // A tapped alert: centered on that rider.
                     fitted = true
                     runCatching { m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(on.lat, on.lon), 14.0)) }
                 } else if (!fitted && trails.isNotEmpty()) {

@@ -15,7 +15,7 @@ export const dryLimit = 0.97;
 // than this share of the foiling distance.
 export const onePaddleUpLimit = 0.9;
 
-// A run with no paddle ups never really foiled (a few metres of speed noise
+// A run with no paddle ups never really foiled (a few meters of speed noise
 // can still form a "segment"), so it can't be dry.
 function isDry(d) {
   if (!(d.paddle_up_count > 0)) return false;

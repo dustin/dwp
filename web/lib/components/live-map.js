@@ -12,7 +12,7 @@
 //
 // Escorts (dwp #68): someone not riding, on a boat say, sharing their
 // position from the phone app. The feed lists them apart (`escorts`): an
-// icon with a short grey tail, no trail colour or numbers, and their own
+// icon with a short grey tail, no trail color or numbers, and their own
 // section under the riders.
 
 import { html } from 'npm:htl';
@@ -51,7 +51,7 @@ export function riderColor(rider, order = []) {
 const R = 6371e3;
 const rad = d => (d * Math.PI) / 180;
 
-// Metres between two {lat, lon}.
+// Meters between two {lat, lon}.
 export function distance(a, b) {
   const dφ = rad(b.lat - a.lat), dλ = rad(b.lon - a.lon);
   const h = Math.sin(dφ / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dλ / 2) ** 2;
@@ -78,7 +78,7 @@ let BEACHES = [];
 const beachesReady = FileAttachment('../data/beaches.json').json().then(b => { BEACHES = b; }).catch(() => {});
 
 // "640 m", "1.2 km", "12 km"
-export const metres = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 10e3 ? 1 : 0)} km`;
+export const meters = m => m < 1000 ? `${Math.round(m / 10) * 10} m` : `${(m / 1000).toFixed(m < 10e3 ? 1 : 0)} km`;
 
 // The nearest beach to p and how far: {beach, d, dir (compass from the beach to p)}.
 export function nearest(p, beaches = BEACHES) {
@@ -96,7 +96,7 @@ export function nearest(p, beaches = BEACHES) {
 export function place(p, { state = 'live', moving = false, beaches = BEACHES } = {}) {
   const n = nearest(p, beaches);
   if (!n) return null;
-  const off = `${metres(n.d)} ${n.dir} of ${n.beach.name}`;
+  const off = `${meters(n.d)} ${n.dir} of ${n.beach.name}`;
   if (state === 'ended') return n.d < 500 ? `Landed at ${n.beach.name}` : `Ended ${off}`;
   if (state === 'quiet') return n.d < 250 ? `Last seen at ${n.beach.name}` : `Last seen ${off}`;
   return n.d < 250 ? `${moving ? 'passing' : 'at'} ${n.beach.name}` : off;
@@ -119,7 +119,7 @@ let islandsP = null;
 const islands = () => islandsP ??= FileAttachment('../data/islands.json').json()
   .then(fc => fc.features.map(f => f.geometry.coordinates[0])).catch(() => []);
 
-// Metres from p to the nearest coastline in rings ([[lon, lat], ...]), 0 on
+// Meters from p to the nearest coastline in rings ([[lon, lat], ...]), 0 on
 // land, null with no outlines. Planar around p, fine at island scale.
 export function landDistance(p, rings) {
   if (!rings?.length) return null;
@@ -511,7 +511,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
 
   function escortCard(s, last) {
     const e = s.escort;
-    const where = me ? `${metres(distance(me, last))} ${compass(bearing(me, last))} of you` : null;
+    const where = me ? `${meters(distance(me, last))} ${compass(bearing(me, last))} of you` : null;
     const sub = [place(last), `${ago(serverNow - last.t)} ago`].filter(Boolean).join(' · ');
     const el = html`<div class="live-card escort" style="--c:${ESCORT_COLOR}">
       <div class="live-name"><span>${escortIcon(e)}</span><b>${escortTitle(e, names)}</b>

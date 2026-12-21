@@ -113,7 +113,7 @@ and downwind says whether the run was a downwinder. Only downwinds count:
 add "and downwind" to any count, total, record or average a question asks
 for, unless it asks about runs that weren't downwinds.
 
-distance_km is km, distance_on_foil METRES (divide by 1000 for km),
+distance_km is km, distance_on_foil METERS (divide by 1000 for km),
 duration_* seconds, speeds km/h (max_speed_1k is the fastest 1 km),
 heart rates bpm. region is one of: {regions}. start_island and
 end_island are where a run began and ended: {islands} or 'elsewhere'

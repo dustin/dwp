@@ -157,7 +157,7 @@ export function compareTrackViewer(
   });
   // One sampler per run, for the wind at the scrubbed moment (dwp #115).
   // A single wind covering several tracks is the together page's shared day
-  // -- every rider gets it, the same way its one rose is labelled once.
+  // -- every rider gets it, the same way its one rose is labeled once.
   const shared = winds.length === 1 ? winds[0] : null;
   const windNow = metas.map((_, i) => windSampler(winds[i]?.length ? winds[i] : shared ?? []));
   const chart = anyChart ? compareStrip(tracks, { onSelect: elapsed => select(elapsed), colors }) : null;

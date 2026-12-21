@@ -334,7 +334,7 @@ def readme(rider, name, one, years, gear, ends, gpx_count, made):
              (num(one["hours"], "{:,.0f}"), "hours out"),
              (num(one["foil_hours"], "{:,.0f}"), "hours on foil"),
              (num(one["top_kmh"]), "km/h top speed"),
-             (num(one["best_km_kmh"]), "km/h best kilometre"),
+             (num(one["best_km_kmh"]), "km/h best kilometer"),
              (num(one["longest_flight_km"], "{:,.2f}"), "km longest flight"),
              (num(one["avg_foiling_hr"], "{:.0f}"), "bpm average foiling heart rate")]
     t = ["<!doctype html>", '<html lang="en"><head><meta charset="utf-8">',
@@ -379,15 +379,15 @@ and try <code>select * from runs order by date desc limit 10;</code></p>
 seconds since 1970 (UTC); <code>date</code> and <code>time</code> are local. Distances: <code>distance_km</code>
 and <code>distance_computed</code> in km as recorded and as computed; <code>distance_on_foil</code>,
 <code>longest_segment_distance</code>, <code>max_distance</code> (furthest from land) and
-<code>distance_to_first_paddle_up</code> in <b>metres</b>. Durations <code>duration_sec</code>,
+<code>distance_to_first_paddle_up</code> in <b>meters</b>. Durations <code>duration_sec</code>,
 <code>paused_sec</code>, <code>duration_on_foil</code> in seconds. Speeds in km/h (<code>max_speed_1k</code>:
-the fastest kilometre). Heart rates in bpm. <code>foil</code> and <code>board</code>: the gear
+the fastest kilometer). Heart rates in bpm. <code>foil</code> and <code>board</code>: the gear
 the run linked (joined from the gear tables, empty when it linked none); <code>name</code>,
 <code>description</code> as entered; <code>start_beach</code>, <code>end_beach</code> and
 <code>start_region</code>: where the run started and ended (empty away from known beaches).</dd>
 <dt>trackpoints</dt>
 <dd>Every recorded point: <code>ts</code> (UTC), <code>lat</code>, <code>lon</code>, <code>speed</code> (m/s),
-<code>heading</code>, <code>hr</code>, <code>distance</code> (metres from the start), plus computed
+<code>heading</code>, <code>hr</code>, <code>distance</code> (meters from the start), plus computed
 <code>avg_speed_15s</code> and <code>avg_speed_1k</code> (km/h) and the nearest land point.</dd>
 <dt>run_trims</dt><dd>Where a run's counted part starts and ends, when trimmed.</dd>
 <dt>synth_points</dt><dd>Points made up for a stretch a recording missed (the stats count them; the GPX

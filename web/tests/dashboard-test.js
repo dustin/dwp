@@ -121,7 +121,7 @@ function attachErrorListeners(pg, bucket) {
 
   pg.on('requestfailed', request => {
     const reason = request.failure()?.errorText ?? 'unknown';
-    // Third-party fetches (Mapbox tiles/styles) get cancelled when the map
+    // Third-party fetches (Mapbox tiles/styles) get canceled when the map
     // re-renders or the page closes; that isn't a site error.
     if (reason === 'net::ERR_ABORTED' && !request.url().startsWith(BASE_URL)) {
       console.log(`  (ignoring aborted third-party request: ${request.url()})`);

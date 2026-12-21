@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 // Escorts (dwp #68): someone not riding, on a support boat say, sharing
 // their position from the phone app (live/app_live.py). GET /public/live and a
 // live batch's `near` reply list them apart from riders, under `escorts`.
-// Shown with an icon and a short tail: never a rider's colour or numbers.
+// Shown with an icon and a short tail: never a rider's color or numbers.
 // For now everyone sees every escort; `for` (the riders they're with) is
 // shown, and is there for filtering by crews later. Mirrors
 // apps/apple/DwpFeed/Sources/DwpFeed/Escorts.swift.

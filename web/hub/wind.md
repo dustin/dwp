@@ -148,7 +148,7 @@ function stationSection(st) {
           Plot.tip(byDir, Plot.pointerX({x: d => fmtDeg(d.band), frameAnchor: "top", pointerSize: 0, title: d => `${fmtDeg(d.band)}° ±${st.dirStep / 2}\n${d.n} runs\nscore ${d.score.toFixed(2)}\n${CLASSES[d.cls ?? "nogo"].label}`}))
         ]
       })))}
-      <div class="muted" style="font-size: 0.85em">Bar colour is the table's label for that direction. Hover a bar for its run count; tap it to list the runs.</div>
+      <div class="muted" style="font-size: 0.85em">Bar color is the table's label for that direction. Hover a bar for its run count; tap it to list the runs.</div>
     </div>
     <div class="card">
       <h3>Wind strength</h3>
