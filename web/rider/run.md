@@ -254,7 +254,7 @@ function segmentTip(d) {
     // A GPS spike can outrun the max the watch reported for the whole run.
     const maxSpeed = Math.min(seg.speed_max ?? Infinity, runMeta.max_speed_kmh ?? Infinity);
     segmentDescs.set(seg, [
-      `${seg.up ? 'Up (on foil)' : 'Down (off foil)'} segment`,
+      `${seg.label} segment`,
       `Duration: ${fmt.timeDiff(seg.start, seg.end)}`,
       `Distance Traveled: ${fmt.distanceM(seg.distance)}`,
       `Nearest Land: ${known(seg.land_avg, fmt.distanceM)}`,

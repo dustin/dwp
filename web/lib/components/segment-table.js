@@ -13,6 +13,16 @@ const STYLE = `
   .segments-responsive > .segments-wide { display: none; }
   .segments-responsive > .segments-narrow { display: block; }
 }
+/* Up is green and down is red (dwp #132), the reading the maps give the
+   track; each theme gets a shade that reads on its own background. The
+   color is the whole row's, and paddling out and in are neither, so they
+   keep the page's own foreground. */
+:root { --segment-up: #2e7d32; --segment-down: #c62828; }
+@media (prefers-color-scheme: dark) {
+  :root { --segment-up: #81c784; --segment-down: #e57373; }
+}
+.segment-up { color: var(--segment-up); }
+.segment-down { color: var(--segment-down); }
 .segment-row {
   padding: 0.45rem 0.2rem;
   border-top: solid 1px var(--theme-foreground-faintest);
@@ -20,18 +30,22 @@ const STYLE = `
 }
 .segment-row:first-child { border-top: none; }
 .segment-top { display: flex; align-items: baseline; gap: 0.6rem; }
-.segment-kind { font-weight: 600; min-width: 3.2rem; }
-.segment-duration { font-weight: 600; color: var(--theme-foreground-focus); }
+.segment-kind { font-weight: 600; min-width: 5.5rem; }
+.segment-duration { font-weight: 600; }
 .segment-distance { margin-left: auto; white-space: nowrap; }
 .segment-detail {
   display: flex;
   justify-content: space-between;
   gap: 0.5rem;
   font-size: 0.8rem;
-  color: var(--theme-foreground-muted);
+  opacity: 0.7;
 }
 .segment-detail span { white-space: nowrap; }
 `;
+
+// Which color a segment's row gets, or nothing when it is paddling out or
+// in (dwp #132).
+const rowKind = d => (d.paddle ? '' : d.up ? 'segment-up' : 'segment-down');
 
 // d3 skips the nulls it is given and returns undefined when a segment has
 // none of a value at all: no land distance past MAX_LAND_DIST (a run off
@@ -55,9 +69,10 @@ function detailText(d) {
 
 function segmentRow(d, htl) {
   const detail = detailText(d);
-  return htl.html`<div class="segment-row">
+  const kind = rowKind(d);
+  return htl.html`<div class="segment-row${kind ? ` ${kind}` : ''}">
     <div class="segment-top">
-      <span class="segment-kind">${d.up ? 'Up' : 'Down'}</span>
+      <span class="segment-kind">${d.label}</span>
       <span class="segment-duration">${duration(d.duration)}</span>
       <span class="segment-distance">${fmt.distanceM(d.distance)}</span>
     </div>
@@ -69,17 +84,26 @@ export function segmentList(segments, htl) {
   return htl.html`<div class="segments-list">${segments.map(d => segmentRow(d, htl))}</div>`;
 }
 
-export function segmentTableOptions() {
+export function segmentTableOptions(htl) {
+  // Each takes a cell's own value, not its row.
+  const format = {
+    label: v => v, // already text
+    duration,
+    distance: known(fmt.distanceM),
+    land_min: known(fmt.distanceM),
+    land_avg: known(fmt.distanceM),
+    land_max: known(fmt.distanceM),
+    hr_min: known(fmt.hr),
+    hr_avg: known(fmt.hr),
+    speed_avg: known(fmt.speed),
+    speed_max: known(fmt.speed),
+    pace_avg: known(fmt.minutes),
+    pace_max: known(fmt.minutes)
+  };
   return {
-    columns: [
-      'up', 'duration', 'distance',
-      'land_min', 'land_avg', 'land_max',
-      'hr_min', 'hr_avg',
-      'speed_avg', 'speed_max',
-      'pace_avg', 'pace_max'
-    ],
+    columns: Object.keys(format),
     header: {
-      up: 'Segment',
+      label: 'Segment',
       duration: 'Duration',
       distance: 'Distance Traveled',
       land_min: 'Land (min)',
@@ -92,20 +116,12 @@ export function segmentTableOptions() {
       pace_avg: 'Avg Pace',
       pace_max: 'Best Pace'
     },
-    format: {
-      up: d => (d ? 'Up (on foil)' : 'Down (off foil)'),
-      duration,
-      distance: known(fmt.distanceM),
-      land_min: known(fmt.distanceM),
-      land_avg: known(fmt.distanceM),
-      land_max: known(fmt.distanceM),
-      hr_min: known(fmt.hr),
-      hr_avg: known(fmt.hr),
-      speed_avg: known(fmt.speed),
-      speed_max: known(fmt.speed),
-      pace_avg: known(fmt.minutes),
-      pace_max: known(fmt.minutes)
-    }
+    // Inputs.table has no hook for the row itself, so every cell carries
+    // the row's color: the whole row reads green or red (dwp #132).
+    format: Object.fromEntries(Object.entries(format).map(([column, f]) => [
+      column,
+      (v, i, data) => htl.html`<span class=${rowKind(data[i])}>${f(v, i, data)}</span>`
+    ]))
   };
 }
 
@@ -115,7 +131,7 @@ export function responsiveSegmentTable(Inputs, htl, segments) {
   style.textContent = STYLE;
   return htl.html`<div class="segments-responsive">
     ${style}
-    <div class="segments-wide">${Inputs.table(segments, segmentTableOptions())}</div>
+    <div class="segments-wide">${Inputs.table(segments, segmentTableOptions(htl))}</div>
     <div class="segments-narrow">${segmentList(segments, htl)}</div>
   </div>`;
 }

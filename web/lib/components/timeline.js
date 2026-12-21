@@ -178,8 +178,13 @@ export function computeSegments(data) {
 //
 // As in computeSplits, pace is 60/kph in decimal minutes and the fastest
 // speed is the lowest pace, so pace_max is the best pace, not the slowest.
+//
+// Each row also carries `paddle` and `label` (dwp #132): a run's first
+// segment is paddling out and its last, paddling in, which a bare "Down"
+// doesn't say. A run that never foiled is the one segment and paddles
+// nowhere, staying "Down" rather than being both at once.
 export function segmentStats(segments) {
-  return segments.map(seg => {
+  const stats = segments.map(seg => {
     const speeds = seg.data.map(d => d.speed);
     const lands = seg.data.map(d => d.distance_to_land);
     const hrs = seg.data.map(d => d.hr);
@@ -202,6 +207,17 @@ export function segmentStats(segments) {
       hr_min: d3.min(hrs),
       hr_avg: d3.mean(hrs),
       hr_max: d3.max(hrs)
+    };
+  });
+  const sequence = stats.length > 1;
+  return stats.map((s, i) => {
+    const paddle = !s.up && sequence
+      ? (i === 0 ? 'out' : i === stats.length - 1 ? 'in' : null)
+      : null;
+    return {
+      ...s,
+      paddle,
+      label: paddle ? `Paddle ${paddle}` : s.up ? 'Up' : 'Down',
     };
   });
 }
