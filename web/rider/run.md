@@ -5,7 +5,8 @@ toc: true
 ---
 
 ```js
-import {renderRun, findCallouts, createBuoySwellMarker, findFastest1kSegment} from "./components/map.js";
+import {renderRun, findCallouts, createBuoySwellMarker} from "./components/map.js";
+import {fastestKm} from "./components/fastest-km.js";
 import {beachColorScale} from "./components/beaches.js";
 import {responsiveRunsTable} from "./components/runs-table.js";
 import {responsiveSplitsTable} from "./components/splits-table.js";
@@ -92,7 +93,7 @@ const swellPrimary = primarySwell(swell);
 const midRunSpectrumReading = readingNear(swellSpectrum, runMidpoint(runMeta));
 const midRunPartitions = partitionReading(midRunSpectrumReading);
 
-const fastestSegment = findFastest1kSegment(runCsv);
+const fastestSegment = fastestKm(runCsv);
 
 const callouts = findCallouts(runMeta, runCsv, [fastestSegment], {foiling: show.foilDownwind});
 

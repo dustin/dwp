@@ -11,7 +11,8 @@ const gated = await riderGate();
 ```
 
 ```js
-import {renderRun, findCallouts, findFastest1kSegment} from "./components/map.js";
+import {renderRun, findCallouts} from "./components/map.js";
+import {fastestKm} from "./components/fastest-km.js";
 import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
 import {fetchMeta, riderFile, fetchRun} from "./components/data.js";
@@ -61,14 +62,14 @@ const selection = view(Inputs.table(allRuns.sort((a, b) => b.ts - a.ts), {
 
 ```js
 const csvs = await Promise.all(selection.map(d => fetchRun(d).then(r => ({id: d.id, ps: r}))));
-const callouts = csvs.flatMap(o => findCallouts(runMetaMap[o.id], o.ps, [findFastest1kSegment(o.ps)]));
+const callouts = csvs.flatMap(o => findCallouts(runMetaMap[o.id], o.ps, [fastestKm(o.ps)]));
 ```
 
 <div class="card">${resize(width => {
     if (csvs.length == 0) {
         return;
     }
-    const fastestSegments = csvs.map(o => findFastest1kSegment(o.ps));
+    const fastestSegments = csvs.map(o => fastestKm(o.ps));
     return renderRun(width, csvs.map(c => c.ps), callouts, { fastestSegments: fastestSegments });
     })
 }</div>

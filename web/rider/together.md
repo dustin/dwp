@@ -5,7 +5,8 @@ toc: true
 ---
 
 ```js
-import {renderRun, findCallouts, findFastest1kSegment} from "./components/map.js";
+import {renderRun, findCallouts} from "./components/map.js";
+import {fastestKm} from "./components/fastest-km.js";
 import {createColorizer, FOIL_THRESHOLD_KPH} from "./components/color.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import * as fmt from "./components/formatters.js";
@@ -61,7 +62,7 @@ const wind = await fetchWind(first);
 ```js
 // Each rider's own callouts, ringed in their color and named. Lifetime
 // odometer milestones are about one rider, not the run, so they're left out.
-const fastest = csvs.map(findFastest1kSegment);
+const fastest = csvs.map(fastestKm);
 const callouts = riders.flatMap((r, i) =>
   findCallouts(r.meta, r.csv, [fastest[i]])
     .filter(c => !["💯", "🎉"].includes(c.icon))

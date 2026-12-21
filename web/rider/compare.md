@@ -16,7 +16,8 @@ toc: true
 </style>
 
 ```js
-import {renderRun, findCallouts, findFastest1kSegment} from "./components/map.js";
+import {renderRun, findCallouts} from "./components/map.js";
+import {fastestKm} from "./components/fastest-km.js";
 import {compareColorizers, FOIL_THRESHOLD_KPH} from "./components/color.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import * as fmt from "./components/formatters.js";
@@ -116,8 +117,8 @@ const foilSpeed = csv => d3.mean(csv, d => (d.speed > FOIL_THRESHOLD_KPH ? d.spe
 const [foilSpeed1, foilSpeed2] = [runCsv1, runCsv2].map(foilSpeed);
 
 const fastestSegments = [
-  findFastest1kSegment(runCsv1),
-  findFastest1kSegment(runCsv2),
+  fastestKm(runCsv1),
+  fastestKm(runCsv2),
 ];
 
 const callouts = [[runMeta1, runCsv1], [runMeta2, runCsv2]].flatMap(([m,c,i]) => findCallouts(m, c, fastestSegments));

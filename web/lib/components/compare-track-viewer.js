@@ -114,7 +114,7 @@ function compareStrip(pointsArr, { onSelect, colors = RUN_COLORS }) {
 // fetchRun tracks). `colorizers` is from compareColorizers. `opts`:
 // `invalidation`, `backHref`, `callouts` (findCallouts per run, flattened,
 // each tagged with `run` 0/1 -- see comparetrack.md), `fastestSegments`
-// ([seg1, seg2] from findFastest1kSegment), `winds` ([wind1, wind2]),
+// ([seg1, seg2] from fastestKm), `winds` ([wind1, wind2]),
 // `buoy` ({lon, lat, summary, text}, as in track.md's buoy).
 export function compareTrackViewer(
   metas,

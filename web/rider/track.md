@@ -129,7 +129,8 @@ pager: false
 ```js
 import {fetchMeta, riderFile, fetchRun, fetchWind, fetchSwell} from "./components/data.js";
 import {trackViewer} from "./components/track-viewer.js";
-import {findCallouts, findFastest1kSegment} from "./components/map.js";
+import {findCallouts} from "./components/map.js";
+import {fastestKm} from "./components/fastest-km.js";
 import {summarizeSwellPartition, formatIndividualSwells, representativeSwellReading, PAUWELA_BUOY} from "./components/swell.js";
 import * as fmt from "./components/formatters.js";
 
@@ -140,7 +141,7 @@ const [run, wind, swell] = await Promise.all([fetchRun(meta), fetchWind(meta), f
 const points = run.filter(d => d.lat != null && d.lon != null);
 
 // The same annotations as the run page's map (run.md).
-const fastestSegment = findFastest1kSegment(points);
+const fastestSegment = fastestKm(points);
 const callouts = findCallouts(meta, points, [fastestSegment]);
 const swellReading = meta.region === "Maui North Shore" ? representativeSwellReading(swell, meta) : null;
 const buoy = swellReading && {

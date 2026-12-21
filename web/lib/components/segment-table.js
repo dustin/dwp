@@ -98,7 +98,7 @@ export function segmentTableOptions(htl) {
     speed_avg: known(fmt.speed),
     speed_max: known(fmt.speed),
     pace_avg: known(fmt.minutes),
-    pace_max: known(fmt.minutes)
+    best_km: known(fmt.minutes)
   };
   return {
     columns: Object.keys(format),
@@ -114,7 +114,7 @@ export function segmentTableOptions(htl) {
       speed_avg: 'Avg Speed',
       speed_max: 'Max Speed',
       pace_avg: 'Avg Pace',
-      pace_max: 'Best Pace'
+      best_km: 'Best km'
     },
     // Inputs.table has no hook for the row itself, so every cell carries
     // the row's color: the whole row reads green or red (dwp #132).

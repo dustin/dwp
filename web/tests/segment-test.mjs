@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// The run page's up/down sequence (dwp #132): a run's first segment is
-// paddling out and its last, paddling in, and a run that never foiled is
-// the one segment and stays "Down" rather than being both at once.
+// The run page's segments: the up/down sequence (dwp #132), a run's first
+// segment paddling out and its last paddling in, and a run that never foiled
+// staying "Down" rather than being both at once; and each segment's best km
+// (dwp #133), the fastest km the stretch itself covers.
 //
 //   node tests/segment-test.mjs
 //
@@ -61,6 +62,7 @@ register('data:text/javascript,' + encodeURIComponent(hooks), {
 const { computeSegments, segmentStats } = await import(
   pathToFileURL(path.join(COMPONENTS, 'timeline.js'))
 );
+const { fastestKm } = await import(pathToFileURL(path.join(COMPONENTS, 'fastest-km.js')));
 
 // A stretch of the track: one point every 10 s, each on or off the foil.
 // computeSegments wants a change to hold for MIN_DURATION_MS (5 s), so a
@@ -68,6 +70,7 @@ const { computeSegments, segmentStats } = await import(
 const track = (speeds, start = Date.parse('2026-06-01T18:00:00Z')) =>
   speeds.map((speed, i) => ({
     ts: new Date(start + i * 10000),
+    tsi: (start + i * 10000) / 1000,
     speed,
     distance: i * 30,
     distance_to_land: 500,
@@ -99,5 +102,77 @@ assert.deepEqual(rows([15, 15, 5, 5, 5]), [['Up', null], ['Paddle in', 'in']]);
 assert.deepEqual(rows([15, 15, 5, 5, 5, 15, 15]), [
   ['Up', null], ['Down', null], ['Up', null],
 ]);
+
+// The best km (dwp #133), reported on each segment's row as decimal minutes
+// so the table's minutes() formatter reads it: the shortest time any span
+// covering at least 1000 m took, and none at all in a stretch that never
+// covers one.
+//
+// A stretch one point per step, 100 m further along and `sec` seconds later,
+// at `speed` — so a km is exactly ten points and takes ten times the step.
+const spaced = steps => {
+  const start = Date.parse('2026-06-01T18:00:00Z');
+  let t = start;
+  return steps.map(([sec, speed], i) => {
+    if (i) t += sec * 1000;
+    return {
+      ts: new Date(t),
+      tsi: t / 1000,
+      speed,
+      distance: i * 100,
+      distance_to_land: 500,
+      hr: 120,
+    };
+  });
+};
+const bestKms = steps =>
+  segmentStats(computeSegments(spaced(steps))).map(s => s.best_km);
+
+// Ten 10 s steps is a km in 100 s; at 20 s a step, in 200.
+assert.deepEqual(bestKms(Array(21).fill([10, 15])), [100 / 60]);
+assert.deepEqual(bestKms(Array(21).fill([20, 15])), [200 / 60]);
+
+// The quicker of two stretches wins, whichever comes first. Eleven quick
+// points are needed before a whole km fits inside the quick part.
+assert.deepEqual(
+  bestKms([...Array(11).fill([20, 15]), ...Array(10).fill([5, 15])]),
+  [50 / 60]
+);
+assert.deepEqual(
+  bestKms([...Array(11).fill([5, 15]), ...Array(10).fill([20, 15])]),
+  [50 / 60]
+);
+
+// Nine points reach only 900 m: no km to report. Ten reach exactly 1000 m,
+// which is one.
+assert.deepEqual(bestKms(Array(10).fill([10, 15])), [null]);
+assert.deepEqual(bestKms(Array(11).fill([10, 15])), [100 / 60]);
+
+// A real run's shape: paddles at either end too short to hold a km of their
+// own, the foiling stretch between them not.
+const run = segmentStats(computeSegments(spaced([
+  ...Array(6).fill([20, 5]),
+  ...Array(20).fill([10, 15]),
+  ...Array(5).fill([20, 5]),
+])));
+assert.deepEqual(run.map(s => s.label), ['Paddle out', 'Up', 'Paddle in']);
+assert.deepEqual(run.map(s => s.best_km), [null, 100 / 60, null]);
+
+// fastestKm is the map's and the table's one definition (dwp #133), so it
+// reports the span itself rather than a bare time: where the km began and
+// ended, and the readings there.
+const points = spaced(Array(11).fill([10, 15]));
+assert.equal(fastestKm(points).duration, 100);
+assert.deepEqual(
+  [fastestKm(points).startReading.distance, fastestKm(points).endReading.distance],
+  [0, 1000]
+);
+assert.equal(fastestKm(points).end, 10);
+assert.equal(fastestKm(spaced(Array(10).fill([10, 15]))), null);
+
+// An approximate route's even spacing would make up a fastest km, and so
+// would a synthesized stretch.
+assert.equal(fastestKm([...points.slice(0, 10), { ...points[10], synthetic: true }]), null);
+assert.equal(fastestKm([{ ...points[0], approximate: true }, ...points.slice(1)]), null);
 
 console.log('segment-test: ok');

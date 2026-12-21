@@ -189,7 +189,7 @@ export const emptyCollection = { type: 'FeatureCollection', features: [] };
 // `meta` is a runs.csv row (fetchMeta), `points` its track (fetchRun).
 // `invalidation` is Framework's promise for cleaning up when the cell
 // re-runs. The annotations are optional: `callouts` (findCallouts),
-// `fastestSegment` (findFastest1kSegment), `wind` (fetchWind) and `buoy`
+// `fastestSegment` (fastestKm), `wind` (fetchWind) and `buoy`
 // ({lon, lat, summary, text}, with summary from summarizeSwellPartition).
 export function trackViewer(
   meta,

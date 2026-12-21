@@ -2,6 +2,7 @@ import * as Plot from 'npm:@observablehq/plot';
 import * as d3 from 'npm:d3';
 import * as fmt from './formatters.js';
 import {FOIL_THRESHOLD_KPH} from './color.js';
+import {fastestKm} from './fastest-km.js';
 
 function regress(src, x, y) {
   return Plot.linearRegressionY(src, { x, y, stroke: '#808' });
@@ -176,8 +177,9 @@ export function computeSegments(data) {
 // value reads undefined throughout; the table says so rather than printing
 // NaN.
 //
-// As in computeSplits, pace is 60/kph in decimal minutes and the fastest
-// speed is the lowest pace, so pace_max is the best pace, not the slowest.
+// As in computeSplits, pace_avg is 60/kph in decimal minutes. best_km is not
+// a pace but the time the stretch's fastest meter took, in decimal minutes;
+// see fastest-km.js.
 //
 // Each row also carries `paddle` and `label` (dwp #132): a run's first
 // segment is paddling out and its last, paddling in, which a bare "Down"
@@ -191,6 +193,7 @@ export function segmentStats(segments) {
     const [first, last] = d3.extent(seg.data, d => d.distance);
     const avgSpeed = d3.mean(speeds);
     const maxSpeed = d3.max(speeds);
+    const km = fastestKm(seg.data);
     return {
       ...seg,
       // Up on the foil, down off it.
@@ -203,7 +206,9 @@ export function segmentStats(segments) {
       speed_avg: avgSpeed,
       speed_max: maxSpeed,
       pace_avg: avgSpeed ? pace(avgSpeed) : null,
-      pace_max: maxSpeed ? pace(maxSpeed) : null,
+      // Null when the segment never covers a meter: a 67 m paddle has no
+      // best km to report.
+      best_km: km ? km.duration / 60 : null,
       hr_min: d3.min(hrs),
       hr_avg: d3.mean(hrs),
       hr_max: d3.max(hrs)

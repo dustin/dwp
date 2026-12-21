@@ -153,7 +153,8 @@ pager: false
 ```js
 import {fetchMeta, riderFile, fetchRun, fetchWind, fetchSwell} from "./components/data.js";
 import {compareTrackViewer} from "./components/compare-track-viewer.js";
-import {findCallouts, findFastest1kSegment} from "./components/map.js";
+import {findCallouts} from "./components/map.js";
+import {fastestKm} from "./components/fastest-km.js";
 import {compareColorizers} from "./components/color.js";
 import {summarizeSwellPartition, formatIndividualSwells, representativeSwellReading, PAUWELA_BUOY} from "./components/swell.js";
 import * as fmt from "./components/formatters.js";
@@ -178,7 +179,7 @@ const winds = [wind1, wind2];
 const swells = [swell1, swell2];
 
 const colorizers = compareColorizers(runCsv1, runCsv2);
-const fastestSegments = runs.map(findFastest1kSegment);
+const fastestSegments = runs.map(fastestKm);
 // The same callouts as the run page's map (run.md), per run, tagged with
 // which run they belong to so the marker is colored to match.
 const callouts = metas.flatMap((m, i) =>

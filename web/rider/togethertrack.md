@@ -159,7 +159,8 @@ pager: false
 ```js
 import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchTogether} from "./components/data.js";
 import {compareTrackViewer} from "./components/compare-track-viewer.js";
-import {findCallouts, findFastest1kSegment} from "./components/map.js";
+import {findCallouts} from "./components/map.js";
+import {fastestKm} from "./components/fastest-km.js";
 import {createColorizer} from "./components/color.js";
 import * as fmt from "./components/formatters.js";
 
@@ -191,7 +192,7 @@ const colors = metas.map((m, i) => `hsl(${hue(i)}, 80%, 55%)`);
 const cap = s => s[0].toUpperCase() + s.slice(1);
 const names = metas.map(m => cap(m.rider));
 const colorizers = csvs.map((c, i) => createColorizer(c, hue(i)));
-const fastestSegments = csvs.map(findFastest1kSegment);
+const fastestSegments = csvs.map(fastestKm);
 const callouts = metas.flatMap((m, i) =>
   findCallouts(m, csvs[i], [fastestSegments[i]])
     .filter(c => !["💯", "🎉"].includes(c.icon))

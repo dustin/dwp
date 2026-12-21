@@ -149,61 +149,6 @@ export function findCallouts(runMeta, data, fastestSegments = [], {foiling = tru
   return callouts;
 }
 
-// Find the fastest 1000m segment in the data
-export function findFastest1kSegment(data) {
-  // An approximate route's even spacing would make up a "fastest" km, and
-  // so would a synthesized stretch (synth_points in db/schema.sql).
-  data = data.filter(d => !d.synthetic);
-  if (data.length < 2 || data[0].approximate) return null;
-
-  let bestSegment = null;
-  let bestDuration = Infinity;
-
-  // For each reading, find the segment that covers approximately 1000m
-  for (let i = 0; i < data.length; i++) {
-    const startReading = data[i];
-    let cumulativeDistance = 0;
-
-    // Get starting distance if available
-    let startDistance = 0;
-    if (startReading.distance !== undefined) {
-      startDistance = startReading.distance;
-    }
-
-    // Look forward to find the 1000m segment
-    for (let j = i + 1; j < data.length; j++) {
-      const currentReading = data[j];
-
-      cumulativeDistance = currentReading.distance - startDistance;
-
-      // Check if we've reached approximately 1000m
-      if (cumulativeDistance >= 1000) {
-        const duration = currentReading.tsi - startReading.tsi;
-
-        // If this is faster than our current best, update
-        if (duration < bestDuration) {
-          bestDuration = duration;
-          bestSegment = {
-            start: i,
-            end: j,
-            duration: duration,
-            distance: cumulativeDistance,
-            startTime: startReading.ts,
-            endTime: currentReading.ts,
-            startReading: startReading,
-            endReading: currentReading,
-          };
-        }
-
-        // Break inner loop as we've found our segment for this start point
-        break;
-      }
-    }
-  }
-
-  return bestSegment;
-}
-
 // Half as tall as it is wide, as it always was, but tall enough to use on
 // a phone and no taller than most of the screen on a wide monitor.
 function mapHeight(width) {
