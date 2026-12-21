@@ -24,7 +24,7 @@ BATCH = 50
 
 def main(argv):
     ids = argv or [r["dwid"] for r in dwp_publish.duckdb(
-        "select distinct dwid::varchar as dwid from dws order by 1;",
+        "select distinct dwid::varchar as dwid from dws where dwid is not null order by 1;",
         json_out=True, what="runs with tracks") or []]
     for i in range(0, len(ids), BATCH):
         batch = ids[i:i + BATCH]
