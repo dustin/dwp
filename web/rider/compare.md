@@ -231,11 +231,11 @@ function aRose(d3, svg, width, height, wind, idx, colors, off) {
   </div>
 
   <div class="card">
-    <h2>Best 1k Pace</h2>
+    <h2>Best km</h2>
     <span class="big">
-      <span class="run1">${known(runMeta1.max_speed_1k, fmt.pace)}</span>
+      <span class="run1">${known(runMeta1.max_speed_1k, fmt.paceNoUnit)}</span>
       /<br/>
-      <span class="run2">${known(runMeta2.max_speed_1k, fmt.pace)}</span>
+      <span class="run2">${known(runMeta2.max_speed_1k, fmt.paceNoUnit)}</span>
     </span>
   </div>
 

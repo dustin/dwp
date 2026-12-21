@@ -305,7 +305,7 @@ function achievementsCard() {
 <div class="grid grid-cols-4 records-grid" style="grid-auto-rows: auto;">
   ${recordCard("Max Speed", byId.get(totals.max_speed_id), `${totals.max_speed.toFixed(1)} kph`,
     "max_speed", {key: "max_speed_kmh", fmt: d => d.max_speed_kmh.toFixed(1)})}
-  ${recordCard("Best 1k Pace", byId.get(totals.max_speed_1k_id), fmt.pace(totals.max_speed_1k),
+  ${recordCard("Best km", byId.get(totals.max_speed_1k_id), fmt.paceNoUnit(totals.max_speed_1k),
     "max_speed_1k", {key: "max_speed_1k", fmt: d => fmt.paceNoUnit(d.max_speed_1k)})}
   ${show.foil && totals.longest_seg_id
     ? recordCard("Longest Foiling Segment", byId.get(totals.longest_seg_id), `${(totals.longest_seg / 1000).toFixed(1)} km`,

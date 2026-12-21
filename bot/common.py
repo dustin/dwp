@@ -90,8 +90,11 @@ def dur(sec):
 
 
 def pace(kmh):
+    """A pace as m:ss with no unit, rounding to the nearest second the way
+    web/lib/components/formatters.js's paceNoUnit does, so the bot and the
+    site report the same kilometre the same way."""
     m, s = divmod(round(3600 / kmh), 60)
-    return f"{m}:{s:02d}/km"
+    return f"{m}:{s:02d}"
 
 
 def summary(r, rider):

@@ -199,8 +199,8 @@ function formatIndividualSwells(ts) {
     <span class="big">${runMeta.max_speed_kmh.toFixed(2)} kph</span>
   </div>
   <div class="card">
-    <h2>Best 1k Pace</h2>
-    <span class="big">${known(runMeta.max_speed_1k, fmt.pace)}</span>
+    <h2>Best km</h2>
+    <span class="big">${known(runMeta.max_speed_1k, fmt.paceNoUnit)}</span>
   </div>
   ${show.foil ? html`<div class="card">
     <h2>Longest Continuous Foiling Segment</h2>
@@ -320,8 +320,8 @@ const foilingSpeeds = runCsv.map(d => d.speed).filter(d => d > FOIL_THRESHOLD_KP
       <span class="big">${fmt.speed(runMeta.max_speed_kmh)}</span>
     </div>
     <div class="card">
-      <h2>Best 1k Pace</h2>
-      <span class="big">${known(runMeta.max_speed_1k, fmt.pace)}</span>
+      <h2>Best km</h2>
+      <span class="big">${known(runMeta.max_speed_1k, fmt.paceNoUnit)}</span>
     </div>
 </div>
 

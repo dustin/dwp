@@ -173,7 +173,7 @@ const km = v => `${(v / 1000).toFixed(2)} km`;
   ${card("Longest Foiling Segment", m => m.longest_segment_distance, km)}
   ${card("Furthest From Land", m => m.max_distance, km, 0)}
   ${card("Paddle Ups", m => m.paddle_up_count || 0, d => `${d}`, -1)}
-  ${card("Best 1k Pace", m => m.max_speed_1k, fmt.pace)}
+  ${card("Best km", m => m.max_speed_1k, fmt.paceNoUnit)}
   ${card("Average Foiling Speed", (m, c) => foilSpeed(c), fmt.speed)}
   ${card("Max Speed", m => m.max_speed_kmh, fmt.speed)}
   ${card("Min Foiling Heart Rate", m => m.min_foiling_hr, fmt.hr, 0)}

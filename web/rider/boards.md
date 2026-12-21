@@ -274,14 +274,14 @@ function boardBreakdown(items) {
     }))}
   </div>
   <div class="card">
-    <h2>Best 1k Pace</h2>
+    <h2>Best km</h2>
     <span class="big">${htl.html`<a href="/run.html?id=${totals.max_speed_1k_id}">
-        ${fmt.pace(totals.max_speed_1k)}</a>`}</span>
+        ${fmt.paceNoUnit(totals.max_speed_1k)}</a>`}</span>
     ${boardBreakdown(boards.map(f => {
       const best = boardStats.get(f).max_speed_1k;
       return best ? {
         board: f, value: best.max_speed_1k,
-        text: fmt.pace(best.max_speed_1k),
+        text: fmt.paceNoUnit(best.max_speed_1k),
         href: `/run.html?id=${best.id}`
       } : { board: f, value: null };
     }))}
@@ -359,7 +359,7 @@ const boardFoils = d3.rollups(runCsv.filter(d => d.board),
     marks: [
       Plot.barX(boards.filter(b => boardStats.get(b).max_speed_1k), {
         y: b => b, x: b => boardStats.get(b).max_speed_1k.max_speed_1k, fill: b => boardColor(b),
-        title: b => `${b}\n${fmt.pace(boardStats.get(b).max_speed_1k.max_speed_1k)}` })
+        title: b => `${b}\n${fmt.paceNoUnit(boardStats.get(b).max_speed_1k.max_speed_1k)}` })
     ]
   }))
 }</div>
@@ -401,7 +401,7 @@ Inputs.table(
       paddle_ups: "Paddle Ups",
       avg_speed: "Avg Speed",
       max_speed: "Max Speed",
-      max_speed_1k: "Best 1k Pace",
+      max_speed_1k: "Best km",
       longest_seg: "Longest Segment",
       max_dist: "Furthest Land",
       pct_dist_on_foil: "Avg % on Foil",
@@ -414,7 +414,7 @@ Inputs.table(
       dist: d => d.toFixed(2),
       avg_speed: d => d ? `${d.toFixed(2)} kph` : "?",
       max_speed: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${d.v.toFixed(2)} kph</a>` : "?",
-      max_speed_1k: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.pace(d.v)}</a>` : "?",
+      max_speed_1k: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.paceNoUnit(d.v)}</a>` : "?",
       longest_seg: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${(d.v / 1000).toFixed(2)} km</a>` : "?",
       max_dist: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${(d.v / 1000).toFixed(2)} km</a>` : "?",
       pct_dist_on_foil: d => d ? `${(d * 100).toFixed(0)}%` : "?",

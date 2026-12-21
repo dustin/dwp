@@ -32,7 +32,7 @@ export const categories = [
    value: d => d.min_foiling_hr, score: v => -Math.round(v), fmt: bpm},
   {key: "max_speed", label: "Top speed", color: "#efb118",
    value: d => d.max_speed_kmh, score: v => Math.round(v * 10), fmt: kph},
-  {key: "best_1k", label: "Best 1 km", color: "#a463f2",
+  {key: "best_1k", label: "Best km", color: "#a463f2",
    value: d => d.max_speed_1k, score: v => -Math.floor(3600 / v + 1e-9), fmt: fmt.paceNoUnit},
   {key: "foil_speed", label: "Best avg foiling speed", color: "#97bbf5",
    value: d => d.duration_on_foil > 0 ? 3.6 * d.distance_on_foil / d.duration_on_foil : null,
