@@ -61,9 +61,14 @@ export function seconds(totalSeconds) {
 // A long stretch of time as decimal hours, e.g. 497.9 h.
 export const hours = sec => `${d3.format(",.1f")(sec / 3600)} h`;
 
+// A decimal minute as m:ss. Round to the nearest second first, as seconds()
+// above does: a kilometer that took 129 s is 2.15 minutes, and 129/60 is
+// slightly under 2.15 in binary, so flooring it read 2:08 for a 2:09
+// kilometer.
 export function minutes(x) {
-  const m = Math.floor(x);
-  const s = Math.floor(60 * (x - m));
+  const total = Math.round(60 * x);
+  const m = Math.floor(total / 60);
+  const s = total % 60;
   return m + ':' + (s < 10 ? '0' : '') + s;
 }
 
