@@ -85,7 +85,7 @@ function activityCard(a) {
     <div class="act-kv">
       ${row("Last", fmt.relativeTime(a.last))}
       ${row("Longest", `${a.longest.toFixed(1)} km`)}
-      ${row("Best 1 km", a.best1k ? `${a.best1k.toFixed(1)} kph` : null)}
+      ${row("Best km", a.best1k ? fmt.paceNoUnit(a.best1k) : null)}
       ${row("Board", a.boards.join(", "))}
       ${row("Foil", a.foils.join(", "))}
       ${row("Where", a.regions.join(", "))}

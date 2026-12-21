@@ -22,6 +22,7 @@ import {compareColorizers, FOIL_THRESHOLD_KPH} from "./components/color.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
+import {foilingSpeed} from "./components/speeds.js";
 import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchSwell, toRelative} from "./components/data.js";
 import {primarySwell} from "./components/swell.js";
 import {fetchBuoySnapshot, hasBuoyData, buoySite, runMidpoint, BUOY_DATA_START} from "./components/data.js";
@@ -113,8 +114,8 @@ const gap = (() => {
 // Stats that come from the GPS track are empty for a run entered by hand.
 const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
 // Mean speed over the points on foil, as on the run page.
-const foilSpeed = csv => d3.mean(csv, d => (d.speed > FOIL_THRESHOLD_KPH ? d.speed : undefined));
-const [foilSpeed1, foilSpeed2] = [runCsv1, runCsv2].map(foilSpeed);
+// Distance on foil over time on it (speeds.js).
+const [foilSpeed1, foilSpeed2] = [runMeta1, runMeta2].map(foilingSpeed);
 
 const fastestSegments = [
   fastestKm(runCsv1),
@@ -251,9 +252,9 @@ function aRose(d3, svg, width, height, wind, idx, colors, off) {
   <div class="card">
     <h2>Max Speed</h2>
     <span class="big">
-      <span class="run1">${runMeta1.max_speed_kmh.toFixed(2)} kph</span>
+      <span class="run1">${fmt.speed(runMeta1.max_speed_kmh)}</span>
       /<br/>
-      <span class="run2">${runMeta2.max_speed_kmh.toFixed(2)} kph</span>
+      <span class="run2">${fmt.speed(runMeta2.max_speed_kmh)}</span>
     </span>
   </div>
 
@@ -483,7 +484,7 @@ resize((width) => Plot.plot({
       width, x: { interval: 1, label: "km" }, y: { domain: [0, maxSplitY] },
       marks: [
         Plot.rect(splits1,{x:"split",y1:"min_speed",y2:"max_speed", fill: "green", opacity: 0.2,
-          title: d => `${d.min_speed.toFixed(2)} - ${d.max_speed.toFixed(2)} kph\n${fmt.pace(d.avg_speed.toFixed(2))}\n${d.avg_speed.toFixed(2)} kph avg`
+          title: d => `${fmt.speedNoUnit(d.min_speed)}–${fmt.speed(d.max_speed)}\n${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)} avg`
         }),
         Plot.line(splits1, {x: "split", y: "avg_speed", stroke: "green", strokeWidth: 2}),
         Plot.line(splits2, {x: "split", y: "avg_speed", stroke: "orange", strokeWidth: 2, strokeDasharray: "4,4"})
@@ -498,7 +499,7 @@ resize((width) => Plot.plot({
       width, x: { interval: 1, label: "km" }, y: { domain: [0, maxSplitY] },
       marks: [
         Plot.rect(splits2,{x:"split",y1:"min_speed",y2:"max_speed", fill: "orange", opacity: 0.2,
-          title: d => `${d.min_speed.toFixed(2)} - ${d.max_speed.toFixed(2)} kph\n${fmt.pace(d.avg_speed.toFixed(2))}\n${d.avg_speed.toFixed(2)} kph avg`
+          title: d => `${fmt.speedNoUnit(d.min_speed)}–${fmt.speed(d.max_speed)}\n${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)} avg`
         }),
         Plot.line(splits2, {x: "split", y: "avg_speed", stroke: "orange", strokeWidth: 2}),
         Plot.line(splits1, {x: "split", y: "avg_speed", stroke: "green", strokeWidth: 2, strokeDasharray: "4,4"})
@@ -520,7 +521,7 @@ resize((width) => Plot.plot({
       Plot.line(splits1, {x: "split", y: "avg_pace", stroke: "green", strokeWidth: 2}),
       Plot.line(splits2, {x: "split", y: "avg_pace", stroke: "orange", strokeWidth: 2, strokeDasharray: "4,4"}),
         Plot.barY(splits1,{x:"split",y:"avg_pace", fill: "green", opacity: 0.2,
-          title: (d => `${fmt.pace(d.avg_speed.toFixed(2))}\n${d.avg_speed.toFixed(2)} kph`) }),
+          title: (d => `${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)}`) }),
       ]
     })
     )
@@ -533,7 +534,7 @@ resize((width) => Plot.plot({
       width, x: { interval: 1, label: "km" }, y: { domain: [1, maxPaceY] },
       marks: [
         Plot.barY(splits2,{x:"split",y:"avg_pace", fill: "orange", opacity: 0.2,
-          title: (d => `${fmt.pace(d.avg_speed.toFixed(2))}\n${d.avg_speed.toFixed(2)} kph`) }),
+          title: (d => `${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)}`) }),
           Plot.line(splits2, {x: "split", y: "avg_pace", stroke: "orange", strokeWidth: 2}),
           Plot.line(splits1, {x: "split", y: "avg_pace", stroke: "green", strokeWidth: 2, strokeDasharray: "4,4"})
       ]

@@ -2,10 +2,10 @@
 // in some category. Shared by the achievements page and the index card.
 import * as d3 from "npm:d3";
 import * as fmt from "./formatters.js";
+import {foilingSpeed} from "./speeds.js";
 import * as hst from "./hst.js";
 
 const km = m => `${(m / 1000).toFixed(2)} km`;
-const kph = v => `${v.toFixed(1)} kph`;
 const bpm = v => `${Math.round(v)} bpm`;
 
 // Each category: how to read it off a run, how to show it, and a score
@@ -31,12 +31,12 @@ export const categories = [
   {key: "min_hr", label: "Lowest min foiling HR", color: "#ff8ab7",
    value: d => d.min_foiling_hr, score: v => -Math.round(v), fmt: bpm},
   {key: "max_speed", label: "Top speed", color: "#efb118",
-   value: d => d.max_speed_kmh, score: v => Math.round(v * 10), fmt: kph},
+   value: d => d.max_speed_kmh, score: v => Math.round(v * 10), fmt: fmt.speed},
   {key: "best_1k", label: "Best km", color: "#a463f2",
-   value: d => d.max_speed_1k, score: v => -Math.floor(3600 / v + 1e-9), fmt: fmt.paceNoUnit},
+   value: d => d.max_speed_1k, score: v => -Math.round(3600 / v), fmt: fmt.paceNoUnit},
   {key: "foil_speed", label: "Best avg foiling speed", color: "#97bbf5",
-   value: d => d.duration_on_foil > 0 ? 3.6 * d.distance_on_foil / d.duration_on_foil : null,
-   score: v => Math.round(v * 10), fmt: kph},
+   value: foilingSpeed,
+   score: v => Math.round(v * 10), fmt: fmt.speed},
   // Mostly on foil, so a day that never got going doesn't count.
   {key: "light_wind", label: "Lightest wind foiled", color: "#9498a0",
    eligible: d => fullRun(d) && d.pct_dist_on_foil >= 0.8,

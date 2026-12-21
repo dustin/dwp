@@ -34,7 +34,6 @@ const STYLE = `
 .split-detail span { white-space: nowrap; }
 `;
 
-const kph = v => v.toFixed(1);
 
 function hrText(d) {
   if (!d.avg_hr) return null;
@@ -46,15 +45,15 @@ function splitRow(d, x, htl) {
   return htl.html`<div class="split-row">
     <div class="split-top">
       <span class="split-km">${d.split} km</span>
-      <span class="split-pace">${fmt.minutes(d.avg_pace)}/km</span>
-      <span class="split-avg">${kph(d.avg_speed)} kph</span>
+      <span class="split-pace">${orBlank(fmt.pace)(d.avg_speed)}</span>
+      <span class="split-avg">${orBlank(fmt.speed)(d.avg_speed)}</span>
     </div>
     <div class="split-bar">
       <div class="split-bar-range" style=${`left: ${x(d.min_speed)}%; width: ${x(d.max_speed) - x(d.min_speed)}%`}></div>
       <div class="split-bar-avg" style=${`left: ${x(d.avg_speed)}%`}></div>
     </div>
     <div class="split-detail">
-      <span>${kph(d.min_speed)}–${kph(d.max_speed)} kph</span>
+      <span>${orBlank(fmt.speedNoUnit)(d.min_speed)}–${orBlank(fmt.speed)(d.max_speed)}</span>
       ${hr ? htl.html`<span>${hr}</span>` : ''}
     </div>
   </div>`;
@@ -65,6 +64,9 @@ export function splitsList(splits, htl) {
   const x = d3.scaleLinear([0, d3.max(splits, d => d.max_speed) || 1], [0, 100]).clamp(true);
   return htl.html`<div class="splits-list">${splits.map(d => splitRow(d, x, htl))}</div>`;
 }
+
+// A kilometer can lack a value (no time passed, no speed readings).
+const orBlank = f => v => (v == null ? '' : f(v));
 
 export function splitsTableOptions() {
   return {
@@ -81,10 +83,10 @@ export function splitsTableOptions() {
     },
     format: {
       split: d => `${d} km`,
-      avg_pace: fmt.minutes,
-      min_speed: fmt.speed,
-      avg_speed: fmt.speed,
-      max_speed: fmt.speed,
+      avg_pace: orBlank(v => `${fmt.minutes(v)}/km`),
+      min_speed: orBlank(fmt.speed),
+      avg_speed: orBlank(fmt.speed),
+      max_speed: orBlank(fmt.speed),
       max_hr: fmt.hr,
       min_hr: fmt.hr,
       avg_hr: fmt.hr

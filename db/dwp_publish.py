@@ -286,9 +286,10 @@ TABLES = [
     #     the coarser HEATMAP_OVERVIEW_CELL grid.
     # The speed maps are the same three under heatmap/fastest/ (and
     # runs/rider=<rider>/heatmap/fastest/), counting only each run's
-    # fastest 1 km: from each point to the first one at least 1000 m on,
-    # the quickest of those, as findFastest1kSegment in
-    # web/lib/components/map.js finds it.
+    # best km: from each point back to the latest one at least 1000 m
+    # before it, the fastest of those spans (distance over time), as
+    # db/run-stats.sql (max_speed_1k) and web/lib/components/fastest-km.js
+    # find it.
     Heatmap("heatmap", f"""(
         with p as (
           select l.rider, coalesce(r.hub, true) as hub, {REGION_SLUG_SQL.format("l.region")} as region,
@@ -301,10 +302,14 @@ TABLES = [
             and l.downwind and not x.synthetic and x.lat is not null
           window w as (partition by x.dwid order by x.ts)
         ),
+        starts as (
+          select dwid, distance, max(tsi) as tsi from p group by dwid, distance
+        ),
         s as (
-          select a.dwid, arg_min([a.tsi, b.tsi], b.tsi - a.tsi) as seg
-          from p a asof join p b on a.dwid = b.dwid and b.distance >= a.distance + 1000
-          group by a.dwid
+          select e.dwid, arg_max([b.tsi, e.tsi], (e.distance - b.distance) / (e.tsi - b.tsi)) as seg
+          from p e asof join starts b on b.dwid = e.dwid and b.distance <= e.distance - 1000
+          where e.tsi > b.tsi
+          group by e.dwid
         ),
         q as (
           select rider, hub, region, dwid,

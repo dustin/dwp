@@ -22,6 +22,7 @@ import {partitionReading, spectralPartitions} from "./components/spectral-partit
 import {renderPartitionBubbles, renderPartitionCompass} from "./components/partitions.js";
 import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
+import {foilingSpeed} from "./components/speeds.js";
 import {runRelevance} from "./components/relevance.js";
 import {fetchMeta, fetchActivities, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport} from "./components/data.js";
 
@@ -196,7 +197,7 @@ function formatIndividualSwells(ts) {
 
   <div class="card">
     <h2>Max Speed</h2>
-    <span class="big">${runMeta.max_speed_kmh.toFixed(2)} kph</span>
+    <span class="big">${fmt.speed(runMeta.max_speed_kmh)}</span>
   </div>
   <div class="card">
     <h2>Best km</h2>
@@ -303,7 +304,8 @@ if (show.foil) display(html`<div class="card">${
 ```
 
 ```js
-const foilingSpeeds = runCsv.map(d => d.speed).filter(d => d > FOIL_THRESHOLD_KPH);
+// Distance on foil over time on it (speeds.js), as the foils page and bot say.
+const foilSpeed = foilingSpeed(runMeta);
 ```
 
 <div class="grid grid-cols-4">
@@ -313,7 +315,7 @@ const foilingSpeeds = runCsv.map(d => d.speed).filter(d => d > FOIL_THRESHOLD_KP
     </div>
     ${show.foil ? html`<div class="card">
       <h2>Average Foiling Speed</h2>
-      <span class="big">${noTrack ? "—" : html`${fmt.speed(d3.mean(foilingSpeeds))} (${fmt.pace(d3.mean(foilingSpeeds))})`}</span>
+      <span class="big">${noTrack || foilSpeed == null ? "—" : `${fmt.speed(foilSpeed)} (${fmt.pace(foilSpeed)})`}</span>
     </div>` : ""}
     <div class="card">
       <h2>Max Speed</h2>
@@ -531,7 +533,7 @@ noTrack ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplits
       width, x: { interval: 1, label: "km" },
       marks: [
         Plot.rect(splits,{x:"split",y1:"min_speed",y2:"max_speed", fill: "green", opacity: 0.2,
-          title: d => `${d.min_speed.toFixed(2)} - ${d.max_speed.toFixed(2)} kph\n${fmt.pace(d.avg_speed.toFixed(2))}\n${d.avg_speed.toFixed(2)} kph avg`
+          title: d => `${fmt.speedNoUnit(d.min_speed)}–${fmt.speed(d.max_speed)}\n${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)} avg`
         }),
         Plot.line(splits, {x: "split", y: "avg_speed", stroke: "green", strokeWidth: 2})
       ]
@@ -549,7 +551,7 @@ noTrack ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplits
       width, x: { interval: 1, label: "km" },
       marks: [
         Plot.barY(splits,{x:"split",y:"avg_pace", fill: "green", opacity: 0.2,
-          title: (d => `${fmt.pace(d.avg_speed.toFixed(2))}\n${d.avg_speed.toFixed(2)} kph`) }),
+          title: (d => `${fmt.pace(d.avg_speed)}\n${fmt.speed(d.avg_speed)}`) }),
         // Plot.line(splits, {x: "split", y: "max_pace", stroke: "green", strokeWidth: 2})
       ]
     })
@@ -588,7 +590,7 @@ lazyResize((width) => {
     Plot.areaY(runCsv, { x: "ts", y: d => d.speed > foilKph  ? d.speed : null, fill: "#030", stroke: "none" }),
     Plot.lineY(onFoil,  { x: "ts", y: "speed", stroke: "#050" }),
     Plot.lineY(offFoil, { x: "ts", y: "speed", stroke: offColors.stroke }),
-    Plot.axisY({ anchor: "left", label: "Speed (kph)" }),
+    Plot.axisY({ anchor: "left", label: "Speed (km/h)" }),
       Plot.axisY(y2.ticks(), {
         anchor: "right",
         label: "Heart Rate (bpm)",

@@ -51,7 +51,7 @@ export function findCallouts(runMeta, data, fastestSegments = [], {foiling = tru
         lat: maxSpeed.lat,
         lon: maxSpeed.lon,
         icon: '🚀',
-        text: `Top speed of ${maxSpeed.speed.toFixed(2)} kph`,
+        text: `Top speed of ${fmt.speed(maxSpeed.speed)}`,
       });
     }
     if (maxDist) {
@@ -85,13 +85,13 @@ export function findCallouts(runMeta, data, fastestSegments = [], {foiling = tru
         lat: fastestSegment.startReading.lat,
         lon: fastestSegment.startReading.lon,
         icon: '🏁',
-        text: `Start of fastest 1km segment (${fmt.time(fastestSegment.startTime)})`,
+        text: `Start of best km (${fmt.time(fastestSegment.startTime)})`,
       });
       callouts.push({
         lat: fastestSegment.endReading.lat,
         lon: fastestSegment.endReading.lon,
         icon: '⏱️',
-        text: `End of fastest 1km segment (${fmt.time(fastestSegment.endTime)})`,
+        text: `End of best km (${fmt.time(fastestSegment.endTime)})`,
       });
     }
   });
@@ -179,7 +179,7 @@ function pointTooltip(d, firstTs, wind) {
     `Distance So Far: ${(d.distance / 1000).toFixed(2)} km`,
     `Odometer: ${fmt.distanceM(d.odometer)}`,
     `On-foil Odometer: ${d.foil_odometer != null ? fmt.distanceM(d.foil_odometer) : 'unknown'}`,
-    `Speed: ${d.speed ? d.speed.toFixed(1) : 'N/A'} kph`,
+    `Speed: ${d.speed ? fmt.speed(d.speed) : 'N/A'}`,
     `Heart Rate: ${d.hr ? d.hr : 'unknown'} bpm`,
     `Nearest Land: ${d.distance_to_land ? (d.distance_to_land / 1000).toFixed(2) : 'unknown'} km`,
     windText ? `Wind: ${wind.approx ? '≈' : ''}${windText}` : null,

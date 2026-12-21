@@ -19,6 +19,7 @@ const gated = await riderGate();
 // the page as it was. Paddle ups and foiling heart rate are downwind
 // figures and hide otherwise.
 import * as fmt from "./components/formatters.js";
+import {spanSpeed, foilingSpeed} from "./components/speeds.js";
 import {fetchMeta, fetchActivities, riderFile} from "./components/data.js";
 import {foilList, foilColorScale} from "./components/foils.js";
 import {scopeRuns, scopeRelevance} from "./components/scope.js";
@@ -68,7 +69,7 @@ const totals = {
 
 totals.foil_time = d3.sum(runCsv, d => d.duration_on_foil);
 totals.foil_dist = d3.sum(runCsv, d => d.distance_on_foil) / 1000;
-totals.foil_speed = d3.mean(runCsv, foilSpeed);
+totals.foil_speed = foilSpeedOf(runCsv);
 totals.best_foil_speed = bestBy(runCsv, foilSpeed);
 totals.avg_hr = d3.mean(runCsv, avgHr);
 totals.pct_dist_on_foil = d3.mean(runCsv, d => d.pct_dist_on_foil);
@@ -86,8 +87,10 @@ function bestOf(rows, field) {
   return rows.reduce((best, d) => (d[field] > (best?.[field] ?? -Infinity) ? d : best), null);
 }
 
-// Average speed while up on foil, kph (achievements.js foil_speed).
-const foilSpeed = d => d.duration_on_foil > 0 ? 3.6 * d.distance_on_foil / d.duration_on_foil : undefined;
+// Average speed while up on foil, km/h (speeds.js): one run's, or a set of
+// runs' together, all their distance on foil over all their time on it.
+const foilSpeed = d => foilingSpeed(d) ?? undefined;
+const foilSpeedOf = rows => spanSpeed(d3.sum(rows, d => d.distance_on_foil), d3.sum(rows, d => d.duration_on_foil));
 
 function bestBy(rows, f) {
   return rows.reduce((best, d) => (f(d) > (best ? f(best) : -Infinity) ? d : best), null);
@@ -113,7 +116,7 @@ const foilStats = new Map(foils.map(f => {
     pct_dist_on_foil: d3.mean(rows, d => d.pct_dist_on_foil),
     foil_time: d3.sum(rows, d => d.duration_on_foil),
     foil_dist: d3.sum(rows, d => d.distance_on_foil) / 1000,
-    foil_speed: d3.mean(rows, foilSpeed),
+    foil_speed: foilSpeedOf(rows),
     best_foil_speed: bestBy(rows, foilSpeed),
     avg_hr: d3.mean(rows, avgHr),
     min_hr: lowestBy(rows, minHr),
@@ -250,33 +253,33 @@ function foilBreakdown(items, order = d3.descending) {
   <div class="card">
     <h2>Max Speed</h2>
     <span class="big">${htl.html`<a href="/run.html?id=${totals.max_speed_id}">
-        ${totals.max_speed.toFixed(2)} kph</a>`}</span>
+        ${fmt.speed(totals.max_speed)}</a>`}</span>
     ${foilBreakdown(foils.map(f => {
       const best = foilStats.get(f).max_speed;
       return best ? {
         foil: f, value: best.max_speed_kmh,
-        text: `${best.max_speed_kmh.toFixed(2)} kph`,
+        text: `${fmt.speed(best.max_speed_kmh)}`,
         href: `/run.html?id=${best.id}`
       } : { foil: f, value: null };
     }))}
   </div>
   <div class="card">
     <h2>Avg Foiling Speed</h2>
-    <span class="big">${totals.foil_speed?.toFixed(2) ?? "?"} kph</span>
+    <span class="big">${totals.foil_speed != null ? fmt.speed(totals.foil_speed) : "?"}</span>
     ${foilBreakdown(foils.map(f => {
       const v = foilStats.get(f).foil_speed;
-      return { foil: f, value: v, text: v != null ? `${v.toFixed(2)} kph` : "" };
+      return { foil: f, value: v, text: v != null ? `${fmt.speed(v)}` : "" };
     }))}
   </div>
   <div class="card">
     <h2>Best Avg Foiling Speed</h2>
     <span class="big">${totals.best_foil_speed ? htl.html`<a href="/run.html?id=${totals.best_foil_speed.id}">
-        ${foilSpeed(totals.best_foil_speed).toFixed(2)} kph</a>` : "?"}</span>
+        ${fmt.speed(foilSpeed(totals.best_foil_speed))}</a>` : "?"}</span>
     ${foilBreakdown(foils.map(f => {
       const best = foilStats.get(f).best_foil_speed;
       return best ? {
         foil: f, value: foilSpeed(best),
-        text: `${foilSpeed(best).toFixed(2)} kph`,
+        text: `${fmt.speed(foilSpeed(best))}`,
         href: `/run.html?id=${best.id}`
       } : { foil: f, value: null };
     }))}
@@ -419,8 +422,8 @@ Inputs.table(
       foil: d => htl.html`<span style="color: ${foilColor(d)}">${d}</span>`,
       time: fmt.seconds,
       dist: d => d.toFixed(2),
-      avg_speed: d => d ? `${d.toFixed(2)} kph` : "?",
-      max_speed: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${d.v.toFixed(2)} kph</a>` : "?",
+      avg_speed: d => d ? `${fmt.speed(d)}` : "?",
+      max_speed: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.speed(d.v)}</a>` : "?",
       max_speed_1k: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${fmt.paceNoUnit(d.v)}</a>` : "?",
       longest_seg: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${(d.v / 1000).toFixed(2)} km</a>` : "?",
       max_dist: d => d.v != null ? htl.html`<a href="/run.html?id=${d.id}">${(d.v / 1000).toFixed(2)} km</a>` : "?",

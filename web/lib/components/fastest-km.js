@@ -1,16 +1,19 @@
 // The fastest kilometer in a stretch of track (dwp #133): the readings
-// bracketing the shortest span of it that covers at least 1000 m, and how
-// long that span took, or null when the stretch never covers a kilometer.
+// bracketing it, its speed, and the time a kilometer took at that speed,
+// or null when the stretch never covers a kilometer.
 //
 // A best km is a real kilometer effort, not 60 over the fastest speed in the
 // stretch: one GPS sample says nothing about a kilometer, and a 67 m paddle
-// has no pace at all. The map draws the span, and the segment table reports
-// the time — one definition rather than two that drift.
+// has no pace at all. For each reading, the span back to the latest reading
+// at least 1000 m before it, distance over time; the fastest such span wins.
+// db/run-stats.sql computes dwlist.max_speed_1k (the Best km cards, records,
+// achievements, bot) the same way, so the map's highlight, the segment
+// table and the cards all report the same kilometer.
 //
 // The points arrive in track order, so distance and time both rise with the
-// index and one forward scan is enough: walk j up to the first point a
-// kilometer past i, and keep the quickest of those spans. j never falls back
-// behind i, in case a GPS jitter makes distance dip.
+// index and one forward scan is enough: walk i up while the reading after it
+// is still a kilometer or more behind j. Of readings at one distance
+// (stopped), the start is the last of them.
 export function fastestKm(data) {
   // An approximate route's even spacing would make up a "fastest" km, and so
   // would a synthesized stretch (synth_points in db/schema.sql).
@@ -18,19 +21,23 @@ export function fastestKm(data) {
   if (points.length < 2 || points[0].approximate) return null;
 
   let best = null;
-  for (let i = 0, j = 0; i < points.length; i++) {
-    if (j < i) j = i;
-    while (j < points.length && points[j].distance - points[i].distance < 1000) j++;
-    // Past the last point no span starting anywhere from here covers a
-    // kilometer, and none later can do better.
-    if (j >= points.length) break;
-    const duration = points[j].tsi - points[i].tsi;
-    if (best == null || duration < best.duration) {
+  for (let i = 0, j = 1; j < points.length; j++) {
+    const end = points[j].distance;
+    if (end - points[0].distance < 1000) continue;
+    while (i + 1 < j && end - points[i + 1].distance >= 1000) i++;
+    const distance = end - points[i].distance;
+    const elapsed = points[j].tsi - points[i].tsi;
+    if (!(elapsed > 0)) continue;
+    const kmh = 3.6 * distance / elapsed;
+    if (best == null || kmh > best.kmh) {
       best = {
         start: i,
         end: j,
-        duration,
-        distance: points[j].distance - points[i].distance,
+        kmh,
+        // Seconds a kilometer took at this speed: the span itself runs a
+        // little past 1000 m.
+        duration: 3600 / kmh,
+        distance,
         startTime: points[i].ts,
         endTime: points[j].ts,
         startReading: points[i],

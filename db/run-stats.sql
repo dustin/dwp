@@ -36,7 +36,12 @@ FROM (
   SELECT
     dwid,
     min(tsi) AS ts, arg_min(date, tsi) AS date, arg_min(time, tsi) AS time,
-    max(speed) AS max_speed_kmh, avg(speed) AS avg_speed_kmh,
+    -- Average speed is distance over time (web/lib/components/speeds.js),
+    -- over the recorded part: synthesized points have no speed.
+    max(speed) AS max_speed_kmh,
+    3.6 * (max(distance) FILTER (WHERE NOT synthetic) - min(distance) FILTER (WHERE NOT synthetic))
+      / nullif(max(tsi) FILTER (WHERE NOT synthetic) - min(tsi) FILTER (WHERE NOT synthetic), 0)
+      AS avg_speed_kmh,
     max(tsi) - min(tsi) AS duration_sec, (max(distance) / 1000) AS distance_km
   FROM restat_points
   GROUP BY dwid
@@ -142,14 +147,39 @@ FROM   (select dwid, max(dwp_haversine(lat, lon, nearest_land_lat, nearest_land_
         ) x
 WHERE l.id = x.dwid;
 
--- max speed
+-- Best km: the fastest real kilometre, as a speed (km/h) the site shows as
+-- the time it took. For each point, the span back to the latest point at
+-- least 1000 m before it, distance over time; the run's best is the fastest
+-- such span. web/lib/components/fastest-km.js is the same definition over
+-- the published track (the map's highlight, the segment table's Best km).
+-- Synthesized points (synth_points) say nothing about how fast anyone went.
+-- Of several points at one distance (stopped), the start takes the last.
+-- Null when the run never covers a kilometre.
 UPDATE dwlist AS l
-SET    max_speed_1k = x.maxspeed
-FROM   (select dwid, max(avg_speed_1k) as maxspeed
-          from restat_points
-          group by dwid
+SET    max_speed_1k = x.best
+FROM   (with pts as (
+          select dwid, tsi, distance from restat_points
+          where not synthetic and tsi is not null and distance is not null
+        ), starts as (
+          select dwid, distance, max(tsi) as tsi from pts group by dwid, distance
+        )
+        select e.dwid, max(3.6 * (e.distance - s.distance) / (e.tsi - s.tsi)) as best
+          from pts e
+          asof join starts s on s.dwid = e.dwid and s.distance <= e.distance - 1000
+         where e.tsi > s.tsi
+         group by e.dwid
         ) x
 WHERE l.id = x.dwid;
+
+-- A tracked run that no longer covers a kilometre (e.g. trimmed) has no
+-- best km.
+UPDATE dwlist AS l
+SET    max_speed_1k = null
+WHERE  list_contains(getvariable('restat_ids'), l.id)
+  AND  EXISTS (select 1 from restat_points p where p.dwid = l.id)
+  AND  NOT EXISTS (
+         select 1 from restat_points p
+          where p.dwid = l.id and not p.synthetic and p.distance >= 1000);
 
 -- Debounced on/off-foil islands, shared by the four blocks below.
 -- raw_islands: alternating fast/slow runs from speed > 11.

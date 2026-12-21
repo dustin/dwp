@@ -6,6 +6,7 @@ toc: false
 
 ```js
 import * as fmt from "./components/formatters.js";
+import {spanSpeed} from "./components/speeds.js";
 import * as hst from "./components/hst.js";
 import {fetchMeta, riderFile, ridersWith} from "./components/data.js";
 import {categories, computeAchievements} from "./components/achievements.js";
@@ -65,7 +66,7 @@ function averages(runs) {
   const foiled = runs.filter(d => d.duration_on_foil > 0);
   return {
     speed: d3.mean(runs, d => d.avg_speed_kmh),
-    foilSpeed: 3.6 * d3.sum(foiled, d => d.distance_on_foil) / d3.sum(foiled, d => d.duration_on_foil),
+    foilSpeed: spanSpeed(d3.sum(foiled, d => d.distance_on_foil), d3.sum(foiled, d => d.duration_on_foil)),
     topSpeed: d3.mean(runs, d => d.max_speed_kmh),
     km: d3.mean(runs, d => d.distance_km),
     onFoil: d3.sum(runs, d => d.distance_on_foil) / 1000 / d3.sum(runs, d => d.distance_km),
@@ -138,7 +139,6 @@ function recordRow(c) {
   return htl.html`<div>${row}<div class="vs-row vs-sub"><div class="vs-a">${sub(ra)}</div><div></div><div class="vs-b">${sub(rb)}</div></div></div>`;
 }
 
-const kph = v => `${v.toFixed(1)} kph`;
 const bpm = v => `${Math.round(v)} bpm`;
 const km = v => `${fmt.comma(Math.round(v))} km`;
 const km1 = v => `${v.toFixed(1)} km`;
@@ -181,9 +181,9 @@ const n = v => fmt.comma(v);
     <h2>Average run</h2>
     <div class="vs-head"><span style=${`color:${colorA}`}>${A.name}</span><span></span><span style=${`color:${colorB}`}>${B.name}</span></div>
     ${versusRow("Distance", A.avg.km, B.avg.km, km1)}
-    ${versusRow("Speed", A.avg.speed, B.avg.speed, kph)}
-    ${versusRow("Foiling speed", A.avg.foilSpeed, B.avg.foilSpeed, kph)}
-    ${versusRow("Top speed", A.avg.topSpeed, B.avg.topSpeed, kph)}
+    ${versusRow("Speed", A.avg.speed, B.avg.speed, fmt.speed)}
+    ${versusRow("Foiling speed", A.avg.foilSpeed, B.avg.foilSpeed, fmt.speed)}
+    ${versusRow("Top speed", A.avg.topSpeed, B.avg.topSpeed, fmt.speed)}
     ${versusRow("On foil", A.avg.onFoil, B.avg.onFoil, v => `${(v * 100).toFixed(0)}%`)}
     ${versusRow("Longest foil", A.avg.segment, B.avg.segment, v => `${(v / 1000).toFixed(1)} km`)}
     ${versusRow("Paddle ups", A.avg.paddleUps, B.avg.paddleUps, v => v.toFixed(1), {lower: true})}

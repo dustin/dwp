@@ -8,6 +8,7 @@ toc: true
 import {renderRun, findCallouts} from "./components/map.js";
 import {fastestKm} from "./components/fastest-km.js";
 import {createColorizer, FOIL_THRESHOLD_KPH} from "./components/color.js";
+import {foilingSpeed} from "./components/speeds.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import * as fmt from "./components/formatters.js";
 import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchTogether} from "./components/data.js";
@@ -149,7 +150,6 @@ scrubTo(tMin);
 ## At a Glance
 
 ```js
-const foilSpeed = csv => d3.mean(csv, d => (d.speed > FOIL_THRESHOLD_KPH ? d.speed : undefined));
 // One card: a line per rider, the best value starred. `better` is +1 when
 // bigger wins, -1 when smaller does, 0 for no star.
 function card(title, value, format, better = 1) {
@@ -174,7 +174,7 @@ const km = v => `${(v / 1000).toFixed(2)} km`;
   ${card("Furthest From Land", m => m.max_distance, km, 0)}
   ${card("Paddle Ups", m => m.paddle_up_count || 0, d => `${d}`, -1)}
   ${card("Best km", m => m.max_speed_1k, fmt.paceNoUnit)}
-  ${card("Average Foiling Speed", (m, c) => foilSpeed(c), fmt.speed)}
+  ${card("Average Foiling Speed", m => foilingSpeed(m), fmt.speed)}
   ${card("Max Speed", m => m.max_speed_kmh, fmt.speed)}
   ${card("Min Foiling Heart Rate", m => m.min_foiling_hr, fmt.hr, 0)}
   ${card("Average Foiling Heart Rate", m => m.avg_foiling_hr, fmt.hr, 0)}
@@ -282,7 +282,7 @@ function hrCard(title, value, format) {
   title: "1k average speed",
   width, height: 260,
   x: {type: "time", label: null},
-  y: {label: "kph", grid: true},
+  y: {label: "km/h", grid: true},
   color: {domain: riders.map(r => r.name), range: riders.map(r => r.color), legend: true},
   marks: riders.map(r => Plot.lineY(r.csv, {x: "ts", y: "avg_speed_1k", stroke: r.color, strokeWidth: 1.5}))
 }))}</div>

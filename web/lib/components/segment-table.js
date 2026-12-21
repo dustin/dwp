@@ -63,7 +63,7 @@ function detailText(d) {
   const bits = [];
   if (d.land_avg != null) bits.push(`land ${fmt.distanceM(d.land_avg)}`);
   if (d.hr_avg != null) bits.push(`HR ${fmt.hr(d.hr_avg)}`);
-  if (d.pace_avg != null) bits.push(`${fmt.minutes(d.pace_avg)}/km`);
+  if (d.speed_avg != null) bits.push(fmt.pace(d.speed_avg));
   return bits.join(' · ');
 }
 
@@ -97,7 +97,7 @@ export function segmentTableOptions(htl) {
     hr_avg: known(fmt.hr),
     speed_avg: known(fmt.speed),
     speed_max: known(fmt.speed),
-    pace_avg: known(fmt.minutes),
+    pace_avg: known(v => `${fmt.minutes(v)}/km`),
     best_km: known(fmt.minutes)
   };
   return {

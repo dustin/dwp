@@ -303,7 +303,7 @@ function achievementsCard() {
 <div class="stat-row-label">Records</div>
 
 <div class="grid grid-cols-4 records-grid" style="grid-auto-rows: auto;">
-  ${recordCard("Max Speed", byId.get(totals.max_speed_id), `${totals.max_speed.toFixed(1)} kph`,
+  ${recordCard("Max Speed", byId.get(totals.max_speed_id), `${fmt.speed(totals.max_speed)}`,
     "max_speed", {key: "max_speed_kmh", fmt: d => d.max_speed_kmh.toFixed(1)})}
   ${recordCard("Best km", byId.get(totals.max_speed_1k_id), fmt.paceNoUnit(totals.max_speed_1k),
     "max_speed_1k", {key: "max_speed_1k", fmt: d => fmt.paceNoUnit(d.max_speed_1k)})}
@@ -786,7 +786,7 @@ const weekSpeed = Array.from(
 ```js
 lazyResize(width => Plot.plot({
   width,
-  x: {type: "utc"}, y: { label: "kph" },
+  x: {type: "utc"}, y: { label: "km/h" },
   marks: [
     regress("week", "max_speed", weekSpeed),
     Plot.rect(weekSpeed,

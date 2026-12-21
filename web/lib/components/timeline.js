@@ -3,6 +3,7 @@ import * as d3 from 'npm:d3';
 import * as fmt from './formatters.js';
 import {FOIL_THRESHOLD_KPH} from './color.js';
 import {fastestKm} from './fastest-km.js';
+import {spanSpeed} from './speeds.js';
 
 function regress(src, x, y) {
   return Plot.linearRegressionY(src, { x, y, stroke: '#808' });
@@ -41,30 +42,30 @@ function pace(speed) {
   return 60 / speed;
 }
 
+// Each kilometer of the run: its average speed and pace, distance over the
+// time from where the last kilometer ended (the run's start, for the first)
+// to this one's last reading, and its slowest and fastest readings.
 export function computeSplits(data) {
   // Approximate routes (no GPS track) have no speeds or heart rates to split.
   if (data[0]?.approximate) return [];
-  return d3.sort(
-    d3
-      .groups(data, d => Math.floor(d.distance / 1000))
-      .map(([s, d]) => {
-        const speeds = d.map(d => d.speed);
-        return {
-          split: s + 1,
-          min_speed: d3.min(speeds),
-          avg_speed: d3.mean(speeds),
-          max_speed: d3.max(speeds),
-          min_pace: pace(d3.min(speeds)),
-          avg_pace: pace(d3.mean(speeds)),
-          max_pace: pace(d3.max(speeds)),
-          max_hr: d3.max(d.map(d => d.hr)),
-          min_hr: d3.min(d.map(d => d.hr)),
-          avg_hr: d3.mean(d.map(d => d.hr)),
-          data: d,
-        };
-      }),
-    d => d.split
-  );
+  const groups = d3.sort(d3.groups(data, d => Math.floor(d.distance / 1000)), ([s]) => s);
+  return groups.map(([s, d], i) => {
+    const speeds = d.map(d => d.speed);
+    const from = i > 0 ? groups[i - 1][1].at(-1) : d[0];
+    const to = d.at(-1);
+    const avg = spanSpeed(to.distance - from.distance, to.tsi - from.tsi);
+    return {
+      split: s + 1,
+      min_speed: d3.min(speeds),
+      avg_speed: avg,
+      max_speed: d3.max(speeds),
+      avg_pace: avg ? pace(avg) : null,
+      max_hr: d3.max(d.map(d => d.hr)),
+      min_hr: d3.min(d.map(d => d.hr)),
+      avg_hr: d3.mean(d.map(d => d.hr)),
+      data: d,
+    };
+  });
 }
 
 const MIN_DURATION_MS = 5000;
@@ -177,9 +178,9 @@ export function computeSegments(data) {
 // value reads undefined throughout; the table says so rather than printing
 // NaN.
 //
-// As in computeSplits, pace_avg is 60/kph in decimal minutes. best_km is not
-// a pace but the time the stretch's fastest meter took, in decimal minutes;
-// see fastest-km.js.
+// As in computeSplits, speed_avg is distance over time (spanSpeed) and
+// pace_avg is 60 over it, in decimal minutes. best_km is the time the
+// stretch's fastest kilometer took, in decimal minutes; see fastest-km.js.
 //
 // Each row also carries `paddle` and `label` (dwp #132): a run's first
 // segment is paddling out and its last, paddling in, which a bare "Down"
@@ -191,7 +192,8 @@ export function segmentStats(segments) {
     const lands = seg.data.map(d => d.distance_to_land);
     const hrs = seg.data.map(d => d.hr);
     const [first, last] = d3.extent(seg.data, d => d.distance);
-    const avgSpeed = d3.mean(speeds);
+    const tsis = d3.extent(seg.data, d => d.tsi);
+    const avgSpeed = spanSpeed(last - first, tsis[1] - tsis[0]);
     const maxSpeed = d3.max(speeds);
     const km = fastestKm(seg.data);
     return {
@@ -206,8 +208,8 @@ export function segmentStats(segments) {
       speed_avg: avgSpeed,
       speed_max: maxSpeed,
       pace_avg: avgSpeed ? pace(avgSpeed) : null,
-      // Null when the segment never covers a meter: a 67 m paddle has no
-      // best km to report.
+      // Null when the segment never covers a kilometer: a 67 m paddle has
+      // no best km to report.
       best_km: km ? km.duration / 60 : null,
       hr_min: d3.min(hrs),
       hr_avg: d3.mean(hrs),

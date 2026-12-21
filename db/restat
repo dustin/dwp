@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Recompute run stats (run-stats.sql) for every run with a track, or for
+the runs named, then publish.
+
+    ./restat                 every run with trackpoints
+    ./restat DWID ...        just these runs
+
+For when run-stats.sql changes what a stat means (e.g. best km, average
+speed): new imports get it anyway, this brings the old runs along. Runs go
+BATCH at a time, each batch its own transaction, because run_points' windows
+over every run at once ran the database out of memory (2026-11-22).
+
+Run it from db's nix dev shell, like add-run.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dwp_publish  # noqa: E402
+
+BATCH = 50
+
+
+def main(argv):
+    ids = argv or [r["dwid"] for r in dwp_publish.duckdb(
+        "select distinct dwid::varchar as dwid from dws order by 1;",
+        json_out=True, what="runs with tracks") or []]
+    for i in range(0, len(ids), BATCH):
+        batch = ids[i:i + BATCH]
+        dwp_publish.duckdb("begin;\n" + dwp_publish.run_stats_sql(batch) + "\ncommit;",
+                           what=f"restat {i + len(batch)}/{len(ids)}")
+        print(f"restat {i + len(batch)}/{len(ids)}", flush=True)
+    dwp_publish.run()
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

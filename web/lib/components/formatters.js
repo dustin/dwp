@@ -81,12 +81,18 @@ export function paceNoUnit(kph) {
   return minutes(60 / kph);
 }
 
+// How long a kilometer takes at this speed, as m:ss. Bare where the label
+// already says it is per km ("Best km"); pace() carries the /km.
 export function pace(kph) {
-  return paceNoUnit(kph) + ' min/km';
+  return paceNoUnit(kph) + '/km';
 }
 
+// A speed in km/h to one decimal, the same as the apps, the bot and the
+// live views.
+export const speedNoUnit = kph => kph.toFixed(1);
+
 export function speed(kph) {
-  return kph.toFixed(2) + ' kph';
+  return speedNoUnit(kph) + ' km/h';
 }
 
 export function hr(hr) {
