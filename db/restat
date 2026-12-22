@@ -7,6 +7,12 @@ the runs named, then publish.
     ./restat --auto-trim ... first trim the runs' ends on land, where they
                              have no trim yet (auto-trim.sql; new imports
                              get it anyway)
+    ./restat --nearest-land ...
+                             first work each trackpoint's nearest land out
+                             again from coastline.parquet (after
+                             update-coastline), and redo the runs' auto
+                             trims ('auto: on land') from it; trims made
+                             by hand stay
 
 For when run-stats.sql changes what a stat means (e.g. best km, average
 speed): new imports get it anyway, this brings the old runs along. Runs go
@@ -25,15 +31,43 @@ import dwp_publish  # noqa: E402
 BATCH = 50
 
 
+def nearest_land_sql(batch):
+    """Statements setting dws.nearest_land_lat/lon afresh for the runs in
+    batch, and dropping their auto trims so auto-trim.sql makes them again
+    from the new answers. Keyed on (lat, lon): the answer depends on
+    nothing else, and the doubles come back from duckdb's JSON exactly."""
+    import nearest_land
+    ids = ", ".join(f"{dwp_publish.sql_str(d)}::uuid" for d in batch)
+    pts = dwp_publish.duckdb(
+        f"select distinct lat, lon from dws where dwid in ({ids}) "
+        "and lat is not null and lon is not null;",
+        json_out=True, what="trackpoints") or []
+    pos = [(p["lat"], p["lon"]) for p in pts]
+    near = nearest_land.nearest_land(pos)
+    rows = [p + near[p] for p in pos]
+    cols = [("lat", "DOUBLE"), ("lon", "DOUBLE"), ("nlat", "DOUBLE"), ("nlon", "DOUBLE")]
+    return (dwp_publish.temp_table("restat_near", cols, rows) + "\n"
+            # Every trackpoint must have its answer, or the batch stops.
+            "select case when count(*) > 0 then error(count(*) || ' trackpoints have no nearest land') end "
+            f"from dws d where d.dwid in ({ids}) and d.lat is not null and d.lon is not null "
+            "and not exists (select 1 from restat_near n where n.lat = d.lat and n.lon = d.lon);\n"
+            f"update dws set nearest_land_lat = n.nlat, nearest_land_lon = n.nlon "
+            f"from restat_near n where dws.dwid in ({ids}) and dws.lat = n.lat and dws.lon = n.lon;\n"
+            f"delete from run_trims where reason = 'auto: on land' and dwid in ({ids});\n"
+            "drop table restat_near;\n")
+
+
 def main(argv):
-    auto_trim = "--auto-trim" in argv
-    argv = [a for a in argv if a != "--auto-trim"]
+    near = "--nearest-land" in argv
+    auto_trim = near or "--auto-trim" in argv
+    argv = [a for a in argv if a not in ("--auto-trim", "--nearest-land")]
     ids = argv or [r["dwid"] for r in dwp_publish.duckdb(
         "select distinct dwid::varchar as dwid from dws where dwid is not null order by 1;",
         json_out=True, what="runs with tracks") or []]
     for i in range(0, len(ids), BATCH):
         batch = ids[i:i + BATCH]
-        dwp_publish.duckdb("begin;\n" + dwp_publish.run_stats_sql(batch, auto_trim) + "\ncommit;",
+        pre = nearest_land_sql(batch) if near else ""
+        dwp_publish.duckdb("begin;\n" + pre + dwp_publish.run_stats_sql(batch, auto_trim) + "\ncommit;",
                            what=f"restat {i + len(batch)}/{len(ids)}")
         print(f"restat {i + len(batch)}/{len(ids)}", flush=True)
     dwp_publish.run()

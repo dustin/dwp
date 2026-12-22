@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""Writes web/src/data/islands.json: the island outlines from
-db/coastline.parquet, simplified (Douglas-Peucker, ~30 m) so they're small
+"""Writes web/lib/data/islands.json: the Hawaiian island outlines from
+db/coastline.parquet (which also has land elsewhere runs went, e.g. Hood
+River, left out here), simplified (Douglas-Peucker, ~30 m) so they're small
 enough to ship to the browser. The run page uses them to bow an
 approximate route (a run with no GPS track) out to sea rather than over
 land; see approximateRoute in web/src/components/data.js.
 
-usage: db/islands/islands-geojson.py   (needs the duckdb Python package)
+usage: db/islands/islands-geojson.py   (needs the duckdb CLI, as in db's dev shell)
 """
 import json
 import os
-import re
+import subprocess
+import sys
 
-import duckdb
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+from nearest_land import wkb_parts  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, '..', 'coastline.parquet')
-OUT = os.path.join(HERE, '..', '..', 'web', 'src', 'data', 'islands.json')
+OUT = os.path.join(HERE, '..', '..', 'web', 'lib', 'data', 'islands.json')
+HAWAII = (-160.6, 18.7, -154.6, 22.4)  # W, S, E, N, as in db/update-coastline
 TOLERANCE = 0.0003  # degrees, about 30 m
 MIN_SQMI = 1  # skip islets and ponds
 
@@ -45,18 +49,27 @@ def simplify(points, tol):
     return [p for p, k in zip(points, keep) if k]
 
 
-def rings(wkt):
-    # POLYGON ((x y, x y, ...), (hole...)) -- outer ring only.
-    outer = re.match(r'POLYGON \(\((.*?)\)', wkt).group(1)
-    return [[round(float(v), 5) for v in p.split()] for p in outer.split(', ')]
+def outer_ring(hexwkb):
+    """The polygon's outer ring, (lon, lat) rounded to 5 places."""
+    (kind, rings), = wkb_parts(bytes.fromhex(hexwkb))
+    return [[round(x, 5), round(y, 5)] for x, y in rings[0]]
+
+
+def hawaiian(ring):
+    w, s, e, n = HAWAII
+    return all(w <= x <= e and s <= y <= n for x, y in ring)
 
 
 features = []
-con = duckdb.connect()
-for isle, wkt in con.sql(
-    f"select isle, ST_AsText(geom) from '{SRC}' where water = 0 and sqmi >= {MIN_SQMI} order by isle"
-).fetchall():
-    ring = rings(wkt)
+q = (f"select isle, hex(geom::blob) from read_parquet('{SRC}') "
+     f"where water = 0 and sqmi >= {MIN_SQMI} order by isle")
+out = subprocess.run(["duckdb", "-noheader", "-csv", "-c", q], check=True,
+                     capture_output=True, text=True).stdout
+for line in out.splitlines():
+    isle, hexwkb = line.rsplit(',', 1)
+    ring = outer_ring(hexwkb.strip('"'))
+    if not hawaiian(ring):
+        continue
     # A closed ring starts and ends on the same point, which leaves
     # Douglas-Peucker no baseline; simplify it as two halves.
     half = len(ring) // 2

@@ -1,0 +1,174 @@
+#!/usr/bin/env nix-shell
+#!nix-shell -i python3 -p "python3.withPackages (ps: [ ps.pyarrow ps.shapely ])"
+"""Rebuilds db/coastline.parquet, the land the importer measures "nearest
+land" against (nearest_land.py) and the island outlines come from
+(islands/islands-geojson.py), from Overture Maps' base theme (#128).
+
+Land is Overture's land built from the OpenStreetMap coastline (base/land,
+class "land"), less big inland water (base/water: lakes, reservoirs and
+rivers of at least MIN_WATER_KM2, like the Columbia off Hood River), so a
+river or lake counts as water and its banks as land. Small ponds, pools and
+basins stay land.
+
+It covers Hawaii, plus every 1-degree square (and its neighbours) that a
+trackpoint in the database falls in, so a run anywhere has its coast.
+Overture serves land in 1-degree tiles; pieces are merged back into whole
+islands, and named after the OpenStreetMap island they sit on.
+
+    db/update-coastline                  Hawaii + wherever runs are (needs the DB)
+    db/update-coastline --no-runs        Hawaii only
+    db/update-coastline --area W,S,E,N   add a box (repeatable)
+    db/update-coastline --release 2026-12-16.0 -o /tmp/coastline.parquet
+
+Reads straight from Overture's public S3 bucket (anonymous, no AWS
+account). Data is ODbL (© OpenStreetMap contributors, Overture Maps).
+
+Nearest land is saved per trackpoint at import, so after replacing the file
+run `db/restat --nearest-land` to bring the old runs (and their auto trims)
+along, and db/islands/islands-geojson.py for the site's island outlines.
+"""
+
+import argparse
+import json
+import math
+import os
+import sys
+
+import pyarrow as pa
+import pyarrow.compute as pc
+import pyarrow.dataset as ds
+import pyarrow.parquet as pq
+import shapely
+from pyarrow import fs
+from shapely import wkb
+
+DB_DIR = os.path.dirname(os.path.abspath(__file__))
+BUCKET = "overturemaps-us-west-2"
+HAWAII = (-160.6, 18.7, -154.6, 22.4)   # W, S, E, N: the main islands
+MIN_WATER_KM2 = 1.0   # inland water at least this big is water, not land
+MIN_LAND_M2 = 100     # drop slivers (rocks awash, merge crumbs)
+# Water that isn't "inland water a rider could be on".
+SKIP_WATER_SUBTYPES = {"ocean", "physical", "human_made", "pond"}
+SKIP_WATER_CLASSES = {"basin", "wastewater", "swimming_pool", "fountain", "moat"}
+
+
+def s3():
+    return fs.S3FileSystem(anonymous=True, region="us-west-2")
+
+
+def latest_release(fsys):
+    rels = [os.path.basename(i.path) for i in fsys.get_file_info(
+        fs.FileSelector(f"{BUCKET}/release/")) if i.type == fs.FileType.Directory]
+    return max(rels)
+
+
+def bbox_filter(box):
+    w, s, e, n = box
+    b = lambda k: pc.field(("bbox", k))  # noqa: E731
+    return (b("xmin") < e) & (b("xmax") > w) & (b("ymin") < n) & (b("ymax") > s)
+
+
+def read(fsys, release, typ, boxes, extra, cols):
+    d = ds.dataset(f"{BUCKET}/release/{release}/theme=base/type={typ}/",
+                   filesystem=fsys, format="parquet")
+    f = None
+    for box in boxes:
+        f = bbox_filter(box) if f is None else f | bbox_filter(box)
+    return d.to_table(filter=f & extra, columns=cols).to_pylist()
+
+
+def run_tiles():
+    """1-degree squares (lon, lat floors) with trackpoints, from the DB."""
+    sys.path.insert(0, DB_DIR)
+    import dwp_publish
+    rows = dwp_publish.duckdb(
+        "select distinct floor(lon)::int as x, floor(lat)::int as y from dws "
+        "where lat is not null and lon is not null;",
+        json_out=True, what="trackpoint squares") or []
+    return {(r["x"], r["y"]) for r in rows}
+
+
+def boxes_for(tiles):
+    """Hawaii, plus each tile with its neighbours, as merged-ish boxes."""
+    boxes = [HAWAII]
+    w, s, e, n = HAWAII
+    for x, y in sorted(tiles):
+        if w <= x + 0.5 <= e and s <= y + 0.5 <= n:
+            continue
+        boxes.append((x - 1, y - 1, x + 2, y + 2))
+    return boxes
+
+
+def m2(geom):
+    """Rough area in square meters of a lon/lat geometry."""
+    lat = geom.centroid.y
+    return geom.area * 111320.0 ** 2 * math.cos(math.radians(lat))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--release", help="Overture release (default: the latest)")
+    ap.add_argument("--area", action="append", default=[], help="W,S,E,N box to add")
+    ap.add_argument("--no-runs", action="store_true", help="don't add the squares runs are in")
+    ap.add_argument("-o", "--out", default=os.path.join(DB_DIR, "coastline.parquet"))
+    args = ap.parse_args()
+
+    fsys = s3()
+    release = args.release or latest_release(fsys)
+    boxes = boxes_for(set() if args.no_runs else run_tiles())
+    boxes += [tuple(map(float, a.split(","))) for a in args.area]
+    print(f"Overture {release}, {len(boxes)} area(s)", file=sys.stderr)
+
+    land_rows = read(fsys, release, "land", boxes,
+                     (pc.field("subtype") == "land"),
+                     ["class", "names", "geometry"])
+    coast = [wkb.loads(r["geometry"]) for r in land_rows if r["class"] == "land"]
+    named = [(r["names"]["primary"], wkb.loads(r["geometry"])) for r in land_rows
+             if r["class"] in ("island", "islet") and r["names"] and r["names"].get("primary")]
+    coast = [g for g in coast if g.geom_type in ("Polygon", "MultiPolygon")]
+    print(f"{len(coast)} land pieces, {len(named)} named islands", file=sys.stderr)
+
+    water_rows = read(fsys, release, "water", boxes,
+                      ~pc.field("subtype").isin(list(SKIP_WATER_SUBTYPES)),
+                      ["subtype", "class", "is_salt", "geometry"])
+    water = [wkb.loads(r["geometry"]) for r in water_rows
+             if r["class"] not in SKIP_WATER_CLASSES and r["is_salt"] is not True]
+    water = [g for g in water if g.geom_type in ("Polygon", "MultiPolygon")]
+    big = [g for g in getattr(shapely.union_all(water), "geoms", [shapely.union_all(water)])
+           if not g.is_empty and m2(g) >= MIN_WATER_KM2 * 1e6] if water else []
+    print(f"{len(water)} inland water polygons, {len(big)} big enough to subtract",
+          file=sys.stderr)
+
+    land = shapely.union_all(coast)  # tile seams disappear here
+    if big:
+        land = land.difference(shapely.union_all(big))
+    parts = [p for p in getattr(land, "geoms", [land]) if m2(p) >= MIN_LAND_M2]
+    tree = shapely.STRtree([g for _, g in named])
+
+    def name(p):
+        pt = p.representative_point()
+        hits = [named[i] for i in tree.query(pt, predicate="intersects")]
+        if not hits:
+            return "land"
+        return min(hits, key=lambda h: h[1].area)[0] if m2(p) < 1e8 else \
+            max(hits, key=lambda h: h[1].intersection(p).area)[0]
+
+    parts.sort(key=lambda p: -p.area)
+    rows = [{"objectid": i + 1, "water": 0, "sqmi": round(m2(p) / 2589988.11, 4),
+             "isle": name(p), "geom": wkb.dumps(p)} for i, p in enumerate(parts)]
+    bounds = shapely.MultiPolygon(parts).bounds
+    geo = {"version": "1.1.0", "primary_column": "geom",
+           "columns": {"geom": {"encoding": "WKB", "geometry_types": ["Polygon"],
+                                "bbox": list(bounds)}}}
+    schema = pa.schema([("objectid", pa.int32()), ("water", pa.int32()), ("sqmi", pa.float64()),
+                        ("isle", pa.string()), ("geom", pa.binary())],
+                       metadata={"geo": json.dumps(geo),
+                                 "dwp_source": f"Overture Maps {release} base land/water (ODbL)"})
+    pq.write_table(pa.Table.from_pylist(rows, schema=schema), args.out)
+    print(f"wrote {args.out}: {len(rows)} polygons, "
+          f"{sum(len(p.exterior.coords) + sum(len(r.coords) for r in p.interiors) for p in parts)} points",
+          file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
