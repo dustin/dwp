@@ -10,7 +10,13 @@ final class RiderRuns: ObservableObject {
     let files = SiteFiles()
 
     @Published private(set) var rider: String?
-    @Published private(set) var runs: [RunSummary] = []
+    @Published private(set) var runs: [RunSummary] = [] {
+        didSet { bests = Courses.bests(runs) }
+    }
+    /// The runs that were a best on their course when ridden (🏆).
+    @Published private(set) var bests: Set<String> = []
+    /// Every beach's start and finish lines, for the run map.
+    @Published private(set) var lines: [BeachLine] = []
     @Published private(set) var together: [String: [RodeWith]] = [:]
     @Published private(set) var buoys: [String: RunBuoy] = [:]
     /// When runs.csv was last fetched (or confirmed unchanged).
@@ -30,7 +36,9 @@ final class RiderRuns: ObservableObject {
                 let parsed = r.map { RunList.from(csv: String(decoding: $0.data, as: UTF8.self)) }
                 let t = files.cached(SiteFiles.Path.together(rider)).map { Together.from(csv: String(decoding: $0.data, as: UTF8.self)) }
                 let b = files.cached(SiteFiles.Path.runBuoy(rider)).map { RunBuoys.from(csv: String(decoding: $0.data, as: UTF8.self)) }
+                let l = files.cached(SiteFiles.Path.beachLines).map { BeachLines.from(json: $0.data) }
                 await MainActor.run {
+                    if self.lines.isEmpty, let l { self.lines = l }
                     guard self.rider == rider else { return }
                     if self.runs.isEmpty, let parsed { self.runs = parsed; self.fetched = r?.fetched }
                     if self.together.isEmpty, let t { self.together = t }
@@ -49,7 +57,9 @@ final class RiderRuns: ObservableObject {
         async let r = files.refresh(SiteFiles.Path.runs(rider))
         async let t = files.refresh(SiteFiles.Path.together(rider))
         async let b = files.refresh(SiteFiles.Path.runBuoy(rider))
-        let (runsCopy, togetherCopy, buoyCopy) = await (r, t, b)
+        async let l = files.refresh(SiteFiles.Path.beachLines)
+        let (runsCopy, togetherCopy, buoyCopy, linesCopy) = await (r, t, b, l)
+        if let linesCopy { lines = BeachLines.from(json: linesCopy.data) }
         let parsed = await Task.detached(priority: .userInitiated) {
             (runsCopy.map { RunList.from(csv: String(decoding: $0.data, as: UTF8.self)) },
              togetherCopy.map { Together.from(csv: String(decoding: $0.data, as: UTF8.self)) },
@@ -98,7 +108,7 @@ struct RunsTab: View {
             ForEach(RunList.byMonth(store.runs)) { group in
                 Section(group.month) {
                     ForEach(group.runs) { r in
-                        NavigationLink(value: r.id) { RunRow(run: r) }
+                        NavigationLink(value: r.id) { RunRow(run: r, best: store.bests.contains(r.id)) }
                     }
                 }
             }
@@ -124,8 +134,9 @@ struct RunsTab: View {
     }
 }
 
-private struct RunRow: View {
+struct RunRow: View {
     let run: RunSummary
+    var best = false
 
     var body: some View {
         HStack {
@@ -140,6 +151,11 @@ private struct RunRow: View {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(String(format: "%.1f km", run.distanceKm)).font(.headline).monospacedDigit()
                 Text(RunText.duration(run.durationSec)).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+                if let c = run.courseSec {
+                    Text((best ? "🏆 " : "") + "course " + RunText.duration(c))
+                        .font(.footnote.bold()).monospacedDigit()
+                        .foregroundStyle(best ? Color.orange : Color.primary)
+                }
             }
         }
         .opacity(run.downwind ? 1 : 0.7)
@@ -202,5 +218,95 @@ enum RunText {
         let g = r.windGust.map { "g\(Int($0.rounded()))" } ?? ""
         let d = r.windDir.map { " \(Int($0.rounded()))°" } ?? ""
         return "\(Int(a.rounded()))\(g) kn\(d)"
+    }
+}
+
+/// The You tab's Courses section (dwp #138): each start → finish with a
+/// time, best and median, opening its page.
+struct CoursesSection: View {
+    @ObservedObject private var store = RiderRuns.shared
+
+    var body: some View {
+        let courses = Courses.from(store.runs)
+        if !courses.isEmpty {
+            Section("Courses") {
+                ForEach(courses) { c in
+                    NavigationLink { CourseView(name: c.name) } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(c.name).font(.headline)
+                                Text([c.runs.count == 1 ? "1 run" : "\(c.runs.count) runs",
+                                      c.last.map { "last \(RunText.day($0))" }].compactMap { $0 }.joined(separator: " · "))
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(RunText.duration(c.best)).font(.headline).monospacedDigit().foregroundStyle(.orange)
+                                Text("best · median \(RunText.duration(c.median))")
+                                    .font(.caption2).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// One course: best, median and count, a bar a run oldest to newest
+/// (taller is faster), and its runs fastest first.
+struct CourseView: View {
+    @ObservedObject private var store = RiderRuns.shared
+    let name: String
+
+    var body: some View {
+        if let c = Courses.from(store.runs).first(where: { $0.name == name }) {
+            List {
+                Section {
+                    GlanceGrid(cards: [("Best", RunText.duration(c.best)), ("Median", RunText.duration(c.median)),
+                                       ("Runs", "\(c.runs.count)")])
+                    if c.runs.count > 1 { bars(c) }
+                }
+                Section("Fastest") {
+                    ForEach(Array(c.runs.enumerated()), id: \.element.id) { i, r in
+                        NavigationLink { RunPageView(id: r.id) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("\(i + 1). \(RunText.day(r.start))").font(.headline)
+                                    Text([r.foil ?? r.board, RunText.wind(r)].compactMap { $0 }.joined(separator: " · "))
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(RunText.duration(r.courseSec ?? 0)).font(.headline).monospacedDigit()
+                                    .foregroundStyle(i == 0 ? Color.orange : Color.primary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(name)
+            .navigationBarTitleDisplayMode(.inline)
+        } else {
+            ContentUnavailableView("No course times", systemImage: "flag.checkered")
+        }
+    }
+
+    /// Oldest to newest, the fastest highlighted; the slowest still shows.
+    private func bars(_ c: Course) -> some View {
+        let runs = c.runs.sorted { $0.start < $1.start }
+        let secs = runs.compactMap(\.courseSec)
+        let lo = secs.min() ?? 0, hi = secs.max() ?? 1
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .bottom, spacing: 2) {
+                ForEach(runs) { r in
+                    let s = r.courseSec ?? hi
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(s == lo ? Color.orange : Color.green.opacity(0.6))
+                        .frame(height: 60 * (0.25 + 0.75 * (hi > lo ? (hi - s) / (hi - lo) : 1)))
+                }
+            }
+            .frame(height: 60, alignment: .bottom)
+            Text("Every run, oldest to newest. Taller is faster.").font(.caption2).foregroundStyle(.secondary)
+        }
     }
 }

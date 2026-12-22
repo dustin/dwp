@@ -458,6 +458,7 @@ struct YouView: View {
                         }
                     }
                 }
+                if linkedRider != nil { CoursesSection() }
                 Section("Uploads") {
                     if uploads.log.uploads.isEmpty {
                         Text("Record a run on the watch, or share a GPX file to Downwind Pro, to upload a run.")
@@ -494,7 +495,10 @@ struct YouView: View {
         .onAppear {
             show(start)
             uploads.kick()
-            if let rider = linkedRider { gearStore.load(rider: rider) }
+            if let rider = linkedRider {
+                gearStore.load(rider: rider)
+                RiderRuns.shared.load(rider: rider)
+            }
         }
     }
 

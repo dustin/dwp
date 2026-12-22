@@ -39,6 +39,8 @@ public struct RunSummary: Codable, Sendable, Equatable, Identifiable {
     public var longestSegment: Double?
     /// Seconds from the start beach's start line to the end beach's finish line (dwp #138), nil when it didn't cross both.
     public var courseSec: Double? = nil
+    /// When it crossed the start line (epoch seconds), with courseSec.
+    public var courseStart: Double? = nil
     /// The wind during the run: average, gusts (knots) and direction.
     public var windAvg: Double?
     public var windGust: Double?
@@ -90,6 +92,7 @@ public enum RunList {
                 minFoilingHr: col.num(row, "min_foiling_hr"),
                 longestSegment: col.num(row, "longest_segment_distance"),
                 courseSec: col.num(row, "course_sec"),
+                courseStart: col.text(row, "course_start").flatMap(StationWind.epoch),
                 windAvg: col.num(row, "avg_wavg"),
                 windGust: col.num(row, "avg_wgust"),
                 windDir: col.num(row, "avg_wdir"),

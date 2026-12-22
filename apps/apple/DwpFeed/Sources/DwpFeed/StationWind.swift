@@ -64,22 +64,27 @@ public enum StationWind {
         return f.string(from: Date(timeIntervalSince1970: t))
     }
 
+    private static let tsFormats = ["yyyy-MM-dd HH:mm:ss.SSSX", "yyyy-MM-dd HH:mm:ssX", "yyyy-MM-dd HH:mm:ss.SSSXXX", "yyyy-MM-dd HH:mm:ssXXX"].map { p in
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = p
+        return f
+    }
+
+    /// A published timestamp like "2026-12-21 00:04:10.035-10", as epoch seconds.
+    public static func epoch(_ ts: String) -> Double? {
+        tsFormats.lazy.compactMap { $0.date(from: ts) }.first?.timeIntervalSince1970
+    }
+
     /// The day's readings in time order: ts like "2026-12-21 00:04:10.035-10".
     public static func from(csv: String) -> [WindReading] {
         let rows = CSV.parse(csv)
         guard let head = rows.first else { return [] }
         let col = Columns(head)
-        let fs = ["yyyy-MM-dd HH:mm:ss.SSSX", "yyyy-MM-dd HH:mm:ssX", "yyyy-MM-dd HH:mm:ss.SSSXXX", "yyyy-MM-dd HH:mm:ssXXX"].map { p in
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "en_US_POSIX")
-            f.dateFormat = p
-            return f
-        }
         var out: [WindReading] = []
         for row in rows.dropFirst() {
-            guard let ts = col.text(row, "ts"),
-                  let date = fs.lazy.compactMap({ $0.date(from: ts) }).first else { continue }
-            out.append(WindReading(t: date.timeIntervalSince1970, wavg: col.num(row, "wavg"), wgust: col.num(row, "wgust"),
+            guard let ts = col.text(row, "ts"), let t = epoch(ts) else { continue }
+            out.append(WindReading(t: t, wavg: col.num(row, "wavg"), wgust: col.num(row, "wgust"),
                                    wlull: col.num(row, "wlull"), wdir: col.num(row, "wdir")))
         }
         return out.sorted { $0.t < $1.t }

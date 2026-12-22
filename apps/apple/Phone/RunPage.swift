@@ -52,9 +52,10 @@ struct RunPageView: View {
         let recorded = track.filter { !$0.synthetic }
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                RunMap(track: track, detail: detail, foil: show.foil, scrub: $scrub, interactive: false)
+                RunMap(track: track, detail: detail, foil: show.foil, scrub: $scrub, interactive: false,
+                       lines: BeachLines.forRun(store.lines, run))
                     .frame(height: 260)
-                    .overlay(alignment: .bottomLeading) { Readout(track: track, scrub: scrub).padding(8) }
+                    .overlay(alignment: .bottomLeading) { Readout(track: track, scrub: scrub, run: run).padding(8) }
                     .overlay {
                         if loading && track.isEmpty { ProgressView() }
                         else if !run.hasTrack { Text("No GPS track for this run").font(.footnote).padding(6)
@@ -63,7 +64,7 @@ struct RunPageView: View {
                     .overlay(alignment: .topTrailing) {
                         if !track.isEmpty {
                             MapControls(top: ("arrow.up.left.and.arrow.down.right", "Full screen map", { fullMap = true }),
-                                        layers: detail?.trim?.trimmed == true ? [.fastest, .trimmed] : [.fastest], run: run, trim: detail?.trim,
+                                        layers: pageLayers(run), run: run, trim: detail?.trim,
                                         onTrimSent: { trimSent = Date() })
                                 .padding(8)
                         }
@@ -76,13 +77,13 @@ struct RunPageView: View {
                                 .compactMap { $0 }.joined(separator: " · "))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    AtAGlance(run: run, show: show, recorded: recorded)
+                    AtAGlance(run: run, show: show, recorded: recorded, best: store.bests.contains(run.id))
                     if recorded.count > 1 {
                         Heading("Speed")
                         SpeedChart(points: recorded, foil: show.foil, scrub: $scrub, hr: true).frame(height: 120)
                         // The map's readout again, for when the map has scrolled away. The
                         // line is always there, so scrubbing doesn't move the page.
-                        Text(Readout.text(track: track, scrub: scrub) ?? "Drag along the chart to read any point")
+                        Text(Readout.text(track: track, scrub: scrub, run: run) ?? "Drag along the chart to read any point")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(scrub == nil ? .secondary : .primary)
                     }
@@ -114,8 +115,16 @@ struct RunPageView: View {
         }
         .fullScreenCover(isPresented: $fullMap) {
             RunMapScreen(run: run, track: track, detail: detail, foil: show.foil,
-                         buoy: store.buoys[run.id], scrub: $scrub, onTrimSent: { trimSent = Date() })
+                         buoy: store.buoys[run.id], lines: BeachLines.forRun(store.lines, run),
+                         scrub: $scrub, onTrimSent: { trimSent = Date() })
         }
+    }
+
+    private func pageLayers(_ run: RunSummary) -> [MapLayer] {
+        var ls: [MapLayer] = [.fastest]
+        if !BeachLines.forRun(store.lines, run).isEmpty { ls.append(.course) }
+        if detail?.trim?.trimmed == true { ls.append(.trimmed) }
+        return ls
     }
 
     private func title(_ r: RunSummary) -> String {
@@ -206,6 +215,8 @@ private struct AtAGlance: View {
     let run: RunSummary
     let show: RunDetail.Show
     let recorded: [TrackPoint]
+    /// A best on its course when ridden.
+    var best = false
 
     /// A theme a row (Dustin, 2026-12-22), each its own row whatever the
     /// others have, so they line up from run to run: the run, speed,
@@ -215,7 +226,7 @@ private struct AtAGlance: View {
         let hrs = recorded.compactMap(\.hr)
         var run1: [(String, String)] = [("Time", RunText.duration(run.durationSec)),
                                         ("Distance", String(format: "%.2f km", run.distanceKm))]
-        if let c = run.courseSec { run1.append(("Course", RunText.duration(c))) }
+        if let c = run.courseSec { run1.append((best ? "Course 🏆" : "Course", RunText.duration(c))) }
         var speed: [(String, String)] = [("Max", RunText.speed(run.maxSpeedKmh)), ("Best km", RunText.pace(kmh: run.bestKmKmh))]
         if show.foil, let f = run.onFoilFraction { speed.append(("On foil", String(format: "%.0f%%", f * 100))) }
         var up: [(String, String)] = []
@@ -277,10 +288,11 @@ struct GlanceGrid: View {
 struct Readout: View {
     let track: [TrackPoint]
     let scrub: Double?
+    var run: RunSummary? = nil
     var dark = true
 
     var body: some View {
-        if let text = Self.text(track: track, scrub: scrub) {
+        if let text = Self.text(track: track, scrub: scrub, run: run) {
             Text(text)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.white)
@@ -289,11 +301,17 @@ struct Readout: View {
         }
     }
 
-    /// "23:41 · 26.3 km/h · 141 bpm · 7.90 km", nil with nothing scrubbed.
-    static func text(track: [TrackPoint], scrub: Double?) -> String? {
+    /// "23:41 · 26.3 km/h · 141 bpm · 7.90 km", and "on course 21:10"
+    /// between the course's lines; nil with nothing scrubbed.
+    static func text(track: [TrackPoint], scrub: Double?, run: RunSummary? = nil) -> String? {
         guard let first = track.first, let t = scrub, let p = Track.at(t, in: track) else { return nil }
         return [RunText.duration(p.t - first.t), RunText.speed(p.speed), p.hr.map { "\(Int($0)) bpm" },
-                RunText.km(p.distance)].compactMap { $0 }.joined(separator: " · ")
+                RunText.km(p.distance), onCourse(p.t, run)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    static func onCourse(_ t: Double, _ run: RunSummary?) -> String? {
+        guard let s = run?.courseStart, let sec = run?.courseSec, t >= s, t <= s + sec else { return nil }
+        return "on course " + RunText.duration(t - s)
     }
 }
 
@@ -542,11 +560,14 @@ struct RunMap: View {
     @Binding var scrub: Double?
     var interactive: Bool
     var callouts = false
+    /// The course's start and finish lines.
+    var lines: [BeachLine] = []
     @Binding var camera: MapCameraPosition
     private var layers = MapLayers()
 
     init(track: [TrackPoint], detail: RunDetail?, foil: Bool, scrub: Binding<Double?>, interactive: Bool,
-         callouts: Bool = false, camera: Binding<MapCameraPosition> = .constant(.automatic)) {
+         callouts: Bool = false, lines: [BeachLine] = [], camera: Binding<MapCameraPosition> = .constant(.automatic)) {
+        self.lines = lines
         self.track = track
         self.detail = detail
         self.foil = foil
@@ -576,6 +597,19 @@ struct RunMap: View {
                     if let last = track.last, !trim.tail.points.isEmpty {
                         MapPolyline(coordinates: [last.coordinate] + trim.tail.coordinates)
                             .stroke(.white.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [3, 4]))
+                    }
+                }
+                if layers.course {
+                    ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                        let cs = l.coords.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[0]) }
+                        MapPolyline(coordinates: cs).stroke(.white, lineWidth: 2.5)
+                        if let a = cs.first {
+                            Annotation("", coordinate: a, anchor: .bottomLeading) {
+                                Text(l.kind == "start" ? "START" : "FINISH")
+                                    .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                                    .shadow(radius: 2)
+                            }
+                        }
                     }
                 }
                 if layers.fastest, let f = detail?.fastestKm {
@@ -672,6 +706,7 @@ struct RunMapScreen: View {
     let detail: RunDetail?
     let foil: Bool
     let buoy: RunBuoy?
+    var lines: [BeachLine] = []
     @Binding var scrub: Double?
     var onTrimSent: () -> Void = {}
     @State private var camera: MapCameraPosition = .automatic
@@ -683,7 +718,8 @@ struct RunMapScreen: View {
 
     var body: some View {
         let recorded = track.filter { !$0.synthetic }
-        RunMap(track: track, detail: detail, foil: foil, scrub: $scrub, interactive: true, callouts: true, camera: $camera)
+        RunMap(track: track, detail: detail, foil: foil, scrub: $scrub, interactive: true, callouts: true,
+               lines: lines, camera: $camera)
             .ignoresSafeArea()
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -741,6 +777,7 @@ struct RunMapScreen: View {
             case .wind: RunText.wind(run) != nil
             case .buoy: buoy != nil
             case .trimmed: detail?.trim?.trimmed ?? false
+            case .course: !lines.isEmpty
             }
         }
     }
