@@ -199,23 +199,26 @@ private struct AtAGlance: View {
     let recorded: [TrackPoint]
 
     private var cards: [(String, String)] {
+        // A theme a row (Dustin, 2026-12-22): the run, speed, getting up, heart and land.
         let hrs = recorded.compactMap(\.hr)
         var cards: [(String, String)] = [("Time", RunText.duration(run.durationSec)),
                                          ("Distance", String(format: "%.2f km", run.distanceKm))]
-        if show.foil, let f = run.onFoilFraction { cards.append(("On foil", String(format: "%.0f%%", f * 100))) }
+        if let w = RunText.wind(run) { cards.append(("Wind", w)) }
         cards.append(("Max", RunText.speed(run.maxSpeedKmh)))
         cards.append(("Best km", RunText.pace(kmh: run.bestKmKmh)))
+        if show.foil, let f = run.onFoilFraction { cards.append(("On foil", String(format: "%.0f%%", f * 100))) }
+        if show.foilDownwind {
+            cards.append(("Paddle ups", "\(run.paddleUps ?? 0)"))
+            if let m = run.firstPaddleUp { cards.append(("First up", String(format: "%.0f m", m))) }
+        }
+        if show.foil, let s = run.longestSegment { cards.append(("Longest up", RunText.km(s))) }
         if show.foilDownwind {
             if let hr = run.avgFoilingHr { cards.append(("Foiling HR", "\(Int(hr.rounded()))")) }
             if let hr = run.minFoilingHr { cards.append(("Min foiling HR", "\(Int(hr.rounded()))")) }
-            cards.append(("Paddle ups", "\(run.paddleUps ?? 0)"))
-            if let m = run.firstPaddleUp { cards.append(("First up", String(format: "%.0f m", m))) }
         } else if !hrs.isEmpty {
             cards.append(("Avg HR", "\(Int((hrs.reduce(0, +) / Double(hrs.count)).rounded()))"))
         }
-        if show.foil, let s = run.longestSegment { cards.append(("Longest up", RunText.km(s))) }
         if let d = run.maxDistanceFromLand { cards.append(("From land", RunText.km(d))) }
-        if let w = RunText.wind(run) { cards.append(("Wind", w)) }
         return cards
     }
 

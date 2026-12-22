@@ -435,23 +435,26 @@ private fun Fact(label: String, value: String) {
 @Composable
 private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<TrackPoint>) {
     val cards = buildList {
+        // A theme a row (Dustin, 2026-12-22): the run, speed, getting up, heart and land.
         add("Time" to RunText.duration(run.durationSec))
         add("Distance" to String.format(Locale.US, "%.2f km", run.distanceKm))
-        if (show.foil) run.onFoilFraction?.let { add("On foil" to "${(it * 100).roundToInt()}%") }
+        RunText.wind(run)?.let { add("Wind" to it) }
         add("Max" to RunText.speed(run.maxSpeedKmh))
         add("Best km" to RunText.pace(run.bestKmKmh))
+        if (show.foil) run.onFoilFraction?.let { add("On foil" to "${(it * 100).roundToInt()}%") }
+        if (show.foilDownwind) {
+            add("Paddle ups" to "${run.paddleUps ?: 0}")
+            run.firstPaddleUp?.let { add("First up" to "${it.roundToInt()} m") }
+        }
+        if (show.foil) run.longestSegment?.let { add("Longest up" to RunText.km(it)) }
         val hrs = recorded.mapNotNull { it.hr }
         if (show.foilDownwind) {
             run.avgFoilingHr?.let { add("Foiling HR" to "${it.roundToInt()}") }
             run.minFoilingHr?.let { add("Min foiling HR" to "${it.roundToInt()}") }
-            add("Paddle ups" to "${run.paddleUps ?: 0}")
-            run.firstPaddleUp?.let { add("First up" to "${it.roundToInt()} m") }
         } else if (hrs.isNotEmpty()) {
             add("Avg HR" to "${hrs.average().roundToInt()}")
         }
-        if (show.foil) run.longestSegment?.let { add("Longest up" to RunText.km(it)) }
         run.maxDistanceFromLand?.let { add("From land" to RunText.km(it)) }
-        RunText.wind(run)?.let { add("Wind" to it) }
     }
     GlanceGrid(cards)
 }
