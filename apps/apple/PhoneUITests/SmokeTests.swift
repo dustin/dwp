@@ -1,7 +1,7 @@
 import XCTest
 
 /// The basics, fast: the app opens to its main screen quickly, switches spot
-/// pages, and opens and closes each screen from the toolbar. Every step has a
+/// pages, opens and closes Record, and switches tabs. Every step has a
 /// short time limit, so a hang fails the test instead of passing slowly.
 /// Run by the "iPhone app" workflow (.github/workflows/apple.yml) on demand.
 final class SmokeTests: XCTestCase {
@@ -33,10 +33,14 @@ final class SmokeTests: XCTestCase {
             XCTAssertTrue(wait { b.isSelected }, "\(spot) didn't become the page")
         }
 
-        // Each toolbar screen opens and closes.
+        // Record opens and closes; each tab answers (dwp #103).
         open("Record a run", closeWith: "Cancel", expect: "Start")
-        open("Live map", closeWith: "Done", expect: "Live")
-        open("You and your uploads", closeWith: "Done", expect: nil)
+        for tab in ["Live", "Runs", "You", "Conditions"] {
+            let b = app.tabBars.buttons[tab].firstMatch
+            XCTAssertTrue(b.waitForExistence(timeout: Self.stepLimit), "no \(tab) tab")
+            b.tap()
+            XCTAssertTrue(wait { b.isSelected }, "\(tab) tab didn't open")
+        }
 
         // Still answering after all that.
         XCTAssertTrue(app.buttons["Maliko"].firstMatch.isHittable)

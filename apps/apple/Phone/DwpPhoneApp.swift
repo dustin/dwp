@@ -67,55 +67,117 @@ struct DwpPhoneApp: App {
     }
 }
 
-/// Today's pick on top, then a picker for the spot (the pick's first) over
-/// that spot's page.
+/// The app's four tabs (dwp #103): Conditions (today's pick over the spot
+/// pages), Live (the live map), Runs (the rider's runs) and You (account,
+/// screens, uploads, Health). Record is a red button at the top of every tab.
 struct PhoneView: View {
-    @EnvironmentObject var store: Store
     @EnvironmentObject var runs: Runs
     @EnvironmentObject var uploads: Uploads
     @EnvironmentObject var recorder: Recorder
-    @EnvironmentObject var live: LiveSender
-    /// The tab under Today's pick: a spot's rawValue, or "buoys".
-    @State private var picked: String?
+    @ObservedObject private var out = WhosOut.shared
+    @ObservedObject private var alerts = LiveAlerts.shared
+    @ObservedObject private var exporter = DataExport.shared
+    @State private var tab: PhoneTab = .conditions
     @State private var sheet: PhoneSheet?
+    /// The rider a tapped live notification is for: the Live tab centers on them.
+    @State private var following: String?
+    /// The upload a tapped notification is for: the You tab opens it.
+    @State private var openUpload: String?
+
+    enum PhoneTab: Hashable { case conditions, live, runs, you }
 
     enum PhoneSheet: Identifiable {
-        case you(String?), share(SharedFile), start, out, follow(String)
+        case share(SharedFile), start
 
         var id: String {
             switch self {
-            case .you(let id): return "you-\(id ?? "")"
             case .share(let f): return "share-\(f.id)"
             case .start: return "start"
-            case .out: return "out"
-            case .follow(let rider): return "follow-\(rider)"
             }
         }
-    }
-
-
-    @ObservedObject private var alerts = LiveAlerts.shared
-    @ObservedObject private var exporter = DataExport.shared
-    /// The live map on an iPad: full screen, not a sheet in the middle.
-    @State private var cover: PhoneSheet?
-
-    private func live(_ s: PhoneSheet) {
-        if UIDevice.current.userInterfaceIdiom == .pad { cover = s } else { sheet = s }
     }
 
     /// The live map on the rider a live run notification was tapped for.
     private func follow(_ rider: String?) {
         guard let rider else { return }
-        live(.follow(rider))
+        following = rider
+        tab = .live
         alerts.opened = nil
     }
 
     /// Show an upload a notification was tapped for.
     private func open(_ id: String?) {
         guard let id else { return }
-        sheet = .you(id)
+        openUpload = id
+        tab = .you
         uploads.opened = nil
     }
+
+    var body: some View {
+        let record = RecordButton { sheet = .start }
+        TabView(selection: $tab) {
+            ConditionsTab(record: record)
+                .tabItem { Label("Conditions", systemImage: "sun.max") }
+                .tag(PhoneTab.conditions)
+            LiveTab(rider: following, record: record)
+                .tabItem { Label("Live", systemImage: "person.2.wave.2") }
+                .badge(out.liveCount ?? 0)
+                .tag(PhoneTab.live)
+            RunsTab(record: record)
+                .tabItem { Label("Runs", systemImage: "water.waves") }
+                .tag(PhoneTab.runs)
+            YouView(start: $openUpload, record: record)
+                .tabItem { Label("You", systemImage: "person.crop.circle") }
+                .tag(PhoneTab.you)
+        }
+        // Counted every 60 s while the app is up (WhosOut.count, a tiny
+        // request that never holds anything up), for the Live tab's badge.
+        .task {
+            while !Task.isCancelled {
+                await out.count()
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
+        .sheet(item: $sheet) { s in
+            switch s {
+            case .share(let file):
+                ShareSheet(file: file).environmentObject(runs).environmentObject(uploads)
+            case .start:
+                StartRunSheet().environmentObject(recorder)
+            }
+        }
+        .onOpenURL { url in
+            if url.isFileURL, let file = SharedFile.read(url) { sheet = .share(file) }
+        }
+        .onChange(of: uploads.opened) { _, id in open(id) }
+        .onAppear { open(uploads.opened) }  // launched by tapping a notification
+        .onChange(of: alerts.opened) { _, r in follow(r) }
+        .onAppear { follow(alerts.opened) }
+        .onChange(of: exporter.opened) { _, o in if o { tab = .you; exporter.opened = false } }
+        .onAppear { if exporter.opened { tab = .you; exporter.opened = false } }
+    }
+}
+
+/// Record a run: red, at the top right of every tab.
+struct RecordButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "record.circle.fill").font(.title2).symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .red)
+        }
+        .accessibilityLabel("Record a run")
+    }
+}
+
+/// Today's pick on top, then a picker for the spot (the pick's first) over
+/// that spot's page.
+struct ConditionsTab: View {
+    @EnvironmentObject var store: Store
+    let record: RecordButton
+    /// The page under Today's pick: a spot's rawValue, or "buoys".
+    @State private var picked: String?
 
     var body: some View {
         NavigationStack {
@@ -153,71 +215,9 @@ struct PhoneView: View {
                     .refreshable { await Task { await store.refresh() }.value }
                 }
             }
+            .navigationTitle("Conditions")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                LiveButton { live(.out) }
-                Button { sheet = .start } label: { Image(systemName: "record.circle") }
-                    .foregroundStyle(.red)
-                    .accessibilityLabel("Record a run")
-                Button { sheet = .you(nil) } label: { Image(systemName: "person.crop.circle") }
-                    .accessibilityLabel("You and your uploads")
-            }
-            .fullScreenCover(item: $cover) { s in
-                if case .follow(let rider) = s { LiveSheet(rider: rider) } else { LiveSheet() }
-            }
-            .sheet(item: $sheet) { s in
-                switch s {
-                case .you(let start):
-                    YouView(start: start).environmentObject(runs).environmentObject(uploads)
-                case .share(let file):
-                    ShareSheet(file: file).environmentObject(runs).environmentObject(uploads)
-                case .start:
-                    StartRunSheet().environmentObject(recorder)
-                case .out:
-                    LiveSheet()
-                case .follow(let rider):
-                    LiveSheet(rider: rider)
-                }
-            }
-            .onOpenURL { url in
-                if url.isFileURL, let file = SharedFile.read(url) { sheet = .share(file) }
-            }
-            .onChange(of: uploads.opened) { _, id in open(id) }
-            .onAppear { open(uploads.opened) }  // launched by tapping a notification
-            .onChange(of: alerts.opened) { _, r in follow(r) }
-            .onAppear { follow(alerts.opened) }
-            .onChange(of: exporter.opened) { _, o in if o { sheet = .you(nil); exporter.opened = false } }
-            .onAppear { if exporter.opened { sheet = .you(nil); exporter.opened = false } }
-        }
-    }
-}
-
-/// The live map's toolbar button: lit, with how many, while riders are out.
-/// Counted every 60 s while the screen is up (WhosOut.count, a tiny request
-/// that never holds anything up); unknown or old: the plain icon.
-private struct LiveButton: View {
-    @ObservedObject private var out = WhosOut.shared
-    let open: () -> Void
-
-    var body: some View {
-        let n = out.liveCount ?? 0
-        Button(action: open) {
-            Image(systemName: n > 0 ? "person.2.wave.2.fill" : "person.2.wave.2")
-                .foregroundStyle(n > 0 ? Color.green : Color.accentColor)
-                .overlay(alignment: .topTrailing) {
-                    if n > 0 {
-                        Text("\(n)").font(.caption2.bold()).foregroundStyle(.white)
-                            .padding(.horizontal, 4).background(Capsule().fill(Color.green))
-                            .offset(x: 8, y: -6)
-                    }
-                }
-        }
-        .accessibilityLabel(n > 0 ? "Live map, \(n) out now" : "Live map")
-        .task {
-            while !Task.isCancelled {
-                await out.count()
-                try? await Task.sleep(for: .seconds(60))
-            }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { record } }
         }
     }
 }

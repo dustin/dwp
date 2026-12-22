@@ -100,20 +100,27 @@ public enum RunList {
     /// (data.js MAX_LAND_DIST).
     static let maxLandDist = 60000.0
 
-    /// Runs grouped by Hawaii month, newest first: ("December 2026", runs).
-    public static func byMonth(_ runs: [RunSummary]) -> [(month: String, runs: [RunSummary])] {
+    /// Runs grouped by Hawaii month, newest first: "December 2026" and its runs.
+    public static func byMonth(_ runs: [RunSummary]) -> [RunMonth] {
         let f = DateFormatter()
         f.calendar = FeedTime.hawaiiCalendar
         f.timeZone = FeedTime.hawaii
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "LLLL yyyy"
-        var out: [(month: String, runs: [RunSummary])] = []
+        var out: [RunMonth] = []
         for r in runs {
             let m = f.string(from: r.start)
-            if out.last?.month == m { out[out.count - 1].runs.append(r) } else { out.append((m, [r])) }
+            if out.last?.month == m { out[out.count - 1].runs.append(r) } else { out.append(RunMonth(month: m, runs: [r])) }
         }
         return out
     }
+}
+
+/// One month's runs, for a list's sections.
+public struct RunMonth: Sendable, Identifiable {
+    public var month: String
+    public var runs: [RunSummary]
+    public var id: String { month }
 }
 
 /// A CSV header's column lookup, by name, tolerant of missing columns
@@ -261,6 +268,12 @@ public struct RunDetail: Codable, Sendable, Equatable {
         public var foil: Bool
         public var downwind: Bool
         public var foilDownwind: Bool
+
+        public init(foil: Bool, downwind: Bool, foilDownwind: Bool) {
+            self.foil = foil
+            self.downwind = downwind
+            self.foilDownwind = foilDownwind
+        }
     }
 
     /// Time in heart rate zones: bounds are zones 2-5's lower edges (bpm),

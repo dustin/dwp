@@ -27,6 +27,8 @@ struct LiveMapView: View {
     @State private var watching = Set(UserDefaults.standard.stringArray(forKey: "liveWatching") ?? [])
     /// A rider to center on once their trail is in (a tapped notification).
     var focus: String? = nil
+    /// In the Live tab: Record instead of Done. Nil in a sheet (the run screen's Out now).
+    var record: RecordButton? = nil
     @State private var focused = false
 
     var body: some View {
@@ -92,7 +94,11 @@ struct LiveMapView: View {
         .navigationTitle("Live")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            if let record {
+                ToolbarItem(placement: .topBarTrailing) { record }
+            } else {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
         }
         .navigationDestination(for: String.self) { PhoneRiderView(rider: $0) }
         .onAppear(perform: center)
@@ -316,6 +322,21 @@ struct LiveMapView: View {
 /// The live map as a sheet, optionally centered on one rider (a tapped
 /// notification). The poller runs while the sheet is up, whichever page of
 /// it shows: the rider page needs it as much as the map.
+/// The Live tab: the live map, polling while it's on screen.
+struct LiveTab: View {
+    @ObservedObject private var out = WhosOut.shared
+    @Environment(\.scenePhase) private var phase
+    var rider: String?
+    let record: RecordButton
+
+    var body: some View {
+        NavigationStack { LiveMapView(focus: rider, record: record).id(rider) }
+            .onAppear { out.start() }
+            .onDisappear { out.stop() }
+            .onChange(of: phase) { _, p in if p == .active { out.start() } else { out.stop() } }
+    }
+}
+
 struct LiveSheet: View {
     @ObservedObject private var out = WhosOut.shared
     @Environment(\.scenePhase) private var phase

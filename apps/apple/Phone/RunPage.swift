@@ -1,0 +1,583 @@
+import Charts
+import DwpFeed
+import MapKit
+import SwiftUI
+
+/// One run, as the site's run page has it (dwp #104): the map with a
+/// finger scrub that drives the readout, at a glance, speed, heart rate
+/// zones, splits, the wind and buoy, and who rode along. The numbers come
+/// from runs.csv and publish's run.json (worked out by the site's own
+/// code); only what follows the finger is worked out here. Everything is
+/// drawn from cached files at once and refreshed in the background.
+struct RunPageView: View {
+    @EnvironmentObject var account: Runs
+    @ObservedObject private var store = RiderRuns.shared
+    let id: String
+    @State private var track: [TrackPoint] = []
+    @State private var detail: RunDetail?
+    @State private var loading = true
+    @State private var scrub: Double?
+    @State private var fullMap = false
+    @State private var allSplits = false
+
+    var body: some View {
+        Group {
+            if let run = store.run(id) {
+                page(run)
+            } else {
+                ContentUnavailableView("Run not found", systemImage: "questionmark.circle",
+                                       description: Text("It isn't in your runs on downwind.pro."))
+            }
+        }
+        .task(id: id) { await load() }
+    }
+
+    private var rider: String? { store.rider }
+
+    @ViewBuilder
+    private func page(_ run: RunSummary) -> some View {
+        let show = detail?.show ?? RunDetail.Show(foil: run.foil != nil, downwind: run.downwind,
+                                                  foilDownwind: run.foil != nil && run.downwind)
+        let recorded = track.filter { !$0.synthetic }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                RunMap(track: track, detail: detail, foil: show.foil, scrub: $scrub, interactive: false)
+                    .frame(height: 260)
+                    .overlay(alignment: .bottomLeading) { Readout(track: track, scrub: scrub).padding(8) }
+                    .overlay {
+                        if loading && track.isEmpty { ProgressView() }
+                        else if !run.hasTrack { Text("No GPS track for this run").font(.footnote).padding(6)
+                            .background(.thinMaterial, in: Capsule()) }
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        if !track.isEmpty {
+                            Button { fullMap = true } label: {
+                                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                                    .padding(8).background(.thinMaterial, in: Circle())
+                            }
+                            .accessibilityLabel("Full screen map")
+                            .padding(8)
+                        }
+                    }
+                    .onTapGesture { if !track.isEmpty { fullMap = true } }
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(title(run)).font(.title3.bold())
+                        Text([RunText.day(run.start) + " " + RunText.clock(run.start), run.foil ?? run.board]
+                                .compactMap { $0 }.joined(separator: " · "))
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    AtAGlance(run: run, show: show, recorded: recorded)
+                    if recorded.count > 1 {
+                        Heading("Speed")
+                        SpeedChart(points: recorded, foil: show.foil, scrub: $scrub).frame(height: 120)
+                    }
+                    if let z = detail?.zones { ZonesBar(zones: z) }
+                    if let splits = detail?.splits, !splits.isEmpty {
+                        SplitsTable(splits: allSplits ? splits : Array(splits.prefix(4)), hr: recorded.contains { $0.hr != nil })
+                        if splits.count > 4 {
+                            Button(allSplits ? "Fewer splits" : "All \(splits.count) splits") { allSplits.toggle() }
+                                .font(.footnote)
+                        }
+                    }
+                    conditions(run)
+                    rodeWith(run)
+                }
+                .padding(.horizontal)
+            }
+            .padding(.bottom)
+        }
+        .navigationTitle(title(run))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let rider, let url = URL(string: "https://\(rider).downwind.pro/run.html?id=\(run.id)") {
+                ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
+            }
+        }
+        .fullScreenCover(isPresented: $fullMap) {
+            RunMapScreen(run: run, track: track, detail: detail, foil: show.foil,
+                         buoy: store.buoys[run.id], scrub: $scrub)
+        }
+    }
+
+    private func title(_ r: RunSummary) -> String {
+        r.startBeach == r.endBeach ? r.startBeach : "\(r.startBeach) → \(r.endBeach)"
+    }
+
+    @ViewBuilder
+    private func conditions(_ run: RunSummary) -> some View {
+        let wind = RunText.wind(run)
+        let buoy = store.buoys[run.id]
+        if wind != nil || buoy != nil {
+            Heading("Conditions")
+            if let wind { Fact(label: run.region == "Kihei" ? "Wind (Kīhei)" : "Wind", value: wind) }
+            if let b = buoy {
+                Fact(label: "Pauwela buoy", value: String(format: "%.1f ft %.0f s %@", b.heightFt, b.periodSec, Compass.name(Int(b.direction.rounded()))))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func rodeWith(_ run: RunSummary) -> some View {
+        if let others = store.together[run.id], !others.isEmpty {
+            Heading("Rode with you")
+            ForEach(others, id: \.runId) { o in
+                Fact(label: o.rider.capitalized,
+                     value: o.overlapSec.map { "together \(RunText.duration($0))" } ?? "")
+            }
+        }
+    }
+
+    private func load() async {
+        guard let rider = store.rider ?? linkedRider else { return }
+        if store.rider == nil { store.load(rider: rider) }
+        let files = store.files
+        let trackPath = SiteFiles.Path.track(rider, id), jsonPath = SiteFiles.Path.runJSON(rider, id)
+        // The cached copies at once, off the main thread.
+        let cached = await Task.detached(priority: .userInitiated) {
+            (files.cached(trackPath).map { Track.from(csv: String(decoding: $0.data, as: UTF8.self)) },
+             files.cached(jsonPath).flatMap { RunDetail.from(json: $0.data) })
+        }.value
+        if let t = cached.0 { track = t }
+        if let d = cached.1 { detail = d }
+        // Then the CDN's, if they changed (a re-import, a trim).
+        async let t = files.refresh(trackPath)
+        async let j = files.refresh(jsonPath)
+        let (tc, jc) = await (t, j)
+        let fresh = await Task.detached(priority: .userInitiated) {
+            (tc.map { Track.from(csv: String(decoding: $0.data, as: UTF8.self)) }, jc.flatMap { RunDetail.from(json: $0.data) })
+        }.value
+        if let t = fresh.0 { track = t }
+        if let d = fresh.1 { detail = d }
+        loading = false
+    }
+
+    private var linkedRider: String? {
+        guard let a = account.log.account, a.status == "linked" else { return nil }
+        return a.name
+    }
+}
+
+// MARK: - Pieces
+
+private struct Heading: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased()).font(.caption.bold()).foregroundStyle(.secondary).padding(.top, 4)
+    }
+}
+
+private struct Fact: View {
+    let label: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(label)
+            Spacer()
+            Text(value).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .font(.subheadline)
+    }
+}
+
+/// The at-a-glance cards, the ones that apply to this run (relevance.js).
+private struct AtAGlance: View {
+    let run: RunSummary
+    let show: RunDetail.Show
+    let recorded: [TrackPoint]
+
+    private var cards: [(String, String)] {
+        let hrs = recorded.compactMap(\.hr)
+        var cards: [(String, String)] = [("Time", RunText.duration(run.durationSec)),
+                                         ("Distance", String(format: "%.2f km", run.distanceKm))]
+        if show.foil, let f = run.onFoilFraction { cards.append(("On foil", String(format: "%.0f%%", f * 100))) }
+        cards.append(("Max", RunText.speed(run.maxSpeedKmh)))
+        cards.append(("Best km", RunText.pace(kmh: run.bestKmKmh)))
+        if show.foilDownwind {
+            if let hr = run.avgFoilingHr { cards.append(("Foiling HR", "\(Int(hr.rounded()))")) }
+            cards.append(("Paddle ups", "\(run.paddleUps ?? 0)"))
+            if let m = run.firstPaddleUp { cards.append(("First up", String(format: "%.0f m", m))) }
+        } else if !hrs.isEmpty {
+            cards.append(("Avg HR", "\(Int((hrs.reduce(0, +) / Double(hrs.count)).rounded()))"))
+        }
+        if show.foil, let s = run.longestSegment { cards.append(("Longest up", RunText.km(s))) }
+        if let d = run.maxDistanceFromLand { cards.append(("From land", RunText.km(d))) }
+        if let w = RunText.wind(run) { cards.append(("Wind", w)) }
+        return cards
+    }
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+            ForEach(Array(cards.enumerated()), id: \.offset) { _, c in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(c.0).font(.caption2).foregroundStyle(.secondary)
+                    Text(c.1).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+            }
+        }
+    }
+}
+
+/// The reading under the finger: time into the run, speed, heart rate, distance.
+struct Readout: View {
+    let track: [TrackPoint]
+    let scrub: Double?
+    var dark = true
+
+    var body: some View {
+        if let first = track.first, let t = scrub, let p = Track.at(t, in: track) {
+            Text([RunText.duration(p.t - first.t), RunText.speed(p.speed), p.hr.map { "\(Int($0)) bpm" },
+                  RunText.km(p.distance)].compactMap { $0 }.joined(separator: " · "))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
+        }
+    }
+}
+
+/// Speed over time, on foil green, off it dark red (the site's colors);
+/// dragging across it moves the scrub.
+struct SpeedChart: View {
+    let points: [TrackPoint]
+    let foil: Bool
+    @Binding var scrub: Double?
+    var dark = false
+
+    var body: some View {
+        let shown = Self.thin(points, to: 600)
+        Chart {
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
+                LineMark(x: .value("Time", p.t), y: .value("km/h", p.speed ?? 0))
+                    .foregroundStyle(dark ? Color.green : Color(red: 0.17, green: 0.54, blue: 0.24))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5))
+            }
+            if let t = scrub {
+                RuleMark(x: .value("Scrub", t)).foregroundStyle(dark ? Color.white : Color.blue)
+            }
+        }
+        .chartXAxis(.hidden)
+        .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { g in
+                        guard let frame = proxy.plotFrame else { return }
+                        let x = g.location.x - geo[frame].origin.x
+                        if let t: Double = proxy.value(atX: x) { scrub = t }
+                    })
+            }
+        }
+    }
+
+    /// Every nth point, so a long run's chart stays quick to draw.
+    static func thin(_ p: [TrackPoint], to n: Int) -> [TrackPoint] {
+        guard p.count > n else { return p }
+        let step = Double(p.count) / Double(n)
+        return (0..<n).map { p[Int(Double($0) * step)] }
+    }
+}
+
+/// Time in heart rate zones as one bar, in the watch's zone colors.
+private struct ZonesBar: View {
+    let zones: RunDetail.Zones
+    static let colors: [Color] = [Color(white: 0.54), Color(red: 0.23, green: 0.51, blue: 0.96),
+                                  Color(red: 0.13, green: 0.77, blue: 0.37), Color(red: 0.96, green: 0.62, blue: 0.04),
+                                  Color(red: 0.94, green: 0.27, blue: 0.27)]
+
+    var body: some View {
+        let total = max(1, zones.seconds.reduce(0, +))
+        VStack(alignment: .leading, spacing: 4) {
+            Heading("Heart rate zones")
+            GeometryReader { geo in
+                HStack(spacing: 0) {
+                    ForEach(Array(zones.seconds.enumerated()), id: \.offset) { i, s in
+                        Self.colors[min(i, Self.colors.count - 1)].frame(width: geo.size.width * s / total)
+                    }
+                }
+            }
+            .frame(height: 12)
+            .clipShape(Capsule())
+            Text(zones.seconds.enumerated().filter { $0.element > 0 }
+                    .map { "Z\($0.offset + 1) \(RunText.duration($0.element))" }.joined(separator: " · "))
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct SplitsTable: View {
+    let splits: [RunDetail.Split]
+    let hr: Bool
+
+    var body: some View {
+        Heading("Splits")
+        Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 4) {
+            GridRow {
+                Text("km").gridColumnAlignment(.leading)
+                Text("Pace")
+                Text("Avg")
+                Text("Max")
+                if hr { Text("HR") }
+            }
+            .font(.caption.bold()).foregroundStyle(.secondary)
+            ForEach(splits, id: \.split) { s in
+                GridRow {
+                    Text("\(s.split)")
+                    Text(RunText.pace(minutes: s.avgPace))
+                    Text(s.avgSpeed.map { String(format: "%.1f", $0) } ?? "—")
+                    Text(s.maxSpeed.map { String(format: "%.1f", $0) } ?? "—")
+                    if hr { Text(s.avgHr.map { "\(Int($0))" } ?? "—") }
+                }
+                .font(.subheadline.monospacedDigit())
+            }
+        }
+    }
+}
+
+// MARK: - The map
+
+/// The run's track on satellite, on foil green and off it dark red (one
+/// color for a run with no foil), with the scrub's marker. Not interactive
+/// on the run page (a drag scrubs along the track); RunMapScreen pans and
+/// zooms.
+struct RunMap: View {
+    let track: [TrackPoint]
+    let detail: RunDetail?
+    let foil: Bool
+    @Binding var scrub: Double?
+    var interactive: Bool
+    var callouts = false
+    @Binding var camera: MapCameraPosition
+
+    init(track: [TrackPoint], detail: RunDetail?, foil: Bool, scrub: Binding<Double?>, interactive: Bool,
+         callouts: Bool = false, camera: Binding<MapCameraPosition> = .constant(.automatic)) {
+        self.track = track
+        self.detail = detail
+        self.foil = foil
+        self._scrub = scrub
+        self.interactive = interactive
+        self.callouts = callouts
+        self._camera = camera
+    }
+
+    static let onFoil = Color(red: 0.6, green: 0.88, blue: 0.36)
+    static let offFoil = Color(red: 0.6, green: 0.05, blue: 0.05)
+    static let noFoil = Color(red: 0.27, green: 0.51, blue: 0.71)
+
+    var body: some View {
+        MapReader { proxy in
+            Map(position: $camera, interactionModes: interactive ? .all : []) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                    MapPolyline(coordinates: line.coords).stroke(.black.opacity(0.35), lineWidth: 5)
+                    MapPolyline(coordinates: line.coords).stroke(line.color, lineWidth: 3)
+                }
+                if let f = detail?.fastestKm {
+                    let km = track.filter { $0.t >= f.fromT && $0.t <= f.toT }.map(\.coordinate)
+                    MapPolyline(coordinates: km).stroke(.white, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                }
+                if let first = track.first {
+                    Annotation("", coordinate: first.coordinate) { Circle().fill(.red).frame(width: 8, height: 8) }
+                }
+                if let last = track.last {
+                    Annotation("", coordinate: last.coordinate) { Circle().fill(.green).frame(width: 8, height: 8) }
+                }
+                if callouts, let cs = detail?.callouts {
+                    ForEach(Array(cs.enumerated()), id: \.offset) { _, c in
+                        Annotation(c.text, coordinate: CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon), anchor: .bottom) {
+                            CalloutBadge(callout: c) { if let t = c.t { scrub = t } }
+                        }
+                        .annotationTitles(.hidden)
+                    }
+                }
+                if let t = scrub, let p = Track.at(t, in: track) {
+                    Annotation("", coordinate: p.coordinate) {
+                        Circle().fill(.white).frame(width: 12, height: 12).overlay(Circle().stroke(.blue, lineWidth: 3))
+                    }
+                }
+            }
+            .mapStyle(.imagery(elevation: .flat))
+            // On the run page a drag scrubs along the track; full screen, the map pans.
+            .gesture(DragGesture(minimumDistance: 8).onChanged { g in
+                guard let c = proxy.convert(g.location, from: .local) else { return }
+                scrub = nearest(c)?.t
+            }, including: interactive ? .subviews : .all)
+        }
+    }
+
+    /// The track cut where it goes on or off the foil, thinned for drawing.
+    private var lines: [(coords: [CLLocationCoordinate2D], color: Color)] {
+        guard track.count > 1 else { return [] }
+        guard foil, let segs = detail?.segments, !segs.isEmpty else {
+            return [(SpeedChart.thin(track, to: 2000).map(\.coordinate), foil ? Self.onFoil : Self.noFoil)]
+        }
+        return segs.map { s in
+            // One point of overlap so the pieces join up.
+            let pts = track.filter { $0.t >= s.fromT - 1 && $0.t <= s.toT + 1 }
+            return (SpeedChart.thin(pts, to: 800).map(\.coordinate), s.up ? Self.onFoil : Self.offFoil)
+        }
+    }
+
+    private func nearest(_ c: CLLocationCoordinate2D) -> TrackPoint? {
+        let k = cos(c.latitude * .pi / 180)
+        return track.min { a, b in
+            let da = pow(a.lat - c.latitude, 2) + pow((a.lon - c.longitude) * k, 2)
+            let db = pow(b.lat - c.latitude, 2) + pow((b.lon - c.longitude) * k, 2)
+            return da < db
+        }
+    }
+}
+
+/// A callout as the site draws it: its emoji on a white badge.
+private struct CalloutBadge: View {
+    let callout: RunDetail.Callout
+    let tap: () -> Void
+    @State private var open = false
+
+    var body: some View {
+        Button {
+            open.toggle()
+            tap()
+        } label: {
+            Text(callout.icon).font(.system(size: 15))
+                .frame(width: 28, height: 28)
+                .background(Circle().fill(.white))
+                .overlay(Circle().stroke(Color(white: 0.2), lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(callout.text)
+        .popover(isPresented: $open) {
+            Text(callout.text).font(.footnote).padding().presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+extension TrackPoint {
+    var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: lat, longitude: lon) }
+}
+
+/// The map full screen, as the site's "Open map" (track.html): the title
+/// over it, the callouts, the best km dashed, the buoy's swell, the wind,
+/// and at the bottom the readout and a speed strip to scrub.
+struct RunMapScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    let run: RunSummary
+    let track: [TrackPoint]
+    let detail: RunDetail?
+    let foil: Bool
+    let buoy: RunBuoy?
+    @Binding var scrub: Double?
+    @State private var camera: MapCameraPosition = .automatic
+    @State private var showWind = false
+
+    static let pauwela = CLLocationCoordinate2D(latitude: 21.018, longitude: -156.421)
+
+    var body: some View {
+        let recorded = track.filter { !$0.synthetic }
+        RunMap(track: track, detail: detail, foil: foil, scrub: $scrub, interactive: true, callouts: true, camera: $camera)
+            .ignoresSafeArea()
+            .overlay(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 10) {
+                        Button { dismiss() } label: { Image(systemName: "chevron.left").font(.title2.bold()) }
+                            .accessibilityLabel("Back to the run")
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(run.startBeach == run.endBeach ? run.startBeach : "\(run.startBeach) → \(run.endBeach)")
+                                .font(.headline).lineLimit(1)
+                            Text([RunText.day(run.start) + " " + RunText.clock(run.start), run.foil ?? run.board]
+                                    .compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption).foregroundStyle(.white.opacity(0.75))
+                        }
+                        Spacer()
+                        Button { camera = .automatic } label: { Image(systemName: "scope").padding(6) }
+                            .accessibilityLabel("Show the whole run")
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 8)
+                    .background(Color.black.opacity(0.75))
+                    if RunText.wind(run) != nil || buoy != nil {
+                        Button(showWind ? "Hide wind" : "Wind") { showWind.toggle() }
+                            .font(.caption.bold())
+                            .padding(.horizontal, 10).padding(.vertical, 4)
+                            .background(Capsule().fill(showWind ? Color.white.opacity(0.85) : Color.black.opacity(0.75)))
+                            .foregroundStyle(showWind ? Color.black : Color.white)
+                            .padding(.leading, 10)
+                        if showWind { WindCard(run: run, buoy: buoy).padding(.leading, 10) }
+                    }
+                }
+                .foregroundStyle(.white)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    ScrubNumbers(track: track, scrub: scrub)
+                    if recorded.count > 1 {
+                        SpeedChart(points: recorded, foil: foil, scrub: $scrub, dark: true).frame(height: 56)
+                    }
+                }
+                .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
+                .background(Color.black.opacity(0.75))
+                .foregroundStyle(.white)
+            }
+            .statusBarHidden()
+            .onAppear { if scrub == nil { scrub = recorded.first?.t } }
+    }
+}
+
+/// The full-screen map's readout: big numbers for the reading under the finger.
+private struct ScrubNumbers: View {
+    let track: [TrackPoint]
+    let scrub: Double?
+
+    var body: some View {
+        let p = scrub.flatMap { Track.at($0, in: track) }
+        let first = track.first?.t ?? 0
+        HStack(alignment: .firstTextBaseline) {
+            number(p.map { RunText.duration($0.t - first) } ?? "—", "")
+            Spacer()
+            number(p?.speed.map { String(format: "%.1f", $0) } ?? "—", "km/h")
+            Spacer()
+            number(p?.hr.map { "\(Int($0))" } ?? "—", "bpm")
+            Spacer()
+            number(p.map { String(format: "%.2f", $0.distance / 1000) } ?? "—", "km")
+        }
+        .monospacedDigit()
+    }
+
+    private func number(_ v: String, _ unit: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text(v).font(.title3.bold())
+            if !unit.isEmpty { Text(unit).font(.caption).foregroundStyle(.white.opacity(0.7)) }
+        }
+    }
+}
+
+/// The run's wind and, on the North Shore, the Pauwela buoy: an arrow the
+/// way each one goes, with its numbers.
+private struct WindCard: View {
+    let run: RunSummary
+    let buoy: RunBuoy?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let w = RunText.wind(run) {
+                HStack(spacing: 6) {
+                    if let d = run.windDir { Image(systemName: "arrow.down").rotationEffect(.degrees(d)) }
+                    Text("Wind \(w)")
+                }
+            }
+            if let b = buoy {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down").rotationEffect(.degrees(b.direction)).foregroundStyle(.cyan)
+                    Text(String(format: "Pauwela %.1f ft %.0f s %@", b.heightFt, b.periodSec, Compass.name(Int(b.direction.rounded()))))
+                }
+            }
+        }
+        .font(.caption.monospacedDigit())
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.6)))
+    }
+}

@@ -1,0 +1,206 @@
+import DwpFeed
+import SwiftUI
+
+/// The rider's own runs from the site's published files (SiteFiles, dwp
+/// #103): shown from the cached copy at once, refreshed in the background.
+/// Parsing runs off the main thread, so nothing here holds up a screen.
+@MainActor
+final class RiderRuns: ObservableObject {
+    static let shared = RiderRuns()
+    let files = SiteFiles()
+
+    @Published private(set) var rider: String?
+    @Published private(set) var runs: [RunSummary] = []
+    @Published private(set) var together: [String: [RodeWith]] = [:]
+    @Published private(set) var buoys: [String: RunBuoy] = [:]
+    /// When runs.csv was last fetched (or confirmed unchanged).
+    @Published private(set) var fetched: Date?
+    @Published private(set) var refreshing = false
+
+    func load(rider: String) {
+        if rider != self.rider {
+            self.rider = rider
+            runs = []
+            together = [:]
+            buoys = [:]
+            fetched = nil
+            let files = files
+            Task.detached(priority: .userInitiated) {
+                let r = files.cached(SiteFiles.Path.runs(rider))
+                let parsed = r.map { RunList.from(csv: String(decoding: $0.data, as: UTF8.self)) }
+                let t = files.cached(SiteFiles.Path.together(rider)).map { Together.from(csv: String(decoding: $0.data, as: UTF8.self)) }
+                let b = files.cached(SiteFiles.Path.runBuoy(rider)).map { RunBuoys.from(csv: String(decoding: $0.data, as: UTF8.self)) }
+                await MainActor.run {
+                    guard self.rider == rider else { return }
+                    if self.runs.isEmpty, let parsed { self.runs = parsed; self.fetched = r?.fetched }
+                    if self.together.isEmpty, let t { self.together = t }
+                    if self.buoys.isEmpty, let b { self.buoys = b }
+                }
+            }
+        }
+        Task { await refresh() }
+    }
+
+    func refresh() async {
+        guard let rider, !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
+        let files = files
+        async let r = files.refresh(SiteFiles.Path.runs(rider))
+        async let t = files.refresh(SiteFiles.Path.together(rider))
+        async let b = files.refresh(SiteFiles.Path.runBuoy(rider))
+        let (runsCopy, togetherCopy, buoyCopy) = await (r, t, b)
+        let parsed = await Task.detached(priority: .userInitiated) {
+            (runsCopy.map { RunList.from(csv: String(decoding: $0.data, as: UTF8.self)) },
+             togetherCopy.map { Together.from(csv: String(decoding: $0.data, as: UTF8.self)) },
+             buoyCopy.map { RunBuoys.from(csv: String(decoding: $0.data, as: UTF8.self)) })
+        }.value
+        guard self.rider == rider else { return }
+        if let p = parsed.0 { runs = p; fetched = runsCopy?.fetched }
+        if let p = parsed.1 { together = p }
+        if let p = parsed.2 { buoys = p }
+    }
+
+    func run(_ id: String) -> RunSummary? { runs.first { $0.id == id } }
+}
+
+/// The Runs tab: newest first, by month. Filters and search come with #105.
+struct RunsTab: View {
+    @EnvironmentObject var account: Runs
+    @ObservedObject private var store = RiderRuns.shared
+    let record: RecordButton
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let rider = linkedRider {
+                    list(rider)
+                } else {
+                    ContentUnavailableView("No rider yet", systemImage: "person.crop.circle.badge.questionmark",
+                                           description: Text("Link this phone to your rider name in You to see your runs here."))
+                }
+            }
+            .navigationTitle("Runs")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { record } }
+            .navigationDestination(for: String.self) { RunPageView(id: $0) }
+        }
+    }
+
+    @ViewBuilder
+    private func list(_ rider: String) -> some View {
+        List {
+            Section {
+                TimelineView(.periodic(from: .now, by: 30)) { tl in
+                    Text(status(now: tl.date)).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            ForEach(RunList.byMonth(store.runs)) { group in
+                Section(group.month) {
+                    ForEach(group.runs) { r in
+                        NavigationLink(value: r.id) { RunRow(run: r) }
+                    }
+                }
+            }
+        }
+        .refreshable { await Task { await store.refresh() }.value }
+        .overlay {
+            if store.runs.isEmpty && store.fetched == nil && store.refreshing { ProgressView() }
+        }
+        .onAppear { store.load(rider: rider) }
+    }
+
+    private func status(now: Date) -> String {
+        let n = store.runs.count
+        let count = n == 1 ? "1 run" : "\(n) runs"
+        if store.refreshing && store.fetched == nil { return "Loading your runs…" }
+        guard let at = store.fetched else { return store.refreshing ? "Updating…" : "Can't reach downwind.pro" }
+        return "\(count) · updated \(RunText.ago(at, now: now))"
+    }
+
+    private var linkedRider: String? {
+        guard let a = account.log.account, a.status == "linked" else { return nil }
+        return a.name
+    }
+}
+
+private struct RunRow: View {
+    let run: RunSummary
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(run.startBeach == run.endBeach ? run.startBeach : "\(run.startBeach) → \(run.endBeach)")
+                    .font(.headline)
+                Text([RunText.day(run.start), RunText.clock(run.start), run.foil ?? run.board]
+                        .compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(String(format: "%.1f km", run.distanceKm)).font(.headline).monospacedDigit()
+                Text(RunText.duration(run.durationSec)).font(.footnote).foregroundStyle(.secondary).monospacedDigit()
+            }
+        }
+        .opacity(run.downwind ? 1 : 0.7)
+    }
+}
+
+/// How the run screens say times, durations, speeds and paces: 24-hour
+/// clocks and ISO dates in Hawaii time, km/h, m:ss per km (dwp #135).
+enum RunText {
+    private static func formatter(_ format: String) -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = FeedTime.hawaii
+        f.dateFormat = format
+        return f
+    }
+
+    private static let dayF = formatter("EEE yyyy-MM-dd")
+    private static let clockF = formatter("HH:mm")
+    private static let secondsF = formatter("HH:mm:ss")
+
+    static func day(_ d: Date) -> String { dayF.string(from: d) }
+    static func clock(_ d: Date) -> String { clockF.string(from: d) }
+    static func clockSeconds(_ d: Date) -> String { secondsF.string(from: d) }
+
+    /// 54:47, or 1:02:05 past an hour.
+    static func duration(_ s: Double) -> String {
+        let t = Int(s.rounded())
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60)
+            : String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    static func speed(_ kmh: Double?) -> String { kmh.map { String(format: "%.1f km/h", $0) } ?? "—" }
+
+    /// A speed's pace, bare m:ss (per km).
+    static func pace(kmh: Double?) -> String {
+        guard let kmh, kmh > 0 else { return "—" }
+        return pace(minutes: 60 / kmh)
+    }
+
+    static func pace(minutes: Double?) -> String {
+        guard let m = minutes, m.isFinite, m > 0 else { return "—" }
+        let s = Int((m * 60).rounded())
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    static func km(_ meters: Double?) -> String { meters.map { String(format: "%.2f km", $0 / 1000) } ?? "—" }
+
+    static func ago(_ d: Date, now: Date) -> String {
+        let s = max(0, now.timeIntervalSince(d))
+        if s < 60 { return "just now" }
+        if s < 3600 { return "\(Int(s / 60)) min ago" }
+        if s < 86400 { return "\(Int(s / 3600)) h ago" }
+        return day(d)
+    }
+
+    /// Wind as the site says it: 21g26 kn 75°.
+    static func wind(_ r: RunSummary) -> String? {
+        guard let a = r.windAvg else { return nil }
+        let g = r.windGust.map { "g\(Int($0.rounded()))" } ?? ""
+        let d = r.windDir.map { " \(Int($0.rounded()))°" } ?? ""
+        return "\(Int(a.rounded()))\(g) kn\(d)"
+    }
+}

@@ -427,9 +427,10 @@ struct YouView: View {
     @EnvironmentObject var runs: Runs
     @EnvironmentObject var uploads: Uploads
     @ObservedObject private var gearStore = GearStore.shared
-    let start: String?
+    /// An upload to open (a tapped notification); cleared once it's open.
+    @Binding var start: String?
+    let record: RecordButton
     @State private var path: [String] = []
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -486,16 +487,21 @@ struct YouView: View {
             }
             .navigationTitle("You")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { record } }
             .navigationDestination(for: String.self) { UploadDetail(id: $0) }
         }
+        .onChange(of: start) { _, s in show(s) }
         .onAppear {
-            if let start { path = [start] }
+            show(start)
             uploads.kick()
             if let rider = linkedRider { gearStore.load(rider: rider) }
         }
+    }
+
+    private func show(_ id: String?) {
+        guard let id else { return }
+        path = [id]
+        start = nil
     }
 
     private var linkedRider: String? {
