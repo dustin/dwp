@@ -509,3 +509,42 @@ def app_trim(msg, say):
         say(f"❌ {rider}'s {'undo trim' if action == 'undo' else 'auto trim'} from the app failed:\n{tail(out)}\n{url}")
         return
     say(f"📱 {rider} {'undid the trim on' if action == 'undo' else 'auto trimmed'} a run from the app.\n{url}")
+
+
+GEAR_KIND = re.compile(r"[a-z_]{1,20}")
+
+
+def app_gear(msg, say):
+    """A run's gear changed from the rider's site (dwp #97): dwp-api's
+    dwp/api/run-gear {gear: {rider, run, kind, name}}. Only on the rider's
+    own run and a known gear kind; the name is matched as !gear matches it
+    ("new <name>" for gear nobody has, "unspecified" takes it off). Then
+    publish, and say(text) tells the admin room what was done."""
+    g = msg.get("gear") or {}
+    dwid, rider = str(g.get("run") or ""), g.get("rider")
+    kind, name = str(g.get("kind") or ""), str(g.get("name") or "").strip()
+    if not RUN_ID.fullmatch(dwid) or not rider or not GEAR_KIND.fullmatch(kind) or not name:
+        return
+    url = f"https://{rider}.downwind.pro/run.html?id={dwid}"
+    if not query(f"select 1 from gear_kinds where kind = {sql_str(kind)}"):
+        say(f"🌐 {rider} asked to set a run's {kind}, which isn't a gear kind; left alone.\n{url}")
+        return
+    r = query(f"select * from dwlist where id = '{dwid}' and rider = {sql_str(rider)}")
+    if not r:
+        say(f"🌐 {rider} asked to change the {kind} on a run that isn't theirs; left alone.\n{url}")
+        return
+    value, why = resolve_gear(rider, kind, name)
+    if why:
+        say(f"🌐 {rider}'s {kind} change from the site didn't match: {why}.\n{url}")
+        return
+    ok, out = run(["duckdb", "--init", "quack-init.sql", "-c",
+                   f"use dwp; begin; {gear_sql(dwid, kind, value, rider)}commit;"], cwd=DWP_DB_DIR)
+    if ok:
+        try:
+            dwp_publish.run()
+        except dwp_publish.PublishError as e:
+            ok, out = False, str(e)
+    if not ok:
+        say(f"❌ {rider}'s {kind} change from the site failed:\n{tail(out)}\n{url}")
+        return
+    say(f"🌐 {rider} set a run's {kind} to {value or 'none'} from the site.\n{url}")

@@ -171,7 +171,7 @@ import live_runs  # noqa: E402
 import phone_uploads  # noqa: E402
 import app_exports  # noqa: E402
 from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
-from run_edits import GEAR, TRIM_AT, app_trim, delete_run, gear_for, glitch, resolve_gear, set_activity, set_downwind, set_gear, split, trim, unsplit  # noqa: E402
+from run_edits import GEAR, TRIM_AT, app_gear, app_trim, delete_run, gear_for, glitch, resolve_gear, set_activity, set_downwind, set_gear, split, trim, unsplit  # noqa: E402
 from diag import diag  # noqa: E402
 from importing import SYNC_LOCK, announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
 
@@ -1214,6 +1214,8 @@ class Bot:
         handlers["upload"] = uploads.on
         # A run's undo / auto trim from the apps' run page (#142).
         handlers["trim"] = lambda msg: app_trim(msg, lambda text: self.mx.notice(self.rooms[0], text))
+        # A run's gear from the rider's signed-in site (#97).
+        handlers["run-gear"] = lambda msg: app_gear(msg, lambda text: self.mx.notice(self.rooms[0], text))
         if self.args.export_upload and self.args.export_link:
             exports = app_exports.Exports(os.path.join(self.args.state_dir, "app-exports.json"), self.api.command,
                                           self.args.export_upload, self.args.export_link, self.tmp)

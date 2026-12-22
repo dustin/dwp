@@ -197,6 +197,21 @@ class RequestsTest(Work):
         self.assertEqual(edits, [("$m1", "📱 Device abcdef01 asked to be walter. ✅ Linked to walter by @d.")])
         self.assertEqual(r.open, {})
 
+    def test_browser_linked_by_the_phone(self):
+        """A rider site's browser (dwp #97) says so, and the phone's code links it."""
+        r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
+        edits = []
+        post = lambda text: self.posts.append(text) or f"$m{len(self.posts)}"  # noqa: E731
+        p = {"device": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00", "n": 0,
+             "last": None, "rider": None, "kind": "browser", "model": "Safari 18"}
+        r.on_device(p, post, lambda mid, t: edits.append((mid, t)))
+        self.assertTrue(self.posts[0].startswith("🌐 Browser abcdef01 asks to be walter (no events yet; Safari 18)."),
+                        self.posts[0])
+        linked = {**p, "claim": None, "rider": "walter", "vouched_by": "99887766aa"}
+        r.on_device(linked, post, lambda mid, t: edits.append((mid, t)))
+        self.assertEqual(edits, [("$m1", "🌐 Browser abcdef01 asked to be walter. ✅ Linked to walter.")])
+        self.assertEqual(app_people.describe(linked), "abcdef01 · browser · is walter (linked by 99887766) · 0 events")
+
     def test_forgotten(self):
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
         r.open["$m"] = {"device": "abcdef0123", "claim": "walter", "claimed": "2026-12-10T10:00:00-10:00"}

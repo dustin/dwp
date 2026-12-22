@@ -1,5 +1,6 @@
 """The bot's run edits against a scratch database made from db/schema.sql:
-!gearfor (dwp #117) and !trim undo of an auto trim (#137). Needs the
+!gearfor (dwp #117), !trim undo of an auto trim (#137) and a run's
+gear from the site (#97). Needs the
 duckdb CLI (2.0) on PATH, as the bot's nix env has it; skipped without one.
 
     cd bot && python3 -m unittest test_run_edits.py
@@ -171,6 +172,36 @@ class TrimUndoTest(EditTest):
         self.assertIn("auto trimmed", said[-1])
         n = len(said)
         run_edits.app_trim({"trim": {"rider": "dustin", "run": "x'; drop table dws; --", "action": "undo"}}, said.append)
+        self.assertEqual(len(said), n)
+
+
+class AppGearTest(EditTest):
+    def gear(self):
+        return [(r["kind"], r["name"]) for r in self.query(
+            f'select g.kind, g."name" from run_gear rg join gear g on g.id = rg.gear_id where rg.dwid = \'{RUN}\' order by g.kind')]
+
+    def test_from_the_site_only_on_the_riders_own_run(self):
+        """dwp/api/run-gear (#97): matched as !gear matches, on the rider's own run."""
+        self.sql(f"insert into dwlist (id, rider) values ('{RUN}', 'dustin');")
+        said = []
+        def ask(rider, kind, name, run=RUN):
+            run_edits.app_gear({"gear": {"rider": rider, "run": run, "kind": kind, "name": name}}, said.append)
+        ask("walter", "board", "gator")
+        self.assertEqual(self.gear(), [])
+        self.assertIn("isn't theirs", said[-1])
+        ask("dustin", "board", "gator")
+        self.assertEqual(self.gear(), [("board", "Kalama Gator 105L")])
+        self.assertIn("set a run's board to Kalama Gator 105L", said[-1])
+        ask("dustin", "foil", "orca")
+        self.assertIn("didn't match", said[-1])
+        ask("dustin", "foil", "new Axis Spitfire 1180")
+        self.assertEqual(self.gear(), [("board", "Kalama Gator 105L"), ("foil", "Axis Spitfire 1180")])
+        ask("dustin", "board", "unspecified")
+        self.assertEqual(self.gear(), [("foil", "Axis Spitfire 1180")])
+        ask("dustin", "hat", "straw")
+        self.assertIn("isn't a gear kind", said[-1])
+        n = len(said)
+        ask("dustin", "board", "gator", run="x'; drop table dws; --")
         self.assertEqual(len(said), n)
 
 

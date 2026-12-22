@@ -69,13 +69,24 @@ def _call(path, body=None):
         raise Trouble(f"can't reach dwp-api: {e}") from e
 
 
+KINDS = {"browser": ("🌐", "Browser", "browser"), "cli": ("⌨️", "CLI", "CLI")}
+
+
+def what(p):
+    """(icon, Name, name) for what a device is: an app, or a browser or a
+    command line client that signed in (dwp #97)."""
+    return KINDS.get(p.get("kind") or "", ("📱", "Device", "device"))
+
+
 def describe(p):
     """One line about a device."""
-    bits = [p["device"][:8]]
+    bits = [p["device"][:8]] + ([what(p)[2]] if p.get("kind") else [])
+    # a phone vouches for its watch, and links a browser or CLI by its code
+    follows = "linked by" if p.get("kind") else "watch of"
     if p.get("rider"):
-        bits.append(f"is {p['rider']}" + (f" (watch of {p['vouched_by'][:8]})" if p.get("vouched_by") else ""))
+        bits.append(f"is {p['rider']}" + (f" ({follows} {p['vouched_by'][:8]})" if p.get("vouched_by") else ""))
     elif p.get("vouched_by"):
-        bits.append(f"watch of {p['vouched_by'][:8]}")
+        bits.append(f"{follows} {p['vouched_by'][:8]}")
     if p.get("claim"):
         bits.append(f"asks to be \"{p['claim']}\"")
     elif p.get("refused"):
@@ -182,7 +193,8 @@ def request_text(p):
         pass
     seen = f"{p['n']} events" + (f", last {_clock(p['last'])}" if p.get("last") else "") if p.get("n") else "no events yet"
     who = about(p)
-    return (f"📱 Device {p['device'][:8]} asks to be {p['claim']} ({seen}"
+    icon, name, _ = what(p)
+    return (f"{icon} {name} {p['device'][:8]} asks to be {p['claim']} ({seen}"
             + (f"; {who}" if who else "") + "). "
             "✅ to accept that name, reply with a rider to link it to, "
             "\"new <name>\" to add them under another name, or 👎 to refuse."
@@ -191,7 +203,8 @@ def request_text(p):
 
 def outcome_text(req, p, by=None):
     """The request message once it's settled; None while it's still open."""
-    head = f"📱 Device {req['device'][:8]} asked to be {req['claim']}"
+    icon, name, _ = what(req)
+    head = f"{icon} {name} {req['device'][:8]} asked to be {req['claim']}"
     if p is None:
         return f"{head}. It's gone from the server."
     if p.get("claim") and p.get("claimed") == req["claimed"]:
@@ -246,7 +259,8 @@ class Requests:
         if p.get("claim") and (p["device"], p["claimed"]) not in asked:
             mid = post(request_text(p))
             if mid:
-                self.open[mid] = {"device": p["device"], "claim": p["claim"], "claimed": p["claimed"]}
+                self.open[mid] = {"device": p["device"], "claim": p["claim"], "claimed": p["claimed"],
+                                  "kind": p.get("kind")}
         self.save()
 
     def expire(self, edit, now=None):
@@ -259,7 +273,8 @@ class Requests:
             except (KeyError, TypeError, ValueError):
                 ends = 0
             if ends <= now:
-                edit(mid, f"📱 Device {req['device'][:8]} asked to be {req['claim']}. ⌛ Expired: "
+                icon, name, _ = what(req)
+                edit(mid, f"{icon} {name} {req['device'][:8]} asked to be {req['claim']}. ⌛ Expired: "
                           "nobody answered in 24 h.")
                 del self.open[mid]
         self.confirms = {q: c for q, c in self.confirms.items() if c["req"] in self.open}
