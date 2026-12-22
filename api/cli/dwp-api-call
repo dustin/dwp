@@ -1,0 +1,120 @@
+#!/usr/bin/env python3
+"""dwp-api-call: call downwind.pro's API as a rider from a script (dwp #97).
+
+A command line client is a device like the apps and the signed-in web: it
+has its own Ed25519 key, signs every body (live/API.md, /app), and is
+linked to a rider once, by the rider's phone or an admin.
+
+    dwp-api-call sign-in dustin     # make a key, ask to be dustin, show the code
+    dwp-api-call status             # where the ask stands
+    dwp-api-call run-gear '{"run": "<run id>", "kind": "foil", "name": "orca 685"}'
+    dwp-api-call /app/events '{"events": []}'
+
+The phone links it with the code sign-in shows (You -> Link a browser), or
+an admin approves the bot's post. The key is $DWP_KEY (default
+~/.config/dwp/api-key.pem, made 0600); the API is $DWP_API (default
+https://api.downwind.pro). Needs only Python and openssl (3.0 or later).
+"""
+
+import base64
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+
+API = os.environ.get("DWP_API", "https://api.downwind.pro").rstrip("/")
+KEY = os.environ.get("DWP_KEY", os.path.expanduser("~/.config/dwp/api-key.pem"))
+TIMEOUT = 15
+
+
+def openssl(*args, data=None):
+    return subprocess.run(["openssl", *args], input=data, capture_output=True, check=True).stdout
+
+
+def make_key():
+    if os.path.exists(KEY):
+        return
+    os.makedirs(os.path.dirname(KEY), exist_ok=True)
+    pem = openssl("genpkey", "-algorithm", "ed25519")
+    fd = os.open(KEY, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(pem)
+
+
+def public_key():
+    """The raw 32-byte public key: the end of its DER."""
+    return openssl("pkey", "-in", KEY, "-pubout", "-outform", "DER")[-32:]
+
+
+def device():
+    return hashlib.sha256(public_key()).hexdigest()[:32]
+
+
+def sign(body):
+    with tempfile.NamedTemporaryFile() as f:
+        f.write(body)
+        f.flush()
+        return openssl("pkeyutl", "-sign", "-inkey", KEY, "-rawin", "-in", f.name)
+
+
+def call(route, fields):
+    if not os.path.exists(KEY):
+        sys.exit("No key yet: run dwp-api-call sign-in <rider> first.")
+    route = route if route.startswith("/") else f"/app/{route}"
+    body = json.dumps({"key": base64.b64encode(public_key()).decode(), **fields}).encode()
+    req = urllib.request.Request(API + route, data=body, method="POST", headers={
+        "Content-Type": "application/json", "X-Signature": base64.b64encode(sign(body)).decode()})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.load(e).get("error", str(e))
+        except ValueError:
+            why = str(e)
+        sys.exit(f"{e.code}: {why}")
+    except OSError as e:
+        sys.exit(f"can't reach {API}: {e}")
+
+
+def code():
+    d = device()
+    return f"{d[:4]}-{d[4:8]}".upper()
+
+
+def show(account):
+    if not account:
+        print("Not signed in: run dwp-api-call sign-in <rider>.")
+    elif account["status"] == "pending":
+        print(f"Asking to be {account['name']}. On the phone: You -> Link a browser, and enter {code()}\n"
+              "(or an admin approves it in the downwind.pro room).")
+    elif account["status"] == "linked":
+        print(f"Signed in as {account['name']} (device {device()[:8]}).")
+    else:
+        print(f"Not signed in as {account['name']}: {account.get('why') or account['status']}.")
+
+
+def main(argv):
+    if len(argv) == 2 and argv[0] == "sign-in":
+        make_key()
+        r = call("/app/events", {"events": [], "claim": argv[1].lower(), "kind": "cli",
+                                 "model": f"dwp-api-call on {socket.gethostname()}"})
+        show(r.get("state", {}).get("account"))
+    elif argv == ["status"]:
+        show(call("/app/events", {"events": []}).get("state", {}).get("account"))
+    elif argv and not argv[0].startswith("-") and len(argv) <= 2:
+        fields = json.loads(argv[1]) if len(argv) == 2 else {}
+        if not isinstance(fields, dict):
+            sys.exit("The body is a JSON object, like '{\"events\": []}'.")
+        print(json.dumps(call(argv[0], fields), indent=2))
+    else:
+        sys.exit(__doc__.split("\n\n", 2)[1])
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
