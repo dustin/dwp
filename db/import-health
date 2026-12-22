@@ -24,6 +24,8 @@ What each workout becomes, by the app that recorded it:
   - Venturi: com.venturi.sport from the workout's metadata: foil assist ->
     foil drive, sup foil -> SUP foil, sup -> SUP, wing foil -> wing. A
     SUP foil that ends DOWNWIND_M or more from its start is a downwind.
+    kite foil (Marie never kites, 2026-10-20) -> foil drive, a downwind by
+    the same rule.
   - Anything else (a bare Apple Watch workout, Downwind Pro's own): skipped.
   - Gear (Waterspeed only): Equip 1-3, unordered, sorted into foils
     (FOIL_RE) and boards (the rest), "  90.0 lt" written "90L". One board:
@@ -83,7 +85,7 @@ WATERSPEED = {"Downwind": ("sup_foil", True), "eFoil": ("foildrive", False),
               "Foil": ("foildrive", False), "SUP Paddle": ("sup", False),
               "Wingfoil": ("wing", False)}
 VENTURI = {"foil assist": "foildrive", "sup foil": "sup_foil", "sup": "sup",
-           "wing foil": "wing"}
+           "wing foil": "wing", "kite foil": "foildrive"}
 FOIL_RE = re.compile(r"(Armstrong|KT Atlas|F4|F-One|Axis|Takuma|Code|GoFoil|Lift) ", re.I)
 
 QUERY = """
@@ -222,7 +224,7 @@ def plan(workouts, rows, existing):
                 p.update(action="skip", why=f"Venturi sport {p['sport']!r} isn't imported")
                 continue
             p["activity"] = act
-            if act == "sup_foil" and metres(pts[0], pts[-1]) >= DOWNWIND_M:
+            if p["sport"] in ("sup foil", "kite foil") and metres(pts[0], pts[-1]) >= DOWNWIND_M:
                 p["downwind"] = True
         else:
             p.update(action="skip", why=f"recorded by {w['source']!r}: sport unknown")
