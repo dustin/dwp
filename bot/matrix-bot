@@ -66,7 +66,9 @@ from the room each time) can act for any rider and publish:
   * "!trim start 10:42" (or "start 20m", 20 minutes in) and "!trim end
     12:05" (or "end 5m") make the sender's latest run count only from or
     to there, e.g. to leave out a paddle out to the start, recompute its
-    stats and re-export; "!trim undo" puts the whole track back. A run
+    stats and re-export; "!trim auto" drops the run's trim and trims its
+    ends on land afresh, as an import does (db/auto-trim.sql); "!trim
+    undo" puts the whole track back. A run
     link or (room admins) a rider works as with !glitch. The trackpoints
     stay as they were: see run_trims in db/schema.sql.
   * "!split 12:45" (or "!split 40m", 40 minutes in) makes the sender's
@@ -218,6 +220,7 @@ HELP_RIDER = [
     ("!diag <run link>", "the same for that run (or !diag walter for someone's latest)"),
     ("!trim start 10:42", "count your latest run only from 10:42 (or start 20m: 20 minutes in)"),
     ("!trim end 12:05", "the same for its end (or end 5m); undo puts the whole track back"),
+    ("!trim auto", "trim your latest run's ends on land afresh, as an import does"),
     ("!split 12:45", "split your latest run in two at 12:45 (or 40m: 40 minutes in)"),
     ("!unsplit <run link>", "join a split run (the first half) back up"),
     ("!delete <run link>", "delete that run for good (asks you to confirm with a 👍)"),
@@ -1726,8 +1729,8 @@ class Bot:
                 glitch(self.mx, room, eid, dwid or latest(target)["id"], target, sender, undo)
         elif text.startswith("!trim"):
             words = text.split()[1:]
-            undo = "undo" in words
-            words = [w for w in words if w != "undo"]
+            undo, auto = "undo" in words, "auto" in words
+            words = [w for w in words if w not in ("undo", "auto")]
             at, bad = {}, False
             for k in ("start", "end"):
                 if k in words:
@@ -1738,9 +1741,9 @@ class Bot:
                     else:
                         bad = True
             target, dwid = self.run_target(words, rider)
-            if bad or target is None or words or (undo and at):
+            if bad or target is None or words or sum(map(bool, (undo, auto, at))) > 1:
                 self.mx.notice(room, "!trim takes start 10:42 (or start 20m), end 12:05 "
-                                     "(or end 5m), or undo, after nothing (your latest run), "
+                                     "(or end 5m), auto or undo, after nothing (your latest run), "
                                      "a run's link or a rider", reply_to=eid)
             elif target != rider and not self.room_admin(room, sender):
                 self.mx.notice(room, "You can only change your own runs.", reply_to=eid)
@@ -1748,7 +1751,7 @@ class Bot:
                 self.mx.notice(room, f"No runs for {target}.", reply_to=eid)
             else:
                 trim(self.mx, room, eid, dwid or latest(target)["id"], target, sender,
-                     at.get("start"), at.get("end"), undo)
+                     at.get("start"), at.get("end"), undo, auto)
         elif re.match(r"!(un)?split\b", text):
             words = text.split()[1:]
             join = text.startswith("!unsplit")

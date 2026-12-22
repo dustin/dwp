@@ -130,6 +130,7 @@ site) first to work on another one.
 | `!trim start 10:42` | Count your latest run only from 10:42 (or `start 20m`: 20 minutes in) |
 | `!trim end 12:05` | The same for its end (or `end 5m`: the last 5 minutes off) |
 | `!trim undo` | Put the whole track back |
+| `!trim auto` | Drop the trim and cut the ends spent on land again, as an import does |
 | `!split 12:45` | Split your latest run in two at 12:45 (or `40m`: 40 minutes in) |
 | `!unsplit <run link>` | Join a split run back up (give the first half) |
 | `!delete <run link>` | Delete that run for good; react 👍 to confirm |

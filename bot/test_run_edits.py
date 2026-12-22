@@ -103,16 +103,21 @@ class GearForTest(EditTest):
 class TrimUndoTest(EditTest):
     def setUp(self):
         super().setUp()
-        pts = ",".join(f"(to_timestamp({T0 + 10 * i}), 20.9, -156.4, '{RUN}')" for i in range(20))
-        self.sql(f"insert into dws (ts, lat, lon, dwid) values {pts};"
+        # 3 points on land (nearest land: themselves), then 17 at sea
+        pts = ",".join(f"(to_timestamp({T0 + 10 * i}), {20.9 + (0 if i < 3 else 0.01)}, -156.4, "
+                       f"20.9, -156.4, '{RUN}')" for i in range(20))
+        self.sql(f"insert into dws (ts, lat, lon, nearest_land_lat, nearest_land_lon, dwid) values {pts};"
                  f"insert into run_trims values ('{RUN}', to_timestamp({T0 + 30}), null, 'auto: on land', now());")
         for name in ("latest", "summary"):
             p = mock.patch.object(run_edits, name, return_value=({} if name == "latest" else ("", "")))
             p.start()
             self.patches.append(p)
-        # db_change without the stats (they need the beaches): just the change
-        self.patches.append(p := mock.patch.object(
-            run_edits, "db_change", lambda what, dwid, change, dwids: self.cli(["-c", change])))
+        # db_change without the stats (they need the beaches): the change and the auto trim
+        def db_change(what, dwid, change, dwids, auto_trim=False):
+            ids = ", ".join(f"('{d}'::uuid)" for d in dwids)
+            return self.cli(["-c", change + f"create temp table restat as select * from (values {ids}) v(dwid);\n"
+                             + (AUTO_TRIM if auto_trim else "")])
+        self.patches.append(p := mock.patch.object(run_edits, "db_change", db_change))
         p.start()
 
     def trims(self):
@@ -129,6 +134,22 @@ class TrimUndoTest(EditTest):
         # and !trim shows it as not trimmed
         run_edits.trim(self.mx, "!room", "$e", RUN, "dustin", "@d:x")
         self.assertIn("is not trimmed", self.said())
+
+    def test_auto_redoes_the_land_trim(self):
+        run_edits.trim(self.mx, "!room", "$e", RUN, "dustin", "@d:x", end="1m")  # by hand
+        run_edits.trim(self.mx, "!room", "$e", RUN, "dustin", "@d:x", auto=True)
+        self.assertEqual(self.trims(), [(30, None, "auto: on land")])
+        self.assertIn("auto trimmed to", self.said())
+        # again after an undo too
+        run_edits.trim(self.mx, "!room", "$e", RUN, "dustin", "@d:x", undo=True)
+        run_edits.trim(self.mx, "!room", "$e", RUN, "dustin", "@d:x", auto=True)
+        self.assertEqual(self.trims(), [(30, None, "auto: on land")])
+
+    def test_auto_with_nothing_on_land(self):
+        self.sql(f"update dws set lat = 21.0 where dwid = '{RUN}';")
+        run_edits.trim(self.mx, "!room", "$e", RUN, "dustin", "@d:x", auto=True)
+        self.assertEqual(self.trims(), [])
+        self.assertIn("nothing on land at either end", self.said())
 
     def test_trim_again_after_undo(self):
         run_edits.trim(self.mx, "!room", "$e", RUN, "dustin", "@d:x", undo=True)

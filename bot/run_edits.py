@@ -275,11 +275,13 @@ def hm(t):
     return f"{datetime.fromtimestamp(t, HST):%H:%M}"
 
 
-def trim(mx, room, event_id, dwid, rider, sender, start=None, end=None, undo=False):
+def trim(mx, room, event_id, dwid, rider, sender, start=None, end=None, undo=False, auto=False):
     """Trim run dwid to its trackpoints from start to end (trim points as
     TRIM_AT takes them; a missing one keeps the run's current trim there),
-    or with undo, untrim it; then recompute its stats and re-export. The
-    trackpoints themselves are left alone (run_trims in schema.sql)."""
+    with undo, untrim it, or with auto, drop its trim and trim its ends on
+    land afresh as an import does (auto-trim.sql); then recompute its stats
+    and re-export. The trackpoints themselves are left alone (run_trims in
+    schema.sql)."""
     raw = query(f"select epoch(min(ts)) as t0, epoch(max(ts)) as t1 from dws where dwid = '{dwid}'")
     if not raw or raw[0]["t0"] is None:
         mx.notice(room, "That run has no track to trim.", reply_to=event_id)
@@ -288,17 +290,18 @@ def trim(mx, room, event_id, dwid, rider, sender, start=None, end=None, undo=Fal
     cur = query("select epoch(start_ts) as s, epoch(end_ts) as e from run_trims "
                 f"where dwid = '{dwid}'")
     cur = cur[0] if cur else {"s": None, "e": None}
-    if not (start or end or undo):
+    if not (start or end or undo or auto):
         url = f"https://{rider}.downwind.pro/run.html?id={dwid}"
         now = (f"trimmed to {hm(cur['s'] or t0)}–{hm(cur['e'] or t1)} "
                f"of {hm(t0)}–{hm(t1)}" if cur["s"] or cur["e"] else
                f"not trimmed ({hm(t0)}–{hm(t1)})")
         mx.notice(room, f"That run is {now}. !trim start 10:42 (or start 20m) and "
-                        f"!trim end 12:05 (or end 5m) trim it, !trim undo puts it back.\n{url}",
+                        f"!trim end 12:05 (or end 5m) trim it, !trim auto trims its ends on land, "
+                        f"!trim undo puts it back.\n{url}",
                   reply_to=event_id)
         return
     s, e = None, None
-    if not undo:
+    if not (undo or auto):
         s = trim_at(start, t0, t1, False) if start else cur["s"]
         e = trim_at(end, t0, t1, True) if end else cur["e"]
         if (start and s is None) or (end and e is None):
@@ -315,7 +318,9 @@ def trim(mx, room, event_id, dwid, rider, sender, start=None, end=None, undo=Fal
     was = latest(rider, dwid)
     ts = lambda t: "null" if t is None else f"to_timestamp({t})"  # noqa: E731
     change = f"delete from run_trims where dwid = '{dwid}'; "
-    if s is not None or e is not None:
+    if auto:
+        pass  # db_change's auto trim makes the new one, if the run starts or ends on land
+    elif s is not None or e is not None:
         change += (f"insert into run_trims values ('{dwid}', {ts(s)}, {ts(e)}, "
                    f"{sql_str('!trim by ' + sender)}, now()); ")
     elif cur["s"] is not None or cur["e"] is not None:
@@ -324,24 +329,31 @@ def trim(mx, room, event_id, dwid, rider, sender, start=None, end=None, undo=Fal
         # with any row). It trims nothing.
         change += (f"insert into run_trims values ('{dwid}', null, null, "
                    f"{sql_str('!trim undo by ' + sender)}, now()); ")
-    ok, out = db_change("trim", dwid, change, [dwid])
+    ok, out = db_change("trim", dwid, change, [dwid], auto_trim=auto)
+    if ok and auto:
+        new = query("select epoch(start_ts) as s, epoch(end_ts) as e from run_trims "
+                    f"where dwid = '{dwid}'")
+        s, e = (new[0]["s"], new[0]["e"]) if new else (None, None)
     if not ok:
         mx.notice(room, f"❌ couldn't trim the run:\n{tail(out)}", reply_to=event_id,
                   html=f"❌ couldn't trim the run:<pre><code>{escape(tail(out))}</code></pre>")
         return
-    what = (f"trimmed to {hm(s or t0)}–{hm(e or t1)} of {hm(t0)}–{hm(t1)}"
-            if s is not None or e is not None else f"untrimmed ({hm(t0)}–{hm(t1)})")
+    what = (f"{'auto ' if auto else ''}trimmed to {hm(s or t0)}–{hm(e or t1)} of {hm(t0)}–{hm(t1)}"
+            if s is not None or e is not None else
+            f"nothing on land at either end, untrimmed ({hm(t0)}–{hm(t1)})" if auto else
+            f"untrimmed ({hm(t0)}–{hm(t1)})")
     what += f", was {was['distance_km']:.1f} km" if was and was.get("distance_km") else ""
     text, html = summary(latest(rider, dwid), rider)
     mx.notice(room, f"✅ {what}\n{text}", reply_to=event_id,
               html=f"✅ {escape(what)}<br>{html}")
 
 
-def db_change(what, dwid, change, dwids):
+def db_change(what, dwid, change, dwids, auto_trim=False):
     """Run change on the database, recompute runs dwids' stats in the same
-    transaction, then re-export; (ok, output)."""
+    transaction (with auto_trim, first trimming those with no trim where
+    they start or end on land), then re-export; (ok, output)."""
     sql = ("use dwp; begin; "
-           + change + dwp_publish.run_stats_sql(dwids) + "\ncommit;")
+           + change + dwp_publish.run_stats_sql(dwids, auto_trim) + "\ncommit;")
     ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
     if ok:
         try:
