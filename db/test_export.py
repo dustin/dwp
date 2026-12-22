@@ -43,6 +43,21 @@ class ExportTest(unittest.TestCase):
         # The run's activity, so re-importing reads it back (dwp #98).
         self.assertEqual(root.find(".//g:trk/g:type", ns).text, "sup_foil")
 
+    def test_optional_tables_left_out_when_missing(self):
+        names = [n for n, _ in ex.tables_for({"dwlist", "run_recorder"})]
+        self.assertIn("recorder", names)
+        self.assertIn("runs", names)
+        for n in ("course_lines", "app_uploads", "room_imports"):
+            self.assertNotIn(n, names)
+        everything = set(ex.OPTIONAL.values())
+        self.assertEqual(len(ex.tables_for(everything)), len(ex.TABLES))
+
+    def test_no_archive_no_originals(self):
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"DWP_ORIGINALS": ""}), mock.patch.object(ex.subprocess, "run") as rn:
+            self.assertEqual(ex.originals("dustin", "/nonexistent"), [])
+        rn.assert_not_called()
+
     def test_readme_is_html(self):
         from datetime import datetime
         from html.parser import HTMLParser
@@ -55,6 +70,8 @@ class ExportTest(unittest.TestCase):
                         [{"start": "Maliko", "finish": "Kanahā", "runs": 2, "km": 30.5}], 2, datetime(2025, 11, 3, 8, 0))
         self.assertIn("ART 999 &lt;v2&gt;", doc)
         self.assertIn("apphia.duckdb", doc)
+        for what in ("course_sec", "recorder", "originals/", "course-lines.geojson", "room_imports"):
+            self.assertIn(what, doc)
         self.assertNotIn("&lt;rider&gt;", doc)
         HTMLParser().feed(doc)
 

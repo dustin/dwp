@@ -14,6 +14,11 @@ The zip has:
 - gpx/<year>/<yyyymmdd>-<hhmm>-<start beach>.gpx: each run's track as
   recorded (with heart rate), Hawaii time in the name.
 - runs.csv: every run's metadata, with the path of its GPX file.
+- originals/<source>/<key>.gpx: every GPX file the bot imported for them,
+  as it came (the private archive, DWP_ORIGINALS; dwp #123), with its
+  .json sidecar; only when this host has the archive.
+- course-lines.geojson: the start and finish lines their runs are timed on
+  (dwp #138), when any.
 - README.html: what's in it, the columns and their units, and a summary of
   the rider's runs.
 
@@ -127,7 +132,43 @@ TABLES = [
     ("activities", "select * from dwp.main.activities order by slug"),
     ("gear_kinds", "select * from dwp.main.gear_kinds order by kind"),
     ("activity_kinds", "select * from dwp.main.activity_kinds order by activity, kind"),
+    # What the recording app saw: its events and GPS gaps (dwp #83).
+    ("recorder", """
+        select x.* from dwp.main.run_recorder x
+        where x.dwid in (select id from dwp.main.dwlist where rider = {r}) order by x.dwid, x.ts"""),
+    # The timing lines of the beaches their runs start and end at (dwp
+    # #138), without the shape (course-lines.geojson has it).
+    ("course_lines", """
+        select b."name" as beach, l.kind, l."name" from dwp.main.beach_lines l
+        join dwp.main.beaches b on b.id = l.beach
+        where (l.kind = 'start' and l.beach in (select start_pos from dwp.main.dwlist where rider = {r}))
+           or (l.kind = 'finish' and l.beach in (select end_pos from dwp.main.dwlist where rider = {r}))
+        order by b."name", l.kind"""),
+    # Which of their files the bot imported (dwp #123): app uploads and room files.
+    ("app_uploads", "select * from dwp.main.app_uploads where rider = {r} order by imported_at"),
+    ("room_imports", "select * from dwp.main.matrix_imports where rider = {r} order by imported_at"),
 ]
+
+# The source table of each TABLES entry that a database may not have yet
+# (its migration not run): left out rather than failing the export.
+OPTIONAL = {"recorder": "run_recorder", "course_lines": "beach_lines",
+            "app_uploads": "app_uploads", "room_imports": "matrix_imports"}
+
+
+def server_tables():
+    """The dwp database's table names."""
+    p = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql", "-json", "-c",
+                        "select table_name as t from duckdb_tables() where database_name = 'dwp';"],
+                       cwd=DWP_DB, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if p.returncode != 0:
+        raise ExportError(f"the database couldn't list its tables: {p.stdout.strip()[-300:]}")
+    out = p.stdout.strip()
+    return {r["t"] for r in (json.loads(out[out.index("["):]) if "[" in out else [])}
+
+
+def tables_for(have):
+    """TABLES without the optional ones whose source the database lacks."""
+    return [(n, q) for n, q in TABLES if n not in OPTIONAL or OPTIONAL[n] in have]
 
 
 def server_copy(rider, path):
@@ -135,8 +176,9 @@ def server_copy(rider, path):
     file at path (an absolute path on the database's host)."""
     alias = "export_" + secrets.token_hex(4)
     r = sql_str(rider)
+    tables = tables_for(server_tables())
     script = (f"attach {sql_str(path)} as {alias};\n"
-              + "".join(f"create table {alias}.{name} as {q.format(r=r).strip()};\n" for name, q in TABLES)
+              + "".join(f"create table {alias}.{name} as {q.format(r=r).strip()};\n" for name, q in tables)
               + f"detach {alias};\n")
     p = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql"], cwd=DWP_DB, input=script,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -147,6 +189,59 @@ def server_copy(rider, path):
         raise ExportError(f"the database couldn't copy {rider}'s tables: {p.stdout.strip()[-300:]}")
     if not os.path.exists(path):
         raise ExportError("the database wrote the export somewhere else: run this on the database's host")
+
+
+def server_rows(sql):
+    """Rows of sql on the dwp database, as dicts."""
+    p = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql", "-json", "-c", "use dwp; " + sql],
+                       cwd=DWP_DB, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if p.returncode != 0:
+        raise ExportError(p.stdout.strip()[-300:])
+    out = p.stdout.strip()
+    return json.loads(out[out.index("["):]) if "[" in out else []
+
+
+def course_lines(rider):
+    """GeoJSON of the start and finish lines the rider's runs are timed on
+    (as runs/beach-lines.json has them), or None when there are none."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import nearest_land
+    r = sql_str(rider)
+    rows = server_rows(f"""
+        select b."name" as beach, l.kind, l."name" as name, hex(l.geom::blob) as wkb
+        from beach_lines l join beaches b on b.id = l.beach
+        where l.geom is not null
+          and ((l.kind = 'start' and l.beach in (select start_pos from dwlist where rider = {r}))
+            or (l.kind = 'finish' and l.beach in (select end_pos from dwlist where rider = {r})))
+        order by b."name", l.kind;""")
+    feats = [{"type": "Feature", "properties": {"beach": x["beach"], "kind": x["kind"], "name": x["name"]},
+              "geometry": {"type": "LineString", "coordinates": [list(c) for c in shape]}}
+             for x in rows for gk, shape in nearest_land.wkb_parts(bytes.fromhex(x["wkb"])) if gk == "line"]
+    return {"type": "FeatureCollection", "features": feats} if feats else None
+
+
+# Where the bot keeps every GPX it imported (bot/originals.py), by source.
+ORIGINAL_SOURCES = ("matrix", "app", "failed")
+
+
+def originals(rider, tmp):
+    """Copy the rider's archived original GPX files (and sidecars) from
+    DWP_ORIGINALS into tmp/originals/<source>/: [(path, name in the zip)].
+    Nothing when this host has no archive; a source that can't be read is
+    an error, so an export never quietly leaves them out."""
+    where = (os.environ.get("DWP_ORIGINALS") or "").rstrip("/")
+    if not where:
+        return []
+    out = []
+    for source in ORIGINAL_SOURCES:
+        dest = os.path.join(tmp, "originals", source)
+        p = subprocess.run(["rclone", "copy", f"{where}/{source}/{rider}/", dest],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if p.returncode != 0 and "directory not found" not in p.stdout:
+            raise ExportError(f"couldn't copy the archived {source} GPX files: {p.stdout.strip()[-300:]}")
+        if os.path.isdir(dest):
+            out += [(os.path.join(dest, f), f"originals/{source}/{f}") for f in sorted(os.listdir(dest))]
+    return out
 
 
 def local(db, sql):
@@ -393,7 +488,10 @@ and <code>distance_computed</code> in km as recorded and as computed; <code>dist
 the fastest kilometer). Heart rates in bpm. <code>foil</code>, <code>tail</code> and <code>board</code>: the gear
 the run linked (joined from the gear tables, empty when it linked none); <code>name</code>,
 <code>description</code> as entered; <code>start_beach</code>, <code>end_beach</code> and
-<code>start_region</code>: where the run started and ended (empty away from known beaches).</dd>
+<code>start_region</code>: where the run started and ended (empty away from known beaches).
+<code>course_sec</code> and <code>course_distance</code> (meters): the run's time and distance on its
+course, from its start beach's start line to its end beach's finish line (<code>course_start</code>,
+<code>course_end</code>, UTC); empty when either beach has no line or the run didn't cross them.</dd>
 <dt>trackpoints</dt>
 <dd>Every recorded point: <code>ts</code> (UTC), <code>lat</code>, <code>lon</code>, <code>speed</code> (m/s),
 <code>heading</code>, <code>hr</code>, <code>distance</code> (meters from the start), plus computed
@@ -415,6 +513,14 @@ heart rate zones (empty: worked out from the runs).</dd>
 <code>active_kcal</code>, <code>water_temp_c</code>, <code>effort</code> (1-10), and <code>zones</code>, the
 heart rate zones it was recorded with (JSON: lower and upper bpm and seconds in each). <code>dwid</code> is
 the run it goes with (empty if none).</dd>
+<dt>recorder</dt><dd>What the app that recorded a run noticed (Downwind Pro apps only): <code>kind</code>
+<code>gap</code> is a stretch with no GPS from <code>ts</code> to <code>until_ts</code>, with
+<code>beats</code> heart rate readings in it; other kinds (restarts, GPS, battery, heat, ...) say in
+<code>detail</code> what happened.</dd>
+<dt>course_lines</dt><dd>The start and finish lines the runs are timed on, by beach; their shapes are in
+<code>course-lines.geojson</code>.</dd>
+<dt>app_uploads, room_imports</dt><dd>The GPX files the apps uploaded and the files sent to the chat
+room that were imported, with the run each made (<code>dwid</code>).</dd>
 <dt>app_devices, app_events</dt><dd>The phones and watches linked to the rider in the Downwind Pro apps,
 and their going / went / rating taps.</dd>
 <dt>activities, gear_kinds, activity_kinds</dt><dd>What can be ridden (<code>slug</code> is what
@@ -427,6 +533,15 @@ numbers.</dd>
 <p>An index of the runs for a spreadsheet: every column of the database's <code>runs</code> table (above),
 oldest first, after a <code>gpx</code> column with the run's GPX file's path in this zip (empty for a run
 with no track).</p>
+
+<h3>originals/</h3>
+<p>Every GPX file imported for you, exactly as it came: <code>matrix</code> (sent to the chat room;
+named by the file's SHA-256), <code>app</code> (uploaded by the apps; named by the upload's id) and
+<code>failed</code> (files whose import failed). Each has a <code>.json</code> beside it saying what it
+was and which run it made.</p>
+
+<h3>course-lines.geojson</h3>
+<p>The start and finish lines your runs are timed on, as GeoJSON (longitude, latitude).</p>
 
 <h3>README.html</h3>
 <p>This file.</p>
@@ -448,6 +563,8 @@ def export(rider, out, workdir=None):
         names = local(db, "select name from rider")
         name = (names[0]["name"] if names and names[0]["name"] else rider.capitalize())
         one, years, gear, ends = summary(db, rider)
+        lines = course_lines(rider) if "beach_lines" in server_tables() else None
+        kept = originals(rider, tmp)
         part = out + ".part"
         with zipfile.ZipFile(part, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
             written = write_gpx(db, runs, zf)
@@ -455,6 +572,10 @@ def export(rider, out, workdir=None):
             zf.writestr("runs.csv", runs_csv(db, gpx_names(runs), written))
             zf.writestr("README.html", readme(rider, name, one, years, gear, ends, gpx, datetime.now(HST)))
             zf.write(db, f"{rider}.duckdb")
+            if lines:
+                zf.writestr("course-lines.geojson", json.dumps(lines, separators=(",", ":")))
+            for path, arc in kept:
+                zf.write(path, arc)
         os.replace(part, out)
         return len(runs), gpx, os.path.getsize(out)
     finally:
