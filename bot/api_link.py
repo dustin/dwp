@@ -2,14 +2,14 @@
 bot polls nothing. dwp-api's state messages on dwp/api/+ go into a
 durable inbox (a SQLite file in the state dir) and are acknowledged once
 they're there; two workers drain it in order, one for the slow work
-(imports and exports) and one for the rest (link requests, live runs,
+(imports, exports and trims, which republish) and one for the rest (link requests, live runs,
 results), so a long import never holds up a run's start post. Commands
 go back on dwp/bot/<kind> through the link's outbox.
 
     link = ApiLink(host, port, state_dir, handlers, log).start()
     link.command("upload", {"upload": uid, "state": "importing"})
 
-handlers maps a kind (device, upload, export, live) to a function of the
+handlers maps a kind (device, upload, export, trim, live) to a function of the
 message; results go to the command's on_result. A handler that raises is logged and the message dropped:
 dwp-api resends whatever is still open when it restarts, and when the bot
 says hello, which it does on every connect: the broker only keeps what
@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import mqtt_link  # noqa: E402
 
 CLIENT = "dwp-matrix-bot-api"  # stable: the broker keeps our session (not the Weather client's id)
-SLOW = ("upload", "export")
+SLOW = ("upload", "export", "trim")
 INBOX = """
 CREATE TABLE IF NOT EXISTS inbox(  -- dwp-api's messages, until handled (api_link.py)
   seq INTEGER PRIMARY KEY,

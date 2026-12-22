@@ -157,5 +157,22 @@ class TrimUndoTest(EditTest):
         self.assertEqual(self.trims(), [(None, 130, "!trim by @d:x")])
 
 
+    def test_from_the_app_only_on_the_riders_own_run(self):
+        """dwp/api/trim (#142): undo and auto, as the bot's !trim does them."""
+        self.sql(f"insert into dwlist (id, rider) values ('{RUN}', 'dustin');")
+        said = []
+        run_edits.app_trim({"trim": {"rider": "walter", "run": RUN, "action": "undo"}}, said.append)
+        self.assertEqual(self.trims(), [(30, None, "auto: on land")])
+        self.assertIn("isn't theirs", said[-1])
+        run_edits.app_trim({"trim": {"rider": "dustin", "run": RUN, "action": "undo"}}, said.append)
+        self.assertEqual(self.trims(), [(None, None, "app undo by dustin")])
+        run_edits.app_trim({"trim": {"rider": "dustin", "run": RUN, "action": "auto"}}, said.append)
+        self.assertEqual(self.trims(), [(30, None, "auto: on land")])
+        self.assertIn("auto trimmed", said[-1])
+        n = len(said)
+        run_edits.app_trim({"trim": {"rider": "dustin", "run": "x'; drop table dws; --", "action": "undo"}}, said.append)
+        self.assertEqual(len(said), n)
+
+
 if __name__ == "__main__":
     unittest.main()

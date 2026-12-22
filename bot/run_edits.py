@@ -480,3 +480,32 @@ def delete_run(mx, room, event_id, dwid, rider, sender):
                   html=f"❌ couldn't delete the run:<pre><code>{escape(tail(out))}</code></pre>")
         return
     mx.react(room, event_id, "🗑️")  # no reply: the question already shows the run
+
+
+RUN_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def app_trim(msg, say):
+    """A trim asked for from the apps' run page (dwp #142): dwp-api's
+    dwp/api/trim {trim: {rider, run, action}}. Only on the rider's own run:
+    undo keeps the whole run, with a row that trims nothing so auto trim
+    doesn't come back (as !trim undo); auto drops the trim and trims the
+    ends on land afresh (as !trim auto). Then restat and republish, and
+    say(text) tells the admin room what was done."""
+    t = msg.get("trim") or {}
+    dwid, rider, action = str(t.get("run") or ""), t.get("rider"), t.get("action")
+    if action not in ("undo", "auto") or not RUN_ID.fullmatch(dwid) or not rider:
+        return
+    url = f"https://{rider}.downwind.pro/run.html?id={dwid}"
+    if not query(f"select 1 from dwlist where id = '{dwid}' and rider = {sql_str(rider)}"):
+        say(f"📱 {rider} asked to {action} trim a run that isn't theirs; left alone.\n{url}")
+        return
+    change = f"delete from run_trims where dwid = '{dwid}'; "
+    if action == "undo":
+        change += (f"insert into run_trims values ('{dwid}', null, null, "
+                   f"{sql_str('app undo by ' + rider)}, now()); ")
+    ok, out = db_change("trim", dwid, change, [dwid], auto_trim=action == "auto")
+    if not ok:
+        say(f"❌ {rider}'s {'undo trim' if action == 'undo' else 'auto trim'} from the app failed:\n{tail(out)}\n{url}")
+        return
+    say(f"📱 {rider} {'undid the trim on' if action == 'undo' else 'auto trimmed'} a run from the app.\n{url}")
