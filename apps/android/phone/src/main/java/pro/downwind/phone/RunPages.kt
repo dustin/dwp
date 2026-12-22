@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -355,6 +356,10 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                 if (recorded.size > 1) {
                     SectionHeading("Speed")
                     SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(110.dp), lineColor = Color(0xFF2EA043))
+                    // The map's readout again, for when the map has scrolled away. The
+                    // line is always there, so scrubbing doesn't move the page.
+                    Text(readoutText(track, scrub) ?: "Drag along the chart to read any point",
+                        fontSize = 12.sp, color = if (scrub == null) Secondary else Color.White)
                 }
                 detail?.zones?.let { ZonesBar(it) }
                 detail?.splits?.takeIf { it.isNotEmpty() }?.let { splits ->
@@ -410,6 +415,7 @@ private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<Trac
         val hrs = recorded.mapNotNull { it.hr }
         if (show.foilDownwind) {
             run.avgFoilingHr?.let { add("Foiling HR" to "${it.roundToInt()}") }
+            run.minFoilingHr?.let { add("Min foiling HR" to "${it.roundToInt()}") }
             add("Paddle ups" to "${run.paddleUps ?: 0}")
             run.firstPaddleUp?.let { add("First up" to "${it.roundToInt()} m") }
         } else if (hrs.isNotEmpty()) {
@@ -443,14 +449,19 @@ internal fun GlanceGrid(cards: List<Pair<String, String>>) {
 /** The reading under the finger: time into the run, speed, heart rate, distance. */
 @Composable
 private fun Readout(track: List<TrackPoint>, scrub: Double?, modifier: Modifier) {
-    val first = track.firstOrNull() ?: return
-    val p = scrub?.let { Track.at(it, track) } ?: return
     Text(
-        listOfNotNull(RunText.duration(p.t - first.t), RunText.speed(p.speed), p.hr?.let { "${it.roundToInt()} bpm" }, RunText.km(p.distance))
-            .joinToString(" · "),
+        readoutText(track, scrub) ?: return,
         fontSize = 12.sp, color = Color.White,
         modifier = modifier.background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
     )
+}
+
+/** "23:41 · 26.3 km/h · 141 bpm · 7.90 km", null with nothing scrubbed. */
+private fun readoutText(track: List<TrackPoint>, scrub: Double?): String? {
+    val first = track.firstOrNull() ?: return null
+    val p = scrub?.let { Track.at(it, track) } ?: return null
+    return listOfNotNull(RunText.duration(p.t - first.t), RunText.speed(p.speed), p.hr?.let { "${it.roundToInt()} bpm" }, RunText.km(p.distance))
+        .joinToString(" · ")
 }
 
 /** Every nth point, so a long run stays quick to draw. */
@@ -524,14 +535,52 @@ private val ZONE_COLORS = listOf(Color(0xFF8A8A8A), Color(0xFF3B82F6), Color(0xF
 @Composable
 private fun ZonesBar(z: RunDetail.Zones) {
     val total = z.seconds.sum().coerceAtLeast(1.0)
-    SectionHeading("Heart rate zones")
-    Row(Modifier.fillMaxWidth().height(12.dp).background(Card, RoundedCornerShape(6.dp))) {
-        z.seconds.forEachIndexed { i, s ->
-            if (s > 0) Box(Modifier.weight((s / total).toFloat()).fillMaxHeight().background(ZONE_COLORS[minOf(i, ZONE_COLORS.size - 1)]))
+    var open by remember { mutableStateOf(false) }
+    // A tap switches between one bar and a bar per zone (like Apple Health and the site).
+    Column(Modifier.fillMaxWidth().clickable { open = !open }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { SectionHeading("Heart rate zones") }
+            Text(if (open) "▴" else "▾", color = Secondary, fontSize = 14.sp)
+        }
+        if (open) {
+            val most = (z.seconds.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
+            for (i in z.seconds.indices.reversed()) {
+                val s = z.seconds[i]
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.width(72.dp)) {
+                        Text("Zone ${i + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(zoneRange(i, z.bounds), fontSize = 10.sp, color = Secondary)
+                    }
+                    Box(Modifier.weight(1f).height(10.dp)) {
+                        if (s > 0) Box(Modifier.fillMaxWidth((s / most).toFloat().coerceAtLeast(0.02f)).fillMaxHeight()
+                            .background(ZONE_COLORS[minOf(i, ZONE_COLORS.size - 1)], RoundedCornerShape(5.dp)))
+                    }
+                    Text(RunText.duration(s), fontSize = 12.sp, modifier = Modifier.width(44.dp))
+                    Text("${(s / total * 100).roundToInt()}%", fontSize = 12.sp, color = Secondary, modifier = Modifier.width(36.dp))
+                }
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().height(12.dp).background(Card, RoundedCornerShape(6.dp))) {
+                z.seconds.forEachIndexed { i, s ->
+                    if (s > 0) Box(Modifier.weight((s / total).toFloat()).fillMaxHeight().background(ZONE_COLORS[minOf(i, ZONE_COLORS.size - 1)]))
+                }
+            }
+            Text(z.seconds.withIndex().filter { it.value > 0 }.joinToString(" · ") { "Z${it.index + 1} ${RunText.duration(it.value)}" },
+                color = Secondary, fontSize = 11.sp)
         }
     }
-    Text(z.seconds.withIndex().filter { it.value > 0 }.joinToString(" · ") { "Z${it.index + 1} ${RunText.duration(it.value)}" },
-        color = Secondary, fontSize = 11.sp)
+}
+
+/** "<125 bpm", "125–136 bpm", "161+ bpm" from the zone's bounds. */
+private fun zoneRange(i: Int, b: List<Double>): String {
+    val lo = if (i > 0) b.getOrNull(i - 1)?.toInt() else null
+    val hi = b.getOrNull(i)?.toInt()
+    return when {
+        lo != null && hi != null -> "$lo–${hi - 1} bpm"
+        hi != null -> "<$hi bpm"
+        lo != null -> "$lo+ bpm"
+        else -> ""
+    }
 }
 
 @Composable

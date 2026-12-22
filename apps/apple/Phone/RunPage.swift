@@ -71,6 +71,11 @@ struct RunPageView: View {
                     if recorded.count > 1 {
                         Heading("Speed")
                         SpeedChart(points: recorded, foil: show.foil, scrub: $scrub).frame(height: 120)
+                        // The map's readout again, for when the map has scrolled away. The
+                        // line is always there, so scrubbing doesn't move the page.
+                        Text(Readout.text(track: track, scrub: scrub) ?? "Drag along the chart to read any point")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(scrub == nil ? .secondary : .primary)
                     }
                     if let z = detail?.zones { ZonesBar(zones: z) }
                     if let splits = detail?.splits, !splits.isEmpty {
@@ -202,6 +207,7 @@ private struct AtAGlance: View {
         cards.append(("Best km", RunText.pace(kmh: run.bestKmKmh)))
         if show.foilDownwind {
             if let hr = run.avgFoilingHr { cards.append(("Foiling HR", "\(Int(hr.rounded()))")) }
+            if let hr = run.minFoilingHr { cards.append(("Min foiling HR", "\(Int(hr.rounded()))")) }
             cards.append(("Paddle ups", "\(run.paddleUps ?? 0)"))
             if let m = run.firstPaddleUp { cards.append(("First up", String(format: "%.0f m", m))) }
         } else if !hrs.isEmpty {
@@ -243,14 +249,20 @@ struct Readout: View {
     var dark = true
 
     var body: some View {
-        if let first = track.first, let t = scrub, let p = Track.at(t, in: track) {
-            Text([RunText.duration(p.t - first.t), RunText.speed(p.speed), p.hr.map { "\(Int($0)) bpm" },
-                  RunText.km(p.distance)].compactMap { $0 }.joined(separator: " · "))
+        if let text = Self.text(track: track, scrub: scrub) {
+            Text(text)
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.white)
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(Color.black.opacity(0.65), in: RoundedRectangle(cornerRadius: 8))
         }
+    }
+
+    /// "23:41 · 26.3 km/h · 141 bpm · 7.90 km", nil with nothing scrubbed.
+    static func text(track: [TrackPoint], scrub: Double?) -> String? {
+        guard let first = track.first, let t = scrub, let p = Track.at(t, in: track) else { return nil }
+        return [RunText.duration(p.t - first.t), RunText.speed(p.speed), p.hr.map { "\(Int($0)) bpm" },
+                RunText.km(p.distance)].compactMap { $0 }.joined(separator: " · ")
     }
 }
 
@@ -352,10 +364,63 @@ private struct ZonesBar: View {
                                   Color(red: 0.13, green: 0.77, blue: 0.37), Color(red: 0.96, green: 0.62, blue: 0.04),
                                   Color(red: 0.94, green: 0.27, blue: 0.27)]
 
+    @State private var open = false
+
     var body: some View {
         let total = max(1, zones.seconds.reduce(0, +))
         VStack(alignment: .leading, spacing: 4) {
-            Heading("Heart rate zones")
+            HStack {
+                Heading("Heart rate zones")
+                Spacer()
+                Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(.secondary)
+            }
+            if open { rows(total: total) } else { bar(total: total) }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { open.toggle() } }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityHint(open ? "Shows the zones as one bar" : "Shows a bar for each zone")
+    }
+
+    /// One bar per zone, longest zone full width, like Apple Health and the
+    /// site: zone, its heart rates, time and share of the run.
+    private func rows(total: Double) -> some View {
+        let most = max(1, zones.seconds.max() ?? 1)
+        return VStack(spacing: 6) {
+            ForEach(Array(Array(zones.seconds.enumerated()).reversed()), id: \.offset) { i, s in
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("Zone \(i + 1)").font(.caption.bold())
+                        Text(Self.range(i, zones.bounds)).font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .frame(width: 64, alignment: .leading)
+                    GeometryReader { geo in
+                        Capsule().fill(Self.colors[min(i, Self.colors.count - 1)])
+                            .frame(width: max(s > 0 ? 4 : 0, geo.size.width * s / most))
+                    }
+                    .frame(height: 10)
+                    Text(RunText.duration(s)).font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                    Text(String(format: "%.0f%%", s / total * 100)).font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    /// "<125", "125–136", "161+" bpm from the zone's bounds.
+    static func range(_ i: Int, _ b: [Double]) -> String {
+        let lo = i > 0 && i - 1 < b.count ? Int(b[i - 1]) : nil
+        let hi = i < b.count ? Int(b[i]) : nil
+        switch (lo, hi) {
+        case let (l?, h?): return "\(l)–\(h - 1) bpm"
+        case let (nil, h?): return "<\(h) bpm"
+        case let (l?, nil): return "\(l)+ bpm"
+        default: return ""
+        }
+    }
+
+    private func bar(total: Double) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
             GeometryReader { geo in
                 HStack(spacing: 0) {
                     ForEach(Array(zones.seconds.enumerated()), id: \.offset) { i, s in
