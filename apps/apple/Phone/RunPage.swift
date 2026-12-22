@@ -270,6 +270,8 @@ struct SpeedChart: View {
                 RuleMark(x: .value("Scrub", t)).foregroundStyle(dark ? Color.white : Color.blue)
             }
         }
+        // Times are epoch seconds: without a domain, Charts starts the axis at zero.
+        .chartXScale(domain: (points.first?.t ?? 0)...(points.last.map { max($0.t, (points.first?.t ?? 0) + 1) } ?? 1))
         .chartXAxis(.hidden)
         .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
         .chartOverlay { proxy in
