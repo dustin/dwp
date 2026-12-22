@@ -165,7 +165,7 @@ function formatIndividualSwells(ts) {
 
 ## At a Glance
 
-<div class="grid grid-cols-4">
+<div class="grid grid-cols-4" style="grid-auto-rows: auto;">
   <div class="card">
     <h2>Total Time${synthSummary ? "*" : ""}</h2>
     <span class="big">${fmt.seconds(runMeta.duration_sec)}</span>
@@ -194,7 +194,6 @@ function formatIndividualSwells(ts) {
     <h2>Paddle Ups</h2>
     <span class="big">${runMeta.paddle_up_count || 0}</span>
   </div>` : ""}
-
   <div class="card">
     <h2>Max Speed</h2>
     <span class="big">${fmt.speed(runMeta.max_speed_kmh)}</span>
@@ -308,7 +307,7 @@ if (show.foil) display(html`<div class="card">${
 const foilSpeed = foilingSpeed(runMeta);
 ```
 
-<div class="grid grid-cols-4">
+<div class="grid grid-cols-4" style="grid-auto-rows: auto;">
     <div class="card">
       <h2>Average Speed</h2>
       <span class="big">${fmt.speed(runMeta.avg_speed_kmh)}</span>
