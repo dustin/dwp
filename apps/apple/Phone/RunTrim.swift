@@ -10,7 +10,7 @@ import SwiftUI
 
 /// What's drawn over a run's track, kept between runs.
 enum MapLayer: String, CaseIterable, Identifiable {
-    case callouts, fastest, course, land, wind, buoy, trimmed
+    case callouts, fastest, course, land, nearestLand, wind, buoy, trimmed
 
     var id: String { rawValue }
     var key: String { "runMap.layer.\(rawValue)" }
@@ -21,6 +21,7 @@ enum MapLayer: String, CaseIterable, Identifiable {
         case .fastest: "Fastest km"
         case .course: "Course lines"
         case .land: "Furthest from land"
+        case .nearestLand: "Nearest land"
         case .wind: "Wind"
         case .buoy: "Buoy swell"
         case .trimmed: "Trimmed parts"
@@ -29,7 +30,7 @@ enum MapLayer: String, CaseIterable, Identifiable {
 
     var defaultOn: Bool {
         switch self {
-        case .callouts, .fastest, .course, .land, .trimmed: true
+        case .callouts, .fastest, .course, .land, .nearestLand, .trimmed: true
         case .wind, .buoy: false
         }
     }
@@ -41,6 +42,7 @@ struct MapLayers: DynamicProperty {
     @AppStorage(MapLayer.fastest.key) var fastest = MapLayer.fastest.defaultOn
     @AppStorage(MapLayer.course.key) var course = MapLayer.course.defaultOn
     @AppStorage(MapLayer.land.key) var land = MapLayer.land.defaultOn
+    @AppStorage(MapLayer.nearestLand.key) var nearestLand = MapLayer.nearestLand.defaultOn
     @AppStorage(MapLayer.wind.key) var wind = MapLayer.wind.defaultOn
     @AppStorage(MapLayer.buoy.key) var buoy = MapLayer.buoy.defaultOn
     @AppStorage(MapLayer.trimmed.key) var trimmed = MapLayer.trimmed.defaultOn
@@ -51,6 +53,7 @@ struct MapLayers: DynamicProperty {
         case .fastest: $fastest
         case .course: $course
         case .land: $land
+        case .nearestLand: $nearestLand
         case .wind: $wind
         case .buoy: $buoy
         case .trimmed: $trimmed

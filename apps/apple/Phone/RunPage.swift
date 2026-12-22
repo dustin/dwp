@@ -604,7 +604,7 @@ struct RunMap: View {
                         MapPolyline(coordinates: cs).stroke(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [2, 3]))
                     }
                 }
-                if interactive, grow > 0, let t = rested, let p = Track.at(t, in: track),
+                if interactive, layers.nearestLand, grow > 0, let t = rested, let p = Track.at(t, in: track),
                    let la = p.landLat, let lo = p.landLon, (p.distanceToLand ?? 0) > 0 {
                     let end = CLLocationCoordinate2D(latitude: p.lat + (la - p.lat) * grow, longitude: p.lon + (lo - p.lon) * grow)
                     MapPolyline(coordinates: [p.coordinate, end])
@@ -802,7 +802,7 @@ struct RunMapScreen: View {
             case .buoy: buoy != nil
             case .trimmed: detail?.trim?.trimmed ?? false
             case .course: !lines.isEmpty
-            case .land: Track.furthestFromLand(track) != nil
+            case .land, .nearestLand: Track.furthestFromLand(track) != nil
             }
         }
     }

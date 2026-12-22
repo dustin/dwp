@@ -889,7 +889,8 @@ private fun RunTrackMap(
             runCatching { m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), pad)) }
         }
     }
-    LaunchedEffect(map, scrub, track) {
+    val showNearest = interactive && layerOn(MapLayer.NEAREST_LAND)
+    LaunchedEffect(map, scrub, track, showNearest) {
         val style = map?.style ?: return@LaunchedEffect
         val p = scrub?.let { Track.at(it, track) }
         (style.getSource("scrub") as? GeoJsonSource)?.setGeoJson(
@@ -897,7 +898,7 @@ private fun RunTrackMap(
         // Full screen, once the finger rests: a line to land grows out from the point.
         val toLand = style.getSource("land-scrub") as? GeoJsonSource
         toLand?.setGeoJson(collection(emptyList()))
-        if (!interactive || p == null || (p.distanceToLand ?: 0.0) <= 0) return@LaunchedEffect
+        if (!showNearest || p == null || (p.distanceToLand ?: 0.0) <= 0) return@LaunchedEffect
         val la = p.landLat ?: return@LaunchedEffect
         val lo = p.landLon ?: return@LaunchedEffect
         delay(400)
@@ -966,7 +967,7 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                     MapLayer.BUOY -> buoy != null
                     MapLayer.TRIMMED -> detail?.trim?.trimmed == true
                     MapLayer.COURSE -> lines.isNotEmpty()
-                    MapLayer.LAND -> Track.furthestFromLand(track) != null
+                    MapLayer.LAND, MapLayer.NEAREST_LAND -> Track.furthestFromLand(track) != null
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
