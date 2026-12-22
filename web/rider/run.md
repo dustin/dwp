@@ -63,6 +63,64 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
     ${rodeWith ? html`· <a href="together.html?id=${runMeta.id}">Compare with ${rodeWith.map(t => t.other_rider[0].toUpperCase() + t.other_rider.slice(1)).join(", ")}</a>` : ""}
 </div>
 
+```js
+// Changing the run's equipment, for its rider signed in on this browser
+// (dwp #97, signin.md). Shown from what's known at once; a change is on its
+// way until the next publish shows it.
+import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, flush} from "./components/sign-in.js";
+const gearBox = display(html`<div></div>`);
+{
+  const key = await deviceKey();
+  const kinds = (await fetchActivities()).find(a => a.slug === runMeta.activity)?.kinds ?? [];
+  const gearKinds = kinds.length ? kinds : ["board", "foil"];
+  let gear = null;
+  let note = "";
+  const draw = account => {
+    if (!key || !canEdit(account, rider)) {
+      gearBox.replaceChildren(html`<p class="muted" style="font-size: 0.85rem"><a href=${`signin.html?back=${encodeURIComponent(`run.html?id=${runMeta.id}`)}`}>${key && account?.status === "pending" ? "Finish signing in" : "Sign in"}</a> to change this run's equipment.</p>`);
+      return;
+    }
+    const pending = pendingGear()[runMeta.id] ?? {};
+    const picker = kind => {
+      const mine = (gear ?? []).filter(g => g.kind === kind && !g.retired &&
+        (!g.for || String(g.for).split(",").includes(runMeta.activity))).map(g => g.name);
+      // fetchMeta shortens foil names and calls a missing foil "unknown foil"
+      const shown = runMeta[kind] === "unknown foil" ? "" : runMeta[kind] ?? "";
+      const now = pending[kind] ?? mine.find(n => n.replace(/\s+\d+\.\d+ cm2/, "") === shown) ?? shown;
+      const names = [...new Set([now, ...mine].filter(n => n && n !== "unspecified"))];
+      const select = html`<select>
+        ${names.map(n => html`<option value=${n} selected=${n === now}>${n.replace(/^new /, "")}</option>`)}
+        <option value="unspecified" selected=${!now || now === "unspecified"}>None</option>
+        <option value="">New…</option>
+      </select>`;
+      select.onchange = () => {
+        let name = select.value;
+        if (!name) {
+          const typed = prompt(`The new ${kind}'s full name, e.g. Kalama Gator 95`);
+          if (!typed?.trim()) return draw(account);
+          name = `new ${typed.trim()}`;
+        }
+        note = "Saved. The run shows it once it's published, in a minute or two.";
+        setRunGear(runMeta.id, kind, name, (_, why) => { note = `Not changed: ${why}`; draw(account); }).then(() => draw(account));
+        draw(account);
+      };
+      return html`<label style="margin-right: 1rem">${kind[0].toUpperCase() + kind.slice(1)} ${select}</label>`;
+    };
+    gearBox.replaceChildren(html`<details open=${Object.keys(pending).length > 0}>
+      <summary class="muted" style="font-size: 0.85rem">Change equipment</summary>
+      <div style="margin: 0.5rem 0">${gearKinds.map(picker)}</div>
+      ${note || Object.keys(pending).length ? html`<p class="muted" style="font-size: 0.85rem">${note || "A change is on its way; the run shows it once it's published."}</p>` : ""}
+    </details>`);
+  };
+  draw(key ? lastAccount() : null);
+  if (key) {
+    riderFile("gear.csv").csv({typed: true}).catch(() => []).then(g => { gear = g; draw(lastAccount()); });
+    refresh().then(draw);
+    flush();
+  }
+}
+```
+
 <div>${noTrack ? html`<p style="color: var(--theme-foreground-muted)"><b>No GPS track for this run.</b> Entered by hand from the watch summary; the gray line on the map is an approximate route between the beaches, and stats that need the track are left blank.</p>` : ""}</div>
 
 ```js
