@@ -30,8 +30,8 @@ enum MapLayer: String, CaseIterable, Identifiable {
 
     var defaultOn: Bool {
         switch self {
-        case .callouts, .fastest, .course, .land, .nearestLand, .trimmed: true
-        case .wind, .buoy: false
+        case .callouts, .fastest, .course, .land, .wind, .trimmed: true
+        case .nearestLand, .buoy: false
         }
     }
 }
