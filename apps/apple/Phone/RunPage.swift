@@ -64,7 +64,7 @@ struct RunPageView: View {
                     .overlay(alignment: .topTrailing) {
                         if !track.isEmpty {
                             MapControls(top: ("arrow.up.left.and.arrow.down.right", "Full screen map", { fullMap = true }),
-                                        layers: pageLayers(run), run: run, trim: detail?.trim,
+                                        layers: [], run: run, trim: detail?.trim,
                                         onTrimSent: { trimSent = Date() })
                                 .padding(8)
                         }
@@ -118,14 +118,6 @@ struct RunPageView: View {
                          buoy: store.buoys[run.id], lines: BeachLines.forRun(store.lines, run),
                          scrub: $scrub, onTrimSent: { trimSent = Date() })
         }
-    }
-
-    private func pageLayers(_ run: RunSummary) -> [MapLayer] {
-        var ls: [MapLayer] = [.fastest]
-        if !BeachLines.forRun(store.lines, run).isEmpty { ls.append(.course) }
-        if Track.furthestFromLand(track) != nil { ls.append(.land) }
-        if detail?.trim?.trimmed == true { ls.append(.trimmed) }
-        return ls
     }
 
     private func title(_ r: RunSummary) -> String {
@@ -553,7 +545,8 @@ private struct SplitsTable: View {
 /// The run's track on satellite, on foil green and off it dark red (one
 /// color for a run with no foil), with the scrub's marker. Not interactive
 /// on the run page (a drag scrubs along the track); RunMapScreen pans and
-/// zooms.
+/// zooms, and only there draws the annotations (the layers): the run
+/// page's map is just the track.
 struct RunMap: View {
     let track: [TrackPoint]
     let detail: RunDetail?
@@ -591,7 +584,7 @@ struct RunMap: View {
                     MapPolyline(coordinates: line.coords).stroke(line.color, lineWidth: 3)
                 }
                 // What the trim cut off, faint, from the start and finish dots out.
-                if layers.trimmed, let trim = detail?.trim {
+                if interactive, layers.trimmed, let trim = detail?.trim {
                     if let first = track.first, !trim.head.points.isEmpty {
                         MapPolyline(coordinates: trim.head.coordinates + [first.coordinate])
                             .stroke(.white.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [3, 4]))
@@ -601,21 +594,14 @@ struct RunMap: View {
                             .stroke(.white.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [3, 4]))
                     }
                 }
-                if layers.course {
+                if interactive, layers.course {
                     ForEach(Array(courseLines.enumerated()), id: \.offset) { _, l in
                         let cs = l.coords.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[0]) }
                         MapPolyline(coordinates: cs).stroke(.white, lineWidth: 2.5)
-                        if let a = cs.first {
-                            Annotation("", coordinate: a, anchor: .bottomLeading) {
-                                Text(l.kind == "start" ? "START" : "FINISH")
-                                    .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-                                    .shadow(radius: 2)
-                            }
-                        }
                     }
                 }
                 // The furthest point from land, a dashed line to the land and how far.
-                if layers.land, let f = Track.furthestFromLand(track), let d = f.distanceToLand {
+                if interactive, layers.land, let f = Track.furthestFromLand(track), let d = f.distanceToLand {
                     if let la = f.landLat, let lo = f.landLon {
                         MapPolyline(coordinates: [f.coordinate, CLLocationCoordinate2D(latitude: la, longitude: lo)])
                             .stroke(Self.land, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
@@ -634,7 +620,7 @@ struct RunMap: View {
                     MapPolyline(coordinates: [p.coordinate, CLLocationCoordinate2D(latitude: la, longitude: lo)])
                         .stroke(Self.land.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
                 }
-                if layers.fastest, let f = detail?.fastestKm {
+                if interactive, layers.fastest, let f = detail?.fastestKm {
                     let km = track.filter { $0.t >= f.fromT && $0.t <= f.toT }.map(\.coordinate)
                     MapPolyline(coordinates: km).stroke(.white, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
                 }

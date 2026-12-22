@@ -373,9 +373,7 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                     lines = lines, modifier = Modifier.fillMaxSize())
                 if (track.isNotEmpty()) {
                     MapControls("⤢", "Full screen map", fullMap,
-                        listOfNotNull(MapLayer.FASTEST, MapLayer.COURSE.takeIf { lines.isNotEmpty() },
-                            MapLayer.LAND.takeIf { Track.furthestFromLand(track) != null },
-                            MapLayer.TRIMMED.takeIf { detail?.trim?.trimmed == true }),
+                        emptyList(),
                         run, detail?.trim, Modifier.align(Alignment.TopEnd).padding(8.dp))
                 }
                 Readout(track, scrub, Modifier.align(Alignment.BottomStart).padding(8.dp), run)
@@ -831,11 +829,12 @@ private fun RunTrackMap(
                 })
         }
     }
-    val showTrimmed = layerOn(MapLayer.TRIMMED)
-    val showFastest = layerOn(MapLayer.FASTEST)
+    // The run page's map is just the track; full screen draws the layers.
+    val showTrimmed = interactive && layerOn(MapLayer.TRIMMED)
+    val showFastest = interactive && layerOn(MapLayer.FASTEST)
     val showCallouts = callouts && layerOn(MapLayer.CALLOUTS)
-    val showCourse = layerOn(MapLayer.COURSE)
-    val showLand = layerOn(MapLayer.LAND)
+    val showCourse = interactive && layerOn(MapLayer.COURSE)
+    val showLand = interactive && layerOn(MapLayer.LAND)
     // The track, its ends, the best km and the callouts when they (or the style) change.
     LaunchedEffect(map, track, detail, showCallouts, showFastest, showTrimmed, showCourse, showLand, lines) {
         val m = map ?: return@LaunchedEffect
