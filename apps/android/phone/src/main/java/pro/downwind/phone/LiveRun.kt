@@ -133,7 +133,7 @@ fun LiveRunScreen(rider: String, fullMap: () -> Unit) {
             t.place(st.speed, OutNow.beaches)?.let { Text(it, fontSize = 15.sp) }
             GlanceGrid(LiveRunText.cards(t, st, now))
             t.message?.let { m ->
-                Heading("Message")
+                SectionHeading("Message")
                 Text(
                     LiveRunText.said(m), fontWeight = FontWeight.SemiBold, color = if (m.urgent) BadColor else Color.White,
                     modifier = Modifier.fillMaxWidth()
@@ -142,7 +142,7 @@ fun LiveRunScreen(rider: String, fullMap: () -> Unit) {
                 )
             }
             if (speeds.size > 1) {
-                Heading("Speed so far")
+                SectionHeading("Speed so far")
                 SpeedSoFar(speeds, RiderColor.of(t.rider), Modifier.fillMaxWidth().height(110.dp))
             }
             if (t.finished) {

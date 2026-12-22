@@ -352,12 +352,12 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                 }
                 AtAGlance(run, show, recorded)
                 if (recorded.size > 1) {
-                    Heading("Speed")
+                    SectionHeading("Speed")
                     SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(110.dp), lineColor = Color(0xFF2EA043))
                 }
                 detail?.zones?.let { ZonesBar(it) }
                 detail?.splits?.takeIf { it.isNotEmpty() }?.let { splits ->
-                    Heading("Splits")
+                    SectionHeading("Splits")
                     SplitsTable(if (allSplits) splits else splits.take(4), recorded.any { it.hr != null })
                     if (splits.size > 4) TextButton(onClick = { allSplits = !allSplits }) {
                         Text(if (allSplits) "Fewer splits" else "All ${splits.size} splits")
@@ -366,12 +366,12 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                 val wind = RunText.wind(run)
                 val buoy = st.buoys[run.id]
                 if (wind != null || buoy != null) {
-                    Heading("Conditions")
+                    SectionHeading("Conditions")
                     wind?.let { Fact(if (run.region == "Kihei") "Wind (Kīhei)" else "Wind", it) }
                     buoy?.let { Fact("Pauwela buoy", String.format(Locale.US, "%.1f ft %.0f s %s", it.heightFt, it.periodSec, Compass.name(it.direction.roundToInt()))) }
                 }
                 st.together[run.id]?.takeIf { it.isNotEmpty() }?.let { others ->
-                    Heading("Rode with you")
+                    SectionHeading("Rode with you")
                     others.forEach { o ->
                         Fact(o.rider.replaceFirstChar { it.uppercase() }, o.overlapSec?.let { "together ${RunText.duration(it)}" } ?: "")
                     }
@@ -382,12 +382,12 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
 }
 
 @Composable
-internal fun Heading(text: String) {
+internal fun SectionHeading(text: String) {
     Text(text.uppercase(), color = Secondary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
 }
 
 @Composable
-internal fun Fact(label: String, value: String) {
+private fun Fact(label: String, value: String) {
     Row(Modifier.fillMaxWidth()) {
         Text(label, Modifier.weight(1f))
         Text(value, color = Secondary)
@@ -485,7 +485,7 @@ private val ZONE_COLORS = listOf(Color(0xFF8A8A8A), Color(0xFF3B82F6), Color(0xF
 @Composable
 private fun ZonesBar(z: RunDetail.Zones) {
     val total = z.seconds.sum().coerceAtLeast(1.0)
-    Heading("Heart rate zones")
+    SectionHeading("Heart rate zones")
     Row(Modifier.fillMaxWidth().height(12.dp).background(Card, RoundedCornerShape(6.dp))) {
         z.seconds.forEachIndexed { i, s ->
             if (s > 0) Box(Modifier.weight((s / total).toFloat()).fillMaxHeight().background(ZONE_COLORS[minOf(i, ZONE_COLORS.size - 1)]))
