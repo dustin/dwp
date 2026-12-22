@@ -201,6 +201,61 @@ final class RecordingTests: XCTestCase {
         XCTAssertEqual(p.slots.map(\.field), [.heartRate, .duration, .duration])
     }
 
+    func testFoilIslandsCountLikeRunStats() {
+        var f = FoilIslands()
+        var m = 0.0, t = 0.0
+        func go(_ secs: Int, _ v: Double) {
+            for _ in 0..<secs { t += 1; m += v; f.add(t: t, v: v, meters: m) }
+        }
+        go(20, 2)           // paddling
+        go(40, 5)           // up: 40 s over 11 km/h
+        XCTAssertEqual(f.paddleUps, 1)
+        go(10, 2)           // a short touch, bridged
+        go(10, 5)
+        XCTAssertEqual(f.paddleUps, 1)
+        go(30, 1)           // down for good
+        go(5, 5)            // a failed try: not a paddle up
+        go(30, 1)
+        XCTAssertEqual(f.paddleUps, 1)
+        // 39 s + 10 s bridged + 10 s at 5 m/s, then the 4 s try.
+        XCTAssertEqual(f.meters, 39 * 5 + 10 * 2 + 10 * 5 + 4 * 5, accuracy: 0.01)
+    }
+
+    func testNewFields() {
+        let start = Date(timeIntervalSince1970: t0)
+        var n = RunNow(now: start.addingTimeInterval(552), started: start, meters: 1000)
+        XCTAssertEqual(Slot(.pace).shown(n), FieldShown("9:12", "/km"))
+        XCTAssertEqual(Slot(.avgSpeed).shown(n).value, "6.5")
+        XCTAssertTrue(Slot(.onFoil).shown(n).dim)
+        n.onFoilMeters = 860
+        n.paddleUps = 2
+        XCTAssertEqual(Slot(.onFoil).shown(n), FieldShown("86", "%"))
+        XCTAssertEqual(Slot(.paddleUps).shown(n), FieldShown("2"))
+        XCTAssertTrue(Slot(.pace).shown(RunNow(now: start, started: start)).dim)
+    }
+
+    func testPagesPerActivity() throws {
+        let sup = Activity.find("sup", in: Activity.builtIn), wing = Activity.find("wing", in: Activity.builtIn)
+        var screen = RunScreen(pages: [RunPage(.four, [.onFoil, .paddleUps, .pace, .speed])])
+        // Default everywhere, with stand-ins where a field doesn't fit.
+        XCTAssertEqual(screen.pages(for: sup, downwind: true)[0].slots.map(\.field), [.avgSpeed, .distance, .pace, .speed])
+        XCTAssertEqual(screen.pages(for: wing, downwind: false)[0].slots.map(\.field), [.onFoil, .distance, .pace, .speed])
+        XCTAssertEqual(screen.pages(activity: nil, downwind: nil, in: [])[0].slots.map(\.field),
+                       [.onFoil, .paddleUps, .pace, .speed])
+        XCTAssertEqual(screen.pages(for: sup, downwind: true)[0].id, screen.pages[0].id)
+        screen.byActivity["wing"] = [RunPage(.one, [.bestSpeed])]
+        XCTAssertEqual(screen.pages(for: wing, downwind: false).map(\.layout), [.one])
+        XCTAssertEqual(screen.pages(for: sup, downwind: true).map(\.layout), [.four])
+        XCTAssertFalse(RunScreen.fields(for: sup).contains(.onFoil))
+        XCTAssertTrue(RunScreen.fields(for: wing).contains(.paddleUps))
+        XCTAssertEqual(RunScreen.fields(for: nil), Field.allCases)
+        // Round trip, and a field from a newer phone doesn't lose the setup.
+        let data = try JSONEncoder().encode(screen)
+        XCTAssertEqual(try JSONDecoder().decode(RunScreen.self, from: data), screen)
+        let newer = #"{"layout": "one", "slots": [{"id": "6F9619FF-8B86-D011-B42D-00C04FC964FF", "field": "jumps"}]}"#
+        XCTAssertEqual(try JSONDecoder().decode(RunPage.self, from: Data(newer.utf8)).slots.map(\.field), [.duration])
+    }
+
     func testWatchUploadsDedupeAndTrialSettles() {
         var log = UploadLog()
         let u = Upload(watchRun: "A", fileName: "x.gpx", foil: "f", board: nil, summary: nil,

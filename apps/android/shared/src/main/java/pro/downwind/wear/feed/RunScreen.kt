@@ -10,7 +10,7 @@ import kotlin.math.roundToInt
 // The run screen works like watch faces and complications: each page is a
 // layout with slots, and each slot shows a field from the catalog. Mirrors
 // apps/apple/DwpFeed/Sources/DwpFeed/RunScreen.swift (the iPhone edits it for the
-// Apple Watch; on Wear OS it's the standard screen for now).
+// Apple Watch; the Android phone edits it for Wear OS).
 
 @Serializable
 enum class Field(val label: String, val short: String) {
@@ -31,9 +31,33 @@ enum class Field(val label: String, val short: String) {
     /** The nearest other rider out: arrow, distance, name, age (Nearby). */
     @SerialName("near") NEAR("Nearest rider", "NEAR"),
     /** One rider picked for the slot (Slot.rider), within reach of Nearby: arrow, distance, age, in their color. */
-    @SerialName("rider") RIDER("A rider", "RIDER");
+    @SerialName("rider") RIDER("A rider", "RIDER"),
+    /**
+     * The run's share of distance on foil and its paddle ups (both as db/run-stats.sql counts them,
+     * FoilIslands), its average pace and average speed (distance over time, #102).
+     */
+    @SerialName("onFoil") ON_FOIL("On foil", "ON FOIL"),
+    @SerialName("paddleUps") PADDLE_UPS("Paddle ups", "PADDLE UPS"),
+    @SerialName("pace") PACE("Pace", "PACE"),
+    @SerialName("avgSpeed") AVG_SPEED("Avg speed", "AVG SPEED");
 
-    val isSpeed: Boolean get() = this == SPEED || this == MAX_SPEED5 || this == BEST_SPEED
+    val isSpeed: Boolean get() = this == SPEED || this == MAX_SPEED5 || this == BEST_SPEED || this == AVG_SPEED
+    /** Takes a distance unit (pace is per one of it). */
+    val isDistance: Boolean get() = this == DISTANCE || this == PACE
+
+    /** Whether it means anything for a run of this kind: On foil only with a foil, Paddle ups only on a foil downwind. */
+    fun fits(foil: Boolean, downwind: Boolean): Boolean = when (this) {
+        ON_FOIL -> foil
+        PADDLE_UPS -> foil && downwind
+        else -> true
+    }
+
+    /** What a slot shows in its place when it doesn't fit, so Default works for every activity with no blank slots. */
+    val standIn: Field get() = when (this) {
+        ON_FOIL -> AVG_SPEED
+        PADDLE_UPS -> DISTANCE
+        else -> this
+    }
     /** Needs riders nearby (Nearby) while on screen. */
     val nearby: Boolean get() = this == NEAR || this == RIDER
 }
@@ -49,7 +73,7 @@ enum class SpeedUnit(val label: String, private val perMs: Double) {
 }
 
 @Serializable
-enum class DistanceUnit(val label: String, private val meters: Double) {
+enum class DistanceUnit(val label: String, val meters: Double) {
     @SerialName("km") KM("km", 1000.0),
     @SerialName("nm") NM("nm", 1852.0),
     @SerialName("mi") MI("mi", 1609.344);
@@ -59,7 +83,8 @@ enum class DistanceUnit(val label: String, private val meters: Double) {
 
 @Serializable
 data class Slot(
-    val field: Field,
+    /** A field this app doesn't know (a newer phone's) decodes as the duration (recJson coerces it). */
+    val field: Field = Field.DURATION,
     val speed: SpeedUnit? = null,
     val distance: DistanceUnit? = null,
     /** Field.RIDER: who (as the live feed names them). */
@@ -83,6 +108,10 @@ enum class PageLayout(val slots: Int) {
 @Serializable
 data class RunPage(val layout: PageLayout, val slots: List<Slot>) {
     /** Exactly as many slots as the layout has (new ones show duration). */
+    /** The page for a run of this kind: each slot whose field doesn't fit shows its stand-in. */
+    fun fitted(foil: Boolean, downwind: Boolean): RunPage =
+        copy(slots = slots.map { if (it.field.fits(foil, downwind)) it else it.copy(field = it.field.standIn) })
+
     fun fit(): RunPage = copy(slots = slots.take(layout.slots) + List(maxOf(0, layout.slots - slots.size)) { Slot(Field.DURATION) })
 
     companion object {
@@ -92,14 +121,34 @@ data class RunPage(val layout: PageLayout, val slots: List<Slot>) {
 
 @Serializable
 data class RunScreen(
+    /** The Default pages: every activity uses them until it has its own. */
     val pages: List<RunPage>,
+    /** An activity's own pages (#102), by activity slug. Units, haptics and the rest stay shared. */
+    val byActivity: Map<String, List<RunPage>> = emptyMap(),
     val maxHaptic: Boolean = false,
     /** km/h, bpm and the like beside the numbers; off makes the numbers bigger. Older setups decode with it on. */
     val showUnits: Boolean = true,
     /** Ask whether to stop once ashore at a beach after being out (#141, LandAsk). */
     val askOnLand: Boolean = true,
 ) {
+    /** The pages a run of this activity shows: its own, else Default, with fields that don't fit swapped for stand-ins. */
+    fun pagesFor(activity: Activity, downwind: Boolean): List<RunPage> {
+        val foil = "foil" in activity.kinds
+        return (byActivity[activity.slug]?.takeIf { it.isNotEmpty() } ?: pages).map { it.fitted(foil, downwind) }
+    }
+
+    /** The pages for a recording's header (null activity: a SUP foil; null downwind: a downwind). */
+    fun pagesFor(slug: String?, downwind: Boolean?, list: List<Activity>): List<RunPage> =
+        pagesFor(Activity.find(slug, list), downwind ?: true)
+
     companion object {
+        /**
+         * The fields the editor offers on pages for this activity (null: Default, which offers everything and
+         * stands in where needed). Paddle ups need Downwind, picked at the start: offered on foil activities.
+         */
+        fun fields(activity: Activity?): List<Field> =
+            if (activity == null) Field.entries else Field.entries.filter { it.fits("foil" in activity.kinds, true) }
+
         val standard = RunScreen(
             listOf(
                 // Dustin's own pages (2026-12-05): time first with four more under it, then the radar.
@@ -138,7 +187,13 @@ data class RunNow(
     /** When riders nearby last came in (epoch seconds), and whether the last try failed. */
     val nearbyAt: Double? = null,
     val nearbyFailing: Boolean = false,
-)
+    /** Meters on foil and paddle ups so far (FoilIslands); null when not counted. */
+    val onFoilMeters: Double? = null,
+    val paddleUps: Int? = null,
+) {
+    /** The run's average speed (m/s): distance over time, null before there's any of either. */
+    val average: Double? get() = (now - started).takeIf { it >= 1 && meters > 0 }?.let { meters / it }
+}
 
 /** A field ready to draw: the number, its unit, and whether it's stale or a warning. */
 data class FieldShown(
@@ -182,6 +237,19 @@ fun Slot.shown(n: RunNow): FieldShown {
             String.format(Locale.US, if (du == DistanceUnit.KM && n.meters < 10_000) "%.2f" else "%.1f", du.fromM(n.meters)),
             du.label,
         )
+        Field.ON_FOIL -> {
+            val f = n.onFoilMeters
+            if (f == null || n.meters < 50) FieldShown("--", "%", dim = true)
+            else FieldShown("${(100 * minOf(f, n.meters) / n.meters).roundToInt()}", "%")
+        }
+        Field.PADDLE_UPS -> n.paddleUps?.let { FieldShown("$it") } ?: FieldShown("--", dim = true)
+        Field.AVG_SPEED -> spd(n.average)
+        Field.PACE -> {
+            // Slower than an hour a unit is standing about, not a pace.
+            val v = n.average
+            if (v == null || v <= 0 || du.meters / v >= 3600) FieldShown("--", "/${du.label}", dim = true)
+            else FieldShown(RunText.clock(du.meters / v), "/${du.label}")
+        }
         Field.WIND_TOP -> wind(n.windTop)
         Field.WIND_END -> wind(n.windEnd)
         Field.ETA -> {

@@ -9,6 +9,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -287,6 +290,7 @@ private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot,
         windTop = windTop, windEnd = windEnd, eta = rec.eta,
         sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
+        onFoilMeters = rec.onFoilMeters, paddleUps = rec.paddleUps,
     )
 }
 
@@ -304,7 +308,10 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
     }
     val n = runNow(rec, live, feeds, now)
     val h = rec.header
-    val pager = rememberPagerState { screen.pages.size }
+    val activities by RunPrefs.activities.collectAsState()
+    // The pages for the activity picked at the start (#102).
+    val pages = screen.pagesFor(h?.activity, h?.downwind, activities)
+    val pager = rememberPagerState { pages.size }
     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("● Recording" + (h?.spot?.let { " · ${it.label}" } ?: ""), color = BadColor, fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -320,11 +327,11 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
         }
         warning?.let { Text(it, color = OldColor, fontSize = 13.sp) }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), pageSpacing = 12.dp) { i ->
-            screen.pages.getOrNull(i)?.let { PhonePage(it, n, screen.showUnits) }
+            pages.getOrNull(i)?.let { PhonePage(it, n, screen.showUnits) }
         }
-        if (screen.pages.size > 1) {
+        if (pages.size > 1) {
             Row(Modifier.align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(screen.pages.size) { i ->
+                repeat(pages.size) { i ->
                     Box(Modifier.size(7.dp).background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f), CircleShape))
                 }
             }
@@ -599,7 +606,7 @@ private fun sample(): RunNow {
         now = now, started = now - 47 * 60 - 12, heartRate = 142.0, heartRateAt = now, speed = 6.4, max5 = 8.1, best = 9.3,
         meters = 12_400.0, windTop = WindAt("Kīhei", 21.0, 345, 120.0), windEnd = WindAt("Wailea", 16.0, 5, 300.0),
         eta = pro.downwind.wear.feed.Eta("Wailea", 3_200.0, 19.2, 10), sharing = true, liveSentAt = now - 4, lastFixAt = now,
-        accuracy = 4.0,
+        accuracy = 4.0, onFoilMeters = 10_660.0, paddleUps = 3,
     )
 }
 
@@ -624,49 +631,104 @@ private fun PageLayout.label(): String = when (this) {
 
 /**
  * Pages, each a layout with a field (and units) per slot, like a watch
- * face's complications. The phone's run pages use it, and it goes to the
- * Wear OS watch whenever it changes (Pairing).
+ * face's complications. One Default set every activity uses, and an
+ * activity's own once it's customized (#102). The phone's run pages use it,
+ * and it goes to the Wear OS watch whenever it changes (Pairing).
  */
 @Composable
 fun RunScreenEditor() {
     val screen by RunPrefs.screen.collectAsState()
+    val activities by RunPrefs.activities.collectAsState()
+    /** The activity whose pages are shown; null: Default. */
+    var editing by remember { mutableStateOf<String?>(null) }
+    val activity = editing?.let { Activity.find(it, activities) }
+    val own = activity?.let { screen.byActivity[it.slug] }
     fun set(s: RunScreen) = RunPrefs.setScreen(s)
-    fun setPage(i: Int, p: RunPage) = set(screen.copy(pages = screen.pages.toMutableList().also { it[i] = p }))
+    /** The pages being edited: Default's, or the activity's own. */
+    val pages = if (activity == null) screen.pages else own ?: screen.pages
+    fun setPages(ps: List<RunPage>) =
+        if (activity == null) set(screen.copy(pages = ps)) else set(screen.copy(byActivity = screen.byActivity + (activity.slug to ps)))
+    fun setPage(i: Int, p: RunPage) = setPages(pages.toMutableList().also { it[i] = p })
+    val fields = RunScreen.fields(activity)
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        screen.pages.forEachIndexed { i, page0 ->
-            val page = page0.fit()
-            item(key = "page-$i") {
-                Column(
-                    Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("Page ${i + 1}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    WatchPreview(page, screen.showUnits)
-                    // Layout and slots change in one go, so nothing ever draws a layout with too few slots.
-                    Choice("Layout", PageLayout.entries, page.layout, { it.label() }) { setPage(i, page.copy(layout = it).fit()) }
-                    page.slots.forEachIndexed { j, slot ->
-                        SlotRow(slot, slotName(page.layout, j)) { s ->
-                            setPage(i, page.copy(slots = page.slots.toMutableList().also { it[j] = s }))
-                        }
+        item {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("Default", editing == null, mark = false) { editing = null }
+                activities.forEach { a -> Pill(a.name, editing == a.slug, mark = a.slug in screen.byActivity) { editing = a.slug } }
+            }
+        }
+        item {
+            Text(
+                if (activity == null) "Every activity uses Default until you customize it. A field that doesn't fit an activity shows a stand-in there (On foil: Avg speed; Paddle ups: Distance)."
+                else "Fields offered are the ones that fit ${activity.name}. Paddle ups show only on a downwind.",
+                fontSize = 13.sp, color = Secondary,
+            )
+        }
+        if (activity != null && own == null) {
+            // Not customized: what Default looks like for it, and the way in.
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("${activity.name} uses Default", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    FilledTonalButton(onClick = {
+                        setPages(screen.pages.map { it.fitted("foil" in activity.kinds, true) })
+                    }) { Text("Customize for ${activity.name}") }
+                }
+            }
+            screen.pagesFor(activity, true).forEachIndexed { i, page ->
+                item(key = "preview-$i") {
+                    Column(
+                        Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Page ${i + 1}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        WatchPreview(page.fit(), screen.showUnits)
                     }
-                    if (screen.pages.size > 1) {
-                        TextButton(onClick = { set(screen.copy(pages = screen.pages.filterIndexed { k, _ -> k != i })) }) {
-                            Text("Remove this page", color = BadColor)
+                }
+            }
+        } else {
+            pages.forEachIndexed { i, page0 ->
+                val page = page0.fit()
+                item(key = "page-${editing.orEmpty()}-$i") {
+                    Column(
+                        Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("Page ${i + 1}", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        WatchPreview(page, screen.showUnits)
+                        // Layout and slots change in one go, so nothing ever draws a layout with too few slots.
+                        Choice("Layout", PageLayout.entries, page.layout, { it.label() }) { setPage(i, page.copy(layout = it).fit()) }
+                        page.slots.forEachIndexed { j, slot ->
+                            SlotRow(slot, slotName(page.layout, j), fields) { s ->
+                                setPage(i, page.copy(slots = page.slots.toMutableList().also { it[j] = s }))
+                            }
+                        }
+                        if (pages.size > 1) {
+                            TextButton(onClick = { setPages(pages.filterIndexed { k, _ -> k != i }) }) {
+                                Text("Remove this page", color = BadColor)
+                            }
                         }
                     }
                 }
             }
+            item {
+                FilledTonalButton(
+                    onClick = { setPages(pages + RunPage.of(PageLayout.ONE, Field.SPEED)) },
+                    enabled = pages.size < 5,
+                ) { Text("Add a page") }
+            }
+            if (activity != null) {
+                item {
+                    TextButton(onClick = { set(screen.copy(byActivity = screen.byActivity - activity.slug)) }) {
+                        Text("Back to Default", color = BadColor)
+                    }
+                }
+            }
         }
-        item {
-            FilledTonalButton(
-                onClick = { set(screen.copy(pages = screen.pages + RunPage.of(PageLayout.ONE, Field.SPEED))) },
-                enabled = screen.pages.size < 5,
-            ) { Text("Add a page") }
-        }
+        item { Text("Every activity", fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Tap on each new 5-minute max", fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -685,7 +747,9 @@ fun RunScreenEditor() {
                 Switch(checked = screen.askOnLand, onCheckedChange = { set(screen.copy(askOnLand = it)) })
             }
         }
-        item { TextButton(onClick = { set(RunScreen.standard) }) { Text("Back to the standard pages") } }
+        if (activity == null) {
+            item { TextButton(onClick = { set(screen.copy(pages = RunScreen.standard.pages)) }) { Text("Back to the standard pages") } }
+        }
         item {
             Text(
                 "Swipe between pages on the watch and here while recording. Changes go to the watch the next time it's in range.",
@@ -695,13 +759,28 @@ fun RunScreenEditor() {
     }
 }
 
+/** An activity (or Default) to edit pages for; a dot marks one with its own. */
 @Composable
-private fun SlotRow(slot: Slot, label: String, set: (Slot) -> Unit) {
+private fun Pill(name: String, on: Boolean, mark: Boolean, pick: () -> Unit) {
+    Row(
+        Modifier.clip(CircleShape).background(if (on) LiveColor else Card).clickable(onClick = pick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(name, fontSize = 15.sp, color = if (on) Color.Black else Color.White, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+        if (mark) Box(Modifier.size(6.dp).background(if (on) Color.Black else Color.White, CircleShape))
+    }
+}
+
+@Composable
+private fun SlotRow(slot: Slot, label: String, fields: List<Field>, set: (Slot) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Choice(label, Field.entries, slot.field, { it.label }) { set(slot.copy(field = it)) }
+        // What the slot may show (RunScreen.fields), plus whatever it shows now.
+        Choice(label, if (slot.field in fields) fields else fields + slot.field, slot.field, { it.label }) { set(slot.copy(field = it)) }
         if (slot.field.isSpeed) {
             Segmented(SpeedUnit.entries, slot.speed ?: SpeedUnit.KMH, { it.label }) { set(slot.copy(speed = it)) }
-        } else if (slot.field == Field.DISTANCE) {
+        } else if (slot.field.isDistance) {
             Segmented(DistanceUnit.entries, slot.distance ?: DistanceUnit.KM, { it.label }) { set(slot.copy(distance = it)) }
         } else if (slot.field == Field.RIDER) {
             val known by LiveAlerts.riders.collectAsState()

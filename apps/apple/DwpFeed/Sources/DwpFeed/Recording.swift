@@ -451,6 +451,8 @@ public struct RunStats: Sendable {
     private var jumps = 0
     private var recent: [Sample] = []
     private var speeds: [Sample] = []
+    /// Time and paddle ups on foil (#102).
+    public private(set) var foil = FoilIslands()
 
     public init(started: Double) {
         self.started = started
@@ -477,6 +479,7 @@ public struct RunStats: Sendable {
         jumps = 0
         lastGood = f
         guard let v, v <= Self.fastest else { return }
+        foil.add(t: f.t, v: v, meters: meters)
         recent.append(Sample(t: f.t, v: v))
         recent.removeAll { $0.t <= f.t - Self.window }
         let avg = recent.map(\.v).reduce(0, +) / Double(recent.count)
@@ -503,6 +506,68 @@ public struct RunStats: Sendable {
         let h = sin(dLat / 2) * sin(dLat / 2) + cos(a.lat * rad) * cos(b.lat * rad) * sin(dLon / 2) * sin(dLon / 2)
         return 2 * r * asin(min(1, sqrt(h)))
     }
+}
+
+/// On foil as db/run-stats.sql (and the web's timeline.js) counts it: over
+/// 11 km/h is up, slower spells under 15 s are bridged, and an island with
+/// at least 30 s actually over 11 km/h is a paddle up. Counted as the fixes
+/// come, so the run screen can show it (#102). Change all three together.
+public struct FoilIslands: Sendable {
+    public static let foiling = 11 / 3.6   // m/s
+    public static let bridge = 15.0        // s
+    public static let paddleUp = 30.0      // s over foiling speed
+
+    private var doneMeters = 0.0
+    private var doneUps = 0
+    /// Where (time, run meters) the open island started and its last fast fix.
+    private var start: (t: Double, m: Double)?
+    private var last: (t: Double, m: Double)?
+    private var fastSec = 0.0
+    private var slowFrom: Double?
+    private var slowTo: Double?
+    private var lastWasFast = false
+
+    public init() {}
+
+    public mutating func add(t: Double, v: Double, meters: Double) {
+        let fast = v > Self.foiling
+        defer { lastWasFast = fast }
+        guard fast else {
+            if start != nil {
+                if slowFrom == nil { slowFrom = t }
+                slowTo = t
+            }
+            return
+        }
+        if let a = slowFrom, let b = slowTo, b - a >= Self.bridge { close() }
+        if start == nil {
+            start = (t, meters)
+        } else if lastWasFast, let l = last {
+            fastSec += max(0, t - l.t)
+        }
+        last = (t, meters)
+        slowFrom = nil
+        slowTo = nil
+    }
+
+    private mutating func close() {
+        if let s = start, let l = last {
+            doneMeters += l.m - s.m
+            if fastSec >= Self.paddleUp { doneUps += 1 }
+        }
+        start = nil
+        last = nil
+        fastSec = 0
+    }
+
+    /// Meters on foil so far.
+    public var meters: Double {
+        guard let s = start, let l = last else { return doneMeters }
+        return doneMeters + l.m - s.m
+    }
+
+    /// Paddle ups so far, the one under way once it's long enough.
+    public var paddleUps: Int { doneUps + (start != nil && fastSec >= Self.paddleUp ? 1 : 0) }
 }
 
 // MARK: - Which spot

@@ -148,6 +148,8 @@ extension RunNow {
         n.hrZones = [108, 126, 144, 162]  // 148 is zone 4
         n.eta = Eta(name: "Wailea", meters: 3_200, kmh: 19.2, minutes: 10)
         n.nearbyAt = date
+        n.onFoilMeters = 10_660  // 86%
+        n.paddleUps = 3
         n.nearby = [OutRow(rider: "walter", session: "a", meters: 420, bearing: 340, age: 12),
                     OutRow(rider: "apphia", session: "b", meters: 780, bearing: 250, age: 130),
                     OutRow(rider: "swift-honu", session: "c", meters: 2300, bearing: 300, age: 8)]

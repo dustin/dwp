@@ -121,7 +121,7 @@ struct RunView: View {
                     QuickMessagesView(messages: prefs.messages, locked: locked, destination: false,
                                       windFrom: windFrom).tag(-2)
                     StopPage(locked: locked, windFrom: windFrom).tag(-1)
-                    ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
+                    ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
                         if p.layout == .radar {
                             RadarPage(now: n).tag(i)
                         } else {
@@ -154,11 +154,18 @@ struct RunView: View {
         recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead?.dir }
     }
 
+    /// The pages for the activity picked at the start (#102).
+    private var pages: [RunPage] {
+        let h = recorder.record?.header
+        return prefs.screen.pages(activity: h?.activity, downwind: h?.downwind, in: RunChoiceStore.shared.activities)
+    }
+
     /// The page on screen has the radar or a Near field, and the screen is
     /// awake: only then does anything ask about riders nearby.
     private var wantsNearby: Bool {
-        guard phase == .active, !dimmed, prefs.screen.pages.indices.contains(page) else { return false }
-        let p = prefs.screen.pages[page]
+        let ps = pages
+        guard phase == .active, !dimmed, ps.indices.contains(page) else { return false }
+        let p = ps[page]
         return p.layout == .radar || p.slots.contains { $0.field.nearby }
     }
 
@@ -188,6 +195,8 @@ struct RunView: View {
                       accuracy: recorder.lastFix?.acc)
             .with(nearby: nearby, now: date)
         n.hrZones = recorder.hrZones
+        n.onFoilMeters = st.foil.meters
+        n.paddleUps = st.foil.paddleUps
         n.eta = Eta.of(recorder.record?.fixes ?? [], dest: h?.destination)
         return n
     }

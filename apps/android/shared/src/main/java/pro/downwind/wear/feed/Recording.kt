@@ -392,6 +392,8 @@ class RunStats(val started: Double) {
     private var jumps = 0
     private val recent = ArrayDeque<Sample>()
     private val speeds = ArrayDeque<Sample>()
+    /** Distance and paddle ups on foil (#102). */
+    val foil = FoilIslands()
 
     fun add(f: Fix) {
         if (!f.valid) return
@@ -415,6 +417,7 @@ class RunStats(val started: Double) {
         jumps = 0
         lastGood = f
         if (v == null || v > FASTEST) return
+        foil.add(f.t, v, meters)
         recent.addLast(Sample(f.t, v))
         while (recent.isNotEmpty() && recent.first().t <= f.t - WINDOW) recent.removeFirst()
         val avg = recent.sumOf { it.v } / recent.size
@@ -507,4 +510,76 @@ object Live {
 
     /** ISO 8601 with the Hawaii offset, e.g. 2026-12-02T10:18:34-10:00. */
     fun iso(t: Double): String = isoFormat.format(Instant.ofEpochSecond(t.toLong()))
+}
+
+/**
+ * On foil as db/run-stats.sql (and the web's timeline.js) counts it: over
+ * 11 km/h is up, slower spells under 15 s are bridged, and an island with at
+ * least 30 s actually over 11 km/h is a paddle up. Counted as the fixes come,
+ * so the run screen can show it (#102). Change all three together; mirrors
+ * DwpFeed's FoilIslands.
+ */
+class FoilIslands {
+    companion object {
+        const val FOILING = 11 / 3.6  // m/s
+        const val BRIDGE = 15.0       // s
+        const val PADDLE_UP = 30.0    // s over foiling speed
+    }
+
+    private var doneMeters = 0.0
+    private var doneUps = 0
+    /** Where (time, run meters) the open island started, and its last fast fix. */
+    private var start: Pair<Double, Double>? = null
+    private var last: Pair<Double, Double>? = null
+    private var fastSec = 0.0
+    private var slowFrom: Double? = null
+    private var slowTo: Double? = null
+    private var lastWasFast = false
+
+    fun add(t: Double, v: Double, meters: Double) {
+        val fast = v > FOILING
+        try {
+            if (!fast) {
+                if (start != null) {
+                    if (slowFrom == null) slowFrom = t
+                    slowTo = t
+                }
+                return
+            }
+            val a = slowFrom
+            val b = slowTo
+            if (a != null && b != null && b - a >= BRIDGE) close()
+            val l = last
+            if (start == null) start = t to meters
+            else if (lastWasFast && l != null) fastSec += maxOf(0.0, t - l.first)
+            last = t to meters
+            slowFrom = null
+            slowTo = null
+        } finally {
+            lastWasFast = fast
+        }
+    }
+
+    private fun close() {
+        val s = start
+        val l = last
+        if (s != null && l != null) {
+            doneMeters += l.second - s.second
+            if (fastSec >= PADDLE_UP) doneUps += 1
+        }
+        start = null
+        last = null
+        fastSec = 0.0
+    }
+
+    /** Meters on foil so far. */
+    val meters: Double
+        get() {
+            val s = start
+            val l = last
+            return if (s != null && l != null) doneMeters + l.second - s.second else doneMeters
+        }
+
+    /** Paddle ups so far, the one under way once it's long enough. */
+    val paddleUps: Int get() = doneUps + if (start != null && fastSec >= PADDLE_UP) 1 else 0
 }

@@ -308,8 +308,11 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         }
     }
     val screen by RunPrefs.screen.collectAsState() // the phone app sets it; the standard pages until then
-    val pager = rememberPagerState(initialPage = 1) { screen.pages.size + 1 }
+    val activities by RunPrefs.activities.collectAsState()
     val h = rec.header
+    // The pages for the activity picked at the start (#102).
+    val pages = screen.pagesFor(h?.activity, h?.downwind, activities)
+    val pager = rememberPagerState(initialPage = 1) { pages.size + 1 }
     val lead = h?.spot?.let { feeds[it]?.lead }
     val (windTop, windEnd) = WindEnds.winds(h?.spot, h?.spot?.let { feeds[it] }, rec.firstFix?.let { it.lat to it.lon },
         h?.destination?.let { it.lat to it.lon }, now)
@@ -321,13 +324,14 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         windTop = windTop, windEnd = windEnd, eta = rec.eta,
         sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
+        onFoilMeters = rec.onFoilMeters, paddleUps = rec.paddleUps,
         nearby = near.let { Nearby.rows(now, me) }, escorts = near.let { Nearby.escortRows(now) }, heading = Nearby.up(now), nearbyAt = near.at, nearbyFailing = near.failing,
     )
     // Only while the page on screen has the radar or a Near field, with the screen on, is anyone asked about riders nearby.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val life by lifecycle.currentStateFlow.collectAsState()
     val wants = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 &&
-        screen.pages.getOrNull(pager.currentPage - 1)?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field.nearby } } == true
+        pages.getOrNull(pager.currentPage - 1)?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field.nearby } } == true
     LaunchedEffect(wants) { Nearby.show(wants) }
     DisposableEffect(Unit) { onDispose { Nearby.show(false) } }
     val f = rec.lastFix
@@ -337,8 +341,8 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { i ->
             if (i == 0) StopPage(rec, lead?.dir)
-            else if (screen.pages[i - 1].layout == PageLayout.RADAR) RadarPage(n, active = pager.currentPage == i)
-            else PageView(screen.pages[i - 1], n, screen.showUnits)
+            else if (pages[i - 1].layout == PageLayout.RADAR) RadarPage(n, active = pager.currentPage == i)
+            else PageView(pages[i - 1], n, screen.showUnits)
         }
         top?.let {
             Text(
@@ -348,7 +352,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
             )
         }
         Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            (0..screen.pages.size).forEach { i ->
+            (0..pages.size).forEach { i ->
                 Box(
                     Modifier.size(5.dp).background(
                         if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f), CircleShape,

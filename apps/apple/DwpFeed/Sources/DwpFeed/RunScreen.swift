@@ -20,8 +20,38 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     /// One rider picked for the slot (Slot.rider), wherever they are within
     /// reach of Nearby: arrow, distance, age, in their color.
     case rider
+    /// The run's share of distance on foil, its paddle ups (both as
+    /// db/run-stats.sql counts them, RunStats.foil), its average pace and
+    /// average speed (distance over time, #102).
+    case onFoil, paddleUps, pace, avgSpeed
 
     public var id: String { rawValue }
+
+    /// A field this app doesn't know (a newer phone's) shows the duration
+    /// rather than losing the whole setup.
+    public init(from decoder: Decoder) throws {
+        self = Field(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .duration
+    }
+
+    /// Whether it means anything for a run of this kind: On foil only with
+    /// a foil, Paddle ups only on a foil downwind (#102).
+    public func fits(foil: Bool, downwind: Bool) -> Bool {
+        switch self {
+        case .onFoil: return foil
+        case .paddleUps: return foil && downwind
+        default: return true
+        }
+    }
+
+    /// What a slot shows in its place when it doesn't fit, so the Default
+    /// pages work for every activity with no blank slots.
+    public var standIn: Field {
+        switch self {
+        case .onFoil: return .avgSpeed
+        case .paddleUps: return .distance
+        default: return self
+        }
+    }
 
     public var label: String {
         switch self {
@@ -38,6 +68,10 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .gps: return "GPS"
         case .near: return "Nearest rider"
         case .rider: return "A rider"
+        case .onFoil: return "On foil"
+        case .paddleUps: return "Paddle ups"
+        case .pace: return "Pace"
+        case .avgSpeed: return "Avg speed"
         }
     }
 
@@ -57,10 +91,16 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .gps: return "GPS"
         case .near: return "NEAR"
         case .rider: return "RIDER"
+        case .onFoil: return "ON FOIL"
+        case .paddleUps: return "PADDLE UPS"
+        case .pace: return "PACE"
+        case .avgSpeed: return "AVG SPEED"
         }
     }
 
-    public var isSpeed: Bool { self == .speed || self == .maxSpeed5 || self == .bestSpeed }
+    public var isSpeed: Bool { self == .speed || self == .maxSpeed5 || self == .bestSpeed || self == .avgSpeed }
+    /// Takes a distance unit (pace is per one of it).
+    public var isDistance: Bool { self == .distance || self == .pace }
     /// Needs riders nearby (Nearby) while on screen.
     public var nearby: Bool { self == .near || self == .rider }
 }
@@ -94,11 +134,14 @@ public enum DistanceUnit: String, Codable, CaseIterable, Identifiable, Sendable 
     public var id: String { rawValue }
     public var label: String { rawValue }
 
-    public func from(m: Double) -> Double {
+    public func from(m: Double) -> Double { m / meters }
+
+    /// One of it, in meters.
+    public var meters: Double {
         switch self {
-        case .km: return m / 1000
-        case .nm: return m / 1852
-        case .mi: return m / 1609.344
+        case .km: return 1000
+        case .nm: return 1852
+        case .mi: return 1609.344
         }
     }
 }
@@ -173,6 +216,16 @@ public struct RunPage: Codable, Sendable, Equatable, Identifiable {
         fit()
     }
 
+    /// The page for a run of this kind: each slot whose field doesn't fit
+    /// shows its stand-in (Field.standIn). Same ids, so pages stay put.
+    public func fitted(foil: Bool, downwind: Bool) -> RunPage {
+        var p = self
+        for i in p.slots.indices where !p.slots[i].field.fits(foil: foil, downwind: downwind) {
+            p.slots[i].field = p.slots[i].field.standIn
+        }
+        return p
+    }
+
     /// Exactly as many slots as the layout has (new ones show duration).
     public mutating func fit() {
         if slots.count > layout.slots { slots = Array(slots.prefix(layout.slots)) }
@@ -181,7 +234,11 @@ public struct RunPage: Codable, Sendable, Equatable, Identifiable {
 }
 
 public struct RunScreen: Codable, Sendable, Equatable {
+    /// The Default pages: every activity uses them until it has its own.
     public var pages: [RunPage]
+    /// An activity's own pages (#102), by activity slug. Units, haptics and
+    /// the rest below stay shared.
+    public var byActivity: [String: [RunPage]]
     /// Unused: watchOS shows the time at the top anyway (kept so saved setups decode).
     public var clockOnTop: Bool
     /// A tap on the wrist for each new 5-minute max.
@@ -193,9 +250,10 @@ public struct RunScreen: Codable, Sendable, Equatable {
     /// Ask whether to stop once ashore at a beach after being out (#141, LandAsk).
     public var askOnLand: Bool
 
-    public init(pages: [RunPage], clockOnTop: Bool = true, maxHaptic: Bool = false, showUnits: Bool = true,
-                hrZoneColors: Bool = false, askOnLand: Bool = true) {
+    public init(pages: [RunPage], byActivity: [String: [RunPage]] = [:], clockOnTop: Bool = true,
+                maxHaptic: Bool = false, showUnits: Bool = true, hrZoneColors: Bool = false, askOnLand: Bool = true) {
         self.pages = pages
+        self.byActivity = byActivity
         self.clockOnTop = clockOnTop
         self.maxHaptic = maxHaptic
         self.showUnits = showUnits
@@ -203,17 +261,42 @@ public struct RunScreen: Codable, Sendable, Equatable {
         self.askOnLand = askOnLand
     }
 
-    enum CodingKeys: String, CodingKey { case pages, clockOnTop, maxHaptic, showUnits, hrZoneColors, askOnLand }
+    enum CodingKeys: String, CodingKey { case pages, byActivity, clockOnTop, maxHaptic, showUnits, hrZoneColors, askOnLand }
 
     /// Setups saved before a setting existed get its default.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         pages = try c.decode([RunPage].self, forKey: .pages)
+        byActivity = try c.decodeIfPresent([String: [RunPage]].self, forKey: .byActivity) ?? [:]
         clockOnTop = try c.decodeIfPresent(Bool.self, forKey: .clockOnTop) ?? true
         maxHaptic = try c.decodeIfPresent(Bool.self, forKey: .maxHaptic) ?? false
         showUnits = try c.decodeIfPresent(Bool.self, forKey: .showUnits) ?? true
         hrZoneColors = try c.decodeIfPresent(Bool.self, forKey: .hrZoneColors) ?? false
         askOnLand = try c.decodeIfPresent(Bool.self, forKey: .askOnLand) ?? true
+    }
+
+    /// The pages a run of this activity shows: its own, else Default,
+    /// with fields that don't fit it swapped for their stand-ins.
+    public func pages(for activity: Activity, downwind: Bool) -> [RunPage] {
+        let foil = activity.kinds.contains("foil")
+        let ps = byActivity[activity.slug].flatMap { $0.isEmpty ? nil : $0 } ?? pages
+        return ps.map { $0.fitted(foil: foil, downwind: downwind) }
+    }
+
+    /// The pages for a recording's header (nil activity: a SUP foil; nil
+    /// downwind: a downwind, as before there was a choice).
+    public func pages(activity slug: String?, downwind: Bool?, in list: [Activity]) -> [RunPage] {
+        pages(for: Activity.find(slug, in: list), downwind: downwind ?? true)
+    }
+
+    /// The fields the editor offers on pages for this activity (nil: the
+    /// Default pages, which offer everything and stand in where needed).
+    public static func fields(for activity: Activity?) -> [Field] {
+        guard let activity else { return Field.allCases }
+        let foil = activity.kinds.contains("foil")
+        // Paddle ups need Downwind on, which is picked at the start: offer
+        // it on a foil activity's pages and let it stand in when off.
+        return Field.allCases.filter { $0.fits(foil: foil, downwind: true) }
     }
 
     public static let standard = RunScreen(pages: [
@@ -237,6 +320,10 @@ public struct RunNow: Sendable {
     public var max5: Double?
     public var best: Double?
     public var meters: Double
+    /// Meters on foil and paddle ups so far (RunStats.foil); nil when not
+    /// counted.
+    public var onFoilMeters: Double?
+    public var paddleUps: Int?
     /// The wind at the run's top and end stations (WindEnds.winds).
     public var windTop: WindAt?
     public var windEnd: WindAt?
@@ -275,6 +362,15 @@ public struct RunNow: Sendable {
         self.liveSentAt = liveSentAt
         self.lastFixAt = lastFixAt
         self.accuracy = accuracy
+    }
+}
+
+extension RunNow {
+    /// The run's average speed (m/s): distance over time, nil before
+    /// there's any of either.
+    public var average: Double? {
+        let s = now.timeIntervalSince(started)
+        return s >= 1 && meters > 0 ? meters / s : nil
     }
 }
 
@@ -344,6 +440,17 @@ extension Slot {
         case .distance:
             return FieldShown(String(format: du == .km && n.meters < 10_000 ? "%.2f" : "%.1f", du.from(m: n.meters)),
                               du.label)
+        case .onFoil:
+            guard let f = n.onFoilMeters, n.meters >= 50 else { return FieldShown("--", "%", dim: true) }
+            return FieldShown("\(Int((100 * min(f, n.meters) / n.meters).rounded()))", "%")
+        case .paddleUps:
+            guard let p = n.paddleUps else { return FieldShown("--", "", dim: true) }
+            return FieldShown("\(p)")
+        case .avgSpeed: return spd(n.average)
+        case .pace:
+            // Slower than an hour a unit is standing about, not a pace.
+            guard let v = n.average, v > 0, du.meters / v < 3600 else { return FieldShown("--", "/\(du.label)", dim: true) }
+            return FieldShown(Self.clock(du.meters / v), "/\(du.label)")
         case .windTop: return Self.wind(n.windTop)
         case .windEnd: return Self.wind(n.windEnd)
         case .eta:

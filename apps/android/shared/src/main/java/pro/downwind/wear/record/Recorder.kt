@@ -104,6 +104,9 @@ object Recorder {
         val max5: Double? = null,
         val best: Double? = null,
         val meters: Double = 0.0,
+        /** Meters on foil and paddle ups so far (FoilIslands, #102). */
+        val onFoilMeters: Double = 0.0,
+        val paddleUps: Int = 0,
         val lastFix: Fix? = null,
         /** Where the run started (Wind top / Wind end pick their stations by it). */
         val firstFix: Fix? = null,
@@ -503,6 +506,7 @@ object Recorder {
                 header = header,
                 speed = stats.speed(t), speedAt = t.takeIf { last != null },
                 max5 = stats.max5(t), best = stats.best, meters = stats.meters,
+                onFoilMeters = stats.foil.meters, paddleUps = stats.foil.paddleUps,
                 lastFix = last, firstFix = fixes.firstOrNull(), eta = Eta.of(fixes, header?.destination), problem = problem,
             )
         }

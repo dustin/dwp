@@ -146,7 +146,7 @@ struct PhoneRunView: View {
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color(.systemGray6)))
                 }
                 TabView(selection: $page) {
-                    ForEach(Array(screens.screen.pages.enumerated()), id: \.element.id) { i, p in
+                    ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
                         PhonePage(page: p, now: n, units: screens.screen.showUnits).padding(.bottom, 36).tag(i)
                     }
                 }
@@ -182,8 +182,9 @@ struct PhoneRunView: View {
     /// The page on screen has the radar or a Near field, with the app in
     /// front: only then does anything ask about riders nearby.
     private var wantsNearby: Bool {
-        guard phase == .active, !outNow, !messaging, screens.screen.pages.indices.contains(page) else { return false }
-        let p = screens.screen.pages[page]
+        let ps = pages
+        guard phase == .active, !outNow, !messaging, ps.indices.contains(page) else { return false }
+        let p = ps[page]
         return p.layout == .radar || p.slots.contains { $0.field.nearby }
     }
 
@@ -226,7 +227,15 @@ struct PhoneRunView: View {
                       accuracy: recorder.lastFix?.acc)
             .with(nearby: nearby, now: date)
         n.eta = Eta.of(recorder.record?.fixes ?? [], dest: h?.destination)
+        n.onFoilMeters = st.foil.meters
+        n.paddleUps = st.foil.paddleUps
         return n
+    }
+
+    /// The pages for the activity picked at the start (#102).
+    private var pages: [RunPage] {
+        let h = recorder.record?.header
+        return screens.screen.pages(activity: h?.activity, downwind: h?.downwind, in: RunChoiceStore.shared.activities)
     }
 }
 
