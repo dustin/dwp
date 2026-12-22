@@ -95,6 +95,7 @@ sealed interface Screen {
     /** A run's page and its map full screen (dwp #104). */
     data class Run(val id: String) : Screen
     data class RunMap(val id: String) : Screen
+    data class Course(val name: String) : Screen
     /** A rider's live session and its map full screen (dwp #104). */
     data class LiveRun(val rider: String) : Screen
     data class LiveRunMap(val rider: String) : Screen
@@ -252,6 +253,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                         YouScreen(
                             open = { stack.add(Screen.Detail(it)) }, editScreen = { stack.add(Screen.Editor) },
                             editColors = { stack.add(Screen.RiderColors) }, openCrews = { stack.add(Screen.Crews) },
+                            openCourse = { stack.add(Screen.Course(it)) },
                         )
                     }
                     is Screen.Detail -> Framed("Upload", back) {
@@ -280,6 +282,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider, top.session) }
                     is Screen.Run -> Framed("Run", back) { RunPageScreen(top.id) { stack.add(Screen.RunMap(top.id)) } }
                     is Screen.RunMap -> RunMapScreen(top.id, back)
+                    is Screen.Course -> Framed(top.name, back) { CourseScreen(top.name) { stack.add(Screen.Run(it)) } }
                     Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
                     Screen.RiderColors -> Framed("Rider colors", back) { RiderColorsScreen() }
                     Screen.Crews -> Framed("Notifications", back) { CrewsScreen(open = { stack.add(Screen.Crew(it)) }) }

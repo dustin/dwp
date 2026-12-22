@@ -87,6 +87,9 @@ import pro.downwind.wear.feed.RunList
 import pro.downwind.wear.feed.RunSummary
 import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.StationWind
+import pro.downwind.wear.feed.BeachLine
+import pro.downwind.wear.feed.BeachLines
+import pro.downwind.wear.feed.Courses
 import pro.downwind.wear.feed.Together
 import pro.downwind.wear.feed.Track
 import pro.downwind.wear.feed.TrackPoint
@@ -112,7 +115,12 @@ object RiderRuns {
         /** When runs.csv was last fetched (or confirmed unchanged), epoch ms. */
         val fetched: Long? = null,
         val refreshing: Boolean = false,
-    )
+        /** Every beach's start and finish lines, for the run map. */
+        val lines: List<BeachLine> = emptyList(),
+    ) {
+        /** The runs that were a best on their course when ridden (🏆). */
+        val bests: Set<String> by lazy { Courses.bests(runs) }
+    }
 
     private val state = MutableStateFlow(State())
     val ui: StateFlow<State> = state.asStateFlow()
@@ -130,10 +138,11 @@ object RiderRuns {
                 val runs = r?.let { RunList.fromCsv(it.text) }
                 val t = f.cached(SiteFiles.together(rider))?.let { Together.fromCsv(it.text) }
                 val b = f.cached(SiteFiles.runBuoy(rider))?.let { RunBuoys.fromCsv(it.text) }
+                val l = f.cached(SiteFiles.BEACH_LINES)?.let { BeachLines.fromJson(it.text) }
                 state.update {
                     if (it.rider != rider) it else it.copy(
                         runs = runs ?: it.runs, fetched = r?.fetched ?: it.fetched,
-                        together = t ?: it.together, buoys = b ?: it.buoys,
+                        together = t ?: it.together, buoys = b ?: it.buoys, lines = l ?: it.lines,
                     )
                 }
             }
@@ -151,17 +160,20 @@ object RiderRuns {
                 val r = async { f.refresh(SiteFiles.runs(rider)) }
                 val t = async { f.refresh(SiteFiles.together(rider)) }
                 val b = async { f.refresh(SiteFiles.runBuoy(rider)) }
+                val l = async { f.refresh(SiteFiles.BEACH_LINES) }
                 val rc = r.await()
+                val lc = l.await()
                 val tc = t.await()
                 val bc = b.await()
                 withContext(Dispatchers.Default) {
                     val runs = rc?.let { RunList.fromCsv(it.text) }
                     val together = tc?.let { Together.fromCsv(it.text) }
                     val buoys = bc?.let { RunBuoys.fromCsv(it.text) }
+                    val lines = lc?.let { BeachLines.fromJson(it.text) }
                     state.update {
                         if (it.rider != rider) it else it.copy(
                             runs = runs ?: it.runs, fetched = rc?.fetched ?: it.fetched,
-                            together = together ?: it.together, buoys = buoys ?: it.buoys,
+                            together = together ?: it.together, buoys = buoys ?: it.buoys, lines = lines ?: it.lines,
                         )
                     }
                 }
@@ -256,14 +268,14 @@ fun RunsTab(rider: String?, open: (String) -> Unit) {
                     Text(month.uppercase(), color = Secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                 }
-                items(runs, key = { it.id }) { r -> RunRow(r) { open(r.id) } }
+                items(runs, key = { it.id }) { r -> RunRow(r, r.id in st.bests) { open(r.id) } }
             }
         }
     }
 }
 
 @Composable
-private fun RunRow(r: RunSummary, open: () -> Unit) {
+internal fun RunRow(r: RunSummary, best: Boolean = false, open: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(vertical = 3.dp).background(Card, RoundedCornerShape(14.dp))
             .clickable(onClick = open).padding(horizontal = 12.dp, vertical = 9.dp),
@@ -277,6 +289,10 @@ private fun RunRow(r: RunSummary, open: () -> Unit) {
         Column(horizontalAlignment = Alignment.End) {
             Text(String.format(Locale.US, "%.1f km", r.distanceKm), fontWeight = FontWeight.SemiBold)
             Text(RunText.duration(r.durationSec), color = Secondary, fontSize = 12.sp)
+            r.courseSec?.let {
+                Text("${if (best) "🏆 " else ""}course ${RunText.duration(it)}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (best) Color(0xFFF5A524) else Color.White)
+            }
         }
     }
 }
@@ -352,14 +368,16 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Box(Modifier.fillMaxWidth().height(260.dp)) {
+                val lines = BeachLines.forRun(st.lines, run)
                 RunTrackMap(track, detail, show.foil, scrub, interactive = false, onScrub = { scrub = it }, onTap = fullMap,
-                    modifier = Modifier.fillMaxSize())
+                    lines = lines, modifier = Modifier.fillMaxSize())
                 if (track.isNotEmpty()) {
                     MapControls("⤢", "Full screen map", fullMap,
-                        if (detail?.trim?.trimmed == true) listOf(MapLayer.FASTEST, MapLayer.TRIMMED) else listOf(MapLayer.FASTEST),
+                        listOfNotNull(MapLayer.FASTEST, MapLayer.COURSE.takeIf { lines.isNotEmpty() },
+                            MapLayer.TRIMMED.takeIf { detail?.trim?.trimmed == true }),
                         run, detail?.trim, Modifier.align(Alignment.TopEnd).padding(8.dp))
                 }
-                Readout(track, scrub, Modifier.align(Alignment.BottomStart).padding(8.dp))
+                Readout(track, scrub, Modifier.align(Alignment.BottomStart).padding(8.dp), run)
                 if (loading && track.isEmpty()) CircularProgressIndicator(Modifier.align(Alignment.Center))
                 if (!run.hasTrack) Text("No GPS track for this run", modifier = Modifier.align(Alignment.Center)
                     .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(6.dp))
@@ -381,7 +399,7 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                         }) { Text("Share") }
                     }
                 }
-                AtAGlance(run, show, recorded)
+                AtAGlance(run, show, recorded, run.id in st.bests)
                 if (recorded.size > 1) {
                     SectionHeading("Speed")
                     SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(110.dp), lineColor = Color(0xFF2EA043),
@@ -393,7 +411,7 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                     }
                     // The map's readout again, for when the map has scrolled away. The
                     // line is always there, so scrubbing doesn't move the page.
-                    Text(readoutText(track, scrub) ?: "Drag along the chart to read any point",
+                    Text(readoutText(track, scrub, run) ?: "Drag along the chart to read any point",
                         fontSize = 12.sp, color = if (scrub == null) Secondary else Color.White)
                 }
                 detail?.zones?.let { ZonesBar(it) }
@@ -440,7 +458,7 @@ private fun Fact(label: String, value: String) {
 }
 
 @Composable
-private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<TrackPoint>) {
+private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<TrackPoint>, best: Boolean = false) {
     // A theme a row (Dustin, 2026-12-22), each its own row whatever the others
     // have, so they line up from run to run: the run, speed, getting up and
     // heart. The wind is under Conditions; how far from land shows on the map.
@@ -449,7 +467,7 @@ private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<Trac
         buildList {
             add("Time" to RunText.duration(run.durationSec))
             add("Distance" to String.format(Locale.US, "%.2f km", run.distanceKm))
-            run.courseSec?.let { add("Course" to RunText.duration(it)) }
+            run.courseSec?.let { add((if (best) "Course 🏆" else "Course") to RunText.duration(it)) }
         },
         buildList {
             add("Max" to RunText.speed(run.maxSpeedKmh))
@@ -499,15 +517,28 @@ internal fun GlanceRows(rows: List<List<Pair<String, String>>>) {
 
 /** The reading under the finger: time into the run, speed, heart rate, distance. */
 @Composable
-private fun Readout(track: List<TrackPoint>, scrub: Double?, modifier: Modifier) {
+private fun Readout(track: List<TrackPoint>, scrub: Double?, modifier: Modifier, run: RunSummary? = null) {
     Text(
-        readoutText(track, scrub) ?: return,
+        readoutText(track, scrub, run) ?: return,
         fontSize = 12.sp, color = Color.White,
         modifier = modifier.background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
     )
 }
 
 /** "23:41 · 26.3 km/h · 141 bpm · 7.90 km", null with nothing scrubbed. */
+private fun onCourse(t: Double, run: RunSummary?): String? {
+    val s = run?.courseStart ?: return null
+    val sec = run.courseSec ?: return null
+    return if (t in s..(s + sec)) "on course ${RunText.duration(t - s)}" else null
+}
+
+/** As below, and "on course 21:10" between the course's lines. */
+private fun readoutText(track: List<TrackPoint>, scrub: Double?, run: RunSummary?): String? {
+    val base = readoutText(track, scrub) ?: return null
+    val p = scrub?.let { Track.at(it, track) } ?: return base
+    return listOfNotNull(base, onCourse(p.t, run)).joinToString(" · ")
+}
+
 private fun readoutText(track: List<TrackPoint>, scrub: Double?): String? {
     val first = track.firstOrNull() ?: return null
     val p = scrub?.let { Track.at(it, track) } ?: return null
@@ -721,19 +752,23 @@ private fun trackJson(track: List<TrackPoint>, detail: RunDetail?, foil: Boolean
 @Composable
 private fun RunTrackMap(
     track: List<TrackPoint>, detail: RunDetail?, foil: Boolean, scrub: Double?, interactive: Boolean,
-    onScrub: (Double) -> Unit, onTap: () -> Unit = {}, callouts: Boolean = false, recenter: Int = 0, modifier: Modifier,
+    onScrub: (Double) -> Unit, onTap: () -> Unit = {}, callouts: Boolean = false, recenter: Int = 0,
+    lines: List<BeachLine> = emptyList(), modifier: Modifier,
 ) {
     val context = LocalContext.current
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("trimmed", "track", "fastest", "ends", "scrub", "callouts")) {
+            for (id in listOf("trimmed", "course", "track", "fastest", "ends", "scrub", "callouts")) {
                 style.addSource(GeoJsonSource(id, collection(emptyList())))
             }
             // What the trim cut off, faint, from the start and finish dots out.
             style.addLayer(LineLayer("trimmed-line", "trimmed").withProperties(
                 PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineOpacity(0.55f), PropertyFactory.lineWidth(2f),
                 PropertyFactory.lineDasharray(arrayOf(1.5f, 2f))))
+            // The course's start and finish lines.
+            style.addLayer(LineLayer("course-line", "course").withProperties(
+                PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineWidth(2.5f)))
             style.addLayer(LineLayer("track-casing", "track").withProperties(
                 PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(5f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
@@ -768,8 +803,9 @@ private fun RunTrackMap(
     val showTrimmed = layerOn(MapLayer.TRIMMED)
     val showFastest = layerOn(MapLayer.FASTEST)
     val showCallouts = callouts && layerOn(MapLayer.CALLOUTS)
+    val showCourse = layerOn(MapLayer.COURSE)
     // The track, its ends, the best km and the callouts when they (or the style) change.
-    LaunchedEffect(map, track, detail, showCallouts, showFastest, showTrimmed) {
+    LaunchedEffect(map, track, detail, showCallouts, showFastest, showTrimmed, showCourse, lines) {
         val m = map ?: return@LaunchedEffect
         val style = m.style ?: return@LaunchedEffect
         (style.getSource("track") as? GeoJsonSource)?.setGeoJson(trackJson(track, detail, foil))
@@ -783,6 +819,8 @@ private fun RunTrackMap(
             track.lastOrNull()?.takeIf { trim != null && trim.tail.points.isNotEmpty() }?.let { l ->
                 feature(cutLine(listOf(listOf(l.t, l.lat, l.lon)) + trim!!.tail.points)) })
         (style.getSource("trimmed") as? GeoJsonSource)?.setGeoJson(collection(cut))
+        (style.getSource("course") as? GeoJsonSource)?.setGeoJson(collection(
+            if (showCourse) lines.map { l -> feature(cutLine(l.coords.map { c -> listOf(0.0, c[1], c[0]) })) } else emptyList()))
         val km = detail?.fastestKm?.takeIf { showFastest }?.let { f -> track.filter { it.t >= f.fromT && it.t <= f.toT } }
         (style.getSource("fastest") as? GeoJsonSource)?.setGeoJson(
             collection(if (km != null && km.size > 1) listOf(feature(line(km))) else emptyList()))
@@ -846,8 +884,9 @@ fun RunMapScreen(id: String, back: () -> Unit) {
     val stationWind = rememberWind(run)
     LaunchedEffect(recorded) { if (scrub == null) scrub = recorded.firstOrNull()?.t }
     Box(Modifier.fillMaxSize()) {
+        val lines = BeachLines.forRun(st.lines, run)
         RunTrackMap(track, detail, foil, scrub, interactive = true, onScrub = { scrub = it }, callouts = true,
-            recenter = recenter, modifier = Modifier.fillMaxSize())
+            recenter = recenter, lines = lines, modifier = Modifier.fillMaxSize())
         Column(Modifier.align(Alignment.TopStart).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -868,6 +907,7 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                     MapLayer.WIND -> wind != null
                     MapLayer.BUOY -> buoy != null
                     MapLayer.TRIMMED -> detail?.trim?.trimmed == true
+                    MapLayer.COURSE -> lines.isNotEmpty()
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {

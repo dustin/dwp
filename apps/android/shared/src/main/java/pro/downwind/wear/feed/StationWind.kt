@@ -63,13 +63,16 @@ object StationWind {
         .appendPattern("[XXX][X]")
         .toFormatter(Locale.US)
 
+    /** A published timestamp like "2026-12-21 00:04:10.035-10", as epoch seconds. */
+    fun epoch(ts: String): Double? = runCatching { OffsetDateTime.parse(ts, tsF).toInstant().toEpochMilli() / 1000.0 }.getOrNull()
+
     /** The day's readings in time order: ts like "2026-12-21 00:04:10.035-10". */
     fun fromCsv(csv: String): List<WindReading> {
         val rows = Csv.parse(csv)
         val col = Columns(rows.firstOrNull() ?: return emptyList())
         return rows.drop(1).mapNotNull { row ->
             val ts = col.text(row, "ts") ?: return@mapNotNull null
-            val t = runCatching { OffsetDateTime.parse(ts, tsF).toInstant().toEpochMilli() / 1000.0 }.getOrNull() ?: return@mapNotNull null
+            val t = epoch(ts) ?: return@mapNotNull null
             WindReading(t, col.num(row, "wavg"), col.num(row, "wgust"), col.num(row, "wlull"), col.num(row, "wdir"))
         }.sortedBy { it.t }
     }
