@@ -562,13 +562,13 @@ struct RunMap: View {
     var interactive: Bool
     var callouts = false
     /// The course's start and finish lines.
-    var lines: [BeachLine] = []
+    var courseLines: [BeachLine] = []
     @Binding var camera: MapCameraPosition
     private var layers = MapLayers()
 
     init(track: [TrackPoint], detail: RunDetail?, foil: Bool, scrub: Binding<Double?>, interactive: Bool,
          callouts: Bool = false, lines: [BeachLine] = [], camera: Binding<MapCameraPosition> = .constant(.automatic)) {
-        self.lines = lines
+        self.courseLines = lines
         self.track = track
         self.detail = detail
         self.foil = foil
@@ -602,7 +602,7 @@ struct RunMap: View {
                     }
                 }
                 if layers.course {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
+                    ForEach(Array(courseLines.enumerated()), id: \.offset) { _, l in
                         let cs = l.coords.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[0]) }
                         MapPolyline(coordinates: cs).stroke(.white, lineWidth: 2.5)
                         if let a = cs.first {
