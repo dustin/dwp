@@ -456,6 +456,7 @@ struct YouView: View {
                         if let site = URL(string: "https://\(rider).downwind.pro/") {
                             Link("\(rider).downwind.pro", destination: site)
                         }
+                        NavigationLink("Link a browser") { LinkBrowserView(rider: rider) }
                     }
                 }
                 if linkedRider != nil { CoursesSection() }

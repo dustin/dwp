@@ -160,7 +160,7 @@ private fun Heading(text: String) = Text(text, fontSize = 13.sp, fontWeight = Fo
 /** The You page: who this device is, the rider's runs, the watch, then the last uploads. */
 @Composable
 fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> Unit, openCrews: () -> Unit,
-              openCourse: (String) -> Unit = {}) {
+              openCourse: (String) -> Unit = {}, linkBrowser: (String) -> Unit = {}) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
@@ -201,6 +201,10 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                         modifier = Modifier.clickable {
                             runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://$rider.downwind.pro/"))) }
                         },
+                    )
+                    Text(
+                        "Link a browser", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 15.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { linkBrowser(rider) }.padding(vertical = 4.dp),
                     )
                 }
             }
