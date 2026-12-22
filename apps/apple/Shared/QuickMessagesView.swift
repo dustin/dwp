@@ -14,6 +14,9 @@ struct QuickMessagesView: View {
     let messages: [QuickMessage]
     /// While Water Lock is on (watch): taps don't reach the page.
     var locked = false
+    /// Whether to lead with Where you're headed. The watch puts that on its
+    /// Stop page instead (dwp #134), so it passes false.
+    var destination = true
     /// Where the wind is from (the spot's station), for the downwind pick.
     var windFrom: Int?
 
@@ -33,7 +36,7 @@ struct QuickMessagesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
                 Color.clear.frame(height: 0).id("top")
-                DestinationRow(locked: locked, windFrom: windFrom)
+                if destination { DestinationRow(locked: locked, windFrom: windFrom) }
                 Text("Message").font(.headline)
                 #if os(iOS)
                 if Pairing.watchLive {
@@ -128,7 +131,7 @@ struct QuickMessagesView: View {
     }
 }
 
-/// Where the rider means to finish (#62), on the Message page and the
+/// Where the rider means to finish (#62), on the watch's Stop page and the
 /// phone's run screen: followers see it with an ETA. A run starts with the
 /// one last picked from the same beach; a tap lists the beaches nearest
 /// first, with the nearest one downwind marked and in view.

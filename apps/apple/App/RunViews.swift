@@ -90,8 +90,9 @@ struct StartRunView: View {
     }
 }
 
-/// While recording: Stop on the left, then the pages. Water Lock blocks
-/// touches; once the crown clears it, swipe right for Stop.
+/// While recording: the pages, then Stop just off their left edge, then the
+/// messages behind Stop (dwp #134). Water Lock blocks touches; once the
+/// crown clears it, swipe right for Stop.
 struct RunView: View {
     @EnvironmentObject var recorder: Recorder
     @EnvironmentObject var store: Store
@@ -115,9 +116,11 @@ struct RunView: View {
                     Text(p).font(.caption2).foregroundStyle(.yellow).lineLimit(1)
                 }
                 TabView(selection: $page) {
-                    StopPage(locked: locked).tag(-2) // left of the pages, like Workout's controls
-                    QuickMessagesView(messages: prefs.messages, locked: locked,
-                                      windFrom: recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead?.dir }).tag(-1)
+                    // Stop is the page nearest the run pages, like Workout's
+                    // controls; the messages are one further out.
+                    QuickMessagesView(messages: prefs.messages, locked: locked, destination: false,
+                                      windFrom: windFrom).tag(-2)
+                    StopPage(locked: locked, windFrom: windFrom).tag(-1)
                     ForEach(Array(screen.pages.enumerated()), id: \.element.id) { i, p in
                         if p.layout == .radar {
                             RadarPage(now: n).tag(i)
@@ -139,6 +142,11 @@ struct RunView: View {
         .onAppear { nearby.show(wantsNearby) }
         .onDisappear { nearby.show(false) }
         .onChange(of: wantsNearby) { _, w in nearby.show(w) }
+    }
+
+    /// Where the wind is from (the spot's station), for the downwind pick.
+    private var windFrom: Int? {
+        recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead?.dir }
     }
 
     /// The page on screen has the radar or a Near field, and the screen is
@@ -220,10 +228,13 @@ private struct RadarPage: View {
     }
 }
 
-/// Hold the ring for 2 s to stop; letting go early keeps recording.
+/// Hold the ring for 2 s to stop; letting go early keeps recording. Below
+/// it, where you're headed (dwp #134) and the rest of the run's controls.
 private struct StopPage: View {
     @EnvironmentObject var recorder: Recorder
     var locked: Bool
+    /// Where the wind is from (the spot's station), for the downwind pick.
+    var windFrom: Int?
     @State private var progress = 0.0
     static let hold = 2.0
 
@@ -247,6 +258,7 @@ private struct StopPage: View {
                 }
                 Text("Hold 2 s to stop. Let go early and it keeps recording.")
                     .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                DestinationRow(locked: locked, windFrom: windFrom)
                 Toggle("Live", isOn: Binding(get: { recorder.live }, set: { recorder.setLive($0) }))
                 if !locked {
                     Button {
