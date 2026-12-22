@@ -25,6 +25,7 @@ import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {runRelevance} from "./components/relevance.js";
+import {courses, courseOf, courseHref, standing, clock as courseClock, diff as courseDiff} from "./components/courses.js";
 import {fetchMeta, fetchActivities, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor} from "./components/data.js";
 
 // Every run, downwind or not: any run's page opens (the lists elsewhere
@@ -159,6 +160,12 @@ const midRunPartitions = partitionReading(midRunSpectrumReading);
 const fastestSegment = fastestKm(runCsv);
 // The start and finish lines the run is timed on (dwp #143).
 const courseLines = courseLinesFor(await fetchBeachLines(), runMeta);
+// How it did against the rider's other times on the course, same
+// activity (dwp #147): rank, and how far off the best and median.
+const onCourse = (() => {
+  const c = courseOf(courses(allRuns.filter(d => d.activity === runMeta.activity)), runMeta);
+  return c && c.runs.length > 1 ? {course: c, ...standing(c, runMeta)} : null;
+})();
 
 const callouts = findCallouts(runMeta, runCsv, [fastestSegment], {foiling: show.foilDownwind});
 
@@ -272,6 +279,11 @@ function formatIndividualSwells(ts) {
     <span class="big">${fmt.seconds(runMeta.course_sec)}</span>
     <div style="color: var(--theme-foreground-muted); font-size: 0.85em">${runMeta.start_beach} start line to ${runMeta.end_beach} finish line, ${(runMeta.course_distance / 1000).toFixed(2)} km</div>
   </div>` : ""}
+  ${onCourse ? html`<a class="card" style="color: inherit; text-decoration: none" href=${courseHref(onCourse.course) + (runMeta.activity ? `&activity=${encodeURIComponent(runMeta.activity)}` : "")}>
+    <h2>On This Course</h2>
+    <span class="big">#${onCourse.rank} <span style="font-size: 0.6em; color: var(--theme-foreground-muted)">of ${fmt.comma(onCourse.n)}</span></span>
+    <div style="color: var(--theme-foreground-muted); font-size: 0.85em">${onCourse.rank === 1 ? "The best" : `${courseDiff(onCourse.vsBest)} vs best`} · ${courseDiff(onCourse.vsMedian)} vs median ${courseClock(onCourse.course.median)} →</div>
+  </a>` : ""}
   ${show.foil ? html`<div class="card">
     <h2>Longest Continuous Foiling Segment</h2>
     <span class="big">

@@ -66,6 +66,10 @@ jobs:
       - name: Test wind along a run
         run: node tests/wind-at-test.mjs
 
+      # courses.js (dwp #147): course list, axis and trend line, as the apps.
+      - name: Test course times
+        run: node tests/courses-test.mjs
+
       # scope.js (dwp #101): the rider page's activity picker and switch
       # show only when they change something.
       - name: Test rider page scope

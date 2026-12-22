@@ -11,6 +11,7 @@ import * as hst from "./components/hst.js";
 import {fetchMeta, riderFile, ridersWith} from "./components/data.js";
 import {categories, computeAchievements} from "./components/achievements.js";
 import {DEFAULT_ACTIVITY} from "./components/scope.js";
+import {courses, courseGraph, median, clock as courseClock} from "./components/courses.js";
 
 // ?a=dustin&b=walter picks the two riders; the pickers below rewrite the URL
 // in place so the comparison can be shared.
@@ -268,6 +269,38 @@ const n = v => fmt.comma(v);
 </div>
 
 
+```js
+// Courses both riders have times on (dwp #147): each one's dots, 15-run
+// median and best on one graph, as the course page draws one rider.
+const coursesA = courses(A.runs), coursesB = courses(B.runs);
+const shared = coursesA.map(ca => [ca, coursesB.find(cb => cb.name === ca.name)]).filter(([, cb]) => cb)
+  .sort((x, y) => (y[0].runs.length + y[1].runs.length) - (x[0].runs.length + x[1].runs.length));
+// Plot wants a plain color; colorA is the theme's focus color as a variable.
+const hexA = getComputedStyle(document.documentElement).getPropertyValue("--theme-foreground-focus").trim() || "#3b5fc0";
+const courseCard = ([ca, cb]) => {
+  const row = (who, c, color) => htl.html`<tr><td style=${`color:${color}; font-weight: 600`}>${who.name}</td>
+    <td class="n">${fmt.comma(c.runs.length)}</td>
+    <td class="n"><a href=${runHref(who, c.runs[0])}>${courseClock(c.best)}</a></td>
+    <td class="n">${courseClock(c.median)}</td>
+    <td class="n">${courseClock(median(c.byDate.slice(-15).map(r => r.course_sec)))}</td></tr>`;
+  return htl.html`<div class="card">
+    <h2>${ca.name} <span class="nav-age">course times, lower is faster</span></h2>
+    <div class="course-cols">
+      <div>${resize(width => courseGraph(Plot, [
+        {name: A.name, course: ca, color: hexA, href: r => runHref(A, r)},
+        {name: B.name, course: cb, color: colorB, href: r => runHref(B, r)},
+      ], {width, height: 260, date: hst.timeFormat("%Y-%m-%d")}))}</div>
+      <div><table class="course-table">
+        <thead><tr><th></th><th class="n">Runs</th><th class="n">Best</th><th class="n">Median</th><th class="n">Last 15</th></tr></thead>
+        <tbody>${row(A, ca, colorA)}${row(B, cb, colorB)}</tbody></table>
+        <div class="vs-foot" style="text-align: left">Dots are runs, lines the median of each rider's last 15, rings their bests. Slower than the axis top sits on its edge (▲). Click a dot to open the run.</div></div>
+    </div>
+  </div>`;
+};
+```
+
+<div>${shared.map(courseCard)}</div>
+
 <div class="card">
   <h2>Who went when <span class="nav-age">last 12 months</span></h2>
   <div class="cal-key"><span><i class="cal-a"></i>${A.name}</span><span><i class="cal-b"></i>${B.name}</span><span><i class="cal-a-b"></i>Both</span></div>
@@ -355,9 +388,14 @@ const n = v => fmt.comma(v);
   .spots-who { font-weight: 600; margin-bottom: 0.3rem; }
   .spot-row { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.85rem; padding: 0.15rem 0; border-bottom: 1px solid var(--theme-foreground-faintest); }
   .spot-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .course-cols { display: grid; grid-template-columns: 3fr 2fr; gap: 1.2rem; align-items: start; }
+  .course-table { width: 100%; max-width: none; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 0.85rem; }
+  .course-table th, .course-table td { padding: 0.25rem 0.4rem; border-bottom: 1px solid var(--theme-foreground-faintest); }
+  .course-table .n { text-align: right; }
   .spot-n { font-variant-numeric: tabular-nums; color: var(--theme-foreground-muted); }
   @media (max-width: 640px) {
     .vs-head, .vs-row { grid-template-columns: 1fr 5.5rem 1fr; gap: 0.4rem; }
     .spots { grid-template-columns: 1fr; }
+    .course-cols { grid-template-columns: 1fr; }
   }
 </style>

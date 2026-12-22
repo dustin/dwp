@@ -75,6 +75,7 @@ import {computeOdometerCrossings} from "./components/odometer.js";
 import {runCalendar, isReverse} from "./components/calendar.js";
 import {computeAchievements} from "./components/achievements.js";
 import {lazy, lazyResize} from "./components/lazy.js";
+import {courses, clock as courseClock} from "./components/courses.js";
 import {prefetchPage} from "./components/prefetch.js";
 ```
 
@@ -338,6 +339,8 @@ const tidesNow = (async () => {
 ```js
 // Every outing per activity, for the Activities card (activities.html,
 // dwp #120): shown only when there's more than one.
+// Course times (dwp #147), for the Courses card.
+const courseList = courses(runCsv);
 const activityCounts = d3.rollups(allRuns, v => v.length, d => d.activity).sort((a, b) => d3.descending(a[1], b[1]));
 
 function navCard(href, title, body) {
@@ -392,6 +395,11 @@ function tideRows(ex) {
       .sort((a, b) => d3.descending(a[1], b[1])).slice(0, 4).map(([b, km]) => htl.html`
       <div class="nav-row"><span class="region-swatch" style=${`background:${boardColor(b)}`}></span>
         <span class="nav-row-name">${b}</span><span class="nav-row-value">${fmt.comma(Math.round(km))} km</span></div>`)}</div>`)}
+  ${courseList.length === 0 ? "" : navCard(`courses.html${scopeQuery(scope)}`, "Courses", htl.html`
+    <div class="nav-lead">${courseList.length === 1 ? "1 course" : `${courseList.length} courses`}</div>
+    <div class="nav-muted">Best and median start to finish</div>
+    <div class="nav-rows">${courseList.slice(0, 4).map(c => htl.html`
+      <div class="nav-row"><span class="nav-row-name">${c.name}</span><span class="nav-row-value">${courseClock(c.best)} · ${courseClock(c.median)}</span></div>`)}</div>`)}
   ${buoyNow?.primary ? htl.html`<a class="card nav-card buoy-card" href="buoy.html">
     <div class="buoy-main">
       <div class="nav-card-title"><h2>Pauwela Buoy <span class="nav-age">${fmt.relativeTime(buoyNow.primaryTs)}</span></h2></div>
