@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Import a rider's water sessions from an Apple Health export, with the
+sport (and some gear) from their Waterspeed activity list.
+
+    ./import-health health.duckdb waterspeed.csv --rider mariegrace -o plan.csv
+    ./import-health health.duckdb waterspeed.csv --rider mariegrace --import
+
+health.duckdb is a healthimport database (dustin/healthimport, `health
+import apple export.zip`); it is opened read-only. Every water workout
+(paddle, surf, water sports, sailing) with a route becomes a GPX with
+heart rate from the watch's HKQuantityTypeIdentifierHeartRate records
+(within 10 s before each point), as import-venturi does.
+
+Without --import it writes the plan (one row per workout: import or skip,
+activity, board, foil, and why) to -o (default plan.csv) and stops. With
+--import it imports the "import" rows and publishes once at the end.
+
+What each workout becomes, by the app that recorded it:
+  - Waterspeed: its CSV row (the one whose Timestamp is within MATCH_S of
+    the route's first point, else the one overlapping the workout most).
+    Sport: Downwind -> a SUP foil downwind, eFoil and Foil -> foil drive,
+    SUP Paddle -> SUP, Wingfoil -> wing. Anything else is skipped. No row:
+    skipped.
+  - Venturi: com.venturi.sport from the workout's metadata: foil assist ->
+    foil drive, sup foil -> SUP foil, sup -> SUP, wing foil -> wing. A
+    SUP foil that ends DOWNWIND_M or more from its start is a downwind.
+  - Anything else (a bare Apple Watch workout, Downwind Pro's own): skipped.
+  - Gear (Waterspeed only): Equip 1-3, unordered, sorted into foils
+    (FOIL_RE) and boards (the rest), "  90.0 lt" written "90L". One board:
+    a foil drive takes a board with "FD" in its name if one is listed, else
+    the first. Nothing listed: no gear, set later (!board, !foil). A SUP
+    takes no foil; a wing has no wing named.
+  - Under MIN_S long: skipped (a start tapped by mistake).
+  - Two workouts overlapping each other: the one with more points.
+  - A workout that overlaps one of the rider's runs already in the
+    database (within OVERLAP_S) is skipped, never replaced
+    (DWP_KEEP_EXISTING, as import-waterspeed).
+
+Run it from db's nix dev shell (python3, duckdb), where the database is.
+"""
+
+import argparse
+import bisect
+import csv
+import importlib.machinery
+import importlib.util
+import math
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timedelta, timezone
+from xml.sax.saxutils import escape
+
+sys.dont_write_bytecode = True  # no __pycache__ for jj to sweep up
+DB_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(DB_DIR, "strava"))
+from triage import die, existing_runs, upload  # noqa: E402
+
+
+def _load(name):
+    """import-waterspeed has no .py: load it by path for import_one."""
+    path = os.path.join(DB_DIR, name)
+    loader = importlib.machinery.SourceFileLoader(name.replace("-", "_"), path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+ws = _load("import-waterspeed")
+
+HST = timezone(timedelta(hours=-10))
+OVERLAP_S = 60
+MIN_S = 120
+MATCH_S = 120
+DOWNWIND_M = 3000
+WATER_TYPES = ("HKWorkoutActivityTypePaddleSports", "HKWorkoutActivityTypeSurfingSports",
+               "HKWorkoutActivityTypeWaterSports", "HKWorkoutActivityTypeSailing")
+WATERSPEED = {"Downwind": ("sup_foil", True), "eFoil": ("foildrive", False),
+              "Foil": ("foildrive", False), "SUP Paddle": ("sup", False),
+              "Wingfoil": ("wing", False)}
+VENTURI = {"foil assist": "foildrive", "sup foil": "sup_foil", "sup": "sup",
+           "wing foil": "wing"}
+FOIL_RE = re.compile(r"(Armstrong|KT Atlas|F4|F-One|Axis|Takuma|Code|GoFoil|Lift) ", re.I)
+
+QUERY = """
+attach '{db}' as health (read_only);
+with w as (
+  select w.id::varchar wid, w.source, w.activity_type,
+         w.metadata->>'com.venturi.sport' vsport,
+         epoch(w.start_ts) ws, epoch(w.end_ts) we, r.file_path
+  from health.apple.workouts w
+  join health.apple.workout_routes r on r.workout_id = w.id
+  where w.activity_type in ({types})),
+p as (
+  select w.*, rp.seq, rp.ts, rp.lat, rp.lon, rp.elevation
+  from w join health.apple.route_points rp using (file_path)),
+hr as (
+  select start_ts ts, value_num bpm from health.apple.records
+  where type = 'HKQuantityTypeIdentifierHeartRate'
+    and start_ts between (select to_timestamp(min(ws)) from w) - interval 1 minute
+                     and (select to_timestamp(max(we)) from w) + interval 1 minute)
+select p.wid, p.source, p.activity_type, p.vsport, p.ws, p.we,
+       strftime(p.ts at time zone 'UTC', '%Y-%m-%dT%H:%M:%SZ') t, epoch(p.ts) e,
+       p.lat, p.lon, p.elevation,
+       case when p.ts - hr.ts <= interval 10 second then round(hr.bpm)::int end hr
+from p asof left join hr on p.ts >= hr.ts
+order by p.wid, p.ts, p.seq
+"""
+
+
+def load_workouts(db):
+    """{workout id: dict(source, type, vsport, start, end, points=[...])}."""
+    db = os.path.abspath(db).replace("'", "''")
+    types = ", ".join(f"'{t}'" for t in WATER_TYPES)
+    out = subprocess.run(["duckdb", "-csv", "-nullvalue", "", "-c", QUERY.format(db=db, types=types)],
+                         check=True, capture_output=True, text=True).stdout
+    ws_ = {}
+    for r in csv.DictReader(out.splitlines()):
+        w = ws_.setdefault(r["wid"], dict(
+            id=r["wid"], source=r["source"], type=r["activity_type"], vsport=r["vsport"],
+            sport=r["vsport"] or r["source"], start=float(r["ws"]), end=float(r["we"]), points=[]))
+        w["points"].append(r)
+    return ws_
+
+
+def to_gpx(w):
+    """The workout as a GPX 1.1 track with heart rate."""
+    out = ['<?xml version="1.0" encoding="UTF-8"?>',
+           '<gpx version="1.1" creator="Apple Health (dwp import-health)" '
+           'xmlns="http://www.topografix.com/GPX/1/1" '
+           'xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">',
+           f'<metadata><name>{escape(w["source"])}</name></metadata>',
+           f'<trk><name>{escape(w["sport"] or "")}</name><trkseg>']
+    for p in w["points"]:
+        ele = f'<ele>{float(p["elevation"]):.1f}</ele>' if p["elevation"] else ""
+        hr = (f'<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>{p["hr"]}</gpxtpx:hr>'
+              f'</gpxtpx:TrackPointExtension></extensions>') if p["hr"] else ""
+        out.append(f'<trkpt lat="{p["lat"]}" lon="{p["lon"]}">{ele}<time>{p["t"]}</time>{hr}</trkpt>')
+    out.append("</trkseg></trk></gpx>")
+    return "\n".join(out).encode("utf-8")
+
+
+def board_name(name):
+    """"KT Drifter  90.0 lt" -> "KT Drifter 90L"."""
+    name = " ".join(name.split())
+    return re.sub(r" (\d+)(?:\.0)? lt$", r" \1L", name)
+
+
+def gear_of(row, activity):
+    """(board, foil, notes) from Equip 1-3."""
+    names = [" ".join((row.get(c) or "").split()) for c in ("Equip 1", "Equip 2", "Equip 3")]
+    names = [n for n in names if n]
+    foils = [re.sub(r" \d+(\.\d+)? cm2$", "", n) for n in names if FOIL_RE.match(n)]
+    boards = [board_name(n) for n in names if not FOIL_RE.match(n)]
+    notes = []
+    board = ""
+    if boards:
+        fd = [b for b in boards if activity == "foildrive" and re.search(r"\bFD\b", b)]
+        board = (fd or boards)[0]
+        if len(boards) > 1:
+            notes.append(f"{len(boards)} boards listed, used {board!r}")
+    foil = foils[0] if foils and activity != "sup" else ""
+    if len(foils) > 1 and foil:
+        notes.append("two foils listed, used the first")
+    return board, foil, notes
+
+
+def metres(a, b):
+    """Rough distance between two points' lat/lon, metres."""
+    la1, lo1, la2, lo2 = map(math.radians, (float(a["lat"]), float(a["lon"]),
+                                            float(b["lat"]), float(b["lon"])))
+    x = (lo2 - lo1) * math.cos((la1 + la2) / 2)
+    return 6371000 * math.hypot(x, la2 - la1)
+
+
+def match_row(rows, first, start, end):
+    """The Waterspeed row for a workout, or None."""
+    if not rows:
+        return None
+    near = min(rows, key=lambda r: abs(float(r["Timestamp (from 1970)"]) - first))
+    if abs(float(near["Timestamp (from 1970)"]) - first) <= MATCH_S:
+        return near
+
+    def overlap(r):
+        s = float(r["Timestamp (from 1970)"])
+        return min(end, s + float(r["Duration (sec)"] or 0)) - max(start, s)
+    best = max(rows, key=overlap)
+    return best if overlap(best) > 0 else None
+
+
+def plan(workouts, rows, existing):
+    ex = sorted(existing)
+    out = []
+    for w in sorted(workouts.values(), key=lambda w: w["start"]):
+        pts = w["points"]
+        first, last = float(pts[0]["e"]), float(pts[-1]["e"])
+        p = dict(id=w["id"], session=w, first=first, last=last, pts=len(pts), source=w["source"],
+                 sport="", activity="", downwind=False, board="", foil="", wing="", notes=[],
+                 row=None)
+        out.append(p)
+        if w["source"] == "Waterspeed":
+            r = match_row(rows, first, w["start"], w["end"])
+            p["row"] = r
+            if r is None:
+                p.update(action="skip", why="no Waterspeed row for it")
+                continue
+            p["sport"] = r["Sport"]
+            if r["Sport"] not in WATERSPEED:
+                p.update(action="skip", why=f"sport {r['Sport']!r} isn't imported")
+                continue
+            p["activity"], p["downwind"] = WATERSPEED[r["Sport"]]
+            p["board"], p["foil"], notes = gear_of(r, p["activity"])
+            p["notes"] += notes
+        elif w["source"] == "Venturi":
+            p["sport"] = w["vsport"] or ""
+            act = VENTURI.get(p["sport"])
+            if act is None:
+                p.update(action="skip", why=f"Venturi sport {p['sport']!r} isn't imported")
+                continue
+            p["activity"] = act
+            if act == "sup_foil" and metres(pts[0], pts[-1]) >= DOWNWIND_M:
+                p["downwind"] = True
+        else:
+            p.update(action="skip", why=f"recorded by {w['source']!r}: sport unknown")
+            continue
+        if last - first < MIN_S:
+            p.update(action="skip", why=f"under {MIN_S} s long")
+            continue
+        i = bisect.bisect(ex, (last + OVERLAP_S, float("inf")))
+        if any(s - OVERLAP_S <= last and first <= e + OVERLAP_S for s, e in ex[max(0, i - 50):i]):
+            p.update(action="skip", why="overlaps a run already in the database")
+        else:
+            p.update(action="import", why="")
+    live = sorted((p for p in out if p["action"] == "import"), key=lambda p: p["first"])
+    for a, b in zip(live, live[1:]):
+        if a["action"] == b["action"] == "import" and b["first"] <= a["last"]:
+            short = a if a["pts"] < b["pts"] else b
+            short.update(action="skip", why="overlaps a longer workout in this batch")
+    return out
+
+
+FIELDS = ["action", "date", "time", "source", "sport", "activity", "downwind", "board", "foil",
+          "km", "min", "points", "hr_points", "why", "notes", "workout"]
+
+
+def plan_row(p):
+    when = datetime.fromtimestamp(p["first"], HST)
+    pts = p["session"]["points"]
+    km = sum(metres(a, b) for a, b in zip(pts, pts[1:])) / 1000
+    return {
+        "action": p["action"], "date": when.date().isoformat(), "time": when.strftime("%H:%M"),
+        "source": p["source"], "sport": p["sport"], "activity": p["activity"],
+        "downwind": "yes" if p["downwind"] else "no", "board": p["board"], "foil": p["foil"],
+        "km": f"{km:.1f}", "min": f"{(p['last'] - p['first']) / 60:.0f}", "points": len(pts),
+        "hr_points": sum(1 for x in pts if x["hr"]),
+        "why": p["why"], "notes": "; ".join(p["notes"]), "workout": p["id"],
+    }
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("health", help="healthimport DuckDB file (opened read-only)")
+    ap.add_argument("waterspeed", nargs="?", help="Waterspeed's activity list CSV")
+    ap.add_argument("--rider", required=True)
+    ap.add_argument("-o", "--output", default="plan.csv", help="where the plan goes (default plan.csv)")
+    ap.add_argument("--import", dest="do_import", action="store_true",
+                    help="import the plan's import rows, then publish once")
+    ap.add_argument("--retries", type=int, default=3)
+    args = ap.parse_args(argv)
+    if not args.rider.replace("-", "").isalnum():
+        die(f"odd rider name: {args.rider}")
+
+    rows = []
+    if args.waterspeed:
+        with open(args.waterspeed, newline="", encoding="utf-8-sig") as f:
+            rows = [r for r in csv.DictReader(f) if (r.get("Timestamp (from 1970)") or "").strip()]
+    workouts = load_workouts(args.health)
+    if not workouts:
+        die("no water workouts with routes in the Health database")
+    ps = plan(workouts, rows, existing_runs(args.rider))
+
+    with open(args.output, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS)
+        w.writeheader()
+        w.writerows(plan_row(p) for p in ps)
+    counts = {}
+    for p in ps:
+        k = (p["action"], p["activity"] if p["action"] == "import" else p["why"])
+        counts[k] = counts.get(k, 0) + 1
+    for (action, what), n in sorted(counts.items()):
+        print(f"{n:5d} {action} {what}", file=sys.stderr)
+    print(f"plan written to {args.output}", file=sys.stderr)
+    if not args.do_import:
+        return
+
+    todo = [p for p in ps if p["action"] == "import"]
+    failed = []
+    with tempfile.TemporaryDirectory(prefix="dwp-health-") as tmp:
+        for i, p in enumerate(todo, 1):
+            print(f"[{i}/{len(todo)}] {datetime.fromtimestamp(p['first'], HST):%Y-%m-%d %H:%M} "
+                  f"{p['activity']} {p['source']}", file=sys.stderr)
+            p["data"] = to_gpx(p["session"])
+            for attempt in range(1, args.retries + 2):
+                if ws.import_one(p, args.rider, tmp):
+                    break
+                if attempt <= args.retries:
+                    print(f"failed, retrying ({attempt}/{args.retries})", file=sys.stderr)
+                    time.sleep(5 * attempt)
+            else:
+                failed.append(p)
+    if len(failed) < len(todo):
+        upload()
+    print(f"imported {len(todo) - len(failed)} of {len(todo)}", file=sys.stderr)
+    for p in failed:
+        print(f"failed: {p['id']}", file=sys.stderr)
+    if failed:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
