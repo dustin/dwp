@@ -84,6 +84,8 @@ import pro.downwind.wear.feed.RodeWith
 import pro.downwind.wear.feed.RunBuoy
 import pro.downwind.wear.feed.RunBuoys
 import pro.downwind.wear.feed.RunDetail
+import pro.downwind.wear.feed.RunFacet
+import pro.downwind.wear.feed.RunFilter
 import pro.downwind.wear.feed.RunList
 import pro.downwind.wear.feed.RunSummary
 import pro.downwind.wear.feed.SiteFiles
@@ -231,7 +233,7 @@ object RunText {
     fun title(r: RunSummary): String = if (r.startBeach == r.endBeach) r.startBeach else "${r.startBeach} → ${r.endBeach}"
 }
 
-/** The Runs tab: newest first, by month. Filters and search come with #105. */
+/** The Runs tab: newest first, by month, with search and filter chips (dwp #105). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RunsTab(rider: String?, open: (String) -> Unit) {
@@ -244,6 +246,10 @@ fun RunsTab(rider: String?, open: (String) -> Unit) {
         return
     }
     LaunchedEffect(rider) { RiderRuns.load(context, rider) }
+    var filter by runsFilter
+    var picking by remember { mutableStateOf<RunFacet?>(null) }
+    val shown = remember(st.runs, filter) { filter.apply(st.runs) }
+    val months = remember(shown) { RunList.byMonth(shown) }
     PullToRefreshBox(
         isRefreshing = st.refreshing && st.fetched != null,
         onRefresh = { scope.launch { RiderRuns.refresh(context) } },
@@ -253,24 +259,45 @@ fun RunsTab(rider: String?, open: (String) -> Unit) {
             CircularProgressIndicator(Modifier.align(Alignment.Center))
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
-            item {
-                val now = System.currentTimeMillis()
-                val n = st.runs.size
-                Text(
-                    when (val at = st.fetched) {
-                        null -> if (st.refreshing) "Loading your runs…" else "Can't reach downwind.pro"
-                        else -> "${if (n == 1) "1 run" else "$n runs"} · updated ${RunText.ago(at, now)}"
-                    },
-                    color = Secondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp),
-                )
+            item(key = "search") {
+                Column {
+                    RunSearchField(filter) { filter = it }
+                    RunFilterChips(filter, { filter = it }) { picking = it }
+                }
             }
-            for ((month, runs) in RunList.byMonth(st.runs)) {
+            item(key = "status") {
+                if (filter.isEmpty) {
+                    val now = System.currentTimeMillis()
+                    val n = st.runs.size
+                    Text(
+                        when (val at = st.fetched) {
+                            null -> if (st.refreshing) "Loading your runs…" else "Can't reach downwind.pro"
+                            else -> "${if (n == 1) "1 run" else "$n runs"} · updated ${RunText.ago(at, now)}"
+                        },
+                        color = Secondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                } else {
+                    RunFilterTotals(shown, st.runs.size) { filter = RunFilter() }
+                }
+            }
+            if (shown.isEmpty() && st.runs.isNotEmpty()) {
+                item(key = "none") {
+                    Text("No runs match.", color = Secondary, modifier = Modifier.padding(vertical = 24.dp))
+                }
+            }
+            for ((month, runs) in months) {
                 item(key = month) {
                     Text(month.uppercase(), color = Secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                 }
                 items(runs, key = { it.id }) { r -> RunRow(r, r.id in st.bests) { open(r.id) } }
             }
+        }
+    }
+    picking?.let { f ->
+        RunFacetSheet(f, remember(st.runs, filter, f) { filter.options(f, st.runs) }, filter.picks[f], { picking = null }) { v ->
+            filter = filter.copy(picks = if (v == null) filter.picks - f else filter.picks + (f to v))
+            picking = null
         }
     }
 }

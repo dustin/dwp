@@ -74,11 +74,14 @@ final class RiderRuns: ObservableObject {
     func run(_ id: String) -> RunSummary? { runs.first { $0.id == id } }
 }
 
-/// The Runs tab: newest first, by month. Filters and search come with #105.
+/// The Runs tab: newest first, by month, with search and filter chips
+/// (dwp #105). Filters stay set while the app runs.
 struct RunsTab: View {
     @EnvironmentObject var account: Runs
     @ObservedObject private var store = RiderRuns.shared
     let record: RecordButton
+    @State private var filter = RunFilter()
+    @State private var picking: RunFacet?
 
     var body: some View {
         NavigationStack {
@@ -99,13 +102,20 @@ struct RunsTab: View {
 
     @ViewBuilder
     private func list(_ rider: String) -> some View {
+        let shown = filter.apply(store.runs)
         List {
             Section {
-                TimelineView(.periodic(from: .now, by: 30)) { tl in
-                    Text(status(now: tl.date)).font(.footnote).foregroundStyle(.secondary)
+                chips
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                if filter.isEmpty {
+                    TimelineView(.periodic(from: .now, by: 30)) { tl in
+                        Text(status(now: tl.date)).font(.footnote).foregroundStyle(.secondary)
+                    }
+                } else {
+                    totals(shown)
                 }
             }
-            ForEach(RunList.byMonth(store.runs)) { group in
+            ForEach(RunList.byMonth(shown)) { group in
                 Section(group.month) {
                     ForEach(group.runs) { r in
                         NavigationLink(value: r.id) { RunRow(run: r, best: store.bests.contains(r.id)) }
@@ -113,11 +123,58 @@ struct RunsTab: View {
                 }
             }
         }
+        .searchable(text: $filter.query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search runs")
+        .autocorrectionDisabled()
+        .textInputAutocapitalization(.never)
         .refreshable { await Task { await store.refresh() }.value }
         .overlay {
-            if store.runs.isEmpty && store.fetched == nil && store.refreshing { ProgressView() }
+            if store.runs.isEmpty && store.fetched == nil && store.refreshing {
+                ProgressView()
+            } else if shown.isEmpty && !store.runs.isEmpty {
+                ContentUnavailableView.search
+            }
+        }
+        .sheet(item: $picking) { f in
+            FacetPicker(facet: f, options: filter.options(f, in: store.runs), picked: filter.picks[f]) { v in
+                filter.picks[f] = v
+                picking = nil
+            }
+            .presentationDetents([.medium, .large])
         }
         .onAppear { store.load(rider: rider) }
+    }
+
+    /// Year, Region, Beach, Foil, Board: tap to pick, a picked one shows its value and clears with ✕.
+    private var chips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(RunFacet.allCases) { f in
+                    if let v = filter.picks[f] {
+                        Button { filter.picks[f] = nil } label: {
+                            Label(v, systemImage: "xmark").labelStyle(TrailingIcon())
+                        }
+                        .buttonStyle(.borderedProminent)
+                    } else {
+                        Button(f.title) { picking = f }.buttonStyle(.bordered)
+                    }
+                }
+            }
+            .font(.footnote)
+            .controlSize(.small)
+            .buttonBorderShape(.capsule)
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func totals(_ shown: [RunSummary]) -> some View {
+        let t = RunTotals(shown)
+        return HStack {
+            Text("\(t.runs) of \(store.runs.count) runs · \(String(format: "%.0f km", t.km)) · \(RunText.duration(t.seconds))")
+                .monospacedDigit()
+            Spacer()
+            Button("Clear all") { filter = RunFilter() }.buttonStyle(.borderless)
+        }
+        .font(.footnote).foregroundStyle(.secondary)
     }
 
     private func status(now: Date) -> String {
@@ -131,6 +188,47 @@ struct RunsTab: View {
     private var linkedRider: String? {
         guard let a = account.log.account, a.status == "linked" else { return nil }
         return a.name
+    }
+}
+
+/// A label with its icon after the text (a picked chip's ✕).
+private struct TrailingIcon: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 4) {
+            configuration.title
+            configuration.icon.imageScale(.small)
+        }
+    }
+}
+
+/// A facet's values with run counts, most used first; tap one to filter by it.
+private struct FacetPicker: View {
+    let facet: RunFacet
+    let options: [RunFacetOption]
+    let picked: String?
+    let pick: (String?) -> Void
+
+    var body: some View {
+        NavigationStack {
+            List {
+                row("Any \(facet.rawValue)", nil, count: nil)
+                ForEach(options) { o in row(o.value, o.value, count: o.count) }
+                Section {} footer: { Text("Counts follow the other filters and the search.") }
+            }
+            .navigationTitle(facet.title)
+            .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+
+    private func row(_ title: String, _ value: String?, count: Int?) -> some View {
+        Button { pick(value) } label: {
+            HStack {
+                Image(systemName: "checkmark").opacity(picked == value ? 1 : 0).foregroundStyle(.tint)
+                Text(title).foregroundStyle(.primary)
+                Spacer()
+                if let count { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
+            }
+        }
     }
 }
 
