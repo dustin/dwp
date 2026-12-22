@@ -401,7 +401,7 @@ private struct ZonesBar: View {
         let total = max(1, zones.seconds.reduce(0, +))
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Heading("Heart rate zones")
+                Heading(open ? "Heart rate zones (bpm)" : "Heart rate zones")
                 Spacer()
                 Image(systemName: open ? "chevron.up" : "chevron.down").font(.caption).foregroundStyle(.secondary)
             }
@@ -417,35 +417,36 @@ private struct ZonesBar: View {
     /// site: zone, its heart rates, time and share of the run.
     private func rows(total: Double) -> some View {
         let most = max(1, zones.seconds.max() ?? 1)
-        return VStack(spacing: 6) {
+        // One line a zone: Z5, its bpm, the bar, time and share, in fixed columns.
+        return VStack(spacing: 4) {
             ForEach(Array(Array(zones.seconds.enumerated()).reversed()), id: \.offset) { i, s in
                 HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text("Zone \(i + 1)").font(.caption.bold())
-                        Text(Self.range(i, zones.bounds)).font(.caption2).foregroundStyle(.secondary)
-                    }
-                    .frame(width: 64, alignment: .leading)
+                    Text("Z\(i + 1)").font(.caption.bold()).frame(width: 22, alignment: .leading)
+                    Text(Self.range(i, zones.bounds)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                        .lineLimit(1).frame(width: 52, alignment: .leading)
                     GeometryReader { geo in
                         Capsule().fill(Self.colors[min(i, Self.colors.count - 1)])
                             .frame(width: max(s > 0 ? 4 : 0, geo.size.width * s / most))
+                            .frame(maxHeight: .infinity)
                     }
-                    .frame(height: 10)
-                    Text(RunText.duration(s)).font(.caption.monospacedDigit()).frame(width: 44, alignment: .trailing)
+                    .frame(height: 8)
+                    Text(RunText.duration(s)).font(.caption.monospacedDigit()).lineLimit(1).frame(width: 40, alignment: .trailing)
                     Text(String(format: "%.0f%%", s / total * 100)).font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary).frame(width: 34, alignment: .trailing)
+                        .foregroundStyle(.secondary).lineLimit(1).frame(width: 30, alignment: .trailing)
                 }
+                .frame(height: 18)
             }
         }
     }
 
-    /// "<125", "125–136", "161+" bpm from the zone's bounds.
+    /// "<125", "125–136", "161+" (bpm) from the zone's bounds.
     static func range(_ i: Int, _ b: [Double]) -> String {
         let lo = i > 0 && i - 1 < b.count ? Int(b[i - 1]) : nil
         let hi = i < b.count ? Int(b[i]) : nil
         switch (lo, hi) {
-        case let (l?, h?): return "\(l)–\(h - 1) bpm"
-        case let (nil, h?): return "<\(h) bpm"
-        case let (l?, nil): return "\(l)+ bpm"
+        case let (l?, h?): return "\(l)–\(h - 1)"
+        case let (nil, h?): return "<\(h)"
+        case let (l?, nil): return "\(l)+"
         default: return ""
         }
     }

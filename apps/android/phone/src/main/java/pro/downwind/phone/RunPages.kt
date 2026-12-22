@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
@@ -584,24 +585,24 @@ private fun ZonesBar(z: RunDetail.Zones) {
     // A tap switches between one bar and a bar per zone (like Apple Health and the site).
     Column(Modifier.fillMaxWidth().clickable { open = !open }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { SectionHeading("Heart rate zones") }
+            Box(Modifier.weight(1f)) { SectionHeading(if (open) "Heart rate zones (bpm)" else "Heart rate zones") }
             Text(if (open) "▴" else "▾", color = Secondary, fontSize = 14.sp)
         }
         if (open) {
             val most = (z.seconds.maxOrNull() ?: 1.0).coerceAtLeast(1.0)
             for (i in z.seconds.indices.reversed()) {
                 val s = z.seconds[i]
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.width(72.dp)) {
-                        Text("Zone ${i + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        Text(zoneRange(i, z.bounds), fontSize = 10.sp, color = Secondary)
-                    }
-                    Box(Modifier.weight(1f).height(10.dp)) {
+                // One line a zone: Z5, its bpm, the bar, time and share, in fixed columns.
+                Row(Modifier.height(20.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Z${i + 1}", fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(24.dp))
+                    Text(zoneRange(i, z.bounds), fontSize = 11.sp, color = Secondary, maxLines = 1, modifier = Modifier.width(56.dp))
+                    Box(Modifier.weight(1f).height(8.dp)) {
                         if (s > 0) Box(Modifier.fillMaxWidth((s / most).toFloat().coerceAtLeast(0.02f)).fillMaxHeight()
-                            .background(ZONE_COLORS[minOf(i, ZONE_COLORS.size - 1)], RoundedCornerShape(5.dp)))
+                            .background(ZONE_COLORS[minOf(i, ZONE_COLORS.size - 1)], RoundedCornerShape(4.dp)))
                     }
-                    Text(RunText.duration(s), fontSize = 12.sp, modifier = Modifier.width(44.dp))
-                    Text("${(s / total * 100).roundToInt()}%", fontSize = 12.sp, color = Secondary, modifier = Modifier.width(36.dp))
+                    Text(RunText.duration(s), fontSize = 12.sp, maxLines = 1, textAlign = TextAlign.End, modifier = Modifier.width(40.dp))
+                    Text("${(s / total * 100).roundToInt()}%", fontSize = 12.sp, color = Secondary, maxLines = 1, textAlign = TextAlign.End,
+                        modifier = Modifier.width(32.dp))
                 }
             }
         } else {
@@ -621,9 +622,9 @@ private fun zoneRange(i: Int, b: List<Double>): String {
     val lo = if (i > 0) b.getOrNull(i - 1)?.toInt() else null
     val hi = b.getOrNull(i)?.toInt()
     return when {
-        lo != null && hi != null -> "$lo–${hi - 1} bpm"
-        hi != null -> "<$hi bpm"
-        lo != null -> "$lo+ bpm"
+        lo != null && hi != null -> "$lo–${hi - 1}"
+        hi != null -> "<$hi"
+        lo != null -> "$lo+"
         else -> ""
     }
 }
