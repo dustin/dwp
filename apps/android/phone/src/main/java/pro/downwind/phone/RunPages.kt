@@ -85,9 +85,11 @@ import pro.downwind.wear.feed.RunDetail
 import pro.downwind.wear.feed.RunList
 import pro.downwind.wear.feed.RunSummary
 import pro.downwind.wear.feed.SiteFiles
+import pro.downwind.wear.feed.StationWind
 import pro.downwind.wear.feed.Together
 import pro.downwind.wear.feed.Track
 import pro.downwind.wear.feed.TrackPoint
+import pro.downwind.wear.feed.WindReading
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -308,6 +310,25 @@ private fun rememberRunData(rider: String?, id: String): Pair<RunData?, Boolean>
     return data to loading
 }
 
+/** A run's wind station readings for its day, cached like the run's files (empty where there's no station). */
+@Composable
+private fun rememberWind(run: RunSummary): List<WindReading> {
+    val context = LocalContext.current
+    var wind by remember(run.id) { mutableStateOf<List<WindReading>>(emptyList()) }
+    LaunchedEffect(run.id) {
+        val site = StationWind.site(run.region) ?: return@LaunchedEffect
+        val path = StationWind.path(site, StationWind.day(run.start))
+        val files = SiteFiles(java.io.File(context.applicationContext.cacheDir, "wind"), StationWind.BASE)
+        val end = ((run.start + run.durationSec + StationWind.MAX_GAP) * 1000).toLong()
+        wind = withContext(Dispatchers.IO) {
+            // A copy fetched after the run (and the readings past it) is all there will be.
+            val c = files.cached(path)?.takeIf { it.fetched > end } ?: files.refresh(path) ?: files.cached(path)
+            c?.let { StationWind.fromCsv(it.text) } ?: emptyList()
+        }
+    }
+    return wind
+}
+
 /** A run's page: the map with a drag-to-scrub readout, at a glance, speed, zones, splits, conditions, who rode along. */
 @Composable
 fun RunPageScreen(id: String, fullMap: () -> Unit) {
@@ -355,7 +376,13 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                 AtAGlance(run, show, recorded)
                 if (recorded.size > 1) {
                     SectionHeading("Speed")
-                    SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(110.dp), lineColor = Color(0xFF2EA043))
+                    SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(110.dp), lineColor = Color(0xFF2EA043),
+                        hr = recorded.any { it.hr != null })
+                    if (recorded.any { it.hr != null }) {
+                        val hrs = recorded.mapNotNull { it.hr }
+                        Text("Speed (green) · heart rate (red) ${hrs.min().roundToInt()}–${hrs.max().roundToInt()} bpm",
+                            fontSize = 11.sp, color = Secondary)
+                    }
                     // The map's readout again, for when the map has scrolled away. The
                     // line is always there, so scrubbing doesn't move the page.
                     Text(readoutText(track, scrub) ?: "Drag along the chart to read any point",
@@ -470,7 +497,7 @@ private fun thin(p: List<TrackPoint>, n: Int): List<TrackPoint> =
 
 /** Speed over time with the scrub's line; a drag or tap across it moves the scrub. */
 @Composable
-private fun SpeedStrip(points: List<TrackPoint>, scrub: Double?, onScrub: (Double) -> Unit, modifier: Modifier, lineColor: Color) {
+private fun SpeedStrip(points: List<TrackPoint>, scrub: Double?, onScrub: (Double) -> Unit, modifier: Modifier, lineColor: Color, hr: Boolean = false) {
     val shown = remember(points) { thin(points, 600) }
     val t0 = points.first().t
     val t1 = points.last().t
@@ -492,6 +519,22 @@ private fun SpeedStrip(points: List<TrackPoint>, scrub: Double?, onScrub: (Doubl
             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
         }
         drawPath(path, lineColor, style = Stroke(width = 3f))
+        // Heart rate as a second line, its range (padded) spanning the height.
+        val hrs = if (hr) shown.mapNotNull { it.hr } else emptyList()
+        if (hrs.isNotEmpty()) {
+            val lo = hrs.min() - 5
+            val hi = hrs.max() + 5
+            val hp = Path()
+            var started = false
+            shown.forEach { p ->
+                val v = p.hr ?: return@forEach
+                val px = x(p.t)
+                val py = (h - (v - lo) / (hi - lo) * h).toFloat()
+                if (!started) hp.moveTo(px, py) else hp.lineTo(px, py)
+                started = true
+            }
+            drawPath(hp, HR_COLOR.copy(alpha = 0.8f), style = Stroke(width = 2f))
+        }
         scrub?.let { drawLine(Color.White, Offset(x(it), 0f), Offset(x(it), h), strokeWidth = 2f) }
     }
 }
@@ -529,6 +572,8 @@ private fun SegmentList(segments: List<RunDetail.Segment>, onScrub: (Double) -> 
         }
     }
 }
+
+private val HR_COLOR = Color(0xFFF05454)
 
 private val ZONE_COLORS = listOf(Color(0xFF8A8A8A), Color(0xFF3B82F6), Color(0xFF22C55E), Color(0xFFF59E0B), Color(0xFFEF4444))
 
@@ -748,6 +793,7 @@ fun RunMapScreen(id: String, back: () -> Unit) {
     var showWind by remember { mutableStateOf(false) }
     var recenter by remember { mutableStateOf(0) }
     val buoy = st.buoys[run.id]
+    val stationWind = rememberWind(run)
     LaunchedEffect(recorded) { if (scrub == null) scrub = recorded.firstOrNull()?.t }
     Box(Modifier.fillMaxSize()) {
         RunTrackMap(track, detail, foil, scrub, interactive = true, onScrub = { scrub = it }, callouts = true,
@@ -771,7 +817,14 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                             .padding(horizontal = 10.dp, vertical = 4.dp))
                 }
                 if (showWind) Column(Modifier.padding(start = 12.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(8.dp)) {
-                    wind?.let { Text("Wind $it ${run.windDir?.let { d -> Compass.downwindArrow(d.roundToInt()) } ?: ""}", fontSize = 12.sp) }
+                    // The wind where the scrub is, interpolated between the station's readings.
+                    val now = scrub?.let { StationWind.at(it, stationWind) }
+                    val nowText = now?.short
+                    if (now != null && nowText != null) {
+                        Text("Wind ${if (now.approx) "≈" else ""}$nowText ${now.wdir?.let { d -> Compass.downwindArrow(d.roundToInt()) } ?: ""}",
+                            fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                    if (nowText != null) wind?.let { Text("Run average $it", fontSize = 12.sp, color = Secondary) } else wind?.let { Text("Wind $it ${run.windDir?.let { d -> Compass.downwindArrow(d.roundToInt()) } ?: ""}", fontSize = 12.sp) }
                     buoy?.let {
                         Text(String.format(Locale.US, "Pauwela %.1f ft %.0f s %s %s", it.heightFt, it.periodSec,
                             Compass.name(it.direction.roundToInt()), Compass.downwindArrow(it.direction.roundToInt())), fontSize = 12.sp)

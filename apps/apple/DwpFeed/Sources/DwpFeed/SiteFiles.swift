@@ -14,6 +14,9 @@ import FoundationNetworking
 /// returns nil; nothing here throws at a screen.
 public struct SiteFiles: Sendable {
     public static let defaultBase = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/runs/")!
+    /// The wind stations' readings (StationWind), cached apart from runs/.
+    public static let windBase = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/wind/")!
+    public static var windCacheDir: URL? { defaultCacheDir?.appendingPathComponent("wind", isDirectory: true) }
     /// Lists are small; a track is a few hundred kB on a slow beach
     /// connection, and the screen has the cached copy (or a spinner) meanwhile.
     public static let timeout: TimeInterval = 8

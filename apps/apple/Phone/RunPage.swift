@@ -70,7 +70,7 @@ struct RunPageView: View {
                     AtAGlance(run: run, show: show, recorded: recorded)
                     if recorded.count > 1 {
                         Heading("Speed")
-                        SpeedChart(points: recorded, foil: show.foil, scrub: $scrub).frame(height: 120)
+                        SpeedChart(points: recorded, foil: show.foil, scrub: $scrub, hr: true).frame(height: 120)
                         // The map's readout again, for when the map has scrolled away. The
                         // line is always there, so scrubbing doesn't move the page.
                         Text(Readout.text(track: track, scrub: scrub) ?? "Drag along the chart to read any point")
@@ -273,14 +273,32 @@ struct SpeedChart: View {
     let foil: Bool
     @Binding var scrub: Double?
     var dark = false
+    /// Heart rate as a second line, its bpm on the right-hand axis.
+    var hr = false
+
+    static let hrColor = Color(red: 0.94, green: 0.33, blue: 0.33)
 
     var body: some View {
         let shown = Self.thin(points, to: 600)
+        let top = max(1, shown.compactMap(\.speed).max() ?? 1)
+        let hrs = hr ? shown.compactMap(\.hr) : []
+        // HR drawn on the speed scale: its range (padded) spans the chart's height.
+        let lo = (hrs.min() ?? 0) - 5, hi = (hrs.max() ?? 1) + 5
+        let toY = { (h: Double) in (h - lo) / max(1, hi - lo) * top }
         Chart {
             ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
-                LineMark(x: .value("Time", p.t), y: .value("km/h", p.speed ?? 0))
+                LineMark(x: .value("Time", p.t), y: .value("km/h", p.speed ?? 0), series: .value("Line", "Speed"))
                     .foregroundStyle(dark ? Color.green : Color(red: 0.17, green: 0.54, blue: 0.24))
                     .lineStyle(StrokeStyle(lineWidth: 1.5))
+            }
+            if !hrs.isEmpty {
+                ForEach(Array(shown.enumerated()), id: \.offset) { _, p in
+                    if let h = p.hr {
+                        LineMark(x: .value("Time", p.t), y: .value("km/h", toY(h)), series: .value("Line", "HR"))
+                            .foregroundStyle(Self.hrColor.opacity(0.8))
+                            .lineStyle(StrokeStyle(lineWidth: 1))
+                    }
+                }
             }
             if let t = scrub {
                 RuleMark(x: .value("Scrub", t)).foregroundStyle(dark ? Color.white : Color.blue)
@@ -289,7 +307,20 @@ struct SpeedChart: View {
         // Times are epoch seconds: without a domain, Charts starts the axis at zero.
         .chartXScale(domain: (points.first?.t ?? 0)...(points.last.map { max($0.t, (points.first?.t ?? 0) + 1) } ?? 1))
         .chartXAxis(.hidden)
-        .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) }
+        .chartYScale(domain: 0...top)
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 3))
+            if !hrs.isEmpty {
+                let ticks = stride(from: (lo / 20).rounded(.up) * 20, through: hi, by: 20).map { $0 }
+                AxisMarks(position: .trailing, values: ticks.map(toY)) { v in
+                    AxisValueLabel {
+                        if let y = v.as(Double.self) {
+                            Text("\(Int((y / top * max(1, hi - lo) + lo).rounded()))").foregroundStyle(Self.hrColor)
+                        }
+                    }
+                }
+            }
+        }
         .chartOverlay { proxy in
             GeometryReader { geo in
                 Rectangle().fill(.clear).contentShape(Rectangle())
@@ -600,6 +631,8 @@ struct RunMapScreen: View {
     @Binding var scrub: Double?
     @State private var camera: MapCameraPosition = .automatic
     @State private var showWind = false
+    /// The station's readings that day, for the wind where the scrub is.
+    @State private var wind: [WindReading] = []
 
     static let pauwela = CLLocationCoordinate2D(latitude: 21.018, longitude: -156.421)
 
@@ -632,7 +665,10 @@ struct RunMapScreen: View {
                             .background(Capsule().fill(showWind ? Color.white.opacity(0.85) : Color.black.opacity(0.75)))
                             .foregroundStyle(showWind ? Color.black : Color.white)
                             .padding(.leading, 10)
-                        if showWind { WindCard(run: run, buoy: buoy).padding(.leading, 10) }
+                        if showWind {
+                            WindCard(run: run, buoy: buoy, now: scrub.flatMap { StationWind.at($0, in: wind) })
+                                .padding(.leading, 10)
+                        }
                     }
                 }
                 .foregroundStyle(.white)
@@ -650,6 +686,24 @@ struct RunMapScreen: View {
             }
             .statusBarHidden()
             .onAppear { if scrub == nil { scrub = recorded.first?.t } }
+            .task(id: run.id) { wind = await RunWind.load(run) }
+    }
+}
+
+/// A run's wind station readings for its day, cached like the run's files.
+enum RunWind {
+    static let files = SiteFiles(base: SiteFiles.windBase, cacheDir: SiteFiles.windCacheDir)
+
+    static func load(_ run: RunSummary) async -> [WindReading] {
+        guard let site = StationWind.site(region: run.region) else { return [] }
+        let path = StationWind.path(site: site, day: StationWind.day(run.start.timeIntervalSince1970))
+        let end = run.start.addingTimeInterval(run.durationSec + StationWind.maxGap)
+        return await Task.detached(priority: .userInitiated) {
+            // A copy fetched after the run (and the readings past it) is all there will be.
+            if let c = files.cached(path), c.fetched > end { return StationWind.from(csv: String(decoding: c.data, as: UTF8.self)) }
+            let c = await files.refresh(path) ?? files.cached(path)
+            return c.map { StationWind.from(csv: String(decoding: $0.data, as: UTF8.self)) } ?? []
+        }.value
     }
 }
 
@@ -686,10 +740,18 @@ private struct ScrubNumbers: View {
 private struct WindCard: View {
     let run: RunSummary
     let buoy: RunBuoy?
+    /// The wind at the scrub, interpolated between the station's readings.
+    var now: WindReading? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let w = RunText.wind(run) {
+            if let now, let text = now.short {
+                HStack(spacing: 6) {
+                    if let d = now.wdir { Image(systemName: "arrow.down").rotationEffect(.degrees(d)) }
+                    Text("Wind " + (now.approx ? "≈" : "") + text).bold()
+                }
+                if let w = RunText.wind(run) { Text("Run average \(w)").foregroundStyle(.white.opacity(0.75)) }
+            } else if let w = RunText.wind(run) {
                 HStack(spacing: 6) {
                     if let d = run.windDir { Image(systemName: "arrow.down").rotationEffect(.degrees(d)) }
                     Text("Wind \(w)")
