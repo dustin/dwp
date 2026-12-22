@@ -28,7 +28,8 @@ export default {
   // Some additional configuration options and their defaults:
   // theme: "default", // try "light", "dark", "slate", etc.
   // header: "", // what to show in the header (HTML)
-  footer: "",
+  // One quiet link on every page, so "Sign in" can be found (dwp #97).
+  footer: '<a href="signin.html" style="color: var(--theme-foreground-muted)">Sign in</a>',
   sidebar: false, // whether to show the sidebar
   // toc: true, // whether to show the table of contents
   pager: false, // whether to show previous & next links in the footer

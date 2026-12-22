@@ -18,7 +18,7 @@ struct LinkBrowserView: View {
     var body: some View {
         Form {
             Section {
-                Text("On \(rider).downwind.pro, tap Sign in. Enter the code the page shows to let that browser change your runs.")
+                Text("On \(rider).downwind.pro, tap Sign in at the bottom of any page. Enter the code the page shows to let that browser change your runs.")
                     .font(.subheadline).foregroundStyle(.secondary)
                 TextField("A3F9-12BC", text: $code)
                     .font(.title2.monospaced())

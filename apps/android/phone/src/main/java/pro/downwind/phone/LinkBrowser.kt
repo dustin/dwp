@@ -56,7 +56,7 @@ fun LinkBrowserScreen(rider: String) {
     var result by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
-            "On $rider.downwind.pro, tap Sign in. Enter the code the page shows to let that browser change your runs.",
+            "On $rider.downwind.pro, tap Sign in at the bottom of any page. Enter the code the page shows to let that browser change your runs.",
             fontSize = 14.sp, color = Secondary,
         )
         OutlinedTextField(
