@@ -226,7 +226,25 @@ data class RunDetail(
     val segments: List<Segment> = emptyList(),
     @SerialName("fastest_km") val fastestKm: FastestKm? = null,
     val callouts: List<Callout> = emptyList(),
+    /** The run's trim (dwp #142): null if it was never trimmed. */
+    val trim: Trim? = null,
 ) {
+    /**
+     * What a trim left off the run's ends (not in its track), and whether it
+     * was the automatic one (on land) or by hand. An undone trim has nothing cut.
+     */
+    @Serializable
+    data class Trim(val auto: Boolean = false, val head: Cut = Cut(), val tail: Cut = Cut()) {
+        val seconds: Double get() = head.seconds + tail.seconds
+        val distance: Double get() = head.distance + tail.distance
+        /** Anything cut at all. */
+        val trimmed: Boolean get() = head.points.isNotEmpty() || tail.points.isNotEmpty()
+
+        /** points: [t, lat, lon] each. */
+        @Serializable
+        data class Cut(val seconds: Double = 0.0, val distance: Double = 0.0, val points: List<List<Double>> = emptyList())
+    }
+
     /** Which parts of the run page apply (web relevance.js, dwp #118). */
     @Serializable
     data class Show(val foil: Boolean = true, val downwind: Boolean = true, val foilDownwind: Boolean = true)

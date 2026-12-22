@@ -289,7 +289,9 @@ private fun rememberRunData(rider: String?, id: String): Pair<RunData?, Boolean>
     val context = LocalContext.current
     var data by remember(id) { mutableStateOf<RunData?>(null) }
     var loading by remember(id) { mutableStateOf(true) }
-    LaunchedEffect(rider, id) {
+    // Again while a trim change is on its way (RunTrim.kt).
+    val reload = trimReload()
+    LaunchedEffect(rider, id, reload) {
         val r = rider ?: return@LaunchedEffect
         val f = RiderRuns.files(context)
         val tp = SiteFiles.track(r, id)
@@ -352,6 +354,11 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
             Box(Modifier.fillMaxWidth().height(260.dp)) {
                 RunTrackMap(track, detail, show.foil, scrub, interactive = false, onScrub = { scrub = it }, onTap = fullMap,
                     modifier = Modifier.fillMaxSize())
+                if (track.isNotEmpty()) {
+                    MapControls("⤢", "Full screen map", fullMap,
+                        if (detail?.trim?.trimmed == true) listOf(MapLayer.FASTEST, MapLayer.TRIMMED) else listOf(MapLayer.FASTEST),
+                        run, detail?.trim, Modifier.align(Alignment.TopEnd).padding(8.dp))
+                }
                 Readout(track, scrub, Modifier.align(Alignment.BottomStart).padding(8.dp))
                 if (loading && track.isEmpty()) CircularProgressIndicator(Modifier.align(Alignment.Center))
                 if (!run.hasTrack) Text("No GPS track for this run", modifier = Modifier.align(Alignment.Center)
@@ -707,9 +714,13 @@ private fun RunTrackMap(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("track", "fastest", "ends", "scrub", "callouts")) {
+            for (id in listOf("trimmed", "track", "fastest", "ends", "scrub", "callouts")) {
                 style.addSource(GeoJsonSource(id, collection(emptyList())))
             }
+            // What the trim cut off, faint, from the start and finish dots out.
+            style.addLayer(LineLayer("trimmed-line", "trimmed").withProperties(
+                PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineOpacity(0.55f), PropertyFactory.lineWidth(2f),
+                PropertyFactory.lineDasharray(arrayOf(1.5f, 2f))))
             style.addLayer(LineLayer("track-casing", "track").withProperties(
                 PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(5f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
@@ -741,24 +752,40 @@ private fun RunTrackMap(
                 })
         }
     }
+    val showTrimmed = layerOn(MapLayer.TRIMMED)
+    val showFastest = layerOn(MapLayer.FASTEST)
+    val showCallouts = callouts && layerOn(MapLayer.CALLOUTS)
     // The track, its ends, the best km and the callouts when they (or the style) change.
-    LaunchedEffect(map, track, detail, callouts, recenter) {
+    LaunchedEffect(map, track, detail, showCallouts, showFastest, showTrimmed) {
         val m = map ?: return@LaunchedEffect
         val style = m.style ?: return@LaunchedEffect
         (style.getSource("track") as? GeoJsonSource)?.setGeoJson(trackJson(track, detail, foil))
         val ends = listOfNotNull(track.firstOrNull()?.let { feature(point(it.lat, it.lon), mapOf("color" to "#E03131")) },
             track.lastOrNull()?.let { feature(point(it.lat, it.lon), mapOf("color" to "#2B8A3E")) })
         (style.getSource("ends") as? GeoJsonSource)?.setGeoJson(collection(ends))
-        val km = detail?.fastestKm?.let { f -> track.filter { it.t >= f.fromT && it.t <= f.toT } }
+        val trim = detail?.trim?.takeIf { showTrimmed }
+        val cut = listOfNotNull(
+            track.firstOrNull()?.takeIf { trim != null && trim.head.points.isNotEmpty() }?.let { f ->
+                feature(cutLine(trim!!.head.points + listOf(listOf(f.t, f.lat, f.lon)))) },
+            track.lastOrNull()?.takeIf { trim != null && trim.tail.points.isNotEmpty() }?.let { l ->
+                feature(cutLine(listOf(listOf(l.t, l.lat, l.lon)) + trim!!.tail.points)) })
+        (style.getSource("trimmed") as? GeoJsonSource)?.setGeoJson(collection(cut))
+        val km = detail?.fastestKm?.takeIf { showFastest }?.let { f -> track.filter { it.t >= f.fromT && it.t <= f.toT } }
         (style.getSource("fastest") as? GeoJsonSource)?.setGeoJson(
             collection(if (km != null && km.size > 1) listOf(feature(line(km))) else emptyList()))
-        if (callouts) {
+        if (!showCallouts) {
+            (style.getSource("callouts") as? GeoJsonSource)?.setGeoJson(collection(emptyList()))
+        } else {
             val px = (28 * context.resources.displayMetrics.density).toInt()
             val cs = detail?.callouts ?: emptyList()
             cs.forEach { c -> if (style.getImage("c-${c.icon}") == null) style.addImage("c-${c.icon}", emojiBitmap(c.icon, px)) }
             (style.getSource("callouts") as? GeoJsonSource)?.setGeoJson(
                 collection(cs.map { feature(point(it.lat, it.lon), mapOf("icon" to "c-${it.icon}")) }))
         }
+    }
+    // The whole run in view, when it (or the style) changes or on asking; not when a layer goes on or off.
+    LaunchedEffect(map, track, recenter) {
+        val m = map ?: return@LaunchedEffect
         if (track.size > 1) {
             val b = LatLngBounds.Builder()
             track.forEach { b.include(LatLng(it.lat, it.lon)) }
@@ -772,6 +799,13 @@ private fun RunTrackMap(
         (style.getSource("scrub") as? GeoJsonSource)?.setGeoJson(
             collection(if (p != null) listOf(feature(point(p.lat, p.lon))) else emptyList()))
     }
+}
+
+/** A line through a trim's [t, lat, lon] points. */
+private fun cutLine(points: List<List<Double>>): JsonObject = buildJsonObject {
+    put("type", "LineString")
+    put("coordinates", JsonArray(points.filter { it.size >= 3 }.map { p ->
+        buildJsonArray { add(JsonPrimitive(p[2])); add(JsonPrimitive(p[1])) } }))
 }
 
 private fun nearest(track: List<TrackPoint>, lat: Double, lon: Double): TrackPoint? {
@@ -794,7 +828,6 @@ fun RunMapScreen(id: String, back: () -> Unit) {
     val detail = data?.detail
     val foil = detail?.show?.foil ?: (run.foil != null)
     var scrub by remember(id) { mutableStateOf<Double?>(null) }
-    var showWind by remember { mutableStateOf(false) }
     var recenter by remember { mutableStateOf(0) }
     val buoy = st.buoys[run.id]
     val stationWind = rememberWind(run)
@@ -811,29 +844,38 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                     Text(listOfNotNull(RunText.day(run.start) + " " + RunText.clock(run.start), run.foil ?: run.board).joinToString(" · "),
                         color = Secondary, fontSize = 12.sp, maxLines = 1)
                 }
-                TextButton(onClick = { recenter++ }) { Text("Whole run") }
             }
             val wind = RunText.wind(run)
-            if (wind != null || buoy != null) {
-                TextButton(onClick = { showWind = !showWind }, modifier = Modifier.padding(start = 4.dp)) {
-                    Text(if (showWind) "Hide wind" else "Wind", color = Color.White, fontSize = 12.sp,
-                        modifier = Modifier.background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 4.dp))
+            val showWind = layerOn(MapLayer.WIND) && wind != null
+            val showBuoy = layerOn(MapLayer.BUOY) && buoy != null
+            val layers = MapLayer.entries.filter { l ->
+                when (l) {
+                    MapLayer.CALLOUTS -> detail?.callouts?.isNotEmpty() == true
+                    MapLayer.FASTEST -> detail?.fastestKm != null
+                    MapLayer.WIND -> wind != null
+                    MapLayer.BUOY -> buoy != null
+                    MapLayer.TRIMMED -> detail?.trim?.trimmed == true
                 }
-                if (showWind) Column(Modifier.padding(start = 12.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(8.dp)) {
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
+                if (showWind || showBuoy) Column(Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(8.dp)) {
                     // The wind where the scrub is, interpolated between the station's readings.
                     val now = scrub?.let { StationWind.at(it, stationWind) }
                     val nowText = now?.short
-                    if (now != null && nowText != null) {
+                    if (showWind && now != null && nowText != null) {
                         Text("Wind ${if (now.approx) "≈" else ""}$nowText ${now.wdir?.let { d -> Compass.downwindArrow(d.roundToInt()) } ?: ""}",
                             fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
-                    if (nowText != null) wind?.let { Text("Run average $it", fontSize = 12.sp, color = Secondary) } else wind?.let { Text("Wind $it ${run.windDir?.let { d -> Compass.downwindArrow(d.roundToInt()) } ?: ""}", fontSize = 12.sp) }
-                    buoy?.let {
+                    if (showWind) {
+                        if (nowText != null) wind?.let { Text("Run average $it", fontSize = 12.sp, color = Secondary) } else wind?.let { Text("Wind $it ${run.windDir?.let { d -> Compass.downwindArrow(d.roundToInt()) } ?: ""}", fontSize = 12.sp) }
+                    }
+                    if (showBuoy) buoy?.let {
                         Text(String.format(Locale.US, "Pauwela %.1f ft %.0f s %s %s", it.heightFt, it.periodSec,
                             Compass.name(it.direction.roundToInt()), Compass.downwindArrow(it.direction.roundToInt())), fontSize = 12.sp)
                     }
                 }
+                Spacer(Modifier.weight(1f))
+                MapControls("⌖", "Show the whole run", { recenter++ }, layers, run, detail?.trim)
             }
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.75f))

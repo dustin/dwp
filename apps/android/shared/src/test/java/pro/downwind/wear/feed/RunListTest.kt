@@ -52,6 +52,11 @@ class RunListTest {
         assertEquals(228.0, d.segments.first().landAvg!!, 0.0)
         assertEquals(28.25, d.fastestKm!!.kmh, 0.01)
         assertEquals("🚀", d.callouts.first().icon)
+        val trim = d.trim!!
+        assertTrue(trim.auto && trim.trimmed)
+        assertEquals(3.0, trim.seconds, 0.0)
+        assertEquals(3, trim.head.points.size)
+        assertTrue(trim.tail.points.isEmpty())
     }
 
     @Test
