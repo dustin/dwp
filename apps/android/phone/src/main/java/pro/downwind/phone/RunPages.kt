@@ -441,36 +441,50 @@ private fun Fact(label: String, value: String) {
 
 @Composable
 private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<TrackPoint>) {
-    val cards = buildList {
-        // A theme a row (Dustin, 2026-12-22): the run, speed, getting up, heart and land.
-        add("Time" to RunText.duration(run.durationSec))
-        add("Distance" to String.format(Locale.US, "%.2f km", run.distanceKm))
-        RunText.wind(run)?.let { add("Wind" to it) }
-        add("Max" to RunText.speed(run.maxSpeedKmh))
-        add("Best km" to RunText.pace(run.bestKmKmh))
-        if (show.foil) run.onFoilFraction?.let { add("On foil" to "${(it * 100).roundToInt()}%") }
-        if (show.foilDownwind) {
-            add("Paddle ups" to "${run.paddleUps ?: 0}")
-            run.firstPaddleUp?.let { add("First up" to "${it.roundToInt()} m") }
-        }
-        if (show.foil) run.longestSegment?.let { add("Longest up" to RunText.km(it)) }
-        val hrs = recorded.mapNotNull { it.hr }
-        if (show.foilDownwind) {
-            run.avgFoilingHr?.let { add("Foiling HR" to "${it.roundToInt()}") }
-            run.minFoilingHr?.let { add("Min foiling HR" to "${it.roundToInt()}") }
-        } else if (hrs.isNotEmpty()) {
-            add("Avg HR" to "${hrs.average().roundToInt()}")
-        }
-        run.maxDistanceFromLand?.let { add("From land" to RunText.km(it)) }
-    }
-    GlanceGrid(cards)
+    // A theme a row (Dustin, 2026-12-22), each its own row whatever the others
+    // have, so they line up from run to run: the run, speed, getting up, heart
+    // and land. The wind is under Conditions.
+    val hrs = recorded.mapNotNull { it.hr }
+    val rows = listOf(
+        buildList {
+            add("Time" to RunText.duration(run.durationSec))
+            add("Distance" to String.format(Locale.US, "%.2f km", run.distanceKm))
+            run.courseSec?.let { add("Course" to RunText.duration(it)) }
+        },
+        buildList {
+            add("Max" to RunText.speed(run.maxSpeedKmh))
+            add("Best km" to RunText.pace(run.bestKmKmh))
+            if (show.foil) run.onFoilFraction?.let { add("On foil" to "${(it * 100).roundToInt()}%") }
+        },
+        buildList {
+            if (show.foilDownwind) {
+                add("Paddle ups" to "${run.paddleUps ?: 0}")
+                run.firstPaddleUp?.let { add("First up" to "${it.roundToInt()} m") }
+            }
+            if (show.foil) run.longestSegment?.let { add("Longest up" to RunText.km(it)) }
+        },
+        buildList {
+            if (show.foilDownwind) {
+                run.avgFoilingHr?.let { add("Foiling HR" to "${it.roundToInt()}") }
+                run.minFoilingHr?.let { add("Min foiling HR" to "${it.roundToInt()}") }
+            } else if (hrs.isNotEmpty()) {
+                add("Avg HR" to "${hrs.average().roundToInt()}")
+            }
+        },
+        listOfNotNull(run.maxDistanceFromLand?.let { "From land" to RunText.km(it) }),
+    )
+    GlanceRows(rows)
 }
 
 /** Label-over-value cards, three to a row: a run's at a glance, a live session's numbers. */
 @Composable
-internal fun GlanceGrid(cards: List<Pair<String, String>>) {
+internal fun GlanceGrid(cards: List<Pair<String, String>>) = GlanceRows(cards.chunked(3))
+
+/** Cards in the rows given, at most three a row; an empty row is left out. */
+@Composable
+internal fun GlanceRows(rows: List<List<Pair<String, String>>>) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        cards.chunked(3).forEach { row ->
+        rows.filter { it.isNotEmpty() }.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { (label, value) ->
                     Column(Modifier.weight(1f).background(Card, RoundedCornerShape(12.dp)).padding(8.dp)) {

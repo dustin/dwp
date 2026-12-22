@@ -44,6 +44,8 @@ data class RunSummary(
     val avgFoilingHr: Double? = null,
     val minFoilingHr: Double? = null,
     val longestSegment: Double? = null,
+    /** Seconds from the start beach's start line to the end beach's finish line (dwp #138), null when it didn't cross both. */
+    val courseSec: Double? = null,
     /** The wind during the run: average, gusts (knots) and direction. */
     val windAvg: Double? = null,
     val windGust: Double? = null,
@@ -107,6 +109,7 @@ object RunList {
                 avgFoilingHr = col.num(row, "avg_foiling_hr"),
                 minFoilingHr = col.num(row, "min_foiling_hr"),
                 longestSegment = col.num(row, "longest_segment_distance"),
+                courseSec = col.num(row, "course_sec"),
                 windAvg = col.num(row, "avg_wavg"),
                 windGust = col.num(row, "avg_wgust"),
                 windDir = col.num(row, "avg_wdir"),

@@ -207,50 +207,69 @@ private struct AtAGlance: View {
     let show: RunDetail.Show
     let recorded: [TrackPoint]
 
-    private var cards: [(String, String)] {
-        // A theme a row (Dustin, 2026-12-22): the run, speed, getting up, heart and land.
+    /// A theme a row (Dustin, 2026-12-22), each its own row whatever the
+    /// others have, so they line up from run to run: the run, speed,
+    /// getting up, heart and land. The wind is under Conditions.
+    private var rows: [[(String, String)]] {
         let hrs = recorded.compactMap(\.hr)
-        var cards: [(String, String)] = [("Time", RunText.duration(run.durationSec)),
-                                         ("Distance", String(format: "%.2f km", run.distanceKm))]
-        if let w = RunText.wind(run) { cards.append(("Wind", w)) }
-        cards.append(("Max", RunText.speed(run.maxSpeedKmh)))
-        cards.append(("Best km", RunText.pace(kmh: run.bestKmKmh)))
-        if show.foil, let f = run.onFoilFraction { cards.append(("On foil", String(format: "%.0f%%", f * 100))) }
+        var run1: [(String, String)] = [("Time", RunText.duration(run.durationSec)),
+                                        ("Distance", String(format: "%.2f km", run.distanceKm))]
+        if let c = run.courseSec { run1.append(("Course", RunText.duration(c))) }
+        var speed: [(String, String)] = [("Max", RunText.speed(run.maxSpeedKmh)), ("Best km", RunText.pace(kmh: run.bestKmKmh))]
+        if show.foil, let f = run.onFoilFraction { speed.append(("On foil", String(format: "%.0f%%", f * 100))) }
+        var up: [(String, String)] = []
         if show.foilDownwind {
-            cards.append(("Paddle ups", "\(run.paddleUps ?? 0)"))
-            if let m = run.firstPaddleUp { cards.append(("First up", String(format: "%.0f m", m))) }
+            up.append(("Paddle ups", "\(run.paddleUps ?? 0)"))
+            if let m = run.firstPaddleUp { up.append(("First up", String(format: "%.0f m", m))) }
         }
-        if show.foil, let s = run.longestSegment { cards.append(("Longest up", RunText.km(s))) }
+        if show.foil, let s = run.longestSegment { up.append(("Longest up", RunText.km(s))) }
+        var heart: [(String, String)] = []
         if show.foilDownwind {
-            if let hr = run.avgFoilingHr { cards.append(("Foiling HR", "\(Int(hr.rounded()))")) }
-            if let hr = run.minFoilingHr { cards.append(("Min foiling HR", "\(Int(hr.rounded()))")) }
+            if let hr = run.avgFoilingHr { heart.append(("Foiling HR", "\(Int(hr.rounded()))")) }
+            if let hr = run.minFoilingHr { heart.append(("Min foiling HR", "\(Int(hr.rounded()))")) }
         } else if !hrs.isEmpty {
-            cards.append(("Avg HR", "\(Int((hrs.reduce(0, +) / Double(hrs.count)).rounded()))"))
+            heart.append(("Avg HR", "\(Int((hrs.reduce(0, +) / Double(hrs.count)).rounded()))"))
         }
-        if let d = run.maxDistanceFromLand { cards.append(("From land", RunText.km(d))) }
-        return cards
+        let land = run.maxDistanceFromLand.map { [("From land", RunText.km($0))] } ?? []
+        return [run1, speed, up, heart, land]
     }
 
-    var body: some View { GlanceGrid(cards: cards) }
+    var body: some View { GlanceGrid(rows: rows) }
 }
 
 /// Label-over-value cards, three to a row: a run's at a glance, a live
 /// session's numbers.
 struct GlanceGrid: View {
-    let cards: [(String, String)]
+    /// At most three a row; an empty row is left out.
+    let rows: [[(String, String)]]
+
+    init(rows: [[(String, String)]]) { self.rows = rows.filter { !$0.isEmpty } }
+
+    /// Flowing, three to a row.
+    init(cards: [(String, String)]) {
+        self.init(rows: stride(from: 0, to: cards.count, by: 3).map { Array(cards[$0..<min($0 + 3, cards.count)]) })
+    }
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
-            ForEach(Array(cards.enumerated()), id: \.offset) { _, c in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(c.0).font(.caption2).foregroundStyle(.secondary)
-                    Text(c.1).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        VStack(spacing: 6) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 6) {
+                    ForEach(0..<3, id: \.self) { i in
+                        if i < row.count { card(row[i]) } else { Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
             }
         }
+    }
+
+    private func card(_ c: (String, String)) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(c.0).font(.caption2).foregroundStyle(.secondary)
+            Text(c.1).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
     }
 }
 
