@@ -7,7 +7,7 @@ made from Dustin's track of the same run (they rode together).
 
 Her Health workout (Venturi "foil assist", 2026-12-13 15:51 HST) gives the
 window; Dustin's trackpoints inside it give the route, and her watch's
-heart rate the HR. It goes in as foil drive with no gear, a downwind if it
+heart rate the HR. It goes in as foil drive on the F4 Orca 685 (--foil, --board), a downwind if it
 ends DOWNWIND_M or more from its start. Every point then gets a
 speed_exclusions row, so his top speed never becomes hers, and the run is
 restat'd and published.
@@ -68,6 +68,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("health", help="Marie's healthimport DuckDB (opened read-only)")
     ap.add_argument("--import", dest="do_import", action="store_true")
+    ap.add_argument("--foil", default="F4 Orca 685", help="her foil that day (default %(default)s)")
+    ap.add_argument("--board", default="", help="her board that day, its full gear name")
     args = ap.parse_args(argv)
     db = os.path.abspath(args.health).replace("'", "''")
 
@@ -112,12 +114,13 @@ def main(argv=None):
           and ts <= {last} and ts + duration_sec >= {first}""", ["id"], r"[0-9a-f]{8}-")
     if clash:
         die(f"{RIDER} already has a run then: {clash[0]['id']}")
+    print(f"foil {args.foil or 'none'}, board {args.board or 'none'}", file=sys.stderr)
     if not args.do_import:
         return
 
     session = dict(id="synth", source="Venturi (stand-in)", sport="foil assist", points=pts)
     p = dict(data=health.to_gpx(session), activity="foildrive", downwind=downwind,
-             board="", foil="", wing="")
+             board=args.board, foil=args.foil, wing="")
     with tempfile.TemporaryDirectory(prefix="dwp-synth-") as tmp:
         if not ws.import_one(p, RIDER, tmp):
             die("import failed")
