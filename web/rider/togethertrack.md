@@ -172,7 +172,7 @@ const picked = urlParams.get("runs")
   : [[rider, urlParams.get("id")],
      ...((await fetchTogether()).get(urlParams.get("id")) ?? []).map(t => [t.other_rider, t.other_id])];
 const lists = new Map(await Promise.all([...new Set(picked.map(([r]) => r))].map(async r =>
-  [r, new Map(withRider(await fetchMeta(() => riderFile('runs.csv', r)), r).map(m => [m.id, m]))])));
+  [r, new Map(withRider(await fetchMeta(() => riderFile('runs.csv', r), {all: true}), r).map(m => [m.id, m]))])));
 const metas = picked.map(([r, id]) => lists.get(r).get(id)).filter(Boolean);
 const csvs = await Promise.all(metas.map(fetchRun));
 // One wind for everyone, covering every rider's run from the first launch

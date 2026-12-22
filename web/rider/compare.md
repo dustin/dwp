@@ -38,7 +38,7 @@ const id2 = urlParams.get("id2");
 const comparable = (await ridersWith("compare")).map(r => r.rider);
 const r1 = comparable.includes(urlParams.get("r1")) ? urlParams.get("r1") : rider;
 const r2 = comparable.includes(urlParams.get("r2")) ? urlParams.get("r2") : rider;
-const runsOf = who => fetchMeta(() => riderFile('runs.csv', who))
+const runsOf = who => fetchMeta(() => riderFile('runs.csv', who), {all: true})
   .then(data => withRider(data, who));
 const [runs1, runs2] = await Promise.all([runsOf(r1), r2 === r1 ? null : runsOf(r2)]);
 const byId = rows => Object.fromEntries(rows.map(r => [r.id, r]));
