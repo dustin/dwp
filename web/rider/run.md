@@ -189,8 +189,8 @@ function formatIndividualSwells(ts) {
   ${show.foilDownwind ? html`<div class="card">
     <h2>First Paddle Up</h2>
     <span class="big">${noTrack ? "—" : runMeta.distance_to_first_paddle_up ? (runMeta.distance_to_first_paddle_up).toFixed(0) + " meters" : "LOL"}</span>
-  </div>
-  <div class="card">
+  </div>` : ""}
+  ${show.foilDownwind ? html`<div class="card">
     <h2>Paddle Ups</h2>
     <span class="big">${runMeta.paddle_up_count || 0}</span>
   </div>` : ""}
