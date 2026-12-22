@@ -372,6 +372,23 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
                 confirmButton = { TextButton(onClick = { picking = false }) { Text("Cancel") } },
             )
         }
+        rec.landAsk?.let { beach ->
+            // Ashore after being out (#141).
+            Column(
+                Modifier.fillMaxWidth().background(Color(0xFF2C2C2E), RoundedCornerShape(14.dp)).padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Landed at $beach. Stop recording?", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Button(
+                        onClick = { Recorder.stop() },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF453A)),
+                        modifier = Modifier.weight(1f).height(44.dp),
+                    ) { Text("Stop") }
+                    FilledTonalButton(onClick = { Recorder.keepGoing() }, modifier = Modifier.weight(1f).height(44.dp)) { Text("Keep going") }
+                }
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             FilledTonalButton(onClick = outNow, modifier = Modifier.weight(1f).height(56.dp)) { Text("Out now", fontSize = 17.sp) }
             HoldToStop(Modifier.weight(1f)) { Recorder.stop() }
@@ -660,6 +677,12 @@ fun RunScreenEditor() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Show units (km/h, bpm…)", fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Switch(checked = screen.showUnits, onCheckedChange = { set(screen.copy(showUnits = it)) })
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Ask to stop once ashore", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Switch(checked = screen.askOnLand, onCheckedChange = { set(screen.copy(askOnLand = it)) })
             }
         }
         item { TextButton(onClick = { set(RunScreen.standard) }) { Text("Back to the standard pages") } }

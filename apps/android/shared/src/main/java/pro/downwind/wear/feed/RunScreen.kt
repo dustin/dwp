@@ -96,6 +96,8 @@ data class RunScreen(
     val maxHaptic: Boolean = false,
     /** km/h, bpm and the like beside the numbers; off makes the numbers bigger. Older setups decode with it on. */
     val showUnits: Boolean = true,
+    /** Ask whether to stop once ashore at a beach after being out (#141, LandAsk). */
+    val askOnLand: Boolean = true,
 ) {
     companion object {
         val standard = RunScreen(

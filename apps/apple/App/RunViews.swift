@@ -139,6 +139,11 @@ struct RunView: View {
             }
         }
         .ignoresSafeArea(edges: .bottom)
+        .overlay {
+            if let beach = recorder.landAsk {
+                LandAskView(beach: beach, locked: locked)
+            }
+        }
         .onAppear { nearby.show(wantsNearby) }
         .onDisappear { nearby.show(false) }
         .onChange(of: wantsNearby) { _, w in nearby.show(w) }
@@ -225,6 +230,48 @@ private struct RadarPage: View {
             }
         }
         .onAppear { focused = true }
+    }
+}
+
+/// Ashore at a beach after being out (#141): stop, or keep going. Over the
+/// run pages; while Water Lock is on it only says to hold the crown.
+private struct LandAskView: View {
+    @EnvironmentObject var recorder: Recorder
+    let beach: String
+    let locked: Bool
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if locked {
+                VStack(spacing: 6) {
+                    Image(systemName: "figure.walk").font(.title2).foregroundStyle(.secondary)
+                    Text("Landed at \(beach)?").font(.headline).multilineTextAlignment(.center)
+                    Text("Hold the crown to answer").font(.footnote).foregroundStyle(.secondary)
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Landed at \(beach)").font(.headline)
+                        Text("Stop recording? \(summary)").font(.footnote).foregroundStyle(.secondary)
+                        Button("Stop", role: .destructive) { Task { await recorder.stop() } }
+                            .buttonStyle(.borderedProminent).tint(.red)
+                        Button("Keep going") {
+                            recorder.keepGoing()
+                            WKInterfaceDevice.current().enableWaterLock()
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                }
+            }
+        }
+    }
+
+    private var summary: String {
+        let st = recorder.stats
+        let (n, u) = Geo.distance(st.meters)
+        let s = Int(Date().timeIntervalSince1970 - st.started)
+        return "\(n) \(u) · \(s / 3600):" + String(format: "%02d:%02d", s / 60 % 60, s % 60)
     }
 }
 

@@ -190,17 +190,20 @@ public struct RunScreen: Codable, Sendable, Equatable {
     public var showUnits: Bool
     /// The heart rate drawn in its zone's color (HRZone) instead of red.
     public var hrZoneColors: Bool
+    /// Ask whether to stop once ashore at a beach after being out (#141, LandAsk).
+    public var askOnLand: Bool
 
     public init(pages: [RunPage], clockOnTop: Bool = true, maxHaptic: Bool = false, showUnits: Bool = true,
-                hrZoneColors: Bool = false) {
+                hrZoneColors: Bool = false, askOnLand: Bool = true) {
         self.pages = pages
         self.clockOnTop = clockOnTop
         self.maxHaptic = maxHaptic
         self.showUnits = showUnits
         self.hrZoneColors = hrZoneColors
+        self.askOnLand = askOnLand
     }
 
-    enum CodingKeys: String, CodingKey { case pages, clockOnTop, maxHaptic, showUnits, hrZoneColors }
+    enum CodingKeys: String, CodingKey { case pages, clockOnTop, maxHaptic, showUnits, hrZoneColors, askOnLand }
 
     /// Setups saved before a setting existed get its default.
     public init(from decoder: Decoder) throws {
@@ -210,6 +213,7 @@ public struct RunScreen: Codable, Sendable, Equatable {
         maxHaptic = try c.decodeIfPresent(Bool.self, forKey: .maxHaptic) ?? false
         showUnits = try c.decodeIfPresent(Bool.self, forKey: .showUnits) ?? true
         hrZoneColors = try c.decodeIfPresent(Bool.self, forKey: .hrZoneColors) ?? false
+        askOnLand = try c.decodeIfPresent(Bool.self, forKey: .askOnLand) ?? true
     }
 
     public static let standard = RunScreen(pages: [

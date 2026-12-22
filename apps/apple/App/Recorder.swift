@@ -54,6 +54,12 @@ final class Recorder: NSObject, ObservableObject {
     /// The lower edges of heart rate zones 2 and up (bpm), from Health's
     /// zones for the rider (watchOS 27), for the run screen's zone colors.
     @Published private(set) var hrZones: [Double]?
+    /// Ashore at this beach after being out (#141): the run screen asks
+    /// whether to stop. Cleared by Keep going or Stop.
+    @Published private(set) var landAsk: String?
+    /// The land at the beaches (runs/beach-land.json), the last copy fetched.
+    private var beachLand: BeachLand?
+    private var landAsker = LandAsk()
 
     /// Stops a run left running after this long without moving.
     static let idleStop: TimeInterval = 30 * 60
@@ -125,6 +131,18 @@ final class Recorder: NSObject, ObservableObject {
     /// One fix for the start screen's spot.
     func locate() {
         if phase != .running { location.requestLocation() }
+        fetchBeachLand()  // on the start screen, while there's likely a signal
+    }
+
+    /// The beaches' land: the cached copy at once, a fresh one if it's a day old.
+    private func fetchBeachLand() {
+        if beachLand == nil { beachLand = BeachLand.cached() }
+        Task { if let l = await BeachLand.load() { self.beachLand = l } }
+    }
+
+    /// "Keep going" on the ask: it asks again only after the run is back on the water.
+    func keepGoing() {
+        landAsk = nil
     }
 
     /// The spot the watch is at, if it's near one.
@@ -152,6 +170,9 @@ final class Recorder: NSObject, ObservableObject {
         record = RunRecord(header: header)
         stats = RunStats(started: header.started)
         maxTold = 0
+        landAsker = LandAsk()
+        landAsk = nil
+        fetchBeachLand()
         heartRate = nil
         hrZones = nil
         Task { await loadZones() }
@@ -233,6 +254,9 @@ final class Recorder: NSObject, ObservableObject {
         stats = st
         lastFix = record!.fixes.last
         heartRate = record!.beats.last
+        landAsker = LandAsk()
+        landAsk = nil
+        fetchBeachLand()
         session = s
         s.delegate = self
         let b = s.associatedWorkoutBuilder()
@@ -327,6 +351,7 @@ final class Recorder: NSObject, ObservableObject {
             setDestination(d, remember: false)  // the one last picked on runs from here
         }
         maxHaptic(at: f.t)
+        askIfAshore(f)
         if record?.header.spot == nil, let s = Spot.near(lat: f.lat, lon: f.lon) {
             record?.header.spot = s
             note { try journal?.spot(s) }
@@ -353,6 +378,15 @@ final class Recorder: NSObject, ObservableObject {
             maxTold = m
         } else if m < maxTold {
             maxTold = m
+        }
+    }
+
+    private func askIfAshore(_ f: Fix) {
+        guard WatchPrefs.shared.screen.askOnLand, let land = beachLand else { return }
+        if let beach = landAsker.take(t: f.t, accuracy: f.acc, place: land.place(lat: f.lat, lon: f.lon)) {
+            landAsk = beach
+            log("land-ask", beach)
+            WKInterfaceDevice.current().play(.notification)
         }
     }
 
@@ -547,6 +581,7 @@ final class Recorder: NSObject, ObservableObject {
     func stop(auto: Bool = false) async {
         guard phase == .running, var rec = record else { return }
         phase = .saving
+        landAsk = nil
         ticker?.cancel()
         location.stopUpdatingLocation()
         let now = Date().timeIntervalSince1970

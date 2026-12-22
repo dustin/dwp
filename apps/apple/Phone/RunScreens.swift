@@ -126,6 +126,25 @@ struct PhoneRunView: View {
                 if let w = recorder.problem ?? gpsWarning(tl.date) {
                     Text(w).font(.footnote).foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
                 }
+                if let beach = recorder.landAsk {
+                    // Ashore after being out (#141).
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Landed at \(beach). Stop recording?").font(.headline)
+                        HStack(spacing: 10) {
+                            Button { Task { await recorder.stop() } } label: {
+                                Text("Stop").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .background(Capsule().fill(Color.red))
+                            Button { recorder.keepGoing() } label: {
+                                Text("Keep going").font(.headline).frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .background(Capsule().fill(Color(.systemGray5)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(12)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color(.systemGray6)))
+                }
                 TabView(selection: $page) {
                     ForEach(Array(screens.screen.pages.enumerated()), id: \.element.id) { i, p in
                         PhonePage(page: p, now: n, units: screens.screen.showUnits).padding(.bottom, 36).tag(i)

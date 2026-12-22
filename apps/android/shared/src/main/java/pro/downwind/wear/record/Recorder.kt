@@ -28,6 +28,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.android.asCoroutineDispatcher
@@ -41,6 +42,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import pro.downwind.wear.feed.Beach
+import pro.downwind.wear.feed.BeachLand
+import pro.downwind.wear.feed.LandAsk
+import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.Beat
 import pro.downwind.wear.feed.ActivityChoice
 import pro.downwind.wear.feed.Destination
@@ -114,6 +118,8 @@ object Recorder {
         val beats: Int = 0,
         val beatSum: Double = 0.0,
         val ended: Double? = null,
+        /** Ashore at this beach after being out (#141): the run screen asks whether to stop. */
+        val landAsk: String? = null,
     ) {
         val running: Boolean get() = phase == Phase.RUNNING || phase == Phase.SAVING
     }
@@ -167,6 +173,10 @@ object Recorder {
     private var warnedBattery = false
     private var lastKick = 0.0
     private var service: Service? = null
+    /** The land at the beaches (runs/beach-land.json), the last copy fetched (#141). */
+    @Volatile private var beachLand: BeachLand? = null
+    private var landAsker = LandAsk()
+    private val siteFiles by lazy { SiteFiles(ctx.cacheDir) }
 
     private val prefs by lazy { ctx.getSharedPreferences("recorder", Context.MODE_PRIVATE) }
 
@@ -189,7 +199,51 @@ object Recorder {
         ctx = context.applicationContext
         this.config = config
         scope.launch { finishOrphans() }
+        fetchBeachLand()
     }
+
+    /** The beaches' land: the cached copy at once, a fresh one if it's a day old. */
+    fun fetchBeachLand() {
+        scope.launch(Dispatchers.IO) {
+            if (beachLand == null) beachLand = BeachLand.cached(siteFiles)
+            BeachLand.load(siteFiles)?.let { beachLand = it }
+        }
+    }
+
+    /** "Keep going" on the ask: it asks again only after the run is back on the water. */
+    fun keepGoing() {
+        scope.launch { state.update { it.copy(landAsk = null) } }
+        runCatching { ctx.getSystemService(NotificationManager::class.java)?.cancel(LAND_ASK_ID) }
+    }
+
+    /** Ashore at a beach after being out: ask on the run screen, with a buzz and a notification. */
+    private fun askIfAshore(f: Fix) {
+        if (!RunPrefs.screen.value.askOnLand || config.liveElsewhere()) return
+        val land = beachLand ?: return
+        val beach = landAsker.take(f.t, f.acc, land.place(f.lat, f.lon)) ?: return
+        state.update { it.copy(landAsk = beach) }
+        buzz(longArrayOf(0, 250, 150, 250))
+        runCatching {
+            val nm = ctx.getSystemService(NotificationManager::class.java) ?: return@runCatching
+            nm.createNotificationChannel(NotificationChannel("land", "Landed: stop recording?", NotificationManager.IMPORTANCE_HIGH))
+            val open = PendingIntent.getActivity(
+                ctx, 1, Intent(ctx, config.activity).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            nm.notify(
+                LAND_ASK_ID,
+                Notification.Builder(ctx, "land")
+                    .setSmallIcon(config.icon)
+                    .setContentTitle("Landed at $beach?")
+                    .setContentText("Still recording. Open Downwind Pro to stop.")
+                    .setContentIntent(open)
+                    .setAutoCancel(true)
+                    .build(),
+            )
+        }
+    }
+
+    private const val LAND_ASK_ID = 41
 
     private fun granted(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
@@ -240,6 +294,8 @@ object Recorder {
         maxTold = fixes.lastOrNull()?.let { stats.max5(it.t) } ?: 0.0 // no taps for what was told before a restart
         warnedBattery = false
         lastKick = 0.0
+        landAsker = LandAsk()
+        fetchBeachLand()
         state.value = State(phase = Phase.RUNNING, header = h, beats = beats.size, beatSum = beats.sumOf { it.bpm })
         publish(problem = null)
         wakeLock()
@@ -410,6 +466,7 @@ object Recorder {
             Beach.startOf(f, OutNow.beaches)?.let(RunPrefs::destination)?.let { setDestination(it, remember = false) }
         }
         maxTap(f.t)
+        askIfAshore(f)
         val h = header
         if (h != null && h.spot == null) {
             spotNear(f.lat, f.lon)?.let { s ->
@@ -503,7 +560,8 @@ object Recorder {
     private suspend fun finish(auto: Boolean) {
         val h = header ?: return
         if (state.value.phase != Phase.RUNNING) return
-        state.update { it.copy(phase = Phase.SAVING) }
+        state.update { it.copy(phase = Phase.SAVING, landAsk = null) }
+        runCatching { ctx.getSystemService(NotificationManager::class.java)?.cancel(LAND_ASK_ID) }
         ticker?.cancel()
         unlisten()
         val now = System.currentTimeMillis() / 1000.0

@@ -62,6 +62,7 @@ struct RunScreenEditor: View {
                 Toggle("Tap on each new 5-minute max", isOn: $store.screen.maxHaptic)
                 Toggle("Show units (km/h, bpm…)", isOn: $store.screen.showUnits)
                 Toggle("Color heart rate by zone", isOn: $store.screen.hrZoneColors)
+                Toggle("Ask to stop once ashore", isOn: $store.screen.askOnLand)
                 Button("Back to the standard pages") { store.screen = .standard }
             } footer: {
                 Text("Swipe between pages on the watch. Changes go to the watch the next time it's in range.")

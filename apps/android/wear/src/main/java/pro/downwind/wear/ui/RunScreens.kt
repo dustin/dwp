@@ -101,6 +101,7 @@ import pro.downwind.wear.record.Recorder
 import pro.downwind.wear.record.RunPrefs
 import pro.downwind.wear.record.RunUploads
 import java.util.Locale
+import kotlin.math.roundToInt
 
 // The run screens, as on the Apple Watch (apps/apple/App/RunViews.swift): Start,
 // the run pages, hold-to-stop, and the summary.
@@ -354,6 +355,45 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
                     ),
                 )
             }
+        }
+        rec.landAsk?.let { LandAskView(it, rec.meters, now - (h?.started ?: now)) }
+    }
+}
+
+/**
+ * Ashore at a beach after being out (#141): stop, or keep going. Over the
+ * run pages; Keep going asks again only after the run is back on the water.
+ */
+@Composable
+private fun LandAskView(beach: String, meters: Double, seconds: Double) {
+    val s = seconds.toInt()
+    val dist = if (meters < 1000) "${(meters / 10).roundToInt() * 10} m" else String.format(Locale.US, "%.1f km", meters / 1000)
+    ScalingLazyColumn(
+        modifier = Modifier.fillMaxSize().background(Color.Black),
+        state = rememberScalingLazyListState(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 40.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        item { Text("Landed at $beach", fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center) }
+        item {
+            Text("Stop recording? $dist · ${s / 3600}:${String.format(Locale.US, "%02d:%02d", s / 60 % 60, s % 60)}",
+                fontSize = 12.sp, color = Secondary, textAlign = TextAlign.Center)
+        }
+        item {
+            Chip(
+                onClick = { Recorder.stop() },
+                label = { Text("Stop", fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+                colors = ChipDefaults.primaryChipColors(backgroundColor = Color(0xFFFF453A), contentColor = Color.White),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        item {
+            Chip(
+                onClick = { Recorder.keepGoing() },
+                label = { Text("Keep going", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+                colors = ChipDefaults.secondaryChipColors(),
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

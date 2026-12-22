@@ -2,6 +2,7 @@ import CoreLocation
 import DwpFeed
 import Foundation
 import UIKit
+import UserNotifications
 
 /// Records a run on the phone, for riders without a watch or recording on
 /// both. The same journal as the watch (DwpFeed/Recording.swift): every GPS
@@ -34,6 +35,13 @@ final class Recorder: NSObject, ObservableObject {
     /// Where the phone is before Start, for the spot.
     @Published private(set) var here: CLLocation?
     private(set) var record: RunRecord?
+    /// Ashore at this beach after being out (#141): the run screen asks
+    /// whether to stop. Cleared by Keep going or Stop.
+    @Published private(set) var landAsk: String?
+    /// The land at the beaches (runs/beach-land.json), the last copy fetched.
+    private var beachLand: BeachLand?
+    private var landAsker = LandAsk()
+    static let landAskNote = "land-ask"
 
     /// Stops a run left running after this long without moving.
     static let idleStop: TimeInterval = 30 * 60
@@ -91,6 +99,36 @@ final class Recorder: NSObject, ObservableObject {
     func locate() {
         if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
         if phase != .running { location.requestLocation() }
+        fetchBeachLand()
+    }
+
+    /// The beaches' land: the cached copy at once, a fresh one if it's a day old.
+    private func fetchBeachLand() {
+        if beachLand == nil { beachLand = BeachLand.cached() }
+        Task { if let l = await BeachLand.load() { self.beachLand = l } }
+    }
+
+    /// "Keep going" on the ask: it asks again only after the run is back on the water.
+    func keepGoing() {
+        landAsk = nil
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [Self.landAskNote])
+    }
+
+    /// Ashore at a beach after being out: ask on the run screen and, with the
+    /// phone in a pocket or a bag, as a notification. Not when the watch is
+    /// recording too: the watch asks.
+    private func askIfAshore(_ f: Fix) {
+        guard RunScreenStore.shared.screen.askOnLand, !sawWatch, let land = beachLand,
+              let beach = landAsker.take(t: f.t, accuracy: f.acc, place: land.place(lat: f.lat, lon: f.lon))
+        else { return }
+        landAsk = beach
+        log("land-ask", beach)
+        let c = UNMutableNotificationContent()
+        c.title = "Landed at \(beach)?"
+        c.body = "Still recording. Open Downwind Pro to stop."
+        c.sound = .default
+        c.interruptionLevel = .timeSensitive
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.landAskNote, content: c, trigger: nil))
     }
 
     // MARK: - Start
@@ -118,6 +156,10 @@ final class Recorder: NSObject, ObservableObject {
         stats = RunStats(started: header.started)
         lastFix = nil
         problem = nil
+        landAsker = LandAsk()
+        landAsk = nil
+        fetchBeachLand()
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         phase = .running
         log("start", Self.deviceInfo(location))
         run()
@@ -141,6 +183,8 @@ final class Recorder: NSObject, ObservableObject {
             for f in rec.fixes { st.add(f) }
             stats = st
             lastFix = rec.fixes.last
+            landAsker = LandAsk()
+            fetchBeachLand()
             phase = .running
             log("relaunched", "the app was ended mid-run and iOS relaunched it; last record "
                 + "\(Int((now - rec.lastAlive).rounded())) s before (\(UIApplication.shared.applicationState == .background ? "in the background" : "opened"))")
@@ -252,6 +296,7 @@ final class Recorder: NSObject, ObservableObject {
         record?.fixes.append(f)
         stats.add(f)
         lastFix = f
+        askIfAshore(f)
         if record?.fixes.count == 1, record?.header.destination == nil,
            let s = DestinationMemory.start(f), let d = DestinationMemory.get(s) {
             setDestination(d, remember: false)  // the one last picked on runs from here
@@ -375,6 +420,7 @@ final class Recorder: NSObject, ObservableObject {
     func stop(auto: Bool = false) async {
         guard phase == .running, var rec = record else { return }
         phase = .saving
+        if landAsk != nil { keepGoing() }
         ticker?.cancel()
         updates?.cancel()
         updates = nil
