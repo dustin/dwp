@@ -219,6 +219,9 @@ public struct TrackPoint: Codable, Sendable, Equatable {
     public var distance: Double
     public var distanceToLand: Double?
     public var synthetic: Bool
+    /// The nearest land to this point (publish's nearest_land_lat/lon).
+    public var landLat: Double? = nil
+    public var landLon: Double? = nil
 }
 
 public enum Track {
@@ -234,9 +237,16 @@ public enum Track {
             out.append(TrackPoint(t: t, lat: lat, lon: lon, speed: col.num(row, "speed"), hr: col.num(row, "hr"),
                                   distance: col.num(row, "distance") ?? 0,
                                   distanceToLand: col.num(row, "distance_to_land").flatMap { $0 <= RunList.maxLandDist ? $0 : nil },
-                                  synthetic: col.text(row, "synthetic") == "true"))
+                                  synthetic: col.text(row, "synthetic") == "true",
+                                  landLat: col.num(row, "nearest_land_lat"), landLon: col.num(row, "nearest_land_lon")))
         }
         return out.sorted { $0.t < $1.t }
+    }
+
+    /// The recorded point furthest from land (the run's max_distance), nil
+    /// with no distances.
+    public static func furthestFromLand(_ points: [TrackPoint]) -> TrackPoint? {
+        points.filter { !$0.synthetic && $0.distanceToLand != nil }.max { ($0.distanceToLand ?? 0) < ($1.distanceToLand ?? 0) }
     }
 
     /// The reading at or just before t (the scrub's reading).

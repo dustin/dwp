@@ -123,6 +123,7 @@ struct RunPageView: View {
     private func pageLayers(_ run: RunSummary) -> [MapLayer] {
         var ls: [MapLayer] = [.fastest]
         if !BeachLines.forRun(store.lines, run).isEmpty { ls.append(.course) }
+        if Track.furthestFromLand(track) != nil { ls.append(.land) }
         if detail?.trim?.trimmed == true { ls.append(.trimmed) }
         return ls
     }
@@ -580,6 +581,7 @@ struct RunMap: View {
     static let onFoil = Color(red: 0.6, green: 0.88, blue: 0.36)
     static let offFoil = Color(red: 0.6, green: 0.05, blue: 0.05)
     static let noFoil = Color(red: 0.27, green: 0.51, blue: 0.71)
+    static let land = Color(red: 1, green: 0.42, blue: 0.42)
 
     var body: some View {
         MapReader { proxy in
@@ -611,6 +613,26 @@ struct RunMap: View {
                             }
                         }
                     }
+                }
+                // The furthest point from land, a dashed line to the land and how far.
+                if layers.land, let f = Track.furthestFromLand(track), let d = f.distanceToLand {
+                    if let la = f.landLat, let lo = f.landLon {
+                        MapPolyline(coordinates: [f.coordinate, CLLocationCoordinate2D(latitude: la, longitude: lo)])
+                            .stroke(Self.land, style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    }
+                    Annotation("", coordinate: f.coordinate, anchor: .bottom) {
+                        Text("\(RunText.km(d)) from land")
+                            .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Capsule().fill(Self.land.opacity(0.85)))
+                            .padding(.bottom, 4)
+                    }
+                }
+                // Full screen, the scrub's own way to land.
+                if interactive, let t = scrub, let p = Track.at(t, in: track), let la = p.landLat, let lo = p.landLon,
+                   (p.distanceToLand ?? 0) > 0 {
+                    MapPolyline(coordinates: [p.coordinate, CLLocationCoordinate2D(latitude: la, longitude: lo)])
+                        .stroke(Self.land.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
                 }
                 if layers.fastest, let f = detail?.fastestKm {
                     let km = track.filter { $0.t >= f.fromT && $0.t <= f.toT }.map(\.coordinate)
@@ -778,6 +800,7 @@ struct RunMapScreen: View {
             case .buoy: buoy != nil
             case .trimmed: detail?.trim?.trimmed ?? false
             case .course: !lines.isEmpty
+            case .land: Track.furthestFromLand(track) != nil
             }
         }
     }
@@ -818,6 +841,9 @@ private struct ScrubNumbers: View {
             number(p.map { String(format: "%.2f", $0.distance / 1000) } ?? "—", "km")
         }
         .monospacedDigit()
+        if let d = p?.distanceToLand {
+            Text("\(RunText.km(d)) from land").font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.75))
+        }
     }
 
     private func number(_ v: String, _ unit: String) -> some View {

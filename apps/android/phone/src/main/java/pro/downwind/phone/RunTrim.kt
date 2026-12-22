@@ -62,6 +62,7 @@ enum class MapLayer(val title: String, val defaultOn: Boolean) {
     CALLOUTS("Callouts", true),
     FASTEST("Fastest km", true),
     COURSE("Course lines", true),
+    LAND("Furthest from land", true),
     WIND("Wind", false),
     BUOY("Buoy swell", false),
     TRIMMED("Trimmed parts", true),

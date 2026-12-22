@@ -32,6 +32,8 @@ final class RunListTests: XCTestCase {
         XCTAssertEqual(points[0].hr, 87)
         XCTAssertEqual(Track.at(points[2].t + 0.5, in: points)?.t, points[2].t)
         XCTAssertEqual(Track.at(0, in: points)?.t, points[0].t)
+        XCTAssertEqual(points[0].landLat, 20.9364916)
+        XCTAssertNotNil(Track.furthestFromLand(points))
     }
 
     func testRunJSON() throws {

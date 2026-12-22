@@ -374,6 +374,7 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                 if (track.isNotEmpty()) {
                     MapControls("⤢", "Full screen map", fullMap,
                         listOfNotNull(MapLayer.FASTEST, MapLayer.COURSE.takeIf { lines.isNotEmpty() },
+                            MapLayer.LAND.takeIf { Track.furthestFromLand(track) != null },
                             MapLayer.TRIMMED.takeIf { detail?.trim?.trimmed == true }),
                         run, detail?.trim, Modifier.align(Alignment.TopEnd).padding(8.dp))
                 }
@@ -708,6 +709,27 @@ private fun SplitsTable(splits: List<RunDetail.Split>, hr: Boolean) {
 private const val ON_FOIL = "#99E05C"
 private const val OFF_FOIL = "#990D0D"
 private const val NO_FOIL = "#4682B4"
+private const val LAND = "#FF6B6B"
+
+/** A small red pill with text, for a map label (the style has no fonts). */
+private fun labelBitmap(text: String, density: Float): android.graphics.Bitmap {
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 11 * density
+        color = android.graphics.Color.WHITE
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+    }
+    val padX = 6 * density
+    val padY = 3 * density
+    val gap = 4 * density
+    val w = (paint.measureText(text) + 2 * padX).toInt()
+    val h = (paint.descent() - paint.ascent() + 2 * padY).toInt()
+    val b = android.graphics.Bitmap.createBitmap(w, h + gap.toInt(), android.graphics.Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(b)
+    val bg = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.argb(217, 255, 107, 107) }
+    c.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), h / 2f, h / 2f, bg)
+    c.drawText(text, padX, padY - paint.ascent(), paint)
+    return b
+}
 
 private fun line(points: List<TrackPoint>): JsonObject = buildJsonObject {
     put("type", "LineString")
@@ -759,7 +781,7 @@ private fun RunTrackMap(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("trimmed", "course", "track", "fastest", "ends", "scrub", "callouts")) {
+            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts")) {
                 style.addSource(GeoJsonSource(id, collection(emptyList())))
             }
             // What the trim cut off, faint, from the start and finish dots out.
@@ -777,6 +799,15 @@ private fun RunTrackMap(
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(LineLayer("fastest-line", "fastest").withProperties(
                 PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineWidth(2f), PropertyFactory.lineDasharray(arrayOf(2.5f, 2f))))
+            // The furthest point from land: a dashed line to the land and its distance.
+            style.addLayer(LineLayer("land-line", "land").withProperties(
+                PropertyFactory.lineColor(LAND), PropertyFactory.lineWidth(2f), PropertyFactory.lineDasharray(arrayOf(2f, 1.5f))))
+            style.addLayer(LineLayer("land-scrub-line", "land-scrub").withProperties(
+                PropertyFactory.lineColor(LAND), PropertyFactory.lineOpacity(0.8f), PropertyFactory.lineWidth(1.5f),
+                PropertyFactory.lineDasharray(arrayOf(2f, 2f))))
+            style.addLayer(SymbolLayer("land-label", "land-label").withProperties(
+                PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true), PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM)))
             style.addLayer(CircleLayer("ends-dot", "ends").withProperties(
                 PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(4.5f)))
             style.addLayer(SymbolLayer("callouts-icon", "callouts").withProperties(
@@ -804,8 +835,9 @@ private fun RunTrackMap(
     val showFastest = layerOn(MapLayer.FASTEST)
     val showCallouts = callouts && layerOn(MapLayer.CALLOUTS)
     val showCourse = layerOn(MapLayer.COURSE)
+    val showLand = layerOn(MapLayer.LAND)
     // The track, its ends, the best km and the callouts when they (or the style) change.
-    LaunchedEffect(map, track, detail, showCallouts, showFastest, showTrimmed, showCourse, lines) {
+    LaunchedEffect(map, track, detail, showCallouts, showFastest, showTrimmed, showCourse, showLand, lines) {
         val m = map ?: return@LaunchedEffect
         val style = m.style ?: return@LaunchedEffect
         (style.getSource("track") as? GeoJsonSource)?.setGeoJson(trackJson(track, detail, foil))
@@ -819,6 +851,18 @@ private fun RunTrackMap(
             track.lastOrNull()?.takeIf { trim != null && trim.tail.points.isNotEmpty() }?.let { l ->
                 feature(cutLine(listOf(listOf(l.t, l.lat, l.lon)) + trim!!.tail.points)) })
         (style.getSource("trimmed") as? GeoJsonSource)?.setGeoJson(collection(cut))
+        val far = Track.furthestFromLand(track)?.takeIf { showLand }
+        val farLand = far?.let { f -> f.landLat?.let { la -> f.landLon?.let { lo -> listOf(listOf(0.0, f.lat, f.lon), listOf(0.0, la, lo)) } } }
+        (style.getSource("land") as? GeoJsonSource)?.setGeoJson(
+            collection(listOfNotNull(farLand?.let { feature(cutLine(it)) })))
+        val label = far?.let { f ->
+            f.distanceToLand?.let { d ->
+                val icon = "land-${d.roundToInt()}"
+                if (style.getImage(icon) == null) style.addImage(icon, labelBitmap("${RunText.km(d)} from land", context.resources.displayMetrics.density))
+                feature(point(f.lat, f.lon), mapOf("icon" to icon))
+            }
+        }
+        (style.getSource("land-label") as? GeoJsonSource)?.setGeoJson(collection(listOfNotNull(label)))
         (style.getSource("course") as? GeoJsonSource)?.setGeoJson(collection(
             if (showCourse) lines.map { l -> feature(cutLine(l.coords.map { c -> listOf(0.0, c[1], c[0]) })) } else emptyList()))
         val km = detail?.fastestKm?.takeIf { showFastest }?.let { f -> track.filter { it.t >= f.fromT && it.t <= f.toT } }
@@ -849,6 +893,11 @@ private fun RunTrackMap(
         val p = scrub?.let { Track.at(it, track) }
         (style.getSource("scrub") as? GeoJsonSource)?.setGeoJson(
             collection(if (p != null) listOf(feature(point(p.lat, p.lon))) else emptyList()))
+        // Full screen, the scrub's own way to land.
+        val toLand = p?.takeIf { interactive && (it.distanceToLand ?: 0.0) > 0 }?.let { q ->
+            q.landLat?.let { la -> q.landLon?.let { lo -> feature(cutLine(listOf(listOf(0.0, q.lat, q.lon), listOf(0.0, la, lo)))) } }
+        }
+        (style.getSource("land-scrub") as? GeoJsonSource)?.setGeoJson(collection(listOfNotNull(toLand)))
     }
 }
 
@@ -908,6 +957,7 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                     MapLayer.BUOY -> buoy != null
                     MapLayer.TRIMMED -> detail?.trim?.trimmed == true
                     MapLayer.COURSE -> lines.isNotEmpty()
+                    MapLayer.LAND -> Track.furthestFromLand(track) != null
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -941,6 +991,7 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                 Big(p?.hr?.let { "${it.roundToInt()}" } ?: "—", "bpm")
                 Big(p?.let { String.format(Locale.US, "%.2f", it.distance / 1000) } ?: "—", "km")
             }
+            p?.distanceToLand?.let { Text("${RunText.km(it)} from land", color = Secondary, fontSize = 12.sp) }
             if (recorded.size > 1) {
                 SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(56.dp).padding(top = 4.dp),
                     lineColor = Color(0xFF9BE15D))

@@ -36,6 +36,8 @@ class RunListTest {
         assertEquals(87.0, points[0].hr!!, 0.0)
         assertEquals(points[2].t, Track.at(points[2].t + 0.5, points)!!.t, 0.0)
         assertEquals(points[0].t, Track.at(0.0, points)!!.t, 0.0)
+        assertEquals(20.9364916, points[0].landLat!!, 0.0)
+        assertNotNull(Track.furthestFromLand(points))
     }
 
     @Test

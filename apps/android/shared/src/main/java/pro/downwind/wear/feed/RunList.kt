@@ -191,6 +191,9 @@ data class TrackPoint(
     val distance: Double = 0.0,
     val distanceToLand: Double? = null,
     val synthetic: Boolean = false,
+    /** The nearest land to this point (publish's nearest_land_lat/lon). */
+    val landLat: Double? = null,
+    val landLon: Double? = null,
 )
 
 object Track {
@@ -204,9 +207,13 @@ object Track {
             val lon = col.num(row, "lon") ?: return@mapNotNull null
             TrackPoint(t, lat, lon, col.num(row, "speed"), col.num(row, "hr"), col.num(row, "distance") ?: 0.0,
                 col.num(row, "distance_to_land")?.takeIf { it <= RunList.MAX_LAND_DIST },
-                col.text(row, "synthetic") == "true")
+                col.text(row, "synthetic") == "true", col.num(row, "nearest_land_lat"), col.num(row, "nearest_land_lon"))
         }.sortedBy { it.t }
     }
+
+    /** The recorded point furthest from land (the run's max_distance), null with no distances. */
+    fun furthestFromLand(points: List<TrackPoint>): TrackPoint? =
+        points.filter { !it.synthetic && it.distanceToLand != null }.maxByOrNull { it.distanceToLand!! }
 
     /** The reading at or just before t (the scrub's reading). */
     fun at(t: Double, points: List<TrackPoint>): TrackPoint? {
