@@ -11,6 +11,9 @@ module Store.Uploads
   , openUploads
   , requeueDue
   , requeueFailed
+  , keptUploads
+  , reimportDone
+  , dropOldGpx
   , retryMine
   , settleOld
   ) where
@@ -30,7 +33,8 @@ import           Data.Maybe           (catMaybes, fromMaybe, isJust, listToMaybe
 import           Data.Text            (Text)
 import qualified Data.Text            as T
 import qualified Data.Text.Encoding   as TE
-import           Data.Time            (UTCTime, addUTCTime, diffUTCTime)
+import           Data.Time            (NominalDiffTime, UTCTime, addUTCTime,
+                                       diffUTCTime)
 import           Store.Db
 import           Store.Events         (riderOf)
 
@@ -90,8 +94,10 @@ setGear c who g = do
     _ -> pure (refuse "no such upload")
 
 -- | The bot moves an upload on: queued, importing, then done or failed.
--- Taking it (importing) counts every gear change so far as done; done
--- drops the GPX, which is in the dwp database now.
+-- Taking it (importing) counts every gear change so far as done. Done
+-- keeps the GPX for a while ('keepGpx'): the dwp database it went into can
+-- lose it again, when it moves between machines or a copy of it older than
+-- the import takes over, and the bot can then import it again (dwp #123).
 --
 -- A failure is not the end of it (dwp #84): unless the bot says the file is
 -- at fault, the next try is scheduled ('retryGap'), and one that's out of
@@ -132,7 +138,7 @@ moveUpload c uid stateV report now = case (target, report) of
         finish Done
       to -> finish to
     finish to = execute c
-      ("UPDATE uploads SET state = ?, finished = ?, report = ?" <> (if to == Done then ", gpx = NULL" else "") <> " WHERE id = ?")
+      "UPDATE uploads SET state = ?, finished = ?, report = ? WHERE id = ?"
       [toField (stateText to), toField at, toField (jsonText (fromMaybe (A.object []) report)), toField uid]
     -- | The try after this one, when the failure is one worth having again:
     -- a file the bot couldn't use won't have become usable by then.
@@ -226,6 +232,50 @@ requeueFailed c mid = do
         "UPDATE uploads SET state = 'queued', tries = tries + 1, retry_at = NULL, stuck = 0 WHERE id = ?"
         [toField r.id]
       Right . catMaybes <$> mapM (uploadRow c . (.id)) due
+
+-- | Imported uploads whose GPX is still kept ('keepGpx'), oldest first:
+-- the bot looks for their runs in the dwp database and has any it lost
+-- imported again (dwp #123). A copy another upload imported for (its
+-- report says @sameAs@) is left out: its run is that one's.
+keptUploads :: Conn -> IO [UploadRow]
+keptUploads c = filter (not . sameAs) . map rowOf <$> query c
+  (selectRow <> " WHERE state = 'done' AND gpx IS NOT NULL ORDER BY received") []
+  where
+    sameAs u = case u.report of
+      Just (Object o) -> KM.member "sameAs" o
+      _ -> False
+
+-- | The bot asks for an imported upload to be imported again: its run
+-- isn't in the dwp database any more (dwp #123). Queued again as a new
+-- try, so the bot takes it rather than seeing a resend of one it finished.
+-- Only one that's done and still has its GPX.
+reimportDone :: Conn -> Text -> IO (Check UploadRow)
+reimportDone c uid = uploadRow c uid >>= \case
+  Just u | u.state == Done -> do
+    execute c
+      "UPDATE uploads SET state = 'queued', tries = tries + 1, retry_at = NULL, stuck = 0\
+      \ WHERE id = ? AND gpx IS NOT NULL"
+      [toField uid]
+    uploadRow c uid >>= \case
+      Just v | v.state == Queued -> pure (Right v)
+      _ -> pure (refuse "its GPX is no longer kept")
+  Just u -> pure (refuse ("it's " <> stateText u.state <> ", not done"))
+  Nothing -> pure (refuse "no such upload")
+
+-- | Drop the GPX of uploads imported longer ago than 'keepGpx': how many.
+dropOldGpx :: Conn -> UTCTime -> IO Int
+dropOldGpx c now = do
+  old <- query c "SELECT id FROM uploads WHERE state = 'done' AND gpx IS NOT NULL AND finished < ?" [toField before]
+  execute c "UPDATE uploads SET gpx = NULL WHERE state = 'done' AND gpx IS NOT NULL AND finished < ?" [toField before]
+  pure (length old)
+  where
+    -- stored text in one fixed format, so it orders as the times do
+    before = hstIso (addUTCTime (negate keepGpx) now)
+
+-- | How long an imported upload's GPX is kept: long enough for a database
+-- that lost the run to be back and the bot to have looked (dwp #123).
+keepGpx :: NominalDiffTime
+keepGpx = 30 * 86400
 
 -- | Every column but the GPX.
 selectRow :: Text

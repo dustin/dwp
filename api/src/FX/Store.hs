@@ -31,6 +31,9 @@ module FX.Store
   , retryUploads
   , retryFailed
   , retryMine
+  , keptUploads
+  , reimportUpload
+  , dropOldGpx
   , applyCommand
   , resync
   , linkedRiders
@@ -116,6 +119,13 @@ data Store :: Effect where
   -- | A device of the rider's asks for its failed upload to be tried again
   -- now, with the GPX it holds in case the server has none.
   RetryMine :: Device -> Text -> Maybe ByteString -> Store m (Check UploadRow)
+  -- | Imported uploads whose GPX is still kept, for the bot to look for
+  -- their runs (dwp #123).
+  KeptUploads :: Store m [UploadRow]
+  -- | An imported upload whose run the database lost, queued again.
+  ReimportUpload :: Text -> Store m (Check UploadRow)
+  -- | Drop the GPX of uploads imported long enough ago: how many.
+  DropOldGpx :: UTCTime -> Store m Int
   ApplyCommand :: BotCommand -> UTCTime -> Store m (Check (Value, [Change]))
   -- | Everything still open, for the bot to hear again.
   Resync :: Store m [Change]

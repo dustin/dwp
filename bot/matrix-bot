@@ -1214,6 +1214,9 @@ class Bot:
             handlers["export"] = exports.on
         self.api.handlers.update(handlers)
         self.api.start()
+        # runs the database lost since they imported (dwp #123)
+        threading.Thread(target=phone_uploads.find_lost, args=(lambda text: self.mx.notice(self.rooms[0], text),),
+                         name="find-lost", daemon=True).start()
 
     def on_device(self, msg):
         room = self.rooms[0]

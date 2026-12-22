@@ -32,6 +32,55 @@ class Work(unittest.TestCase):
         self.commands.append((kind, body))
 
 
+class FindLostTest(unittest.TestCase):
+    """Runs the database lost after their import (dwp #123)."""
+
+    def kept(self, uid, run):
+        return {"id": uid, "rider": "dustin", "name": f"{uid}.gpx", "run": run, "state": "done"}
+
+    def test_lost_records_present_and_requeues_missing(self):
+        kept = [self.kept("a", "r1"), self.kept("b", "r2"), self.kept("c", None), self.kept("d", "r4")]
+        rec, again = phone_uploads.lost(kept, recorded={"d"}, present={"r1"})
+        self.assertEqual(rec, [("a", "dustin", "r1"), ("c", "dustin", None)])
+        self.assertEqual([u["id"] for u in again], ["b"])
+
+    def test_recorded_upload_is_never_brought_back(self):
+        # deleted or replaced since: its record outlives the run
+        rec, again = phone_uploads.lost([self.kept("a", "r1")], recorded={"a"}, present=set())
+        self.assertEqual((rec, again), ([], []))
+
+    def test_record_sql(self):
+        sql = phone_uploads._record_sql([("a'b", "dustin", "r1"), ("c", "walter", None)])
+        self.assertIn("('a''b', 'dustin', 'r1'::uuid, now())", sql)
+        self.assertIn("('c', 'walter', null, now())", sql)
+        self.assertTrue(sql.startswith("insert or ignore into app_uploads"))
+
+    def test_read_only_database_queues_nothing(self):
+        with mock.patch.object(phone_uploads, "run", return_value=(False, "read-only")), \
+             mock.patch.object(phone_uploads, "_backend") as be:
+            phone_uploads.find_lost()
+        be.assert_not_called()
+
+    def test_failed_query_queues_nothing(self):
+        kept = json.dumps({"uploads": [self.kept("a", "r1")]}).encode()
+        with mock.patch.object(phone_uploads, "run", return_value=(True, "")), \
+             mock.patch.object(phone_uploads, "_backend", return_value=kept) as be, \
+             mock.patch.object(phone_uploads, "query", side_effect=RuntimeError("no table")):
+            phone_uploads.find_lost()
+        be.assert_called_once_with("uploads/kept")
+
+    def test_requeues_lost_and_says_so(self):
+        kept = json.dumps({"uploads": [self.kept("a", "r1"), self.kept("b", "r2")]}).encode()
+        said = []
+        with mock.patch.object(phone_uploads, "run", return_value=(True, "")) as rn, \
+             mock.patch.object(phone_uploads, "_backend", return_value=kept) as be, \
+             mock.patch.object(phone_uploads, "query", side_effect=[[], [{"id": "r1"}]]):
+            phone_uploads.find_lost(said.append)
+        self.assertEqual(be.call_args_list[-1], mock.call("uploads/reimport?id=b", method="POST"))
+        self.assertIn("'a', 'dustin', 'r1'::uuid", rn.call_args_list[-1].args[0][-1])
+        self.assertEqual(said, ["📱 The database lost an imported run; importing again: Dustin b.gpx"])
+
+
 class UploadsTest(Work):
     def path(self):
         return os.path.join(self.dir.name, "u.json")

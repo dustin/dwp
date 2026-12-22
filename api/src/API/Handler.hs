@@ -116,6 +116,8 @@ routes token =
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
   , (GET, "/backend/devices", bearer token >> devicesGet)
   , (POST, "/backend/uploads/retry", bearer token >> retryPost)
+  , (GET, "/backend/uploads/kept", bearer token >> keptGet)
+  , (POST, "/backend/uploads/reimport", bearer token >> reimportPost)
   , (POST, "/backend/live/replay", bearer token >> replayPost)
   ]
 
@@ -377,6 +379,22 @@ retryPost = do
   us <- orRefuse (retryFailed uid)
   lift (mapM_ (tell . UploadChanged) us)
   json (object ["uploads" .= map UploadView us])
+
+-- | Imported uploads whose GPX is still kept, as the bot hears them over
+-- MQTT: on start it looks for each one's run in the dwp database (dwp #123).
+keptGet :: Api es => Action es ()
+keptGet = do
+  us <- lift keptUploads
+  json (object ["uploads" .= us])
+
+-- | Import again an upload whose run the dwp database lost (dwp #123): the
+-- one @id@ names, queued for the bot as a new try.
+reimportPost :: Api es => Action es ()
+reimportPost = do
+  uid <- queryParamMaybe "id" >>= maybe (refuse status400 "id is the upload's") pure
+  u <- orRefuse (reimportUpload uid)
+  lift (tell (UploadChanged u))
+  json (object ["upload" .= UploadView u])
 
 devicesGet :: Api es => Action es ()
 devicesGet = do

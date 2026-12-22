@@ -235,7 +235,34 @@ spec = do
       r2 <- signedPost w secretA "/app/events" [("events", toJSONList [])]
       at ["state", "uploads", "0", "gearPending"] (jsonBody r2) `shouldBe` Just (Bool False)
       at ["state", "uploads", "0", "report", "run"] (jsonBody r2) `shouldBe` Just (String "r1")
+      -- kept after the import, in case the database loses the run (dwp #123)
+      code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 200
+
+    it "imports a done upload again when the database lost its run, and drops its GPX after 30 days" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretA "/app/uploads" upload
+      code <$> authPost w ("/backend/uploads/reimport?id=" <> TE.encodeUtf8 uploadId) `shouldReturn` 400  -- not done
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r1" :: Text)]]
+      k <- getAuth w "/backend/uploads/kept"
+      at ["uploads", "0", "id"] (jsonBody k) `shouldBe` Just (String uploadId)
+      at ["uploads", "0", "run"] (jsonBody k) `shouldBe` Just (String "r1")
+      earlier <- sentMessages w
+      r <- authPost w ("/backend/uploads/reimport?id=" <> TE.encodeUtf8 uploadId)
+      at ["upload", "state"] (jsonBody r) `shouldBe` Just (String "queued")
+      later <- sentMessages w
+      [(u.state, u.tries) | Changed _ (UploadChanged u) <- drop (length earlier) later] `shouldBe` [(Queued, 2)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
+      bot w "upload" ["upload" .= uploadId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r2" :: Text)]]
+      writeIORef w.clock (addUTCTime (29 * 86400) t0)
+      _ <- runIn w retryTick
+      code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 200
+      writeIORef w.clock (addUTCTime (31 * 86400) t0)
+      _ <- runIn w retryTick
       code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 404
+      at ["uploads"] . jsonBody <$> getAuth w "/backend/uploads/kept" `shouldReturn` Just (toJSONList ([] :: [Value]))
+      code <$> authPost w ("/backend/uploads/reimport?id=" <> TE.encodeUtf8 uploadId) `shouldReturn` 400  -- no GPX
 
     it "tries a failed upload again when its try is due, keeping the GPX for it" do
       w <- newWorld

@@ -36,11 +36,15 @@ def run(cmd, env=None, cwd=DB_DIR):
     return r.returncode == 0, r.stdout
 
 
-def query(sql):
-    """Rows of a query against the database, as dicts."""
-    r = subprocess.run(["duckdb", "--init", "quack-init.sql", "-json", "-c", "use dwp; " + sql],
-                       cwd=DWP_DB_DIR, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+def query(sql, check=False):
+    """Rows of a query against the database, as dicts. With check, a query
+    that fails raises rather than answering no rows."""
+    r = subprocess.run(["duckdb", "--init", "quack-init.sql", "-json"] + (["-bail"] if check else [])
+                       + ["-c", "use dwp; " + sql],
+                       cwd=DWP_DB_DIR, stdout=subprocess.PIPE, stderr=subprocess.PIPE if check else subprocess.DEVNULL,
                        text=True)
+    if check and r.returncode != 0:
+        raise RuntimeError(f"query failed: {tail(r.stderr or r.stdout, 3)}")
     # The init file's statements print their own result sets first; the
     # query's rows are the last JSON array.
     dec, i, rows = json.JSONDecoder(), 0, []

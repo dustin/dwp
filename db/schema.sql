@@ -515,6 +515,21 @@ CREATE TABLE run_events(
   score INTEGER    -- rate: 0-10
 );
 
+-- App uploads (dwp-api's /app/uploads) this database has imported, one row
+-- per upload, written by the bot as each one imports (bot/phone_uploads.py).
+-- dwp-api keeps an imported upload's GPX for 30 days, and the bot, when it
+-- starts, imports again any of those with no row here: the database lost
+-- it, by moving between pitrick and the standby or by an older copy taking
+-- over (dwp #123). A row outlives its run: one deleted, split or replaced
+-- since stays gone. dwid is the run the import made (null if the bot couldn't
+-- tell).
+CREATE TABLE app_uploads(
+  upload VARCHAR PRIMARY KEY,  -- dwp-api's upload id (the app's UUID)
+  rider VARCHAR,
+  dwid UUID,
+  imported_at TIMESTAMP WITH TIME ZONE
+);
+
 -- The apps' devices as dwp-api knows them, replaced on each
 -- db/run-events-sync: the rider a device is linked to (the bot's !link; a
 -- rider's devices count once), a name it claimed and is waiting on, and

@@ -83,7 +83,9 @@ passes `/backend`. Only for data too big or too bulky for MQTT messages.
 | Route | Caller | Returns |
 |-------|--------|---------|
 | `GET /backend/sync?events=N&health=M&limit=L` | `db/run-events-sync` on pitrick | `{events, workouts, devices, crews, members, limit}`: up to `limit` events after id N and workouts' health extras after seq M, oldest first, plus every device something was said about, every crew and every crew membership (small, sent whole). Ask again from the last id and seq until both lists are short |
-| `GET /backend/uploads/<id>/gpx` | bot import | the GPX file |
+| `GET /backend/uploads/<id>/gpx` | bot import | the GPX file (kept 30 days after the import) |
+| `GET /backend/uploads/kept` | bot start | `{uploads: [...]}`: imported uploads whose GPX is still kept, oldest first, as the MQTT `upload` message has them (`run` the one it became); copies settled `sameAs` another are left out (dwp #123) |
+| `POST /backend/uploads/reimport?id=<uuid>` | bot start | `{upload}`: a done upload whose run the dwp database lost, queued again with `tries` one greater, so the bot imports it again (dwp #123). 400 unless it's done with its GPX kept |
 | `GET /backend/devices?days=N` | bot `!people` | `{devices: [...]}`, devices with events or changes in the last N days |
 | `POST /backend/live/replay` | `dwp-live-replay` | `{last}`; replay batches into the live feed |
 | `POST /backend/uploads/retry[?id=<uuid>]` | a person | `{uploads: [...]}`: failed uploads with no try coming, queued again for the bot — the one `id` names, or all of them. For asking after a fix of ours, once the schedule has run out or never applied (dwp #84). 400 when none is waiting |
@@ -143,9 +145,19 @@ again): done with the same run, `report.sameAs` naming the copy. At startup,
 failures from before retries are settled by a copy of the same name that
 imported, or else given one more try.
 
+An imported upload keeps its GPX for 30 days (dwp #123): the dwp database can
+lose a run when it moves between pitrick and the standby, or when a copy older
+than the import takes over. When the bot starts it asks for `GET
+/backend/uploads/kept` and looks for each upload in the database's
+`app_uploads`; one that isn't there is recorded if its run is, and otherwise
+queued again with `POST /backend/uploads/reimport`. A run deleted, split or
+replaced since its import keeps its `app_uploads` row, so it isn't brought
+back.
+
 The bot's only HTTP left is on demand, never polling: `GET
-/backend/uploads/<id>/gpx` for an import, and `GET /backend/devices` for
-`!people`.
+/backend/uploads/<id>/gpx` for an import, `GET /backend/devices` for
+`!people`, and, once at start, `GET /backend/uploads/kept` with `POST
+/backend/uploads/reimport` for runs the database lost.
 
 ## Inside dwp-api, no route
 

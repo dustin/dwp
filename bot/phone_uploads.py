@@ -16,6 +16,13 @@ again once it's fixed. A file that can't be imported at all is said to be
 (dwp-api stops trying it), and one that's run out of tries is announced
 once, for a person to look at.
 
+The dwp database can lose a run after its import (dwp #123): it moves
+between pitrick and the standby, or a copy older than the import takes
+over. dwp-api keeps an imported upload's GPX for 30 days, and each import
+is recorded in the database's app_uploads; when the bot starts it imports
+again every kept upload the database has no record of and no run for
+(find_lost).
+
 Needs DWP_API_TOKEN_FILE for the GPX fetch, like app_people.py.
 """
 
@@ -23,10 +30,11 @@ import json
 import os
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from app_people import API, Trouble
-from common import DWP_DB_DIR, achievements, escape, latest, log, run, runs, sql_str, summary, tail
+from common import DWP_DB_DIR, achievements, escape, latest, log, query, run, runs, sql_str, summary, tail
 from importing import SYNC_LOCK, add_run_cmd, foil_lookup_failed, publish_timed, unspecified
 from run_edits import gear_sql, resolve_gear
 
@@ -50,14 +58,96 @@ def enabled():
     return bool(os.environ.get("DWP_API_TOKEN_FILE"))
 
 
-def _gpx(uid):
+def _backend(path, method="GET"):
     token = open(os.environ["DWP_API_TOKEN_FILE"]).read().strip()
-    req = urllib.request.Request(f"{API}/backend/uploads/{uid}/gpx", headers={"Authorization": f"Bearer {token}"})
+    req = urllib.request.Request(f"{API}/backend/{path}", method=method,
+                                 headers={"Authorization": f"Bearer {token}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return r.read()
+
+
+def _gpx(uid):
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.read()
+        return _backend(f"uploads/{uid}/gpx")
     except (urllib.error.URLError, OSError) as e:
         raise Trouble(f"can't fetch the GPX: {e}") from e
+
+
+def _record_sql(rows):
+    """SQL recording imports in app_uploads: rows of (upload, rider, dwid or None)."""
+    vals = ", ".join(f"({sql_str(u)}, {sql_str(r)}, {sql_str(d) + '::uuid' if d else 'null'}, now())"
+                     for u, r, d in rows)
+    return f"insert or ignore into app_uploads(upload, rider, dwid, imported_at) values {vals};"
+
+
+def record(rows):
+    """Note in the database that these uploads imported (dwp #123), so a
+    run deleted or replaced later isn't taken for one the database lost.
+    A failure is only logged: at worst the run is imported again."""
+    if not rows:
+        return True
+    ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c", f"use dwp; {_record_sql(rows)}"],
+                  cwd=DWP_DB_DIR)
+    if not ok:
+        log(f"phone uploads: couldn't record {len(rows)} import(s) in app_uploads: {tail(out, 3)}")
+    return ok
+
+
+def lost(kept, recorded, present):
+    """Of the kept uploads (dwp-api's, imported, GPX still there): those to
+    record, since their run is in the database but no record of them is
+    (imported before app_uploads, or the record failed), and those the
+    database lost, to import again. An upload whose import couldn't tell
+    its run is recorded: there's no telling it's gone."""
+    to_record, again = [], []
+    for u in kept:
+        if u["id"] in recorded:
+            continue
+        if u.get("run") is None or u["run"] in present:
+            to_record.append((u["id"], u["rider"], u.get("run")))
+        else:
+            again.append(u)
+    return to_record, again
+
+
+def find_lost(say=None):
+    """Once, as the bot starts: import again the app uploads the database
+    lost (dwp #123). Only with a database we can write to: a read-only one
+    (the standby holds it) is behind, and would take every run since for
+    lost. Any doubt -- a query that fails, dwp-api away -- and nothing is
+    queued."""
+    try:
+        ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
+                       "use dwp; delete from app_uploads where false;"], cwd=DWP_DB_DIR)
+        if not ok:
+            log(f"phone uploads: not looking for lost runs, the database isn't writable: {tail(out, 3)}")
+            return
+        kept = json.loads(_backend("uploads/kept"))["uploads"]
+        if not kept:
+            return
+        ids = ", ".join(sql_str(u["id"]) for u in kept)
+        recorded = {r["upload"] for r in query(f"select upload from app_uploads where upload in ({ids})", check=True)}
+        runs_ = [u["run"] for u in kept if u.get("run")]
+        present = {r["id"] for r in query(
+            "select id::varchar as id from dwlist where id::varchar in ("
+            + ", ".join(sql_str(d) for d in runs_) + ")", check=True)} if runs_ else set()
+    except Exception as e:  # dwp-api away, a query failed: look again next start
+        log(f"phone uploads: couldn't look for lost runs: {e!r}")
+        return
+    to_record, again = lost(kept, recorded, present)
+    record(to_record)
+    queued = []
+    for u in again:
+        try:
+            _backend(f"uploads/reimport?id={urllib.parse.quote(u['id'])}", method="POST")
+            queued.append(u)
+        except (urllib.error.URLError, OSError) as e:
+            log(f"phone upload {u['id']}: couldn't queue it again: {e}")
+    if queued:
+        log(f"phone uploads: importing again {len(queued)} the database lost: " + ", ".join(u["id"] for u in queued))
+        if say:
+            say("📱 The database lost " + (f"{len(queued)} imported runs" if len(queued) > 1 else "an imported run")
+                + "; importing again: " + ", ".join(f"{u['rider'].title()} {u['name']}" for u in queued))
 
 
 def import_upload(u, tmp):
@@ -82,6 +172,7 @@ def import_upload(u, tmp):
         return "failed", {"why": why.split("Error: ")[-1].strip() if why else tail(out, 3),
                           "final": hopeless(out)}, None
     r = latest(rider, new.pop()) if len(new) == 1 else None
+    record([(u["id"], rider, r["id"] if r else None)])
     if not r:
         return "done", {"text": "Imported, but I couldn't tell which run it is."}, None
     text, html = summary(r, rider)
