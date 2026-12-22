@@ -11,7 +11,8 @@ module API.Handler
   , readCapped
   ) where
 
-import           API.Bus                   (Change (..), changeMessage)
+import           API.Bus                   (ApiMessage (TrimMsg),
+                                            Change (..), changeMessage)
 import           API.Check                 (Check, asList, asNumber, asObject,
                                             asText, field, isTrue)
 import           API.Counts                (spotCounts)
@@ -24,6 +25,8 @@ import qualified API.Exports               as Exports
 import           API.Health                (parseWorkouts)
 import qualified API.Limit                 as Limit
 import qualified API.Health                as Health
+import           API.Trims                 (TrimRequest (..), parseTrim)
+import qualified API.Trims                 as Trims
 import           API.Live                  (Destination (..), LiveBatch (..),
                                             LivePoint (..), Replay (..),
                                             Setting (..), noExtras, parseLive,
@@ -111,6 +114,7 @@ routes token =
   , (POST, "/app/crews/flags", crewFlagsPost)
   , (POST, "/app/exports", exportsPost)
   , (POST, "/app/health-extras", healthPost)
+  , (POST, "/app/trim", trimPost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
@@ -318,6 +322,16 @@ exportsPost = do
   e <- orRefuse (requestExport who (if truthy (field "token" o) then Just <$> pushTarget o else Right Nothing) t)
   lift (tell (ExportChanged e))
   withState who ["export" .= ExportView (timestamp t) e]
+
+-- | Undo a run's trim, or trim it again on land (dwp #142): the bot does it.
+trimPost :: Api es => Action es ()
+trimPost = do
+  (who, o) <- signed Trims.maxBody withKey
+  (run, action) <- checked (parseTrim o)
+  rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
+  t <- lift now
+  lift (send (`TrimMsg` TrimRequest {rider, run, action, device = who, requested = timestamp t}))
+  withState who ["trim" .= object ["run" .= run, "action" .= action]]
 
 healthPost :: Api es => Action es ()
 healthPost = do

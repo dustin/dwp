@@ -18,6 +18,7 @@ module API.Bus
 import           API.Check            (Check)
 import           API.Events           (DeviceRow)
 import           API.Exports          (ExportRow)
+import           API.Trims            (TrimRequest)
 import           API.Types            (Refusal (..))
 import           API.Uploads          (UploadRow)
 import           Data.Aeson           (Object, ToJSON (..), Value (..), object,
@@ -44,6 +45,7 @@ data Change
 data ApiMessage
   = Changed MsgId Change
   | LiveMsg MsgId LiveFacts -- ^ a run started, ended, said something or went quiet
+  | TrimMsg MsgId TrimRequest -- ^ a rider wants a run's trim undone or redone (dwp #142)
   | Result MsgId (Maybe Value) (Check Value) -- ^ the command's id, as it sent it
 
 -- | The topic's last level.
@@ -53,6 +55,7 @@ apiKind = \case
   Changed _ (UploadChanged _) -> "upload"
   Changed _ (ExportChanged _) -> "export"
   LiveMsg {} -> "live"
+  TrimMsg {} -> "trim"
   Result {} -> "result"
 
 changeMessage :: Change -> MsgId -> ApiMessage
@@ -66,6 +69,7 @@ instance ToJSON ApiMessage where
     LiveMsg i f -> case toJSON f of
       Object o -> Object (KM.insert "id" (toJSON i) o)
       v        -> v
+    TrimMsg i t -> object ["id" .= i, "trim" .= t]
     Result i re (Left (Refusal why)) -> object ["id" .= i, "re" .= re, "ok" .= False, "why" .= why]
     Result i re (Right v) -> object ["id" .= i, "re" .= re, "ok" .= True, "value" .= v]
 

@@ -446,6 +446,22 @@ spec = do
       r3 <- signedPost w secretA "/app/events" [("events", toJSONList [])]
       (at ["state", "export", "state"] (jsonBody r3), at ["state", "export", "url"] (jsonBody r3)) `shouldBe` (Just (String "expired"), Just Null)
 
+    it "hands a trim request to the bot for the device's rider (dwp #142)" do
+      w <- newWorld
+      let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text
+      r0 <- signedPost w secretA "/app/trim" [("run", String run), ("action", "undo")]
+      at ["error"] (jsonBody r0) `shouldBe` Just (String "this device isn't linked to a rider yet")
+      link w secretA
+      bad <- signedPost w secretA "/app/trim" [("run", String run), ("action", "cut")]
+      at ["error"] (jsonBody bad) `shouldBe` Just (String "action is undo or auto")
+      badRun <- signedPost w secretA "/app/trim" [("run", "../x"), ("action", "auto")]
+      at ["error"] (jsonBody badRun) `shouldBe` Just (String "run is a run's id")
+      r <- signedPost w secretA "/app/trim" [("run", String run), ("action", "auto")]
+      at ["trim", "action"] (jsonBody r) `shouldBe` Just (String "auto")
+      trims <- filter ((== "trim") . apiKind) <$> sentMessages w
+      map (at ["trim", "run"] . toJSON) trims `shouldBe` [Just (String (T.toLower run))]
+      map (at ["trim", "action"] . toJSON) trims `shouldBe` [Just (String "auto")]
+
     it "stores health extras once, and the sync reads them after a seq" do
       w <- newWorld
       link w secretA

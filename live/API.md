@@ -68,6 +68,7 @@ state: {
 | `POST /app/crews` | `{key}` | `crews`: the crews the device's rider is in, then the two that cover everyone, each `{id, name, riders, virtual, going, started, ended, messages}`. A device that isn't linked to a rider isn't refused — the two virtual crews are its own switches and have no roster, so there is nothing about a rider to withhold; it gets just those two | disk |
 | `POST /app/crews/flags` *linked* | `{key, crew (UUID), going, started, ended, messages}`; all four, so a body that meant to turn one off doesn't turn the rest off with it. Refused `not in that crew` for a crew the rider isn't in — a crew is made by hand, and a device may only say what it already agreed to | `crews`, as above | disk |
 | `POST /app/exports` *linked* | `{key, platform?, app?, token?}` | `{export}` | disk |
+| `POST /app/trim` *linked* | `{key, run (the run's id), action: undo \| auto}` (dwp #142) | `{trim: {run, action}}`; the bot does it, and the run's run.json shows it | outbox |
 | `POST /app/health-extras` *linked* | `{key, workouts: [{id, start, end, source, extras}]}` (see `api/src/API/Health.hs`; extras may carry activity, events [{t, type}] and hr_gaps [[from, to]] to explain recording gaps) | `{stored}` | disk |
 
 Run keys are `YYYY-MM-DD/<spot>/HH` (HST day, spot, start hour). The server
@@ -112,6 +113,7 @@ uploads not done, with gear pending or stuck, exports not finished). Shapes are 
 | `device` | `{id, device: {device, claim, claimed, rider, refused, why, hidden, note, n, last, via, model, os, ver, ip, ...}}` | posts a new claim in the main room, saying what the device is and where it came from; edits it once linked, refused or expired |
 | `upload` | `{id, upload: {id, device, rider, name, foil, board, state, taken, report, seq, done, run, tries, stuck}}` | queued: takes it (`importing`), fetches the GPX, imports, reports `done`/`failed`. done with `seq > done`: puts the new gear on the run. queued with `tries` newer than the one just reported: it's a try again; an older `tries` is a resend to ignore |
 | `export` | `{id, export: {id, rider, state, requested, taken}}` | queued: takes it (`building`), builds, reports |
+| `trim` | `{id, trim: {rider, run, action, device, requested}}` | if the run is the rider's: `undo` keeps the whole run (as `!trim undo`), `auto` trims again where it starts or ends on land (as `!trim auto`); then republishes. Not resent: the outbox holds it until the broker has it |
 | `live` | `{id, event: started|ended|quiet|message, session, rider, spot, started, last, ended, km, replay, message?}` | posts to rooms with live on |
 | `result` | `{id, re, ok, why?, value?}` | answers the admin who sent command `re` |
 
