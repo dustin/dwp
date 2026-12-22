@@ -160,7 +160,7 @@ struct RunPageView: View {
 
 // MARK: - Pieces
 
-private struct Heading: View {
+struct Heading: View {
     let text: String
     init(_ text: String) { self.text = text }
 
@@ -169,7 +169,7 @@ private struct Heading: View {
     }
 }
 
-private struct Fact: View {
+struct Fact: View {
     let label: String
     let value: String
 
@@ -208,6 +208,14 @@ private struct AtAGlance: View {
         if let w = RunText.wind(run) { cards.append(("Wind", w)) }
         return cards
     }
+
+    var body: some View { GlanceGrid(cards: cards) }
+}
+
+/// Label-over-value cards, three to a row: a run's at a glance, a live
+/// session's numbers.
+struct GlanceGrid: View {
+    let cards: [(String, String)]
 
     var body: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {

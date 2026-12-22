@@ -8,8 +8,8 @@ import SwiftUI
 /// color, broken where the device had no fix, a dot with their name at the
 /// head (faded after a minute without signal), and a card each with speed,
 /// max of the last 5 min, heart rate, distance and time out, and how far
-/// and which way they are from you. Tap a card to go to the rider; the
-/// arrow opens the big arrow page. Your own position comes from the phone
+/// and which way they are from you. Tap a card for that rider's live
+/// session page (LiveRun.swift, #104); the arrow opens the big arrow page. Your own position comes from the phone
 /// and never leaves it. Polling and the trails are WhosOut's.
 ///
 /// Hold a card to watch that rider: the map then shows only the riders
@@ -30,6 +30,8 @@ struct LiveMapView: View {
     /// In the Live tab: Record instead of Done. Nil in a sheet (the run screen's Out now).
     var record: RecordButton? = nil
     @State private var focused = false
+    /// A rider whose live session page is open (a tapped card).
+    @State private var openRun: String?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
@@ -101,6 +103,7 @@ struct LiveMapView: View {
             }
         }
         .navigationDestination(for: String.self) { PhoneRiderView(rider: $0) }
+        .navigationDestination(item: $openRun) { LiveRunView(rider: $0) }
         .onAppear(perform: center)
         .onChange(of: out.trails.asOf) { _, _ in center() }
     }
@@ -253,12 +256,7 @@ struct LiveMapView: View {
                                                           lineWidth: watched || t.message?.urgent == true ? 2 : 0))
         .contentShape(Rectangle())
         .onLongPressGesture { toggle(t.rider) }
-        .onTapGesture {
-            withAnimation {
-                camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: st.last.lat, longitude: st.last.lon),
-                                           distance: 4000))
-            }
-        }
+        .onTapGesture { openRun = t.rider }
     }
 
     private func escortCard(_ e: LiveTrails.EscortTrail, now: Double) -> some View {

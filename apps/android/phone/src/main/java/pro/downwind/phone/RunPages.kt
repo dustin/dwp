@@ -382,12 +382,12 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
 }
 
 @Composable
-private fun Heading(text: String) {
+internal fun Heading(text: String) {
     Text(text.uppercase(), color = Secondary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
 }
 
 @Composable
-private fun Fact(label: String, value: String) {
+internal fun Fact(label: String, value: String) {
     Row(Modifier.fillMaxWidth()) {
         Text(label, Modifier.weight(1f))
         Text(value, color = Secondary)
@@ -414,6 +414,12 @@ private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<Trac
         run.maxDistanceFromLand?.let { add("From land" to RunText.km(it)) }
         RunText.wind(run)?.let { add("Wind" to it) }
     }
+    GlanceGrid(cards)
+}
+
+/** Label-over-value cards, three to a row: a run's at a glance, a live session's numbers. */
+@Composable
+internal fun GlanceGrid(cards: List<Pair<String, String>>) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         cards.chunked(3).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

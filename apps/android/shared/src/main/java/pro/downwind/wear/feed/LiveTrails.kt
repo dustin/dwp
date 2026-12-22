@@ -42,6 +42,8 @@ data class LiveTrails(
         val foil: String? = null,
         val destination: Destination? = null,
         val eta: LiveFeed.Eta? = null,
+        /** Their latest quick message from the run. */
+        val message: LiveMessage? = null,
         /** Oldest first, one per t. */
         val points: List<OutRider.Pt> = emptyList(),
     ) {
@@ -72,6 +74,30 @@ data class LiveTrails(
             var d = 0.0
             for (k in j + 1..i) d += Geo.meters(points[k - 1].lat, points[k - 1].lon, points[k].lat, points[k].lon)
             return d / dt
+        }
+
+        /** Speed (m/s) through the run so far, averaged over [step] seconds: the live run page's chart. GPS jumps (over 60 m/s) are left out. */
+        fun speedSeries(step: Double = 10.0): List<Pair<Double, Double>> {
+            val first = points.firstOrNull() ?: return emptyList()
+            val out = ArrayList<Pair<Double, Double>>()
+            var bucket = -1.0
+            var sum = 0.0
+            var n = 0
+            for (i in points.indices) {
+                val v = speedAt(i) ?: continue
+                if (v > 60) continue
+                val b = kotlin.math.floor((points[i].t - first.t) / step)
+                if (b != bucket) {
+                    if (n > 0) out += (first.t + bucket * step) to sum / n
+                    bucket = b
+                    sum = 0.0
+                    n = 0
+                }
+                sum += v
+                n++
+            }
+            if (n > 0) out += (first.t + bucket * step) to sum / n
+            return out
         }
 
         /** Ended or gone quiet (#59). */
@@ -161,7 +187,7 @@ data class LiveTrails(
                 isReplay = s.replay != null,
                 replayOf = s.replay?.let { it.started ?: 0.0 },
                 state = s.state ?: if (s.ended != null) "ended" else "live",
-                foil = s.foil, destination = s.destination, eta = s.eta,
+                foil = s.foil, destination = s.destination, eta = s.eta, message = s.message,
                 points = byT.values.sortedBy { it.t },
             )
         }

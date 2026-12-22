@@ -86,8 +86,10 @@ import kotlin.math.roundToInt
 // rider's whole trail in their color, broken where the device had no fix,
 // a dot at the head (faded after a minute without signal), and a card each
 // with speed, max of the last 5 min, heart rate, distance and time out,
-// and how far and which way they are from you. Tap a card to go to the
-// rider; the arrow opens the big arrow page. Your own position comes from
+// and how far and which way they are from you. Tap a card for that
+// rider's live session page (LiveRun.kt, #104; while recording it
+// centers the map on them); the arrow opens the big
+// arrow page. Your own position comes from
 // the phone and never leaves it. Polling and the trails are OutNow's
 // (apps/android/shared), the data LiveTrails.kt.
 //
@@ -226,7 +228,7 @@ internal fun emojiBitmap(emoji: String, px: Int): android.graphics.Bitmap {
 }
 
 @Composable
-fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: String) -> Unit) {
+fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = null, openRider: (rider: String, session: String) -> Unit) {
     val context = LocalContext.current
     val out by OutNow.ui.collectAsState()
     var tick by remember { mutableDoubleStateOf(System.currentTimeMillis() / 1000.0) }
@@ -298,7 +300,7 @@ fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: Str
                 }
             }
         }
-        Panel(trails, escorts, now, me, out.failing, out.polledAt, out.heading, openRider) { lat, lon ->
+        Panel(trails, escorts, now, me, out.failing, out.polledAt, out.heading, openRun, openRider) { lat, lon ->
             map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), 14.0))
         }
     }
@@ -399,6 +401,7 @@ private fun Panel(
     failing: Boolean,
     polledAt: Long?,
     heading: Double?,
+    openRun: ((rider: String) -> Unit)?,
     openRider: (rider: String, session: String) -> Unit,
     goTo: (Double, Double) -> Unit,
 ) {
@@ -424,7 +427,7 @@ private fun Panel(
             }
             items(trails, key = { "${it.rider}/${it.session}" }) { t -> // a replay can sit beside the same rider's real run
                 val st = t.stats(now) ?: return@items
-                RiderCard(t, st, me, heading, openRider, goTo)
+                RiderCard(t, st, me, heading, openRun, openRider, goTo)
             }
             if (escorts.isNotEmpty()) {
                 item { Text("ESCORTS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.padding(top = 4.dp)) }
@@ -440,13 +443,14 @@ private fun RiderCard(
     st: LiveTrails.Stats,
     me: Pair<Double, Double>?,
     heading: Double?,
+    openRun: ((rider: String) -> Unit)?,
     openRider: (rider: String, session: String) -> Unit,
     goTo: (Double, Double) -> Unit,
 ) {
     val color = RiderColor.of(t.rider)
     val bearing = me?.let { Geo.bearing(it.first, it.second, st.last.lat, st.last.lon) }
     Row(
-        Modifier.fillMaxWidth().background(Card, RoundedCornerShape(8.dp)).clickable { goTo(st.last.lat, st.last.lon) }.padding(8.dp),
+        Modifier.fillMaxWidth().background(Card, RoundedCornerShape(8.dp)).clickable { if (openRun != null) openRun(t.rider) else goTo(st.last.lat, st.last.lon) }.padding(8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -72,6 +72,25 @@ public struct LiveTrails: Codable, Sendable {
             return d / dt
         }
 
+        /// Speed (m/s) through the run so far, averaged over `step` seconds:
+        /// the live run page's chart. GPS jumps (over 60 m/s) are left out.
+        public func speedSeries(step: Double = 10) -> [(t: Double, v: Double)] {
+            guard let first = points.first else { return [] }
+            var out: [(t: Double, v: Double)] = []
+            var bucket = -1.0, sum = 0.0, n = 0
+            for i in points.indices {
+                guard let v = speed(at: i), v <= 60 else { continue }
+                let b = ((points[i].t - first.t) / step).rounded(.down)
+                if b != bucket {
+                    if n > 0 { out.append((first.t + bucket * step, sum / Double(n))) }
+                    bucket = b; sum = 0; n = 0
+                }
+                sum += v; n += 1
+            }
+            if n > 0 { out.append((first.t + bucket * step, sum / Double(n))) }
+            return out
+        }
+
         /// Ended or gone quiet (#59).
         public var finished: Bool { (state ?? (ended != nil ? "ended" : "live")) != "live" }
 

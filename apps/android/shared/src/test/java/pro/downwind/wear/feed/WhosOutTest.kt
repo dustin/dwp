@@ -161,4 +161,28 @@ class WhosOutTest {
         assertEquals(2, t.escortsShown.first().points.size)
         assertTrue(t.take(LiveFeed(1010.0, emptyList(), emptyList()), full = false).escortsShown.isEmpty())
     }
+
+    @Test
+    fun speedSeriesAveragesAndDropsJumps() {
+        val t = LiveTrails.Trail(
+            "walter", "S",
+            points = listOf(
+                OutRider.Pt(100.0, 20.9, -156.4, 4.0, null),
+                OutRider.Pt(105.0, 20.9, -156.4, 6.0, null),
+                OutRider.Pt(111.0, 20.9, -156.4, 8.0, null),
+                OutRider.Pt(115.0, 20.9, -156.4, 90.0, null),
+            ),
+        )
+        assertEquals(listOf(100.0 to 5.0, 110.0 to 8.0), t.speedSeries(10.0))
+    }
+
+    @Test
+    fun latestMessageKept() {
+        val json = """
+        {"now": 1000, "riders": [{"rider": "jeff", "session": "S1", "started": 400, "points": [[990, 20.9, -156.45, 7.2, 152]],
+          "message": {"id": "m1", "t": 980, "text": "Going to be a while", "urgent": false}}]}
+        """
+        val t = LiveTrails().take(recJson.decodeFromString(LiveFeed.serializer(), json), full = true)
+        assertEquals("Going to be a while", t.shown.first().message?.text)
+    }
 }

@@ -180,6 +180,21 @@ final class LiveTrailsTests: XCTestCase {
 }
 
 extension LiveTrailsTests {
+    func testSpeedSeriesAveragesAndDropsJumps() {
+        var t = LiveTrails.Trail(rider: "walter", session: "S", isReplay: false)
+        t.points = [
+            .init(t: 100, lat: 20.9, lon: -156.4, spd: 4, hr: nil),
+            .init(t: 105, lat: 20.9, lon: -156.4, spd: 6, hr: nil),
+            .init(t: 111, lat: 20.9, lon: -156.4, spd: 8, hr: nil),
+            .init(t: 115, lat: 20.9, lon: -156.4, spd: 90, hr: nil),
+        ]
+        let s = t.speedSeries(step: 10)
+        XCTAssertEqual(s.map { $0.t }, [100, 110])
+        XCTAssertEqual(s.map { $0.v }, [5, 8])
+    }
+}
+
+extension LiveTrailsTests {
     func testPlaceAlongTheCoast() {
         let kaa = Beach(name: "Ka'a", region: "Maui North Shore", lat: 20.89891, lon: -156.44946)
         let harbor = Beach(name: "Kahului Harbor", region: "Maui North Shore", lat: 20.89897, lon: -156.47459)

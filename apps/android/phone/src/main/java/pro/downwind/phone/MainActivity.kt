@@ -95,6 +95,9 @@ sealed interface Screen {
     /** A run's page and its map full screen (dwp #104). */
     data class Run(val id: String) : Screen
     data class RunMap(val id: String) : Screen
+    /** A rider's live session and its map full screen (dwp #104). */
+    data class LiveRun(val rider: String) : Screen
+    data class LiveRunMap(val rider: String) : Screen
     /** What one crew says. */
     data class Crew(val id: String) : Screen
 }
@@ -266,8 +269,14 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     }
                     Screen.Start -> Framed("Record a run", back) { StartRunScreen { stack.clear() } }
                     is Screen.Buoy -> Framed(ui.buoys?.buoy(top.site)?.label ?: "Buoy", back) { BuoyScreen(top.site) }
-                    Screen.Live -> Framed("Live", back) { LiveMapScreen { r, s -> stack.add(Screen.Rider(r, s)) } }
-                    is Screen.LiveOn -> Framed("Live", back) { LiveMapScreen(focus = top.rider) { r, s -> stack.add(Screen.Rider(r, s)) } }
+                    Screen.Live -> Framed("Live", back) { LiveMapScreen(openRun = { stack.add(Screen.LiveRun(it)) }) { r, s -> stack.add(Screen.Rider(r, s)) } }
+                    is Screen.LiveOn -> Framed("Live", back) {
+                        LiveMapScreen(focus = top.rider, openRun = { stack.add(Screen.LiveRun(it)) }) { r, s -> stack.add(Screen.Rider(r, s)) }
+                    }
+                    is Screen.LiveRun -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) {
+                        LiveRunScreen(top.rider) { stack.add(Screen.LiveRunMap(top.rider)) }
+                    }
+                    is Screen.LiveRunMap -> LiveRunMapScreen(top.rider, back)
                     is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider, top.session) }
                     is Screen.Run -> Framed("Run", back) { RunPageScreen(top.id) { stack.add(Screen.RunMap(top.id)) } }
                     is Screen.RunMap -> RunMapScreen(top.id, back)
@@ -316,7 +325,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (tab) {
                 Tab.CONDITIONS -> Home(ui, open)
-                Tab.LIVE -> LiveMapScreen { r, s -> open(Screen.Rider(r, s)) }
+                Tab.LIVE -> LiveMapScreen(openRun = { open(Screen.LiveRun(it)) }) { r, s -> open(Screen.Rider(r, s)) }
                 Tab.RUNS -> RunsTab(linkedRider(log.account)) { open(Screen.Run(it)) }
                 Tab.YOU -> YouScreen(
                     open = { open(Screen.Detail(it)) }, editScreen = { open(Screen.Editor) },

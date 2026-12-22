@@ -40,6 +40,8 @@ data class LiveFeed(
         val board: String? = null,
         val destination: Destination? = null,
         val eta: Eta? = null,
+        /** The rider's latest quick message from the run, or null. */
+        val message: LiveMessage? = null,
     ) {
         val finished: Boolean get() = (state ?: if (ended != null) "ended" else "live") != "live"
     }
@@ -368,3 +370,7 @@ object Geo {
         if (m < 1000) "${(m / 10).roundToInt() * 10}" to "m"
         else String.format(Locale.US, if (m < 10_000) "%.1f" else "%.0f", m / 1000) to "km"
 }
+
+/** A quick message sent from a live run (live/app_live.py), a rider's latest in GET /public/live. t is epoch seconds. Mirrors LiveMessage in Recording.swift. */
+@Serializable
+data class LiveMessage(val id: String = "", val t: Double, val text: String, val urgent: Boolean = false)
