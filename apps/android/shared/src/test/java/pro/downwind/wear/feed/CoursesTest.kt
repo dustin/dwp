@@ -25,6 +25,17 @@ class CoursesTest {
     }
 
     @Test
+    fun graphAxisAndTrend() {
+        val c = Courses.from(listOf(2092.0, 2674.0, 9000.0).mapIndexed { i, s -> run("r$i", i.toDouble(), "Maliko", "Kahului Harbor", s) })[0]
+        assertEquals(Course.Axis(1800.0, 3600.0, 600.0), c.axis)
+        assertEquals(0, c.rollingMedian.size)
+        val t = Courses.from((1..10).map { run("t$it", it.toDouble(), "A", "B", it * 100.0) })[0]
+        assertEquals(listOf("t8", "t9", "t10"), t.rollingMedian.map { it.first.id })
+        assertEquals(listOf(450.0, 500.0, 550.0), t.rollingMedian.map { it.second })
+        assertEquals(60.0, t.axis.step, 0.0)
+    }
+
+    @Test
     fun courseStartAndLines() {
         val r = RunList.fromCsv("id,ts,start_beach,end_beach,course_sec,course_start\nx,1,Maliko,Kahului Harbor,2400,2026-12-15 13:40:00-10\n")[0]
         assertEquals(1797378000.0, r.courseStart!!, 0.0)

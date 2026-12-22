@@ -1,3 +1,4 @@
+import Charts
 import DwpFeed
 import SwiftUI
 
@@ -351,11 +352,13 @@ struct CoursesSection: View {
     }
 }
 
-/// One course: best, median and count, a bar a run oldest to newest
-/// (taller is faster), and its runs fastest first.
+/// One course: best, median and count, a graph of every run by date, and
+/// its runs fastest first.
 struct CourseView: View {
     @ObservedObject private var store = RiderRuns.shared
     let name: String
+    /// The run picked on the graph (the best until one is tapped).
+    @State private var picked: String?
 
     var body: some View {
         if let c = Courses.from(store.runs).first(where: { $0.name == name }) {
@@ -363,7 +366,7 @@ struct CourseView: View {
                 Section {
                     GlanceGrid(cards: [("Best", RunText.duration(c.best)), ("Median", RunText.duration(c.median)),
                                        ("Runs", "\(c.runs.count)")])
-                    if c.runs.count > 1 { bars(c) }
+                    if c.runs.count > 1 { graph(c) }
                 }
                 Section("Fastest") {
                     ForEach(Array(c.runs.enumerated()), id: \.element.id) { i, r in
@@ -389,22 +392,79 @@ struct CourseView: View {
         }
     }
 
-    /// Oldest to newest, the fastest highlighted; the slowest still shows.
-    private func bars(_ c: Course) -> some View {
-        let runs = c.runs.sorted { $0.start < $1.start }
-        let secs = runs.compactMap(\.courseSec)
-        let lo = secs.min() ?? 0, hi = secs.max() ?? 1
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .bottom, spacing: 2) {
+    /// A dot a run by date, lower is faster, on an axis from just under the
+    /// best (Course.axis); slower runs sit on its top edge as triangles. The
+    /// line is the median of the last 15 runs. Tapping picks the nearest run
+    /// for the row below, which opens it. Two rows, so tapping the graph
+    /// doesn't follow the link.
+    @ViewBuilder private func graph(_ c: Course) -> some View {
+        let runs = c.byDate.filter { $0.courseSec != nil }
+        let ax = c.axis
+        let best = c.runs.first?.id
+        let pick = runs.first { $0.id == (picked ?? best) } ?? c.runs[0]
+        let over = runs.contains { ($0.courseSec ?? 0) > ax.hi }
+        let y: (Double) -> Double = { min($0, ax.hi) / 60 }
+        VStack(alignment: .leading, spacing: 6) {
+            Chart {
                 ForEach(runs) { r in
-                    let s = r.courseSec ?? hi
-                    RoundedRectangle(cornerRadius: 2)
-                        .fill(s == lo ? Color.orange : Color.green.opacity(0.6))
-                        .frame(height: 60 * (0.25 + 0.75 * (hi > lo ? (hi - s) / (hi - lo) : 1)))
+                    let s = r.courseSec ?? ax.hi
+                    PointMark(x: .value("Day", r.start), y: .value("Minutes", y(s)))
+                        .symbol(s > ax.hi ? BasicChartSymbolShape.triangle : BasicChartSymbolShape.circle)
+                        .symbolSize(r.id == best ? 70 : 24)
+                        .foregroundStyle(r.id == best ? Color.orange : Color.green.opacity(0.55))
+                }
+                ForEach(c.rollingMedian, id: \.run.id) { m in
+                    LineMark(x: .value("Day", m.run.start), y: .value("Median", y(m.sec)))
+                        .interpolationMethod(.stepEnd)
+                        .lineStyle(StrokeStyle(lineWidth: 2))
+                        .foregroundStyle(Color(red: 0.11, green: 0.49, blue: 0.23))
+                }
+                if pick.id != best {
+                    PointMark(x: .value("Day", pick.start), y: .value("Minutes", y(pick.courseSec ?? ax.hi)))
+                        .symbol(BasicChartSymbolShape.circle.strokeBorder(lineWidth: 2))
+                        .symbolSize(110)
+                        .foregroundStyle(Color.primary)
                 }
             }
-            .frame(height: 60, alignment: .bottom)
-            Text("Every run, oldest to newest. Taller is faster.").font(.caption2).foregroundStyle(.secondary)
+            .chartYScale(domain: ax.lo / 60 ... ax.hi / 60)
+            .chartYAxis {
+                AxisMarks(position: .leading, values: Array(stride(from: ax.lo / 60, through: ax.hi / 60, by: ax.step / 60))) { v in
+                    AxisGridLine()
+                    AxisValueLabel { if let m = v.as(Double.self) { Text("\(Int(m))′") } }
+                }
+            }
+            .chartOverlay { proxy in
+                GeometryReader { geo in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onTapGesture { at in
+                            guard let plot = proxy.plotFrame else { return }
+                            let o = geo[plot].origin
+                            picked = runs.min { a, b in
+                                dist(proxy, a, at, o, y) < dist(proxy, b, at, o, y)
+                            }?.id
+                        }
+                }
+            }
+            .frame(height: 200)
+            Text("Each dot is a run. Lower is faster. Line: median of the last 15 runs."
+                 + (over ? " Slower than \(Int(ax.hi / 60)) min sits on the top edge." : ""))
+                .font(.caption2).foregroundStyle(.secondary)
         }
+        NavigationLink { RunPageView(id: pick.id) } label: {
+            HStack {
+                Circle().fill(pick.id == best ? Color.orange : Color.green).frame(width: 9, height: 9)
+                Text(([pick.id == best ? "Best" : nil, RunText.day(pick.start), pick.foil ?? pick.board] as [String?])
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.footnote).lineLimit(1)
+                Spacer()
+                Text(RunText.duration(pick.courseSec ?? 0)).font(.footnote).monospacedDigit()
+            }
+        }
+    }
+
+    /// How far a run's dot is from a tap, in points.
+    private func dist(_ proxy: ChartProxy, _ r: RunSummary, _ at: CGPoint, _ o: CGPoint, _ y: (Double) -> Double) -> CGFloat {
+        guard let px = proxy.position(forX: r.start), let py = proxy.position(forY: y(r.courseSec ?? 0)) else { return .infinity }
+        return hypot(px + o.x - at.x, py + o.y - at.y)
     }
 }

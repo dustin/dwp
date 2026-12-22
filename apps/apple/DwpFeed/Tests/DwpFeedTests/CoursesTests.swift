@@ -22,6 +22,18 @@ final class CoursesTests: XCTestCase {
         XCTAssertEqual(Courses.bests(runs), ["a", "c", "d"])
     }
 
+    func testGraphAxisAndTrend() {
+        let c = Courses.from([2092, 2674, 9000].enumerated().map { run("r\($0)", Double($0), "Maliko", "Kahului Harbor", $1) })[0]
+        XCTAssertEqual(c.axis.lo, 1800)
+        XCTAssertEqual(c.axis.hi, 3600)
+        XCTAssertEqual(c.axis.step, 600)
+        XCTAssertEqual(c.rollingMedian.count, 0)
+        let t = Courses.from((1...10).map { run("t\($0)", Double($0), "A", "B", Double($0) * 100) })[0]
+        XCTAssertEqual(t.rollingMedian.map(\.run.id), ["t8", "t9", "t10"])
+        XCTAssertEqual(t.rollingMedian.map(\.sec), [450, 500, 550])
+        XCTAssertEqual(t.axis.step, 60)
+    }
+
     func testCourseStartAndLines() throws {
         let r = RunList.from(csv: "id,ts,start_beach,end_beach,course_sec,course_start\nx,1,Maliko,Kahului Harbor,2400,2026-12-15 13:40:00-10\n")[0]
         XCTAssertEqual(r.courseStart, 1797378000)

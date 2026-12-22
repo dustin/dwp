@@ -17,15 +17,42 @@ public struct Course: Sendable, Identifiable, Equatable {
     public var id: String { "\(start) → \(end)" }
     public var name: String { id }
     public var best: Double { runs.first?.courseSec ?? 0 }
-    public var median: Double {
-        let s = runs.compactMap(\.courseSec).sorted()
-        guard !s.isEmpty else { return 0 }
-        return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
-    }
+    public var median: Double { Courses.median(runs.compactMap(\.courseSec)) }
     public var last: Date? { runs.map(\.start).max() }
+
+    /// Its runs oldest first: the graph's order.
+    public var byDate: [RunSummary] { runs.sorted { $0.start < $1.start } }
+
+    /// The graph's time axis in seconds: whole steps (10 min; 5 or 1 for
+    /// short courses) from just under the best to as far above the median
+    /// as the best is below it, so a few very slow runs don't squash the
+    /// rest. Slower runs sit on its top edge.
+    public var axis: (lo: Double, hi: Double, step: Double) {
+        let step: Double = best >= 1200 ? 600 : best >= 300 ? 300 : 60
+        let lo = (best / step).rounded(.down) * step
+        let hi = max(lo + step, ((2 * median - lo) / step).rounded(.up) * step)
+        return (lo, hi, step)
+    }
+
+    /// Oldest first, each run with the median of its last 15 (it and the 14
+    /// before it): the graph's trend line. Starts at the 8th run.
+    public var rollingMedian: [(run: RunSummary, sec: Double)] {
+        let rs = byDate.filter { $0.courseSec != nil }
+        guard rs.count >= 8 else { return [] }
+        return (7..<rs.count).map { i in
+            (rs[i], Courses.median(rs[max(0, i - 14)...i].compactMap(\.courseSec)))
+        }
+    }
 }
 
 public enum Courses {
+    /// The middle value (the mean of the middle two); 0 for none.
+    public static func median(_ xs: [Double]) -> Double {
+        let s = xs.sorted()
+        guard !s.isEmpty else { return 0 }
+        return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2
+    }
+
     /// Every course with a timed run, most ridden first.
     public static func from(_ runs: [RunSummary]) -> [Course] {
         var by: [String: Course] = [:]
