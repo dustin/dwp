@@ -1,0 +1,184 @@
+"""Publish's files for the phone apps: run.json and summary.json
+(app_fingerprints, app_json and app-json.mjs, dwp #103) and
+beach-land.json (beach_land.py, #141).
+
+    python3 -m unittest db/test_publish_app.py
+
+app_json's test runs app-json.mjs, so it needs node (skipped without);
+web/tests/app-json-test.mjs checks what the files hold.
+"""
+
+import csv
+import json
+import os
+import shutil
+import struct
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import beach_land  # noqa: E402
+import dwp_publish as dp  # noqa: E402
+
+FIXTURES = os.path.join(HERE, "..", "apps", "apple", "DwpFeed", "Tests", "DwpFeedTests", "Fixtures")
+
+
+def run(rid, ts, rider="dustin", downwind=True, h=None, km=10.0):
+    return {"rider": rider, "id": rid, "ts": ts, "downwind": downwind, "h": h or f"h-{rid}",
+            "distance_km": km, "duration_sec": 3600, "distance_on_foil": 8000, "duration_on_foil": 2400}
+
+
+def track(rid, rider="dustin", fp=None):
+    return {"rider": rider, "dwid": rid, "fp": fp or f"fp-{rid}"}
+
+
+RIDERS = [{"rider": "dustin", "max_hr": None}, {"rider": "walter", "max_hr": 180}]
+
+
+class ExperienceTest(unittest.TestCase):
+    def test_counts_earlier_downwinds_only(self):
+        exp = dp.experience([run("c", "2026-03-01"), run("a", "2026-01-01"),
+                             run("b", "2026-02-01", downwind=False)])
+        self.assertEqual(exp["a"], "0.000:0.000:0.000:0.000:0.000")
+        self.assertEqual(exp["b"], exp["c"])  # the wing run in between adds nothing
+        self.assertEqual(exp["c"], "1.000:3600.000:2400.000:8.000:10.000")
+
+
+class AppFingerprintsTest(unittest.TestCase):
+    def fps(self, runs, tracks, riders=RIDERS, acts=()):
+        lists = dp.list_fingerprints(riders, runs, tracks, list(acts))
+        return dp.app_fingerprints(riders, runs, tracks, list(acts), lists)
+
+    def test_keys(self):
+        runs = [run("a", "2026-01-01"), run("b", "2026-02-01", rider="walter"), run("c", "2026-03-01")]
+        got = self.fps(runs, [track("a"), track("b", rider="walter")])  # c has no track
+        self.assertEqual(sorted(got), ["runs/rider=dustin/dwid=a/run.json", "runs/rider=dustin/summary.json",
+                                       "runs/rider=walter/dwid=b/run.json", "runs/rider=walter/summary.json"])
+
+    def test_what_moves_a_run_json(self):
+        runs = [run("a", "2026-01-01"), run("b", "2026-02-01")]
+        tracks = [track("a"), track("b")]
+        base = self.fps(runs, tracks)
+        key_a, key_b = "runs/rider=dustin/dwid=a/run.json", "runs/rider=dustin/dwid=b/run.json"
+        # an earlier run's distance: b's milestones move, a's don't
+        got = self.fps([run("a", "2026-01-01", km=12.0, h="h-a2"), runs[1]], tracks)
+        self.assertNotEqual(got[key_a], base[key_a])  # its own row changed
+        self.assertNotEqual(got[key_b], base[key_b])
+        # its track
+        got = self.fps(runs, [track("a"), track("b", fp="new")])
+        self.assertEqual((got[key_a], got[key_b] != base[key_b]), (base[key_a], True))
+        # the rider's max heart rate and the activities: every one
+        got = self.fps(runs, tracks, riders=[{"rider": "dustin", "max_hr": 175}, RIDERS[1]])
+        self.assertNotEqual(got[key_a], base[key_a])
+        got = self.fps(runs, tracks, acts=[{"slug": "sup_foil", "kinds": "board,foil"}])
+        self.assertNotEqual(got[key_a], base[key_a])
+
+    def test_unknown_or_odd_riders_left_out(self):
+        got = self.fps([run("a", "2026-01-01", rider="ghost"), run("b", "2026-01-01", rider="Bad Name")],
+                       [track("a", rider="ghost"), track("b", rider="Bad Name")],
+                       riders=RIDERS + [{"rider": "Bad Name", "max_hr": None}])
+        self.assertEqual(sorted(got), ["runs/rider=dustin/summary.json", "runs/rider=walter/summary.json"])
+
+
+@unittest.skipUnless(shutil.which("node"), "no node")
+class AppJsonTest(unittest.TestCase):
+    """app_json: the job it writes, app-json.mjs on it, and which keys count as made."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.tmp = self.dir.name
+        self.raw = os.path.join(self.tmp, "raw")
+        lists = os.path.join(self.raw, "lists", "dustin")
+        os.makedirs(lists)
+        shutil.copy(os.path.join(FIXTURES, "site-runs.csv"), os.path.join(lists, "runs.csv"))
+        with open(os.path.join(lists, "runs.csv")) as f:
+            self.ids = [r["id"] for r in csv.DictReader(f)]
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def put_track(self, rid):
+        d = os.path.join(self.raw, "runs", "rider=dustin", f"dwid={rid}")
+        os.makedirs(d, exist_ok=True)
+        shutil.copy(os.path.join(FIXTURES, "site-track.csv"), os.path.join(d, "data.csv"))
+
+    def test_makes_what_it_can(self):
+        good, bad = self.ids[0], "00000000-0000-0000-0000-00000000dead"  # not in runs.csv
+        self.put_track(good)
+        self.put_track(bad)
+        todo = {f"runs/rider=dustin/dwid={good}/run.json": "f1",
+                f"runs/rider=dustin/dwid={bad}/run.json": "f2",
+                "runs/rider=dustin/summary.json": "f3"}
+        acts = [{"slug": "sup_foil", "kinds": "board,foil"}]
+        with mock.patch.object(dp, "duckdb", return_value=[{"rider": "dustin", "max_hr": 181}]) as db, \
+             mock.patch.object(dp, "log") as log:
+            made = dp.app_json(self.tmp, self.raw, todo, acts)
+        self.assertIn("'dustin'", db.call_args.args[0])
+        self.assertEqual(made, {f"runs/rider=dustin/dwid={good}/run.json", "runs/rider=dustin/summary.json"})
+        self.assertIn("not in runs.csv", log.call_args.args[0])  # the bad one, said and left out
+        job = json.load(open(os.path.join(self.tmp, "app-json.json")))
+        self.assertEqual(job["riders"][0]["max_hr"], 181)
+        with open(os.path.join(self.raw, f"runs/rider=dustin/dwid={good}/run.json")) as f:
+            self.assertEqual(json.load(f)["id"], good)
+
+    def test_nothing_to_do_runs_nothing(self):
+        with mock.patch.object(dp, "duckdb") as db:
+            self.assertEqual(dp.app_json(self.tmp, self.raw, {}, []), set())
+        db.assert_not_called()
+
+
+def wkb_polygon(ring):
+    """WKB (little endian) of a polygon from [(lon, lat)], as beaches.geom holds it."""
+    pts = ring + ring[:1]
+    return (struct.pack("<BII", 1, 3, 1) + struct.pack("<I", len(pts))
+            + b"".join(struct.pack("<2d", x, y) for x, y in pts))
+
+
+class BeachLandTest(unittest.TestCase):
+    # An island south of lat 20.9 (lat, lon rings), clockwise to check the
+    # turn to land-on-the-left, and a beach shape straddling its north coast.
+    ISLAND = [[[(20.9, -156.5), (20.9, -156.4), (20.8, -156.4), (20.8, -156.5)]]]
+    BEACH = wkb_polygon([(-156.46, 20.899), (-156.44, 20.899), (-156.44, 20.902), (-156.46, 20.902)])
+
+    def setUp(self):
+        self.data = beach_land.build([("Ka'a", self.BEACH)], self.ISLAND)
+
+    def test_shape(self):
+        self.assertEqual(self.data["v"], beach_land.VERSION)
+        (b,) = self.data["beaches"]
+        s, w, n, e = b["box"]
+        self.assertAlmostEqual(n - 20.902, beach_land.MARGIN_M / beach_land.M_PER_DEG, places=6)
+        self.assertLess(w, -156.46)
+        # Only the north coast is near: one edge, four numbers.
+        self.assertEqual(len(b["edges"]), 4)
+
+    def test_places(self):
+        # The same points as the apps' tests (BeachLandTests, BeachLandTest.kt).
+        c = lambda lat, lon: beach_land.classify(self.data, lat, lon)  # noqa: E731
+        self.assertEqual(c(20.899, -156.45), ("land", "Ka'a"))
+        self.assertEqual(c(20.901, -156.45), ("water", "Ka'a"))
+        self.assertEqual(c(20.9001, -156.45), ("shore", "Ka'a"))
+        self.assertEqual(c(20.95, -156.45), ("away", None))
+
+    def test_holes_are_water(self):
+        # A pond inside the island (a hole, given counterclockwise): its
+        # shore has the land on the outside.
+        pond = [(20.85, -156.45), (20.85, -156.44), (20.86, -156.44), (20.86, -156.45)]
+        island = [[self.ISLAND[0][0], pond]]
+        shape = wkb_polygon([(-156.452, 20.848), (-156.438, 20.848), (-156.438, 20.862), (-156.452, 20.862)])
+        data = beach_land.build([("Pond", shape)], island)
+        self.assertEqual(beach_land.classify(data, 20.855, -156.445)[0], "water")
+        self.assertEqual(beach_land.classify(data, 20.846, -156.445)[0], "land")
+
+    def test_written_file_is_compact_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "beach-land.json")
+            beach_land.write(p, [("Ka'a", self.BEACH)], self.ISLAND)
+            self.assertEqual(json.load(open(p)), self.data)
+
+
+if __name__ == "__main__":
+    unittest.main()

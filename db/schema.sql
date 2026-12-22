@@ -216,7 +216,8 @@ order by date, time;
 -- out to the start. Either end may be null (not trimmed there). One row
 -- per run, set by the bot's !trim, or on import where the run starts or
 -- ends on land (auto-trim.sql, reason 'auto: on land'); the dws rows are
--- left alone, and deleting the row puts them all back.
+-- left alone, and deleting the row puts them all back. !trim undo leaves a
+-- row with neither end, which trims nothing but keeps auto-trim.sql off.
 CREATE TABLE run_trims(
   dwid UUID,
   start_ts TIMESTAMP WITH TIME ZONE,

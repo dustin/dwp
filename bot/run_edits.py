@@ -318,6 +318,12 @@ def trim(mx, room, event_id, dwid, rider, sender, start=None, end=None, undo=Fal
     if s is not None or e is not None:
         change += (f"insert into run_trims values ('{dwid}', {ts(s)}, {ts(e)}, "
                    f"{sql_str('!trim by ' + sender)}, now()); ")
+    elif cur["s"] is not None or cur["e"] is not None:
+        # Undone: a row with neither end, so restat --auto-trim (or
+        # --nearest-land) doesn't trim it again (auto-trim.sql skips a run
+        # with any row). It trims nothing.
+        change += (f"insert into run_trims values ('{dwid}', null, null, "
+                   f"{sql_str('!trim undo by ' + sender)}, now()); ")
     ok, out = db_change("trim", dwid, change, [dwid])
     if not ok:
         mx.notice(room, f"❌ couldn't trim the run:\n{tail(out)}", reply_to=event_id,

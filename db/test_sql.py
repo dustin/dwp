@@ -1,0 +1,153 @@
+"""auto-trim.sql (#137) and restat --nearest-land (#128) against a scratch
+database made from schema.sql. Needs the duckdb CLI (2.0) on PATH, as
+db's nix shell has it; skipped without one.
+
+    python3 -m unittest db/test_sql.py
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import dwp_publish  # noqa: E402
+
+_loader = importlib.machinery.SourceFileLoader("restat", os.path.join(HERE, "restat"))
+_spec = importlib.util.spec_from_loader("restat", _loader)
+restat = importlib.util.module_from_spec(_spec)
+_loader.exec_module(restat)
+
+SCHEMA = open(os.path.join(HERE, "schema.sql")).read()
+AUTO_TRIM = open(os.path.join(HERE, "auto-trim.sql")).read()
+
+LAND = (20.90, -156.40)   # a point on land: nearest land is itself
+T0 = 1797377400           # 2026-12-15 13:30 HST
+
+A, B, C, D, E = (f"00000000-0000-0000-0000-00000000000{i}" for i in range(1, 6))
+
+
+def off(m):
+    """A point m meters north of LAND, nearest land LAND (0: on land)."""
+    return (LAND[0] + m / 111195.0, LAND[1], *LAND)
+
+
+@unittest.skipUnless(shutil.which("duckdb"), "no duckdb CLI")
+class DbTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.db = os.path.join(self.dir.name, "t.duckdb")
+        self.sql(SCHEMA)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def sql(self, sql):
+        """Run sql in one session; the last result's rows."""
+        r = subprocess.run(["duckdb", self.db, "-bail", "-json"], input=sql,
+                           capture_output=True, text=True)
+        if r.returncode != 0 or "Error" in r.stderr:
+            raise RuntimeError(r.stderr)
+        rows = dwp_publish.all_json(r.stdout)
+        return rows[-1] if rows else []
+
+    def track(self, dwid, points, step=10):
+        """Trackpoints step s apart: (lat, lon, nearest lat, nearest lon)."""
+        vals = ",\n".join(
+            f"(to_timestamp({T0 + i * step}), {la}, {lo}, {nla}, {nlo}, '{dwid}')"
+            for i, (la, lo, nla, nlo) in enumerate(points))
+        self.sql(f"insert into dws (ts, lat, lon, nearest_land_lat, nearest_land_lon, dwid) values {vals};")
+
+    def trims(self):
+        return {r["dwid"]: (r["s"], r["e"], r["reason"]) for r in self.sql(
+            "select dwid::varchar as dwid, epoch(start_ts) - " + str(T0) + " as s, epoch(end_ts) - "
+            + str(T0) + " as e, reason from run_trims order by dwid;")}
+
+    def auto_trim(self, *dwids):
+        ids = ", ".join(f"('{d}'::uuid)" for d in dwids)
+        self.sql(f"create temp table restat as select * from (values {ids}) v(dwid);\n{AUTO_TRIM}")
+
+
+class AutoTrimTest(DbTest):
+    def test_trims_both_ends_on_land(self):
+        # 3 points on land, 10 out at sea, 2 on land again
+        self.track(A, [off(0)] * 3 + [off(500)] * 10 + [off(0), off(10)])
+        self.auto_trim(A)
+        self.assertEqual(self.trims(), {A: (30, 120, "auto: on land")})
+
+    def test_only_the_end_that_is_on_land(self):
+        self.track(A, [off(500)] * 10 + [off(0)] * 3)
+        self.auto_trim(A)
+        self.assertEqual(self.trims(), {A: (None, 90, "auto: on land")})
+
+    def test_sand_within_25_m_counts_as_land(self):
+        self.track(A, [off(20)] * 2 + [off(30)] * 10)
+        self.auto_trim(A)
+        self.assertEqual(self.trims(), {A: (20, None, "auto: on land")})
+
+    def test_leaves_alone(self):
+        self.track(A, [off(500)] * 10)                      # never on land
+        self.track(B, [off(0)] * 10)                        # never leaves it
+        self.track(C, [off(0)] * 3 + [off(500)] * 6 + [off(0)])  # 50 s left: under a minute
+        self.track(D, [off(0)] * 3 + [off(500)] * 10)       # trimmed by hand already
+        self.sql(f"insert into run_trims values ('{D}', null, to_timestamp({T0 + 60}), '!trim by @d', now());")
+        self.track(E, [off(0)] * 3 + [off(500)] * 10)       # not in restat
+        self.auto_trim(A, B, C, D)
+        self.assertEqual(self.trims(), {D: (None, 60, "!trim by @d")})
+
+    def test_undone_trim_stays_undone(self):
+        # !trim undo leaves a row with neither end (run_edits.trim): no auto trim again
+        self.track(A, [off(0)] * 3 + [off(500)] * 10)
+        self.sql(f"insert into run_trims values ('{A}', null, null, '!trim undo by @d', now());")
+        self.auto_trim(A)
+        self.assertEqual(self.trims(), {A: (None, None, "!trim undo by @d")})
+        n = self.sql(f"select count(*) as n from run_points where dwid = '{A}';")
+        self.assertEqual(n[0]["n"], 13)  # every point counts
+
+
+class NearestLandTest(DbTest):
+    """restat --nearest-land: nearest_land_sql's statements, then the auto trim."""
+
+    def statements(self, batch, near):
+        pts = [{"lat": la, "lon": lo} for (la, lo) in near]
+        with mock.patch.object(dwp_publish, "duckdb", return_value=pts), \
+             mock.patch("nearest_land.nearest_land", return_value=near):
+            return restat.nearest_land_sql(batch)
+
+    def test_recomputes_and_redoes_auto_trims_only(self):
+        # A was auto trimmed at both ends; the new coastline puts its first
+        # points in the water. B's trim was made by hand and stays.
+        a = [off(1)] * 3 + [off(500)] * 10 + [off(0)] * 2
+        self.track(A, a)
+        self.track(B, [off(0)] * 3 + [off(500)] * 10)
+        self.auto_trim(A)
+        self.sql(f"insert into run_trims values ('{B}', to_timestamp({T0 + 10}), null, '!trim by @d', now());")
+        first = (a[0][0], a[0][1])
+        sea = (LAND[0] - 1.0, LAND[1])  # the new nearest land, far away
+        near = {(la, lo): (nla, nlo) for (la, lo, nla, nlo) in a}
+        near[first] = sea
+        sql = self.statements([A, B], near)
+        self.sql(sql + f"\ncreate temp table restat as select * from (values ('{A}'::uuid), ('{B}'::uuid)) v(dwid);\n"
+                 + AUTO_TRIM)
+        got = self.sql(f"select count(*) as n from dws where dwid = '{A}' and nearest_land_lat = {sea[0]};")
+        self.assertEqual(got[0]["n"], 3)
+        self.assertEqual(self.trims(), {A: (None, 120, "auto: on land"), B: (10, None, "!trim by @d")})
+
+    def test_a_point_with_no_answer_stops_the_batch(self):
+        self.track(A, [off(0)] * 3 + [off(500)] * 10)
+        self.auto_trim(A)
+        sql = self.statements([A], {LAND: LAND})  # the sea points have none
+        with self.assertRaisesRegex(RuntimeError, "trackpoints have no nearest land"):
+            self.sql("begin;\n" + sql + "\ncommit;")
+        self.assertEqual(self.trims()[A][2], "auto: on land")  # nothing changed
+
+
+if __name__ == "__main__":
+    unittest.main()
