@@ -574,11 +574,12 @@ def read_sql(name):
 
 
 def import_sql(env):
-    """import.sql with run-stats.sql in place of its "-- @run-stats.sql"
-    line, and each getenv('DWP_...') replaced by env's value as a literal:
+    """import.sql with auto-trim.sql and run-stats.sql in place of its
+    "-- @auto-trim.sql" and "-- @run-stats.sql" lines, and each getenv('DWP_...') replaced by env's value as a literal:
     through quack, getenv() runs on the server, which doesn't have the
     importer's environment."""
-    sql = read_sql("import.sql").replace("-- @run-stats.sql", read_sql("run-stats.sql"))
+    sql = (read_sql("import.sql").replace("-- @auto-trim.sql", read_sql("auto-trim.sql"))
+           .replace("-- @run-stats.sql", read_sql("run-stats.sql")))
     sql = re.sub(r"getenv\('(DWP_\w+)'\)", lambda m: sql_str(env.get(m.group(1), "")), sql)
     # The filtered CSV goes in as rows too: read_csv_auto() would read the
     # database host's disk.
@@ -647,12 +648,14 @@ IMPORT_CSV_COLS = ["time_utc", "lat_filtered", "lon_filtered", "hr",
                    "speed_final_kmh", "distance_cumulative_m"]
 
 
-def run_stats_sql(dwids):
+def run_stats_sql(dwids, auto_trim=False):
     """Statements recomputing the stats of runs dwids (run-stats.sql), to
-    go inside a transaction on the database."""
+    go inside a transaction on the database; with auto_trim, first trimming
+    those with no trim yet where they start or end on land (auto-trim.sql)."""
     ids = ", ".join(f"({sql_str(d)}::uuid)" for d in dwids)
     return (beach_edges_sql() + "\n"
             f"create temp table restat as select * from (values {ids}) v(dwid);\n"
+            + (read_sql("auto-trim.sql") + "\n" if auto_trim else "")
             + read_sql("run-stats.sql"))
 
 

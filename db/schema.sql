@@ -191,8 +191,9 @@ order by date, time;
 -- A run's trim: only its trackpoints from start_ts to end_ts count toward
 -- its stats and published track (run_points), e.g. to leave out a paddle
 -- out to the start. Either end may be null (not trimmed there). One row
--- per run, set by the bot's !trim; the dws rows are left alone, and
--- deleting the row puts them all back.
+-- per run, set by the bot's !trim, or on import where the run starts or
+-- ends on land (auto-trim.sql, reason 'auto: on land'); the dws rows are
+-- left alone, and deleting the row puts them all back.
 CREATE TABLE run_trims(
   dwid UUID,
   start_ts TIMESTAMP WITH TIME ZONE,

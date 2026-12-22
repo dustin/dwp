@@ -210,6 +210,8 @@ DROP TABLE recorder_rows;
 
 -- Stats from the trackpoints (run-stats.sql, which import_sql puts here).
 CREATE TEMP TABLE restat AS SELECT dwid FROM new_run;
+-- Trimmed first where it starts or ends on land (auto-trim.sql).
+-- @auto-trim.sql
 -- @run-stats.sql
 
 -- No DWP_FOIL: the foil from the rider's latest run of the same activity
