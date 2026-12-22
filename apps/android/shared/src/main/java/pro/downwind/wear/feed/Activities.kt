@@ -85,7 +85,12 @@ data class GearItem(
     val retired: Boolean = false,
     /** The activities it's been ridden for. */
     val activities: List<String> = emptyList(),
-)
+    /** The activities it's for (gear.csv's "for", the bot's !gearfor, dwp #117): the pickers offer it only for these. Empty: every activity. */
+    val only: List<String> = emptyList(),
+) {
+    /** Whether the pickers offer it for activity. */
+    fun isFor(activity: String) = only.isEmpty() || activity in only
+}
 
 /** A rider's gear, every kind: what the start screen's gear pickers offer. */
 @Serializable
@@ -94,17 +99,17 @@ data class GearList(val items: List<GearItem> = emptyList()) {
 
     /**
      * The names of kind to offer for activity: every piece of that kind
-     * that isn't retired, what's been ridden for the activity first (most
-     * recent first), then the rest.
+     * that isn't retired and is for it (dwp #117), what's been ridden for
+     * the activity first (most recent first), then the rest.
      */
     fun names(kind: String, activity: String): List<String> {
-        val mine = items.filter { it.kind == kind && !it.retired }
+        val mine = items.filter { it.kind == kind && !it.retired && it.isFor(activity) }
         val (used, rest) = mine.partition { activity in it.activities }
         return (used + rest).map { it.name }
     }
 
     companion object {
-        /** From gear.csv (kind, name, retired, runs, last_ts, activities), in its order: most recently ridden first. */
+        /** From gear.csv (kind, name, retired, runs, last_ts, activities, for), in its order: most recently ridden first. */
         fun fromCsv(csv: String): GearList {
             val rows = Csv.parse(csv)
             val head = rows.firstOrNull() ?: return GearList()
@@ -113,6 +118,7 @@ data class GearList(val items: List<GearItem> = emptyList()) {
             if (k < 0 || n < 0) return GearList()
             val r = head.indexOf("retired")
             val a = head.indexOf("activities")
+            val f = head.indexOf("for")
             fun cell(row: List<String>, i: Int): String = if (i in row.indices) row[i].trim() else ""
             return GearList(rows.drop(1).mapNotNull { row ->
                 val kind = cell(row, k).lowercase()
@@ -121,7 +127,8 @@ data class GearList(val items: List<GearItem> = emptyList()) {
                     return@mapNotNull null
                 }
                 GearItem(kind, name, cell(row, r).lowercase() == "true",
-                    cell(row, a).split(",").map { it.trim() }.filter { it.isNotEmpty() })
+                    cell(row, a).split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                    cell(row, f).split(",").map { it.trim() }.filter { it.isNotEmpty() })
             })
         }
 

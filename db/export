@@ -99,6 +99,11 @@ TABLES = [
            or g.id in (select gear_id from dwp.main.run_gear where dwid in
                        (select id from dwp.main.dwlist where rider = {r}))
         order by g.kind, g.name"""),
+    # What that gear is for (dwp #117).
+    ("gear_activities", """
+        select ga.* from dwp.main.gear_activities ga
+        where ga.gear_id in (select id from dwp.main.gear where rider = {r})
+        order by ga.gear_id, ga.activity"""),
     ("run_gear", """
         select rg.* from dwp.main.run_gear rg
         where rg.dwid in (select id from dwp.main.dwlist where rider = {r})
@@ -397,9 +402,10 @@ the run linked (joined from the gear tables, empty when it linked none); <code>n
 <dt>synth_points</dt><dd>Points made up for a stretch a recording missed (the stats count them; the GPX
 files don't have them).</dd>
 <dt>speed_exclusions</dt><dd>Readings left out of the top speed as GPS glitches.</dd>
-<dt>gear, run_gear</dt><dd>The rider's gear (<code>kind</code>: board, foil, wing, ...;
-<code>retired</code>: no longer ridden) and which runs took which piece (<code>dwid</code> is the run's
-<code>id</code>). <code>runs.board</code> and <code>runs.foil</code> are these, joined.</dd>
+<dt>gear, gear_activities, run_gear</dt><dd>The rider's gear (<code>kind</code>: board, foil, tail, wing, ...;
+<code>retired</code>: no longer ridden), the activities a piece is for (none: every activity) and which
+runs took which piece (<code>dwid</code> is the run's <code>id</code>). <code>runs.board</code>,
+<code>runs.foil</code> and <code>runs.tail</code> are these, joined.</dd>
 <dt>beaches</dt><dd>The named beaches the runs started and ended at.</dd>
 <dt>rider</dt><dd>The rider's settings on the site; <code>max_hr</code> is the max heart rate set for
 heart rate zones (empty: worked out from the runs).</dd>

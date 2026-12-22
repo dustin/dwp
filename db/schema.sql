@@ -132,6 +132,17 @@ CREATE TABLE run_gear(
   PRIMARY KEY (dwid, gear_id)
 );
 
+-- What a piece of gear is for (dwp #117), e.g. a downwind board for
+-- sup_foil and prone but not sup: one row per activity. Gear with no rows
+-- is for every activity. The apps' gear pickers offer a piece only for its
+-- activities; it says nothing about runs (one may still link it). Set by
+-- the bot's !gearfor.
+CREATE TABLE gear_activities(
+  gear_id UUID,      -- gear.id
+  activity VARCHAR,  -- activities.slug
+  PRIMARY KEY (gear_id, activity)
+);
+
 CREATE TABLE dwlist(
   id UUID,
   rider VARCHAR, -- whose run this is: the subdomain, e.g. 'dustin'

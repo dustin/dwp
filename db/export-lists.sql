@@ -158,8 +158,10 @@ ORDER BY
 
 -- The rider's gear (dwp #99/#100), for the apps' gear pickers: every piece
 -- they have, most recently ridden first, with how many runs took it, the
--- last one's ts (epoch seconds) and the activities it was ridden for
--- (comma separated slugs).
+-- last one's ts (epoch seconds), the activities it was ridden for
+-- (comma separated slugs) and the activities it's for (gear_activities,
+-- dwp #117: comma separated slugs, empty for every activity), which the
+-- pickers keep it to.
 
 .output "dwlists/gear.csv"
   SELECT
@@ -168,12 +170,14 @@ ORDER BY
     coalesce(g.retired, false) AS retired,
     count(l.id) AS runs,
     max(l.ts) AS last_ts,
-    array_to_string(list_sort(list_distinct(list(l.activity))), ',') AS activities
+    array_to_string(list_sort(list_distinct(list(l.activity))), ',') AS activities,
+    coalesce((SELECT string_agg(ga.activity, ',' ORDER BY ga.activity)
+                FROM gear_activities ga WHERE ga.gear_id = g.id), '') AS "for"
   FROM gear g
   LEFT JOIN run_gear rg ON rg.gear_id = g.id
   LEFT JOIN dwlist l ON l.id = rg.dwid
   WHERE g.rider = getvariable('rider')
-  GROUP BY g.kind, g."name", g.retired
+  GROUP BY g.id, g.kind, g."name", g.retired
   ORDER BY last_ts DESC NULLS LAST, g.kind, g."name";
 .output
 

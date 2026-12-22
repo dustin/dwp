@@ -1,5 +1,6 @@
 """matrix-bot's changes to a run already in the database: !gear (and its
-!foil and !board shortcuts), !activity and !downwind, !glitch, !trim,
+!foil and !board shortcuts), !activity and !downwind, !gearfor (what a
+piece of gear is for, not a run's), !glitch, !trim,
 !split / !unsplit and !delete. Each is one transaction, then a publish.
 
 Only the Python standard library, like db/.
@@ -154,6 +155,57 @@ def _changed(mx, room, event_id, rider, r, change, kind, was):
     text, html = summary(latest(rider, r["id"]), rider)
     mx.notice(room, f"✅ {kind} was {was}\n{text}", reply_to=event_id,
               html=f"✅ {kind} was {escape(was)}<br>{html}")
+
+
+def gear_for(mx, room, event_id, rider, kind, name, slugs):
+    """Say which activities rider's gear (kind) name is for (dwp #117), in
+    gear_activities, then re-export. slugs None only reports what it's for
+    now; ["any"] (or no slugs) clears it: gear with none is offered for every
+    activity, gear with some only for those. Only the rider's own gear:
+    matched like !gear (an exact name wins, else one piece of the name)."""
+    own = query(f'select id::varchar as id, "name" from gear where rider = {sql_str(rider)} '
+                f'and kind = {sql_str(kind)} order by "name"')
+    exact = [g for g in own if g["name"].lower() == name.strip().lower()]
+    hits = exact or [g for g in own if name.strip().lower() in g["name"].lower()]
+    if len(hits) != 1:
+        why = (f"'{name}' matches more than one {kind}: {', '.join(g['name'] for g in hits)}"
+               if hits else f"{rider} has no {kind} matching '{name}'")
+        mx.notice(room, f"🤔 {why}.", reply_to=event_id)
+        return
+    g = hits[0]
+    acts = {row["slug"]: row["name"] for row in query('select slug, "name" from activities order by slug')}
+    now = [row["activity"] for row in query(
+        f"select activity from gear_activities where gear_id = '{g['id']}' order by activity")]
+
+    def said(slugs):
+        return ", ".join(acts.get(a, a) for a in slugs) if slugs else "every activity"
+
+    if slugs is None:
+        mx.notice(room, f"{g['name']} is for {said(now)}.", reply_to=event_id)
+        return
+    slugs = [] if [a.lower() for a in slugs] in ([], ["any"]) else [a.lower() for a in slugs]
+    unknown = [a for a in slugs if a not in acts]
+    if unknown:
+        mx.notice(room, f"🤔 no activity {', '.join(repr(a) for a in unknown)}. "
+                        f"The activities are: {', '.join(acts)}.", reply_to=event_id)
+        return
+    mx.react(room, event_id, "👀")
+    sql = (f"use dwp; begin; delete from gear_activities where gear_id = '{g['id']}'; "
+           + "".join(f"insert into gear_activities values ('{g['id']}', {sql_str(a)}); "
+                     for a in dict.fromkeys(slugs))
+           + "commit;")
+    ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
+    if ok:
+        try:
+            dwp_publish.run()
+        except dwp_publish.PublishError as e:
+            ok, out = False, str(e)
+    if not ok:
+        mx.notice(room, f"❌ couldn't change what {g['name']} is for:\n{tail(out)}", reply_to=event_id,
+                  html=f"❌ couldn't change what {escape(g['name'])} is for:"
+                       f"<pre><code>{escape(tail(out))}</code></pre>")
+        return
+    mx.notice(room, f"✅ {g['name']} is for {said(slugs)} (was {said(now)}).", reply_to=event_id)
 
 
 def top_speed(dwid):

@@ -792,8 +792,12 @@ def gather(cutoff):
                              from activity_kinds ak join gear_kinds k on k.kind = ak.kind
                             where ak.activity = a.slug) as kinds
                          from activities a order by a.slug""",
-        # Each rider's gear, for gear.csv (a retired flag changes no run).
-        "gear": """select rider, kind, "name", retired from gear order by all""",
+        # Each rider's gear, for gear.csv (a retired flag changes no run,
+        # nor does what it's for: gear_activities, dwp #117).
+        "gear": """select g.rider, g.kind, g."name", g.retired,
+                          (select string_agg(ga.activity, ',' order by ga.activity)
+                             from gear_activities ga where ga.gear_id = g.id) as "for"
+                   from gear g order by all""",
         # A run's health extras (run_health) and its gear (dwp #99, every
         # kind, through run_gear) count as a change.
         "runs": """select l.rider, l.id::varchar as id, l.date::varchar as date,
@@ -1001,7 +1005,7 @@ def list_bucket():
 RIDERS_CSV = "v5: the riders table, downwind runs count, max heart rate"
 # Like RIDERS_CSV for the rider lists (export-lists.sql): a new column sends
 # every rider's lists out again.
-LISTS_FORMAT = "v7: runs.csv tail"
+LISTS_FORMAT = "v7: runs.csv tail, gear.csv for"
 # The activities table (db/schema.sql), published as runs/activities.csv.
 ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 

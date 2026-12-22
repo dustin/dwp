@@ -101,12 +101,32 @@ public struct GearItem: Codable, Sendable, Equatable, Hashable {
     public var retired: Bool
     /// The activities it's been ridden for.
     public var activities: [String]
+    /// The activities it's for (gear.csv's "for", the bot's !gearfor, dwp
+    /// #117): the pickers offer it only for these. Empty: every activity.
+    public var only: [String]
 
-    public init(kind: String, name: String, retired: Bool = false, activities: [String] = []) {
+    public init(kind: String, name: String, retired: Bool = false, activities: [String] = [],
+                only: [String] = []) {
         self.kind = kind
         self.name = name
         self.retired = retired
         self.activities = activities
+        self.only = only
+    }
+
+    /// Whether the pickers offer it for activity.
+    public func isFor(_ activity: String) -> Bool { only.isEmpty || only.contains(activity) }
+
+    private enum CodingKeys: String, CodingKey { case kind, name, retired, activities, only }
+
+    // A list saved before "only" existed still reads: for every activity.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decode(String.self, forKey: .kind)
+        name = try c.decode(String.self, forKey: .name)
+        retired = try c.decodeIfPresent(Bool.self, forKey: .retired) ?? false
+        activities = try c.decodeIfPresent([String].self, forKey: .activities) ?? []
+        only = try c.decodeIfPresent([String].self, forKey: .only) ?? []
     }
 }
 
@@ -121,13 +141,13 @@ public struct GearList: Codable, Sendable, Equatable {
     public var isEmpty: Bool { items.isEmpty }
 
     /// From gear.csv (db/export-lists.sql: kind, name, retired, runs,
-    /// last_ts, activities), in its order: most recently ridden first.
+    /// last_ts, activities, for), in its order: most recently ridden first.
     public static func from(csv: String) -> GearList {
         let rows = CSV.parse(csv)
         guard let head = rows.first, let k = head.firstIndex(of: "kind"), let n = head.firstIndex(of: "name") else {
             return GearList()
         }
-        let r = head.firstIndex(of: "retired"), a = head.firstIndex(of: "activities")
+        let r = head.firstIndex(of: "retired"), a = head.firstIndex(of: "activities"), f = head.firstIndex(of: "for")
         func cell(_ row: [String], _ i: Int?) -> String {
             i.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil } ?? ""
         }
@@ -137,7 +157,8 @@ public struct GearList: Codable, Sendable, Equatable {
                 return nil
             }
             return GearItem(kind: kind, name: name, retired: cell(row, r).lowercased() == "true",
-                            activities: cell(row, a).split(separator: ",").map(String.init))
+                            activities: cell(row, a).split(separator: ",").map(String.init),
+                            only: cell(row, f).split(separator: ",").map(String.init))
         }
         return GearList(items: items)
     }
@@ -152,10 +173,10 @@ public struct GearList: Codable, Sendable, Equatable {
     }
 
     /// The names of kind to offer for activity: every piece of that kind
-    /// that isn't retired, what's been ridden for the activity first (most
-    /// recent first), then the rest.
+    /// that isn't retired and is for it (dwp #117), what's been ridden for
+    /// the activity first (most recent first), then the rest.
     public func names(kind: String, for activity: String) -> [String] {
-        let mine = items.filter { $0.kind == kind && !$0.retired }
+        let mine = items.filter { $0.kind == kind && !$0.retired && $0.isFor(activity) }
         let used = mine.filter { $0.activities.contains(activity) }
         return (used + mine.filter { !$0.activities.contains(activity) }).map(\.name)
     }

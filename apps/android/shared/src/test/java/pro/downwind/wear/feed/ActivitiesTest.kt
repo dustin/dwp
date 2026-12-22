@@ -44,6 +44,19 @@ class ActivitiesTest {
     }
 
     @Test
+    fun gearForActivities() {
+        // dwp #117: gear tagged with what it's for is offered only for those.
+        val g = GearList.fromCsv("kind,name,retired,runs,last_ts,activities,for\n" +
+            "board,Gator 95,false,3,30,sup_foil,\"sup_foil,prone\"\n" +
+            "board,Starboard 12,false,2,20,sup,sup\n" +
+            "board,Spare,false,0,,,\n")
+        assertEquals(listOf("Gator 95", "Spare"), g.names("board", "sup_foil"))
+        assertEquals(listOf("Gator 95", "Spare"), g.names("board", "prone"))
+        assertEquals(listOf("Starboard 12", "Spare"), g.names("board", "sup"))
+        assertEquals(listOf("Spare"), g.names("board", "wing"))
+    }
+
+    @Test
     fun gearListFromCsv() {
         val g = GearList.fromCsv(gearCsv)
         assertEquals(5, g.items.size)

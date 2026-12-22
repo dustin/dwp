@@ -55,6 +55,23 @@ final class ActivitiesTests: XCTestCase {
         XCTAssertTrue(GearList.from(csv: "").isEmpty)
     }
 
+    func testGearForActivities() {
+        // dwp #117: gear tagged with what it's for is offered only for those.
+        let g = GearList.from(csv: "kind,name,retired,runs,last_ts,activities,for\n" +
+            "board,Gator 95,false,3,30,sup_foil,\"sup_foil,prone\"\n" +
+            "board,Starboard 12,false,2,20,sup,sup\n" +
+            "board,Spare,false,0,,,\n")
+        XCTAssertEqual(g.names(kind: "board", for: "sup_foil"), ["Gator 95", "Spare"])
+        XCTAssertEqual(g.names(kind: "board", for: "prone"), ["Gator 95", "Spare"])
+        XCTAssertEqual(g.names(kind: "board", for: "sup"), ["Starboard 12", "Spare"])
+        XCTAssertEqual(g.names(kind: "board", for: "wing"), ["Spare"])
+        // A list saved before "only" existed still reads.
+        let old = #"{"kind":"board","name":"Gator 95","retired":false,"activities":["sup_foil"]}"#
+        let item = try? JSONDecoder().decode(GearItem.self, from: Data(old.utf8))
+        XCTAssertEqual(item?.only, [])
+        XCTAssertEqual(item?.isFor("sup"), true)
+    }
+
     func testGearListFromRunsGear() {
         let g = GearList.from(gear: Gear(foils: ["Orca 685", "ART 999"], boards: ["Gator 95"]))
         XCTAssertEqual(g.names(kind: "foil", for: "sup_foil"), ["Orca 685", "ART 999"])
