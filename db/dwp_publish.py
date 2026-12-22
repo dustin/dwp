@@ -1301,13 +1301,13 @@ def _publish(manifest, dry_run, everything, aggregates):
 
         # Images first: the cam_images files point at them. They never
         # change, so one in the manifest is done.
-        new, record = [], []
+        new, record, absent = [], [], 0
         PHASE[0] = "cam images"
         for k, src in sorted(images.items()):
             if k in have:
                 continue
             if not os.path.exists(src):
-                log(f"skipping {k}: no {src} here")
+                absent += 1  # not on this host (e.g. cleaned up); counted below
             elif k in in_s3:
                 record.append((k, sha256(src), in_s3[k], json.dumps(IMAGE), None))
             else:
@@ -1315,7 +1315,8 @@ def _publish(manifest, dry_run, everything, aggregates):
                 new.append(k)
                 record.append((k, sha256(dst), os.path.getsize(dst), json.dumps(IMAGE), None))
         if images:
-            log(f"{len(images)} cam images, {len(new)} to upload")
+            log(f"{len(images)} cam images, {len(new)} to upload"
+                + (f", {absent} skipped (not on this host)" if absent else ""))
         upload(stage_dir, new, IMAGE, dry_run)
 
         invalidate = []
