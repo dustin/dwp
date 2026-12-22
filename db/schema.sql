@@ -517,7 +517,7 @@ CREATE TABLE run_events(
 
 -- App uploads (dwp-api's /app/uploads) this database has imported, one row
 -- per upload, written by the bot as each one imports (bot/phone_uploads.py).
--- dwp-api keeps an imported upload's GPX for 30 days, and the bot, when it
+-- dwp-api keeps an imported upload's GPX, and the bot, when it
 -- starts, imports again any of those with no row here: the database lost
 -- it, by moving between pitrick and the standby or by an older copy taking
 -- over (dwp #123). A row outlives its run: one deleted, split or replaced

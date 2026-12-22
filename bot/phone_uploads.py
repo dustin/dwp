@@ -18,7 +18,7 @@ once, for a person to look at.
 
 The dwp database can lose a run after its import (dwp #123): it moves
 between pitrick and the standby, or a copy older than the import takes
-over. dwp-api keeps an imported upload's GPX for 30 days, and each import
+over. dwp-api keeps an imported upload's GPX, and each import
 is recorded in the database's app_uploads; when the bot starts it imports
 again every kept upload the database has no record of and no run for
 (find_lost).

@@ -95,7 +95,7 @@ setGear c who g = do
 
 -- | The bot moves an upload on: queued, importing, then done or failed.
 -- Taking it (importing) counts every gear change so far as done. Done
--- keeps the GPX for a while ('keepGpx'): the dwp database it went into can
+-- keeps the GPX (dwp #123): the dwp database it went into can
 -- lose it again, when it moves between machines or a copy of it older than
 -- the import takes over, and the bot can then import it again (dwp #123).
 --
@@ -233,7 +233,7 @@ requeueFailed c mid = do
         [toField r.id]
       Right . catMaybes <$> mapM (uploadRow c . (.id)) due
 
--- | Imported uploads whose GPX is still kept ('keepGpx'), oldest first:
+-- | Imported uploads whose GPX is kept, oldest first:
 -- the bot looks for their runs in the dwp database and has any it lost
 -- imported again (dwp #123). A copy another upload imported for (its
 -- report says @sameAs@) is left out: its run is that one's.
@@ -263,6 +263,7 @@ reimportDone c uid = uploadRow c uid >>= \case
   Nothing -> pure (refuse "no such upload")
 
 -- | Drop the GPX of uploads imported longer ago than 'keepGpx': how many.
+-- Nothing calls it: Dustin wants users' data kept (2026-12-22).
 dropOldGpx :: Conn -> UTCTime -> IO Int
 dropOldGpx c now = do
   old <- query c "SELECT id FROM uploads WHERE state = 'done' AND gpx IS NOT NULL AND finished < ?" [toField before]

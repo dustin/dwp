@@ -18,7 +18,7 @@ import           Effectful.Exception   (trySync)
 import           FX.Bus                (Bus, send)
 import           FX.Clock              (Clock, now)
 import           FX.Logging            (LogFX, logErrorL, logInfoL, tshow)
-import           FX.Store              (Store, dropOldGpx, retryUploads)
+import           FX.Store              (Store, retryUploads)
 
 -- | How often to look for a try that's due. Retries are hours apart, so a
 -- minute is close enough and costs one small query.
@@ -26,11 +26,10 @@ tickEvery :: Int
 tickEvery = 60
 
 -- | Queue what's due for one more try, and tell the bot about each: how
--- many. Imported uploads' GPX past keeping goes too (dwp #123).
+-- many.
 retryTick :: (Store :> es, Bus :> es, Clock :> es) => Eff es Int
 retryTick = do
   t <- now
-  _ <- dropOldGpx t
   due <- retryUploads t
   for_ due (send . changeMessage . UploadChanged)
   pure (length due)

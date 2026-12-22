@@ -238,7 +238,7 @@ spec = do
       -- kept after the import, in case the database loses the run (dwp #123)
       code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 200
 
-    it "imports a done upload again when the database lost its run, and drops its GPX after 30 days" do
+    it "imports a done upload again when the database lost its run, keeping its GPX" do
       w <- newWorld
       link w secretA
       _ <- signedPost w secretA "/app/uploads" upload
@@ -255,14 +255,10 @@ spec = do
       [(u.state, u.tries) | Changed _ (UploadChanged u) <- drop (length earlier) later] `shouldBe` [(Queued, 2)]
       bot w "upload" ["upload" .= uploadId, "state" .= ("importing" :: Text)]
       bot w "upload" ["upload" .= uploadId, "state" .= ("done" :: Text), "report" .= object ["run" .= ("r2" :: Text)]]
-      writeIORef w.clock (addUTCTime (29 * 86400) t0)
+      -- users' data is kept (Dustin, 2026-12-22): no drop with time
+      writeIORef w.clock (addUTCTime (400 * 86400) t0)
       _ <- runIn w retryTick
       code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 200
-      writeIORef w.clock (addUTCTime (31 * 86400) t0)
-      _ <- runIn w retryTick
-      code <$> getAuth w ("/backend/uploads/" <> TE.encodeUtf8 uploadId <> "/gpx") `shouldReturn` 404
-      at ["uploads"] . jsonBody <$> getAuth w "/backend/uploads/kept" `shouldReturn` Just (toJSONList ([] :: [Value]))
-      code <$> authPost w ("/backend/uploads/reimport?id=" <> TE.encodeUtf8 uploadId) `shouldReturn` 400  -- no GPX
 
     it "tries a failed upload again when its try is due, keeping the GPX for it" do
       w <- newWorld
