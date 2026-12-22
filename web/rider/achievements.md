@@ -50,23 +50,36 @@ const gated = await riderGate();
 
 # Achievements
 
-Every run that beat or matched the previous best in at least one category, or marked a first or an anniversary, newest first.
-
 ```js
 import * as d3 from "npm:d3";
 import * as fmt from "./components/formatters.js";
 import * as hst from "./components/hst.js";
-import {fetchMeta, riderFile} from "./components/data.js";
+import {fetchMeta, fetchActivities, riderFile} from "./components/data.js";
 import {beachColorScale} from "./components/beaches.js";
 import {regionList, regionColorOf} from "./components/regions.js";
 import {categories, computeAchievements} from "./components/achievements.js";
+import {scopeRuns, ALL} from "./components/scope.js";
+import {scopePicker, keepScopeInUrl} from "./components/scope-picker.js";
 
-const allRuns = await fetchMeta(() => riderFile('runs.csv'));
-const beachColor = beachColorScale(allRuns);
+// Every outing; the picker chooses which ones count (dwp #122): one
+// activity's (SUP foil downwinds by default, the page as it always was),
+// or All, which compares only totals and streaks.
+const everyRun = await fetchMeta(() => riderFile('runs.csv'), {all: true});
+const activityList = await fetchActivities();
+const activityNames = new Map(activityList.map(a => [a.slug, a.name]));
+const activityName = s => activityNames.get(s) || s || "Unknown";
+const beachColor = beachColorScale(everyRun);
+const scope = view(scopePicker(everyRun, activityName));
 ```
 
 ```js
-const achievements = computeAchievements(allRuns);
+keepScopeInUrl(scope);
+const allActivities = scope.activity === ALL;
+const allRuns = scopeRuns(everyRun, scope.activity, scope.downwindOnly);
+const achievements = computeAchievements(allRuns, {activities: activityList, all: allActivities});
+display(htl.html`<p>${allActivities
+  ? "Every activity at once: the runs that carried a total past a milestone or set a streak, newest first. Pick an activity for its records."
+  : "Every run that beat or matched the previous best in at least one category, or marked a first or an anniversary, newest first."}</p>`);
 ```
 
 ```js
@@ -119,7 +132,7 @@ const card = ({run, records}) => htl.html`<a class="card ach-run" id=${`run-${ru
   <div class="ach-head">
     <span class="ach-date">${shortDate(run.ts)}</span>
     <span class="ach-route">${route(run)}</span>
-    <span class="ach-sub">${run.distance_km.toFixed(1)} km · ${run.foil}</span>
+    <span class="ach-sub">${[`${run.distance_km.toFixed(1)} km`, allActivities ? activityName(run.activity) : null, run.foil].filter(Boolean).join(" · ")}</span>
   </div>
   <div class="ach-badges">${records.map(badge)}</div>
 </a>`;
@@ -225,12 +238,13 @@ const routesRow = ctx => {
 // What the summary shows, in order. A best category not listed here lands
 // under "Other" so a new one is never lost.
 const GROUPS = [
+  ["Distance", ["run_dist"]],
   ["Foiling", ["seg_dist", "seg_time", "foil_dist"]],
   ["Speed", ["max_speed", "best_1k", "foil_speed"]],
   ["Heart rate", ["avg_hr", "min_hr"]],
   ["Conditions", ["light_wind", furthestRows]],
   ["Dry runs", ["dry", "dry_streak", "dry_month", firstDryRows]],
-  ["Streaks and totals", ["streak", "odometer", "foil_odometer", "hours", routesRow]],
+  ["Streaks and totals", ["streak", "water_streak", "odometer", "foil_odometer", "hours", routesRow]],
 ];
 const listed = new Set(GROUPS.flatMap(([, items]) => items.filter(i => typeof i === "string")).concat(["max_dist"]));
 const OTHER = categories.filter(c => !c.event && !listed.has(c.key)).map(c => c.key);

@@ -10,6 +10,7 @@ import {spanSpeed} from "./components/speeds.js";
 import * as hst from "./components/hst.js";
 import {fetchMeta, riderFile, ridersWith} from "./components/data.js";
 import {categories, computeAchievements} from "./components/achievements.js";
+import {DEFAULT_ACTIVITY} from "./components/scope.js";
 
 // ?a=dustin&b=walter picks the two riders; the pickers below rewrite the URL
 // in place so the comparison can be shared.
@@ -40,8 +41,12 @@ const pickB = Generators.input(pickBInput);
 ```
 
 ```js
+// SUP foil downwinds only (dwp #122): records are per activity, and this
+// page compares downwinders.
 const [runsA, runsB] = await Promise.all([pickA, pickB].map(slug =>
-  fetchMeta(() => riderFile("runs.csv", slug)).catch(() => [])));
+  fetchMeta(() => riderFile("runs.csv", slug))
+    .then(runs => runs.filter(d => (d.activity ?? DEFAULT_ACTIVITY) === DEFAULT_ACTIVITY))
+    .catch(() => [])));
 ```
 
 ```js
@@ -54,7 +59,7 @@ const route = d => d.end_beach && d.end_beach !== d.start_beach ? `${d.start_bea
 // rider site's achievements page tracks), as {value, run}. Per-region
 // categories collapse to the best anywhere; milestones and events are left
 // out since they aren't bests.
-const recordCategories = categories.filter(c => !c.event && c.key !== "odometer");
+const recordCategories = categories.filter(c => !c.event && !c.allOnly && c.key !== "odometer");
 function bestRecords(runs) {
   const records = computeAchievements(runs).flatMap(a => a.records).filter(r => !r.matched);
   return new Map(recordCategories.map(c => [c.key,

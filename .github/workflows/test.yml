@@ -71,6 +71,11 @@ jobs:
       - name: Test rider page scope
         run: node tests/scope-test.mjs
 
+      # achievements.js (dwp #122): records per activity, categories by
+      # relevance group, All on totals and streaks only.
+      - name: Test achievements per activity
+        run: node tests/achievements-test.mjs
+
       # Cache the Playwright browser download, keyed on the installed
       # Playwright version so a version bump fetches matching browsers.
       - name: Get Playwright version

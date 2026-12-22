@@ -180,7 +180,8 @@ function summaryJson(rider, runs) {
       foil_hours: round(d3.sum(downwinds, r => r.duration_on_foil) / 3600, 1),
     },
     days,
-    achievements: achievementsJson(computeAchievements(downwinds)),
+    // Per activity (dwp #122): each activity's downwinds keep their own records.
+    achievements: achievementsJson(computeAchievements(downwinds, { activities })),
   };
 }
 

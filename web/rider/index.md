@@ -231,11 +231,13 @@ function recordCard(title, run, text, field, fmtRegion) {
 const byId = new Map(runCsv.map(d => [d.id, d]));
 
 // The newest run that set or matched a record, as a way into the full list.
-const achievements = computeAchievements(runCsv);
+// Records per activity (dwp #122), as the achievements page shows them
+// for the same choice.
+const achievements = computeAchievements(runCsv, {activities: activityList, all: activity === ALL});
 function achievementsCard() {
   const {run, records} = achievements[0];
   const route = run.start_beach === run.end_beach ? run.start_beach : `${run.start_beach} → ${run.end_beach}`;
-  return htl.html`<a class="card nav-card ach-card" href="achievements.html">
+  return htl.html`<a class="card nav-card ach-card" href=${`achievements.html${scopeQuery(scope)}`}>
     <div class="nav-card-title"><h2>Achievements</h2><span class="nav-card-arrow">→</span></div>
     <div class="nav-lead">${route}</div>
     <div class="nav-muted">Latest, ${fmt.relativeTime(run.ts)}</div>
@@ -314,7 +316,7 @@ function achievementsCard() {
         "longest_run", {key: "distance_km", fmt: d => d.distance_km.toFixed(1)})}
   ${totals.max_dist_id ? recordCard("Furthest From Land", byId.get(totals.max_dist_id), `${(totals.max_dist / 1000).toFixed(1)} km`,
     "max_dist", {key: "max_distance", fmt: d => (d.max_distance / 1000).toFixed(1)}) : ""}
-  ${show.foilDownwind && achievements.length ? achievementsCard() : ""}
+  ${achievements.length ? achievementsCard() : ""}
 </div>
 
 </div>

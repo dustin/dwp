@@ -28,12 +28,21 @@ const onlyRun = runIdx >= 0 ? args.splice(runIdx, 2)[1] : null;
 if (args.length !== 1 || (runIdx >= 0 && !onlyRun)) usage();
 
 const { d3, component } = await loadWeb();
-const { fetchMeta } = await component('data.js');
+const { fetchMeta, fetchActivities } = await component('data.js');
 const { computeAchievements, achievementsJson } = await component('achievements.js');
 
 const text = fs.readFileSync(args[0], 'utf8');
-const runs = await fetchMeta(() => ({ csv: ({ typed } = {}) => Promise.resolve(d3.csvParse(text, typed ? d3.autoType : undefined)) }));
+const runs = await fetchMeta(() => ({ csv: ({ typed } = {}) => Promise.resolve(d3.csvParse(text, typed ? d3.autoType : undefined)) }), { all: true });
+const activities = await fetchActivities();
 
-const out = achievementsJson(computeAchievements(runs))
+// Records are per activity (dwp #122). Downwinds are compared with
+// downwinds, as the achievements page shows by default; a run that wasn't
+// one with every outing of its activity, as the page shows with
+// Downwinds only off. Without --run, downwinds only.
+const target = onlyRun == null ? null : runs.find(d => String(d.id) === onlyRun);
+const inScope = target && target.downwind === false
+  ? runs.filter(d => d.activity === target.activity)
+  : runs.filter(d => d.downwind !== false && (!target || d.activity === target.activity));
+const out = achievementsJson(computeAchievements(inScope, { activities }))
   .filter(a => onlyRun == null || a.run_id === onlyRun);
 process.stdout.write(JSON.stringify(out, null, 1) + '\n');
