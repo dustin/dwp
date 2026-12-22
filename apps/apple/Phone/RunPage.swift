@@ -597,7 +597,7 @@ struct RunMap: View {
                 if interactive, layers.course {
                     ForEach(Array(courseLines.enumerated()), id: \.offset) { _, l in
                         let cs = l.coords.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[0]) }
-                        MapPolyline(coordinates: cs).stroke(.white, lineWidth: 2.5)
+                        MapPolyline(coordinates: cs).stroke(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [2, 3]))
                     }
                 }
                 // The furthest point from land, a dashed line to the land and how far.

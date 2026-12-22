@@ -788,7 +788,8 @@ private fun RunTrackMap(
                 PropertyFactory.lineDasharray(arrayOf(1.5f, 2f))))
             // The course's start and finish lines.
             style.addLayer(LineLayer("course-line", "course").withProperties(
-                PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineWidth(2.5f)))
+                PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineOpacity(0.45f), PropertyFactory.lineWidth(1.5f),
+                PropertyFactory.lineDasharray(arrayOf(1.3f, 2f))))
             style.addLayer(LineLayer("track-casing", "track").withProperties(
                 PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(5f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
