@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -779,7 +780,7 @@ private fun RunTrackMap(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-label", "ends", "scrub", "callouts")) {
+            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts")) {
                 style.addSource(GeoJsonSource(id, collection(emptyList())))
             }
             // What the trim cut off, faint, from the start and finish dots out.
@@ -801,6 +802,9 @@ private fun RunTrackMap(
             // The furthest point from land: a dashed line to the land and its distance.
             style.addLayer(LineLayer("land-line", "land").withProperties(
                 PropertyFactory.lineColor(LAND), PropertyFactory.lineWidth(2f), PropertyFactory.lineDasharray(arrayOf(2f, 1.5f))))
+            style.addLayer(LineLayer("land-scrub-line", "land-scrub").withProperties(
+                PropertyFactory.lineColor(LAND), PropertyFactory.lineOpacity(0.6f), PropertyFactory.lineWidth(1.5f),
+                PropertyFactory.lineDasharray(arrayOf(2f, 2f))))
             style.addLayer(SymbolLayer("land-label", "land-label").withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true), PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM)))
@@ -890,6 +894,19 @@ private fun RunTrackMap(
         val p = scrub?.let { Track.at(it, track) }
         (style.getSource("scrub") as? GeoJsonSource)?.setGeoJson(
             collection(if (p != null) listOf(feature(point(p.lat, p.lon))) else emptyList()))
+        // Full screen, once the finger rests: a line to land grows out from the point.
+        val toLand = style.getSource("land-scrub") as? GeoJsonSource
+        toLand?.setGeoJson(collection(emptyList()))
+        if (!interactive || p == null || (p.distanceToLand ?: 0.0) <= 0) return@LaunchedEffect
+        val la = p.landLat ?: return@LaunchedEffect
+        val lo = p.landLon ?: return@LaunchedEffect
+        delay(400)
+        for (i in 1..10) {
+            val f = i / 10.0
+            toLand?.setGeoJson(collection(listOf(feature(cutLine(listOf(listOf(0.0, p.lat, p.lon),
+                listOf(0.0, p.lat + (la - p.lat) * f, p.lon + (lo - p.lon) * f)))))))
+            delay(25)
+        }
     }
 }
 

@@ -558,6 +558,10 @@ struct RunMap: View {
     var courseLines: [BeachLine] = []
     @Binding var camera: MapCameraPosition
     private var layers = MapLayers()
+    /// Full screen, where the scrub came to rest, and how far its line to
+    /// land has grown (0...1): drawn once the finger stops, not while it moves.
+    @State private var rested: Double?
+    @State private var grow = 0.0
 
     init(track: [TrackPoint], detail: RunDetail?, foil: Bool, scrub: Binding<Double?>, interactive: Bool,
          callouts: Bool = false, lines: [BeachLine] = [], camera: Binding<MapCameraPosition> = .constant(.automatic)) {
@@ -599,6 +603,12 @@ struct RunMap: View {
                         let cs = l.coords.map { CLLocationCoordinate2D(latitude: $0[1], longitude: $0[0]) }
                         MapPolyline(coordinates: cs).stroke(.white.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [2, 3]))
                     }
+                }
+                if interactive, grow > 0, let t = rested, let p = Track.at(t, in: track),
+                   let la = p.landLat, let lo = p.landLon, (p.distanceToLand ?? 0) > 0 {
+                    let end = CLLocationCoordinate2D(latitude: p.lat + (la - p.lat) * grow, longitude: p.lon + (lo - p.lon) * grow)
+                    MapPolyline(coordinates: [p.coordinate, end])
+                        .stroke(Self.land.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
                 }
                 // The furthest point from land, a dashed line to the land and how far.
                 if interactive, layers.land, let f = Track.furthestFromLand(track), let d = f.distanceToLand {
@@ -644,6 +654,18 @@ struct RunMap: View {
                 guard let c = proxy.convert(g.location, from: .local) else { return }
                 scrub = nearest(c)?.t
             }, including: interactive ? .subviews : .all)
+        }
+        .task(id: scrub) {
+            guard interactive else { return }
+            grow = 0
+            try? await Task.sleep(for: .milliseconds(400))
+            if Task.isCancelled { return }
+            rested = scrub
+            for i in 1...10 {
+                grow = Double(i) / 10
+                try? await Task.sleep(for: .milliseconds(25))
+                if Task.isCancelled { return }
+            }
         }
     }
 
