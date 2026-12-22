@@ -442,8 +442,8 @@ private fun Fact(label: String, value: String) {
 @Composable
 private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<TrackPoint>) {
     // A theme a row (Dustin, 2026-12-22), each its own row whatever the others
-    // have, so they line up from run to run: the run, speed, getting up, heart
-    // and land. The wind is under Conditions.
+    // have, so they line up from run to run: the run, speed, getting up and
+    // heart. The wind is under Conditions; how far from land shows on the map.
     val hrs = recorded.mapNotNull { it.hr }
     val rows = listOf(
         buildList {
@@ -471,7 +471,6 @@ private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<Trac
                 add("Avg HR" to "${hrs.average().roundToInt()}")
             }
         },
-        listOfNotNull(run.maxDistanceFromLand?.let { "From land" to RunText.km(it) }),
     )
     GlanceRows(rows)
 }

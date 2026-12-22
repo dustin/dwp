@@ -209,7 +209,8 @@ private struct AtAGlance: View {
 
     /// A theme a row (Dustin, 2026-12-22), each its own row whatever the
     /// others have, so they line up from run to run: the run, speed,
-    /// getting up, heart and land. The wind is under Conditions.
+    /// getting up and heart. The wind is under Conditions; how far from
+    /// land shows on the map.
     private var rows: [[(String, String)]] {
         let hrs = recorded.compactMap(\.hr)
         var run1: [(String, String)] = [("Time", RunText.duration(run.durationSec)),
@@ -230,8 +231,7 @@ private struct AtAGlance: View {
         } else if !hrs.isEmpty {
             heart.append(("Avg HR", "\(Int((hrs.reduce(0, +) / Double(hrs.count)).rounded()))"))
         }
-        let land = run.maxDistanceFromLand.map { [("From land", RunText.km($0))] } ?? []
-        return [run1, speed, up, heart, land]
+        return [run1, speed, up, heart]
     }
 
     var body: some View { GlanceGrid(rows: rows) }
