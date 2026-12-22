@@ -11,20 +11,23 @@ module API.Handler
   , readCapped
   ) where
 
-import           API.Bus                   (ApiMessage (TrimMsg),
+import           API.Bus                   (ApiMessage (RunGearMsg, TrimMsg),
                                             Change (..), changeMessage)
 import           API.Check                 (Check, asList, asNumber, asObject,
                                             asText, field, isTrue)
 import           API.Counts                (spotCounts)
 import           API.Crews                 (parseCrewSet)
 import qualified API.Crews                 as Crews
-import           API.Events                (EventBatch (..), parseBatch, spots)
+import           API.Events                (EventBatch (..), linkCode,
+                                            parseBatch, spots)
 import qualified API.Events                as Events
 import           API.Exports               (ExportView (..))
 import qualified API.Exports               as Exports
 import           API.Health                (parseWorkouts)
 import qualified API.Limit                 as Limit
 import qualified API.Health                as Health
+import           API.RunGear               (RunGearRequest (..), parseRunGear)
+import qualified API.RunGear               as RunGear
 import           API.Trims                 (TrimRequest (..), parseTrim)
 import qualified API.Trims                 as Trims
 import           API.Live                  (Destination (..), LiveBatch (..),
@@ -115,6 +118,8 @@ routes token =
   , (POST, "/app/exports", exportsPost)
   , (POST, "/app/health-extras", healthPost)
   , (POST, "/app/trim", trimPost)
+  , (POST, "/app/link", linkPost)
+  , (POST, "/app/run-gear", runGearPost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
@@ -332,6 +337,30 @@ trimPost = do
   t <- lift now
   lift (send (`TrimMsg` TrimRequest {rider, run, action, device = who, requested = timestamp t}))
   withState who ["trim" .= object ["run" .= run, "action" .= action]]
+
+-- | A linked device (the rider's phone) links the browser or command line
+-- client that shows a code (dwp #97). The bot hears the device is linked,
+-- as it would from its own link, and edits the device's claim post.
+linkPost :: Api es => Action es ()
+linkPost = do
+  (who, o) <- signed Events.maxBody withKey
+  code <- checked (linkCode o)
+  t <- lift now
+  linked <- orRefuse (linkByCode who code t)
+  lift do
+    linkedRiders >>= setRiders
+    deviceInfo linked >>= mapM_ (tell . DeviceChanged)
+  withState who ["linked" .= linked]
+
+-- | A run's gear, from the rider's site (dwp #97): the bot does it.
+runGearPost :: Api es => Action es ()
+runGearPost = do
+  (who, o) <- signed RunGear.maxBody withKey
+  (run, kind, name) <- checked (parseRunGear o)
+  rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
+  t <- lift now
+  lift (send (`RunGearMsg` RunGearRequest {rider, run, kind, name, device = who, requested = timestamp t}))
+  withState who ["gear" .= object ["run" .= run, "kind" .= kind, "name" .= name]]
 
 healthPost :: Api es => Action es ()
 healthPost = do

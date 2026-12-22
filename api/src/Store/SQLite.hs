@@ -40,6 +40,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   StateOf who now -> reading db \c -> State.stateOf c who now
   DeviceInfo who -> reading db \c -> Events.deviceRow c who
   RiderOf who -> reading db \c -> Events.riderOf c who
+  LinkByCode who code now -> transaction db \c -> Events.linkByCode c who code now
   AcceptUpload who uid req now -> transaction db \c -> Uploads.acceptUpload c who uid req now
   SetGear who g -> transaction db \c -> Uploads.setGear c who g
   RequestExport who push now -> transaction db \c -> Exports.requestExport c who push (timestamp now)

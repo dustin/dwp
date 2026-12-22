@@ -18,6 +18,7 @@ library
   exposed-modules:
       API.Bus
       API.Check
+      API.Cors
       API.Counts
       API.Crews
       API.Events
@@ -27,6 +28,7 @@ library
       API.Limit
       API.Live
       API.Push
+      API.RunGear
       API.Signed
       API.State
       API.Stream

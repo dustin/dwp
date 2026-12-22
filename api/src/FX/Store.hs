@@ -18,6 +18,7 @@ module FX.Store
   , stateOf
   , deviceInfo
   , riderOf
+  , linkByCode
   , acceptUpload
   , setGear
   , requestExport
@@ -91,6 +92,9 @@ data Store :: Effect where
   -- | A device as the bot sees it.
   DeviceInfo :: Device -> Store m (Maybe DeviceRow)
   RiderOf :: Device -> Store m (Maybe Rider)
+  -- | A linked device links the browser or command line client showing a
+  -- code to its rider (dwp #97): the device linked.
+  LinkByCode :: Device -> Text -> UTCTime -> Store m (Check Device)
   -- | An upload's id, and the rest of it as checked.
   AcceptUpload :: Device -> Text -> Check UploadReq -> UTCTime -> Store m (Check UploadRow)
   SetGear :: Device -> GearReq -> Store m (Check UploadRow)

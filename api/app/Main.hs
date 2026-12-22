@@ -1,5 +1,6 @@
 module Main (main) where
 
+import           API.Cors                 (cors)
 import           API.Handler              (app, backendOnly)
 import           API.Limit                (newLimiter, rateLimit)
 import           API.Stream               (liveStream, newStreams, streamLimits)
@@ -81,7 +82,7 @@ serveAll cfg token outbox feed run pusher = do
   limiter <- newLimiter
   streams <- newStreams streamLimits
   link `concurrently_` observers `concurrently_` pusher `concurrently_` retries `concurrently_` backend
-    `concurrently_` serve cfg.listenHost cfg.listenPort (rateLimit limiter . liveStream streams run)
+    `concurrently_` serve cfg.listenHost cfg.listenPort (cors . rateLimit limiter . liveStream streams run)
   where
     -- an import that failed is tried again until it works or can't (dwp #84)
     retries = run retryLoop

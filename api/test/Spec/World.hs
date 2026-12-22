@@ -7,6 +7,7 @@ module Spec.World
   , t0
   , secretA
   , secretB
+  , secretC
   , keyOf
   , deviceFor
   , get
@@ -15,6 +16,8 @@ module Spec.World
   , signedPost
   , rawPost
   , chunkedPost
+  , options
+  , signedPostFrom
   , runIn
   , sentMessages
   , observeOnce
@@ -24,6 +27,7 @@ module Spec.World
 
 import           API.Bus                (ApiMessage)
 import           API.Handler            (app)
+import           API.Cors               (cors)
 import           API.Limit              (newLimiter, rateLimit)
 import           API.Signed             (signBody)
 import qualified API.Signed             as Signed
@@ -56,7 +60,8 @@ import           FX.Store               (Store)
 import           FX.Wake                (Wake, Waker, newWaker, runWake)
 import           Live.Effects           (tick)
 import           Live.Feed              (emptyFeed)
-import           Network.HTTP.Types     (Header, Method, methodGet, methodPost)
+import           Network.HTTP.Types     (Header, Method, methodGet, methodOptions,
+                                         methodPost)
 import           Network.Wai            (Application, RequestBodyLength (..),
                                          defaultRequest, requestBodyLength,
                                          requestHeaders, requestMethod)
@@ -96,7 +101,7 @@ newWorld = do
   -- one snapshot a stream, then it closes
   streams <- newStreams streamLimits {lasting = 0, gap = 0}
   routes <- scottyAppT defaultOptions (runner db feed sent ids clock waker) (app "sekrit")
-  pure World {application = rateLimit limiter (liveStream streams (runner db feed sent ids clock waker) routes), db, feed, sent, clock, waker, run = runner db feed sent ids clock waker}
+  pure World {application = cors $ rateLimit limiter (liveStream streams (runner db feed sent ids clock waker) routes), db, feed, sent, clock, waker, run = runner db feed sent ids clock waker}
 
 -- | The interpreters, over the world's state.
 runner :: Db -> FeedHandle -> IORef [ApiMessage] -> IORef Int -> IORef UTCTime -> Waker -> Eff Stack a -> IO a
@@ -120,6 +125,10 @@ secretA, secretB :: ByteString
 secretA = BS.pack [0 .. 31]
 secretB = BS.pack [100 .. 131]
 
+-- | A browser's (dwp #97).
+secretC :: ByteString
+secretC = BS.pack [50 .. 81]
+
 keyOf :: ByteString -> Text
 keyOf s = TE.decodeUtf8 (fst (fromJust (signBody s "")))
 
@@ -141,11 +150,22 @@ getAuth w path = request methodGet [("Authorization", "Bearer sekrit")] path "" 
 
 -- | POST fields as device s, with its key added and the body signed.
 signedPost :: World -> ByteString -> ByteString -> [(Text, Value)] -> IO SResponse
-signedPost w s path fields =
-  request methodPost [("X-Signature", sig), ("Content-Type", "application/json")] path (LBS.fromStrict body) w.application
+signedPost = signedWith []
+
+-- | 'signedPost' from a page: with an @Origin@.
+signedPostFrom :: ByteString -> World -> ByteString -> ByteString -> [(Text, Value)] -> IO SResponse
+signedPostFrom origin = signedWith [("Origin", origin)]
+
+signedWith :: [Header] -> World -> ByteString -> ByteString -> [(Text, Value)] -> IO SResponse
+signedWith headers w s path fields =
+  request methodPost (headers <> [("X-Signature", sig), ("Content-Type", "application/json")]) path (LBS.fromStrict body) w.application
   where
     body = LBS.toStrict (A.encode (object (("key" .= keyOf s) : [K.fromText k .= v | (k, v) <- fields])))
     sig = snd (fromJust (signBody s body))
+
+-- | A browser's preflight.
+options :: World -> [Header] -> ByteString -> IO SResponse
+options w headers path = request methodOptions headers path "" w.application
 
 rawPost :: World -> [Header] -> ByteString -> LBS.ByteString -> IO SResponse
 rawPost w headers path body = request methodPost headers path body w.application

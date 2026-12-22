@@ -1,6 +1,7 @@
 module Spec.HandlerSpec (spec) where
 
 import           API.Bus                (ApiMessage (..), Change (..), apiKind)
+import           API.Cors               (allowedOrigin)
 import qualified API.Events             as Events
 import           API.Crews               (CrewId (..))
 import           API.Handler            (backendOnly, readCapped)
@@ -17,7 +18,7 @@ import qualified Data.ByteString.Lazy   as LBS
 import           Data.IORef             (atomicModifyIORef', newIORef,
                                          readIORef, writeIORef)
 import           Data.Foldable          (for_)
-import           Data.Maybe             (fromMaybe)
+import           Data.Maybe             (fromMaybe, listToMaybe)
 import           Data.Scientific        (Scientific)
 import           Data.Text              (Text)
 import qualified Data.Text              as T
@@ -96,6 +97,23 @@ results w = (\ms -> [either (\(Refusal why) -> Left why) Right r | Result _ _ r 
 
 spec :: Spec
 spec = do
+  describe "CORS on /app (dwp #97)" do
+    it "answers a rider site's preflight and lets it read the reply, and no one else's" do
+      w <- newWorld
+      pre <- options w [("Origin", "https://walter.downwind.pro"), ("Access-Control-Request-Method", "POST")] "/app/events"
+      code pre `shouldBe` 204
+      lookup "Access-Control-Allow-Origin" (simpleHeaders pre) `shouldBe` Just "https://walter.downwind.pro"
+      lookup "Access-Control-Allow-Headers" (simpleHeaders pre) `shouldBe` Just "Content-Type, X-Signature"
+      other <- options w [("Origin", "https://downwind.pro.example.com")] "/app/events"
+      lookup "Access-Control-Allow-Origin" (simpleHeaders other) `shouldBe` Nothing
+      r <- signedPostFrom "https://walter.downwind.pro" w secretC "/app/events" [("events", Array mempty)]
+      code r `shouldBe` 200
+      lookup "Access-Control-Allow-Origin" (simpleHeaders r) `shouldBe` Just "https://walter.downwind.pro"
+      map allowedOrigin
+        [ "https://walter.downwind.pro", "https://downwind.pro", "http://walter.downwind.pro", "https://a.b.downwind.pro"
+        , "https://walter.downwind.pro.example.com", "https://xdownwind.pro", "https://.downwind.pro" ]
+        `shouldBe` [True, False, False, False, False, False, False]
+
   describe "/public" do
     it "answers health to anyone, any origin" do
       w <- newWorld
@@ -461,6 +479,49 @@ spec = do
       trims <- filter ((== "trim") . apiKind) <$> sentMessages w
       map (at ["trim", "run"] . toJSON) trims `shouldBe` [Just (String (T.toLower run))]
       map (at ["trim", "action"] . toJSON) trims `shouldBe` [Just (String "auto")]
+
+    it "hands a run's gear change to the bot for the device's rider (dwp #97)" do
+      w <- newWorld
+      let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text
+      r0 <- signedPost w secretA "/app/run-gear" [("run", String run), ("kind", "foil"), ("name", "orca 685")]
+      at ["error"] (jsonBody r0) `shouldBe` Just (String "this device isn't linked to a rider yet")
+      link w secretA
+      badKind <- signedPost w secretA "/app/run-gear" [("run", String run), ("kind", "foil; drop"), ("name", "x")]
+      at ["error"] (jsonBody badKind) `shouldBe` Just (String "kind is a kind of gear, like foil or board")
+      badName <- signedPost w secretA "/app/run-gear" [("run", String run), ("kind", "foil"), ("name", "  ")]
+      at ["error"] (jsonBody badName) `shouldBe` Just (String "name is the gear's name, up to 80 characters")
+      r <- signedPost w secretA "/app/run-gear" [("run", String run), ("kind", "Foil"), ("name", " orca 685 ")]
+      at ["gear", "name"] (jsonBody r) `shouldBe` Just (String "orca 685")
+      gears <- filter ((== "run-gear") . apiKind) <$> sentMessages w
+      map (\m -> (at ["gear", "run"] (toJSON m), at ["gear", "kind"] (toJSON m), at ["gear", "rider"] (toJSON m))) gears
+        `shouldBe` [(Just (String (T.toLower run)), Just (String "foil"), Just (String "walter"))]
+
+    it "links a browser to the phone's rider by the code it shows, and nothing else (dwp #97)" do
+      w <- newWorld
+      link w secretA
+      let Device browser = deviceFor secretC
+          Device app = deviceFor secretB
+          shown h = T.toUpper (T.take 4 h) <> "-" <> T.toUpper (T.take 4 (T.drop 4 h))
+          linking s h = signedPost w s "/app/link" [("code", String (shown h))]
+          refusal r = at ["error"] (jsonBody r)
+      -- not asking yet
+      refusal <$> linking secretA browser `shouldReturn` Just (String "no browser is asking to be walter with that code; check it, or start again in the browser")
+      _ <- signedPost w secretC "/app/events" [("events", Array mempty), ("claim", "walter"), ("kind", "browser"), ("model", "Safari")]
+      -- an app asking to be walter isn't linked by a code
+      _ <- signedPost w secretB "/app/events" [("events", Array mempty), ("claim", "walter")]
+      refusal <$> linking secretA app `shouldReturn` Just (String "no browser is asking to be walter with that code; check it, or start again in the browser")
+      -- only a linked device links
+      refusal <$> linking secretB browser `shouldReturn` Just (String "this device isn't linked to a rider yet")
+      bad <- signedPost w secretA "/app/link" [("code", "12")]
+      refusal bad `shouldBe` Just (String "code is the 8 letters and digits the browser shows")
+      r <- linking secretA browser
+      code r `shouldBe` 200
+      at ["linked"] (jsonBody r) `shouldBe` Just (String browser)
+      mine <- signedPost w secretC "/app/events" [("events", Array mempty)]
+      at ["state", "account"] (jsonBody mine) `shouldBe` Just (object ["name" .= ("walter" :: Text), "status" .= ("linked" :: Text)])
+      told <- filter ((== "device") . apiKind) <$> sentMessages w
+      (\m -> (at ["device", "rider"] (toJSON m), at ["device", "kind"] (toJSON m), at ["device", "claim"] (toJSON m))) <$> listToMaybe (reverse told)
+        `shouldBe` Just (Just (String "walter"), Just (String "browser"), Just Null)
 
     it "stores health extras once, and the sync reads them after a seq" do
       w <- newWorld

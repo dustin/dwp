@@ -30,6 +30,12 @@ module API.Events
   , maxAge
   , maxAhead
   , wentAfter
+    -- * Linking by code
+  , DeviceKind (..)
+  , deviceKind
+  , kindName
+  , linkCode
+  , codeLength
     -- * Names
   , nameProblem
     -- * What a device is told
@@ -47,7 +53,7 @@ module API.Events
 import           API.Check
 import           API.Time   (IsoProblem (..), isoSeconds, parseIso)
 import           API.Types  (Device (..), Rider (..))
-import           Data.Aeson (ToJSON (..), Value, object, (.=))
+import           Data.Aeson (Object, ToJSON (..), Value, object, (.=))
 import           Data.Char  (isAsciiLower, isDigit)
 import           Data.Maybe (catMaybes)
 import           Data.Text  (Text)
@@ -158,6 +164,7 @@ data Asking = Asking
   , model :: Maybe Text -- ^ the device's model
   , os    :: Maybe Text -- ^ its OS version
   , ver   :: Maybe Text -- ^ the app's version
+  , kind  :: Maybe DeviceKind -- ^ a browser or a command line client (dwp #97); the apps say nothing
   }
   deriving stock (Eq, Show)
 
@@ -177,7 +184,9 @@ parseBatch now v = do
     (maybe (Just []) (\d -> asList d >>= traverse device >>= keep ((<= maxDevices) . length)) (field "devices" o))
   pure EventBatch {events, asking, devices}
   where
-    askingOf o name = Asking {name, via = brief "via" 200 o, model = brief "model" 80 o, os = brief "os" 40 o, ver = brief "ver" 40 o}
+    askingOf o name = Asking
+      { name, via = brief "via" 200 o, model = brief "model" 80 o, os = brief "os" 40 o, ver = brief "ver" 40 o
+      , kind = field "kind" o >>= asText >>= deviceKind }
     brief k limit o = fmap (T.take limit) (field k o >>= asText)
     device d = Device <$> (asText d >>= keep (\t -> T.length t == 32 && T.all isHex t))
     isHex c = isDigit c || c `elem` ("abcdef" :: String)
@@ -205,6 +214,44 @@ parseEvent now v = do
         | T.length h == 2, T.length m == 2, T.all isDigit (h <> m), digits h < 24, digits m < 60 -> Just t
       _ -> Nothing
     digits = T.foldl' (\n c -> n * 10 + fromEnum c - fromEnum '0') (0 :: Int)
+
+-- * Linking by code
+
+-- | What a device that isn't one of the apps says it is when it asks for a
+-- name (dwp #97): a browser on a rider's site, or a command line client.
+-- Shown in the bot's @!people@ and its claim posts.
+data DeviceKind = Browser | Cli
+  deriving stock (Eq, Show, Enum, Bounded)
+
+instance ToJSON DeviceKind where
+  toJSON = toJSON . kindName
+
+-- | As it's stored and sent.
+kindName :: DeviceKind -> Text
+kindName = \case
+  Browser -> "browser"
+  Cli -> "cli"
+
+-- | A kind by its name; anything else is no kind at all (an app).
+deviceKind :: Text -> Maybe DeviceKind
+deviceKind = \case
+  "browser" -> Just Browser
+  "cli" -> Just Cli
+  _ -> Nothing
+
+-- | How many hex digits of a device's hash its link code is.
+codeLength :: Int
+codeLength = 8
+
+-- | The code a linked phone was given to link a browser or command line
+-- client with (@POST /app/link {key, code}@): the first 'codeLength' hex
+-- digits of that device's hash, as the browser shows them. Spaces and dashes
+-- are left out and case doesn't matter, so @A3F9-12BC@ will do.
+linkCode :: Object -> Check Text
+linkCode o = orRefuse ("code is the " <> tshow codeLength <> " letters and digits the browser shows")
+  (field "code" o >>= asText >>= keep shaped . T.toLower . T.filter (`notElem` (" -" :: String)))
+  where
+    shaped t = T.length t == codeLength && T.all (\c -> isDigit c || c `elem` ("abcdef" :: String)) t
 
 -- * Names
 
@@ -301,6 +348,7 @@ data DeviceRow = DeviceRow
   , os        :: Maybe Text
   , ver       :: Maybe Text
   , ip        :: Maybe Text
+  , kind      :: Maybe Text -- ^ browser or cli, for a device that isn't an app (dwp #97)
   }
   deriving stock (Eq, Show)
 
@@ -309,7 +357,7 @@ instance ToJSON DeviceRow where
     [ "device" .= p.device, "first" .= p.first, "last" .= p.last, "n" .= p.n, "runs" .= p.runs
     , "hidden" .= p.hidden, "quiet" .= p.quiet, "note" .= p.note, "rider" .= p.rider, "claim" .= p.claim, "refused" .= p.refused
     , "vouched_by" .= p.vouchedBy, "claimed" .= p.claimed, "why" .= p.why, "changed" .= p.changed
-    , "via" .= p.via, "model" .= p.model, "os" .= p.os, "ver" .= p.ver, "ip" .= p.ip ]
+    , "via" .= p.via, "model" .= p.model, "os" .= p.os, "ver" .= p.ver, "ip" .= p.ip, "kind" .= p.kind ]
 
 -- | What a room admin can do to a device (the bot's devices command).
 data PeopleAction = Hide | Unhide | Quiet | Unquiet | Link | Unlink | Refuse | Forget

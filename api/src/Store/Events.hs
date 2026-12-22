@@ -19,6 +19,7 @@ module Store.Events
   , riderOf
   , linkedRiders
   , publicDay
+  , linkByCode
   ) where
 
 import           API.Check             (Check, refuse)
@@ -74,8 +75,8 @@ ask c who a from at = do
   -- what it said about itself, kept rather than lost when it said nothing
   execute c
     "UPDATE devices SET via = coalesce(?, via), model = coalesce(?, model), os = coalesce(?, os),\
-    \ ver = coalesce(?, ver), ip = coalesce(?, ip) WHERE device = ?"
-    [toField a.via, toField a.model, toField a.os, toField a.ver, toField from, toField who]
+    \ ver = coalesce(?, ver), ip = coalesce(?, ip), kind = coalesce(?, kind) WHERE device = ?"
+    [toField a.via, toField a.model, toField a.os, toField a.ver, toField from, toField (kindName <$> a.kind), toField who]
 
 -- | The name itself: dropped when it's the name the device already has, left
 -- as it was when it's the one already asked or turned down (an expired one
@@ -116,6 +117,27 @@ vouch c phone device at = unless (device == phone) do
   -- linked through the phone: nothing left to ask for
   when (isJust rider) $
     execute c "UPDATE devices SET claim = NULL, refused = NULL WHERE device = ? AND vouched_by = ?" [toField device, toField phone]
+
+-- | A linked device (the rider's phone) links the browser or command line
+-- client that shows @code@ to its own rider (dwp #97), as it vouches for its
+-- watch: the device must be asking, right now, to be that rider, and be a
+-- browser or a command line client, never an app; one that the code names
+-- alone. The device linked.
+linkByCode :: Conn -> Device -> Text -> UTCTime -> IO (Check Device)
+linkByCode c phone code now = do
+  expire c now
+  riderOf c phone >>= \case
+    Nothing -> pure (refuse "this device isn't linked to a rider yet")
+    Just r -> do
+      found <- map (col "device") <$> query c
+        "SELECT device FROM devices WHERE claim = ? AND kind IS NOT NULL AND substr(device, 1, ?) = ?"
+        [toField r, toField codeLength, toField code]
+      case found of
+        [d] -> Right d <$ vouch c phone d (hstIso now)
+        [] -> pure (refuse ("no browser is asking to be " <> riderName r <> " with that code; check it, or start again in the browser"))
+        _ -> pure (refuse "more than one browser shows that code; start again in the browser")
+  where
+    riderName (Rider n) = n
 
 -- | Claims nobody answered within 'claimTtl' turn into expired ones.
 expire :: Conn -> UTCTime -> IO ()
@@ -294,7 +316,7 @@ devices c since = filter recent . map deviceRowOf <$> query c
   \ everyone AS (SELECT device FROM ev UNION SELECT device FROM devices)\
   \ SELECT x.device, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,\
   \ coalesce(p.hidden, 0) AS hidden, coalesce(p.quiet, 0) AS quiet, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.claimed, p.why,\
-  \ p.changed, p.via, p.model, p.os, p.ver, p.ip\
+  \ p.changed, p.via, p.model, p.os, p.ver, p.ip, p.kind\
   \ FROM everyone x LEFT JOIN ev USING (device) LEFT JOIN devices p USING (device)\
   \ ORDER BY coalesce(ev.last, p.changed) DESC" []
   where
@@ -327,6 +349,7 @@ deviceRowOf r =
     , os = col "os" r
     , ver = col "ver" r
     , ip = col "ip" r
+    , kind = col "kind" r
     }
 
 -- | The rider a device is linked to.

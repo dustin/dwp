@@ -248,5 +248,6 @@ added =
                     , ("unregistered_ended", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_messages", "INTEGER NOT NULL DEFAULT 0")])
   , ("devices", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT")
                 , ("quiet", "INTEGER NOT NULL DEFAULT 0")
-                , ("via", "TEXT"), ("model", "TEXT"), ("os", "TEXT"), ("ver", "TEXT"), ("ip", "TEXT")])
+                , ("via", "TEXT"), ("model", "TEXT"), ("os", "TEXT"), ("ver", "TEXT"), ("ip", "TEXT")
+                , ("kind", "TEXT")])
   ]

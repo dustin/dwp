@@ -243,7 +243,7 @@ spec = do
         [ "device" .= ("abcd" :: Text), "first" .= Null, "last" .= Null, "n" .= (0 :: Int), "runs" .= Null, "hidden" .= (0 :: Int)
         , "quiet" .= (0 :: Int), "note" .= Null, "rider" .= Null, "claim" .= ("walter" :: Text), "refused" .= Null, "vouched_by" .= ("ef01" :: Text)
         , "claimed" .= Null, "why" .= Null, "changed" .= Null, "via" .= Null, "model" .= Null, "os" .= Null
-        , "ver" .= Null, "ip" .= Null ] ]
+        , "ver" .= Null, "ip" .= Null, "kind" .= Null ] ]
 
   it "sends a live point as an array" do
     toJSON (LivePoint (Timestamp 1) (Latitude 20.5) (Longitude (-156.4)) (Just (Speed 3)) Nothing) `shouldBe` toJSON [Number 1, Number 20.5, Number (-156.4), Number 3, Null]
@@ -265,4 +265,4 @@ spec = do
     device = DeviceRow
       { device = Device "abcd", first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, quiet = 0, note = Nothing
       , rider = Nothing, claim = Just "walter", refused = Nothing, vouchedBy = Just (Device "ef01"), claimed = Nothing
-      , why = Nothing, changed = Nothing, via = Nothing, model = Nothing, os = Nothing, ver = Nothing, ip = Nothing }
+      , why = Nothing, changed = Nothing, via = Nothing, model = Nothing, os = Nothing, ver = Nothing, ip = Nothing, kind = Nothing }

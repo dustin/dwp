@@ -7,7 +7,7 @@ to the Matrix bot only over MQTT.
 | Surface    | Who                          | Auth                          | Reached from          |
 |------------|------------------------------|-------------------------------|-----------------------|
 | `/public`  | the live map, hub, anyone    | none, any origin (CORS `*`)   | internet              |
-| `/app`     | watch and phone apps         | Ed25519 signature per request | internet              |
+| `/app`     | apps, rider sites, CLI       | Ed25519 signature per request | internet              |
 | `/backend` | pitrick sync, bot, replays   | bearer token                  | tailnet listener only |
 | MQTT       | the bot                      | the broker's                  | aws1 broker (tailnet) |
 
@@ -45,6 +45,14 @@ call; calls marked *linked* need the device linked to a rider (the bot's
 link), and an unlinked device's request is refused with 400 `not linked`,
 which apps hold and resend once linked.
 
+Browsers on a rider's site (`https://<rider>.downwind.pro`) and command line
+clients are devices too (dwp #97): they make an Ed25519 key, sign the same
+way, and ask for a name with `claim` plus `kind: browser | cli` on
+`/app/events`. The bot posts the claim like an app's (✅ links it), or the
+rider's phone links it with the code it shows (`POST /app/link`). `/app`
+answers CORS for `https://<one label>.downwind.pro` origins: the preflight,
+and `Access-Control-Allow-Origin` on replies, with `X-Signature` allowed.
+
 Every successful reply carries **`state`**, the device's whole view of
 itself, so apps never ask separately:
 
@@ -69,6 +77,8 @@ state: {
 | `POST /app/crews/flags` *linked* | `{key, crew (UUID), going, started, ended, messages}`; all four, so a body that meant to turn one off doesn't turn the rest off with it. Refused `not in that crew` for a crew the rider isn't in — a crew is made by hand, and a device may only say what it already agreed to | `crews`, as above | disk |
 | `POST /app/exports` *linked* | `{key, platform?, app?, token?}` | `{export}` | disk |
 | `POST /app/trim` *linked* | `{key, run (the run's id), action: undo \| auto}` (dwp #142) | `{trim: {run, action}}`; the bot does it, and the run's run.json shows it | outbox |
+| `POST /app/link` *linked* | `{key, code}`: the 8 hex digits a browser or CLI shows (the start of its device hash; spaces, dashes and case don't matter). Links that device to this device's rider, as a phone vouches for its watch, only if it's a browser or CLI (`kind`) asking right now to be that rider, and the only one with that code (dwp #97) | `{linked: device}`; the bot hears the device changed | disk |
+| `POST /app/run-gear` *linked* | `{key, run (the run's id), kind (a gear kind), name}`; `name` as `!gear` takes it: a piece of a name, `new <name>`, or `unspecified` (dwp #97) | `{gear: {run, kind, name}}`; the bot does it, and the run's runs.csv shows it | outbox |
 | `POST /app/health-extras` *linked* | `{key, workouts: [{id, start, end, source, extras}]}` (see `api/src/API/Health.hs`; extras may carry activity, events [{t, type}] and hr_gaps [[from, to]] to explain recording gaps) | `{stored}` | disk |
 
 Run keys are `YYYY-MM-DD/<spot>/HH` (HST day, spot, start hour). The server
@@ -110,10 +120,11 @@ uploads not done, with gear pending or stuck, exports not finished). Shapes are 
 
 | Kind | Body | Bot does |
 |------|------|----------|
-| `device` | `{id, device: {device, claim, claimed, rider, refused, why, hidden, note, n, last, via, model, os, ver, ip, ...}}` | posts a new claim in the main room, saying what the device is and where it came from; edits it once linked, refused or expired |
+| `device` | `{id, device: {device, claim, claimed, rider, refused, why, hidden, note, n, last, via, model, os, ver, ip, kind, ...}}` (`kind`: browser, cli, or null for an app) | posts a new claim in the main room, saying what the device is and where it came from; edits it once linked, refused or expired |
 | `upload` | `{id, upload: {id, device, rider, name, foil, board, state, taken, report, seq, done, run, tries, stuck}}` | queued: takes it (`importing`), fetches the GPX, imports, reports `done`/`failed`. done with `seq > done`: puts the new gear on the run. queued with `tries` newer than the one just reported: it's a try again; an older `tries` is a resend to ignore |
 | `export` | `{id, export: {id, rider, state, requested, taken}}` | queued: takes it (`building`), builds, reports |
 | `trim` | `{id, trim: {rider, run, action, device, requested}}` | if the run is the rider's: `undo` keeps the whole run (as `!trim undo`), `auto` trims again where it starts or ends on land (as `!trim auto`); then republishes. Not resent: the outbox holds it until the broker has it |
+| `run-gear` | `{id, gear: {rider, run, kind, name, device, requested}}` | if the run is the rider's and `kind` a gear kind: matches `name` as `!gear` does and puts it on the run (`unspecified` takes it off); then republishes. Not resent, like `trim` |
 | `live` | `{id, event: started|ended|quiet|message, session, rider, spot, started, last, ended, km, replay, message?}` | posts to rooms with live on |
 | `result` | `{id, re, ok, why?, value?}` | answers the admin who sent command `re` |
 
