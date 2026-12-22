@@ -18,6 +18,7 @@ import csv
 import importlib.machinery
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -52,8 +53,15 @@ def csv_rows(sql, cwd=None, init=True):
     return list(csv.DictReader(out.splitlines()))
 
 
-def dwp(sql):
-    return csv_rows("use dwp;\n" + sql, cwd=DWP_DB_DIR)
+def dwp(sql, cols, first=r"\d"):
+    """Rows of the database query, as dicts of cols. quack-init.sql prints
+    its own output first, so only lines whose first field matches first
+    are rows (as triage.existing_runs does)."""
+    cmd = ["duckdb", "-csv", "-noheader", "-nullvalue", "", "--init", "quack-init.sql",
+           "-c", "use dwp;\n" + sql]
+    out = subprocess.run(cmd, cwd=DWP_DB_DIR, check=True, capture_output=True, text=True).stdout
+    return [dict(zip(cols, r)) for r in csv.reader(out.splitlines())
+            if len(r) == len(cols) and re.match(first, r[0])]
 
 
 def main(argv=None):
@@ -79,7 +87,7 @@ def main(argv=None):
         from run_points p join dwlist l on l.id = p.dwid
         where l.rider = '{FROM}' and not p.synthetic
           and p.ts between to_timestamp({start}) and to_timestamp({end})
-        order by p.ts""")
+        order by p.ts""", ["t", "e", "lat", "lon"])
     if not pts:
         die(f"none of {FROM}'s trackpoints fall in her workout's window")
     hr = csv_rows(att + f"""
@@ -101,7 +109,7 @@ def main(argv=None):
           f"{'a downwind' if downwind else 'not a downwind'}", file=sys.stderr)
     clash = dwp(f"""
         select id from dwlist where rider = '{RIDER}'
-          and ts <= {last} and ts + duration_sec >= {first}""")
+          and ts <= {last} and ts + duration_sec >= {first}""", ["id"], r"[0-9a-f]{8}-")
     if clash:
         die(f"{RIDER} already has a run then: {clash[0]['id']}")
     if not args.do_import:
@@ -115,7 +123,7 @@ def main(argv=None):
             die("import failed")
     new = dwp(f"""
         select id from dwlist where rider = '{RIDER}'
-          and ts <= {last} and ts + duration_sec >= {first}""")
+          and ts <= {last} and ts + duration_sec >= {first}""", ["id"], r"[0-9a-f]{8}-")
     if len(new) != 1:
         die(f"can't find the new run ({len(new)} found)")
     dwid = new[0]["id"]
@@ -123,7 +131,7 @@ def main(argv=None):
     dwp(f"""
         insert into speed_exclusions (dwid, ts, speed, reason, added_at)
         select dwid, ts, speed, '{reason}', now() from dws where dwid = '{dwid}';
-        select count(*) n from speed_exclusions where dwid = '{dwid}'""")
+        select count(*) n from speed_exclusions where dwid = '{dwid}'""", ["n"])
     print(f"imported {dwid}; restat and publish:", file=sys.stderr)
     subprocess.run([os.path.join(DB_DIR, "restat"), dwid], check=True)
 
