@@ -889,6 +889,27 @@ def app_json(tmp, raw, todo, activities_rows):
             select r.rider, coalesce(r.max_hr, (select max(p99)::int from h where h.rider = r.rider)) as max_hr
             from riders r where r.rider in ({names});""", json_out=True, what="max heart rates"):
         riders_[row["rider"]]["max_hr"] = row["max_hr"]
+    # Each run's trim and the points it leaves out (dwp #142), which the
+    # published track doesn't have, so the apps can show and undo it. A
+    # trim with neither end (undone) still says the run was looked at.
+    ids = [t["id"] for r in riders_.values() for t in r["tracks"] if re.fullmatch(r"[0-9a-f-]{36}", t["id"])]
+    trims = {}
+    if ids:
+        for row in duckdb(f"""
+                select t.dwid::varchar as id, epoch(t.start_ts) as start_tsi, epoch(t.end_ts) as end_tsi,
+                       t.reason like 'auto:%' as auto,
+                       coalesce(list([d.tsi, round(d.lat, 6), round(d.lon, 6)] order by d.ts)
+                                filter (where d.ts < t.start_ts), []) as head,
+                       coalesce(list([d.tsi, round(d.lat, 6), round(d.lon, 6)] order by d.ts)
+                                filter (where d.ts > t.end_ts), []) as tail
+                from run_trims t
+                left join dws d on d.dwid = t.dwid and d.lat is not null and d.lon is not null
+                where t.dwid in ({", ".join(f"'{i}'::uuid" for i in ids)})
+                group by all;""", json_out=True, what="app trims"):
+            trims[row["id"]] = row
+    trims_file = os.path.join(tmp, "app-trims.json")
+    with open(trims_file, "w") as f:
+        json.dump(trims, f)
     acts = os.path.join(tmp, "app-activities.csv")
     with open(acts, "w", newline="") as f:
         w = csv.writer(f)
@@ -897,7 +918,7 @@ def app_json(tmp, raw, todo, activities_rows):
             w.writerow([a["slug"], a["kinds"] or ""])
     job = os.path.join(tmp, "app-json.json")
     with open(job, "w") as f:
-        json.dump({"activities": acts, "riders": list(riders_.values())}, f)
+        json.dump({"activities": acts, "trims": trims_file, "riders": list(riders_.values())}, f)
     t0 = time.monotonic()
     r = subprocess.run([node, os.path.join(DB_DIR, "app-json.mjs"), job], capture_output=True, text=True)
     note(f"app-json {len(todo)}", t0)
@@ -1147,7 +1168,8 @@ ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 # The phone apps' JSON (app-json.mjs): a run.json beside each track and a
 # summary.json beside each rider's runs.csv. Bump it when app-json.mjs or the
 # web code it runs changes what they hold, and every one is made again. v2: segments by the stats' rule (#104).
-APP_JSON = "v2"
+# v3: the trim and its trimmed-off points (#142).
+APP_JSON = "v3"
 
 
 def riders_sql(path):

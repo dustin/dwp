@@ -113,16 +113,21 @@ class AppJsonTest(unittest.TestCase):
                 f"runs/rider=dustin/dwid={bad}/run.json": "f2",
                 "runs/rider=dustin/summary.json": "f3"}
         acts = [{"slug": "sup_foil", "kinds": "board,foil"}]
-        with mock.patch.object(dp, "duckdb", return_value=[{"rider": "dustin", "max_hr": 181}]) as db, \
+        with mock.patch.object(dp, "duckdb", side_effect=[
+                 [{"rider": "dustin", "max_hr": 181}],
+                 [{"id": good, "start_tsi": 1, "end_tsi": None, "auto": True, "head": [], "tail": []}]]) as db, \
              mock.patch.object(dp, "log") as log:
             made = dp.app_json(self.tmp, self.raw, todo, acts)
-        self.assertIn("'dustin'", db.call_args.args[0])
+        self.assertIn("'dustin'", db.call_args_list[0].args[0])
+        self.assertIn(f"'{good}'::uuid", db.call_args_list[1].args[0])  # its trim
         self.assertEqual(made, {f"runs/rider=dustin/dwid={good}/run.json", "runs/rider=dustin/summary.json"})
         self.assertIn("not in runs.csv", log.call_args.args[0])  # the bad one, said and left out
         job = json.load(open(os.path.join(self.tmp, "app-json.json")))
         self.assertEqual(job["riders"][0]["max_hr"], 181)
         with open(os.path.join(self.raw, f"runs/rider=dustin/dwid={good}/run.json")) as f:
-            self.assertEqual(json.load(f)["id"], good)
+            made_json = json.load(f)
+        self.assertEqual(made_json["id"], good)
+        self.assertTrue(made_json["trim"]["auto"])
 
     def test_nothing_to_do_runs_nothing(self):
         with mock.patch.object(dp, "duckdb") as db:

@@ -7,6 +7,8 @@
 //
 // JOB.json, written by publish (dwp_publish.py app_json):
 //   {"activities": "activities.csv or null",
+//    "trims": "trims.json or null": {id: {start_tsi, end_tsi, auto, head, tail}},
+//      head and tail [[tsi, lat, lon]] (dwp_publish.py app_json),
 //    "riders": [{"rider": "dustin", "max_hr": 180, "runs": "runs.csv",
 //                "summary": "summary.json out, or null",
 //                "tracks": [{"id": "...", "track": "data.csv", "out": "run.json"}]}]}
@@ -20,7 +22,14 @@
 //                speed_avg, speed_max, pace_avg, best_km, hr_min, hr_avg,
 //                hr_max, land_min, land_avg, land_max}],
 //    fastest_km: {from_tsi, to_tsi, kmh, duration, distance} | null,
-//    callouts: [{tsi, lat, lon, icon, text}]}
+//    callouts: [{tsi, lat, lon, icon, text}],
+//    trim: {auto, start_tsi, end_tsi,
+//           head: {seconds, distance, points: [[tsi, lat, lon]]},
+//           tail: {...}} | null}
+// trim (dwp #142) is null for a run never trimmed. Its head and tail are
+// the recorded points it leaves off each end (not in data.csv), and how
+// long and far they go; an undone trim has neither end and nothing cut.
+// auto: trimmed on import (where it starts or ends on land), not by hand.
 // Speeds are km/h, paces minutes per km, distances m, durations s, tsi
 // epoch seconds (data.csv's), HR bpm.
 //
@@ -51,6 +60,7 @@ const { workoutBounds, zoneBounds, timeInZones } = await component('hr-zones.js'
 const { runRelevance } = await component('relevance.js');
 const { computeAchievements, achievementsJson } = await component('achievements.js');
 
+const trims = job.trims ? JSON.parse(fs.readFileSync(job.trims, 'utf8')) : {};
 const csv = file => d3.csvParse(fs.readFileSync(file, 'utf8'), d3.autoType);
 const activities = job.activities
   ? csv(job.activities).map(r => ({ slug: r.slug, kinds: String(r.kinds ?? '').split(',').filter(Boolean) }))
@@ -59,6 +69,33 @@ const activities = job.activities
 const round = (v, n = 2) => (v == null || Number.isNaN(v) ? null : +(+v).toFixed(n));
 const tsi = ts => ts.getTime() / 1000;
 const hstDay = d3.timeFormat('%Y-%m-%d'); // TZ is Pacific/Honolulu (node-web.mjs)
+
+const EARTH_M = 6371008.8;
+const metres = (a, b) => d3.geoDistance([a[2], a[1]], [b[2], b[1]]) * EARTH_M;
+
+// What a trim cut off one end, and the time and distance from its far end
+// to the kept track's edge point.
+function cut(points, edge, head) {
+  if (!points?.length || !edge) return { seconds: 0, distance: 0, points: [] };
+  const path = head ? [...points, edge] : [edge, ...points];
+  let distance = 0;
+  for (let i = 1; i < path.length; i++) distance += metres(path[i - 1], path[i]);
+  return { seconds: round(path.at(-1)[0] - path[0][0], 0), distance: round(distance, 0), points };
+}
+
+function trimJson(id, recorded) {
+  const t = trims[id];
+  if (!t) return null;
+  const at = d => d && [d.tsi, d.lat, d.lon];
+  const kept = recorded.filter(d => d.lat != null && d.lon != null);
+  return {
+    auto: !!t.auto,
+    start_tsi: t.start_tsi ?? null,
+    end_tsi: t.end_tsi ?? null,
+    head: cut(t.head, at(kept[0]), true),
+    tail: cut(t.tail, at(kept.at(-1)), false),
+  };
+}
 
 function runJson(meta, rows, maxHr) {
   const points = trackPoints(meta, rows);
@@ -120,6 +157,7 @@ function runJson(meta, rows, maxHr) {
       const at = recorded.find(d => d.lat === c.lat && d.lon === c.lon);
       return { tsi: at?.tsi ?? null, lat: c.lat, lon: c.lon, icon: c.icon, text: c.text };
     }),
+    trim: trimJson(String(meta.id), recorded),
   };
 }
 

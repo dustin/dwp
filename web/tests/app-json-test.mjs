@@ -34,11 +34,18 @@ const track = path.join(tmp, 'data.csv');
 fs.writeFileSync(track, rows.join('\n') + '\n');
 const acts = path.join(tmp, 'activities.csv');
 fs.writeFileSync(acts, 'slug,kinds\nsup_foil,"board,foil,tail"\nsup,board\n');
+// Trimmed: a minute walking down the beach before it (about 100 m north,
+// 1.67 m a second), and nothing off the end.
+const head = [];
+for (let i = 60; i >= 1; i--) head.push([T0 - i, +(20.94 + i * 1.67 / 111195).toFixed(6), -156.35]);
+const trimsFile = path.join(tmp, 'trims.json');
+fs.writeFileSync(trimsFile, JSON.stringify({ [ID]: { start_tsi: T0, end_tsi: null, auto: true, head, tail: [] } }));
 const out = path.join(tmp, 'run.json');
 const summary = path.join(tmp, 'summary.json');
 const job = path.join(tmp, 'job.json');
 fs.writeFileSync(job, JSON.stringify({
   activities: acts,
+  trims: trimsFile,
   riders: [{ rider: 'dustin', max_hr: 180, runs: RUNS, summary,
              tracks: [{ id: ID, track, out }, { id: 'not-a-run', track, out: path.join(tmp, 'no.json') }] }],
 }));
@@ -73,6 +80,15 @@ assert(Math.abs(ups[0].speed_avg - 25) < 0.5);
 assert(Math.abs(run.fastest_km.kmh - 25) < 0.5, `fastest km ${run.fastest_km.kmh}`);
 // Callouts carry the reading they sit on, for the apps' scrub.
 assert(run.callouts.every(c => c.tsi == null || (c.tsi >= T0 && c.tsi <= T0 + 1800)));
+
+// The trim: what it cut off, how long and far (to the track's first point).
+assert.equal(run.trim.auto, true);
+assert.equal(run.trim.start_tsi, T0);
+assert.equal(run.trim.end_tsi, null);
+assert.equal(run.trim.head.points.length, 60);
+assert.equal(run.trim.head.seconds, 60, 'from the first cut point to the track');
+assert(Math.abs(run.trim.head.distance - 60 * 1.67 - 5 / 3.6) < 3, `head ${run.trim.head.distance} m`);
+assert.deepEqual(run.trim.tail, { seconds: 0, distance: 0, points: [] });
 
 const sum = JSON.parse(fs.readFileSync(summary, 'utf8'));
 assert.equal(sum.rider, 'dustin');
