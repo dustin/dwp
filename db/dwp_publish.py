@@ -1185,7 +1185,8 @@ ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 # summary.json beside each rider's runs.csv. Bump it when app-json.mjs or the
 # web code it runs changes what they hold, and every one is made again. v2: segments by the stats' rule (#104).
 # v3: the trim and its trimmed-off points (#142).
-APP_JSON = "v3"
+# v4: ups under 15 s folded into the downs around them.
+APP_JSON = "v4"
 
 
 def riders_sql(path):
