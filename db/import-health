@@ -18,12 +18,13 @@ activity, board, foil, and why) to -o (default plan.csv) and stops. With
 What each workout becomes, by the app that recorded it:
   - Waterspeed: its CSV row (the one whose Timestamp is within MATCH_S of
     the route's first point, else the one overlapping the workout most).
-    Sport: Downwind -> a SUP foil downwind, eFoil and Foil -> foil drive,
+    Sport: Downwind -> a foil drive downwind, eFoil and Foil -> foil drive,
     SUP Paddle -> SUP, Wingfoil -> wing. Anything else is skipped. No row:
     skipped.
   - Venturi: com.venturi.sport from the workout's metadata: foil assist ->
-    foil drive, sup foil -> SUP foil, sup -> SUP, wing foil -> wing. A
-    SUP foil that ends DOWNWIND_M or more from its start is a downwind.
+    foil drive, sup foil -> foil drive (Marie never SUP foils without the
+    drive, 2026-12-22), sup -> SUP, wing foil -> wing. A sup foil that
+    ends DOWNWIND_M or more from its start is a downwind.
     kite foil (Marie never kites, 2026-10-20) -> foil drive, a downwind by
     the same rule.
   - Anything else (a bare Apple Watch workout, Downwind Pro's own): skipped.
@@ -81,10 +82,10 @@ MATCH_S = 120
 DOWNWIND_M = 3000
 WATER_TYPES = ("HKWorkoutActivityTypePaddleSports", "HKWorkoutActivityTypeSurfingSports",
                "HKWorkoutActivityTypeWaterSports", "HKWorkoutActivityTypeSailing")
-WATERSPEED = {"Downwind": ("sup_foil", True), "eFoil": ("foildrive", False),
+WATERSPEED = {"Downwind": ("foildrive", True), "eFoil": ("foildrive", False),
               "Foil": ("foildrive", False), "SUP Paddle": ("sup", False),
               "Wingfoil": ("wing", False)}
-VENTURI = {"foil assist": "foildrive", "sup foil": "sup_foil", "sup": "sup",
+VENTURI = {"foil assist": "foildrive", "sup foil": "foildrive", "sup": "sup",
            "wing foil": "wing", "kite foil": "foildrive"}
 FOIL_RE = re.compile(r"(Armstrong|KT Atlas|F4|F-One|Axis|Takuma|Code|GoFoil|Lift) ", re.I)
 
