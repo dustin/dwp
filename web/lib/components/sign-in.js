@@ -17,6 +17,7 @@ const STORE = 'keys';
 const ACCOUNT = 'dwp-account';
 const OUTBOX = 'dwp-outbox';
 const PENDING = 'dwp-pending-gear';
+const EDITS = 'dwp-pending-edits';
 
 // --- The key -----------------------------------------------------------
 
@@ -149,7 +150,7 @@ export async function signIn(rider) {
 export async function signOut() {
   await idb('readwrite', s => s.delete('device')).catch(() => {});
   keyP = null;
-  for (const k of [ACCOUNT, OUTBOX, PENDING]) localStorage.removeItem(k);
+  for (const k of [ACCOUNT, OUTBOX, PENDING, EDITS]) localStorage.removeItem(k);
 }
 
 // Whether this browser may change rider's runs: linked as that rider.
@@ -226,6 +227,33 @@ export function setRunGear(run, kind, name, onRefused) {
   localStorage.setItem(PENDING, JSON.stringify([...list, { run, kind, name, at: Date.now() }]));
   return send('/app/run-gear', { run, kind, name }, (item, why) => {
     localStorage.setItem(PENDING, JSON.stringify(readList(PENDING).filter(p => !(p.run === run && p.kind === kind))));
+    onRefused?.(item, why);
+  });
+}
+
+// --- A run's trim and top speed (dwp #112) -------------------------------
+
+// Edits asked for on run that the published data may not show yet:
+// {trim: {action, start?, end?}, glitch: {action, at?}}.
+export function pendingEdits(run) {
+  const now = Date.now();
+  const out = {};
+  for (const p of readList(EDITS)) {
+    if (p.run === run && now - p.at < PENDING_FOR_MS) out[p.what] = p.fields;
+  }
+  return out;
+}
+
+const ROUTES = { trim: '/app/trim', glitch: '/app/glitch' };
+
+// Ask for an edit of run (what: trim or glitch; fields as its route takes
+// them, e.g. {action: 'set', start, end}). Shown at once as on its way;
+// the bot does it and the site shows it once published.
+export function editRun(run, what, fields, onRefused) {
+  const keep = p => !(p.run === run && p.what === what) && Date.now() - p.at < PENDING_FOR_MS;
+  localStorage.setItem(EDITS, JSON.stringify([...readList(EDITS).filter(keep), { run, what, fields, at: Date.now() }]));
+  return send(ROUTES[what], { run, ...fields }, (item, why) => {
+    localStorage.setItem(EDITS, JSON.stringify(readList(EDITS).filter(keep)));
     onRefused?.(item, why);
   });
 }

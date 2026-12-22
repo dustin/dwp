@@ -26,7 +26,7 @@ import * as tl from "./components/timeline.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {runRelevance} from "./components/relevance.js";
 import {courses, courseOf, courseHref, standing, clock as courseClock, diff as courseDiff} from "./components/courses.js";
-import {fetchMeta, fetchActivities, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor} from "./components/data.js";
+import {fetchMeta, fetchActivities, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor, fetchRunJson} from "./components/data.js";
 
 // Every run, downwind or not: any run's page opens (the lists elsewhere
 // show downwinds only).
@@ -61,26 +61,38 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
     ${fmt.date(runMeta.ts)} at ${fmt.time(runMeta.ts)}
     ${runMeta.foil ? `on the ${runMeta.foil}${runMeta.tail ? ` with the ${runMeta.tail}${/tail|stab/i.test(runMeta.tail) ? "" : " tail"}` : ""}` : runMeta.board ? `on the ${runMeta.board}` : ""}
     · ${html`<a href="track.html?id=${runMeta.id}">Open map</a>`}
+    · ${editMenu}
     ${rodeWith ? html`· <a href="together.html?id=${runMeta.id}">Compare with ${rodeWith.map(t => t.other_rider[0].toUpperCase() + t.other_rider.slice(1)).join(", ")}</a>` : ""}
 </div>
 
 ```js
-// Changing the run's equipment, for its rider signed in on this browser
-// (dwp #97, signin.md). Shown from what's known at once; a change is on its
-// way until the next publish shows it.
-import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, flush} from "./components/sign-in.js";
-const gearBox = display(html`<div></div>`);
+// The Edit menu (dwp #112), for the run's rider signed in on this browser
+// (signin.md): equipment (#97), trim and top speed. Its panels open below
+// the header; a change is on its way until the next publish shows it.
+const editMenu = html`<details class="dwp-edit"><summary>Edit ▾</summary><div class="dwp-edit-items"></div></details>`;
+const editBox = display(html`<div></div>`);
+```
+
+```js
+import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, flush} from "./components/sign-in.js";
+import {trimPanel, topSpeedPanel} from "./components/run-edit.js";
 {
   const key = await deviceKey();
   const kinds = (await fetchActivities()).find(a => a.slug === runMeta.activity)?.kinds ?? [];
   const gearKinds = kinds.length ? kinds : ["board", "foil"];
+  const runJson = runMeta.has_track ? fetchRunJson(runMeta) : Promise.resolve(null);
+  let account = key ? lastAccount() : null;
   let gear = null;
+  let open = null; // gear | trim | speed
+  let shown = null; // the open panel, for its dispose
   let note = "";
-  const draw = account => {
-    if (!key || !canEdit(account, rider)) {
-      gearBox.replaceChildren(html`<p class="muted" style="font-size: 0.85rem"><a href=${`signin.html?back=${encodeURIComponent(`run.html?id=${runMeta.id}`)}`}>${key && account?.status === "pending" ? "Finish signing in" : "Sign in"}</a> to change this run's equipment.</p>`);
-      return;
-    }
+  const back = `run.html?id=${runMeta.id}`;
+  const signInHref = `signin.html?back=${encodeURIComponent(back)}`;
+  const items = editMenu.querySelector(".dwp-edit-items");
+  const refused = (_, why) => { note = `Not changed: ${why}`; draw(); };
+  const saved = "Saved. The run shows it once it's published, in a minute or two.";
+
+  const gearPanel = () => {
     const pending = pendingGear()[runMeta.id] ?? {};
     const picker = kind => {
       const mine = (gear ?? []).filter(g => g.kind === kind && !g.retired &&
@@ -98,26 +110,86 @@ const gearBox = display(html`<div></div>`);
         let name = select.value;
         if (!name) {
           const typed = prompt(`The new ${kind}'s full name, e.g. Kalama Gator 95`);
-          if (!typed?.trim()) return draw(account);
+          if (!typed?.trim()) return draw();
           name = `new ${typed.trim()}`;
         }
-        note = "Saved. The run shows it once it's published, in a minute or two.";
-        setRunGear(runMeta.id, kind, name, (_, why) => { note = `Not changed: ${why}`; draw(account); }).then(() => draw(account));
-        draw(account);
+        note = saved;
+        setRunGear(runMeta.id, kind, name, refused).then(draw);
+        draw();
       };
       return html`<label style="margin-right: 1rem">${kind[0].toUpperCase() + kind.slice(1)} ${select}</label>`;
     };
-    gearBox.replaceChildren(html`<details open=${Object.keys(pending).length > 0}>
-      <summary class="muted" style="font-size: 0.85rem">Change equipment</summary>
-      <div style="margin: 0.5rem 0">${gearKinds.map(picker)}</div>
-      ${note || Object.keys(pending).length ? html`<p class="muted" style="font-size: 0.85rem">${note || "A change is on its way; the run shows it once it's published."}</p>` : ""}
-    </details>`);
+    return html`<div>${gearKinds.map(picker)}</div>`;
   };
-  draw(key ? lastAccount() : null);
+
+  const close = () => { open = null; draw(); };
+  const ask = (what, fields) => {
+    note = saved;
+    open = null;
+    editRun(runMeta.id, what, fields, refused).then(draw);
+    draw();
+  };
+  const panels = {
+    gear: {title: "Equipment", make: async () => gearPanel()},
+    trim: {title: "Trim", make: async () => trimPanel({
+      meta: runMeta, recorded: runCsv, trim: (await runJson)?.trim, pending: pendingEdits(runMeta.id).trim,
+      on: {
+        save: (start, end) => ask("trim", {action: "set", start: Math.round(start), end: Math.round(end)}),
+        auto: () => ask("trim", {action: "auto"}),
+        undo: () => ask("trim", {action: "undo"}),
+        cancel: close,
+      }})},
+    speed: {title: "Top speed", make: async () => topSpeedPanel({
+      meta: runMeta, recorded: runCsv, dropped: (await runJson)?.dropped, pending: pendingEdits(runMeta.id).glitch,
+      on: {
+        drop: at => ask("glitch", {action: "drop", at: Math.round(at)}),
+        restore: () => ask("glitch", {action: "restore"}),
+        cancel: close,
+      }})},
+  };
+
+  const item = (label, what, hint) => html`<a href="#" onclick=${e => {
+    e.preventDefault();
+    editMenu.open = false;
+    open = what;
+    note = "";
+    draw();
+  }}>${label}${hint ? html`<span>${hint}</span>` : ""}</a>`;
+
+  let drawn = 0;
+  async function draw() {
+    const mine = key && canEdit(account, rider);
+    const pending = {...pendingEdits(runMeta.id), ...(Object.keys(pendingGear()[runMeta.id] ?? {}).length ? {gear: true} : {})};
+    const onItsWay = what => pending[what] ? "on its way" : "";
+    items.replaceChildren(...(mine ? [
+      item("Equipment…", "gear", onItsWay("gear")),
+      ...(runMeta.has_track ? [
+        item("Trim…", "trim", onItsWay("trim")),
+        item("Top speed…", "speed", onItsWay("glitch") || (runMeta.max_speed_kmh ? fmt.speed(runMeta.max_speed_kmh) : "")),
+      ] : []),
+    ] : [html`<a href=${signInHref}>${key && account?.status === "pending" ? "Finish signing in" : "Sign in"} to edit</a>`]));
+    const n = ++drawn;
+    shown?.dispose?.();
+    shown = null;
+    if (!mine || !open) {
+      editBox.replaceChildren(note || (mine && Object.keys(pending).length)
+        ? html`<p class="muted" style="font-size: 0.85rem">${note || "A change is on its way; the run shows it once it's published."}</p>` : "");
+      return;
+    }
+    const panel = await panels[open].make();
+    if (n !== drawn) return panel.dispose?.(); // drawn again meanwhile
+    shown = panel;
+    editBox.replaceChildren(html`<div class="card dwp-edit-card">
+      <h3>${panels[open].title}</h3>${panel}
+      ${open === "gear" ? html`<div class="dwp-edit-buttons"><button class="dwp-edit-quiet" onclick=${close}>Close</button></div>` : ""}
+      ${note ? html`<p class="muted" style="font-size: 0.85rem">${note}</p>` : ""}
+    </div>`);
+  }
+  draw();
   if (key) {
-    riderFile("gear.csv").csv({typed: true}).catch(() => []).then(g => { gear = g; draw(lastAccount()); });
-    refresh().then(draw);
-    flush();
+    riderFile("gear.csv").csv({typed: true}).catch(() => []).then(g => { gear = g; if (open === "gear") draw(); });
+    refresh().then(a => { account = a; draw(); });
+    flush(refused);
   }
 }
 ```
@@ -226,6 +298,26 @@ function formatIndividualSwells(ts) {
 }))}</div></div>
 
 <style>
+.dwp-edit { display: inline-block; position: relative; }
+.dwp-edit summary { list-style: none; cursor: pointer; display: inline-block; border: 1px solid var(--theme-foreground-faint);
+  border-radius: 5px; padding: 0 8px; font-size: 0.85rem; }
+.dwp-edit summary::-webkit-details-marker { display: none; }
+.dwp-edit[open] summary { border-color: var(--theme-foreground-focus); }
+.dwp-edit-items { position: absolute; z-index: 10; left: 0; top: calc(100% + 4px); min-width: 210px;
+  background: var(--theme-background-alt); border: 1px solid var(--theme-foreground-faint); border-radius: 8px;
+  box-shadow: 0 8px 24px #0006; overflow: hidden; }
+.dwp-edit-items a { display: flex; justify-content: space-between; gap: 1rem; padding: 7px 12px; color: inherit;
+  text-decoration: none; border-bottom: 1px solid var(--theme-foreground-faintest); }
+.dwp-edit-items a:last-child { border-bottom: none; }
+.dwp-edit-items a:hover { background: var(--theme-foreground-faintest); }
+.dwp-edit-items a span { color: var(--theme-foreground-muted); font-size: 0.8rem; }
+.dwp-edit-card h3 { margin: 0 0 8px; }
+.dwp-edit-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.dwp-edit-buttons button { font: inherit; font-size: 0.85rem; padding: 3px 10px; border-radius: 5px; cursor: pointer;
+  border: 1px solid var(--theme-foreground-faint); background: none; color: inherit; }
+.dwp-edit-buttons button:disabled { opacity: 0.5; cursor: default; }
+.dwp-edit-buttons .dwp-edit-primary { background: var(--theme-foreground-focus); border-color: var(--theme-foreground-focus); color: #fff; }
+.dwp-edit-buttons .dwp-edit-quiet { color: var(--theme-foreground-muted); }
 /* Hold the map's space while the track loads, so the page doesn't jump when
    it appears. Mirrors mapHeight() in components/map.js. */
 .run-map-card { container-type: inline-size; }

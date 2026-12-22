@@ -370,7 +370,7 @@ export class TrimControl {
     line('Start', trim.head, meta.start_beach);
     line('Finish', trim.tail, meta.end_beach);
     p(trimmed ? 'Stats, splits and segments leave the trimmed parts out.' : 'The whole run counts.');
-    p('Undo trim and Auto trim are on the run in the phone app.', 'dwp-trim-note');
+    p('Trim it under Edit on the run page, or on the run in the phone app.', 'dwp-trim-note');
     panelControl(this.el, button, panel);
     if (trimmed) {
       const badge = this.el.appendChild(document.createElement('span'));
