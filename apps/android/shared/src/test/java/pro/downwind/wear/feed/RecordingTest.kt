@@ -289,4 +289,53 @@ class RecordingTest {
         assertEquals(listOf("Armstrong HA 1125", "Axis, Spitfire 1180"), g.foils)
         assertEquals(listOf("Kalama 95", "Kalama 105"), g.boards)
     }
+
+    @Test
+    fun eventsAndGapsReachTheJournalAndGpx() {
+        val f = File.createTempFile("run", ".jsonl")
+        try {
+            val j = Journal.create(f, header())
+            for (x in fixes(3)) j.append(x)
+            j.append(Beat(t0 + 30, 150.0))
+            j.event(RecorderEvent(t0 + 50, "suspended", "app didn't run for 40 s & <more>"))
+            for (x in fixes(3, from = t0 + 60)) j.append(x)
+            j.close()
+
+            val rec = RunRecord.read(f.readBytes())!!
+            assertEquals(listOf(RecorderEvent(t0 + 50, "suspended", "app didn't run for 40 s & <more>")), rec.events)
+            assertEquals(listOf((t0 + 2) to (t0 + 60)), rec.gaps())
+            assertEquals(t0 + 62, rec.lastAlive, 0.0)
+            val data = rec.gpx()
+            val text = String(data)
+            assertTrue(text.contains("kind=\"suspended\">app didn't run for 40 s"))
+            assertTrue(text.contains("&amp; &lt;more&gt;</dwp:event>"))
+            assertTrue(text.contains("<dwp:gap from=\"2025-12-02T18:26:42.000Z\" to=\"2025-12-02T18:27:40.000Z\" seconds=\"58\" beats=\"1\"/>"))
+            assertEquals(6, GPXSummary.read(data)!!.points)
+            // Events survive the trim at the last movement.
+            assertEquals(1, rec.trimmed().events.size)
+            // No events, no gaps: no extensions at all.
+            val quiet = RunRecord(header(), fixes = fixes(5))
+            assertFalse(String(quiet.gpx()).contains("dwp:recorder"))
+            assertFalse(String(quiet.gpx()).contains("<extensions>\n"))
+        } finally {
+            f.delete()
+        }
+    }
+
+    @Test
+    fun aliveOnlyWhenTheFixesStop() {
+        val fx = fixes(10)
+        val beats = listOf(Beat(t0 + 9, 150.0))
+        assertNull(Live.alive(fx, beats, t0, now = t0 + 20))
+        assertEquals(LiveAlive((t0 + 50).toLong(), 150), Live.alive(fx, beats, t0, now = t0 + 50))
+        assertEquals(LiveAlive((t0 + 200).toLong(), null), Live.alive(fx, beats, t0, now = t0 + 200))
+        // No fix at all yet: counted from the start.
+        assertNull(Live.alive(emptyList(), emptyList(), t0, now = t0 + 10))
+        assertEquals(LiveAlive((t0 + 40).toLong(), null), Live.alive(emptyList(), emptyList(), t0, now = t0 + 40))
+        val body = liveJson.encodeToString(
+            LiveBody.serializer(),
+            Live.body("k", header(), emptyList(), ended = false, alive = LiveAlive(5, null)),
+        )
+        assertTrue(body, body.contains("\"alive\":{\"t\":5,\"hr\":null}"))
+    }
 }

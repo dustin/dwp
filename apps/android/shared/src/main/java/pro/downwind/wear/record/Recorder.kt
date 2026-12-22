@@ -7,14 +7,17 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -51,7 +54,9 @@ import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.Fix
 import pro.downwind.wear.feed.Journal
 import pro.downwind.wear.feed.Live
+import pro.downwind.wear.feed.LiveAlive
 import pro.downwind.wear.feed.LivePoint
+import pro.downwind.wear.feed.RecorderEvent
 import pro.downwind.wear.feed.RunHeader
 import pro.downwind.wear.feed.RunRecord
 import pro.downwind.wear.feed.RunStats
@@ -85,6 +90,10 @@ interface RunSink {
  * same journal carries on; opening the app also resumes it. A journal whose
  * run never ended and hasn't been written for 10 minutes (reboot, dead
  * battery) is saved as the run as it stands (finishOrphans).
+ *
+ * Anything that could explain a gap in the track (#83: a restart, a late
+ * tick, GPS trouble, power saving, heat) is logged as a RecorderEvent in the
+ * journal, and goes in the GPX with the gaps.
  *
  * Shared by the Wear OS app and the Android phone app; each passes its
  * Config at init.
@@ -169,6 +178,9 @@ object Recorder {
     @Volatile var course: Double? = null
         private set
     private val beats = ArrayList<Beat>()
+    private val events = ArrayList<RecorderEvent>()
+    /** When the 10 s tick last ran: a late one means the process was held up. */
+    private var lastTick = 0.0
     private var stats = RunStats(0.0)
     private var journal: Journal? = null
     private var ticker: Job? = null
@@ -225,6 +237,7 @@ object Recorder {
         val land = beachLand ?: return
         val beach = landAsker.take(f.t, f.acc, land.place(f.lat, f.lon)) ?: return
         state.update { it.copy(landAsk = beach) }
+        log("land-ask", beach)
         buzz(longArrayOf(0, 250, 150, 250))
         runCatching {
             val nm = ctx.getSystemService(NotificationManager::class.java) ?: return@runCatching
@@ -278,7 +291,8 @@ object Recorder {
                 return@launch
             }
             current = h.session
-            begin(h, emptyList(), emptyList())
+            begin(h, emptyList(), emptyList(), emptyList())
+            log("start", deviceInfo())
             buzz(longArrayOf(0, 120, 80, 120))
             config.onChange()
             runCatching { ctx.startForegroundService(Intent(ctx, RecorderService::class.java)) }
@@ -286,12 +300,14 @@ object Recorder {
     }
 
     /** Fresh state for a run (new, or back from a crash with what the journal has). */
-    private fun begin(h: RunHeader, fx: List<Fix>, bt: List<Beat>) {
+    private fun begin(h: RunHeader, fx: List<Fix>, bt: List<Beat>, ev: List<RecorderEvent>) {
         header = h
         fixes.clear()
         fixes.addAll(fx)
         beats.clear()
         beats.addAll(bt)
+        events.clear()
+        events.addAll(ev)
         stats = RunStats(h.started)
         for (f in fixes) stats.add(f)
         maxTold = fixes.lastOrNull()?.let { stats.max5(it.t) } ?: 0.0 // no taps for what was told before a restart
@@ -303,21 +319,27 @@ object Recorder {
         publish(problem = null)
         wakeLock()
         listen()
+        observe()
         tick()
         LiveSender.begin(h.session)
     }
 
-    /** The service came up: after Start, or restarted after the app died. */
-    internal fun attached(s: Service) {
+    /**
+     * The service came up: after Start, or restarted after the app died
+     * (`restarted`: Android brought it back on its own). `note`: how it
+     * came up, if not as asked.
+     */
+    internal fun attached(s: Service, restarted: Boolean, note: String?) {
         scope.launch {
             service = s
-            if (state.value.phase == Phase.IDLE) resume()
-            if (!state.value.running) stopService()
+            if (state.value.phase == Phase.IDLE) resume(restarted)
+            if (!state.value.running) return@launch stopService()
+            note?.let { log("service", it) }
         }
     }
 
     /** Carry on the run in the journal, if there is one that hasn't ended. */
-    private fun resume() {
+    private fun resume(restarted: Boolean) {
         val id = current ?: return
         val f = journal(id)
         val rec = runCatching { RunRecord.read(f.readBytes()) }.getOrNull()
@@ -326,7 +348,10 @@ object Recorder {
             return
         }
         journal = runCatching { Journal.reopen(f) }.getOrNull()
-        begin(rec.header, rec.fixes, rec.beats)
+        begin(rec.header, rec.fixes, rec.beats, rec.events)
+        val now = System.currentTimeMillis() / 1000.0
+        val how = if (restarted) "Android restarted the recording service" else "the app was opened again"
+        log("relaunched", "the app died; $how; last record ${(now - rec.lastAlive).toInt()} s before; ${batteryInfo()}")
     }
 
     /** The app came to the screen: pick up a run whose service isn't running. */
@@ -356,8 +381,15 @@ object Recorder {
             var rec = runCatching { RunRecord.read(f.readBytes()) }.getOrNull() ?: continue
             if (rec.ended == null) {
                 // Written to in the last 10 minutes: it may still come back.
-                if (now - rec.lastTime < 600) continue
-                rec = rec.copy(ended = rec.lastTime)
+                if (now - rec.lastAlive < 600) continue
+                rec = rec.copy(
+                    ended = rec.lastTime,
+                    events = rec.events + RecorderEvent(
+                        now, "orphan",
+                        "the app and its service both ended without Stop (crash, reboot or dead battery); " +
+                            "saved at the next launch, ${(now - rec.lastAlive).toInt()} s after the last record",
+                    ),
+                )
             }
             if (config.sink.accept(rec.trimmed()) == null) continue // storage trouble: next launch tries again
             if (id == current) current = null
@@ -389,9 +421,20 @@ object Recorder {
         }
     }
 
-    /** The header and the live points after `after`, read on the recorder thread. */
-    suspend fun live(after: Long, limit: Int): Pair<RunHeader, List<LivePoint>>? = withContext(dispatcher) {
-        header?.let { it to Live.points(fixes, beats, after, limit) }
+    /** A live batch's makings: the header, the points after the server's last, and alive when there are none. */
+    data class LiveNow(val header: RunHeader, val points: List<LivePoint>, val alive: LiveAlive?)
+
+    /**
+     * The header and the live points after `after`, read on the recorder
+     * thread; with no new points and no fix for 30 s, `alive` says the run
+     * is still recording (#83).
+     */
+    suspend fun live(after: Long, limit: Int): LiveNow? = withContext(dispatcher) {
+        header?.let { h ->
+            val points = Live.points(fixes, beats, after, limit)
+            val alive = if (points.isEmpty()) Live.alive(fixes, beats, h.started, System.currentTimeMillis() / 1000.0) else null
+            LiveNow(h, points, alive)
+        }
     }
 
     private val locationListener = object : LocationListener {
@@ -400,10 +443,43 @@ object Recorder {
         @Deprecated("Deprecated in Java")
         override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
         override fun onProviderEnabled(provider: String) {
+            log("gps", "$provider provider enabled")
             if (state.value.problem?.startsWith("GPS is off") == true) publish(problem = null)
         }
-        override fun onProviderDisabled(provider: String) = publish(problem = "GPS is off: turn Location on.")
+        override fun onProviderDisabled(provider: String) {
+            log("gps", "$provider provider disabled (Location turned off)")
+            publish(problem = "GPS is off: turn Location on.")
+        }
     }
+
+    /** The GPS engine starting and stopping under us (it can be stopped to save power). */
+    private val gnssCallback = object : GnssStatus.Callback() {
+        // Registered with the recorder's handler: called on its thread. Not
+        // logged when it's the watchdog's own restart (gps-restart says so).
+        override fun onStarted() = gnss("GPS engine started")
+        override fun onStopped() = gnss("GPS engine stopped")
+
+        private fun gnss(what: String) {
+            if (System.currentTimeMillis() / 1000.0 - lastKick > 5) log("gnss", what)
+        }
+    }
+
+    /** Battery saver and Doze turning on or off mid-run. */
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            val pm = ctx.getSystemService(PowerManager::class.java) ?: return
+            when (i.action) {
+                PowerManager.ACTION_POWER_SAVE_MODE_CHANGED ->
+                    log("power-save", if (pm.isPowerSaveMode) "battery saver on" else "battery saver off")
+                PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED ->
+                    log("idle", if (pm.isDeviceIdleMode) "Doze on" else "Doze off")
+            }
+        }
+    }
+
+    /** Added with the recorder's handler as its executor: called on its thread. */
+    private val thermalListener = PowerManager.OnThermalStatusChangedListener { st -> log("thermal", thermalName(st)) }
+    private var observing = false
 
     private val hrListener = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
@@ -428,7 +504,11 @@ object Recorder {
         } else {
             runCatching {
                 lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener, thread.looper)
-            }.onFailure { publish(problem = "GPS: ${it.message}") }
+            }.onFailure {
+                log("gps-error", "requestLocationUpdates: ${it.message}")
+                publish(problem = "GPS: ${it.message}")
+            }
+            runCatching { lm.registerGnssStatusCallback(gnssCallback, handler) }
         }
         if (!config.heartRate) return
         val sm = ctx.getSystemService(SensorManager::class.java)
@@ -442,7 +522,84 @@ object Recorder {
 
     private fun unlisten() {
         runCatching { ctx.getSystemService(LocationManager::class.java)?.removeUpdates(locationListener) }
+        runCatching { ctx.getSystemService(LocationManager::class.java)?.unregisterGnssStatusCallback(gnssCallback) }
         runCatching { ctx.getSystemService(SensorManager::class.java)?.unregisterListener(hrListener) }
+        unobserve()
+    }
+
+    /** Battery saver, Doze and heat, logged as they change. */
+    private fun observe() {
+        if (observing) return
+        observing = true
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                ctx.registerReceiver(powerReceiver, filter, null, handler, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                ctx.registerReceiver(powerReceiver, filter, null, handler)
+            }
+        }
+        runCatching {
+            ctx.getSystemService(PowerManager::class.java)?.addThermalStatusListener({ handler.post(it) }, thermalListener)
+        }
+    }
+
+    private fun unobserve() {
+        if (!observing) return
+        observing = false
+        runCatching { ctx.unregisterReceiver(powerReceiver) }
+        runCatching { ctx.getSystemService(PowerManager::class.java)?.removeThermalStatusListener(thermalListener) }
+    }
+
+    /** Something that could explain a gap (#83): to the journal at once, and the GPX at the end. Recorder thread only. */
+    private fun log(e: String, d: String? = null) {
+        if (state.value.phase != Phase.RUNNING) return
+        val ev = RecorderEvent(System.currentTimeMillis() / 1000.0, e, d)
+        events += ev
+        note { journal?.event(ev) }
+    }
+
+    private fun batteryLevel(): Int =
+        ctx.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+
+    private fun batteryInfo(): String {
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        val level = batteryLevel()
+        return "battery ${if (level >= 0) "$level%" else "?"}" +
+            (if (pm?.isPowerSaveMode == true) ", battery saver on" else "") +
+            (if (pm?.isDeviceIdleMode == true) ", Doze on" else "")
+    }
+
+    /** At Start: what could later explain a gap (device, battery, power saving, permissions). */
+    private fun deviceInfo(): String {
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        val lm = ctx.getSystemService(LocationManager::class.java)
+        val location = when {
+            granted(Manifest.permission.ACCESS_FINE_LOCATION) -> "precise"
+            granted(Manifest.permission.ACCESS_COARSE_LOCATION) -> "approximate"
+            else -> "denied"
+        }
+        val gps = runCatching { lm?.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrNull()
+        val optimized = pm?.isIgnoringBatteryOptimizations(ctx.packageName) == false
+        return "${Build.MANUFACTURER} ${Build.MODEL} Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}), " +
+            "${batteryInfo()}, location $location, GPS ${if (gps == true) "on" else "off"}" +
+            (if (config.heartRate) ", sensors ${if (granted(Manifest.permission.BODY_SENSORS)) "allowed" else "denied"}" else "") +
+            (if (optimized) ", battery optimization on" else ", battery optimization off") +
+            (pm?.let { ", thermal ${thermalName(it.currentThermalStatus)}" } ?: "")
+    }
+
+    private fun thermalName(s: Int): String = when (s) {
+        PowerManager.THERMAL_STATUS_NONE -> "none"
+        PowerManager.THERMAL_STATUS_LIGHT -> "light"
+        PowerManager.THERMAL_STATUS_MODERATE -> "moderate"
+        PowerManager.THERMAL_STATUS_SEVERE -> "severe"
+        PowerManager.THERMAL_STATUS_CRITICAL -> "critical"
+        PowerManager.THERMAL_STATUS_EMERGENCY -> "emergency"
+        PowerManager.THERMAL_STATUS_SHUTDOWN -> "shutdown"
+        else -> "status $s"
     }
 
     private fun take(l: Location) {
@@ -515,10 +672,16 @@ object Recorder {
     /** Every 10 s: force the journal out, watch for stalls, stop a run left running, warn about the battery. */
     private fun tick() {
         ticker?.cancel()
+        lastTick = System.currentTimeMillis() / 1000.0
         ticker = scope.launch {
             while (isActive) {
                 delay(10_000)
                 if (state.value.phase != Phase.RUNNING) return@launch
+                val at = System.currentTimeMillis() / 1000.0
+                if (at - lastTick > 25) {
+                    log("suspended", "the recorder didn't run for ${(at - lastTick).toInt()} s; ${batteryInfo()}")
+                }
+                lastTick = at
                 journal?.sync(force = true)
                 watchdog()
                 val now = System.currentTimeMillis() / 1000.0
@@ -526,10 +689,10 @@ object Recorder {
                     finish(auto = true)
                     return@launch
                 }
-                val level = ctx.getSystemService(BatteryManager::class.java)
-                    ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+                val level = batteryLevel()
                 if (!warnedBattery && level in 0..10) {
                     warnedBattery = true
+                    log("battery", "$level%")
                     publish(problem = "Battery $level%. Still recording.")
                     buzz(longArrayOf(0, 300))
                 }
@@ -544,13 +707,19 @@ object Recorder {
         val lastT = fixes.lastOrNull()?.t ?: stats.started
         if (now - lastT > 30 && now - lastKick > 30 && granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
             lastKick = now
+            log("gps-restart", "no fix for ${(now - lastT).toInt()} s; restarting location updates")
             val lm = ctx.getSystemService(LocationManager::class.java) ?: return
             runCatching {
                 lm.removeUpdates(locationListener)
                 lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener, thread.looper)
+            }.onFailure { log("gps-error", "restart: ${it.message}") }
+        }
+        wake?.let {
+            if (!it.isHeld) {
+                log("wake", "wake lock was lost; taking it again")
+                wakeLock()
             }
         }
-        wake?.let { if (!it.isHeld) wakeLock() }
     }
 
     // Stop
@@ -575,7 +744,7 @@ object Recorder {
         journal = null
         current = null
         buzz(longArrayOf(0, 400))
-        val rec = RunRecord(h, ArrayList(fixes), ArrayList(beats), end).trimmed()
+        val rec = RunRecord(h, ArrayList(fixes), ArrayList(beats), end, ArrayList(events)).trimmed()
         val id = config.sink.accept(rec)
         if (id == null) state.update { it.copy(problem = "Couldn't save the run; it's kept and saved next time the app opens.") }
         state.update { it.copy(phase = Phase.DONE, doneId = id ?: h.session, ended = rec.ended, header = h) }
@@ -668,12 +837,14 @@ class RecorderService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        var note: String? = null
         val ok = runCatching {
             startForeground(1, Recorder.notification(), Recorder.serviceTypes())
         }.recoverCatching {
             // Restarted from the background, where location may not start a service: health alone.
             if (Recorder.config.heartRate && Build.VERSION.SDK_INT >= 34) {
                 startForeground(1, Recorder.notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
+                note = "foreground as health only (location refused: ${it.message}); GPS may stop with the screen off"
             } else {
                 throw it
             }
@@ -682,7 +853,8 @@ class RecorderService : Service() {
             stopSelf() // the app resumes the run next time it's opened
             return START_NOT_STICKY
         }
-        Recorder.attached(this)
+        // A null intent: Android restarted the sticky service after the process died.
+        Recorder.attached(this, restarted = intent == null, note = note)
         return START_STICKY
     }
 }

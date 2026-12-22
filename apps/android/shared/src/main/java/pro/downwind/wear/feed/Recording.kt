@@ -28,6 +28,7 @@ import kotlin.math.sqrt
 //   {"k":"h","h":{t, bpm}}                                 a heart rate sample
 //   {"k":"spot","spot":"kihei"}                            the spot, once known
 //   {"k":"dest","dest":{name, lat, lon}}                   where they're headed (no dest: none)
+//   {"k":"ev","ev":{t, e, d}}                              something the recorder saw (RecorderEvent)
 //   {"k":"end","t":1733170000.0}                           Stop (or auto stop)
 //
 // A crash can leave half a line at the end; reading skips any line it can't
@@ -75,6 +76,25 @@ data class Fix(
 @Serializable
 data class Beat(val t: Double, val bpm: Double)
 
+/**
+ * Something the recorder saw happen that could explain a gap in the track:
+ * the service restarted, a late tick, GPS errors and restarts, power saving,
+ * heat. They go in the journal and the GPX, so every gap in a run comes with
+ * its reason. Mirrors DwpFeed's RecorderEvent.
+ */
+@Serializable
+data class RecorderEvent(
+    val t: Double,
+    /**
+     * What happened, a short fixed word: start, suspended, relaunched, orphan,
+     * service, wake, gps, gps-restart, gps-error, gnss, power-save, idle,
+     * thermal, battery, land-ask.
+     */
+    val e: String,
+    /** Detail in words, for a person reading it. */
+    val d: String? = null,
+)
+
 /** What's known at Start. */
 @Serializable
 data class RunHeader(
@@ -114,6 +134,7 @@ private data class JournalLine(
     val spot: Spot? = null,
     val t: Double? = null,
     val dest: Destination? = null,
+    val ev: RecorderEvent? = null,
 )
 
 /** A run as read back from its journal. */
@@ -123,9 +144,19 @@ data class RunRecord(
     val beats: List<Beat> = emptyList(),
     /** When Stop was pressed; null if the run never ended (crash, dead battery). */
     val ended: Double? = null,
+    /** What the recorder saw along the way (RecorderEvent). */
+    val events: List<RecorderEvent> = emptyList(),
 ) {
     val lastTime: Double
         get() = maxOf(fixes.lastOrNull()?.t ?: header.started, beats.lastOrNull()?.t ?: header.started)
+
+    /** The journal's last sign of life: a fix, a beat or an event. */
+    val lastAlive: Double
+        get() = maxOf(lastTime, events.lastOrNull()?.t ?: header.started)
+
+    /** Stretches with no GPS fix for longer than `over` seconds: (from, to). */
+    fun gaps(over: Double = 10.0): List<Pair<Double, Double>> =
+        fixes.zipWithNext().filter { (a, b) -> b.t - a.t > over }.map { (a, b) -> a.t to b.t }
 
     /** The heart rate nearest `t`, within `within` seconds. */
     fun bpm(t: Double, within: Double = 10.0): Int? = nearest(beats, t, within)?.bpm?.roundToInt()
@@ -157,7 +188,7 @@ data class RunRecord(
         s.append("xmlns=\"http://www.topografix.com/GPX/1/1\" ")
         s.append("xmlns:gpxtpx=\"http://www.garmin.com/xmlschemas/TrackPointExtension/v1\" ")
         s.append("xmlns:dwp=\"https://downwind.pro/xmlschemas/recorder/v1\">\n")
-        s.append("<metadata><time>${time(header.started)}</time>${runXml()}</metadata>\n")
+        s.append("<metadata><time>${time(header.started)}</time>${extensionsXml()}</metadata>\n")
         s.append("<trk><name>${escape(name)}</name><type>${escape(header.activity ?: "sup")}</type><trkseg>\n")
         for (f in fixes) {
             if (!f.valid) continue
@@ -175,6 +206,15 @@ data class RunRecord(
     }
 
     /**
+     * The metadata's extensions: what the run is (runXml) and what the
+     * recorder saw (recorderXml), or nothing when there's neither.
+     */
+    fun extensionsXml(): String {
+        val parts = runXml() + recorderXml()
+        return if (parts.isEmpty()) "" else "\n<extensions>$parts</extensions>\n"
+    }
+
+    /**
      * What the run is (dwp #100), for the import (db/recorder.py run_info):
      * the activity, whether it was a downwinder, and gear of kinds other
      * than foil and board. Nothing for a run started before there was a choice.
@@ -182,13 +222,35 @@ data class RunRecord(
     fun runXml(): String {
         val gear = header.gear ?: emptyMap()
         if (header.activity == null && header.downwind == null && gear.isEmpty()) return ""
-        val s = StringBuilder("\n<extensions><dwp:run activity=\"${escape(header.activity ?: Activity.DEFAULT)}\" ")
+        val s = StringBuilder("<dwp:run activity=\"${escape(header.activity ?: Activity.DEFAULT)}\" ")
         s.append("downwind=\"${header.downwind ?: true}\">\n")
         for ((kind, name) in gear.toSortedMap()) {
             if (!GearPicks.isName(name)) continue
             s.append("<dwp:gear kind=\"${escape(kind)}\">${escape(GearName.shown(name))}</dwp:gear>\n")
         }
-        return s.append("</dwp:run></extensions>\n").toString()
+        return s.append("</dwp:run>\n").toString()
+    }
+
+    /**
+     * The recorder's events and the track's GPS gaps (#83), in the
+     * metadata's extensions (the import reads only trkpts, so they ride
+     * along to the server's copy of the upload).
+     */
+    fun recorderXml(): String {
+        val gs = gaps()
+        if (events.isEmpty() && gs.isEmpty()) return ""
+        val s = StringBuilder("<dwp:recorder>\n")
+        for (e in events) {
+            s.append("<dwp:event time=\"${time(e.t)}\" kind=\"${escape(e.e)}\">${escape(e.d ?: "")}</dwp:event>\n")
+        }
+        for ((from, to) in gs) {
+            // Heart rate reaches the app only while it runs: beats in a gap
+            // mean the app was alive and only GPS was missing.
+            val n = beats.count { it.t > from && it.t < to }
+            s.append("<dwp:gap from=\"${time(from)}\" to=\"${time(to)}\" ")
+            s.append("seconds=\"${(to - from).roundToInt()}\" beats=\"$n\"/>\n")
+        }
+        return s.append("</dwp:recorder>").toString()
     }
 
     /** "2026-12-02 10:18 Kīhei", in Hawaii time. */
@@ -227,6 +289,7 @@ data class RunRecord(
             var rec: RunRecord? = null
             val fixes = ArrayList<Fix>()
             val beats = ArrayList<Beat>()
+            val events = ArrayList<RecorderEvent>()
             var spot: Spot? = null
             var dest: Destination? = null
             var destSet = false
@@ -238,6 +301,7 @@ data class RunRecord(
                     "start" -> if (rec == null && l.s != null) rec = RunRecord(l.s)
                     "f" -> l.f?.let { fixes += it }
                     "h" -> l.h?.let { beats += it }
+                    "ev" -> l.ev?.let { events += it }
                     "spot" -> spot = l.spot
                     "dest" -> { dest = l.dest; destSet = true }
                     "end" -> ended = l.t
@@ -247,7 +311,7 @@ data class RunRecord(
             var header = if (spot != null) r.header.copy(spot = spot) else r.header
             if (destSet) header = header.copy(destination = dest)
             return r.copy(header = header,
-                fixes = fixes, beats = beats, ended = ended)
+                fixes = fixes, beats = beats, ended = ended, events = events)
         }
 
         fun nearest(beats: List<Beat>, t: Double, within: Double): Beat? {
@@ -320,6 +384,12 @@ class Journal private constructor(val file: File, private val out: FileOutputStr
     fun spot(s: Spot) = write(JournalLine("spot", spot = s))
 
     fun destination(d: Destination?) = write(JournalLine("dest", dest = d))
+
+    /** Events go to storage at once: the next thing may be the app dying. */
+    fun event(e: RecorderEvent) {
+        write(JournalLine("ev", ev = e))
+        sync(force = true)
+    }
 
     fun end(t: Double) {
         write(JournalLine("end", t = t))
@@ -453,6 +523,13 @@ fun spotNear(lat: Double, lon: Double): Spot? =
 @Serializable
 data class LivePoint(val t: Long, val lat: Double, val lon: Double, val spd: Double? = null, val hr: Int? = null)
 
+/**
+ * Still recording, with no new fix (GPS out): when, and the heart rate then,
+ * so followers see the rider isn't gone (dwp-api keeps the run live).
+ */
+@Serializable
+data class LiveAlive(val t: Long, val hr: Int? = null)
+
 @Serializable
 data class LiveBody(
     val key: String,
@@ -469,6 +546,8 @@ data class LiveBody(
     val near: Double? = null,
     /** Whether the run is a downwind (null: yes). Only downwinds get an automatic went. */
     val downwind: Boolean? = null,
+    /** No new points: still recording (null: not said). */
+    val alive: LiveAlive? = null,
 )
 
 object Live {
@@ -477,10 +556,21 @@ object Live {
 
     private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX").withZone(FeedTime.hawaii)
 
-    fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean, near: Double? = null) =
+    fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean, near: Double? = null,
+             alive: LiveAlive? = null) =
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
             foil = h.foil, board = h.board, destination = h.destination, near = near,
-            downwind = h.downwind)
+            downwind = h.downwind, alive = alive)
+
+    /**
+     * No fix for `after` seconds while still recording: what to tell
+     * followers instead (the heart rate of the last minute, if any).
+     */
+    fun alive(fixes: List<Fix>, beats: List<Beat>, started: Double, now: Double, after: Double = 30.0): LiveAlive? {
+        if (now - (fixes.lastOrNull()?.t ?: started) < after) return null
+        val hr = RunRecord.nearest(beats, now, 60.0)?.bpm?.roundToInt()?.takeIf { it in 20..250 }
+        return LiveAlive(now.toLong(), hr)
+    }
 
     /**
      * The points after `after` (the server's `last`), oldest first, at most

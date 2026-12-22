@@ -123,13 +123,15 @@ object LiveSender {
                 if (state.value.refused != null) return true
                 // The paired watch sends this run's live track: one track per rider.
                 if (Recorder.config.liveElsewhere() && (!ended || last == 0L)) return true
-                val (h, points) = Recorder.live(last, limit) ?: return true
+                val (h, points, liveAlive) = Recorder.live(last, limit) ?: return true
                 if (h.session != session || !h.live) return true
                 val more = points.size == limit
-                if (points.isEmpty() && !ended) return true
+                // No new fix for a while (GPS out): say we're still recording (#83).
+                val alive = if (ended) null else liveAlive
+                if (points.isEmpty() && alive == null && !ended) return true
                 val signer = Runs.get(ctx).signer() ?: return false // no key yet: later
                 val near = if (ended) null else Nearby.ask
-                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near))
+                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive))
                     .toByteArray()
                 val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS)
                 if (r == null) {
