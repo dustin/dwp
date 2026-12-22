@@ -68,104 +68,42 @@ export function computeSplits(data) {
   });
 }
 
-const MIN_DURATION_MS = 5000;
+// Slow stretches shorter than this are bridged: a brief drop doesn't mean
+// coming off the foil.
+const BRIDGE_MS = 15000;
 
+// The run's up and down segments, by the same rule as the stored run stats
+// (db/run-stats.sql's fast islands), so the segment table agrees with
+// Longest up, paddle ups and distance on foil: points over
+// FOIL_THRESHOLD_KPH are up; slow stretches under BRIDGE_MS are bridged
+// into the up around them; and synthesized points, which have no speed,
+// are left out. Each segment is {start, end, onFoil, data}, start and end
+// its first and last point's ts.
 export function computeSegments(data) {
-  return data.reduce(
-    (acc, d, i) => {
-      const { segments, pendingState } = acc;
-
-      const currentSpeed = d.speed;
-      const hasValidSpeed = currentSpeed != null;
-      const speedIndicatesOnFoil = hasValidSpeed && currentSpeed >= FOIL_THRESHOLD_KPH;
-
-      // Get current confirmed state
-      let confirmedOnFoil = null;
-      if (segments.length > 0) {
-        confirmedOnFoil = segments[segments.length - 1].onFoil;
-      }
-
-      // Handle first point
-      if (i === 0) {
-        segments.push({
-          start: d.ts,
-          end: d.ts,
-          onFoil: speedIndicatesOnFoil,
-          data: [d],
-        });
-        return {
-          segments,
-          pendingState:
-            speedIndicatesOnFoil !== null
-              ? {
-                  state: speedIndicatesOnFoil,
-                  startTime: d.ts,
-                }
-              : null,
-        };
-      }
-
-      // Check if speed indicates a different state than confirmed
-      const stateChangeIndicated = speedIndicatesOnFoil !== confirmedOnFoil;
-
-      if (!stateChangeIndicated) {
-        // Speed agrees with current state - clear any pending change
-        const currentSegment = segments[segments.length - 1];
-        currentSegment.end = d.ts;
-        currentSegment.data.push(d);
-
-        return {
-          segments,
-          pendingState: null,
-        };
-      }
-
-      // Speed indicates a state change
-      if (!pendingState || pendingState.state !== speedIndicatesOnFoil) {
-        // Start tracking this potential state change
-        const currentSegment = segments[segments.length - 1];
-        currentSegment.end = d.ts;
-        currentSegment.data.push(d);
-
-        return {
-          segments,
-          pendingState: {
-            state: speedIndicatesOnFoil,
-            startTime: d.ts,
-          },
-        };
-      }
-
-      // We have a pending state change - check if it's been long enough
-      const durationMs = d.ts - pendingState.startTime;
-
-      if (durationMs >= MIN_DURATION_MS) {
-        // Confirmed state change - create new segment
-        segments.push({
-          start: d.ts,
-          end: d.ts,
-          onFoil: speedIndicatesOnFoil,
-          data: [d],
-        });
-
-        return {
-          segments,
-          pendingState: null,
-        };
-      } else {
-        // Still pending - continue current segment
-        const currentSegment = segments[segments.length - 1];
-        currentSegment.end = d.ts;
-        currentSegment.data.push(d);
-
-        return {
-          segments,
-          pendingState,
-        };
-      }
-    },
-    { segments: [], pendingState: null }
-  ).segments;
+  const points = data.filter(d => !d.synthetic);
+  // Raw islands: consecutive points on the same side of the threshold.
+  const islands = [];
+  for (const d of points) {
+    const fast = d.speed != null && d.speed > FOIL_THRESHOLD_KPH;
+    const last = islands[islands.length - 1];
+    if (last && last.onFoil === fast) last.data.push(d);
+    else islands.push({onFoil: fast, data: [d]});
+  }
+  // Bridge brief slow islands, then merge neighbours on the same side.
+  const segments = [];
+  for (const island of islands) {
+    const span = +island.data[island.data.length - 1].ts - +island.data[0].ts;
+    const onFoil = island.onFoil || span < BRIDGE_MS;
+    const last = segments[segments.length - 1];
+    if (last && last.onFoil === onFoil) last.data.push(...island.data);
+    else segments.push({onFoil, data: [...island.data]});
+  }
+  return segments.map(seg => ({
+    start: seg.data[0].ts,
+    end: seg.data[seg.data.length - 1].ts,
+    onFoil: seg.onFoil,
+    data: seg.data,
+  }));
 }
 
 // The numbers a segment's row shows (dwp #85): what computeSegments

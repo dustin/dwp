@@ -65,8 +65,8 @@ const { computeSegments, segmentStats } = await import(
 const { fastestKm } = await import(pathToFileURL(path.join(COMPONENTS, 'fastest-km.js')));
 
 // A stretch of the track: one point every 10 s, each on or off the foil.
-// computeSegments wants a change to hold for MIN_DURATION_MS (5 s), so a
-// run of one speed is one point too few to confirm a segment.
+// computeSegments bridges a slow stretch shorter than 15 s into the up
+// around it (db/run-stats.sql's rule), so a down here is three points.
 const track = (speeds, start = Date.parse('2026-06-01T18:00:00Z')) =>
   speeds.map((speed, i) => ({
     ts: new Date(start + i * 10000),
@@ -83,12 +83,12 @@ const rows = speeds => segmentStats(computeSegments(track(speeds)))
 // Paddle out, up, down, up, paddle in. Only the middles are up or down;
 // the paddles carry no color (dwp #132).
 assert.deepEqual(
-  rows([5, 5, 15, 15, 15, 5, 5, 15, 15, 5, 5, 5]),
+  rows([5, 5, 5, 15, 15, 15, 5, 5, 5, 15, 15, 5, 5, 5]),
   [['Paddle out', 'out'], ['Up', null], ['Down', null], ['Up', null], ['Paddle in', 'in']]
 );
 
 // Out and in, with the up between them.
-assert.deepEqual(rows([5, 5, 15, 15, 5, 5, 5]), [
+assert.deepEqual(rows([5, 5, 5, 15, 15, 5, 5, 5]), [
   ['Paddle out', 'out'], ['Up', null], ['Paddle in', 'in'],
 ]);
 
@@ -102,6 +102,19 @@ assert.deepEqual(rows([15, 15, 5, 5, 5]), [['Up', null], ['Paddle in', 'in']]);
 assert.deepEqual(rows([15, 15, 5, 5, 5, 15, 15]), [
   ['Up', null], ['Down', null], ['Up', null],
 ]);
+
+// A drop shorter than 15 s is bridged, as the stored stats bridge it: one
+// up, not up, down, up.
+assert.deepEqual(rows([5, 5, 5, 15, 15, 5, 5, 15, 15, 5, 5, 5]), [
+  ['Paddle out', 'out'], ['Up', null], ['Paddle in', 'in'],
+]);
+
+// Synthesized points say nothing about being on the foil.
+assert.deepEqual(
+  segmentStats(computeSegments(track([5, 5, 5, 15, 15, 5, 5, 5]).map((d, i) => (i === 4 ? {...d, synthetic: true, speed: null} : d))))
+    .map(s => s.label),
+  ['Paddle out', 'Up', 'Paddle in']
+);
 
 // The best km (dwp #133), reported on each segment's row as decimal minutes
 // so the table's minutes() formatter reads it: the shortest time any span

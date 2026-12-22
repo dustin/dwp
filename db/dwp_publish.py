@@ -1146,8 +1146,8 @@ LISTS_FORMAT = "v8: runs.csv course times"
 ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 # The phone apps' JSON (app-json.mjs): a run.json beside each track and a
 # summary.json beside each rider's runs.csv. Bump it when app-json.mjs or the
-# web code it runs changes what they hold, and every one is made again.
-APP_JSON = "v1"
+# web code it runs changes what they hold, and every one is made again. v2: segments by the stats' rule (#104).
+APP_JSON = "v2"
 
 
 def riders_sql(path):
