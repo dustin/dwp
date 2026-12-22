@@ -1,0 +1,712 @@
+package pro.downwind.phone
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.PointF
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.layers.SymbolLayer
+import org.maplibre.android.style.sources.GeoJsonSource
+import pro.downwind.wear.feed.Compass
+import pro.downwind.wear.feed.RodeWith
+import pro.downwind.wear.feed.RunBuoy
+import pro.downwind.wear.feed.RunBuoys
+import pro.downwind.wear.feed.RunDetail
+import pro.downwind.wear.feed.RunList
+import pro.downwind.wear.feed.RunSummary
+import pro.downwind.wear.feed.SiteFiles
+import pro.downwind.wear.feed.Together
+import pro.downwind.wear.feed.Track
+import pro.downwind.wear.feed.TrackPoint
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.roundToInt
+
+// The Runs tab and a run's page (dwp #103/#104), from the site's published
+// files (SiteFiles): drawn from the cached copies at once, refreshed in the
+// background. Mirrors apps/apple/Phone/RunsTab.swift and RunPage.swift.
+
+/** The rider's own runs, who rode along and the buoy at each run. */
+object RiderRuns {
+    data class State(
+        val rider: String? = null,
+        val runs: List<RunSummary> = emptyList(),
+        val together: Map<String, List<RodeWith>> = emptyMap(),
+        val buoys: Map<String, RunBuoy> = emptyMap(),
+        /** When runs.csv was last fetched (or confirmed unchanged), epoch ms. */
+        val fetched: Long? = null,
+        val refreshing: Boolean = false,
+    )
+
+    private val state = MutableStateFlow(State())
+    val ui: StateFlow<State> = state.asStateFlow()
+    @Volatile private var files: SiteFiles? = null
+
+    fun files(context: Context): SiteFiles = files ?: SiteFiles(context.applicationContext.cacheDir).also { files = it }
+
+    /** The cached lists at once, then the CDN's. */
+    suspend fun load(context: Context, rider: String) {
+        val f = files(context)
+        if (state.value.rider != rider) {
+            state.value = State(rider = rider)
+            withContext(Dispatchers.Default) {
+                val r = f.cached(SiteFiles.runs(rider))
+                val runs = r?.let { RunList.fromCsv(it.text) }
+                val t = f.cached(SiteFiles.together(rider))?.let { Together.fromCsv(it.text) }
+                val b = f.cached(SiteFiles.runBuoy(rider))?.let { RunBuoys.fromCsv(it.text) }
+                state.update {
+                    if (it.rider != rider) it else it.copy(
+                        runs = runs ?: it.runs, fetched = r?.fetched ?: it.fetched,
+                        together = t ?: it.together, buoys = b ?: it.buoys,
+                    )
+                }
+            }
+        }
+        refresh(context)
+    }
+
+    suspend fun refresh(context: Context) {
+        val rider = state.value.rider ?: return
+        if (state.value.refreshing) return
+        val f = files(context)
+        state.update { it.copy(refreshing = true) }
+        try {
+            coroutineScope {
+                val r = async { f.refresh(SiteFiles.runs(rider)) }
+                val t = async { f.refresh(SiteFiles.together(rider)) }
+                val b = async { f.refresh(SiteFiles.runBuoy(rider)) }
+                val rc = r.await()
+                val tc = t.await()
+                val bc = b.await()
+                withContext(Dispatchers.Default) {
+                    val runs = rc?.let { RunList.fromCsv(it.text) }
+                    val together = tc?.let { Together.fromCsv(it.text) }
+                    val buoys = bc?.let { RunBuoys.fromCsv(it.text) }
+                    state.update {
+                        if (it.rider != rider) it else it.copy(
+                            runs = runs ?: it.runs, fetched = rc?.fetched ?: it.fetched,
+                            together = together ?: it.together, buoys = buoys ?: it.buoys,
+                        )
+                    }
+                }
+            }
+        } finally {
+            state.update { it.copy(refreshing = false) }
+        }
+    }
+}
+
+/** How the run screens say times, speeds and paces: 24-hour clocks, ISO dates, Hawaii time, km/h, m:ss per km. */
+object RunText {
+    private val hst = ZoneId.of("Pacific/Honolulu")
+    private val dayF = DateTimeFormatter.ofPattern("EEE yyyy-MM-dd", Locale.US).withZone(hst)
+    private val clockF = DateTimeFormatter.ofPattern("HH:mm", Locale.US).withZone(hst)
+
+    private fun instant(t: Double) = Instant.ofEpochMilli((t * 1000).toLong())
+    fun day(t: Double): String = dayF.format(instant(t))
+    fun clock(t: Double): String = clockF.format(instant(t))
+
+    /** 54:47, or 1:02:05 past an hour. */
+    fun duration(s: Double): String {
+        val t = s.roundToInt()
+        return if (t >= 3600) String.format(Locale.US, "%d:%02d:%02d", t / 3600, t % 3600 / 60, t % 60)
+        else String.format(Locale.US, "%d:%02d", t / 60, t % 60)
+    }
+
+    fun speed(kmh: Double?): String = kmh?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "—"
+    fun pace(kmh: Double?): String = if (kmh == null || kmh <= 0) "—" else paceMinutes(60 / kmh)
+    fun paceMinutes(m: Double?): String {
+        if (m == null || !m.isFinite() || m <= 0) return "—"
+        val s = (m * 60).roundToInt()
+        return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+    }
+    fun km(meters: Double?): String = meters?.let { String.format(Locale.US, "%.2f km", it / 1000) } ?: "—"
+
+    fun ago(ms: Long, now: Long): String {
+        val s = (now - ms) / 1000
+        return when {
+            s < 60 -> "just now"
+            s < 3600 -> "${s / 60} min ago"
+            s < 86400 -> "${s / 3600} h ago"
+            else -> day(ms / 1000.0)
+        }
+    }
+
+    /** Wind as the site says it: 21g26 kn 75°. */
+    fun wind(r: RunSummary): String? {
+        val a = r.windAvg ?: return null
+        return "${a.roundToInt()}" + (r.windGust?.let { "g${it.roundToInt()}" } ?: "") + " kn" +
+            (r.windDir?.let { " ${it.roundToInt()}°" } ?: "")
+    }
+
+    fun title(r: RunSummary): String = if (r.startBeach == r.endBeach) r.startBeach else "${r.startBeach} → ${r.endBeach}"
+}
+
+/** The Runs tab: newest first, by month. Filters and search come with #105. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RunsTab(rider: String?, open: (String) -> Unit) {
+    val context = LocalContext.current
+    val st by RiderRuns.ui.collectAsState()
+    val scope = rememberCoroutineScope()
+    if (rider == null) {
+        Text("Link this phone to your rider name in You to see your runs here.", color = Secondary,
+            modifier = Modifier.padding(24.dp))
+        return
+    }
+    LaunchedEffect(rider) { RiderRuns.load(context, rider) }
+    PullToRefreshBox(
+        isRefreshing = st.refreshing && st.fetched != null,
+        onRefresh = { scope.launch { RiderRuns.refresh(context) } },
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        if (st.runs.isEmpty() && st.refreshing) {
+            CircularProgressIndicator(Modifier.align(Alignment.Center))
+        }
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+            item {
+                val now = System.currentTimeMillis()
+                val n = st.runs.size
+                Text(
+                    when (val at = st.fetched) {
+                        null -> if (st.refreshing) "Loading your runs…" else "Can't reach downwind.pro"
+                        else -> "${if (n == 1) "1 run" else "$n runs"} · updated ${RunText.ago(at, now)}"
+                    },
+                    color = Secondary, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp),
+                )
+            }
+            for ((month, runs) in RunList.byMonth(st.runs)) {
+                item(key = month) {
+                    Text(month.uppercase(), color = Secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                }
+                items(runs, key = { it.id }) { r -> RunRow(r) { open(r.id) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RunRow(r: RunSummary, open: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 3.dp).background(Card, RoundedCornerShape(14.dp))
+            .clickable(onClick = open).padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(RunText.title(r), fontWeight = FontWeight.SemiBold)
+            Text(listOfNotNull(RunText.day(r.start), RunText.clock(r.start), r.foil ?: r.board).joinToString(" · "),
+                color = Secondary, fontSize = 12.sp)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text(String.format(Locale.US, "%.1f km", r.distanceKm), fontWeight = FontWeight.SemiBold)
+            Text(RunText.duration(r.durationSec), color = Secondary, fontSize = 12.sp)
+        }
+    }
+}
+
+/** A run's track and run.json, cached first. */
+private class RunData(val track: List<TrackPoint>, val detail: RunDetail?)
+
+@Composable
+private fun rememberRunData(rider: String?, id: String): Pair<RunData?, Boolean> {
+    val context = LocalContext.current
+    var data by remember(id) { mutableStateOf<RunData?>(null) }
+    var loading by remember(id) { mutableStateOf(true) }
+    LaunchedEffect(rider, id) {
+        val r = rider ?: return@LaunchedEffect
+        val f = RiderRuns.files(context)
+        val tp = SiteFiles.track(r, id)
+        val jp = SiteFiles.runJson(r, id)
+        withContext(Dispatchers.Default) {
+            val t = f.cached(tp)?.let { Track.fromCsv(it.text) }
+            val d = f.cached(jp)?.let { RunDetail.fromJson(it.text) }
+            if (t != null || d != null) data = RunData(t ?: emptyList(), d)
+        }
+        val tc = f.refresh(tp)
+        val jc = f.refresh(jp)
+        withContext(Dispatchers.Default) {
+            val t = tc?.let { Track.fromCsv(it.text) }
+            val d = jc?.let { RunDetail.fromJson(it.text) }
+            if (t != null || d != null) data = RunData(t ?: data?.track ?: emptyList(), d ?: data?.detail)
+        }
+        loading = false
+    }
+    return data to loading
+}
+
+/** A run's page: the map with a drag-to-scrub readout, at a glance, speed, zones, splits, conditions, who rode along. */
+@Composable
+fun RunPageScreen(id: String, fullMap: () -> Unit) {
+    val context = LocalContext.current
+    val st by RiderRuns.ui.collectAsState()
+    val run = st.runs.firstOrNull { it.id == id }
+    if (run == null) {
+        Text("This run isn't in your runs on downwind.pro.", color = Secondary, modifier = Modifier.padding(24.dp))
+        return
+    }
+    val (data, loading) = rememberRunData(st.rider, id)
+    val track = data?.track ?: emptyList()
+    val detail = data?.detail
+    val show = detail?.show ?: RunDetail.Show(run.foil != null, run.downwind, run.foil != null && run.downwind)
+    val recorded = remember(track) { track.filter { !it.synthetic } }
+    var scrub by remember(id) { mutableStateOf<Double?>(null) }
+    var allSplits by remember(id) { mutableStateOf(false) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Box(Modifier.fillMaxWidth().height(260.dp)) {
+                RunTrackMap(track, detail, show.foil, scrub, interactive = false, onScrub = { scrub = it }, onTap = fullMap,
+                    modifier = Modifier.fillMaxSize())
+                Readout(track, scrub, Modifier.align(Alignment.BottomStart).padding(8.dp))
+                if (loading && track.isEmpty()) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                if (!run.hasTrack) Text("No GPS track for this run", modifier = Modifier.align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(12.dp)).padding(6.dp))
+            }
+        }
+        item {
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(top = 10.dp)) {
+                        Text(RunText.title(run), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text(listOfNotNull(RunText.day(run.start) + " " + RunText.clock(run.start), run.foil ?: run.board)
+                            .joinToString(" · "), color = Secondary, fontSize = 12.sp)
+                    }
+                    st.rider?.let { r ->
+                        TextButton(onClick = {
+                            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(Intent.EXTRA_TEXT, "https://$r.downwind.pro/run.html?id=${run.id}")
+                            context.startActivity(Intent.createChooser(send, null))
+                        }) { Text("Share") }
+                    }
+                }
+                AtAGlance(run, show, recorded)
+                if (recorded.size > 1) {
+                    Heading("Speed")
+                    SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(110.dp), lineColor = Color(0xFF2EA043))
+                }
+                detail?.zones?.let { ZonesBar(it) }
+                detail?.splits?.takeIf { it.isNotEmpty() }?.let { splits ->
+                    Heading("Splits")
+                    SplitsTable(if (allSplits) splits else splits.take(4), recorded.any { it.hr != null })
+                    if (splits.size > 4) TextButton(onClick = { allSplits = !allSplits }) {
+                        Text(if (allSplits) "Fewer splits" else "All ${splits.size} splits")
+                    }
+                }
+                val wind = RunText.wind(run)
+                val buoy = st.buoys[run.id]
+                if (wind != null || buoy != null) {
+                    Heading("Conditions")
+                    wind?.let { Fact(if (run.region == "Kihei") "Wind (Kīhei)" else "Wind", it) }
+                    buoy?.let { Fact("Pauwela buoy", String.format(Locale.US, "%.1f ft %.0f s %s", it.heightFt, it.periodSec, Compass.name(it.direction.roundToInt()))) }
+                }
+                st.together[run.id]?.takeIf { it.isNotEmpty() }?.let { others ->
+                    Heading("Rode with you")
+                    others.forEach { o ->
+                        Fact(o.rider.replaceFirstChar { it.uppercase() }, o.overlapSec?.let { "together ${RunText.duration(it)}" } ?: "")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Heading(text: String) {
+    Text(text.uppercase(), color = Secondary, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp))
+}
+
+@Composable
+private fun Fact(label: String, value: String) {
+    Row(Modifier.fillMaxWidth()) {
+        Text(label, Modifier.weight(1f))
+        Text(value, color = Secondary)
+    }
+}
+
+@Composable
+private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<TrackPoint>) {
+    val cards = buildList {
+        add("Time" to RunText.duration(run.durationSec))
+        add("Distance" to String.format(Locale.US, "%.2f km", run.distanceKm))
+        if (show.foil) run.onFoilFraction?.let { add("On foil" to "${(it * 100).roundToInt()}%") }
+        add("Max" to RunText.speed(run.maxSpeedKmh))
+        add("Best km" to RunText.pace(run.bestKmKmh))
+        val hrs = recorded.mapNotNull { it.hr }
+        if (show.foilDownwind) {
+            run.avgFoilingHr?.let { add("Foiling HR" to "${it.roundToInt()}") }
+            add("Paddle ups" to "${run.paddleUps ?: 0}")
+            run.firstPaddleUp?.let { add("First up" to "${it.roundToInt()} m") }
+        } else if (hrs.isNotEmpty()) {
+            add("Avg HR" to "${hrs.average().roundToInt()}")
+        }
+        if (show.foil) run.longestSegment?.let { add("Longest up" to RunText.km(it)) }
+        run.maxDistanceFromLand?.let { add("From land" to RunText.km(it)) }
+        RunText.wind(run)?.let { add("Wind" to it) }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        cards.chunked(3).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { (label, value) ->
+                    Column(Modifier.weight(1f).background(Card, RoundedCornerShape(12.dp)).padding(8.dp)) {
+                        Text(label, color = Secondary, fontSize = 11.sp)
+                        Text(value, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
+                    }
+                }
+                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** The reading under the finger: time into the run, speed, heart rate, distance. */
+@Composable
+private fun Readout(track: List<TrackPoint>, scrub: Double?, modifier: Modifier) {
+    val first = track.firstOrNull() ?: return
+    val p = scrub?.let { Track.at(it, track) } ?: return
+    Text(
+        listOfNotNull(RunText.duration(p.t - first.t), RunText.speed(p.speed), p.hr?.let { "${it.roundToInt()} bpm" }, RunText.km(p.distance))
+            .joinToString(" · "),
+        fontSize = 12.sp, color = Color.White,
+        modifier = modifier.background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp),
+    )
+}
+
+/** Every nth point, so a long run stays quick to draw. */
+private fun thin(p: List<TrackPoint>, n: Int): List<TrackPoint> =
+    if (p.size <= n) p else List(n) { p[(it.toDouble() * p.size / n).toInt()] }
+
+/** Speed over time with the scrub's line; a drag or tap across it moves the scrub. */
+@Composable
+private fun SpeedStrip(points: List<TrackPoint>, scrub: Double?, onScrub: (Double) -> Unit, modifier: Modifier, lineColor: Color) {
+    val shown = remember(points) { thin(points, 600) }
+    val t0 = points.first().t
+    val t1 = points.last().t
+    val top = remember(points) { (points.maxOfOrNull { it.speed ?: 0.0 } ?: 1.0).coerceAtLeast(1.0) }
+    fun at(x: Float, w: Float) = t0 + (t1 - t0) * (x / w).coerceIn(0f, 1f)
+    Canvas(
+        modifier
+            .pointerInput(points) { detectTapGestures { onScrub(at(it.x, size.width.toFloat())) } }
+            .pointerInput(points) { detectDragGestures { c, _ -> onScrub(at(c.position.x, size.width.toFloat())) } },
+    ) {
+        val w = size.width
+        val h = size.height
+        fun x(t: Double) = ((t - t0) / (t1 - t0).coerceAtLeast(1.0) * w).toFloat()
+        fun y(v: Double) = (h - v / top * h).toFloat()
+        val path = Path()
+        shown.forEachIndexed { i, p ->
+            val px = x(p.t)
+            val py = y(p.speed ?: 0.0)
+            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+        }
+        drawPath(path, lineColor, style = Stroke(width = 3f))
+        scrub?.let { drawLine(Color.White, Offset(x(it), 0f), Offset(x(it), h), strokeWidth = 2f) }
+    }
+}
+
+private val ZONE_COLORS = listOf(Color(0xFF8A8A8A), Color(0xFF3B82F6), Color(0xFF22C55E), Color(0xFFF59E0B), Color(0xFFEF4444))
+
+@Composable
+private fun ZonesBar(z: RunDetail.Zones) {
+    val total = z.seconds.sum().coerceAtLeast(1.0)
+    Heading("Heart rate zones")
+    Row(Modifier.fillMaxWidth().height(12.dp).background(Card, RoundedCornerShape(6.dp))) {
+        z.seconds.forEachIndexed { i, s ->
+            if (s > 0) Box(Modifier.weight((s / total).toFloat()).fillMaxHeight().background(ZONE_COLORS[minOf(i, ZONE_COLORS.size - 1)]))
+        }
+    }
+    Text(z.seconds.withIndex().filter { it.value > 0 }.joinToString(" · ") { "Z${it.index + 1} ${RunText.duration(it.value)}" },
+        color = Secondary, fontSize = 11.sp)
+}
+
+@Composable
+private fun SplitsTable(splits: List<RunDetail.Split>, hr: Boolean) {
+    @Composable
+    fun row(cells: List<String>, head: Boolean) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+            cells.forEachIndexed { i, c ->
+                Text(c, Modifier.weight(1f), color = if (head) Secondary else Color.White, fontSize = if (head) 12.sp else 14.sp,
+                    textAlign = if (i == 0) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.End)
+            }
+        }
+    }
+    row(listOf("km", "Pace", "Avg", "Max") + if (hr) listOf("HR") else emptyList(), true)
+    HorizontalDivider(color = CardHigh)
+    splits.forEach { s ->
+        row(listOf("${s.split}", RunText.paceMinutes(s.avgPace), s.avgSpeed?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
+            s.maxSpeed?.let { String.format(Locale.US, "%.1f", it) } ?: "—") +
+            if (hr) listOf(s.avgHr?.roundToInt()?.toString() ?: "—") else emptyList(), false)
+    }
+}
+
+// MARK: the map
+
+private const val ON_FOIL = "#99E05C"
+private const val OFF_FOIL = "#990D0D"
+private const val NO_FOIL = "#4682B4"
+
+private fun line(points: List<TrackPoint>): JsonObject = buildJsonObject {
+    put("type", "LineString")
+    put("coordinates", JsonArray(points.map { p -> buildJsonArray { add(JsonPrimitive(p.lon)); add(JsonPrimitive(p.lat)) } }))
+}
+
+private fun point(lat: Double, lon: Double): JsonObject = buildJsonObject {
+    put("type", "Point")
+    putJsonArray("coordinates") { add(JsonPrimitive(lon)); add(JsonPrimitive(lat)) }
+}
+
+private fun feature(geometry: JsonObject, props: Map<String, String> = emptyMap()): JsonObject = buildJsonObject {
+    put("type", "Feature")
+    putJsonObject("properties") { props.forEach { (k, v) -> put(k, v) } }
+    put("geometry", geometry)
+}
+
+private fun collection(features: List<JsonObject>): String = buildJsonObject {
+    put("type", "FeatureCollection")
+    put("features", JsonArray(features))
+}.toString()
+
+/** The track cut where it goes on or off the foil (one color with no foil), thinned for drawing. */
+private fun trackJson(track: List<TrackPoint>, detail: RunDetail?, foil: Boolean): String {
+    if (track.size < 2) return collection(emptyList())
+    val segs = detail?.segments
+    if (!foil || segs.isNullOrEmpty()) {
+        return collection(listOf(feature(line(thin(track, 2000)), mapOf("color" to if (foil) ON_FOIL else NO_FOIL))))
+    }
+    return collection(segs.map { s ->
+        val pts = track.filter { it.t >= s.fromT - 1 && it.t <= s.toT + 1 }
+        feature(line(thin(pts, 800)), mapOf("color" to if (s.up) ON_FOIL else OFF_FOIL))
+    })
+}
+
+/**
+ * The run's track on satellite, with the scrub's marker, the start and
+ * end, the best km dashed and (full screen) the callouts. Not interactive
+ * on the run page: a drag scrubs along the track and a tap opens it full
+ * screen.
+ */
+@Composable
+private fun RunTrackMap(
+    track: List<TrackPoint>, detail: RunDetail?, foil: Boolean, scrub: Double?, interactive: Boolean,
+    onScrub: (Double) -> Unit, onTap: () -> Unit = {}, callouts: Boolean = false, recenter: Int = 0, modifier: Modifier,
+) {
+    val context = LocalContext.current
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    Box(modifier) {
+        SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
+            for (id in listOf("track", "fastest", "ends", "scrub", "callouts")) {
+                style.addSource(GeoJsonSource(id, collection(emptyList())))
+            }
+            style.addLayer(LineLayer("track-casing", "track").withProperties(
+                PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(5f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
+            style.addLayer(LineLayer("track-line", "track").withProperties(
+                PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
+            style.addLayer(LineLayer("fastest-line", "fastest").withProperties(
+                PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineWidth(2f), PropertyFactory.lineDasharray(arrayOf(2.5f, 2f))))
+            style.addLayer(CircleLayer("ends-dot", "ends").withProperties(
+                PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(4.5f)))
+            style.addLayer(SymbolLayer("callouts-icon", "callouts").withProperties(
+                PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true), PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM)))
+            style.addLayer(CircleLayer("scrub-dot", "scrub").withProperties(
+                PropertyFactory.circleColor("#FFFFFF"), PropertyFactory.circleRadius(6f),
+                PropertyFactory.circleStrokeColor("#1C6FD1"), PropertyFactory.circleStrokeWidth(3f)))
+            map = m
+        }
+        if (!interactive) {
+            // Over the map, which takes no touches itself: drag to scrub, tap for full screen.
+            Box(Modifier.fillMaxSize()
+                .pointerInput(track) { detectTapGestures { onTap() } }
+                .pointerInput(track) {
+                    detectDragGestures { c, _ ->
+                        val m = map ?: return@detectDragGestures
+                        val ll = m.projection.fromScreenLocation(PointF(c.position.x, c.position.y))
+                        nearest(track, ll.latitude, ll.longitude)?.let { onScrub(it.t) }
+                    }
+                })
+        }
+    }
+    // The track, its ends, the best km and the callouts when they (or the style) change.
+    LaunchedEffect(map, track, detail, callouts, recenter) {
+        val m = map ?: return@LaunchedEffect
+        val style = m.style ?: return@LaunchedEffect
+        (style.getSource("track") as? GeoJsonSource)?.setGeoJson(trackJson(track, detail, foil))
+        val ends = listOfNotNull(track.firstOrNull()?.let { feature(point(it.lat, it.lon), mapOf("color" to "#E03131")) },
+            track.lastOrNull()?.let { feature(point(it.lat, it.lon), mapOf("color" to "#2B8A3E")) })
+        (style.getSource("ends") as? GeoJsonSource)?.setGeoJson(collection(ends))
+        val km = detail?.fastestKm?.let { f -> track.filter { it.t >= f.fromT && it.t <= f.toT } }
+        (style.getSource("fastest") as? GeoJsonSource)?.setGeoJson(
+            collection(if (km != null && km.size > 1) listOf(feature(line(km))) else emptyList()))
+        if (callouts) {
+            val px = (28 * context.resources.displayMetrics.density).toInt()
+            val cs = detail?.callouts ?: emptyList()
+            cs.forEach { c -> if (style.getImage("c-${c.icon}") == null) style.addImage("c-${c.icon}", emojiBitmap(c.icon, px)) }
+            (style.getSource("callouts") as? GeoJsonSource)?.setGeoJson(
+                collection(cs.map { feature(point(it.lat, it.lon), mapOf("icon" to "c-${it.icon}")) }))
+        }
+        if (track.size > 1) {
+            val b = LatLngBounds.Builder()
+            track.forEach { b.include(LatLng(it.lat, it.lon)) }
+            val pad = (32 * context.resources.displayMetrics.density).toInt()
+            runCatching { m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), pad)) }
+        }
+    }
+    LaunchedEffect(map, scrub, track) {
+        val style = map?.style ?: return@LaunchedEffect
+        val p = scrub?.let { Track.at(it, track) }
+        (style.getSource("scrub") as? GeoJsonSource)?.setGeoJson(
+            collection(if (p != null) listOf(feature(point(p.lat, p.lon))) else emptyList()))
+    }
+}
+
+private fun nearest(track: List<TrackPoint>, lat: Double, lon: Double): TrackPoint? {
+    val k = cos(Math.toRadians(lat))
+    return track.minByOrNull { (it.lat - lat) * (it.lat - lat) + (it.lon - lon) * k * (it.lon - lon) * k }
+}
+
+/**
+ * The map full screen, as the site's "Open map" (track.html): the title
+ * over it, the callouts, the best km dashed, the wind and buoy, and at the
+ * bottom the readout and a speed strip to scrub.
+ */
+@Composable
+fun RunMapScreen(id: String, back: () -> Unit) {
+    val st by RiderRuns.ui.collectAsState()
+    val run = st.runs.firstOrNull { it.id == id } ?: return
+    val (data, _) = rememberRunData(st.rider, id)
+    val track = data?.track ?: emptyList()
+    val recorded = remember(track) { track.filter { !it.synthetic } }
+    val detail = data?.detail
+    val foil = detail?.show?.foil ?: (run.foil != null)
+    var scrub by remember(id) { mutableStateOf<Double?>(null) }
+    var showWind by remember { mutableStateOf(false) }
+    var recenter by remember { mutableStateOf(0) }
+    val buoy = st.buoys[run.id]
+    LaunchedEffect(recorded) { if (scrub == null) scrub = recorded.firstOrNull()?.t }
+    Box(Modifier.fillMaxSize()) {
+        RunTrackMap(track, detail, foil, scrub, interactive = true, onScrub = { scrub = it }, callouts = true,
+            recenter = recenter, modifier = Modifier.fillMaxSize())
+        Column(Modifier.align(Alignment.TopStart).fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = back) { Text("‹", fontSize = 26.sp, color = Color.White) }
+                Column(Modifier.weight(1f)) {
+                    Text(RunText.title(run), fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text(listOfNotNull(RunText.day(run.start) + " " + RunText.clock(run.start), run.foil ?: run.board).joinToString(" · "),
+                        color = Secondary, fontSize = 12.sp, maxLines = 1)
+                }
+                TextButton(onClick = { recenter++ }) { Text("Whole run") }
+            }
+            val wind = RunText.wind(run)
+            if (wind != null || buoy != null) {
+                TextButton(onClick = { showWind = !showWind }, modifier = Modifier.padding(start = 4.dp)) {
+                    Text(if (showWind) "Hide wind" else "Wind", color = Color.White, fontSize = 12.sp,
+                        modifier = Modifier.background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 4.dp))
+                }
+                if (showWind) Column(Modifier.padding(start = 12.dp).background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(8.dp)).padding(8.dp)) {
+                    wind?.let { Text("Wind $it ${run.windDir?.let { d -> Compass.downwindArrow(d.roundToInt()) } ?: ""}", fontSize = 12.sp) }
+                    buoy?.let {
+                        Text(String.format(Locale.US, "Pauwela %.1f ft %.0f s %s %s", it.heightFt, it.periodSec,
+                            Compass.name(it.direction.roundToInt()), Compass.downwindArrow(it.direction.roundToInt())), fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.75f))
+            .padding(horizontal = 12.dp, vertical = 8.dp)) {
+            val p = scrub?.let { Track.at(it, track) }
+            val first = track.firstOrNull()?.t ?: 0.0
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Big(p?.let { RunText.duration(it.t - first) } ?: "—", "")
+                Big(p?.speed?.let { String.format(Locale.US, "%.1f", it) } ?: "—", "km/h")
+                Big(p?.hr?.let { "${it.roundToInt()}" } ?: "—", "bpm")
+                Big(p?.let { String.format(Locale.US, "%.2f", it.distance / 1000) } ?: "—", "km")
+            }
+            if (recorded.size > 1) {
+                SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(56.dp).padding(top = 4.dp),
+                    lineColor = Color(0xFF9BE15D))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Big(v: String, unit: String) {
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(v, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        if (unit.isNotEmpty()) Text(" $unit", fontSize = 11.sp, color = Secondary, modifier = Modifier.padding(bottom = 2.dp))
+    }
+}

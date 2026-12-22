@@ -96,7 +96,7 @@ import kotlin.math.roundToInt
 // at the top of the panel.
 
 /** Satellite imagery (Esri World Imagery, no key), like the site's satellite map. */
-private val STYLE = """
+internal val SATELLITE_STYLE = """
 {
   "version": 8,
   "sources": {
@@ -112,7 +112,7 @@ private val STYLE = """
 }
 """.trimIndent()
 
-private fun hex(c: Color): String = String.format("#%06X", c.toArgb() and 0xFFFFFF)
+internal fun hex(c: Color): String = String.format("#%06X", c.toArgb() and 0xFFFFFF)
 
 private val hst = ZoneId.of("Pacific/Honolulu")
 private val clock = DateTimeFormatter.ofPattern("HH:mm", Locale.US).withZone(hst)
@@ -214,7 +214,7 @@ private fun escortJson(escorts: List<EscortTrail>): Pair<String, String> {
 }
 
 /** An emoji as a map icon (the style has no glyphs for text). */
-private fun emojiBitmap(emoji: String, px: Int): android.graphics.Bitmap {
+internal fun emojiBitmap(emoji: String, px: Int): android.graphics.Bitmap {
     val b = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
         textSize = px * 0.8f
@@ -304,9 +304,56 @@ fun LiveMapScreen(focus: String? = null, openRider: (rider: String, session: Str
     }
 }
 
-/** A MapLibre map with the satellite style, the trail and head layers, kept in step with the screen's lifecycle. */
+/** The live map's MapLibre map: the trail and head layers on SatelliteMap. */
 @Composable
 private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
+    SatelliteMap(modifier) { m, style ->
+        style.addSource(GeoJsonSource("trails", """{"type":"FeatureCollection","features":[]}"""))
+        style.addSource(GeoJsonSource("heads", """{"type":"FeatureCollection","features":[]}"""))
+        style.addSource(GeoJsonSource("escort-tails", """{"type":"FeatureCollection","features":[]}"""))
+        style.addSource(GeoJsonSource("escorts", """{"type":"FeatureCollection","features":[]}"""))
+        style.addLayer(
+            LineLayer("trails-casing", "trails").withProperties(
+                PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(6f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            ),
+        )
+        style.addLayer(
+            LineLayer("trails-line", "trails").withProperties(
+                PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3.5f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            ),
+        )
+        style.addLayer(
+            LineLayer("escort-tails-line", "escort-tails").withProperties(
+                PropertyFactory.lineColor("#CBD5E1"), PropertyFactory.lineOpacity(0.8f), PropertyFactory.lineWidth(2.5f),
+                PropertyFactory.lineDasharray(arrayOf(2f, 1.5f)),
+            ),
+        )
+        style.addLayer(
+            SymbolLayer("escorts-icon", "escorts").withProperties(
+                PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true),
+            ),
+        )
+        style.addLayer(
+            CircleLayer("heads-dot", "heads").withProperties(
+                PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(7f),
+                PropertyFactory.circleOpacity(Expression.get("opacity")),
+                PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2f),
+            ),
+        )
+        ready(m)
+    }
+}
+
+/**
+ * A MapLibre map with the satellite style, kept in step with the screen's
+ * lifecycle; setup adds its sources and layers once the style is in.
+ * gestures false: a picture of the map that the screen's own touch handling sits over.
+ */
+@Composable
+internal fun SatelliteMap(modifier: Modifier, gestures: Boolean = true, setup: (MapLibreMap, Style) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val view = remember {
@@ -317,44 +364,8 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
                 m.cameraPosition = CameraPosition.Builder().target(LatLng(20.85, -156.45)).zoom(9.5).build()
                 m.uiSettings.isRotateGesturesEnabled = false
                 m.uiSettings.isTiltGesturesEnabled = false
-                m.setStyle(Style.Builder().fromJson(STYLE)) { style ->
-                    style.addSource(GeoJsonSource("trails", """{"type":"FeatureCollection","features":[]}"""))
-                    style.addSource(GeoJsonSource("heads", """{"type":"FeatureCollection","features":[]}"""))
-                    style.addSource(GeoJsonSource("escort-tails", """{"type":"FeatureCollection","features":[]}"""))
-                    style.addSource(GeoJsonSource("escorts", """{"type":"FeatureCollection","features":[]}"""))
-                    style.addLayer(
-                        LineLayer("trails-casing", "trails").withProperties(
-                            PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(6f),
-                            PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                        ),
-                    )
-                    style.addLayer(
-                        LineLayer("trails-line", "trails").withProperties(
-                            PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3.5f),
-                            PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-                        ),
-                    )
-                    style.addLayer(
-                        LineLayer("escort-tails-line", "escort-tails").withProperties(
-                            PropertyFactory.lineColor("#CBD5E1"), PropertyFactory.lineOpacity(0.8f), PropertyFactory.lineWidth(2.5f),
-                            PropertyFactory.lineDasharray(arrayOf(2f, 1.5f)),
-                        ),
-                    )
-                    style.addLayer(
-                        SymbolLayer("escorts-icon", "escorts").withProperties(
-                            PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
-                            PropertyFactory.iconIgnorePlacement(true),
-                        ),
-                    )
-                    style.addLayer(
-                        CircleLayer("heads-dot", "heads").withProperties(
-                            PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(7f),
-                            PropertyFactory.circleOpacity(Expression.get("opacity")),
-                            PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2f),
-                        ),
-                    )
-                    ready(m)
-                }
+                if (!gestures) m.uiSettings.setAllGesturesEnabled(false)
+                m.setStyle(Style.Builder().fromJson(SATELLITE_STYLE)) { style -> setup(m, style) }
             }
         }
     }

@@ -30,11 +30,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
@@ -48,6 +52,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,6 +92,9 @@ sealed interface Screen {
     data object RiderColors : Screen
     /** The crews this phone's rider is in, then the two that cover everyone. */
     data object Crews : Screen
+    /** A run's page and its map full screen (dwp #104). */
+    data class Run(val id: String) : Screen
+    data class RunMap(val id: String) : Screen
     /** What one crew says. */
     data class Crew(val id: String) : Screen
 }
@@ -232,7 +240,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                 }
             }
             rec.phase == Recorder.Phase.DONE -> PhoneRunSummary(rec)
-            top == null -> Home(ui, open = { stack.add(it) })
+            top == null -> Tabs(ui, open = { stack.add(it) })
             else -> {
                 BackHandler { stack.removeAt(stack.lastIndex) }
                 val back: () -> Unit = { if (stack.isNotEmpty()) stack.removeAt(stack.lastIndex) }
@@ -261,6 +269,8 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     Screen.Live -> Framed("Live", back) { LiveMapScreen { r, s -> stack.add(Screen.Rider(r, s)) } }
                     is Screen.LiveOn -> Framed("Live", back) { LiveMapScreen(focus = top.rider) { r, s -> stack.add(Screen.Rider(r, s)) } }
                     is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider, top.session) }
+                    is Screen.Run -> Framed("Run", back) { RunPageScreen(top.id) { stack.add(Screen.RunMap(top.id)) } }
+                    is Screen.RunMap -> RunMapScreen(top.id, back)
                     Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
                     Screen.RiderColors -> Framed("Rider colors", back) { RiderColorsScreen() }
                     Screen.Crews -> Framed("Notifications", back) { CrewsScreen(open = { stack.add(Screen.Crew(it)) }) }
@@ -286,6 +296,57 @@ private fun Framed(title: String, back: () -> Unit, content: @Composable () -> U
     }
 }
 
+/** The app's four tabs (dwp #103), with Record at the top of each. */
+private enum class Tab(val label: String) { CONDITIONS("Conditions"), LIVE("Live"), RUNS("Runs"), YOU("You") }
+
+@Composable
+private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
+    var tab by rememberSaveable { mutableStateOf(Tab.CONDITIONS) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val log by Runs.get(context).log.collectAsState()
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(tab.label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            IconButton(onClick = { open(Screen.Start) }) {
+                Box(Modifier.size(26.dp).background(BadColor, CircleShape), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(9.dp).background(Color.White, CircleShape))
+                }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (tab) {
+                Tab.CONDITIONS -> Home(ui, open)
+                Tab.LIVE -> LiveMapScreen { r, s -> open(Screen.Rider(r, s)) }
+                Tab.RUNS -> RunsTab(linkedRider(log.account)) { open(Screen.Run(it)) }
+                Tab.YOU -> YouScreen(
+                    open = { open(Screen.Detail(it)) }, editScreen = { open(Screen.Editor) },
+                    editColors = { open(Screen.RiderColors) }, openCrews = { open(Screen.Crews) },
+                )
+            }
+        }
+        NavigationBar(containerColor = Card) {
+            Tab.entries.forEach { t ->
+                NavigationBarItem(
+                    selected = t == tab,
+                    onClick = { tab = t },
+                    icon = {
+                        Icon(
+                            when (t) {
+                                Tab.CONDITIONS -> Icons.Filled.Home
+                                Tab.LIVE -> Icons.Filled.Place
+                                Tab.RUNS -> Icons.AutoMirrored.Filled.List
+                                Tab.YOU -> Icons.Filled.AccountCircle
+                            },
+                            contentDescription = null,
+                        )
+                    },
+                    label = { Text(t.label) },
+                )
+            }
+        }
+    }
+}
+
 /** The conditions: Today's pick, the spot picker and that spot's page. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -298,14 +359,6 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
     val pick = ui.pick
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Downwind Pro", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            IconButton(onClick = { open(Screen.Live) }) { Icon(Icons.Filled.Place, contentDescription = "Live map") }
-            IconButton(onClick = { open(Screen.Start) }) {
-                Box(Modifier.size(22.dp).background(BadColor, CircleShape))
-            }
-            IconButton(onClick = { open(Screen.You) }) { Icon(Icons.Filled.AccountCircle, contentDescription = "You and your uploads") }
-        }
         PullToRefreshBox(
             isRefreshing = ui.loading,
             onRefresh = { scope.launch { Store.refresh() } },
