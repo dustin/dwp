@@ -77,12 +77,39 @@ class OriginalsTest(unittest.TestCase):
     def test_lost(self):
         files = [("dustin", "a"), ("dustin", "b"), ("dustin", "c"), ("dustin", "d")]
         metas = {"a": {"run": "r1"}, "b": {"run": "r2"}, "c": {"run": None}}
-        rec, again = originals.lost(files, recorded={"d"}, present={"r1"}, metas=metas)
+        for m in metas.values():
+            m["imported"] = "2026-12-23T00:00:00+00:00"
+        rec, again = originals.lost(files, recorded={"d"}, present={"r1"}, metas=metas, since=0)
         self.assertEqual(rec, [("a", "dustin", "r1"), ("c", "dustin", None)])
         self.assertEqual([s for _, s, _ in again], ["b"])
 
+    def test_lost_before_any_record_is_only_recorded(self):
+        # Archived while the bot had no matrix_imports to record in: the run
+        # may have been deleted on purpose since, so it's not brought back.
+        metas = {"a": {"run": "r1", "imported": "2026-12-22T18:00:00+00:00"},
+                 "b": {"run": "r2", "imported": "2026-12-22T20:00:00+00:00"},
+                 "c": {"run": "r3"}}
+        files = [("dustin", "a"), ("dustin", "b"), ("dustin", "c")]
+        rec, again = originals.lost(files, set(), set(), metas, since=None)
+        self.assertEqual([s for s, _, _ in rec], ["a", "b", "c"])
+        self.assertEqual(again, [])
+        first = originals.imported_at({"imported": "2026-12-22T19:00:00+00:00"})
+        rec, again = originals.lost(files, set(), set(), metas, since=first)
+        self.assertEqual([s for s, _, _ in rec], ["a", "c"])
+        self.assertEqual([s for _, s, _ in again], ["b"])
+
+    def test_keep_failed(self):
+        fake = Fake()
+        with mock.patch.object(originals, "_rclone", fake):
+            originals.keep_failed(__file__, "bad.gpx", "dustin", "Error: no points")
+        key = originals.sha256(__file__)
+        self.assertIn(f"{ARCHIVE}/failed/dustin/{key}.gpx", fake.files)
+        side = json.loads(fake.files[f"{ARCHIVE}/failed/dustin/{key}.json"])
+        self.assertEqual((side["source"], side["run"], side["error"]), ("failed", None, "Error: no points"))
+
     def test_find_lost_imports_again_from_the_archive(self):
-        meta = {"rider": "dustin", "name": "x.gpx", "foil": "Axis 1180", "board": None, "activity": "", "run": "r9"}
+        meta = {"rider": "dustin", "name": "x.gpx", "foil": "Axis 1180", "board": None, "activity": "", "run": "r9",
+                "imported": "2026-12-23T00:00:00+00:00"}
         fake = Fake({f"{ARCHIVE}/matrix/dustin/s1.gpx": b"<gpx/>", f"{ARCHIVE}/matrix/dustin/s1.json": json.dumps(meta).encode()})
         runs_seen = iter([set(), {"n1"}])
         calls, said, published = [], [], []
@@ -93,7 +120,7 @@ class OriginalsTest(unittest.TestCase):
 
         cmd = lambda path, foil, board, rider, publish, activity: ["add-run", foil, board]  # noqa: E731
         with mock.patch.object(originals, "_rclone", fake), mock.patch.object(originals, "run", run), \
-             mock.patch.object(originals, "query", side_effect=[[], []]), \
+             mock.patch.object(originals, "query", side_effect=[[], [{"t": 0}], []]), \
              mock.patch.object(originals, "runs", lambda r: next(runs_seen)):
             originals.find_lost(cmd, lambda: published.append(1), threading.Lock(), said.append)
         self.assertIn(["add-run", "Axis 1180", "unspecified"], calls)

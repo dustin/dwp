@@ -537,7 +537,7 @@ def app_gear(msg, say):
     if why:
         say(f"🌐 {rider}'s {kind} change from the site didn't match: {why}.\n{url}")
         return
-    ok, out = run(["duckdb", "--init", "quack-init.sql", "-c",
+    ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
                    f"use dwp; begin; {gear_sql(dwid, kind, value, rider)}commit;"], cwd=DWP_DB_DIR)
     if ok:
         try:

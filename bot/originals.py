@@ -9,8 +9,9 @@ sidecar saying whose it is and the run it made:
     <archive>/<source>/<rider>/<key>.gpx
     <archive>/<source>/<rider>/<key>.json   {rider, source, name, foil, board, activity, run, imported}
 
-source is "app" (key: the upload's id) or "matrix" (key: the file's
-sha256). Copying never fails an import: a copy that can't be made is
+source is "app" (key: the upload's id), "matrix" (key: the file's
+sha256), or "failed" (key: the sha256 of a room file whose import failed,
+sidecar "error" saying why; never imported again on its own). Copying never fails an import: a copy that can't be made is
 logged and said once in the room.
 
 The dwp database can lose a run after its import (moving between pitrick
@@ -19,7 +20,9 @@ dwp-api (phone_uploads.find_lost); room imports come back from here: each
 is recorded in the database's matrix_imports, and when the bot starts it
 imports again every archived room file with no record and no run
 (find_lost). A run deleted, split or replaced since keeps its record, so it
-isn't brought back.
+isn't brought back. A file archived before the table's first record (the
+bot ran before migrate-matrix-imports.sql, so it couldn't record) is only
+recorded: whether its run went on purpose can't be told.
 
 Only the standard library and rclone (RCLONE_CONFIG has the archive's remote).
 """
@@ -108,6 +111,15 @@ def keep_room_file(path, name, rider, dwid, activity="", say=None):
     keep(path, "matrix", digest, sidecar(rider, "matrix", name, row, activity), say)
 
 
+def keep_failed(path, name, rider, why, activity="", say=None):
+    """A file from the room whose import failed: kept anyway (Dustin: keep
+    users' data), under "failed", with why. Not recorded, and never imported
+    again on its own; a later !retry that works keeps it under "matrix"."""
+    meta = sidecar(rider, "failed", name, None, activity)
+    meta["error"] = (why or "")[-500:]
+    keep(path, "failed", sha256(path), meta, say)
+
+
 def archived(source):
     """{(rider, key)} of the archive's files for source."""
     ok, out, err = _rclone("lsjson", "-R", "--files-only", "--include", "*.json", f"{archive()}/{source}/")
@@ -121,16 +133,28 @@ def archived(source):
     return found
 
 
-def lost(files, recorded, present, metas):
+def imported_at(meta):
+    """The sidecar's import time, epoch seconds, or None."""
+    try:
+        return datetime.fromisoformat(meta["imported"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def lost(files, recorded, present, metas, since=None):
     """Of the archived room files [(rider, sha)] with no record: those whose
     run is in the database (or unknown) to record, and those to import
-    again. metas: sha -> sidecar."""
+    again. metas: sha -> sidecar. since: the first record's time (epoch
+    seconds), None for none; a file archived before it, or with no record
+    at all yet, was imported while there was nowhere to record it, so it's
+    recorded, not imported again."""
     to_record, again = [], []
     for rider, s in files:
         if s in recorded:
             continue
         m = metas.get(s) or {}
-        if m.get("run") is None or m["run"] in present:
+        t = imported_at(m)
+        if since is None or t is None or t < since or m.get("run") is None or m["run"] in present:
             to_record.append((s, rider, m.get("run")))
         else:
             again.append((rider, s, m))
@@ -147,7 +171,8 @@ def find_lost(add_run_cmd, publish, lock, say=None):
         ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
                        "use dwp; delete from matrix_imports where false;"], cwd=DWP_DB_DIR)
         if not ok:
-            log(f"originals: not looking for lost room runs, the database isn't writable: {tail(out, 3)}")
+            log("originals: not looking for lost room runs: the database isn't writable, or has no "
+                f"matrix_imports (db/migrate-matrix-imports.sql): {tail(out, 3)}")
             return
         files = sorted(archived("matrix"))
         if not files:
@@ -162,6 +187,8 @@ def find_lost(add_run_cmd, publish, lock, say=None):
                 if not ok:
                     raise RuntimeError(f"can't read {s}.json: {tail(err, 1)}")
                 metas[s] = json.loads(body)
+        since = (query("select epoch(min(imported_at)) as t from matrix_imports", check=True)
+                 or [{}])[0].get("t")
         ids = [m["run"] for m in metas.values() if m.get("run")]
         present = {r["id"] for r in query(
             "select id::varchar as id from dwlist where id::varchar in ("
@@ -169,7 +196,7 @@ def find_lost(add_run_cmd, publish, lock, say=None):
     except Exception as e:
         log(f"originals: couldn't look for lost room runs: {e!r}")
         return
-    to_record, again = lost(files, recorded, present, metas)
+    to_record, again = lost(files, recorded, present, metas, since)
     record(to_record)
     if not again:
         return

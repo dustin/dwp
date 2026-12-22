@@ -193,6 +193,8 @@ def import_files(mx, room, event_id, files, foil, board, rider, fetched=None):
             parse, db = parse + p, db + l
             if not ok:
                 failed.append((name, tail(out, 1)))
+                originals.keep_failed(f, name, rider, tail(out, 3),
+                                      say=lambda t: mx.notice(room, t, reply_to=event_id))
             else:  # kept for good, with the run it made (dwp #123)
                 now = runs(rider)
                 made = now - had
@@ -248,6 +250,9 @@ def import_gpx(mx, room, event_id, path, foil, rider, activity=""):
     before = runs(rider)
     ok, out = run(add_run_cmd(path, foil, board, rider, publish=False, activity=activity))
     if not ok:
+        # kept even so (dwp #123); a !retry that works keeps it as imported
+        originals.keep_failed(path, os.path.basename(path), rider, tail(out, 3), activity,
+                              say=lambda t: mx.notice(room, t, reply_to=event_id))
         why = foil_lookup_failed(out)
         if why:  # the foil lookup failed: ask again, the file waits
             why = why.split("Error: ")[-1].strip()
