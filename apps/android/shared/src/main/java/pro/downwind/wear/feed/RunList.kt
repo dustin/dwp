@@ -1,0 +1,284 @@
+package pro.downwind.wear.feed
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+// A rider's runs as the site publishes them (dwp #103/#104): runs.csv's
+// rows, each run's track (data.csv) and precomputed numbers (run.json,
+// db/app-json.mjs), who rode along (together.csv) and the buoy at the
+// time (run_buoy.csv). Parsing only, no network: SiteFiles fetches.
+// Mirrors apps/apple/DwpFeed/Sources/DwpFeed/RunList.swift; keep them in step.
+
+/**
+ * One row of runs.csv (db/export-lists.sql). Units as published: km and
+ * km/h for distance_km and speeds, meters for the other distances, seconds
+ * for durations.
+ */
+@Serializable
+data class RunSummary(
+    val id: String,
+    /** Epoch seconds. */
+    val start: Double,
+    val durationSec: Double,
+    val distanceKm: Double,
+    val maxSpeedKmh: Double? = null,
+    /** The best km's speed, km/h (dwp #135): shown as its pace, m:ss. */
+    val bestKmKmh: Double? = null,
+    val startBeach: String = UNKNOWN_BEACH,
+    val endBeach: String = UNKNOWN_BEACH,
+    val region: String = UNKNOWN_REGION,
+    val activity: String? = null,
+    /** Not a downwinder (dwp #98): listed, but not counted. */
+    val downwind: Boolean = true,
+    val foil: String? = null,
+    val board: String? = null,
+    val hasTrack: Boolean = true,
+    val distanceOnFoil: Double? = null,
+    val durationOnFoil: Double? = null,
+    val paddleUps: Int? = null,
+    val firstPaddleUp: Double? = null,
+    val maxDistanceFromLand: Double? = null,
+    val avgFoilingHr: Double? = null,
+    val minFoilingHr: Double? = null,
+    val longestSegment: Double? = null,
+    /** The wind during the run: average, gusts (knots) and direction. */
+    val windAvg: Double? = null,
+    val windGust: Double? = null,
+    val windDir: Double? = null,
+    val effort: Double? = null,
+    val activeKcal: Double? = null,
+) {
+    val end: Double get() = start + durationSec
+    val onFoilFraction: Double? get() = distanceOnFoil?.let { if (distanceKm > 0) it / (1000 * distanceKm) else null }
+
+    companion object {
+        /** Unknown beaches as the site says them (data.js UNKNOWN_BEACH, _REGION). */
+        const val UNKNOWN_BEACH = "Unknown"
+        const val UNKNOWN_REGION = "Elsewhere"
+    }
+}
+
+/** A CSV header's column lookup, by name, tolerant of missing columns (older exports) and short rows. */
+internal class Columns(head: List<String>) {
+    private val index = HashMap<String, Int>().apply { head.forEachIndexed { i, h -> putIfAbsent(h, i) } }
+
+    fun text(row: List<String>, name: String): String? {
+        val i = index[name] ?: return null
+        return if (i < row.size) row[i].trim().ifEmpty { null } else null
+    }
+
+    fun num(row: List<String>, name: String): Double? = text(row, name)?.toDoubleOrNull()?.takeIf { it.isFinite() }
+}
+
+object RunList {
+    /** Further from land than this (m) is the wrong coastline: unknown (data.js MAX_LAND_DIST). */
+    const val MAX_LAND_DIST = 60000.0
+
+    /** runs.csv's rows, newest first. A row without an id or start is skipped. */
+    fun fromCsv(csv: String): List<RunSummary> {
+        val rows = Csv.parse(csv)
+        val col = Columns(rows.firstOrNull() ?: return emptyList())
+        return rows.drop(1).mapNotNull { row ->
+            val id = col.text(row, "id") ?: return@mapNotNull null
+            val ts = col.num(row, "ts") ?: return@mapNotNull null
+            RunSummary(
+                id = id,
+                start = ts,
+                durationSec = col.num(row, "duration_sec") ?: 0.0,
+                distanceKm = col.num(row, "distance_km") ?: 0.0,
+                maxSpeedKmh = col.num(row, "max_speed_kmh"),
+                bestKmKmh = col.num(row, "max_speed_1k"),
+                startBeach = col.text(row, "start_beach") ?: RunSummary.UNKNOWN_BEACH,
+                endBeach = col.text(row, "end_beach") ?: RunSummary.UNKNOWN_BEACH,
+                region = col.text(row, "region") ?: RunSummary.UNKNOWN_REGION,
+                activity = col.text(row, "activity"),
+                downwind = col.text(row, "downwind") != "false",
+                foil = col.text(row, "foil"),
+                board = col.text(row, "board"),
+                hasTrack = col.text(row, "has_track") != "false",
+                distanceOnFoil = col.num(row, "distance_on_foil"),
+                durationOnFoil = col.num(row, "duration_on_foil"),
+                paddleUps = col.num(row, "paddle_up_count")?.toInt(),
+                firstPaddleUp = col.num(row, "distance_to_first_paddle_up"),
+                maxDistanceFromLand = col.num(row, "max_distance")?.takeIf { it <= MAX_LAND_DIST },
+                avgFoilingHr = col.num(row, "avg_foiling_hr"),
+                minFoilingHr = col.num(row, "min_foiling_hr"),
+                longestSegment = col.num(row, "longest_segment_distance"),
+                windAvg = col.num(row, "avg_wavg"),
+                windGust = col.num(row, "avg_wgust"),
+                windDir = col.num(row, "avg_wdir"),
+                effort = col.num(row, "effort"),
+                activeKcal = col.num(row, "active_kcal"),
+            )
+        }.sortedByDescending { it.start }
+    }
+
+    private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US).withZone(FeedTime.hawaii)
+
+    /** Runs grouped by Hawaii month, newest first: ("December 2026", runs). */
+    fun byMonth(runs: List<RunSummary>): List<Pair<String, List<RunSummary>>> {
+        val out = ArrayList<Pair<String, MutableList<RunSummary>>>()
+        for (r in runs) {
+            val m = monthFormat.format(Instant.ofEpochMilli((r.start * 1000).toLong()))
+            if (out.lastOrNull()?.first == m) out.last().second.add(r) else out.add(m to mutableListOf(r))
+        }
+        return out
+    }
+}
+
+/** Someone else who did one of the rider's runs (together.csv). */
+@Serializable
+data class RodeWith(val rider: String, val runId: String, /** Seconds the runs overlapped. */ val overlapSec: Double? = null)
+
+object Together {
+    /** Run id -> who rode along, longest overlap first. */
+    fun fromCsv(csv: String): Map<String, List<RodeWith>> {
+        val rows = Csv.parse(csv)
+        val col = Columns(rows.firstOrNull() ?: return emptyMap())
+        val out = HashMap<String, MutableList<RodeWith>>()
+        for (row in rows.drop(1)) {
+            val id = col.text(row, "id") ?: continue
+            val rider = col.text(row, "other_rider") ?: continue
+            val other = col.text(row, "other_id") ?: continue
+            out.getOrPut(id) { mutableListOf() }.add(RodeWith(rider, other, col.num(row, "overlap_sec")))
+        }
+        return out.mapValues { (_, v) -> v.sortedByDescending { it.overlapSec ?: 0.0 } }
+    }
+}
+
+/** The Pauwela buoy's primary swell nearest a North Shore run's middle (run_buoy.csv): feet, seconds, degrees from. */
+@Serializable
+data class RunBuoy(val heightFt: Double, val periodSec: Double, val direction: Double)
+
+object RunBuoys {
+    /** Run id -> its buoy reading; runs with none are left out. */
+    fun fromCsv(csv: String): Map<String, RunBuoy> {
+        val rows = Csv.parse(csv)
+        val col = Columns(rows.firstOrNull() ?: return emptyMap())
+        val out = HashMap<String, RunBuoy>()
+        for (row in rows.drop(1)) {
+            val id = col.text(row, "dwid") ?: continue
+            if (id in out) continue
+            val h = col.num(row, "primary_height") ?: continue
+            val p = col.num(row, "primary_period") ?: continue
+            val d = col.num(row, "primary_direction") ?: continue
+            out[id] = RunBuoy(h, p, d)
+        }
+        return out
+    }
+}
+
+/** One reading of a run's track. Synthesized points have a place and time but no speed or heart rate. */
+@Serializable
+data class TrackPoint(
+    /** Epoch seconds. */
+    val t: Double,
+    val lat: Double,
+    val lon: Double,
+    /** km/h. */
+    val speed: Double? = null,
+    val hr: Double? = null,
+    /** Meters from the start. */
+    val distance: Double = 0.0,
+    val distanceToLand: Double? = null,
+    val synthetic: Boolean = false,
+)
+
+object Track {
+    /** data.csv's points in time order; rows without a position are skipped. */
+    fun fromCsv(csv: String): List<TrackPoint> {
+        val rows = Csv.parse(csv)
+        val col = Columns(rows.firstOrNull() ?: return emptyList())
+        return rows.drop(1).mapNotNull { row ->
+            val t = col.num(row, "tsi") ?: return@mapNotNull null
+            val lat = col.num(row, "lat") ?: return@mapNotNull null
+            val lon = col.num(row, "lon") ?: return@mapNotNull null
+            TrackPoint(t, lat, lon, col.num(row, "speed"), col.num(row, "hr"), col.num(row, "distance") ?: 0.0,
+                col.num(row, "distance_to_land")?.takeIf { it <= RunList.MAX_LAND_DIST },
+                col.text(row, "synthetic") == "true")
+        }.sortedBy { it.t }
+    }
+
+    /** The reading at or just before t (the scrub's reading). */
+    fun at(t: Double, points: List<TrackPoint>): TrackPoint? {
+        if (points.isEmpty()) return null
+        var lo = 0
+        var hi = points.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (points[mid].t <= t) lo = mid else hi = mid - 1
+        }
+        return points[lo]
+    }
+}
+
+/** A run's numbers worked out by publish with the site's own code (run.json, db/app-json.mjs). */
+@Serializable
+data class RunDetail(
+    val v: Int,
+    val id: String,
+    val show: Show,
+    val zones: Zones? = null,
+    val splits: List<Split> = emptyList(),
+    val segments: List<Segment> = emptyList(),
+    @SerialName("fastest_km") val fastestKm: FastestKm? = null,
+    val callouts: List<Callout> = emptyList(),
+) {
+    /** Which parts of the run page apply (web relevance.js, dwp #118). */
+    @Serializable
+    data class Show(val foil: Boolean = true, val downwind: Boolean = true, val foilDownwind: Boolean = true)
+
+    /** Time in heart rate zones: bounds are zones 2-5's lower edges (bpm), seconds one per zone from zone 1. */
+    @Serializable
+    data class Zones(val bounds: List<Double>, val from: String, val seconds: List<Double>)
+
+    @Serializable
+    data class Split(
+        val split: Int,
+        @SerialName("from_tsi") val fromT: Double,
+        @SerialName("to_tsi") val toT: Double,
+        @SerialName("min_speed") val minSpeed: Double? = null,
+        @SerialName("avg_speed") val avgSpeed: Double? = null,
+        @SerialName("max_speed") val maxSpeed: Double? = null,
+        /** Minutes per km. */
+        @SerialName("avg_pace") val avgPace: Double? = null,
+        @SerialName("min_hr") val minHr: Double? = null,
+        @SerialName("avg_hr") val avgHr: Double? = null,
+        @SerialName("max_hr") val maxHr: Double? = null,
+    )
+
+    @Serializable
+    data class Segment(
+        val label: String,
+        val up: Boolean,
+        @SerialName("from_tsi") val fromT: Double,
+        @SerialName("to_tsi") val toT: Double,
+        val duration: Double,
+        val distance: Double,
+        @SerialName("speed_avg") val speedAvg: Double? = null,
+        @SerialName("speed_max") val speedMax: Double? = null,
+        /** Minutes the segment's best km took. */
+        @SerialName("best_km") val bestKm: Double? = null,
+        @SerialName("hr_avg") val hrAvg: Double? = null,
+    )
+
+    @Serializable
+    data class FastestKm(
+        @SerialName("from_tsi") val fromT: Double,
+        @SerialName("to_tsi") val toT: Double,
+        val kmh: Double,
+        /** Seconds the km took. */
+        val duration: Double,
+    )
+
+    /** A mark on the map: top speed, furthest from land, a milestone. */
+    @Serializable
+    data class Callout(@SerialName("tsi") val t: Double? = null, val lat: Double, val lon: Double, val icon: String, val text: String)
+
+    companion object {
+        fun fromJson(text: String): RunDetail? = runCatching { FeedClient.json.decodeFromString(serializer(), text) }.getOrNull()
+    }
+}
