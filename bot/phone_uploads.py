@@ -34,6 +34,7 @@ import urllib.parse
 import urllib.request
 
 from app_people import API, Trouble
+import originals
 from common import DWP_DB_DIR, achievements, escape, latest, log, query, run, runs, sql_str, summary, tail
 from importing import SYNC_LOCK, add_run_cmd, foil_lookup_failed, publish_timed, unspecified
 from run_edits import gear_sql, resolve_gear
@@ -173,6 +174,7 @@ def import_upload(u, tmp):
                           "final": hopeless(out)}, None
     r = latest(rider, new.pop()) if len(new) == 1 else None
     record([(u["id"], rider, r["id"] if r else None)])
+    originals.keep(path, "app", u["id"], originals.sidecar(rider, "app", u["name"], r))
     if not r:
         return "done", {"text": "Imported, but I couldn't tell which run it is."}, None
     text, html = summary(r, rider)

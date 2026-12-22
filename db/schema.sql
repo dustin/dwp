@@ -554,6 +554,19 @@ CREATE TABLE app_uploads(
   imported_at TIMESTAMP WITH TIME ZONE
 );
 
+-- GPX files sent to the bot's room (alone or in a zip) this database has
+-- imported, one row per file, written by the bot as each imports
+-- (bot/originals.py). The bot keeps every file it imports in a private S3
+-- archive; when it starts, it imports again any archived room file with no
+-- row here and no run (dwp #123). A row outlives its run. dwid is the run
+-- the import made (null if the bot couldn't tell).
+CREATE TABLE matrix_imports(
+  sha256 VARCHAR PRIMARY KEY,  -- the file's, hex
+  rider VARCHAR,
+  dwid UUID,
+  imported_at TIMESTAMP WITH TIME ZONE
+);
+
 -- The apps' devices as dwp-api knows them, replaced on each
 -- db/run-events-sync: the rider a device is linked to (the bot's !link; a
 -- rider's devices count once), a name it claimed and is waiting on, and

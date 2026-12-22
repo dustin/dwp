@@ -43,6 +43,7 @@ let
   # from (on macOS a launchd agent may only reach it by a Tailscale name).
   publishEnv = lib.optionalAttrs (cfg.mqtt != "") { DWP_MQTT = cfg.mqtt; }
     // lib.optionalAttrs (cfg.rcloneConfig != null) { RCLONE_CONFIG = cfg.rcloneConfig; }
+    // lib.optionalAttrs (cfg.originals != null) { DWP_ORIGINALS = cfg.originals; }
     // lib.optionalAttrs (cfg.apiTokenFile != null) { DWP_API = cfg.api; DWP_API_TOKEN_FILE = cfg.apiTokenFile; };
 in
 {
@@ -133,6 +134,12 @@ in
       type = types.nullOr types.str;
       default = null;
       description = "RCLONE_CONFIG for the bot: its s3 remote (publish) and one remote per Drive rider (drive-sync).";
+    };
+    originals = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "s3:backup.west.spy.net/dwp-originals";
+      description = "Private rclone path (a remote in rcloneConfig) where every GPX the bot imports is kept for good, and lost room runs come back from (bot/originals.py, dwp #123). Null: nothing is kept.";
     };
   };
 

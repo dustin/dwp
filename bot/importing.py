@@ -16,6 +16,7 @@ import urllib.request
 import zipfile
 
 from common import achievements, escape, latest, run, runs, summary, tail
+import originals
 import dwp_publish  # db/, which common puts on the path
 from run_edits import resolve_gear
 
@@ -178,6 +179,7 @@ def import_files(mx, room, event_id, files, foil, board, rider, fetched=None):
         if start - waited > 5:
             progress(f"{head}… (waited for a sync to finish)")
         before = runs(rider)
+        had = before
         shown = start
         for i, (name, f) in enumerate(files, 1):
             ok, out = run(add_run_cmd(f, foil, board, rider, publish=False))
@@ -191,6 +193,12 @@ def import_files(mx, room, event_id, files, foil, board, rider, fetched=None):
             parse, db = parse + p, db + l
             if not ok:
                 failed.append((name, tail(out, 1)))
+            else:  # kept for good, with the run it made (dwp #123)
+                now = runs(rider)
+                made = now - had
+                had = now
+                originals.keep_room_file(f, name, rider, made.pop() if len(made) == 1 else None,
+                                         say=lambda t: mx.notice(room, t, reply_to=event_id))
             if time.monotonic() - shown > 15 and i < len(files):  # edits are cheap, not free
                 shown = time.monotonic()
                 progress(f"{head}… {i}/{len(files)}"
@@ -256,7 +264,11 @@ def import_gpx(mx, room, event_id, path, foil, rider, activity=""):
     # The summary comes from the database, so it goes out before the
     # publish rather than waiting on it.
     new = runs(rider) - before
-    r = latest(rider, new.pop()) if len(new) == 1 else None
+    dwid = new.pop() if len(new) == 1 else None
+    r = latest(rider, dwid) if dwid else None
+    # kept for good, with the run it made (dwp #123)
+    originals.keep_room_file(path, os.path.basename(path), rider, dwid, activity,
+                             say=lambda t: mx.notice(room, t, reply_to=event_id))
     if r:
         text, html = summary(r, rider)
         recs = achievements(rider, r["id"])
