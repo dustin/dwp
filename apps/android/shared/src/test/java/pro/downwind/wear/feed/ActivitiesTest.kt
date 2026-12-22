@@ -83,7 +83,7 @@ class ActivitiesTest {
         assertEquals(emptyMap<String, String>(), GearPicks.guess(sup, null, g) { null })
         assertNull(GearPicks.summary(mapOf("board" to GearName.UNSPECIFIED), sup))
         assertEquals("Gator 85", GearPicks.summary(mapOf("board" to "new Gator 85"), sup))
-        assertEquals(mapOf("foil" to GearName.UNSPECIFIED, "board" to GearName.UNSPECIFIED, "wing" to "Duotone 5m"),
+        assertEquals(mapOf("foil" to GearName.UNSPECIFIED, "tail" to GearName.UNSPECIFIED, "board" to GearName.UNSPECIFIED, "wing" to "Duotone 5m"),
             GearPicks.final(mapOf("foil" to "new ", "wing" to "Duotone 5m", "kite" to "x"), wing))
         val saves = GearMemory.saves(mapOf("foil" to "ART 999", "board" to GearName.UNSPECIFIED), "wing", "kihei")
         assertEquals(listOf("gear-wing-foil-kihei" to "ART 999", "gear-wing-foil-any" to "ART 999"), saves)

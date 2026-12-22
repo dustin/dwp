@@ -96,7 +96,7 @@ final class ActivitiesTests: XCTestCase {
         XCTAssertNil(GearPicks.summary(["board": GearName.unspecified], for: sup))
         XCTAssertEqual(GearPicks.summary(["board": "new Gator 85"], for: sup), "Gator 85")
         XCTAssertEqual(GearPicks.final(["foil": "new ", "wing": "Duotone 5m", "kite": "x"], for: wing),
-                       ["foil": GearName.unspecified, "board": GearName.unspecified, "wing": "Duotone 5m"])
+                       ["foil": GearName.unspecified, "tail": GearName.unspecified, "board": GearName.unspecified, "wing": "Duotone 5m"])
     }
 
     func testMemorySavesSkipUnspecified() {
