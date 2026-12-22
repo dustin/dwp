@@ -108,16 +108,6 @@ pager: false
     align-items: flex-start;
     gap: 6px;
   }
-  .track-wind-toggle {
-    font: 600 12px var(--sans-serif);
-    color: #fff;
-    background: rgba(17, 17, 17, 0.78);
-    border: 1px solid rgba(255, 255, 255, 0.3);
-    border-radius: 14px;
-    padding: 4px 10px;
-    cursor: pointer;
-  }
-  .track-wind-toggle[aria-pressed="true"] { background: rgba(255, 255, 255, 0.85); color: #111; }
   .track-wind { background: rgba(17, 17, 17, 0.6); border-radius: 8px; padding: 4px; }
   .track-wind[hidden] { display: none; }
   .track-wind svg { display: block; }
@@ -127,7 +117,7 @@ pager: false
 </style>
 
 ```js
-import {fetchMeta, riderFile, fetchRun, fetchWind, fetchSwell} from "./components/data.js";
+import {fetchMeta, riderFile, fetchRun, fetchRunJson, fetchWind, fetchSwell} from "./components/data.js";
 import {trackViewer} from "./components/track-viewer.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
@@ -137,7 +127,8 @@ import * as fmt from "./components/formatters.js";
 const allRuns = await fetchMeta(() => riderFile('runs.csv'), {all: true});
 const id = new URLSearchParams(location.search).get("id");
 const meta = allRuns.find(d => d.id === id) ?? d3.greatest(allRuns, d => d.ts);
-const [run, wind, swell] = await Promise.all([fetchRun(meta), fetchWind(meta), fetchSwell(meta)]);
+// run.json for the trim (dwp #142); null when it isn't there.
+const [run, wind, swell, runJson] = await Promise.all([fetchRun(meta), fetchWind(meta), fetchSwell(meta), fetchRunJson(meta)]);
 const points = run.filter(d => d.lat != null && d.lon != null);
 
 // The same annotations as the run page's map (run.md).
@@ -151,6 +142,6 @@ const buoy = swellReading && {
 };
 
 display(points.length > 0
-  ? trackViewer(meta, points, {invalidation, backHref: `run.html?id=${meta.id}`, callouts, fastestSegment, wind, buoy})
+  ? trackViewer(meta, points, {invalidation, backHref: `run.html?id=${meta.id}`, callouts, fastestSegment, wind, buoy, trim: runJson?.trim})
   : html`<p style="padding: 1em">No track for this run. <a href="run.html?id=${meta.id}">Back to the run</a></p>`);
 ```

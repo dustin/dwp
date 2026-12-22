@@ -243,3 +243,143 @@ export class AnnotationsControl {
     this.el.remove();
   }
 }
+
+// The run map's controls (dwp #142), as the phone apps have them: a layers
+// button listing what's drawn over the track, each one on or off and
+// remembered in this browser, and for a trimmed run a scissors button
+// badged with the time cut, saying what was cut (view only: undoing it is
+// in the apps). Both open a small panel beside the buttons.
+let controlsStyle = null;
+const LAYERS_ICON = `<svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">${[13, 9.5, 6]
+  .map(y => `<path d="M9 ${y - 3.2} L17 ${y} L9 ${y + 3.2} L1 ${y} Z" fill="#fff" stroke="#333" stroke-width="1.4" stroke-linejoin="round"/>`)
+  .join('')}</svg>`;
+
+function addControlsStyle() {
+  controlsStyle ??= document.head.appendChild(
+    Object.assign(document.createElement('style'), {
+      textContent: `
+        .dwp-map-panel { position: absolute; right: 44px; top: 0; z-index: 3; min-width: 190px; max-width: 280px;
+          background: #1c1c1e; color: #eee; border-radius: 10px; padding: 6px 0; font: 13px var(--sans-serif, sans-serif);
+          box-shadow: 0 6px 24px rgba(0, 0, 0, 0.5); text-align: left; }
+        .dwp-map-panel[hidden] { display: none; }
+        .dwp-map-panel label { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+          padding: 6px 12px; cursor: pointer; }
+        .dwp-map-panel p { margin: 4px 12px; line-height: 1.4; max-width: none; }
+        .dwp-map-panel .dwp-trim-title { font-weight: 700; font-size: 15px; color: #fff; }
+        .dwp-map-panel .dwp-trim-note { color: #999; font-size: 12px; }
+        .dwp-map-ctrl { position: relative; }
+        .dwp-map-ctrl button { display: flex; align-items: center; justify-content: center; }
+        .dwp-trim-badge { position: absolute; right: -7px; top: -6px; background: #f5a524; color: #000;
+          font: 700 9px var(--sans-serif, sans-serif); border-radius: 7px; padding: 1px 4px; pointer-events: none; }
+      `,
+    })
+  );
+}
+
+function panelControl(el, button, panel) {
+  el.className = 'mapboxgl-ctrl mapboxgl-ctrl-group dwp-map-ctrl';
+  el.append(button, panel);
+  panel.hidden = true;
+  button.addEventListener('click', () => {
+    const open = panel.hidden;
+    // One panel at a time.
+    document.querySelectorAll('.dwp-map-panel').forEach(p => (p.hidden = true));
+    panel.hidden = !open;
+    button.setAttribute('aria-expanded', String(open));
+  });
+}
+
+// layers: [{key, title, on (default), apply(on)}]. Callouts keep the
+// annotations button's setting, so every map agrees.
+export class LayersControl {
+  constructor(layers) {
+    this.layers = layers;
+  }
+  static stored(key, fallback) {
+    try {
+      const v = localStorage.getItem(key === 'callouts' ? ANNOTATIONS_KEY : `dwp-layer-${key}`);
+      if (v == null) return fallback;
+      return key === 'callouts' ? v !== 'hidden' : v === 'on';
+    } catch {
+      return fallback;
+    }
+  }
+  static store(key, on) {
+    try {
+      if (key === 'callouts') localStorage.setItem(ANNOTATIONS_KEY, on ? 'shown' : 'hidden');
+      else localStorage.setItem(`dwp-layer-${key}`, on ? 'on' : 'off');
+    } catch {}
+  }
+  onAdd() {
+    addControlsStyle();
+    this.el = document.createElement('div');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.title = 'Map layers';
+    button.setAttribute('aria-label', 'Map layers');
+    button.innerHTML = LAYERS_ICON;
+    const panel = document.createElement('div');
+    panel.className = 'dwp-map-panel';
+    for (const l of this.layers) {
+      const label = panel.appendChild(document.createElement('label'));
+      label.append(l.title);
+      const box = label.appendChild(document.createElement('input'));
+      box.type = 'checkbox';
+      box.checked = LayersControl.stored(l.key, l.on);
+      box.addEventListener('change', () => {
+        LayersControl.store(l.key, box.checked);
+        l.apply(box.checked);
+      });
+      l.apply(box.checked);
+    }
+    panelControl(this.el, button, panel);
+    return this.el;
+  }
+  onRemove() {
+    this.el.remove();
+  }
+}
+
+// trim: run.json's (db/app-json.mjs); duration formats seconds as m:ss.
+export class TrimControl {
+  constructor(trim, meta, duration) {
+    this.trim = trim;
+    this.meta = meta;
+    this.duration = duration;
+  }
+  onAdd() {
+    addControlsStyle();
+    const { trim, meta, duration } = this;
+    const seconds = trim.head.seconds + trim.tail.seconds;
+    const km = (trim.head.distance + trim.tail.distance) / 1000;
+    const trimmed = trim.head.points.length + trim.tail.points.length > 0;
+    this.el = document.createElement('div');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = '✂\uFE0E';
+    button.style.fontSize = '16px';
+    const label = trimmed ? `Trimmed ${duration(seconds)}` : 'Not trimmed';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    const panel = document.createElement('div');
+    panel.className = 'dwp-map-panel';
+    const p = (text, cls) => Object.assign(panel.appendChild(document.createElement('p')), { textContent: text, className: cls ?? '' });
+    p(trimmed ? `Trimmed ${duration(seconds)} · ${km.toFixed(2)} km` : 'Not trimmed', 'dwp-trim-title');
+    const line = (end, cut, beach) =>
+      cut.points.length && p(`${end}: ${duration(cut.seconds)} cut${trim.auto ? `, on land at ${beach} (automatic)` : ' (by hand)'}`);
+    line('Start', trim.head, meta.start_beach);
+    line('Finish', trim.tail, meta.end_beach);
+    p(trimmed ? 'Stats, splits and segments leave the trimmed parts out.' : 'The whole run counts.');
+    p('Undo trim and Auto trim are on the run in the phone app.', 'dwp-trim-note');
+    panelControl(this.el, button, panel);
+    if (trimmed) {
+      const badge = this.el.appendChild(document.createElement('span'));
+      badge.className = 'dwp-trim-badge';
+      badge.textContent = duration(seconds);
+    }
+    return this.el;
+  }
+  onRemove() {
+    this.el.remove();
+  }
+}

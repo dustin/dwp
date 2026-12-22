@@ -10,8 +10,10 @@
 // The run page's annotations come along as native map pieces, so they
 // follow rotation: callouts (top speed, odometer milestones, ...) as
 // markers, the fastest km as a dashed line, the buoy's swell arrows as a
-// marker, the wind rose as a toggleable inset. Tapping a callout or the
-// buoy says what it is in the bottom panel.
+// marker, the wind rose as an inset. The layers button turns each on or
+// off (dwp #142); a trimmed run also shows what its trim cut, faint and
+// dashed past the ends, with a scissors button saying how much. Tapping a
+// callout or the buoy says what it is.
 
 import * as d3 from 'npm:d3';
 import { html, svg } from 'npm:htl';
@@ -30,7 +32,8 @@ import {
   addTrackLayers,
   whenStyleReady,
   pointBounds,
-  AnnotationsControl,
+  LayersControl,
+  TrimControl,
 } from './gl-map.js';
 
 // The track colored the way the desktop map colors it (speedColor), so the
@@ -191,31 +194,28 @@ export const emptyCollection = { type: 'FeatureCollection', features: [] };
 // re-runs. The annotations are optional: `callouts` (findCallouts),
 // `fastestSegment` (fastestKm), `wind` (fetchWind) and `buoy`
 // ({lon, lat, summary, text}, with summary from summarizeSwellPartition).
+// `trim` is run.json's (db/app-json.mjs): what the run's trim cut.
 export function trackViewer(
   meta,
   points,
-  { invalidation, backHref, callouts = [], fastestSegment = null, wind = [], buoy = null } = {}
+  { invalidation, backHref, callouts = [], fastestSegment = null, wind = [], buoy = null, trim = null } = {}
 ) {
   const approximate = points[0]?.approximate ?? false;
   const end = new Date(meta.ts.getTime() + meta.duration_sec * 1000);
   const mapEl = html`<div class="track-map"></div>`;
   const readout = html`<div class="track-readout"></div>`;
   const details = html`<div class="track-details"></div>`;
-  // The wind rose sits under the title bar; on a phone it starts folded
-  // away behind a button so it doesn't cover the track.
+  // The wind rose sits under the title bar, a layer like the rest; on a
+  // phone it starts off so it doesn't cover the track.
   const windBox = wind.length ? html`<div class="track-wind"></div>` : null;
-  const windButton = wind.length ? html`<button class="track-wind-toggle" type="button">Wind</button>` : null;
   // The wind at the picked moment, for the readout (dwp #115).
   const windNow = wind.length ? windSampler(wind) : null;
-  windButton?.addEventListener('click', () => {
-    windBox.hidden = !windBox.hidden;
-    windButton.setAttribute('aria-pressed', String(!windBox.hidden));
-  });
+  const trimmed = trim && trim.head.points.length + trim.tail.points.length > 0;
   const chart = approximate || points.length < 2 ? null : strip(points, { onSelect: i => select(i) });
 
   const root = html`<div class="track-app">
     ${mapEl}
-    ${windBox ? html`<div class="track-wind-area">${windButton}${windBox}</div>` : ''}
+    ${windBox ? html`<div class="track-wind-area">${windBox}</div>` : ''}
     <header class="track-bar">
       <a class="track-back" href=${backHref} aria-label="Back to the run">‹</a>
       <div class="track-title">
@@ -301,8 +301,7 @@ export function trackViewer(
       const rose = windRoseInset(wind, window.innerWidth);
       windBox.append(rose);
       fitToContents(rose);
-      windBox.hidden = window.innerWidth < 640;
-      windButton.setAttribute('aria-pressed', String(!windBox.hidden));
+      windBox.hidden = !LayersControl.stored('wind', window.innerWidth >= 640);
     }
     setAccessToken();
     map = new mapboxgl.Map({
@@ -318,7 +317,23 @@ export function trackViewer(
     });
     map.addControl(new mapboxgl.AttributionControl({ compact: true }), 'bottom-left');
     map.addControl(new mapboxgl.NavigationControl({ showZoom: false, visualizePitch: false }), 'top-right');
-    map.addControl(new AnnotationsControl(root), 'top-right');
+    // Each layer's apply runs once at once, and again from the menu; the
+    // map's own layers may not be there yet (whenStyleReady sets them).
+    const shown = {};
+    const visible = (id, on) => map.getLayer(id) && map.setLayoutProperty(id, 'visibility', on ? 'visible' : 'none');
+    let buoyEl = null;
+    const layers = [
+      callouts.length && { key: 'callouts', title: 'Callouts', on: true,
+        apply: on => root.classList.toggle('dwp-hide-annotations', !on) },
+      fastestSegment && { key: 'fastest', title: 'Fastest km', on: true,
+        apply: on => visible('fastest', (shown.fastest = on)) },
+      windBox && { key: 'wind', title: 'Wind', on: window.innerWidth >= 640, apply: on => (windBox.hidden = !on) },
+      buoy?.summary?.primary && { key: 'buoy', title: 'Buoy swell', on: true,
+        apply: on => buoyEl && (buoyEl.style.display = (shown.buoy = on) ? '' : 'none') },
+      trimmed && { key: 'trimmed', title: 'Trimmed parts', on: true, apply: on => visible('trimmed', (shown.trimmed = on)) },
+    ].filter(Boolean);
+    if (layers.length) map.addControl(new LayersControl(layers), 'top-right');
+    if (trim) map.addControl(new TrimControl(trim, meta, fmt.seconds), 'top-right');
     invalidation?.then(() => {
       map.remove();
       chart?.destroy();
@@ -326,6 +341,30 @@ export function trackViewer(
 
     whenStyleReady(map, () => {
       addTrackLayers(map, trackLines(points, approximate), endFeatures(points));
+      // What the trim cut off, faint, from the start and finish dots out.
+      if (trimmed) {
+        const ll = p => [p[2], p[1]];
+        const first = points[0];
+        const last = points.at(-1);
+        const lines = [
+          trim.head.points.length && [...trim.head.points.map(ll), [first.lon, first.lat]],
+          trim.tail.points.length && [[last.lon, last.lat], ...trim.tail.points.map(ll)],
+        ].filter(Boolean);
+        map.addSource('trimmed', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: lines.map(c => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: c } })) },
+        });
+        map.addLayer(
+          {
+            id: 'trimmed',
+            type: 'line',
+            source: 'trimmed',
+            layout: { visibility: shown.trimmed === false ? 'none' : 'visible' },
+            paint: { 'line-color': '#fff', 'line-opacity': 0.55, 'line-width': 2, 'line-dasharray': [1.5, 2] },
+          },
+          'track-casing'
+        );
+      }
       if (fastestSegment) {
         const { startReading: a, endReading: b } = fastestSegment;
         map.addSource('fastest', { type: 'geojson', data: lineFeature([a.lon, a.lat], [b.lon, b.lat]) });
@@ -333,6 +372,7 @@ export function trackViewer(
           id: 'fastest',
           type: 'line',
           source: 'fastest',
+          layout: { visibility: shown.fastest === false ? 'none' : 'visible' },
           paint: { 'line-color': '#f0f', 'line-width': 3, 'line-opacity': 0.85, 'line-dasharray': [1.5, 1.5] },
         });
       }
@@ -372,7 +412,11 @@ export function trackViewer(
           showInfo([...new Set(near.map(o => `${o.icon} ${o.text}`))].join('\n'), [+c.lon, +c.lat], { above: 40, below: 6 });
         }).addTo(map);
       });
-      if (buoy?.summary?.primary) buoyMarker(buoy, () => showInfo(buoy.text, [buoy.lon, buoy.lat], { above: 12, below: 12 })).addTo(map);
+      if (buoy?.summary?.primary) {
+        const m = buoyMarker(buoy, () => showInfo(buoy.text, [buoy.lon, buoy.lat], { above: 12, below: 12 })).addTo(map);
+        buoyEl = m.getElement();
+        if (shown.buoy === false) buoyEl.style.display = 'none';
+      }
       root.dataset.ready = 'true';
     });
 

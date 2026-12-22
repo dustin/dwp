@@ -226,6 +226,18 @@ function addFoilOdometer(meta, data) {
   return data;
 }
 
+// A run's run.json (publish's db/app-json.mjs, for the apps: its trim and
+// so on), or null when there's none or it can't be had.
+export async function fetchRunJson(meta) {
+  if (!meta.has_track) return null;
+  try {
+    const r = await fetch(runDataURL(meta).replace(/data\.csv$/, 'run.json'));
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchRun(meta) {
   if (!meta.has_track) return approximateRoute(meta);
   return d3.csv(runDataURL(meta), d3.autoType).then(data => trackPoints(meta, data));
