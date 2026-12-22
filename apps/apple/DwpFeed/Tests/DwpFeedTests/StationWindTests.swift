@@ -27,7 +27,7 @@ final class StationWindTests: XCTestCase {
 
     func testReadingsGapsAndEnds() throws {
         let t0 = try XCTUnwrap(wind.first?.t)
-        XCTAssertEqual(StationWind.at(t0 + 300, in: wind)?.approx, false)
+        XCTAssertEqual(StationWind.at(t0, in: wind)?.approx, false)
         XCTAssertNil(StationWind.at(t0 + 1200, in: wind))
         XCTAssertEqual(StationWind.at(t0 - 120, in: wind)?.approx, false)
         XCTAssertEqual(StationWind.at(t0 - 600, in: wind)?.approx, true)

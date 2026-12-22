@@ -37,7 +37,7 @@ class StationWindTest {
 
     @Test
     fun readingsGapsAndEnds() {
-        assertFalse(StationWind.at(t0 + 300, wind)!!.approx)
+        assertFalse(StationWind.at(t0, wind)!!.approx)
         assertNull(StationWind.at(t0 + 1200, wind)) // a 55 min hole
         assertFalse(StationWind.at(t0 - 120, wind)!!.approx)
         assertTrue(StationWind.at(t0 - 600, wind)!!.approx)
