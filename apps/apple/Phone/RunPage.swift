@@ -19,6 +19,8 @@ struct RunPageView: View {
     @State private var scrub: Double?
     @State private var fullMap = false
     @State private var allSplits = false
+    /// When a trim change was asked for, to look for it on the CDN.
+    @State private var trimSent: Date?
 
     var body: some View {
         Group {
@@ -30,6 +32,15 @@ struct RunPageView: View {
             }
         }
         .task(id: id) { await load() }
+        // The bot takes a minute or two to redo and republish the run.
+        .task(id: trimSent) {
+            guard trimSent != nil else { return }
+            for wait in [60.0, 60, 120, 240] {
+                try? await Task.sleep(for: .seconds(wait))
+                if Task.isCancelled { return }
+                await load()
+            }
+        }
     }
 
     private var rider: String? { store.rider }
@@ -51,12 +62,10 @@ struct RunPageView: View {
                     }
                     .overlay(alignment: .topTrailing) {
                         if !track.isEmpty {
-                            Button { fullMap = true } label: {
-                                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                    .padding(8).background(.thinMaterial, in: Circle())
-                            }
-                            .accessibilityLabel("Full screen map")
-                            .padding(8)
+                            MapControls(top: ("arrow.up.left.and.arrow.down.right", "Full screen map", { fullMap = true }),
+                                        layers: detail?.trim?.trimmed == true ? [.fastest, .trimmed] : [.fastest], run: run, trim: detail?.trim,
+                                        onTrimSent: { trimSent = Date() })
+                                .padding(8)
                         }
                     }
                     .onTapGesture { if !track.isEmpty { fullMap = true } }
@@ -105,7 +114,7 @@ struct RunPageView: View {
         }
         .fullScreenCover(isPresented: $fullMap) {
             RunMapScreen(run: run, track: track, detail: detail, foil: show.foil,
-                         buoy: store.buoys[run.id], scrub: $scrub)
+                         buoy: store.buoys[run.id], scrub: $scrub, onTrimSent: { trimSent = Date() })
         }
     }
 
@@ -515,6 +524,7 @@ struct RunMap: View {
     var interactive: Bool
     var callouts = false
     @Binding var camera: MapCameraPosition
+    private var layers = MapLayers()
 
     init(track: [TrackPoint], detail: RunDetail?, foil: Bool, scrub: Binding<Double?>, interactive: Bool,
          callouts: Bool = false, camera: Binding<MapCameraPosition> = .constant(.automatic)) {
@@ -538,7 +548,18 @@ struct RunMap: View {
                     MapPolyline(coordinates: line.coords).stroke(.black.opacity(0.35), lineWidth: 5)
                     MapPolyline(coordinates: line.coords).stroke(line.color, lineWidth: 3)
                 }
-                if let f = detail?.fastestKm {
+                // What the trim cut off, faint, from the start and finish dots out.
+                if layers.trimmed, let trim = detail?.trim {
+                    if let first = track.first, !trim.head.points.isEmpty {
+                        MapPolyline(coordinates: trim.head.coordinates + [first.coordinate])
+                            .stroke(.white.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [3, 4]))
+                    }
+                    if let last = track.last, !trim.tail.points.isEmpty {
+                        MapPolyline(coordinates: [last.coordinate] + trim.tail.coordinates)
+                            .stroke(.white.opacity(0.55), style: StrokeStyle(lineWidth: 2, dash: [3, 4]))
+                    }
+                }
+                if layers.fastest, let f = detail?.fastestKm {
                     let km = track.filter { $0.t >= f.fromT && $0.t <= f.toT }.map(\.coordinate)
                     MapPolyline(coordinates: km).stroke(.white, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
                 }
@@ -548,7 +569,7 @@ struct RunMap: View {
                 if let last = track.last {
                     Annotation("", coordinate: last.coordinate) { Circle().fill(.green).frame(width: 8, height: 8) }
                 }
-                if callouts, let cs = detail?.callouts {
+                if callouts, layers.callouts, let cs = detail?.callouts {
                     ForEach(Array(cs.enumerated()), id: \.offset) { _, c in
                         Annotation(c.text, coordinate: CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon), anchor: .bottom) {
                             CalloutBadge(callout: c) { if let t = c.t { scrub = t } }
@@ -633,8 +654,9 @@ struct RunMapScreen: View {
     let foil: Bool
     let buoy: RunBuoy?
     @Binding var scrub: Double?
+    var onTrimSent: () -> Void = {}
     @State private var camera: MapCameraPosition = .automatic
-    @State private var showWind = false
+    private var layers = MapLayers()
     /// The station's readings that day, for the wind where the scrub is.
     @State private var wind: [WindReading] = []
 
@@ -657,23 +679,21 @@ struct RunMapScreen: View {
                                 .font(.caption).foregroundStyle(.white.opacity(0.75))
                         }
                         Spacer()
-                        Button { camera = .automatic } label: { Image(systemName: "scope").padding(6) }
-                            .accessibilityLabel("Show the whole run")
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(Color.black.opacity(0.75))
-                    if RunText.wind(run) != nil || buoy != nil {
-                        Button(showWind ? "Hide wind" : "Wind") { showWind.toggle() }
-                            .font(.caption.bold())
-                            .padding(.horizontal, 10).padding(.vertical, 4)
-                            .background(Capsule().fill(showWind ? Color.white.opacity(0.85) : Color.black.opacity(0.75)))
-                            .foregroundStyle(showWind ? Color.black : Color.white)
-                            .padding(.leading, 10)
-                        if showWind {
-                            WindCard(run: run, buoy: buoy, now: scrub.flatMap { StationWind.at($0, in: wind) })
-                                .padding(.leading, 10)
+                    HStack(alignment: .top) {
+                        let showWind = layers.wind && RunText.wind(run) != nil
+                        let showBuoy = layers.buoy && buoy != nil
+                        if showWind || showBuoy {
+                            WindCard(run: run, buoy: showBuoy ? buoy : nil,
+                                     now: scrub.flatMap { StationWind.at($0, in: wind) }, wind: showWind)
                         }
+                        Spacer()
+                        MapControls(top: ("scope", "Show the whole run", { camera = .automatic }),
+                                    layers: mapLayers, run: run, trim: detail?.trim, onTrimSent: onTrimSent)
                     }
+                    .padding(.horizontal, 10)
                 }
                 .foregroundStyle(.white)
             }
@@ -691,6 +711,19 @@ struct RunMapScreen: View {
             .statusBarHidden()
             .onAppear { if scrub == nil { scrub = recorded.first?.t } }
             .task(id: run.id) { wind = await RunWind.load(run) }
+    }
+
+    /// The layers this run has something for.
+    private var mapLayers: [MapLayer] {
+        MapLayer.allCases.filter { l in
+            switch l {
+            case .callouts: !(detail?.callouts.isEmpty ?? true)
+            case .fastest: detail?.fastestKm != nil
+            case .wind: RunText.wind(run) != nil
+            case .buoy: buoy != nil
+            case .trimmed: detail?.trim?.trimmed ?? false
+            }
+        }
     }
 }
 
@@ -746,10 +779,14 @@ private struct WindCard: View {
     let buoy: RunBuoy?
     /// The wind at the scrub, interpolated between the station's readings.
     var now: WindReading? = nil
+    /// Show the wind (the layers can show only the buoy).
+    var wind = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let now, let text = now.short {
+            if !wind {
+                EmptyView()
+            } else if let now, let text = now.short {
                 HStack(spacing: 6) {
                     if let d = now.wdir { Image(systemName: "arrow.down").rotationEffect(.degrees(d)) }
                     Text("Wind " + (now.approx ? "≈" : "") + text).bold()

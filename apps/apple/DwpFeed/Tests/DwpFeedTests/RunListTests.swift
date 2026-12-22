@@ -45,6 +45,11 @@ final class RunListTests: XCTestCase {
         XCTAssertEqual(d.segments.first?.landAvg, 228)
         XCTAssertEqual(d.fastestKm?.kmh ?? 0, 28.25, accuracy: 0.01)
         XCTAssertEqual(d.callouts.first?.icon, "🚀")
+        let trim = try XCTUnwrap(d.trim)
+        XCTAssertTrue(trim.auto && trim.trimmed)
+        XCTAssertEqual(trim.seconds, 3)
+        XCTAssertEqual(trim.head.points.count, 3)
+        XCTAssertTrue(trim.tail.points.isEmpty)
     }
 
     func testTogetherAndBuoy() {

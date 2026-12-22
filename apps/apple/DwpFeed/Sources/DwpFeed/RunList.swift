@@ -257,10 +257,33 @@ public struct RunDetail: Codable, Sendable, Equatable {
     public var segments: [Segment]
     public var fastestKm: FastestKm?
     public var callouts: [Callout]
+    /// The run's trim (dwp #142): nil if it was never trimmed.
+    public var trim: Trim?
 
     enum CodingKeys: String, CodingKey {
-        case v, id, show, zones, splits, segments, callouts
+        case v, id, show, zones, splits, segments, callouts, trim
         case fastestKm = "fastest_km"
+    }
+
+    /// What a trim left off the run's ends (not in its track), and whether
+    /// it was the automatic one (on land) or by hand. An undone trim has
+    /// nothing cut.
+    public struct Trim: Codable, Sendable, Equatable {
+        public var auto: Bool
+        public var head: Cut
+        public var tail: Cut
+
+        public var seconds: Double { head.seconds + tail.seconds }
+        public var distance: Double { head.distance + tail.distance }
+        /// Anything cut at all.
+        public var trimmed: Bool { !head.points.isEmpty || !tail.points.isEmpty }
+
+        public struct Cut: Codable, Sendable, Equatable {
+            public var seconds: Double
+            public var distance: Double
+            /// [t, lat, lon] each.
+            public var points: [[Double]]
+        }
     }
 
     /// Which parts of the run page apply (web relevance.js, dwp #118).
