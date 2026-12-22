@@ -1,6 +1,6 @@
 """The bot's run edits against a scratch database made from db/schema.sql:
 !gearfor (dwp #117), !trim undo of an auto trim (#137) and a run's
-gear from the site (#97). Needs the
+gear (#97), trim and top-speed glitch (#112) from the site. Needs the
 duckdb CLI (2.0) on PATH, as the bot's nix env has it; skipped without one.
 
     cd bot && python3 -m unittest test_run_edits.py
@@ -172,6 +172,56 @@ class TrimUndoTest(EditTest):
         self.assertIn("auto trimmed", said[-1])
         n = len(said)
         run_edits.app_trim({"trim": {"rider": "dustin", "run": "x'; drop table dws; --", "action": "undo"}}, said.append)
+        self.assertEqual(len(said), n)
+
+
+    def test_from_the_site_sets_the_ends(self):
+        """dwp/api/trim set (#112): the kept part's ends, epoch seconds."""
+        self.sql(f"insert into dwlist (id, rider) values ('{RUN}', 'dustin');")
+        said = []
+        def ask(start, end, rider="dustin"):
+            run_edits.app_trim({"trim": {"rider": rider, "run": RUN, "action": "set",
+                                         "start": T0 + start, "end": T0 + end}}, said.append)
+        ask(40, 150, rider="walter")
+        self.assertEqual(self.trims(), [(30, None, "auto: on land")])
+        ask(40, 150)
+        self.assertEqual(self.trims(), [(40, 150, "site trim by dustin")])
+        self.assertIn("trimmed a run from the site", said[-1])
+        ask(0, 190)  # the track's own ends: no trim there
+        self.assertEqual(self.trims(), [(None, None, "site trim by dustin")])
+        ask(100, 130)  # under a minute
+        self.assertEqual(self.trims(), [(None, None, "site trim by dustin")])
+        self.assertIn("too little", said[-1])
+
+
+class AppGlitchTest(EditTest):
+    def setUp(self):
+        super().setUp()
+        speeds = [20, 40, 45, 48, 42, 25, 24]  # no lone spikes
+        pts = ",".join(f"(to_timestamp({T0 + i}), {T0 + i}, {v}, '{RUN}')" for i, v in enumerate(speeds))
+        self.sql(f"insert into dws (ts, tsi, speed, dwid) values {pts};"
+                 f"insert into dwlist (id, rider, max_speed_kmh) values ('{RUN}', 'dustin', 48);")
+
+    def top(self):
+        return self.query(f"select max_speed_kmh as v from dwlist where id = '{RUN}'")[0]["v"]
+
+    def test_drop_and_restore_from_the_site(self):
+        """dwp/api/glitch (#112): drop the reading the site showed, put them all back."""
+        said = []
+        def ask(action, rider="dustin", **kw):
+            run_edits.app_glitch({"glitch": {"rider": rider, "run": RUN, "action": action, **kw}}, said.append)
+        ask("drop", rider="walter", at=T0 + 3)
+        self.assertEqual(self.top(), 48)
+        self.assertIn("isn't theirs", said[-1])
+        ask("drop", at=T0 + 3)
+        self.assertEqual(self.top(), 45)
+        self.assertIn("48.0 → 45.0", said[-1])
+        ask("drop", at=T0 + 3)  # again: already dropped, nothing changes
+        self.assertEqual(self.top(), 45)
+        ask("restore")
+        self.assertEqual(self.top(), 48)
+        n = len(said)
+        ask("drop")  # no time
         self.assertEqual(len(said), n)
 
 

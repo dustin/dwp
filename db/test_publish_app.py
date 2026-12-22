@@ -115,7 +115,8 @@ class AppJsonTest(unittest.TestCase):
         acts = [{"slug": "sup_foil", "kinds": "board,foil"}]
         with mock.patch.object(dp, "duckdb", side_effect=[
                  [{"rider": "dustin", "max_hr": 181}],
-                 [{"id": good, "start_tsi": 1, "end_tsi": None, "auto": True, "head": [], "tail": []}]]) as db, \
+                 [{"id": good, "start_tsi": 1, "end_tsi": None, "auto": True, "head": [], "tail": []}],
+                 [{"id": good, "dropped": [[1700000000.0, 52.1]]}]]) as db, \
              mock.patch.object(dp, "log") as log:
             made = dp.app_json(self.tmp, self.raw, todo, acts)
         self.assertIn("'dustin'", db.call_args_list[0].args[0])
@@ -128,6 +129,7 @@ class AppJsonTest(unittest.TestCase):
             made_json = json.load(f)
         self.assertEqual(made_json["id"], good)
         self.assertTrue(made_json["trim"]["auto"])
+        self.assertEqual(made_json["dropped"], [[1700000000.0, 52.1]])  # dwp #112
 
     def test_nothing_to_do_runs_nothing(self):
         with mock.patch.object(dp, "duckdb") as db:

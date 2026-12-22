@@ -24,6 +24,7 @@ library
       API.Events
       API.Exports
       API.Handler
+      API.Glitches
       API.Health
       API.Limit
       API.Live

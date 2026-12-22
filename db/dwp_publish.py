@@ -923,9 +923,23 @@ def app_json(tmp, raw, todo, activities_rows):
                 where t.dwid in ({", ".join(f"'{i}'::uuid" for i in ids)})
                 group by all;""", json_out=True, what="app trims"):
             trims[row["id"]] = row
+    # The readings left out of each run's top speed (speed_exclusions,
+    # !glitch; dwp #112), so the site can show them and put them back.
+    # Changing them changes the run's max_speed_kmh, so its run.json.
+    dropped = {}
+    if ids:
+        for row in duckdb(f"""
+                select dwid::varchar as id, list([epoch(ts), round(speed, 2)] order by ts) as dropped
+                from speed_exclusions
+                where dwid in ({", ".join(f"'{i}'::uuid" for i in ids)})
+                group by all;""", json_out=True, what="app dropped readings"):
+            dropped[row["id"]] = row["dropped"]
     trims_file = os.path.join(tmp, "app-trims.json")
     with open(trims_file, "w") as f:
         json.dump(trims, f)
+    dropped_file = os.path.join(tmp, "app-dropped.json")
+    with open(dropped_file, "w") as f:
+        json.dump(dropped, f)
     acts = os.path.join(tmp, "app-activities.csv")
     with open(acts, "w", newline="") as f:
         w = csv.writer(f)
@@ -934,7 +948,8 @@ def app_json(tmp, raw, todo, activities_rows):
             w.writerow([a["slug"], a["kinds"] or ""])
     job = os.path.join(tmp, "app-json.json")
     with open(job, "w") as f:
-        json.dump({"activities": acts, "trims": trims_file, "riders": list(riders_.values())}, f)
+        json.dump({"activities": acts, "trims": trims_file, "dropped": dropped_file,
+                   "riders": list(riders_.values())}, f)
     t0 = time.monotonic()
     r = subprocess.run([node, os.path.join(DB_DIR, "app-json.mjs"), job], capture_output=True, text=True)
     note(f"app-json {len(todo)}", t0)
@@ -1186,7 +1201,8 @@ ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 # web code it runs changes what they hold, and every one is made again. v2: segments by the stats' rule (#104).
 # v3: the trim and its trimmed-off points (#142).
 # v4: ups under 15 s folded into the downs around them.
-APP_JSON = "v4"
+# v5: the readings dropped from the top speed (#112).
+APP_JSON = "v5"
 
 
 def riders_sql(path):

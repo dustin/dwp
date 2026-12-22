@@ -486,15 +486,17 @@ RUN_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{1
 
 
 def app_trim(msg, say):
-    """A trim asked for from the apps' run page (dwp #142): dwp-api's
-    dwp/api/trim {trim: {rider, run, action}}. Only on the rider's own run:
-    undo keeps the whole run, with a row that trims nothing so auto trim
-    doesn't come back (as !trim undo); auto drops the trim and trims the
-    ends on land afresh (as !trim auto). Then restat and republish, and
-    say(text) tells the admin room what was done."""
+    """A trim asked for from the apps' run page (dwp #142) or the rider's
+    site (dwp #112): dwp-api's dwp/api/trim {trim: {rider, run, action,
+    start?, end?}}. Only on the rider's own run: undo keeps the whole run,
+    with a row that trims nothing so auto trim doesn't come back (as !trim
+    undo); auto drops the trim and trims the ends on land afresh (as !trim
+    auto); set keeps the run from start to end, epoch seconds (as !trim
+    start/end; an end at or past the track's own is no trim there). Then
+    restat and republish, and say(text) tells the admin room what was done."""
     t = msg.get("trim") or {}
     dwid, rider, action = str(t.get("run") or ""), t.get("rider"), t.get("action")
-    if action not in ("undo", "auto") or not RUN_ID.fullmatch(dwid) or not rider:
+    if action not in ("undo", "auto", "set") or not RUN_ID.fullmatch(dwid) or not rider:
         return
     url = f"https://{rider}.downwind.pro/run.html?id={dwid}"
     if not query(f"select 1 from dwlist where id = '{dwid}' and rider = {sql_str(rider)}"):
@@ -504,11 +506,75 @@ def app_trim(msg, say):
     if action == "undo":
         change += (f"insert into run_trims values ('{dwid}', null, null, "
                    f"{sql_str('app undo by ' + rider)}, now()); ")
+    elif action == "set":
+        span = raw_span(dwid)
+        try:
+            s, e = float(t.get("start")), float(t.get("end"))
+        except (TypeError, ValueError):
+            return
+        if not span or e - s < 60 or e <= span[0] or s >= span[1]:
+            say(f"🌐 {rider}'s trim from the site leaves too little of the run; left alone.\n{url}")
+            return
+        ts = lambda v, edge: "null" if edge else f"to_timestamp({v})"  # noqa: E731
+        # Undone ends are a row with neither, as undo leaves (auto trim skips it).
+        change += (f"insert into run_trims values ('{dwid}', {ts(s, s <= span[0])}, {ts(e, e >= span[1])}, "
+                   f"{sql_str('site trim by ' + rider)}, now()); ")
     ok, out = db_change("trim", dwid, change, [dwid], auto_trim=action == "auto")
+    done = {"undo": "undo trim", "auto": "auto trim", "set": "trim"}[action]
     if not ok:
-        say(f"❌ {rider}'s {'undo trim' if action == 'undo' else 'auto trim'} from the app failed:\n{tail(out)}\n{url}")
+        say(f"❌ {rider}'s {done} failed:\n{tail(out)}\n{url}")
+        return
+    if action == "set":
+        say(f"🌐 {rider} trimmed a run from the site to {hm(max(s, span[0]))}–{hm(min(e, span[1]))} "
+            f"of {hm(span[0])}–{hm(span[1])}.\n{url}")
         return
     say(f"📱 {rider} {'undid the trim on' if action == 'undo' else 'auto trimmed'} a run from the app.\n{url}")
+
+
+def app_glitch(msg, say):
+    """A top-speed glitch from the rider's site (dwp #112): dwp-api's
+    dwp/api/glitch {glitch: {rider, run, action, at?}}. Only on the rider's
+    own run: drop leaves the reading at time at (epoch seconds, as the site
+    showed it) out of the run's top speed (as !glitch), restore puts every
+    dropped reading back (as !glitch undo). Then republish, and say(text)
+    tells the admin room what was done."""
+    g = msg.get("glitch") or {}
+    dwid, rider, action = str(g.get("run") or ""), g.get("rider"), g.get("action")
+    if action not in ("drop", "restore") or not RUN_ID.fullmatch(dwid) or not rider:
+        return
+    url = f"https://{rider}.downwind.pro/run.html?id={dwid}"
+    if not query(f"select 1 from dwlist where id = '{dwid}' and rider = {sql_str(rider)}"):
+        say(f"🌐 {rider} asked to change the top speed of a run that isn't theirs; left alone.\n{url}")
+        return
+    was = top_speed(dwid)
+    if action == "restore":
+        change = f"delete from speed_exclusions where dwid = '{dwid}'; "
+    else:
+        try:
+            at = float(g.get("at"))
+        except (TypeError, ValueError):
+            return
+        change = ("insert into speed_exclusions "
+                  f"select dwid, ts, speed, {sql_str('site glitch by ' + rider)}, now() "
+                  f"from dws d where dwid = '{dwid}' and abs(tsi - {at}) < 0.5 "
+                  "and not exists (select 1 from speed_exclusions e "
+                  "where e.dwid = d.dwid and e.ts = d.ts) order by speed desc limit 1; ")
+    sql = ("use dwp; begin; " + change +
+           "update dwlist as l set max_speed_kmh = t.max_speed_kmh from run_top_speed t "
+           f"where l.id = t.dwid and l.id = '{dwid}'; commit;")
+    ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
+    if ok:
+        try:
+            dwp_publish.run()
+        except dwp_publish.PublishError as e:
+            ok, out = False, str(e)
+    if not ok:
+        say(f"❌ {rider}'s top speed change from the site failed:\n{tail(out)}\n{url}")
+        return
+    now = top_speed(dwid)
+    what = "put back every dropped reading" if action == "restore" else "dropped a top-speed reading"
+    fmt = lambda v: "—" if v is None else f"{v:.1f}"  # noqa: E731
+    say(f"🌐 {rider} {what} from the site: top speed {fmt(was)} → {fmt(now)} km/h.\n{url}")
 
 
 GEAR_KIND = re.compile(r"[a-z_]{1,20}")

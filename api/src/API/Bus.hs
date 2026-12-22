@@ -19,6 +19,7 @@ import           API.Check            (Check)
 import           API.Events           (DeviceRow)
 import           API.Exports          (ExportRow)
 import           API.RunGear          (RunGearRequest)
+import           API.Glitches         (GlitchRequest)
 import           API.Trims            (TrimRequest)
 import           API.Types            (Refusal (..))
 import           API.Uploads          (UploadRow)
@@ -48,6 +49,7 @@ data ApiMessage
   | LiveMsg MsgId LiveFacts -- ^ a run started, ended, said something or went quiet
   | TrimMsg MsgId TrimRequest -- ^ a rider wants a run's trim undone or redone (dwp #142)
   | RunGearMsg MsgId RunGearRequest -- ^ a rider changes a run's gear from their site (dwp #97)
+  | GlitchMsg MsgId GlitchRequest -- ^ a rider drops a top-speed glitch or puts it back (dwp #112)
   | Result MsgId (Maybe Value) (Check Value) -- ^ the command's id, as it sent it
 
 -- | The topic's last level.
@@ -59,6 +61,7 @@ apiKind = \case
   LiveMsg {} -> "live"
   TrimMsg {} -> "trim"
   RunGearMsg {} -> "run-gear"
+  GlitchMsg {} -> "glitch"
   Result {} -> "result"
 
 changeMessage :: Change -> MsgId -> ApiMessage
@@ -74,6 +77,7 @@ instance ToJSON ApiMessage where
       v        -> v
     TrimMsg i t -> object ["id" .= i, "trim" .= t]
     RunGearMsg i g -> object ["id" .= i, "gear" .= g]
+    GlitchMsg i g -> object ["id" .= i, "glitch" .= g]
     Result i re (Left (Refusal why)) -> object ["id" .= i, "re" .= re, "ok" .= False, "why" .= why]
     Result i re (Right v) -> object ["id" .= i, "re" .= re, "ok" .= True, "value" .= v]
 

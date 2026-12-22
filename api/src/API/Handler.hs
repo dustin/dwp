@@ -11,7 +11,7 @@ module API.Handler
   , readCapped
   ) where
 
-import           API.Bus                   (ApiMessage (RunGearMsg, TrimMsg),
+import           API.Bus                   (ApiMessage (GlitchMsg, RunGearMsg, TrimMsg),
                                             Change (..), changeMessage)
 import           API.Check                 (Check, asList, asNumber, asObject,
                                             asText, field, isTrue)
@@ -23,6 +23,8 @@ import           API.Events                (EventBatch (..), linkCode,
 import qualified API.Events                as Events
 import           API.Exports               (ExportView (..))
 import qualified API.Exports               as Exports
+import           API.Glitches              (GlitchRequest (..), parseGlitch)
+import qualified API.Glitches              as Glitches
 import           API.Health                (parseWorkouts)
 import qualified API.Limit                 as Limit
 import qualified API.Health                as Health
@@ -120,6 +122,7 @@ routes token =
   , (POST, "/app/trim", trimPost)
   , (POST, "/app/link", linkPost)
   , (POST, "/app/run-gear", runGearPost)
+  , (POST, "/app/glitch", glitchPost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
@@ -361,6 +364,17 @@ runGearPost = do
   t <- lift now
   lift (send (`RunGearMsg` RunGearRequest {rider, run, kind, name, device = who, requested = timestamp t}))
   withState who ["gear" .= object ["run" .= run, "kind" .= kind, "name" .= name]]
+
+-- | Drop a run's top-speed glitch, or put the dropped readings back, from
+-- the rider's site (dwp #112): the bot does it.
+glitchPost :: Api es => Action es ()
+glitchPost = do
+  (who, o) <- signed Glitches.maxBody withKey
+  (run, action) <- checked (parseGlitch o)
+  rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
+  t <- lift now
+  lift (send (`GlitchMsg` GlitchRequest {rider, run, action, device = who, requested = timestamp t}))
+  withState who ["glitch" .= object ["run" .= run, "action" .= action]]
 
 healthPost :: Api es => Action es ()
 healthPost = do

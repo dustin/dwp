@@ -9,6 +9,7 @@
 //   {"activities": "activities.csv or null",
 //    "trims": "trims.json or null": {id: {start_tsi, end_tsi, auto, head, tail}},
 //      head and tail [[tsi, lat, lon]] (dwp_publish.py app_json),
+//    "dropped": "dropped.json or null": {id: [[tsi, speed]]},
 //    "riders": [{"rider": "dustin", "max_hr": 180, "runs": "runs.csv",
 //                "summary": "summary.json out, or null",
 //                "tracks": [{"id": "...", "track": "data.csv", "out": "run.json"}]}]}
@@ -25,11 +26,14 @@
 //    callouts: [{tsi, lat, lon, icon, text}],
 //    trim: {auto, start_tsi, end_tsi,
 //           head: {seconds, distance, points: [[tsi, lat, lon]]},
-//           tail: {...}} | null}
+//           tail: {...}} | null,
+//    dropped: [[tsi, speed]]}
 // trim (dwp #142) is null for a run never trimmed. Its head and tail are
 // the recorded points it leaves off each end (not in data.csv), and how
 // long and far they go; an undone trim has neither end and nothing cut.
 // auto: trimmed on import (where it starts or ends on land), not by hand.
+// dropped (dwp #112): the readings left out of the top speed (!glitch),
+// in time order; [] when none.
 // Speeds are km/h, paces minutes per km, distances m, durations s, tsi
 // epoch seconds (data.csv's), HR bpm.
 //
@@ -61,6 +65,7 @@ const { runRelevance } = await component('relevance.js');
 const { computeAchievements, achievementsJson } = await component('achievements.js');
 
 const trims = job.trims ? JSON.parse(fs.readFileSync(job.trims, 'utf8')) : {};
+const dropped = job.dropped ? JSON.parse(fs.readFileSync(job.dropped, 'utf8')) : {};
 const csv = file => d3.csvParse(fs.readFileSync(file, 'utf8'), d3.autoType);
 const activities = job.activities
   ? csv(job.activities).map(r => ({ slug: r.slug, kinds: String(r.kinds ?? '').split(',').filter(Boolean) }))
@@ -158,6 +163,7 @@ function runJson(meta, rows, maxHr) {
       return { tsi: at?.tsi ?? null, lat: c.lat, lon: c.lon, icon: c.icon, text: c.text };
     }),
     trim: trimJson(String(meta.id), recorded),
+    dropped: dropped[String(meta.id)] ?? [],
   };
 }
 

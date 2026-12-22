@@ -471,7 +471,9 @@ spec = do
       at ["error"] (jsonBody r0) `shouldBe` Just (String "this device isn't linked to a rider yet")
       link w secretA
       bad <- signedPost w secretA "/app/trim" [("run", String run), ("action", "cut")]
-      at ["error"] (jsonBody bad) `shouldBe` Just (String "action is undo or auto")
+      at ["error"] (jsonBody bad) `shouldBe` Just (String "action is undo, auto, or set with start before end (epoch seconds)")
+      backwards <- signedPost w secretA "/app/trim" [("run", String run), ("action", "set"), ("start", Number 200), ("end", Number 100)]
+      at ["error"] (jsonBody backwards) `shouldBe` Just (String "action is undo, auto, or set with start before end (epoch seconds)")
       badRun <- signedPost w secretA "/app/trim" [("run", "../x"), ("action", "auto")]
       at ["error"] (jsonBody badRun) `shouldBe` Just (String "run is a run's id")
       r <- signedPost w secretA "/app/trim" [("run", String run), ("action", "auto")]
@@ -479,6 +481,30 @@ spec = do
       trims <- filter ((== "trim") . apiKind) <$> sentMessages w
       map (at ["trim", "run"] . toJSON) trims `shouldBe` [Just (String (T.toLower run))]
       map (at ["trim", "action"] . toJSON) trims `shouldBe` [Just (String "auto")]
+
+    it "hands a trim's new ends to the bot (dwp #112)" do
+      w <- newWorld
+      let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text
+      link w secretA
+      r <- signedPost w secretA "/app/trim" [("run", String run), ("action", "set"), ("start", Number 1766400000), ("end", Number 1766403600)]
+      at ["trim", "action"] (jsonBody r) `shouldBe` Just (String "set")
+      trims <- filter ((== "trim") . apiKind) <$> sentMessages w
+      map (\m -> (at ["trim", "start"] (toJSON m), at ["trim", "end"] (toJSON m))) trims
+        `shouldBe` [(Just (Number 1766400000), Just (Number 1766403600))]
+
+    it "hands a top-speed glitch to the bot for the device's rider (dwp #112)" do
+      w <- newWorld
+      let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text
+      link w secretA
+      noAt <- signedPost w secretA "/app/glitch" [("run", String run), ("action", "drop")]
+      at ["error"] (jsonBody noAt) `shouldBe` Just (String "action is restore, or drop with the reading's time at (epoch seconds)")
+      r <- signedPost w secretA "/app/glitch" [("run", String run), ("action", "drop"), ("at", Number 1766401234)]
+      at ["glitch", "action"] (jsonBody r) `shouldBe` Just (String "drop")
+      _ <- signedPost w secretA "/app/glitch" [("run", String run), ("action", "restore")]
+      gs <- filter ((== "glitch") . apiKind) <$> sentMessages w
+      map (\m -> (at ["glitch", "action"] (toJSON m), at ["glitch", "at"] (toJSON m), at ["glitch", "rider"] (toJSON m))) gs
+        `shouldBe` [ (Just (String "drop"), Just (Number 1766401234), Just (String "walter"))
+                   , (Just (String "restore"), Nothing, Just (String "walter")) ]
 
     it "hands a run's gear change to the bot for the device's rider (dwp #97)" do
       w <- newWorld
