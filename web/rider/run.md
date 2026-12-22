@@ -5,7 +5,8 @@ toc: true
 ---
 
 ```js
-import {renderRun, findCallouts, createBuoySwellMarker} from "./components/map.js";
+import {renderRun, createBuoySwellMarker} from "./components/map.js";
+import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
 import {beachColorScale} from "./components/beaches.js";
 import {responsiveRunsTable} from "./components/runs-table.js";

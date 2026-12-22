@@ -1,0 +1,169 @@
+#!/usr/bin/env node
+// The phone apps' precomputed JSON (dwp #103), worked out by the web's own
+// code (web/lib/components, through web/lib/node-web.mjs) so the apps
+// show the site's numbers without a Swift and a Kotlin copy of its math.
+//
+//   node app-json.mjs JOB.json
+//
+// JOB.json, written by publish (dwp_publish.py app_json):
+//   {"activities": "activities.csv or null",
+//    "riders": [{"rider": "dustin", "max_hr": 180, "runs": "runs.csv",
+//                "summary": "summary.json out, or null",
+//                "tracks": [{"id": "...", "track": "data.csv", "out": "run.json"}]}]}
+//
+// run.json, beside each run's data.csv on the CDN (APP_JSON_VERSION):
+//   {v, id, show: {foil, downwind, foilDownwind},
+//    zones: {bounds, from: "workout" | "max_hr", seconds} | null,
+//    splits: [{split, from_tsi, to_tsi, min_speed, avg_speed, max_speed,
+//              avg_pace, min_hr, avg_hr, max_hr}],
+//    segments: [{label, up, paddle, from_tsi, to_tsi, duration, distance,
+//                speed_avg, speed_max, pace_avg, best_km, hr_min, hr_avg,
+//                hr_max, land_min, land_avg, land_max}],
+//    fastest_km: {from_tsi, to_tsi, kmh, duration, distance} | null,
+//    callouts: [{tsi, lat, lon, icon, text}]}
+// Speeds are km/h, paces minutes per km, distances m, durations s, tsi
+// epoch seconds (data.csv's), HR bpm.
+//
+// summary.json, beside the rider's runs.csv:
+//   {v, rider, totals: {runs, km, hours, foil_km, foil_hours},
+//    days: {"YYYY-MM-DD": {runs, km}} (Hawaii days),
+//    achievements: [...]} (achievementsJson in achievements.js)
+// Downwinds only, as everywhere on the site (dwp #98).
+
+import fs from 'node:fs';
+import { loadWeb } from '../web/lib/node-web.mjs';
+
+export const APP_JSON_VERSION = 1;
+
+const job = JSON.parse(fs.readFileSync(process.argv[2] ?? usage(), 'utf8'));
+
+function usage() {
+  console.error('usage: app-json.mjs JOB.json');
+  process.exit(2);
+}
+
+const { d3, component } = await loadWeb();
+const { fetchMeta, trackPoints } = await component('data.js');
+const { computeSplits, computeSegments, segmentStats } = await component('timeline.js');
+const { fastestKm } = await component('fastest-km.js');
+const { findCallouts } = await component('callouts.js');
+const { workoutBounds, zoneBounds, timeInZones } = await component('hr-zones.js');
+const { runRelevance } = await component('relevance.js');
+const { computeAchievements, achievementsJson } = await component('achievements.js');
+
+const csv = file => d3.csvParse(fs.readFileSync(file, 'utf8'), d3.autoType);
+const activities = job.activities
+  ? csv(job.activities).map(r => ({ slug: r.slug, kinds: String(r.kinds ?? '').split(',').filter(Boolean) }))
+  : [];
+// Keep numbers short: the files are for display.
+const round = (v, n = 2) => (v == null || Number.isNaN(v) ? null : +(+v).toFixed(n));
+const tsi = ts => ts.getTime() / 1000;
+const hstDay = d3.timeFormat('%Y-%m-%d'); // TZ is Pacific/Honolulu (node-web.mjs)
+
+function runJson(meta, rows, maxHr) {
+  const points = trackPoints(meta, rows);
+  // As on the run page (run.md): a synthesized stretch has no speed or HR.
+  const recorded = points.filter(d => !d.synthetic);
+  const show = runRelevance(meta, activities);
+  const fastest = fastestKm(recorded);
+  const workout = workoutBounds(meta.hr_zones);
+  const bounds = workout ?? (maxHr ? zoneBounds(maxHr) : null);
+  const hasHr = recorded.some(d => d.hr != null);
+  return {
+    v: APP_JSON_VERSION,
+    id: String(meta.id),
+    show,
+    zones: bounds && hasHr
+      ? { bounds, from: workout ? 'workout' : 'max_hr', seconds: timeInZones(recorded, bounds).map(s => round(s, 0)) }
+      : null,
+    splits: computeSplits(recorded).map(s => ({
+      split: s.split,
+      from_tsi: s.data[0].tsi,
+      to_tsi: s.data.at(-1).tsi,
+      min_speed: round(s.min_speed),
+      avg_speed: round(s.avg_speed),
+      max_speed: round(s.max_speed),
+      avg_pace: round(s.avg_pace, 3),
+      min_hr: s.min_hr ?? null,
+      avg_hr: round(s.avg_hr, 0),
+      max_hr: s.max_hr ?? null,
+    })),
+    segments: segmentStats(computeSegments(recorded)).map(s => ({
+      label: s.label,
+      up: !!s.up,
+      paddle: s.paddle,
+      from_tsi: tsi(s.start),
+      to_tsi: tsi(s.end),
+      duration: round(s.duration / 1000, 0),
+      distance: round(s.distance, 0),
+      speed_avg: round(s.speed_avg),
+      speed_max: round(s.speed_max),
+      pace_avg: round(s.pace_avg, 3),
+      best_km: round(s.best_km, 3),
+      hr_min: s.hr_min ?? null,
+      hr_avg: round(s.hr_avg, 0),
+      hr_max: s.hr_max ?? null,
+      land_min: round(s.land_min, 0),
+      land_avg: round(s.land_avg, 0),
+      land_max: round(s.land_max, 0),
+    })),
+    fastest_km: fastest && {
+      from_tsi: fastest.startReading.tsi,
+      to_tsi: fastest.endReading.tsi,
+      kmh: round(fastest.kmh),
+      duration: round(fastest.duration, 1),
+      distance: round(fastest.distance, 0),
+    },
+    // The callouts carry a place, not a reading: find each one's reading
+    // so the apps can put it on the scrub too.
+    callouts: findCallouts(meta, recorded, [fastest], { foiling: show.foilDownwind }).map(c => {
+      const at = recorded.find(d => d.lat === c.lat && d.lon === c.lon);
+      return { tsi: at?.tsi ?? null, lat: c.lat, lon: c.lon, icon: c.icon, text: c.text };
+    }),
+  };
+}
+
+function summaryJson(rider, runs) {
+  const downwinds = runs.filter(r => r.downwind !== false);
+  const days = {};
+  for (const r of downwinds) {
+    const d = (days[hstDay(r.ts)] ??= { runs: 0, km: 0 });
+    d.runs++;
+    d.km = round(d.km + (r.distance_km || 0));
+  }
+  return {
+    v: APP_JSON_VERSION,
+    rider,
+    totals: {
+      runs: downwinds.length,
+      km: round(d3.sum(downwinds, r => r.distance_km), 1),
+      hours: round(d3.sum(downwinds, r => r.duration_sec) / 3600, 1),
+      foil_km: round(d3.sum(downwinds, r => r.distance_on_foil) / 1000, 1),
+      foil_hours: round(d3.sum(downwinds, r => r.duration_on_foil) / 3600, 1),
+    },
+    days,
+    achievements: achievementsJson(computeAchievements(downwinds)),
+  };
+}
+
+let failed = 0;
+for (const r of job.riders) {
+  const text = fs.readFileSync(r.runs, 'utf8');
+  // Every run, as the run page reads them ({all: true}): experience only
+  // counts downwinds either way.
+  const runs = await fetchMeta(() => ({ csv: () => Promise.resolve(d3.csvParse(text, d3.autoType)) }), { all: true });
+  const byId = new Map(runs.map(m => [String(m.id), m]));
+  for (const t of r.tracks ?? []) {
+    const meta = byId.get(String(t.id));
+    try {
+      if (!meta) throw new Error('not in runs.csv');
+      fs.writeFileSync(t.out, JSON.stringify(runJson(meta, csv(t.track), r.max_hr)));
+    } catch (e) {
+      // One bad run doesn't stop the rest; publish leaves it unrecorded.
+      console.error(`app-json: ${r.rider} ${t.id}: ${e.stack ?? e}`);
+      failed++;
+    }
+  }
+  if (r.summary) fs.writeFileSync(r.summary, JSON.stringify(summaryJson(r.rider, runs)));
+}
+process.exit(failed ? 1 : 0);

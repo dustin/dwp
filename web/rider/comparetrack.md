@@ -153,7 +153,7 @@ pager: false
 ```js
 import {fetchMeta, riderFile, fetchRun, fetchWind, fetchSwell} from "./components/data.js";
 import {compareTrackViewer} from "./components/compare-track-viewer.js";
-import {findCallouts} from "./components/map.js";
+import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
 import {compareColorizers} from "./components/color.js";
 import {summarizeSwellPartition, formatIndividualSwells, representativeSwellReading, PAUWELA_BUOY} from "./components/swell.js";

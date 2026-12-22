@@ -6,7 +6,7 @@
 # web's achievements code (achievements.mjs) for the import replies.
 { writeShellApplication, duckdb, rclone, python3, tzdata, cacert
 , librsvg, makeFontsConf, dejavu_fonts, nodejs, callPackage }:
-let d3 = callPackage ./d3.nix { };
+let d3 = callPackage ../nix/d3.nix { };
 in
 writeShellApplication {
   name = "dwp-bot-env";

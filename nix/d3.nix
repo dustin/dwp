@@ -1,4 +1,5 @@
-# d3's UMD bundle, which achievements.mjs loads in place of the npm:d3
+# d3's UMD bundle, which web/lib/node-web.mjs (the bot's achievements.mjs,
+# publish's app-json.mjs) loads in place of the npm:d3
 # that the web code imports.
 { fetchurl }:
 fetchurl {

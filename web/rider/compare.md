@@ -16,7 +16,8 @@ toc: true
 </style>
 
 ```js
-import {renderRun, findCallouts} from "./components/map.js";
+import {renderRun} from "./components/map.js";
+import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
 import {compareColorizers, FOIL_THRESHOLD_KPH} from "./components/color.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";

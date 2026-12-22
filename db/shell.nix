@@ -7,6 +7,7 @@ mkShell {
     pkgs-unstable.duckdb
     rclone
     python3
+    nodejs  # publish's app-json.mjs
     tzdata  # for gpx_filter's zoneinfo
   ];
   shellHook = ''

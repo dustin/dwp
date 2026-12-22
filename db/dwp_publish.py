@@ -135,6 +135,8 @@ LISTS_DIR = "dwlists/"
 GZ_CSV = ["Content-Encoding: gzip", "Content-Type: text/csv; charset=utf-8"]
 SHORT = GZ_CSV + ["Cache-Control: public, max-age=300"]
 LONG = GZ_CSV + ["Cache-Control: public, max-age=31536000"]
+GZ_JSON = ["Content-Encoding: gzip", "Content-Type: application/json"]
+JSON_SHORT = GZ_JSON + ["Cache-Control: public, max-age=300"]
 IMAGE = ["Content-Type: image/jpeg", "Cache-Control: public, max-age=31536000, immutable"]
 # Local cam images already in S3 are deleted once this old (DWP_IMAGE_KEEP_DAYS).
 IMAGE_KEEP_DAYS = float(os.environ.get("DWP_IMAGE_KEEP_DAYS") or 14)
@@ -775,6 +777,103 @@ def list_fingerprints(riders_rows, runs, tracks, activities_rows, gear_rows=()):
     return out
 
 
+def experience(runs):
+    """run id -> the experience going into it, as web/lib/components/data.js
+    works it out (addExperience, and runs.csv's odometer_km): downwinds
+    before it, their seconds, on-foil seconds and km, and km. The run.json
+    milestones (findCallouts) move when these do."""
+    out, before = {}, [0, 0.0, 0.0, 0.0, 0.0]
+    for r in sorted(runs, key=lambda r: r["ts"] or 0):
+        out[r["id"]] = ":".join(f"{v:.3f}" for v in before)
+        if r["downwind"] is False:
+            continue
+        before[0] += 1
+        before[1] += r["duration_sec"] or 0
+        before[2] += r["duration_on_foil"] or 0
+        before[3] += (r["distance_on_foil"] or 0) / 1000
+        before[4] += r["distance_km"] or 0
+    return out
+
+
+def app_fingerprints(riders_rows, runs, tracks, activities_rows, list_fps):
+    """key -> fingerprint for the apps' JSON (app-json.mjs): each track's
+    run.json from the track, its dwlist row, the experience going into it,
+    the rider's row (max heart rate) and the activities; each rider's
+    summary.json from their runs.csv's. A max heart rate worked out from
+    the runs (riders_sql's max_hr_auto) isn't in it: a run.json made with
+    an older one stays until its run changes."""
+    acts_fp = digest([json.dumps(a, sort_keys=True) for a in activities_rows])
+    rider_fp = {r["rider"]: json.dumps(r, sort_keys=True) for r in riders_rows}
+    by_rider = {}
+    for r in runs:
+        by_rider.setdefault(r["rider"], []).append(r)
+    exp, run_h = {}, {r["id"]: r["h"] for r in runs}
+    for rs in by_rider.values():
+        exp.update(experience(rs))
+    out = {}
+    for t in tracks:
+        if t["rider"] in rider_fp and RIDER.fullmatch(t["rider"]) and t["dwid"] in run_h:
+            out[f"runs/rider={t['rider']}/dwid={t['dwid']}/run.json"] = digest(
+                APP_JSON, t["fp"], run_h[t["dwid"]], exp[t["dwid"]], rider_fp[t["rider"]], acts_fp)
+    for rider in rider_fp:
+        if RIDER.fullmatch(rider):
+            out[f"runs/rider={rider}/summary.json"] = digest(
+                APP_JSON, list_fps[f"runs/rider={rider}/runs.csv"], acts_fp)
+    return out
+
+
+def app_json(tmp, raw, todo, activities_rows):
+    """Make the apps' JSON wanted in todo ({key: fp}) with app-json.mjs,
+    from the tracks and runs.csv files this publish exported to raw (the
+    caller exported every one they need). Returns the keys made; one that
+    failed is left out, so it isn't recorded and the next publish tries
+    again."""
+    if not todo:
+        return set()
+    node = shutil.which("node")
+    if not node:
+        log(f"no node here: {len(todo)} app JSON files left for a publish that has it")
+        return set()
+    riders_ = {}
+    for k in todo:
+        m = re.fullmatch(r"runs/rider=([^/]+)/(?:dwid=([^/]+)/run|summary)\.json", k)
+        r = riders_.setdefault(m.group(1), {"rider": m.group(1), "max_hr": None, "summary": None, "tracks": [],
+                                           "runs": os.path.join(raw, "lists", m.group(1), "runs.csv")})
+        out = os.path.join(raw, k)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        if m.group(2):
+            r["tracks"].append({"id": m.group(2), "track": os.path.join(os.path.dirname(out), "data.csv"), "out": out})
+        else:
+            r["summary"] = out
+    # The max heart rate riders.csv gives (riders_sql), for zones on runs
+    # whose workout didn't record its own.
+    names = ", ".join(sql_str(r) for r in riders_)
+    for row in duckdb(f"""
+            with h as (select l.rider, quantile_disc(p.hr, 0.99) as p99
+                       from dws p join dwlist l on l.id = p.dwid
+                       where l.rider in ({names}) and p.hr between 40 and 240
+                         and p.ts >= now() - interval 365 days
+                       group by l.rider, p.dwid)
+            select r.rider, coalesce(r.max_hr, (select max(p99)::int from h where h.rider = r.rider)) as max_hr
+            from riders r where r.rider in ({names});""", json_out=True, what="max heart rates"):
+        riders_[row["rider"]]["max_hr"] = row["max_hr"]
+    acts = os.path.join(tmp, "app-activities.csv")
+    with open(acts, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["slug", "kinds"])
+        for a in activities_rows:
+            w.writerow([a["slug"], a["kinds"] or ""])
+    job = os.path.join(tmp, "app-json.json")
+    with open(job, "w") as f:
+        json.dump({"activities": acts, "riders": list(riders_.values())}, f)
+    t0 = time.monotonic()
+    r = subprocess.run([node, os.path.join(DB_DIR, "app-json.mjs"), job], capture_output=True, text=True)
+    note(f"app-json {len(todo)}", t0)
+    if r.returncode != 0:
+        log(f"app-json.mjs failed for some (exit {r.returncode}):\n{r.stderr.strip()}")
+    return {k for k in todo if os.path.exists(os.path.join(raw, k))}
+
+
 def gather(cutoff):
     """Everything a publish reads before exporting, in one duckdb process:
     the manifest (keys of site-days before cutoff left out), the local
@@ -803,7 +902,11 @@ def gather(cutoff):
         "runs": """select l.rider, l.id::varchar as id, l.date::varchar as date,
                           hash(l)::varchar || coalesce('/' || rg.gear, '')
                             || coalesce('/' || m.seq, '') as h,
-                          b.region as region
+                          b.region as region,
+                          -- What experience (sec_before, the odometers)
+                          -- a run.json's lifetime milestones need.
+                          l.ts, l.downwind, l.distance_km, l.duration_sec,
+                          l.distance_on_foil, l.duration_on_foil
                    from dwlist l left join beaches b on b.id = l.start_pos
                    left join run_health_match m on m.dwid = l.id
                    left join (select rg.dwid, string_agg(g.kind || ':' || g."name", ','
@@ -827,8 +930,9 @@ def gather(cutoff):
     fps["heatmap"] = heatmap_fingerprints(got["fp tracks"], hub)
     fps["replay"] = heatmap_fingerprints(got["fp tracks"], hub, "replay")
     lists = list_fingerprints(riders_rows, got["runs"], got["fp tracks"], got["activities"], got["gear"])
+    apps = app_fingerprints(riders_rows, got["runs"], got["fp tracks"], got["activities"], lists)
     return (Manifest.rows(got["manifest"]), got["manifest_count"][0]["n"],
-            {r["key"]: r["file"] for r in got["images"]}, fps, lists)
+            {r["key"]: r["file"] for r in got["images"]}, fps, lists, apps, got["activities"])
 
 
 def fingerprints(t):
@@ -1008,6 +1112,10 @@ RIDERS_CSV = "v5: the riders table, downwind runs count, max heart rate"
 LISTS_FORMAT = "v7: runs.csv tail, gear.csv for"
 # The activities table (db/schema.sql), published as runs/activities.csv.
 ACTIVITIES_CSV = "v1: slug, name, health, kinds"
+# The phone apps' JSON (app-json.mjs): a run.json beside each track and a
+# summary.json beside each rider's runs.csv. Bump it when app-json.mjs or the
+# web code it runs changes what they hold, and every one is made again.
+APP_JSON = "v1"
 
 
 def riders_sql(path):
@@ -1068,14 +1176,14 @@ def _publish(manifest, dry_run, everything, aggregates):
     today = datetime.now(ZoneInfo("Pacific/Honolulu")).date()
     cutoff = None if everything else (today - timedelta(days=DAYS)).isoformat()
     PHASE[0] = "fingerprints"
-    have, total, images, fps, list_fps = gather(cutoff)
+    have, total, images, fps, list_fps, app_fps, activities_rows = gather(cutoff)
     seed = not total
     if seed:
         log("no manifest yet: adopting what's already in the bucket")
         aggregates = True
         if cutoff:
             everything, cutoff = True, None
-            have, total, images, fps, list_fps = gather(cutoff)
+            have, total, images, fps, list_fps, app_fps, activities_rows = gather(cutoff)
     in_s3 = list_bucket() if seed else {}
 
     # key -> (fingerprint, headers, adopt): what to export this time.
@@ -1103,7 +1211,25 @@ def _publish(manifest, dry_run, everything, aggregates):
                 wanted.setdefault(m.group(1), []).append(m.group(2))
             else:
                 wanted[""] = ["riders", "activities"]
+    # The apps' JSON (app-json.mjs) is made from the tracks and runs.csv,
+    # so a changed one exports those too: one already in S3 isn't uploaded
+    # again (its bytes match).
+    tracks_t = TABLES[0]
+    app_todo, app_hdr = {}, {}
+    for k, fp in app_fps.items():
+        hdr = JSON_SHORT if k.endswith("/summary.json") else GZ_JSON
+        old = have.get(k)
+        if not old or old["fp"] != fp or old["headers"] != json.dumps(hdr):
+            app_todo[k], app_hdr[k] = fp, hdr
+            rider = re.match(r"runs/rider=([^/]+)/", k).group(1)
+            if "runs" not in wanted.get(rider, []):
+                wanted.setdefault(rider, []).append("runs")
+            if k.endswith("/run.json"):
+                track = k.removesuffix("run.json") + "data.csv"
+                if track not in todo[tracks_t] and track in fps[tracks_t.name]:
+                    todo[tracks_t][track] = (fps[tracks_t.name][track][0], tracks_t.headers(track, today), False)
     log(f"lists: {len(list_fps)} in the database, {sum(map(len, wanted.values()))} to export")
+    log(f"app JSON: {len(app_fps)} in the database, {len(app_todo)} to make")
 
     with tempfile.TemporaryDirectory(prefix="dwp-publish-") as tmp:
         raw, stage_dir = os.path.join(tmp, "raw"), os.path.join(tmp, "stage")
@@ -1140,6 +1266,12 @@ def _publish(manifest, dry_run, everything, aggregates):
             t0 = time.monotonic()
             size = split(big, raw)
             note(f"split {t.name} ({size >> 10} KB)", t0)
+        PHASE[0] = "app json"
+        made = app_json(tmp, raw, app_todo, activities_rows)
+        files += [(k, os.path.join(raw, k), app_todo[k], app_hdr[k], False)
+                  for k in sorted(made) if k.endswith("/run.json")]
+        lists += [(k, os.path.join(raw, k), app_todo[k], app_hdr[k], False)
+                  for k in sorted(made) if k.endswith("/summary.json")]
 
         # Images first: the cam_images files point at them. They never
         # change, so one in the manifest is done.
@@ -1236,6 +1368,9 @@ def orphans(manifest, delete=False, force=False, dry_run=False):
                 | {"runs/riders.csv", "runs/activities.csv"})
     for t in TABLES:
         expected |= set(fingerprints(t))
+    # The apps' JSON (app_fingerprints): beside each track and each runs.csv.
+    expected |= {k.removesuffix("data.csv") + "run.json" for k in expected if k.endswith("/data.csv") and k.startswith("runs/")}
+    expected |= {f"runs/rider={r}/summary.json" for r in riders()}
     orphaned = sorted(inventory - expected)
     for k in orphaned:
         print(f"orphan: {k}")

@@ -11,7 +11,8 @@ const gated = await riderGate();
 ```
 
 ```js
-import {renderRun, findCallouts} from "./components/map.js";
+import {renderRun} from "./components/map.js";
+import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
 import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";

@@ -176,3 +176,29 @@ function monthCounts(runs) {
   }
   return counts;
 }
+
+// computeAchievements' result as plain JSON, for the bot (bot/achievements.mjs)
+// and the phone apps (db/app-json.mjs's summary.json). Each run is
+//   {run_id, ts, records: [{category, label, group, value, display,
+//    matched, event, note, prev: {value, display, run_id, ts},
+//    beaten_by: {run_id, ts}}]}
+// with ts in ISO 8601; prev and beaten_by are null when there's none.
+export function achievementsJson(achievements) {
+  const ref = r => r && { run_id: String(r.run.id), ts: r.run.ts.toISOString() };
+  return achievements.map(({ run, records }) => ({
+    run_id: String(run.id),
+    ts: run.ts.toISOString(),
+    records: records.map(r => ({
+      category: r.category.key,
+      label: r.category.label,
+      group: r.group ?? null,
+      value: r.value,
+      display: r.category.fmt(r.value),
+      matched: r.matched,
+      event: !!r.category.event,
+      note: r.note ?? null,
+      prev: r.prevRecord ? { value: r.prev, display: r.category.fmt(r.prev), ...ref(r.prevRecord) } : null,
+      beaten_by: ref(r.beatenBy) ?? null,
+    })),
+  }));
+}

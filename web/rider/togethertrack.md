@@ -159,7 +159,7 @@ pager: false
 ```js
 import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchTogether} from "./components/data.js";
 import {compareTrackViewer} from "./components/compare-track-viewer.js";
-import {findCallouts} from "./components/map.js";
+import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
 import {createColorizer} from "./components/color.js";
 import * as fmt from "./components/formatters.js";

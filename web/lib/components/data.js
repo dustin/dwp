@@ -228,18 +228,23 @@ function addFoilOdometer(meta, data) {
 
 export async function fetchRun(meta) {
   if (!meta.has_track) return approximateRoute(meta);
-  return d3.csv(runDataURL(meta), d3.autoType).then(data =>
-    addFoilOdometer(meta, d3.sort(
-      data.map(d => ({
-        ...d,
-        distance_to_land: landDist(d.distance_to_land),
-        odometer: d.distance + 1000 * meta.odometer_km,
-        lifetime_sec: lifetimeSec(meta, d.tsi),
-        ts: new Date(d.tsi * 1000),
-      })),
-      d => d.tsi
-    ))
-  );
+  return d3.csv(runDataURL(meta), d3.autoType).then(data => trackPoints(meta, data));
+}
+
+// A run's data.csv rows (d3.autoType'd) as fetchRun returns them: in time
+// order, with dates, odometers and lifetime seconds. Publish's app JSON
+// (db/app-json.mjs) reads local files through this too.
+export function trackPoints(meta, data) {
+  return addFoilOdometer(meta, d3.sort(
+    data.map(d => ({
+      ...d,
+      distance_to_land: landDist(d.distance_to_land),
+      odometer: d.distance + 1000 * meta.odometer_km,
+      lifetime_sec: lifetimeSec(meta, d.tsi),
+      ts: new Date(d.tsi * 1000),
+    })),
+    d => d.tsi
+  ));
 }
 
 // Island outlines (db/islands/islands-geojson.py), loaded only when a run
