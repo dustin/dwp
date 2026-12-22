@@ -25,7 +25,7 @@ import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {runRelevance} from "./components/relevance.js";
-import {fetchMeta, fetchActivities, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport} from "./components/data.js";
+import {fetchMeta, fetchActivities, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor} from "./components/data.js";
 
 // Every run, downwind or not: any run's page opens (the lists elsewhere
 // show downwinds only).
@@ -99,6 +99,8 @@ const midRunSpectrumReading = readingNear(swellSpectrum, runMidpoint(runMeta));
 const midRunPartitions = partitionReading(midRunSpectrumReading);
 
 const fastestSegment = fastestKm(runCsv);
+// The start and finish lines the run is timed on (dwp #143).
+const courseLines = courseLinesFor(await fetchBeachLines(), runMeta);
 
 const callouts = findCallouts(runMeta, runCsv, [fastestSegment], {foiling: show.foilDownwind});
 
@@ -155,6 +157,7 @@ function formatIndividualSwells(ts) {
     };
   },
   fastestSegments: [fastestSegment],
+  courseLines,
 }))}</div></div>
 
 <style>
@@ -701,6 +704,7 @@ if (show.downwind) display(html`<div class="card">${lazy(() => responsiveRunsTab
       "duration_sec",
       "duration_on_foil",
       "max_speed_1k",
+      "course_sec",
       "wind_data",
       "paddle_up_count",
       "foil"

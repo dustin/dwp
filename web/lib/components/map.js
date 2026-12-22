@@ -91,6 +91,9 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
   );
   const height = mapHeight(width);
   const fastestSegments = (opts.fastestSegments || []).filter(Boolean);
+  // The course's start and finish lines (data.js courseLinesFor, dwp
+  // #143): annotations, so the 💬 button hides them with the callouts.
+  const courseLines = opts.courseLines || [];
   const allPoints = datas.flat();
 
   const root = d3
@@ -141,6 +144,7 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
     .attr('fill', '#333');
 
   const runG = svg.append('g');
+  const courseG = svg.append('g').attr('class', 'callouts course-lines');
   const cursorG = svg.append('g');
 
   // Add callout groups
@@ -253,6 +257,39 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
           .attr('opacity', 0.8);
       }
     });
+
+    courseG.selectAll('*').remove();
+    for (const line of courseLines) {
+      const pts = line.coords.map(c => projection(c));
+      if (pts.some(p => !p)) continue;
+      const color = line.kind === 'start' ? '#3ce07a' : '#ffffff';
+      courseG
+        .append('path')
+        .attr('d', d3.line()(pts))
+        .attr('stroke', '#000')
+        .attr('stroke-opacity', 0.5)
+        .attr('stroke-width', 5)
+        .attr('fill', 'none');
+      courseG
+        .append('path')
+        .attr('d', d3.line()(pts))
+        .attr('stroke', color)
+        .attr('stroke-width', 2.5)
+        .attr('stroke-dasharray', '8,5')
+        .attr('fill', 'none');
+      const end = pts.reduce((a, b) => (b[1] < a[1] ? b : a));
+      courseG
+        .append('text')
+        .attr('x', end[0])
+        .attr('y', end[1] - 6)
+        .attr('text-anchor', 'middle')
+        .attr('fill', color)
+        .attr('stroke', '#000')
+        .attr('stroke-width', 3)
+        .attr('paint-order', 'stroke')
+        .style('font', '600 12px var(--sans-serif, sans-serif)')
+        .text(line.kind === 'start' ? 'Start' : 'Finish');
+    }
 
     drawCursor(projection);
 

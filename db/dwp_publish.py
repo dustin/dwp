@@ -624,6 +624,7 @@ def import_sql(env):
 
 
 BEACH_LAND = "runs/beach-land.json"
+BEACH_LINES = "runs/beach-lines.json"
 
 
 def beach_land_fp():
@@ -635,6 +636,21 @@ def beach_land_fp():
     coast = sha256(os.path.join(os.path.dirname(os.path.abspath(__file__)), "coastline.parquet"))
     return digest([json.dumps(r, sort_keys=True) for r in rows], coast,
                   f"beach-land v{beach_land.VERSION} {beach_land.MARGIN_M} {beach_land.EXTRA_M}"), rows
+
+
+def beach_lines_rows():
+    """(fingerprint, GeoJSON) of runs/beach-lines.json (#138, #143): each
+    beach's start and finish lines (beach_lines), one LineString feature
+    per beach and kind, properties beach (its name), kind and name."""
+    import nearest_land
+    rows = duckdb('select b."name" as beach, l.kind, l."name" as name, hex(l.geom::blob) as wkb '
+                  'from beach_lines l join beaches b on b.id = l.beach where l.geom is not null '
+                  'order by b."name", l.kind;', json_out=True, what="beach lines") or []
+    feats = [{"type": "Feature", "properties": {"beach": r["beach"], "kind": r["kind"], "name": r["name"]},
+              "geometry": {"type": "LineString", "coordinates": [list(c) for c in shape]}}
+             for r in rows for gk, shape in nearest_land.wkb_parts(bytes.fromhex(r["wkb"])) if gk == "line"]
+    return digest([json.dumps(r, sort_keys=True) for r in rows], "beach-lines v1"), \
+        {"type": "FeatureCollection", "features": feats}
 
 
 def beach_edges_sql():
@@ -1326,6 +1342,16 @@ def _publish(manifest, dry_run, everything, aggregates):
             beach_land.write(path, [(r["name"], bytes.fromhex(r["wkb"])) for r in bl_rows])
             lists.append((BEACH_LAND, path, bl_fp, JSON_SHORT, False))
             log("beach land: made")
+        # The beaches' timing lines for the run maps (#143).
+        bln_fp, bln = beach_lines_rows()
+        old_bln = have.get(BEACH_LINES)
+        if everything or not old_bln or old_bln["fp"] != bln_fp or old_bln["headers"] != json.dumps(JSON_SHORT):
+            path = os.path.join(lists_dir, BEACH_LINES)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                json.dump(bln, fh, separators=(",", ":"))
+            lists.append((BEACH_LINES, path, bln_fp, JSON_SHORT, False))
+            log("beach lines: made")
         if script:
             duckdb("\n".join(script), what=f"export {len(files)} files, {len(lists)} lists")
         for t, big in bigs:
@@ -1432,7 +1458,7 @@ def orphans(manifest, delete=False, force=False, dry_run=False):
             inventory.add(k)
 
     expected = ({f"runs/rider={r}/{n}.csv" for r in riders() for n in LISTS}
-                | {"runs/riders.csv", "runs/activities.csv", BEACH_LAND})
+                | {"runs/riders.csv", "runs/activities.csv", BEACH_LAND, BEACH_LINES})
     for t in TABLES:
         expected |= set(fingerprints(t))
     # The apps' JSON (app_fingerprints): beside each track and each runs.csv.

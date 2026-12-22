@@ -117,7 +117,7 @@ pager: false
 </style>
 
 ```js
-import {fetchMeta, riderFile, fetchRun, fetchRunJson, fetchWind, fetchSwell} from "./components/data.js";
+import {fetchMeta, riderFile, fetchRun, fetchRunJson, fetchWind, fetchSwell, fetchBeachLines, courseLinesFor} from "./components/data.js";
 import {trackViewer} from "./components/track-viewer.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
@@ -128,7 +128,7 @@ const allRuns = await fetchMeta(() => riderFile('runs.csv'), {all: true});
 const id = new URLSearchParams(location.search).get("id");
 const meta = allRuns.find(d => d.id === id) ?? d3.greatest(allRuns, d => d.ts);
 // run.json for the trim (dwp #142); null when it isn't there.
-const [run, wind, swell, runJson] = await Promise.all([fetchRun(meta), fetchWind(meta), fetchSwell(meta), fetchRunJson(meta)]);
+const [run, wind, swell, runJson, beachLines] = await Promise.all([fetchRun(meta), fetchWind(meta), fetchSwell(meta), fetchRunJson(meta), fetchBeachLines()]);
 const points = run.filter(d => d.lat != null && d.lon != null);
 
 // The same annotations as the run page's map (run.md).
@@ -142,6 +142,6 @@ const buoy = swellReading && {
 };
 
 display(points.length > 0
-  ? trackViewer(meta, points, {invalidation, backHref: `run.html?id=${meta.id}`, callouts, fastestSegment, wind, buoy, trim: runJson?.trim})
+  ? trackViewer(meta, points, {invalidation, backHref: `run.html?id=${meta.id}`, callouts, fastestSegment, wind, buoy, trim: runJson?.trim, courseLines: courseLinesFor(beachLines, meta)})
   : html`<p style="padding: 1em">No track for this run. <a href="run.html?id=${meta.id}">Back to the run</a></p>`);
 ```

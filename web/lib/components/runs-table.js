@@ -13,6 +13,7 @@ const HEADERS = {
   duration_sec: 'Run Duration',
   duration_on_foil: 'On Foil',
   max_speed_1k: 'Best km',
+  course_sec: 'Course Time',
   wind_data: 'Wind (kts)',
   paddle_up_count: 'Paddle Ups',
   foil: 'Foil',
@@ -49,6 +50,10 @@ export function runsTableOptions(beachColor, htl, { columns, linkHref }) {
         break;
       case 'max_speed_1k':
         format[c] = fmt.paceNoUnit;
+        break;
+      // Blank for a run with no course time (dwp #146).
+      case 'course_sec':
+        format[c] = d => d == null ? "" : fmt.seconds(d);
         break;
       case 'wind_data':
         format[c] = d => `${fmt.wind(d.avg_avg, d.gust_max, d.avg_dir)}`;
@@ -125,6 +130,7 @@ const CARD_STATS = {
   duration_sec: d => fmt.seconds(d.duration_sec),
   duration_on_foil: d => (d.duration_on_foil == null ? null : `${fmt.seconds(d.duration_on_foil)} on foil`),
   max_speed_1k: d => fmt.paceNoUnit(d.max_speed_1k),
+  course_sec: d => (d.course_sec == null ? null : `course ${fmt.seconds(d.course_sec)}`),
   wind_data: d => (d.wind_data?.avg_avg && d.wind_data?.gust_max ? fmt.wind(d.wind_data.avg_avg, d.wind_data.gust_max, d.wind_data.avg_dir) : null),
   paddle_up_count: d => (d.paddle_up_count == null ? null : `${d.paddle_up_count} paddle up${d.paddle_up_count == 1 ? '' : 's'}`),
   region: d => d.region,

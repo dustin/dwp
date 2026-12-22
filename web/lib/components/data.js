@@ -171,6 +171,27 @@ export function fetchActivities() {
   return activitiesP;
 }
 
+// The beaches' timing lines (dwp #138, #143), published as
+// runs/beach-lines.json by db/publish: GeoJSON LineStrings with properties
+// beach (its name), kind ('start' or 'finish') and name. None when it
+// can't be read, so maps still draw.
+let beachLinesP = null;
+export function fetchBeachLines() {
+  beachLinesP ??= d3.json(`https://${DATAHOST}/runs/beach-lines.json`)
+    .then(g => g?.features ?? [])
+    .catch(() => []);
+  return beachLinesP;
+}
+
+// The lines a run is timed on: its start beach's start line and its end
+// beach's finish line, as {kind, name, coords: [[lon, lat], ...]}.
+export function courseLinesFor(lines, meta) {
+  return lines
+    .filter(f => (f.properties.kind === 'start' && f.properties.beach === meta.start_beach) ||
+                 (f.properties.kind === 'finish' && f.properties.beach === meta.end_beach))
+    .map(f => ({ kind: f.properties.kind, name: f.properties.name, coords: f.geometry.coordinates }));
+}
+
 // Each rider's files live under runs/rider=<rider>/ on the CDN (see
 // db/publish): runs.csv, crashes.csv and run_buoy.csv beside the
 // tracks at dwid=<id>/data.csv.

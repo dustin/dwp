@@ -195,10 +195,12 @@ export const emptyCollection = { type: 'FeatureCollection', features: [] };
 // `fastestSegment` (fastestKm), `wind` (fetchWind) and `buoy`
 // ({lon, lat, summary, text}, with summary from summarizeSwellPartition).
 // `trim` is run.json's (db/app-json.mjs): what the run's trim cut.
+// `courseLines` (data.js courseLinesFor) are the start and finish lines
+// the run is timed on (dwp #143).
 export function trackViewer(
   meta,
   points,
-  { invalidation, backHref, callouts = [], fastestSegment = null, wind = [], buoy = null, trim = null } = {}
+  { invalidation, backHref, callouts = [], fastestSegment = null, wind = [], buoy = null, trim = null, courseLines = [] } = {}
 ) {
   const approximate = points[0]?.approximate ?? false;
   const end = new Date(meta.ts.getTime() + meta.duration_sec * 1000);
@@ -331,6 +333,8 @@ export function trackViewer(
       buoy?.summary?.primary && { key: 'buoy', title: 'Buoy swell', on: true,
         apply: on => buoyEl && (buoyEl.style.display = (shown.buoy = on) ? '' : 'none') },
       trimmed && { key: 'trimmed', title: 'Trimmed parts', on: true, apply: on => visible('trimmed', (shown.trimmed = on)) },
+      courseLines.length && { key: 'course', title: 'Course lines', on: true,
+        apply: on => ['course-lines', 'course-labels'].forEach(id => visible(id, (shown.course = on))) },
     ].filter(Boolean);
     if (layers.length) map.addControl(new LayersControl(layers), 'top-right');
     if (trim) map.addControl(new TrimControl(trim, meta, fmt.seconds), 'top-right');
@@ -364,6 +368,42 @@ export function trackViewer(
           },
           'track-casing'
         );
+      }
+      if (courseLines.length) {
+        const vis = shown.course === false ? 'none' : 'visible';
+        const features = courseLines.map(l => ({
+          type: 'Feature',
+          properties: { kind: l.kind, label: l.kind === 'start' ? 'Start' : 'Finish' },
+          geometry: { type: 'LineString', coordinates: l.coords },
+        }));
+        map.addSource('course', { type: 'geojson', data: { type: 'FeatureCollection', features } });
+        map.addLayer({
+          id: 'course-lines',
+          type: 'line',
+          source: 'course',
+          layout: { visibility: vis },
+          paint: {
+            'line-color': ['match', ['get', 'kind'], 'start', '#3ce07a', '#ffffff'],
+            'line-width': 2.5,
+            'line-dasharray': [3, 2],
+          },
+        });
+        map.addLayer({
+          id: 'course-labels',
+          type: 'symbol',
+          source: 'course',
+          layout: {
+            visibility: vis,
+            'symbol-placement': 'line-center',
+            'text-field': ['get', 'label'],
+            'text-size': 12,
+          },
+          paint: {
+            'text-color': ['match', ['get', 'kind'], 'start', '#3ce07a', '#ffffff'],
+            'text-halo-color': '#000',
+            'text-halo-width': 1.5,
+          },
+        });
       }
       if (fastestSegment) {
         const { startReading: a, endReading: b } = fastestSegment;

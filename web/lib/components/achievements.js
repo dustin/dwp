@@ -37,6 +37,11 @@ export const categories = [
   {key: "foil_speed", label: "Best avg foiling speed", color: "#97bbf5",
    value: foilingSpeed,
    score: v => Math.round(v * 10), fmt: fmt.speed},
+  // Per course, start beach to end beach (dwp #138, #144): from the start
+  // beach's start line to the end beach's finish line.
+  {key: "course", label: "Fastest course", color: "#e7ba52",
+   group: d => `${d.start_beach} → ${d.end_beach}`,
+   value: d => d.course_sec, score: v => -Math.round(v), fmt: fmt.seconds},
   // Mostly on foil, so a day that never got going doesn't count.
   {key: "light_wind", label: "Lightest wind foiled", color: "#9498a0",
    eligible: d => fullRun(d) && d.pct_dist_on_foil >= 0.8,
