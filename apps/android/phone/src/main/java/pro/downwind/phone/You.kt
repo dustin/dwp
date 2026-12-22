@@ -157,15 +157,15 @@ private fun Panel(content: @Composable () -> Unit) = Column(
 @Composable
 private fun Heading(text: String) = Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
 
-/** The You page: who this device is, the rider's runs, the watch, then the last uploads. */
+/** The You page: the rider home (dwp #106), who this device is, the rider's site, the watch, then the last uploads. */
 @Composable
 fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> Unit, openCrews: () -> Unit,
-              openCourse: (String) -> Unit, linkBrowser: (String) -> Unit = {}) {
+              openCourse: (String) -> Unit, linkBrowser: (String) -> Unit = {},
+              openRun: (String) -> Unit = {}, openCalendar: () -> Unit = {}, openAchievements: () -> Unit = {}) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
     val uploads by Uploads.log.collectAsState()
-    val gear by RunPrefs.gear.collectAsState()
     val watch by Pairing.watch.collectAsState()
     val rider = linkedRider(log.account)
     LaunchedEffect(rider) {
@@ -182,19 +182,12 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (rider != null) item { RiderHomePanel(openCalendar, openAchievements, openRun) }
         item { Panel { AccountCard() } }
         if (rider != null) {
             item {
                 Panel {
-                    Heading("YOUR RUNS")
-                    gear.stats?.let { st ->
-                        Text(String.format(Locale.US, "%d runs · %.0f km · %.0f km on foil", st.all.runs, st.all.km, st.all.foilKm), fontSize = 15.sp)
-                        Text(
-                            String.format(Locale.US, "%d: %d runs · %.0f km · %.0f km on foil", st.year, st.thisYear.runs, st.thisYear.km, st.thisYear.foilKm),
-                            fontSize = 15.sp,
-                        )
-                    }
-                    gear.latest?.let { Text("Latest run ${UploadText.day(it)}", fontSize = 15.sp) }
+                    Heading("YOUR SITE")
                     Text(
                         "$rider.downwind.pro",
                         color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 15.sp,

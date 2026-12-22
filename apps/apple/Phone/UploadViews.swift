@@ -419,7 +419,8 @@ struct UploadDetail: View {
     }
 }
 
-/// The phone's "You" page, top to bottom in the order it matters: who this
+/// The phone's "You" page, top to bottom in the order it matters: the rider
+/// home (totals, calendar, distance, achievements, dwp #106), who this
 /// device is, the screens you set up (each its own page, notifications among
 /// them), your runs, then the uploads newest first with what's waiting and
 /// how each went. Health and Your data come last: set once, rarely visited.
@@ -435,6 +436,7 @@ struct YouView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                if linkedRider != nil { RiderHomeSections() }
                 Section { AccountView() }
                 Section {
                     NavigationLink("Run screen") { RunScreenEditor() }
@@ -443,16 +445,7 @@ struct YouView: View {
                     NavigationLink("Notifications") { NotificationsView() }
                 }
                 if let rider = linkedRider {
-                    Section("Your runs") {
-                        if let st = gearStore.gear?.stats {
-                            Text(String(format: "%d runs · %.0f km · %.0f km on foil",
-                                        st.all.runs, st.all.km, st.all.foilKm))
-                            Text(String(format: "%d: %d runs · %.0f km · %.0f km on foil", st.year,
-                                        st.thisYear.runs, st.thisYear.km, st.thisYear.foilKm))
-                            if let latest = gearStore.gear?.latest {
-                                Text("Latest run \(UploadText.day(latest))")
-                            }
-                        }
+                    Section("Your site") {
                         if let site = URL(string: "https://\(rider).downwind.pro/") {
                             Link("\(rider).downwind.pro", destination: site)
                         }

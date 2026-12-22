@@ -20,6 +20,8 @@ final class RiderRuns: ObservableObject {
     @Published private(set) var lines: [BeachLine] = []
     @Published private(set) var together: [String: [RodeWith]] = [:]
     @Published private(set) var buoys: [String: RunBuoy] = [:]
+    /// The rider's achievements, newest first (summary.json, dwp #106).
+    @Published private(set) var achievements: [AchievementRun] = []
     /// When runs.csv was last fetched (or confirmed unchanged).
     @Published private(set) var fetched: Date?
     @Published private(set) var refreshing = false
@@ -30,6 +32,7 @@ final class RiderRuns: ObservableObject {
             runs = []
             together = [:]
             buoys = [:]
+            achievements = []
             fetched = nil
             let files = files
             Task.detached(priority: .userInitiated) {
@@ -38,12 +41,14 @@ final class RiderRuns: ObservableObject {
                 let t = files.cached(SiteFiles.Path.together(rider)).map { Together.from(csv: String(decoding: $0.data, as: UTF8.self)) }
                 let b = files.cached(SiteFiles.Path.runBuoy(rider)).map { RunBuoys.from(csv: String(decoding: $0.data, as: UTF8.self)) }
                 let l = files.cached(SiteFiles.Path.beachLines).map { BeachLines.from(json: $0.data) }
+                let a = files.cached(SiteFiles.Path.summary(rider)).map { Achievements.from(json: $0.data) }
                 await MainActor.run {
                     if self.lines.isEmpty, let l { self.lines = l }
                     guard self.rider == rider else { return }
                     if self.runs.isEmpty, let parsed { self.runs = parsed; self.fetched = r?.fetched }
                     if self.together.isEmpty, let t { self.together = t }
                     if self.buoys.isEmpty, let b { self.buoys = b }
+                    if self.achievements.isEmpty, let a { self.achievements = a }
                 }
             }
         }
@@ -59,17 +64,20 @@ final class RiderRuns: ObservableObject {
         async let t = files.refresh(SiteFiles.Path.together(rider))
         async let b = files.refresh(SiteFiles.Path.runBuoy(rider))
         async let l = files.refresh(SiteFiles.Path.beachLines)
-        let (runsCopy, togetherCopy, buoyCopy, linesCopy) = await (r, t, b, l)
+        async let s = files.refresh(SiteFiles.Path.summary(rider))
+        let (runsCopy, togetherCopy, buoyCopy, linesCopy, summaryCopy) = await (r, t, b, l, s)
         if let linesCopy { lines = BeachLines.from(json: linesCopy.data) }
         let parsed = await Task.detached(priority: .userInitiated) {
             (runsCopy.map { RunList.from(csv: String(decoding: $0.data, as: UTF8.self)) },
              togetherCopy.map { Together.from(csv: String(decoding: $0.data, as: UTF8.self)) },
-             buoyCopy.map { RunBuoys.from(csv: String(decoding: $0.data, as: UTF8.self)) })
+             buoyCopy.map { RunBuoys.from(csv: String(decoding: $0.data, as: UTF8.self)) },
+             summaryCopy.map { Achievements.from(json: $0.data) })
         }.value
         guard self.rider == rider else { return }
         if let p = parsed.0 { runs = p; fetched = runsCopy?.fetched }
         if let p = parsed.1 { together = p }
         if let p = parsed.2 { buoys = p }
+        if let p = parsed.3 { achievements = p }
     }
 
     func run(_ id: String) -> RunSummary? { runs.first { $0.id == id } }
