@@ -246,7 +246,11 @@ public enum Track {
     /// The recorded point furthest from land (the run's max_distance), nil
     /// with no distances.
     public static func furthestFromLand(_ points: [TrackPoint]) -> TrackPoint? {
-        points.filter { !$0.synthetic && $0.distanceToLand != nil }.max { ($0.distanceToLand ?? 0) < ($1.distanceToLand ?? 0) }
+        var best: TrackPoint?
+        for p in points where !p.synthetic {
+            if let d = p.distanceToLand, d > (best?.distanceToLand ?? -1) { best = p }
+        }
+        return best
     }
 
     /// The reading at or just before t (the scrub's reading).

@@ -779,7 +779,7 @@ private fun RunTrackMap(
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts")) {
+            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-label", "ends", "scrub", "callouts")) {
                 style.addSource(GeoJsonSource(id, collection(emptyList())))
             }
             // What the trim cut off, faint, from the start and finish dots out.
@@ -801,9 +801,6 @@ private fun RunTrackMap(
             // The furthest point from land: a dashed line to the land and its distance.
             style.addLayer(LineLayer("land-line", "land").withProperties(
                 PropertyFactory.lineColor(LAND), PropertyFactory.lineWidth(2f), PropertyFactory.lineDasharray(arrayOf(2f, 1.5f))))
-            style.addLayer(LineLayer("land-scrub-line", "land-scrub").withProperties(
-                PropertyFactory.lineColor(LAND), PropertyFactory.lineOpacity(0.8f), PropertyFactory.lineWidth(1.5f),
-                PropertyFactory.lineDasharray(arrayOf(2f, 2f))))
             style.addLayer(SymbolLayer("land-label", "land-label").withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true), PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM)))
@@ -893,11 +890,6 @@ private fun RunTrackMap(
         val p = scrub?.let { Track.at(it, track) }
         (style.getSource("scrub") as? GeoJsonSource)?.setGeoJson(
             collection(if (p != null) listOf(feature(point(p.lat, p.lon))) else emptyList()))
-        // Full screen, the scrub's own way to land.
-        val toLand = p?.takeIf { interactive && (it.distanceToLand ?: 0.0) > 0 }?.let { q ->
-            q.landLat?.let { la -> q.landLon?.let { lo -> feature(cutLine(listOf(listOf(0.0, q.lat, q.lon), listOf(0.0, la, lo)))) } }
-        }
-        (style.getSource("land-scrub") as? GeoJsonSource)?.setGeoJson(collection(listOfNotNull(toLand)))
     }
 }
 

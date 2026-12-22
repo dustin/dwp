@@ -614,12 +614,6 @@ struct RunMap: View {
                             .padding(.bottom, 4)
                     }
                 }
-                // Full screen, the scrub's own way to land.
-                if interactive, let t = scrub, let p = Track.at(t, in: track), let la = p.landLat, let lo = p.landLon,
-                   (p.distanceToLand ?? 0) > 0 {
-                    MapPolyline(coordinates: [p.coordinate, CLLocationCoordinate2D(latitude: la, longitude: lo)])
-                        .stroke(Self.land.opacity(0.8), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))
-                }
                 if interactive, layers.fastest, let f = detail?.fastestKm {
                     let km = track.filter { $0.t >= f.fromT && $0.t <= f.toT }.map(\.coordinate)
                     MapPolyline(coordinates: km).stroke(.white, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
