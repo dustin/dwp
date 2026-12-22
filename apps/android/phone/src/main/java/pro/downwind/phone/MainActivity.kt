@@ -337,6 +337,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
                 Tab.YOU -> YouScreen(
                     open = { open(Screen.Detail(it)) }, editScreen = { open(Screen.Editor) },
                     editColors = { open(Screen.RiderColors) }, openCrews = { open(Screen.Crews) },
+                    openCourse = { open(Screen.Course(it)) },
                     linkBrowser = { open(Screen.LinkBrowser(it)) },
                 )
             }
