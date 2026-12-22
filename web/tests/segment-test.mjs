@@ -83,12 +83,12 @@ const rows = speeds => segmentStats(computeSegments(track(speeds)))
 // Paddle out, up, down, up, paddle in. Only the middles are up or down;
 // the paddles carry no color (dwp #132).
 assert.deepEqual(
-  rows([5, 5, 5, 15, 15, 15, 5, 5, 5, 15, 15, 5, 5, 5]),
+  rows([5, 5, 5, 15, 15, 15, 5, 5, 5, 15, 15, 15, 5, 5, 5]),
   [['Paddle out', 'out'], ['Up', null], ['Down', null], ['Up', null], ['Paddle in', 'in']]
 );
 
 // Out and in, with the up between them.
-assert.deepEqual(rows([5, 5, 5, 15, 15, 5, 5, 5]), [
+assert.deepEqual(rows([5, 5, 5, 15, 15, 15, 5, 5, 5]), [
   ['Paddle out', 'out'], ['Up', null], ['Paddle in', 'in'],
 ]);
 
@@ -98,8 +98,8 @@ assert.deepEqual(rows([5, 5, 5]), [['Down', null]]);
 
 // Set off already foiling: the first stays Up, and a down at the end is
 // still paddling in.
-assert.deepEqual(rows([15, 15, 5, 5, 5]), [['Up', null], ['Paddle in', 'in']]);
-assert.deepEqual(rows([15, 15, 5, 5, 5, 15, 15]), [
+assert.deepEqual(rows([15, 15, 15, 5, 5, 5]), [['Up', null], ['Paddle in', 'in']]);
+assert.deepEqual(rows([15, 15, 15, 5, 5, 5, 15, 15, 15]), [
   ['Up', null], ['Down', null], ['Up', null],
 ]);
 
@@ -109,9 +109,21 @@ assert.deepEqual(rows([5, 5, 5, 15, 15, 5, 5, 15, 15, 5, 5, 5]), [
   ['Paddle out', 'out'], ['Up', null], ['Paddle in', 'in'],
 ]);
 
+// An up shorter than 15 s (here two points, 10 s apart) is no row of its
+// own: it folds into the downs around it.
+assert.deepEqual(rows([5, 5, 5, 15, 15, 15, 5, 5, 5, 15, 15, 5, 5, 5, 15, 15, 15, 5, 5, 5]), [
+  ['Paddle out', 'out'], ['Up', null], ['Down', null], ['Up', null], ['Paddle in', 'in'],
+]);
+// Even at the ends, where it joins the paddle out or in, and with no real
+// up at all, where the run is one Down.
+assert.deepEqual(rows([5, 5, 5, 15, 15, 5, 5, 5, 15, 15, 15, 5, 5, 5, 15, 5, 5, 5]), [
+  ['Paddle out', 'out'], ['Up', null], ['Paddle in', 'in'],
+]);
+assert.deepEqual(rows([5, 5, 5, 15, 15, 5, 5, 5]), [['Down', null]]);
+
 // Synthesized points say nothing about being on the foil.
 assert.deepEqual(
-  segmentStats(computeSegments(track([5, 5, 5, 15, 15, 5, 5, 5]).map((d, i) => (i === 4 ? {...d, synthetic: true, speed: null} : d))))
+  segmentStats(computeSegments(track([5, 5, 5, 15, 15, 15, 5, 5, 5]).map((d, i) => (i === 4 ? {...d, synthetic: true, speed: null} : d))))
     .map(s => s.label),
   ['Paddle out', 'Up', 'Paddle in']
 );

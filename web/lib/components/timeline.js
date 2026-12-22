@@ -72,11 +72,18 @@ export function computeSplits(data) {
 // coming off the foil.
 const BRIDGE_MS = 15000;
 
+// Ups shorter than this are folded into the downs around them: a few
+// seconds over the threshold is a pump that didn't take, not a segment
+// worth a row. The stored stats still count them toward distance on foil
+// (and, on a run with no longer up, Longest up); a paddle up needs 30 s.
+const MIN_UP_MS = 15000;
+
 // The run's up and down segments, by the same rule as the stored run stats
 // (db/run-stats.sql's fast islands), so the segment table agrees with
 // Longest up, paddle ups and distance on foil: points over
 // FOIL_THRESHOLD_KPH are up; slow stretches under BRIDGE_MS are bridged
-// into the up around them; and synthesized points, which have no speed,
+// into the up around them; ups shorter than MIN_UP_MS are folded into the
+// downs around them; and synthesized points, which have no speed,
 // are left out. Each segment is {start, end, onFoil, data}, start and end
 // its first and last point's ts.
 export function computeSegments(data) {
@@ -98,7 +105,16 @@ export function computeSegments(data) {
     if (last && last.onFoil === onFoil) last.data.push(...island.data);
     else segments.push({onFoil, data: [...island.data]});
   }
-  return segments.map(seg => ({
+  // Fold brief ups into the downs around them.
+  const kept = [];
+  for (const seg of segments) {
+    const span = +seg.data[seg.data.length - 1].ts - +seg.data[0].ts;
+    const onFoil = seg.onFoil && span >= MIN_UP_MS;
+    const last = kept[kept.length - 1];
+    if (last && last.onFoil === onFoil) last.data.push(...seg.data);
+    else kept.push({onFoil, data: [...seg.data]});
+  }
+  return kept.map(seg => ({
     start: seg.data[0].ts,
     end: seg.data[seg.data.length - 1].ts,
     onFoil: seg.onFoil,
