@@ -80,6 +80,10 @@ struct RunPageView: View {
                                 .font(.footnote)
                         }
                     }
+                    if show.foil, let segments = detail?.segments, !segments.isEmpty {
+                        Heading("Segments")
+                        SegmentList(segments: segments, scrub: $scrub)
+                    }
                     conditions(run)
                     rodeWith(run)
                 }
@@ -291,6 +295,53 @@ struct SpeedChart: View {
         guard p.count > n else { return p }
         let step = Double(p.count) / Double(n)
         return (0..<n).map { p[Int(Double($0) * step)] }
+    }
+}
+
+/// The run's foil segments, one compact row each like the site's segment
+/// table on a phone (segment-table.js): up green, down red, paddling out
+/// and in plain. A tap puts the readout at the segment's start.
+private struct SegmentList: View {
+    let segments: [RunDetail.Segment]
+    @Binding var scrub: Double?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { i, s in
+                if i > 0 { Divider() }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(s.label).fontWeight(.semibold).frame(minWidth: 84, alignment: .leading)
+                        Text(RunText.duration(s.duration)).fontWeight(.semibold)
+                        Spacer()
+                        Text(Self.meters(s.distance))
+                    }
+                    let detail = Self.detail(s)
+                    if !detail.isEmpty { Text(detail).font(.caption).opacity(0.7) }
+                }
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(Self.color(s))
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+                .onTapGesture { scrub = s.fromT }
+            }
+        }
+    }
+
+    static func color(_ s: RunDetail.Segment) -> Color {
+        s.paddle != nil ? .primary : s.up ? Color(red: 0.51, green: 0.78, blue: 0.52) : Color(red: 0.90, green: 0.45, blue: 0.45)
+    }
+
+    static func meters(_ m: Double) -> String {
+        m < 1000 ? String(format: "%.0f m", m) : String(format: "%.2f km", m / 1000)
+    }
+
+    static func detail(_ s: RunDetail.Segment) -> String {
+        var bits: [String] = []
+        if let l = s.landAvg { bits.append("land " + meters(l)) }
+        if let h = s.hrAvg { bits.append("HR \(Int(h.rounded()))") }
+        if let v = s.speedAvg { bits.append(RunText.pace(kmh: v) + "/km") }
+        return bits.joined(separator: " · ")
     }
 }
 

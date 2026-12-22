@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -363,6 +364,10 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                         Text(if (allSplits) "Fewer splits" else "All ${splits.size} splits")
                     }
                 }
+                if (show.foil) detail?.segments?.takeIf { it.isNotEmpty() }?.let { segments ->
+                    SectionHeading("Segments")
+                    SegmentList(segments) { scrub = it }
+                }
                 val wind = RunText.wind(run)
                 val buoy = st.buoys[run.id]
                 if (wind != null || buoy != null) {
@@ -477,6 +482,40 @@ private fun SpeedStrip(points: List<TrackPoint>, scrub: Double?, onScrub: (Doubl
         }
         drawPath(path, lineColor, style = Stroke(width = 3f))
         scrub?.let { drawLine(Color.White, Offset(x(it), 0f), Offset(x(it), h), strokeWidth = 2f) }
+    }
+}
+
+/**
+ * The run's foil segments, one compact row each like the site's segment
+ * table on a phone (segment-table.js): up green, down red, paddling out and
+ * in plain. A tap puts the readout at the segment's start.
+ */
+@Composable
+private fun SegmentList(segments: List<RunDetail.Segment>, onScrub: (Double) -> Unit) {
+    fun meters(m: Double) = if (m < 1000) String.format(Locale.US, "%.0f m", m) else String.format(Locale.US, "%.2f km", m / 1000)
+    Column {
+        segments.forEachIndexed { i, s ->
+            if (i > 0) HorizontalDivider(color = Card)
+            val color = when {
+                s.paddle != null -> Color.White
+                s.up -> Color(0xFF81C784)
+                else -> Color(0xFFE57373)
+            }
+            Column(Modifier.fillMaxWidth().clickable { onScrub(s.fromT) }.padding(vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(s.label, color = color, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.widthIn(min = 84.dp))
+                    Text(RunText.duration(s.duration), color = color, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Spacer(Modifier.weight(1f))
+                    Text(meters(s.distance), color = color, fontSize = 15.sp)
+                }
+                val detail = listOfNotNull(
+                    s.landAvg?.let { "land " + meters(it) },
+                    s.hrAvg?.let { "HR ${it.roundToInt()}" },
+                    s.speedAvg?.let { RunText.pace(it) + "/km" },
+                ).joinToString(" · ")
+                if (detail.isNotEmpty()) Text(detail, color = color.copy(alpha = 0.7f), fontSize = 12.sp)
+            }
+        }
     }
 }
 

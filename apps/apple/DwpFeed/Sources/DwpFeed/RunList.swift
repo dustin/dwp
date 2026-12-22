@@ -315,11 +315,15 @@ public struct RunDetail: Codable, Sendable, Equatable {
         public var speedMax: Double?
         public var bestKm: Double?
         public var hrAvg: Double?
+        /// "out" or "in" while paddling out or in, else nil.
+        public var paddle: String?
+        /// Meters from land, on average.
+        public var landAvg: Double?
 
         enum CodingKeys: String, CodingKey {
-            case label, up, duration, distance
+            case label, up, duration, distance, paddle
             case fromT = "from_tsi", toT = "to_tsi", speedAvg = "speed_avg", speedMax = "speed_max"
-            case bestKm = "best_km", hrAvg = "hr_avg"
+            case bestKm = "best_km", hrAvg = "hr_avg", landAvg = "land_avg"
         }
     }
 

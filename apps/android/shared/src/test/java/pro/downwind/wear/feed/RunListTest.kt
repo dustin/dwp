@@ -48,6 +48,8 @@ class RunListTest {
         assertEquals(5, d.zones!!.seconds.size)
         assertEquals(19, d.splits.size)
         assertEquals("Paddle out", d.segments.first().label)
+        assertEquals("out", d.segments.first().paddle)
+        assertEquals(228.0, d.segments.first().landAvg!!, 0.0)
         assertEquals(28.25, d.fastestKm!!.kmh, 0.01)
         assertEquals("🚀", d.callouts.first().icon)
     }

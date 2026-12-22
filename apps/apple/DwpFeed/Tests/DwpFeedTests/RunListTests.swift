@@ -41,6 +41,8 @@ final class RunListTests: XCTestCase {
         XCTAssertEqual(d.zones?.seconds.count, 5)
         XCTAssertEqual(d.splits.count, 19)
         XCTAssertEqual(d.segments.first?.label, "Paddle out")
+        XCTAssertEqual(d.segments.first?.paddle, "out")
+        XCTAssertEqual(d.segments.first?.landAvg, 228)
         XCTAssertEqual(d.fastestKm?.kmh ?? 0, 28.25, accuracy: 0.01)
         XCTAssertEqual(d.callouts.first?.icon, "🚀")
     }

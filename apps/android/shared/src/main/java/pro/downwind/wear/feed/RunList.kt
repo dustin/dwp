@@ -263,6 +263,10 @@ data class RunDetail(
         /** Minutes the segment's best km took. */
         @SerialName("best_km") val bestKm: Double? = null,
         @SerialName("hr_avg") val hrAvg: Double? = null,
+        /** "out" or "in" while paddling out or in, else null. */
+        val paddle: String? = null,
+        /** Meters from land, on average. */
+        @SerialName("land_avg") val landAvg: Double? = null,
     )
 
     @Serializable
