@@ -124,7 +124,7 @@ WHERE dwid IN (SELECT id FROM dwlist WHERE rider = getvariable('rider'))
 GROUP BY dwid
 HAVING min(ts) - INTERVAL '5 minutes' <= (SELECT end_ts FROM new_run_range)
    AND max(ts) + INTERVAL '5 minutes' >= (SELECT start_ts FROM new_run_range)
-   -- DWP_KEEP_EXISTING (db/import-waterspeed, which checks overlaps itself):
+   -- DWP_KEEP_EXISTING (for a bulk importer that checks overlaps itself):
    -- never replace anything. Two real sessions minutes apart (a SUP, then
    -- another board) are within the 5-minute buffer of each other.
    AND coalesce(getenv('DWP_KEEP_EXISTING'), '') = ''
