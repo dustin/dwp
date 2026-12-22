@@ -1001,7 +1001,7 @@ def list_bucket():
 RIDERS_CSV = "v5: the riders table, downwind runs count, max heart rate"
 # Like RIDERS_CSV for the rider lists (export-lists.sql): a new column sends
 # every rider's lists out again.
-LISTS_FORMAT = "v6: gear.csv"
+LISTS_FORMAT = "v7: runs.csv tail"
 # The activities table (db/schema.sql), published as runs/activities.csv.
 ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 

@@ -74,6 +74,7 @@ CREATE TABLE activity_kinds(
 INSERT OR IGNORE INTO gear_kinds (kind, "name") VALUES
   ('board', 'Board'),
   ('foil', 'Foil'),
+  ('tail', 'Tail'),
   ('wing', 'Wing'),
   ('parawing', 'Parawing'),
   ('kite', 'Kite');
@@ -90,19 +91,25 @@ INSERT OR IGNORE INTO activities (slug, "name", health) VALUES
 INSERT OR IGNORE INTO activity_kinds (activity, kind) VALUES
   ('sup_foil', 'board'),
   ('sup_foil', 'foil'),
+  ('sup_foil', 'tail'),
   ('prone', 'board'),
   ('prone', 'foil'),
+  ('prone', 'tail'),
   ('wing', 'board'),
   ('wing', 'foil'),
+  ('wing', 'tail'),
   ('wing', 'wing'),
   ('parawing', 'board'),
   ('parawing', 'foil'),
+  ('parawing', 'tail'),
   ('parawing', 'parawing'),
   ('kite', 'board'),
   ('kite', 'foil'),
+  ('kite', 'tail'),
   ('kite', 'kite'),
   ('foildrive', 'board'),
   ('foildrive', 'foil'),
+  ('foildrive', 'tail'),
   ('sup', 'board');
 
 -- A piece of gear a rider has (dwp #99): what it is, whose it is, and
@@ -167,14 +174,15 @@ CREATE TABLE dwlist(
 
 -- start_pos/end_pos are null for a run that didn't start or end near a
 -- known beach (run-stats.sql), so its beach names and region are null.
--- board and foil are the run's gear (dwp #99): the name of its board and
--- of its foil, null for a run that took neither. Each join is one row per
+-- board, foil and tail are the run's gear (dwp #99, #140): the name of its
+-- board, of its foil and of its foil's tail (stabilizer), null for a run
+-- that took none. Each join is one row per
 -- run at most (run_gear holds every kind's link, so the kind filter goes
 -- in the join itself, not after it -- joining run_gear twice would
 -- cross-product the run's board and foil links).
 create or replace view dwlist_resolved as
 select d.*, bs.name as start_beach, be.name as end_beach, bs.region as region,
-       gb.name as board, gf.name as foil
+       gb.name as board, gf.name as foil, gt.name as tail
 from dwlist d
 left join beaches bs on bs.id = start_pos
 left join beaches be on be.id = end_pos
@@ -186,6 +194,10 @@ left join (select rg.dwid, g."name" from run_gear rg join gear g on g.id = rg.ge
            where g.kind = 'foil'
            qualify row_number() over (partition by rg.dwid order by g.id) = 1) gf
        on gf.dwid = d.id
+left join (select rg.dwid, g."name" from run_gear rg join gear g on g.id = rg.gear_id
+           where g.kind = 'tail'
+           qualify row_number() over (partition by rg.dwid order by g.id) = 1) gt
+       on gt.dwid = d.id
 order by date, time;
 
 -- A run's trim: only its trackpoints from start_ts to end_ts count toward

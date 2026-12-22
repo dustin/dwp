@@ -119,7 +119,7 @@ site) first to work on another one.
 | `!foil 585` | Change your latest run's foil |
 | `!foil <run link> 585` | Change that run's foil |
 | `!board gator` | Change your latest run's board (`new <full name>` for a new one) |
-| `!gear wing my wing` | Change your latest run's gear of any kind (foil, board, wing, parawing, kite — `!foil`/`!board` are shortcuts) |
+| `!gear wing my wing` | Change your latest run's gear of any kind (foil, tail, board, wing, parawing, kite — `!foil`/`!board` are shortcuts) |
 | `!activity wing` | Change your latest run's activity (an activities slug; a wing downwinder is `wing` with downwind yes) |
 | `!downwind no` | Say your latest run wasn't a downwinder: the site lists it, but nothing counts it |
 | `!glitch` | Drop your latest run's top speed as a GPS glitch; again drops the next highest |

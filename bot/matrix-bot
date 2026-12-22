@@ -45,8 +45,8 @@ from the room each time) can act for any rider and publish:
     the same for the board, matched the same way. A .gpx caption can
     name the board after the foil: "585 board gator" (or just
     "board gator", for the foil from that beach). "!gear <kind> <name>"
-    is the general form (dwp #99): any gear_kinds kind -- foil, board,
-    wing, parawing, kite -- so "!gear wing my wing"; !foil and !board
+    is the general form (dwp #99): any gear_kinds kind -- foil, tail,
+    board, wing, parawing, kite -- so "!gear tail 400p"; !foil and !board
     are shortcuts for two of them.
   * "!activity wing" records the activity on the sender's latest run (an
     activities table slug: sup_foil, prone, wing, parawing, kite,

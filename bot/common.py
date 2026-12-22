@@ -73,7 +73,7 @@ def latest(rider, dwid=None, downwind=False):
         f"rider = '{rider}'" + (" and downwind" if downwind else "")
         + " order by ts desc limit 1")
     rows = query(
-        "select id::varchar as id, ts, start_beach, end_beach, foil, board, distance_km, "
+        "select id::varchar as id, ts, start_beach, end_beach, foil, tail, board, distance_km, "
         "duration_sec, distance_on_foil, duration_on_foil, avg_foiling_hr, min_foiling_hr, "
         "max_speed_1k, longest_segment_distance, activity, downwind, "
         "(select a.\"name\" from activities a where a.slug = d.activity) as activity_name, "
@@ -125,7 +125,7 @@ def summary(r, rider):
         frac = r["longest_segment_distance"] / foil_m
         lines.append("★ dry!" if frac > DRY_LIMIT
                      else f"💦 not dry: longest flight {frac:.0%} of foiling")
-    gear = " · ".join(r[k] for k in ("foil", "board") if r.get(k))
+    gear = " · ".join(r[k] for k in ("foil", "tail", "board") if r.get(k))
     if gear:
         lines.append(f"🪽 {gear}")
     url = f"https://{rider}.downwind.pro/run.html?id={r['id']}"

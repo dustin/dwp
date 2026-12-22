@@ -57,7 +57,7 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
 
 <div>
     ${fmt.date(runMeta.ts)} at ${fmt.time(runMeta.ts)}
-    ${runMeta.foil ? `on the ${runMeta.foil}` : runMeta.board ? `on the ${runMeta.board}` : ""}
+    ${runMeta.foil ? `on the ${runMeta.foil}${runMeta.tail ? ` with the ${runMeta.tail}${/tail|stab/i.test(runMeta.tail) ? "" : " tail"}` : ""}` : runMeta.board ? `on the ${runMeta.board}` : ""}
     · ${html`<a href="track.html?id=${runMeta.id}">Open map</a>`}
     ${rodeWith ? html`· <a href="together.html?id=${runMeta.id}">Compare with ${rodeWith.map(t => t.other_rider[0].toUpperCase() + t.other_rider.slice(1)).join(", ")}</a>` : ""}
 </div>

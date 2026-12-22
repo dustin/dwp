@@ -31,12 +31,12 @@ public struct Activity: Codable, Sendable, Equatable, Hashable, Identifiable {
 
     /// db/schema.sql's seed rows, until activities.csv has been fetched.
     public static let builtIn: [Activity] = [
-        Activity(slug: "sup_foil", name: "SUP foil", health: "paddle", kinds: ["board", "foil"]),
-        Activity(slug: "prone", name: "Prone paddle", health: "paddle", kinds: ["board", "foil"]),
-        Activity(slug: "wing", name: "Wing", health: "sail", kinds: ["board", "foil", "wing"]),
-        Activity(slug: "parawing", name: "Parawing", health: "sail", kinds: ["board", "foil", "parawing"]),
-        Activity(slug: "kite", name: "Kite", health: "water", kinds: ["board", "foil", "kite"]),
-        Activity(slug: "foildrive", name: "Foil drive", health: "paddle", kinds: ["board", "foil"]),
+        Activity(slug: "sup_foil", name: "SUP foil", health: "paddle", kinds: ["board", "foil", "tail"]),
+        Activity(slug: "prone", name: "Prone paddle", health: "paddle", kinds: ["board", "foil", "tail"]),
+        Activity(slug: "wing", name: "Wing", health: "sail", kinds: ["board", "foil", "tail", "wing"]),
+        Activity(slug: "parawing", name: "Parawing", health: "sail", kinds: ["board", "foil", "tail", "parawing"]),
+        Activity(slug: "kite", name: "Kite", health: "water", kinds: ["board", "foil", "tail", "kite"]),
+        Activity(slug: "foildrive", name: "Foil drive", health: "paddle", kinds: ["board", "foil", "tail"]),
         Activity(slug: "sup", name: "SUP", health: "paddle", kinds: ["board"]),
     ]
 
@@ -69,9 +69,9 @@ public struct Activity: Codable, Sendable, Equatable, Hashable, Identifiable {
     }
 
     /// Its gear kinds in the order the start screen shows them: what's
-    /// special to it (wing, kite, ...) first, then foil, then board.
+    /// special to it (wing, kite, ...) first, then foil, its tail, then board.
     public var shownKinds: [String] {
-        let rank = ["foil": 1, "board": 2]
+        let rank = ["foil": 1, "tail": 2, "board": 3]
         return kinds.sorted { (rank[$0] ?? 0, $0) < (rank[$1] ?? 0, $1) }
     }
 }

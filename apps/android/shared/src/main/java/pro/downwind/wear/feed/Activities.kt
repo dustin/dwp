@@ -20,22 +20,22 @@ data class Activity(
     /** The gear kinds it takes, e.g. ["board", "foil", "wing"]. */
     val kinds: List<String> = emptyList(),
 ) {
-    /** Its gear kinds in the order the start screen shows them: what's special to it first, then foil, then board. */
+    /** Its gear kinds in the order the start screen shows them: what's special to it first, then foil, its tail, then board. */
     val shownKinds: List<String>
         get() = kinds.sortedWith(compareBy<String>({ RANK[it] ?: 0 }, { it }))
 
     companion object {
         const val DEFAULT = "sup_foil"
-        private val RANK = mapOf("foil" to 1, "board" to 2)
+        private val RANK = mapOf("foil" to 1, "tail" to 2, "board" to 3)
 
         /** db/schema.sql's seed rows, until activities.csv has been fetched. */
         val builtIn = listOf(
-            Activity("sup_foil", "SUP foil", "paddle", listOf("board", "foil")),
-            Activity("prone", "Prone paddle", "paddle", listOf("board", "foil")),
-            Activity("wing", "Wing", "sail", listOf("board", "foil", "wing")),
-            Activity("parawing", "Parawing", "sail", listOf("board", "foil", "parawing")),
-            Activity("kite", "Kite", "water", listOf("board", "foil", "kite")),
-            Activity("foildrive", "Foil drive", "paddle", listOf("board", "foil")),
+            Activity("sup_foil", "SUP foil", "paddle", listOf("board", "foil", "tail")),
+            Activity("prone", "Prone paddle", "paddle", listOf("board", "foil", "tail")),
+            Activity("wing", "Wing", "sail", listOf("board", "foil", "tail", "wing")),
+            Activity("parawing", "Parawing", "sail", listOf("board", "foil", "tail", "parawing")),
+            Activity("kite", "Kite", "water", listOf("board", "foil", "tail", "kite")),
+            Activity("foildrive", "Foil drive", "paddle", listOf("board", "foil", "tail")),
             Activity("sup", "SUP", "paddle", listOf("board")),
         )
 
