@@ -8,7 +8,8 @@
 -- No spatial: distances are dwp_haversine below, the formula DuckDB
 -- spatial's ST_Distance_Sphere uses (db/nearest_land.py haversine), and the
 -- beach shapes come in as plain edges (beach_edges, which the caller makes
--- with dwp_publish.beach_edges_sql).
+-- with dwp_publish.beach_edges_sql), as do the beaches' timing lines
+-- (course_edges, dwp_publish.course_edges_sql).
 
 -- The runs as a constant list: a filter on it reaches below run_points'
 -- (and the views') windows, so they only see these runs' points. Joining
@@ -126,6 +127,78 @@ FROM   (
 WHERE l.id = x.dwid;
 
 DROP TABLE restat_ends;
+
+-- Course time (#138): from the start beach's start line to the end beach's
+-- finish line (beach_lines; course_edges, which the caller makes with
+-- dwp_publish.course_edges_sql, holds their edges in (lat, lon)). Each
+-- crossing is where a step between two trackpoints crosses a line edge,
+-- its time and distance interpolated along the step. The finish is the
+-- first finish crossing that comes after a start crossing; the start is
+-- the last start crossing before it, so paddling out past the start line
+-- and coming back to it doesn't count. Either direction across a line
+-- counts. Lines and track are plain (lat, lon): whether and where along a
+-- step two segments cross doesn't change under the stretch between degrees
+-- and meters. Synthesized points (synth_points) aren't timed.
+UPDATE dwlist AS l
+SET    course_start = NULL, course_end = NULL, course_sec = NULL, course_distance = NULL
+WHERE  list_contains(getvariable('restat_ids'), l.id);
+
+UPDATE dwlist AS l
+SET    course_start = to_timestamp(x.s_t),
+       course_end = to_timestamp(x.f_t),
+       course_sec = x.f_t - x.s_t,
+       course_distance = x.f_d - x.s_d
+FROM (
+  WITH runs AS (
+    SELECT id AS dwid, start_pos, end_pos FROM dwlist
+    WHERE list_contains(getvariable('restat_ids'), id)
+      AND start_pos IN (SELECT beach FROM course_edges WHERE kind = 'start')
+      AND end_pos IN (SELECT beach FROM course_edges WHERE kind = 'finish')
+  ), steps AS (
+    SELECT p.dwid,
+           lag(p.tsi) OVER w AS t0, p.tsi AS t1,
+           lag(p.distance) OVER w AS d0, p.distance AS d1,
+           lag(p.lat) OVER w AS px, lag(p.lon) OVER w AS py, p.lat AS qx, p.lon AS qy
+    FROM restat_points p
+    WHERE NOT p.synthetic AND p.lat IS NOT NULL AND p.lon IS NOT NULL
+      AND p.dwid IN (SELECT dwid FROM runs)
+    WINDOW w AS (PARTITION BY p.dwid ORDER BY p.ts)
+  ), pairs AS (
+    -- step p -> q (r = q - p) against line edge a -> b (s = b - a), w = a - p
+    SELECT st.dwid, e.kind, st.t0, st.t1, st.d0, st.d1,
+           st.qx - st.px AS rx, st.qy - st.py AS ry,
+           e.bx - e.ax AS sx, e.by - e.ay AS sy,
+           e.ax - st.px AS wx, e.ay - st.py AS wy
+    FROM steps st
+    JOIN runs r USING (dwid)
+    JOIN course_edges e
+      ON (e.kind = 'start' AND e.beach = r.start_pos) OR (e.kind = 'finish' AND e.beach = r.end_pos)
+    WHERE st.px IS NOT NULL
+      AND greatest(st.px, st.qx) >= least(e.ax, e.bx) AND least(st.px, st.qx) <= greatest(e.ax, e.bx)
+      AND greatest(st.py, st.qy) >= least(e.ay, e.by) AND least(st.py, st.qy) <= greatest(e.ay, e.by)
+  ), solved AS (
+    -- p + t r = a + u s: t along the step, u along the edge
+    SELECT *, (wx * sy - wy * sx) / den AS t, (wx * ry - wy * rx) / den AS u
+    FROM (SELECT *, rx * sy - ry * sx AS den FROM pairs)
+    WHERE den <> 0
+  ), hits AS (
+    -- t > 0: a crossing right on a trackpoint counts once, for the step ending there
+    SELECT dwid, kind, t0 + t * (t1 - t0) AS ct, d0 + t * (d1 - d0) AS cd
+    FROM solved
+    WHERE t > 0 AND t <= 1 AND u >= 0 AND u <= 1
+  ), timed AS (
+    SELECT f.dwid, f.ct AS f_t, f.cd AS f_d,
+           arg_max({'t': s.ct, 'd': s.cd}, s.ct) AS s
+    FROM hits f
+    JOIN hits s ON s.dwid = f.dwid AND s.kind = 'start' AND s.ct < f.ct
+    WHERE f.kind = 'finish'
+    GROUP BY f.dwid, f.ct, f.cd
+  )
+  SELECT dwid, arg_min(s.t, f_t) AS s_t, arg_min(s.d, f_t) AS s_d, min(f_t) AS f_t, arg_min(f_d, f_t) AS f_d
+  FROM timed
+  GROUP BY dwid
+) x
+WHERE l.id = x.dwid;
 
 -- heart rates, without stale readings (schema.sql)
 UPDATE dwlist AS l
@@ -313,4 +386,5 @@ DROP TABLE fast_islands_merged;
 DROP TABLE restat_points;
 DROP TABLE restat;
 DROP TABLE beach_edges;
+DROP TABLE course_edges;
 RESET VARIABLE restat_ids;

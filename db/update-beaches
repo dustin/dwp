@@ -31,6 +31,12 @@ Placemarks can be points, lines, polygons or multi-geometries; coordinates
 are stored lon/lat as the KML has them. One transaction. It never creates
 or changes tables: beaches must already exist (schema.sql).
 
+Timing lines (#138) are placemarks named "start: <beach>, ..." or
+"finish: <beach>, ..." (or "start, finish: ..."), which must be lines; they
+aren't beaches. beach_lines is made to match them in the same transaction:
+one row per beach and kind, the beaches named in the KML or kept. Run
+./restat afterwards for course times on old runs (it says which).
+
 Then every run with a track gets its start and end beach again, the
 nearest beach to its first and last point as import.sql picks them, so a
 new or reshaped beach relabels old runs too. The runs that change are
@@ -48,7 +54,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dwp_publish import duckdb, sql_str, temp_table, PublishError  # noqa: E402
-from kml import beaches  # noqa: E402
+from kml import placemarks_all, split  # noqa: E402
 
 
 def plan(marks, region, relabel):
@@ -162,6 +168,56 @@ def relabels(kml, kept):
         order by l.date, l.time;""", json_out=True)
 
 
+def plan_lines(lns, marks, kept):
+    """What makes beach_lines match the KML's timing lines: (has_table,
+    rows, diffs). rows are (beach name, kind, line name, wkt); diffs are
+    (op, beach, kind, line name) with op +, ~ or -."""
+    names = {n for n, _, _ in marks} | set(kept)
+    rows, seen = [], {}
+    for name, kinds, beaches, w in lns:
+        for b in beaches:
+            if b not in names:
+                raise PublishError(f"{name}: no beach named {b}")
+            for k in kinds:
+                if (b, k) in seen:
+                    raise PublishError(f"{b} has two {k} lines: {seen[(b, k)]} and {name}")
+                seen[(b, k)] = name
+                rows.append((b, k, name, w))
+    has_table = bool(duckdb(
+        "select 1 as x from information_schema.tables "
+        "where table_catalog = 'dwp' and table_name = 'beach_lines';", json_out=True))
+    if not has_table:
+        if rows:
+            raise PublishError("the KML has timing lines but the database has no beach_lines "
+                               "table (run migrate-courses.sql)")
+        return False, rows, []
+    old = {(r["beach"], r["kind"]): r for r in duckdb(
+        """load spatial;
+        select b.name as beach, l.kind, l.name, ST_AsText(l.geom) as g
+        from beach_lines l join beaches b on b.id = l.beach;""", json_out=True) or []}
+    new = {}
+    if rows:
+        shapes = duckdb("load spatial;\n" + temp_table(
+            "kml_lines", [("i", "INTEGER"), ("wkt", "VARCHAR")], [(i, r[3]) for i, r in enumerate(rows)])
+            + "\nselect i, ST_AsText(ST_GeomFromText(wkt)) as g from kml_lines;", json_out=True)
+        by_i = {s["i"]: s["g"] for s in shapes}
+        new = {(b, k): dict(name=n, g=by_i[i]) for i, (b, k, n, _) in enumerate(rows)}
+    diffs = []
+    for key, n in new.items():
+        o = old.get(key)
+        if o is None:
+            diffs.append(("+", *key, n["name"]))
+        elif o["name"] != n["name"] or same_shape_key(o["g"]) != same_shape_key(n["g"]):
+            diffs.append(("~", *key, n["name"]))
+    diffs += [("-", *key, o["name"]) for key, o in old.items() if key not in new]
+    return True, rows, sorted(diffs, key=lambda d: (d[1], d[2]))
+
+
+def show_lines(diffs):
+    for op, beach, kind, name in diffs:
+        print(f"{op} {kind} line for {beach} ({name})")
+
+
 def show(has_region, adds, changes, deletes, kept, runs):
     def reg(r):
         return f" [{r or 'no region'}]" if has_region else ""
@@ -186,7 +242,7 @@ def show(has_region, adds, changes, deletes, kept, runs):
         print(f"{len(runs)} run(s) relabeled")
 
 
-def apply(has_region, adds, changes, deletes, runs):
+def apply(has_region, adds, changes, deletes, runs, lines=None):
     # The changes go in the SQL as rows, like kml_table().
     rows = ([("add", None, a["name"], a["g"], a["region"]) for a in adds]
             + [("change", c["id"], c["name"], c["g"], c["region"]) for c in changes]
@@ -210,8 +266,37 @@ def apply(has_region, adds, changes, deletes, runs):
         insert into beaches by name
         select uuid() as id, name, ST_GeomFromText(wkt) as geom{region}
         from {src} where op = 'add';
-        delete from beaches where id in (select id::uuid from {src} where op = 'delete');{relabel}
+        delete from beaches where id in (select id::uuid from {src} where op = 'delete');{relabel}{lines_sql(lines)}
         commit;""")
+
+
+def lines_sql(lines):
+    """After the beaches change, in the same commit: beach_lines made to hold
+    exactly lines ((beach name, kind, line name, wkt)); nothing when None."""
+    if lines is None:
+        return ""
+    return "\n" + temp_table("line_ops", [(c, "VARCHAR") for c in ("beach", "kind", "name", "wkt")], lines) + """
+        delete from beach_lines;
+        insert into beach_lines by name
+        select b.id as beach, x.kind, x.name, ST_GeomFromText(x.wkt) as geom
+        from line_ops x join beaches b on b.name = x.beach;"""
+
+
+def retime(diffs, runs):
+    """What to run so old runs get their course times again: the runs from
+    or to a beach whose lines changed, and the relabeled ones."""
+    starts = [b for _, b, k, _ in diffs if k == "start"]
+    ends = [b for _, b, k, _ in diffs if k == "finish"]
+    if not (starts or ends or runs):
+        return
+    lst = lambda xs: ", ".join(sql_str(x) for x in xs) or "null"  # noqa: E731
+    n = duckdb(f"""select count(*) as n from dwlist l
+        where l.start_pos in (select id from beaches where name in ({lst(starts)}))
+           or l.end_pos in (select id from beaches where name in ({lst(ends)}));""",
+               json_out=True)[0]["n"]
+    if n or runs:
+        print(f"course times: {n} run(s) at beaches whose lines changed"
+              f"{f' and {len(runs)} relabeled' if runs else ''}; run ./restat to time them again")
 
 
 def main(argv=None):
@@ -227,20 +312,23 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     try:
-        marks = beaches(a.kml)
+        marks, lns = split(placemarks_all(a.kml))
     except ValueError as e:
         sys.exit(f"update-beaches: {e}")
     try:
         has_region, adds, changes, deletes, kept, runs = p = plan(marks, a.region, not a.no_relabel)
+        has_lines, line_rows, line_diffs = plan_lines(lns, marks, [k["name"] for k in kept])
         show(*p)
-        if a.dry_run or not (adds or changes or deletes or runs):
+        show_lines(line_diffs)
+        if a.dry_run or not (adds or changes or deletes or runs or line_diffs):
             return 0
         if not a.yes:
             if input("apply? [y/N] ").strip().lower() not in ("y", "yes"):
                 return 1
-        apply(has_region, adds, changes, deletes, runs)
+        apply(has_region, adds, changes, deletes, runs, line_rows if has_lines else None)
         print(f"{len(adds)} added, {len(changes)} changed, {len(deletes)} deleted, "
-              f"{len(runs)} run(s) relabeled")
+              f"{len(runs)} run(s) relabeled, {len(line_diffs)} line change(s)")
+        retime(line_diffs, runs)
     except PublishError as e:
         print(f"update-beaches: {e}", file=sys.stderr)
         return 1

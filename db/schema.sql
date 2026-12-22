@@ -28,6 +28,21 @@ CREATE TABLE beaches(
   region VARCHAR -- e.g. 'Kihei', 'Maui North Shore'
 );
 
+-- Timing lines on beaches (#138): a run from a beach with a start line to
+-- a beach with a finish line is timed from the one to the other
+-- (run-stats.sql, dwlist.course_*). They're lines in the beach sources,
+-- named like "start: Maliko" or "finish: Kahului Harbor, Ka'a" (one line
+-- can serve several beaches, or be both, "start, finish: X"); update-beaches
+-- keeps this table in step with them, one row per beach and kind. A beach
+-- has separate start and finish lines, so a run the other way along the
+-- same coast is timed on the other beaches' lines. geom is lon/lat.
+CREATE TABLE beach_lines(
+  beach UUID, -- beaches.id
+  kind VARCHAR, -- 'start' or 'finish'
+  "name" VARCHAR, -- the line's name in the source
+  geom GEOMETRY
+);
+
 -- What each rider takes part in on the site (published as
 -- runs/riders.csv). A rider without a row, or a null flag, is in: hub
 -- (listed on downwind.pro's pages), versus (versus.html), compare
@@ -180,7 +195,15 @@ CREATE TABLE dwlist(
   region text,
   distance_on_foil double,
   duration_on_foil double,
-  max_hr double -- only for runs entered by hand (import-manual.sql)
+  max_hr double, -- only for runs entered by hand (import-manual.sql)
+  -- The run's time on its course (#138): from its start beach's start line
+  -- to its end beach's finish line (beach_lines), crossing times
+  -- interpolated between trackpoints. Null when either beach has no line
+  -- or the run didn't cross them in order.
+  course_start timestamptz, -- the last start line crossing before course_end
+  course_end timestamptz, -- the first finish line crossing after a start crossing
+  course_sec double,
+  course_distance double -- meters along the track between the two
 );
 
 -- start_pos/end_pos are null for a run that didn't start or end near a

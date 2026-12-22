@@ -13,9 +13,14 @@ folders, so regions).
 
 import io
 import os
+import re
 import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
+
+# A timing line's name (#138): "start: Maliko", "finish: Kahului Harbor, Ka'a",
+# "start, finish: Kanaha". Any other placemark is a beach.
+LINE = re.compile(r"\s*(start|finish)(?:\s*,\s*(start|finish))?\s*:\s*(.*\S)\s*", re.IGNORECASE)
 
 SOURCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "beach-sources.txt")
 
@@ -95,8 +100,37 @@ def sources(path=SOURCES):
 
 
 def beaches(srcs=None):
-    """[(name, folder, wkt)] from every source (default: beach-sources.txt).
-    A name in two sources is an error naming both."""
+    """[(name, folder, wkt)] of the beaches in every source (default:
+    beach-sources.txt), leaving out the timing lines (lines()). A name in two
+    sources is an error naming both."""
+    return split(placemarks_all(srcs))[0]
+
+
+def lines(srcs=None):
+    """[(name, kinds, beach names, wkt)] of the timing lines (#138) in every
+    source: placemarks named like LINE, which must be lines. kinds is a
+    sorted tuple of 'start' and/or 'finish'."""
+    return split(placemarks_all(srcs))[1]
+
+
+def split(marks):
+    """(beaches, lines) from placemarks_all(): as beaches() and lines() give them."""
+    bs, ls = [], []
+    for name, folder, w in marks:
+        m = LINE.fullmatch(name)
+        if not m:
+            bs.append((name, folder, w))
+            continue
+        if not w.startswith("LINESTRING"):
+            raise ValueError(f"{name}: a timing line must be a line")
+        kinds = tuple(sorted({k.lower() for k in m.group(1, 2) if k}))
+        names = [b.strip() for b in m.group(3).split(",") if b.strip()]
+        ls.append((name, kinds, names, w))
+    return bs, ls
+
+
+def placemarks_all(srcs=None):
+    """[(name, folder, wkt)] of every placemark in every source."""
     out, seen = [], {}
     for src in srcs or sources():
         try:

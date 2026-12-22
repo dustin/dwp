@@ -1,4 +1,5 @@
-"""auto-trim.sql (#137) and restat --nearest-land (#128) against a scratch
+"""auto-trim.sql (#137), restat --nearest-land (#128) and course times
+(run-stats.sql, #138) against a scratch
 database made from schema.sql. Needs the duckdb CLI (2.0) on PATH, as
 db's nix shell has it; skipped without one.
 
@@ -10,6 +11,7 @@ import importlib.util
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -147,6 +149,85 @@ class NearestLandTest(DbTest):
         with self.assertRaisesRegex(RuntimeError, "trackpoints have no nearest land"):
             self.sql("begin;\n" + sql + "\ncommit;")
         self.assertEqual(self.trims()[A][2], "auto: on land")  # nothing changed
+
+
+def wkb(kind, pts):
+    """Little-endian WKB of a point (kind 1) or line (kind 2), pts (lon, lat)."""
+    head = b"\x01" + struct.pack("<I", kind)
+    if kind == 1:
+        return (head + struct.pack("<2d", *pts[0])).hex()
+    return (head + struct.pack("<I", len(pts)) + b"".join(struct.pack("<2d", *p) for p in pts)).hex()
+
+
+M, H = "00000000-0000-0000-0000-0000000000a1", "00000000-0000-0000-0000-0000000000a2"
+LAT = 20.95
+
+
+def line_at(lon):
+    """A line across the course (north-south) at lon."""
+    return wkb(2, [(lon, LAT - 0.02), (lon, LAT + 0.02)])
+
+
+class CourseTest(DbTest):
+    """Course times: M's start line at -156.38, H's finish line at -156.45."""
+
+    def stats(self, lines, *dwids):
+        beaches = [{"id": M, "wkb": wkb(1, [(-156.36, LAT)])}, {"id": H, "wkb": wkb(1, [(-156.47, LAT)])}]
+
+        def fake(sql, **kw):
+            return lines if "beach_lines" in sql else beaches
+        with mock.patch.object(dwp_publish, "duckdb", side_effect=fake):
+            sql = dwp_publish.run_stats_sql(list(dwids))
+        self.sql(sql)
+
+    def ride(self, dwid, lons, step=10):
+        self.sql(f"insert into dwlist (id, rider) values ('{dwid}', 'd');")
+        vals = ",\n".join(f"({T0 + i * step}, to_timestamp({T0 + i * step}), {LAT}, {lo}, 10, {i * 1000}, '{dwid}')"
+                          for i, lo in enumerate(lons))
+        self.sql(f"insert into dws (tsi, ts, lat, lon, speed, distance, dwid) values {vals};")
+
+    def course(self, dwid):
+        r = self.sql(f"select epoch(course_start) - {T0} as s, epoch(course_end) - {T0} as e, "
+                     f"course_sec, course_distance from dwlist where id = '{dwid}';")[0]
+        return r["s"], r["e"], r["course_sec"], r["course_distance"]
+
+    LINES = [{"beach": M, "kind": "start", "wkb": line_at(-156.38)},
+             {"beach": H, "kind": "finish", "wkb": line_at(-156.45)}]
+    # Out past the start line, back over it, then on to the finish:
+    # start line crossings at 15 s, 25 s (back) and 35 s; the finish at 105 s.
+    WEST = [-156.365, -156.375, -156.385, -156.375, -156.385] + [-156.395 - 0.01 * i for i in range(8)]
+
+    def test_times_from_the_last_start_crossing_to_the_finish(self):
+        self.ride(A, self.WEST)
+        self.stats(self.LINES, A)
+        s, e, sec, dist = self.course(A)
+        self.assertAlmostEqual(s, 35, places=3)
+        self.assertAlmostEqual(e, 105, places=3)
+        self.assertAlmostEqual(sec, 70, places=3)
+        self.assertAlmostEqual(dist, 7000, places=1)
+
+    def test_no_lines_no_time(self):
+        self.ride(A, self.WEST)
+        self.stats(self.LINES[:1], A)  # H has no finish line
+        self.assertEqual(self.course(A), (None, None, None, None))
+
+    def test_the_other_way_uses_the_other_beaches_lines(self):
+        self.ride(A, list(reversed(self.WEST)))  # H to M: H has no start line
+        self.stats(self.LINES, A)
+        self.assertEqual(self.course(A), (None, None, None, None))
+        lines = [{"beach": H, "kind": "start", "wkb": line_at(-156.45)},
+                 {"beach": M, "kind": "finish", "wkb": line_at(-156.38)}]
+        self.stats(lines, A)
+        s, e, sec, _ = self.course(A)
+        # backwards: over H's start line at 15 s, M's finish line at 85 s
+        self.assertAlmostEqual(s, 15, places=3)
+        self.assertAlmostEqual(e, 85, places=3)
+
+    def test_finish_before_any_start_doesnt_count(self):
+        # never crosses the start line
+        self.ride(A, [-156.39 - 0.01 * i for i in range(9)])
+        self.stats(self.LINES, A)
+        self.assertEqual(self.course(A), (None, None, None, None))
 
 
 if __name__ == "__main__":

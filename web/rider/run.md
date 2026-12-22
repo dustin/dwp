@@ -206,6 +206,11 @@ function formatIndividualSwells(ts) {
     <h2>Best km</h2>
     <span class="big">${known(runMeta.max_speed_1k, fmt.paceNoUnit)}</span>
   </div>
+  ${runMeta.course_sec != null ? html`<div class="card">
+    <h2>Course Time</h2>
+    <span class="big">${fmt.seconds(runMeta.course_sec)}</span>
+    <div style="color: var(--theme-foreground-muted); font-size: 0.85em">${runMeta.start_beach} start line to ${runMeta.end_beach} finish line, ${(runMeta.course_distance / 1000).toFixed(2)} km</div>
+  </div>` : ""}
   ${show.foil ? html`<div class="card">
     <h2>Longest Continuous Foiling Segment</h2>
     <span class="big">

@@ -620,7 +620,7 @@ def import_sql(env):
     # kite: dwp #100), from the GPX's dwp:run block.
     gear = [g for g in (recorder.run_info(gpx)[1] if gpx else []) if g[0] not in ("foil", "board")]
     sql = temp_table("extra_gear", [("kind", "VARCHAR"), ("name", "VARCHAR")], gear) + "\n" + sql
-    return beach_edges_sql() + "\n" + sql
+    return beach_edges_sql() + "\n" + course_edges_sql() + "\n" + sql
 
 
 BEACH_LAND = "runs/beach-land.json"
@@ -659,6 +659,24 @@ def beach_edges_sql():
     return temp_table("beach_edges", cols, rows)
 
 
+def course_edges_sql():
+    """Statements making temp table course_edges, which run-stats.sql times
+    runs' courses with (#138): every edge of every beach's start and finish
+    line (beach_lines), (lat, lon) like the trackpoints. Read as WKB, as
+    beach_edges_sql() reads the beaches."""
+    import nearest_land
+    rows = []
+    for b in duckdb("select beach::varchar as beach, kind, hex(geom::blob) as wkb from beach_lines "
+                    "where geom is not null and beach is not null;", json_out=True, what="beach lines") or []:
+        for gk, shape in nearest_land.wkb_parts(bytes.fromhex(b["wkb"])):
+            for line in (shape if gk == "polygon" else [shape]):
+                pts = [(lat, lon) for lon, lat in line]
+                rows += [(b["beach"], b["kind"], a[0], a[1], c[0], c[1]) for a, c in zip(pts, pts[1:])]
+    cols = [("beach", "UUID"), ("kind", "VARCHAR"),
+            ("ax", "DOUBLE"), ("ay", "DOUBLE"), ("bx", "DOUBLE"), ("by", "DOUBLE")]
+    return temp_table("course_edges", cols, rows)
+
+
 # The columns import.sql takes from gpx_filter.py's CSV.
 IMPORT_CSV_COLS = ["time_utc", "lat_filtered", "lon_filtered", "hr",
                    "speed_final_kmh", "distance_cumulative_m"]
@@ -669,7 +687,7 @@ def run_stats_sql(dwids, auto_trim=False):
     go inside a transaction on the database; with auto_trim, first trimming
     those with no trim yet where they start or end on land (auto-trim.sql)."""
     ids = ", ".join(f"({sql_str(d)}::uuid)" for d in dwids)
-    return (beach_edges_sql() + "\n"
+    return (beach_edges_sql() + "\n" + course_edges_sql() + "\n"
             f"create temp table restat as select * from (values {ids}) v(dwid);\n"
             + (read_sql("auto-trim.sql") + "\n" if auto_trim else "")
             + read_sql("run-stats.sql"))
@@ -1123,7 +1141,7 @@ def list_bucket():
 RIDERS_CSV = "v5: the riders table, downwind runs count, max heart rate"
 # Like RIDERS_CSV for the rider lists (export-lists.sql): a new column sends
 # every rider's lists out again.
-LISTS_FORMAT = "v7: runs.csv tail, gear.csv for"
+LISTS_FORMAT = "v8: runs.csv course times"
 # The activities table (db/schema.sql), published as runs/activities.csv.
 ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 # The phone apps' JSON (app-json.mjs): a run.json beside each track and a
