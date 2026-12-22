@@ -397,6 +397,9 @@ object Recorder {
             alt = if (l.hasAltitude()) l.altitude else null,
         )
         if (!f.valid) return
+        // A fix from before Start is the last one cached: it would show as a
+        // GPS gap at the start of the run.
+        if (f.t < (header?.started ?: 0.0)) return
         if (f.t <= (fixes.lastOrNull()?.t ?: 0.0)) return // replayed or out of order
         note { journal?.append(f) }
         fixes += f

@@ -85,7 +85,10 @@ const recorderGaps = (() => {
   let rows = [];
   try { rows = runMeta.recorder ? JSON.parse(runMeta.recorder) : []; } catch { rows = []; }
   const events = rows.filter(r => r.kind !== "gap");
-  return rows.filter(r => r.kind === "gap" && r.until != null).map(g => ({
+  // A gap that begins before Start was pressed runs from a stale cached fix
+  // (older apps kept it) to the first real one: not a gap in the run.
+  const started = d3.min(events.filter(e => e.kind === "start"), e => e.t) ?? -Infinity;
+  return rows.filter(r => r.kind === "gap" && r.until != null && r.t >= started).map(g => ({
     ...g, events: events.filter(e => e.t >= g.t - 60 && e.t <= g.until + 60)
   }));
 })();

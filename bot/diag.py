@@ -48,7 +48,10 @@ def diag(dwid):
     run = runs[0]
     gaps = query(f"select {clock('ts')} as a, {clock('nxt')} as b, epoch(nxt) - epoch(ts) as secs from "
                  f"(select ts, lead(ts) over (order by ts) as nxt from dws where dwid = '{dwid}') "
-                 f"where epoch(nxt) - epoch(ts) > 10 order by ts")
+                 f"where epoch(nxt) - epoch(ts) > 10 "
+                 # A gap from before Start is a stale cached fix, not a gap in the run.
+                 f"and ts >= coalesce((select min(ts) from run_recorder where dwid = '{dwid}' "
+                 f"and kind = 'start'), ts) order by ts")
     beats = {(r["a"], r["b"]): r["beats"] for r in query(
         f"select {clock('ts')} as a, {clock('until_ts')} as b, beats from run_recorder "
         f"where dwid = '{dwid}' and kind = 'gap'")}

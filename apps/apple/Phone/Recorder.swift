@@ -243,6 +243,9 @@ final class Recorder: NSObject, ObservableObject {
                     spd: loc.speed >= 0 ? loc.speed : nil, crs: loc.course >= 0 ? loc.course : nil,
                     alt: loc.verticalAccuracy >= 0 ? loc.altitude : nil)
         guard f.valid else { return }
+        // A fix from before Start is the last one cached (from the start screen): it would
+        // show as a GPS gap at the start of the run.
+        if let h = record?.header, f.t < h.started { return }
         if let last = lastFix, f.t <= last.t { return }  // replayed or out of order
         if problem?.hasPrefix("GPS ") == true { problem = nil }
         do { try journal?.append(f) } catch { problem = "Can't save points: \(error.localizedDescription). Still recording." }
