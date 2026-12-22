@@ -29,6 +29,7 @@ COASTLINE = "coastline.parquet"
 CELL = 0.01       # grid cell, degrees (about 1 km)
 MAX_RINGS = 150   # past ~150 km from any coast, fall back to scanning every edge
 FAR_CELL = 0.1    # far from every coast, points this close share one answer
+BLOCK = MAX_RINGS + 1  # grid cells per block side, for telling a point is far
 # A planar distance of p degrees is at least this many meters on the sphere
 # anywhere near Hawaii (cos 30N, with room to spare), for stopping the search.
 M_PER_DEG_MIN = 6371000.0 * math.pi / 180.0 * 0.86
@@ -143,11 +144,12 @@ class Coast:
                         self.rows.setdefault(j, []).append(k)
                         for i in range(i0, i1 + 1):
                             self.grid.setdefault((i, j), []).append(k)
-        cells = list(self.grid) or [(0, 0)]
-        self.imin = min(i for i, _ in cells) - MAX_RINGS
-        self.imax = max(i for i, _ in cells) + MAX_RINGS
-        self.jmin = min(j for _, j in cells) - MAX_RINGS
-        self.jmax = max(j for _, j in cells) + MAX_RINGS
+        # The grid's cells in blocks of MAX_RINGS + 1: any cell the ring
+        # search can reach from a point is in its block or a neighbouring
+        # one. Not one bounding box: with Hood River in the coastline that
+        # would hold the ocean and the West Coast between, where every
+        # point would search 150 rings for nothing.
+        self.blocks = {(i // BLOCK, j // BLOCK) for i, j in self.grid}
         self.far = {}      # (lat, lon) rounded to FAR_CELL -> nearest, far away
 
     def inside(self, x, y):
@@ -165,8 +167,9 @@ class Coast:
         if self.inside(x, y):
             return lat, lon
         ci, cj = int(x // CELL), int(y // CELL)
-        if not (self.imin <= ci <= self.imax and self.jmin <= cj <= self.jmax):
-            # Far from all of it (Hood River): no ring search, and one
+        bi, bj = ci // BLOCK, cj // BLOCK
+        if not any((bi + di, bj + dj) in self.blocks for di in (-1, 0, 1) for dj in (-1, 0, 1)):
+            # Far from all of it (the ring search would find nothing): no ring search, and one
             # full scan per FAR_CELL square. At that distance the
             # difference is a few metres in thousands of kilometres.
             key = (round(x / FAR_CELL), round(y / FAR_CELL))
