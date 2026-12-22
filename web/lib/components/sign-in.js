@@ -170,17 +170,23 @@ function readList(name) {
 const outbox = () => readList(OUTBOX);
 
 // Send each change still waiting, oldest first; a refusal drops it (and
-// says why through onRefused), anything else keeps it for next time.
+// says why through its onRefused), anything else keeps it for next time.
+// Changes queued while a flush runs go out in the same flush.
 let flushing = null;
+const refusedBy = new Map(); // item id -> onRefused, for this page's sends
 export function flush(onRefused = () => {}) {
   flushing ??= (async () => {
-    for (const item of outbox()) {
+    const tried = new Set();
+    let item;
+    while ((item = outbox().find(i => !tried.has(i.id)))) {
+      tried.add(item.id);
       try {
         await call(item.route, item.fields);
       } catch (e) {
         if (!(e instanceof Refused)) break;
-        onRefused(item, e.message);
+        (refusedBy.get(item.id) ?? onRefused)(item, e.message);
       }
+      refusedBy.delete(item.id);
       localStorage.setItem(OUTBOX, JSON.stringify(outbox().filter(i => i.id !== item.id)));
     }
   })().finally(() => { flushing = null; });
@@ -191,7 +197,8 @@ export function flush(onRefused = () => {}) {
 export function send(route, fields, onRefused) {
   const item = { id: crypto.randomUUID(), route, fields, at: Date.now() };
   localStorage.setItem(OUTBOX, JSON.stringify([...outbox(), item]));
-  return flush(onRefused);
+  if (onRefused) refusedBy.set(item.id, onRefused);
+  return flush();
 }
 
 // --- A run's gear ------------------------------------------------------
