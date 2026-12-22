@@ -159,6 +159,7 @@ export function compareTrackViewer(
   // A single wind covering several tracks is the together page's shared day
   // -- every rider gets it, the same way its one rose is labeled once.
   const shared = winds.length === 1 ? winds[0] : null;
+  const sharedClockWind = !!shared && sameClock;
   const windNow = metas.map((_, i) => windSampler(winds[i]?.length ? winds[i] : shared ?? []));
   const chart = anyChart ? compareStrip(tracks, { onSelect: elapsed => select(elapsed), colors }) : null;
   // Fine steps beside the strip, which is too coarse on a phone: a tap is
@@ -274,7 +275,9 @@ export function compareTrackViewer(
       // The wind at this rider's own moment (dwp #115), ≈ when interpolated.
       // d.ts rather than the scrubbed clock: it's this run's timestamp. On
       // the together page the one shared wind covers every rider's window.
-      const w = windNow[i]?.(d.ts);
+      // One shared wind on one clock is the same for everyone, so it goes
+      // on the time line below instead of on each rider's line.
+      const w = sharedClockWind ? null : windNow[i]?.(d.ts);
       const windText = w && fmt.windShort(w.wavg, w.wgust, w.wdir);
       return html`<span style=${`color: ${colors[i]}`}>${who}<b>${d.speed == null ? '–' : d.speed.toFixed(1)}</b> km/h
         · <b>${d.hr ?? '–'}</b> bpm · <b>${(d.distance / 1000).toFixed(2)}</b> km${done}${
@@ -283,9 +286,15 @@ export function compareTrackViewer(
     });
     readout.replaceChildren(...lines.filter(Boolean));
     drawGap(elapsed);
-    details.textContent = sameClock
-      ? `${fmt.time(new Date(t0 * 1000 + elapsed))} · ${fmt.seconds(elapsed / 1000)} since the first start`
-      : `${fmt.seconds(elapsed / 1000)} elapsed`;
+    const clock = new Date(t0 * 1000 + elapsed);
+    const sw = sharedClockWind ? windNow[0]?.(clock) : null;
+    const swText = sw && fmt.windShort(sw.wavg, sw.wgust, sw.wdir);
+    details.replaceChildren(
+      sameClock
+        ? `${fmt.time(clock)} · ${fmt.seconds(elapsed / 1000)} since the first start`
+        : `${fmt.seconds(elapsed / 1000)} elapsed`,
+      swText ? html`<span class="track-readout-wind"> · ${sw.approx ? '≈' : ''}${swText}</span>` : ''
+    );
   }
 
   // On the together map, how far (straight line) each rider is from the
