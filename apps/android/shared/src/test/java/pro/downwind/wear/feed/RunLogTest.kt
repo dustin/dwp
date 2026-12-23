@@ -121,7 +121,7 @@ class RunLogTest {
             """"unknown":{"going":[{"at":"10:45","n":1}],"went":0,"didntGo":0,"rated":null}}"""
         val r = runJson.decodeFromString(RunCount.serializer(), json)
         assertEquals("going 10:45", r.unknown?.summary)
-        assertEquals("10:00 · going 10:30 ×2 · went 1 · unknown: going 10:45", r.line())
+        assertEquals("10:00 · 3 going · went 1", r.line())
         val old = """{"run":"2026-12-01/kihei/10","hour":10,"going":[],"went":0,"didntGo":0,"rated":null}"""
         assertNull(runJson.decodeFromString(RunCount.serializer(), old).unknown)
     }
@@ -129,7 +129,21 @@ class RunLogTest {
     @Test
     fun runCountLine() {
         val r = RunCount(run, 10, listOf(GoingAt("10:30", 2), GoingAt("11:00", 1)), went = 1, rated = Rated(2, 7.5))
-        assertEquals("10:00 · going 10:30 ×2, 11:00 · went 1 · 7.5/10 (2)", r.line())
+        assertEquals("10:00 · 3 going · went 1 · 7.5/10", r.line())
+    }
+
+    @Test
+    fun runCountCrews() {
+        val json = """{"run":"2026-12-01/kihei/10","hour":10,"going":[{"at":"10:30","n":2},{"at":"10:45","n":1}],"went":1,"didntGo":0,""" +
+            """"rated":{"n":1,"avg":8},"who":{"going":["apphia","jeff","walter"],"went":["walter"]},""" +
+            """"unknown":{"going":[{"at":"10:30","n":2}],"went":2,"didntGo":0,"rated":{"n":2,"avg":7}}}"""
+        val r = runJson.decodeFromString(RunCount.serializer(), json)
+        assertEquals(
+            listOf(RunPart("10:00 · "), RunPart("A W", true), RunPart(" +3 going · went "), RunPart("W", true), RunPart(" +2 · 7.3/10")),
+            r.parts(setOf("walter", "apphia")),
+        )
+        assertEquals("10:00 · 5 going · went 3 · 7.3/10", r.line())
+        assertEquals(listOf("Ma", "Mi", "W"), RunPart.initials(listOf("mariegrace", "mike", "walter")))
     }
 
     @Test

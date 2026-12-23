@@ -31,7 +31,7 @@ Rules that hold everywhere:
 |-------|---------|
 | `GET /public/live?riders=a,b&after=T` | `{now, seq, riders: [...], escorts: [...]}`: each rider's latest session that is live or finished within `FINISH_SHOWN`, its points after `T` (0: whole trail, thinned), gear, destination, ETA, latest message, `state` live/ended/quiet, `replay`, `alive` {t, hr} when the app has spoken since its last point (recording, GPS out) |
 | `GET /public/live/stream?riders=a,b` | Server-Sent Events: the snapshot above, then each batch's new points as they land, and the state every `PING` s. Closes after `STREAM_FOR`; `EventSource` reconnects |
-| `GET /public/runs` | `{day, spots: {kihei: {runs: [...]}, maliko: ...}}`: today's (HST) runs as everyone sees them, per start hour: `going: [{at, n}]`, `went`, `didntGo`, `rated: {n, avg}`, and the same for devices nobody has linked as `unknown`. Hidden devices are left out; a rider's devices count once. live-wind puts these in the watch files |
+| `GET /public/runs` | `{day, spots: {kihei: {runs: [...]}, maliko: ...}}`: today's (HST) runs as everyone sees them, per start hour: `going: [{at, n}]`, `went`, `didntGo`, `rated: {n, avg}`, `who: {going: [rider], went: [rider]}` (linked riders by name, so the apps can pick out their crews, #95), and the same counts for devices nobody has linked as `unknown` (never named). Hidden devices are left out; a rider's devices count once. live-wind puts these in the watch files |
 | `GET /public/health` | `{ok: true}` for the probe |
 
 Rider and escort shapes are in `api/src/API/Live.hs` and `api/src/Live/Feed.hs`.

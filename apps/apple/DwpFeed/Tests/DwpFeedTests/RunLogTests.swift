@@ -62,6 +62,18 @@ final class RunLogTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(RunCount.self, from: Data(old.utf8)).unknown)
     }
 
+    func testRunCountCrews() throws {
+        let json = #"{"run":"2026-12-01/kihei/10","hour":10,"going":[{"at":"10:30","n":2},{"at":"10:45","n":1}],"went":1,"didntGo":0,"rated":{"n":1,"avg":8},"who":{"going":["apphia","jeff","walter"],"went":["walter"]},"unknown":{"going":[{"at":"10:30","n":2}],"went":2,"didntGo":0,"rated":{"n":2,"avg":7}}}"#
+        let r = try JSONDecoder().decode(RunCount.self, from: Data(json.utf8))
+        XCTAssertEqual(r.parts(crew: ["walter", "apphia"]), [
+            RunPart("10:00 · "), RunPart("A W", crew: true), RunPart(" +3 going · went "),
+            RunPart("W", crew: true), RunPart(" +2 · 7.3/10")])
+        XCTAssertEqual(r.parts(crew: []), [RunPart("10:00 · 5 going · went 3 · 7.3/10")])
+        let old = #"{"run":"2026-12-01/kihei/14","hour":14,"going":[{"at":"14:15","n":1}],"went":0,"didntGo":0,"rated":null}"#
+        XCTAssertEqual(try JSONDecoder().decode(RunCount.self, from: Data(old.utf8)).parts(crew: ["walter"]), [RunPart("14:00 · 1 going")])
+        XCTAssertEqual(RunPart.initials(["mariegrace", "mike", "walter"]), ["Ma", "Mi", "W"])
+    }
+
     func testVouch() {
         var log = RunLog()
         XCTAssertNil(log.devices)

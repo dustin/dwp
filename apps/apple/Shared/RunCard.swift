@@ -7,6 +7,7 @@ import SwiftUI
 /// show at once; the counts come back with the next feed.
 struct RunCard: View {
     @EnvironmentObject var runs: Runs
+    @ObservedObject private var alerts = LiveAlerts.shared
     let spot: Spot
     let counts: Counts?
     /// Where the time picker starts for a new run: the pick's window, say.
@@ -34,7 +35,7 @@ struct RunCard: View {
             if crowd.isEmpty {
                 Text("Nobody's said yet").font(.footnote).foregroundStyle(.secondary)
             }
-            ForEach(crowd) { r in Text(Self.line(r)).font(.footnote) }
+            ForEach(crowd) { r in Text(Self.line(r, crew: alerts.crewRiders)).font(.footnote) }
             ForEach(mine) { m in MyRunRow(run: m, now: now, sheet: $sheet) }
             Button(mine.contains { $0.at != nil && $0.outcome == nil } ? "Another" : "I'm going") {
                 sheet = .going(nil)
@@ -58,13 +59,14 @@ struct RunCard: View {
         }
     }
 
-    /// "10:00 · going 10:30 ×2 · went 1 · 7.5/10 (2) · unknown: going 10:45":
-    /// known riders first, then devices nobody has linked yet.
-    static func line(_ r: RunCount) -> String {
-        let known = Tally(going: r.going, went: r.went, didntGo: r.didntGo, rated: r.rated).summary
-        let unknown = r.unknown?.summary ?? ""
-        return ([String(format: "%02d:00", r.hour)] + [known].filter { !$0.isEmpty }
-                + (unknown.isEmpty ? [] : ["unknown: " + unknown])).joined(separator: " · ")
+    /// "10:00 · W A +3 going · went W +2 · 7.3/10": riders from my crews
+    /// by initial in the crew color, everyone else a number (#95).
+    static func line(_ r: RunCount, crew: Set<String>) -> AttributedString {
+        r.parts(crew: crew).reduce(into: AttributedString()) { out, p in
+            var a = AttributedString(p.text)
+            if p.crew { a.foregroundColor = .blue }
+            out += a
+        }
     }
 }
 

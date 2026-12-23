@@ -30,10 +30,75 @@ public struct RunCount: Codable, Sendable, Identifiable {
     public var went: Int
     public var didntGo: Int
     public var rated: Rated?
+    /// The linked riders going and gone, by name (#95); nil from an older server.
+    public var who: Who?
     public var unknown: Tally?
 
     public var id: String { run }
     public var goingCount: Int { going.reduce(0) { $0 + $1.n } }
+
+    /// "10:00 · W A +3 going · went W +2 · 7.3/10" (#95): riders from my
+    /// crews by initial (the crew parts), everyone else, unknown devices too,
+    /// a number.
+    public func parts(crew: Set<String>) -> [RunPart] {
+        var out = [RunPart(String(format: "%02d:00", hour))]
+        func add(_ s: String, crew: Bool = false) {
+            if !crew, let last = out.last, !last.crew { out[out.count - 1].text += s } else { out.append(RunPart(s, crew: crew)) }
+        }
+        let mine = { (names: [String]?) in (names ?? []).filter { crew.contains($0.lowercased()) } }
+        let going = goingCount + (unknown?.going.reduce(0) { $0 + $1.n } ?? 0)
+        if going > 0 {
+            let c = mine(who?.going)
+            add(" · ")
+            if c.isEmpty { add("\(going) going") } else {
+                add(RunPart.initials(c).joined(separator: " "), crew: true)
+                add(going > c.count ? " +\(going - c.count) going" : " going")
+            }
+        }
+        let went = self.went + (unknown?.went ?? 0)
+        if went > 0 {
+            let c = mine(who?.went)
+            add(" · went ")
+            if c.isEmpty { add("\(went)") } else {
+                add(RunPart.initials(c).joined(separator: " "), crew: true)
+                if went > c.count { add(" +\(went - c.count)") }
+            }
+        }
+        let rates = [rated, unknown?.rated].compactMap { $0 }
+        let n = rates.reduce(0) { $0 + $1.n }
+        if n > 0 { add(String(format: " · %.1f/10", rates.reduce(0.0) { $0 + $1.avg * Double($1.n) } / Double(n))) }
+        return out
+    }
+}
+
+/// Which linked riders are going and which went, by name.
+public struct Who: Codable, Sendable, Equatable {
+    public var going: [String]
+    public var went: [String]
+
+    public init(going: [String] = [], went: [String] = []) {
+        self.going = going
+        self.went = went
+    }
+}
+
+/// A piece of a run's line: crew pieces are drawn in the crew color.
+public struct RunPart: Equatable, Sendable {
+    public var text: String
+    public var crew: Bool
+
+    public init(_ text: String, crew: Bool = false) {
+        self.text = text
+        self.crew = crew
+    }
+
+    /// Each rider's initial, or the first two letters where two share one.
+    public static func initials(_ names: [String]) -> [String] {
+        let firsts = names.map { String($0.prefix(1)).uppercased() }
+        return zip(names, firsts).map { name, first in
+            firsts.filter { $0 == first }.count > 1 ? first + name.dropFirst().prefix(1).lowercased() : first
+        }
+    }
 }
 
 public struct Tally: Codable, Sendable {

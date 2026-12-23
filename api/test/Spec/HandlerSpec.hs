@@ -135,6 +135,7 @@ spec = do
         [ "run" .= ("2026-12-01/maliko/10" :: Text), "hour" .= (10 :: Int)
         , "going" .= [object ["at" .= ("10:30" :: Text), "n" .= (1 :: Int)]], "went" .= (0 :: Int), "didntGo" .= (0 :: Int)
         , "rated" .= object ["n" .= (1 :: Int), "avg" .= (8 :: Double)]
+        , "who" .= object ["going" .= ["walter" :: Text], "went" .= ([] :: [Text])]
         , "unknown" .= object
             [ "going" .= [object ["at" .= ("10:30" :: Text), "n" .= (1 :: Int)]], "went" .= (0 :: Int), "didntGo" .= (0 :: Int)
             , "rated" .= Null ] ])

@@ -25,7 +25,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.async
@@ -50,7 +53,7 @@ import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Summary
 import pro.downwind.wear.feed.kn
-import pro.downwind.wear.feed.line
+import pro.downwind.wear.feed.parts
 import java.time.Duration
 import java.time.Instant
 import java.util.Locale
@@ -191,6 +194,9 @@ private fun OtherLine(o: PickOption) {
     )
 }
 
+/** Riders from my crews in the run lines (#95). */
+private val CrewBlue = Color(0xFF2F7FD8)
+
 // Runs today: who's going and my own say. Mirrors apps/apple/Shared/RunCard.swift
 // and the Wear OS app's RunCard.kt.
 
@@ -210,7 +216,16 @@ fun RunCard(spot: Spot, counts: Counts?, suggest: String?, now: Instant) {
         Text("Runs today", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         val crowd = counts?.runs ?: emptyList()
         if (crowd.isEmpty()) Text("Nobody's said yet", fontSize = 14.sp, color = Secondary)
-        crowd.forEach { Text(it.line(), fontSize = 14.sp) }
+        val crews by LiveAlerts.crews.collectAsState()
+        val crew = crews.filter { it.real }.flatMap { it.riders }.map { it.lowercase() }.toSet()
+        crowd.forEach { r ->
+            Text(
+                buildAnnotatedString {
+                    r.parts(crew).forEach { p -> if (p.crew) withStyle(SpanStyle(color = CrewBlue)) { append(p.text) } else append(p.text) }
+                },
+                fontSize = 14.sp,
+            )
+        }
         mine.forEach { m -> MyRunRow(m, now, runs) { sheet = it } }
         val goingAlready = mine.any { it.at != null && it.outcome == null }
         FilledTonalButton(onClick = { sheet = Sheet.Going(null) }) { Text(if (goingAlready) "Another run" else "I'm going") }

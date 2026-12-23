@@ -366,6 +366,12 @@ final class LiveAlerts: ObservableObject {
     /// than an empty list and a spinner on every launch.
     @Published private(set) var crews: [Crew] = []
 
+    /// Everyone in a real crew this device's rider is in, lowercased: whose
+    /// going and went the run cards pick out (#95).
+    var crewRiders: Set<String> {
+        Set(crews.filter(\.real).flatMap(\.riders).map { $0.lowercased() })
+    }
+
     /// Why the last crew request didn't work, for the crew's own page to say.
     /// A crew is made by hand and a device may only change one it is in, so
     /// this is where a refusal lands — and where it used to go unheard.

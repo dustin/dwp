@@ -6,14 +6,16 @@ module API.Counts
   ( Latest (..)
   , Tally (..)
   , RunCount (..)
+  , Who (..)
   , SpotCounts (..)
   , tally
+  , who
   , spotCounts
   ) where
 
 import           API.Events      (Cmd (..), runSpot)
 import           Data.Aeson      (Key, ToJSON (..), Value, object, (.=))
-import           Data.List       (sortOn)
+import           Data.List       (nub, sort, sortOn)
 import qualified Data.Map.Strict as M
 import           Data.Ratio      ((%))
 import           Data.Text       (Text)
@@ -21,16 +23,21 @@ import qualified Data.Text       as T
 import           Text.Read       (readMaybe)
 
 -- | One group's latest word on a run, of one kind: known when the group is
--- a linked rider.
-data Latest = Latest {known :: Bool, run :: Text, cmd :: Cmd, at :: Maybe Text, score :: Maybe Int}
+-- a linked rider, and then @group@ is the rider.
+data Latest = Latest {known :: Bool, group :: Text, run :: Text, cmd :: Cmd, at :: Maybe Text, score :: Maybe Int}
   deriving stock (Eq, Show)
 
 -- | @{going: [{at, n}], went, didntGo, rated: {n, avg} | null}@
 data Tally = Tally {going :: [(Text, Int)], went :: Int, didntGo :: Int, rated :: Maybe (Int, Double)}
   deriving stock (Eq, Show)
 
--- | @{run, hour, ...the known riders' tally, unknown: tally | null}@
-data RunCount = RunCount {run :: Text, hour :: Int, riders :: Tally, unknown :: Maybe Tally}
+-- | Which linked riders are going and which went, by name, so an app can
+-- pick out its crews (#95): @{going: [rider], went: [rider]}@.
+data Who = Who {going :: [Text], went :: [Text]}
+  deriving stock (Eq, Show)
+
+-- | @{run, hour, ...the known riders' tally, who, unknown: tally | null}@
+data RunCount = RunCount {run :: Text, hour :: Int, riders :: Tally, who :: Who, unknown :: Maybe Tally}
   deriving stock (Eq, Show)
 
 -- | @{runs: [...]}@, in hour order.
@@ -41,7 +48,10 @@ instance ToJSON SpotCounts where
   toJSON (SpotCounts rs) = object ["runs" .= rs]
 
 instance ToJSON RunCount where
-  toJSON r = object (["run" .= r.run, "hour" .= r.hour, "unknown" .= r.unknown] <> tallyPairs r.riders)
+  toJSON r = object (["run" .= r.run, "hour" .= r.hour, "who" .= r.who, "unknown" .= r.unknown] <> tallyPairs r.riders)
+
+instance ToJSON Who where
+  toJSON w = object ["going" .= w.going, "went" .= w.went]
 
 instance ToJSON Tally where
   toJSON = object . tallyPairs
@@ -65,6 +75,12 @@ tally ss = Tally
     average [] = Nothing
     average vs = Just (length vs, fromInteger (round (sum (map toInteger vs) * 10 % toInteger (length vs))) / 10)
 
+-- | The riders going and gone among some linked riders' words, by name.
+who :: [Latest] -> Who
+who ss = Who {going = names Going, went = names Went}
+  where
+    names c = sort (nub [s.group | s <- ss, s.cmd == c])
+
 -- | A spot's runs, by start hour.
 spotCounts :: Text -> [Latest] -> SpotCounts
 spotCounts spot ss = SpotCounts (map count (sortOn fst (M.toList byRun)))
@@ -73,10 +89,13 @@ spotCounts spot ss = SpotCounts (map count (sortOn fst (M.toList byRun)))
     count ((h, r), group) = RunCount
       { run = r
       , hour = h
-      , riders = tally (filter (.known) group)
+      , riders = tally known
+      , who = who known
       , unknown = case filter (not . (.known)) group of
           [] -> Nothing
           xs -> Just (tally xs) }
+      where
+        known = filter (.known) group
     hourOf r = case T.splitOn "/" r of
       [_, _, h] -> readMaybe (T.unpack h)
       _         -> Nothing

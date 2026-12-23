@@ -30,9 +30,28 @@ data class RunCount(
     val went: Int = 0,
     val didntGo: Int = 0,
     val rated: Rated? = null,
+    /** The linked riders going and gone, by name (#95); null from an older server. */
+    val who: Who? = null,
     /** The same counts for devices nobody has linked to a rider yet; the top level is known riders. */
     val unknown: Tally? = null,
 )
+
+/** Which linked riders are going and which went, by name. */
+@Serializable
+data class Who(val going: List<String> = emptyList(), val went: List<String> = emptyList())
+
+/** A piece of a run's line: crew pieces are drawn in the crew color. */
+data class RunPart(val text: String, val crew: Boolean = false) {
+    companion object {
+        /** Each rider's initial, or the first two letters where two share one. */
+        fun initials(names: List<String>): List<String> {
+            val firsts = names.map { it.take(1).uppercase() }
+            return names.zip(firsts) { name, first ->
+                if (firsts.count { it == first } > 1) first + name.drop(1).take(1).lowercase() else first
+            }
+        }
+    }
+}
 
 @Serializable
 data class Tally(
@@ -362,10 +381,41 @@ data class RunLog(
         mine.values.filter { it.spot == spot && it.day == day }.sortedBy { it.hour }
 }
 
-/** "10:00 · going 10:30 ×2, 11:00 · went 1 · 7.5/10 (2)" */
-fun RunCount.line(): String {
-    val known = Tally(going, went, didntGo, rated).summary
-    val unknown = this.unknown?.summary ?: ""
-    return (listOf(String.format(Locale.US, "%02d:00", hour)) + listOf(known).filter { it.isNotEmpty() } +
-        (if (unknown.isEmpty()) emptyList() else listOf("unknown: $unknown"))).joinToString(" · ")
+/**
+ * "10:00 · W A +3 going · went W +2 · 7.3/10" (#95): riders from my crews
+ * by initial (the crew parts), everyone else, unknown devices too, a number.
+ * Mirrors RunCount.parts in apps/apple/DwpFeed.
+ */
+fun RunCount.parts(crew: Set<String>): List<RunPart> {
+    val out = mutableListOf(RunPart(String.format(Locale.US, "%02d:00", hour)))
+    fun add(s: String, isCrew: Boolean = false) {
+        val last = out.last()
+        if (!isCrew && !last.crew) out[out.size - 1] = last.copy(text = last.text + s) else out += RunPart(s, isCrew)
+    }
+    fun mine(names: List<String>?) = (names ?: emptyList()).filter { it.lowercase() in crew }
+    val going = going.sumOf { it.n } + (unknown?.going?.sumOf { it.n } ?: 0)
+    if (going > 0) {
+        val c = mine(who?.going)
+        add(" · ")
+        if (c.isEmpty()) add("$going going") else {
+            add(RunPart.initials(c).joinToString(" "), true)
+            add(if (going > c.size) " +${going - c.size} going" else " going")
+        }
+    }
+    val went = went + (unknown?.went ?: 0)
+    if (went > 0) {
+        val c = mine(who?.went)
+        add(" · went ")
+        if (c.isEmpty()) add("$went") else {
+            add(RunPart.initials(c).joinToString(" "), true)
+            if (went > c.size) add(" +${went - c.size}")
+        }
+    }
+    val rates = listOfNotNull(rated, unknown?.rated)
+    val n = rates.sumOf { it.n }
+    if (n > 0) add(String.format(Locale.US, " · %.1f/10", rates.sumOf { it.avg * it.n } / n))
+    return out
 }
+
+/** [parts] as plain text, for a screen that doesn't know the crews. */
+fun RunCount.line(crew: Set<String> = emptySet()): String = parts(crew).joinToString("") { it.text }

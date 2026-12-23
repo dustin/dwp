@@ -31,6 +31,7 @@ struct DwpWatchApp: App {
                         Task { await runs.flush() }
                         uploads.kick()
                         LiveAlerts.shared.refresh()  // its own push token, for runs without the phone
+                        LiveAlerts.shared.loadCrews()  // whose going the run cards pick out (#95)
                     }
                 }
         }

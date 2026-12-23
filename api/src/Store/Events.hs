@@ -373,4 +373,4 @@ publicDay c d = do
   pure (mapMaybe latest (M.elems (foldl' step M.empty [(col @Text "grp" r, col @Int "known" r /= 0, said r) | r <- rows])))
   where
     step m x@(g, _, s) = M.alter (Just . maybe x (\old@(_, _, o) -> if later o s then x else old)) (g, s.run, fmap kindOf (parseCmd s.cmd)) m
-    latest (_, k, s) = (\cmd -> Latest {known = k, run = s.run, cmd, at = s.at, score = s.score}) <$> parseCmd s.cmd
+    latest (g, k, s) = (\cmd -> Latest {known = k, group = g, run = s.run, cmd, at = s.at, score = s.score}) <$> parseCmd s.cmd

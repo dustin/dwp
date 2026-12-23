@@ -4,7 +4,7 @@ module Spec.StoreEventsSpec (spec) where
 
 import           API.Check             (Check)
 import           API.Counts            (RunCount (..), SpotCounts (..),
-                                        Tally (..), spotCounts)
+                                        Tally (..), Who (..), spotCounts)
 import           API.Events
 import           API.Time              (hst, isoSeconds)
 import           API.Types             (Device (..), Refusal (..), Rider (..))
@@ -201,7 +201,7 @@ spec = do
     _ <- send db other [ev 1 "going" run10 [at' "10:30"]] []
     _ <- admin db (hex other) Hide Nothing
     spotCounts "kihei" <$> reading db (`publicDay` utctDay now) `shouldReturn`
-      SpotCounts [RunCount run10 10 (Tally [] 0 0 Nothing) (Just (Tally [("11:00", 1)] 0 0 Nothing))]
+      SpotCounts [RunCount run10 10 (Tally [] 0 0 Nothing) (Who [] []) (Just (Tally [("11:00", 1)] 0 0 Nothing))]
 
   it "forgets a device: no name, no claim, no push, its watch on its own, its events kept" do
     db <- newDb
