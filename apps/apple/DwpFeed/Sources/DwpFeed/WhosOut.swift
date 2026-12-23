@@ -341,6 +341,14 @@ extension Beach {
         return finishes + beaches.filter { $0.region == near.region && !names.contains($0.name) }.sorted { d($0) < d($1) }
     }
 
+    /// Routes to offer as destinations (#160): those that start near `here`
+    /// (as a run picks one up, by distance only); all of them with no position.
+    public static func routeChoices(near here: (lat: Double, lon: Double)?, routes: Routes? = Routes.last) -> [Routes.Route] {
+        let all = routes?.routes ?? []
+        guard let here else { return all.sorted { $0.name < $1.name } }
+        return all.filter { RouteGuide.picksUp($0, lat: here.lat, lon: here.lon, course: nil) }
+    }
+
     /// The way a rider is going: from where they were a minute before the
     /// last fix to it, once they've moved 50 m.
     public static func course(_ fixes: [Fix]) -> Double? {

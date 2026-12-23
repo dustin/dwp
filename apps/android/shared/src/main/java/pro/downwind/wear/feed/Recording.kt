@@ -49,8 +49,17 @@ val liveJson = Json {
 
 /** Where a rider means to finish (dwp #62): a beach, by name and center. */
 @Serializable
-data class Destination(val name: String, val lat: Double, val lon: Double) {
+data class Destination(
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    /** A route picked with it (#160, Routes.Route.route): guidance follows it from the first fix. Null: a beach only. */
+    val route: String? = null,
+) {
     constructor(b: Beach) : this(b.name, b.lat, b.lon)
+
+    /** Heading to a route's finish, guided along it. */
+    constructor(r: Routes.Route) : this(r.finish.name ?: r.name, r.finish.lat, r.finish.lon, r.route)
 }
 
 /** One GPS fix. Times are epoch seconds. */

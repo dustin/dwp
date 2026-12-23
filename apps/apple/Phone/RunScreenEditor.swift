@@ -82,8 +82,8 @@ struct RunScreenEditor: View {
                 Text("Every activity")
             } footer: {
                 Text("Swipe between pages on the watch. Changes go to the watch the next time it's in range. "
-                     + "Routes guide you once a run starts near one, heading for its finish: yellow near an edge, "
-                     + "red past it, with taps on the watch.")
+                     + "To be guided along a route, pick it as where you're heading (\"Kaunakakai · Pailolo Channel\"): "
+                     + "yellow near an edge, red past it, with taps on the watch.")
             }
             Section {
                 if store.screen.trustedEscorts.isEmpty {

@@ -212,16 +212,23 @@ fun StartRunScreen(onDone: () -> Unit) {
         )
         "dest" -> {
             val options = remember { Beach.destinations(here, OutNow.beaches) }
+            val routes = remember { Beach.routeChoices(here) }
             AlertDialog(
                 onDismissRequest = { picking = null },
                 title = { Text("Heading to") },
                 text = {
                     LazyColumn {
                         item { TextButton(onClick = { dest = null; destPicked = true; picking = null }) { Text("None") } }
+                        // Routes starting near here (#160): the finish, guided along the route.
+                        items(routes) { r ->
+                            TextButton(onClick = { dest = Destination(r); destPicked = true; picking = null }) {
+                                Text("${r.finish.name ?: r.name} · ${r.name} (guided)" + if (dest?.route == r.route) " ✓" else "")
+                            }
+                        }
                         items(options.size) { i ->
                             val b = options[i]
                             TextButton(onClick = { dest = Destination(b); destPicked = true; picking = null }) {
-                                Text(b.name + if (b.name == dest?.name) " ✓" else "")
+                                Text(b.name + if (b.name == dest?.name && dest?.route == null) " ✓" else "")
                             }
                         }
                     }
@@ -443,12 +450,13 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
             // Nearest first, opened on the current one, else the nearest downwind (#62).
             val here = rec.lastFix?.let { it.lat to it.lon }
             val options = remember(picking) { Beach.destinations(here, OutNow.beaches) }
+            val routes = remember(picking) { Beach.routeChoices(here) }
             val windFrom = h?.spot?.let { feeds[it]?.lead?.dir }
             val suggested = remember(picking) { Beach.downwind(here, Beach.toward(Recorder.course, windFrom), OutNow.beaches)?.name }
             val list = rememberLazyListState()
             LaunchedEffect(Unit) {
                 val i = options.indexOfFirst { it.name == (h?.destination?.name ?: suggested) }
-                if (i > 2) list.scrollToItem(i - 1) // a row above it in view (None is row 0)
+                if (i > 2) list.scrollToItem(routes.size + i - 1) // a row above it in view (None is row 0, then the routes)
             }
             AlertDialog(
                 onDismissRequest = { picking = false },
@@ -457,6 +465,12 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
                     LazyColumn(state = list) {
                         item {
                             TextButton(onClick = { Recorder.setDestination(null); picking = false }) { Text("None") }
+                        }
+                        // Routes starting near here (#160): the finish, guided along the route.
+                        items(routes) { r ->
+                            TextButton(onClick = { Recorder.setDestination(Destination(r)); picking = false }, modifier = Modifier.fillMaxWidth()) {
+                                Text("${r.finish.name ?: r.name} · ${r.name} (guided)" + if (h?.destination?.route == r.route) " ✓" else "")
+                            }
                         }
                         items(options.size) { i ->
                             val b = options[i]

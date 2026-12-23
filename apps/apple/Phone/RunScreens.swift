@@ -69,7 +69,8 @@ struct StartRunSheet: View {
                 }
             }
             .sheet(isPresented: $picking) {
-                DestinationList(current: dest, choices: Beach.destinations(near: here), suggested: nil, here: here) { d in
+                DestinationList(current: dest, choices: Beach.destinations(near: here), routes: Beach.routeChoices(near: here),
+                                suggested: nil, here: here) { d in
                     dest = d
                     destPicked = true
                     picking = false

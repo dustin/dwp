@@ -165,7 +165,7 @@ struct DestinationRow: View {
         .sheet(isPresented: $picking) {
             let here = recorder.position
             DestinationList(current: recorder.record?.header.destination,
-                            choices: Beach.destinations(near: here),
+                            choices: Beach.destinations(near: here), routes: Beach.routeChoices(near: here),
                             suggested: Beach.downwind(near: here, toward: Beach.toward(
                                 course: Beach.course(recorder.record?.fixes ?? []), windFrom: windFrom))?.name,
                             here: here) { d in
@@ -179,6 +179,8 @@ struct DestinationRow: View {
 struct DestinationList: View {
     let current: Destination?
     let choices: [Beach]
+    /// Routes starting near here (#160): a route's finish, guided along it.
+    var routes: [Routes.Route] = []
     /// The nearest beach downwind: marked, and scrolled to.
     let suggested: String?
     let here: (lat: Double, lon: Double)?
@@ -188,10 +190,18 @@ struct DestinationList: View {
         ScrollViewReader { scroll in
             List {
                 Button { pick(nil) } label: { row("None", nil, current == nil) }
+                ForEach(routes) { r in
+                    Button { pick(Destination(r)) } label: {
+                        row("\(r.finish.name ?? r.name) · \(r.name)",
+                            here.map { Geo.meters($0.lat, $0.lon, r.finish.lat, r.finish.lon) }, current?.route == r.route,
+                            note: "Guided route")
+                    }
+                }
                 ForEach(choices, id: \.name) { b in
                     Button { pick(Destination(b)) } label: {
-                        row(b.name, here.map { Geo.meters($0.lat, $0.lon, b.lat, b.lon) }, current?.name == b.name,
-                            downwind: b.name == suggested)
+                        row(b.name, here.map { Geo.meters($0.lat, $0.lon, b.lat, b.lon) },
+                            current?.name == b.name && current?.route == nil,
+                            note: b.name == suggested ? "Downwind" : nil)
                     }
                     .id(b.name)
                     .listRowBackground(b.name == suggested ? Color.accentColor.opacity(0.3) : nil)
@@ -202,11 +212,11 @@ struct DestinationList: View {
         .navigationTitle("Heading to")
     }
 
-    private func row(_ name: String, _ m: Double?, _ on: Bool, downwind: Bool = false) -> some View {
+    private func row(_ name: String, _ m: Double?, _ on: Bool, note: String? = nil) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 0) {
                 Text(name)
-                if downwind { Text("Downwind").font(.caption2).foregroundStyle(.secondary) }
+                if let note { Text(note).font(.caption2).foregroundStyle(.secondary) }
             }
             Spacer()
             if let m {

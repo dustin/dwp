@@ -215,6 +215,8 @@ object Recorder {
     /** runs/routes.json, the last copy fetched (#160). */
     @Volatile private var routes: Routes? = null
     private var routeTracker = RouteTracker()
+    /** The destination's route last picked for routeTracker. */
+    private var pickedRoute: String? = null
     private var tts: TextToSpeech? = null
     private val siteFiles by lazy { SiteFiles(ctx.cacheDir) }
 
@@ -267,7 +269,22 @@ object Recorder {
     private fun guideRoute(f: Fix) {
         val screen = RunPrefs.screen.value
         if (!screen.guideRoute) return
-        val cue = routeTracker.take(f.t, f.lat, f.lon, f.acc, f.spd, f.crs, routes)
+        // Only the route picked with the destination (#160, Dustin 2026-12-23: ask for it explicitly), from the first fix after.
+        val want = header?.destination?.route
+        var picked: RouteTracker.Cue? = null
+        if (want != pickedRoute) {
+            if (want == null) {
+                routeTracker.drop()
+                pickedRoute = null
+            } else {
+                routes?.routes?.firstOrNull { it.route == want }?.let { r ->
+                    routeTracker.pick(r)
+                    picked = RouteTracker.Cue.Picked(r.name)
+                    pickedRoute = want
+                }
+            }
+        }
+        val cue = routeTracker.take(f.t, f.lat, f.lon, f.acc, f.spd, f.crs, null) ?: picked
         val now = routeTracker.route?.let { RouteNow(it.name, routeTracker.guidance, routeTracker.backAt, f.crs) }
         state.update { it.copy(route = now) }
         cue ?: return
@@ -400,6 +417,7 @@ object Recorder {
         lastKick = 0.0
         landAsker = LandAsk()
         routeTracker = RouteTracker()
+        pickedRoute = null
         fetchBeachLand()
         state.value = State(phase = Phase.RUNNING, header = h, beats = beats.size, beatSum = beats.sumOf { it.bpm })
         publish(problem = null)

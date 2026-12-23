@@ -178,11 +178,21 @@ fun StartScreen(onDone: () -> Unit) {
                         Chip(onClick = { dest = null; destPicked = true; choosing = null }, label = { Text("None") },
                             colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth())
                     }
+                    // Routes starting near here (#160): the finish, guided along the route.
+                    items(Beach.routeChoices(here)) { r ->
+                        Chip(
+                            onClick = { dest = Destination(r); destPicked = true; choosing = null },
+                            label = { Text(r.finish.name ?: r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            secondaryLabel = { Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            colors = if (dest?.route == r.route) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     items(Beach.destinations(here, OutNow.beaches)) { b ->
                         Chip(
                             onClick = { dest = Destination(b); destPicked = true; choosing = null },
                             label = { Text(b.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            colors = if (b.name == dest?.name) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                            colors = if (b.name == dest?.name && dest?.route == null) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }

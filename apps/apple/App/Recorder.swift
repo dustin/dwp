@@ -66,6 +66,8 @@ final class Recorder: NSObject, ObservableObject {
     /// runs/routes.json, the last copy fetched.
     private var routes: Routes?
     private var routeTracker = RouteTracker()
+    /// The destination's route last picked for routeTracker.
+    private var pickedRoute: String?
 
     /// Stops a run left running after this long without moving.
     static let idleStop: TimeInterval = 30 * 60
@@ -189,6 +191,7 @@ final class Recorder: NSObject, ObservableObject {
         landAsker = LandAsk()
         landAsk = nil
         routeTracker = RouteTracker()
+        pickedRoute = nil
         route = nil
         fetchBeachLand()
         hearHints()
@@ -277,6 +280,7 @@ final class Recorder: NSObject, ObservableObject {
         landAsker = LandAsk()
         landAsk = nil
         routeTracker = RouteTracker()
+        pickedRoute = nil
         route = nil
         fetchBeachLand()
         hearHints()
@@ -418,8 +422,22 @@ final class Recorder: NSObject, ObservableObject {
     /// an edge, a strong one past it (again every 10 s), one when back.
     private func guideRoute(_ f: Fix) {
         guard WatchPrefs.shared.screen.guideRoute else { return }
+        // Only the route picked with the destination (#160, Dustin 2026-12-23:
+        // ask for it explicitly), from the first fix after it's picked.
+        let want = record?.header.destination?.route
+        var picked: RouteTracker.Cue?
+        if want != pickedRoute {
+            if want == nil { routeTracker.drop() }
+            if let w = want, let r = routes?.routes.first(where: { $0.route == w }) {
+                routeTracker.pick(r)
+                picked = .picked(r.name)
+                pickedRoute = w
+            } else if want == nil {
+                pickedRoute = nil
+            }
+        }
         let cue = routeTracker.take(t: f.t, lat: f.lat, lon: f.lon, accuracy: f.acc, speed: f.spd,
-                                    course: f.crs, routes: routes)
+                                    course: f.crs, routes: nil) ?? picked
         route = routeTracker.route.map {
             RouteNow(name: $0.name, guidance: routeTracker.guidance, backAt: routeTracker.backAt, course: f.crs)
         }

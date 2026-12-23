@@ -127,15 +127,24 @@ public struct Destination: Codable, Sendable, Equatable, Hashable {
     public var name: String
     public var lat: Double
     public var lon: Double
+    /// A route picked with it (#160, Routes.Route.route): guidance follows
+    /// it from the first fix. Nil: a beach only, no guidance.
+    public var route: String?
 
-    public init(name: String, lat: Double, lon: Double) {
+    public init(name: String, lat: Double, lon: Double, route: String? = nil) {
         self.name = name
         self.lat = lat
         self.lon = lon
+        self.route = route
     }
 
     public init(_ b: Beach) {
         self.init(name: b.name, lat: b.lat, lon: b.lon)
+    }
+
+    /// Heading to a route's finish, guided along it.
+    public init(_ r: Routes.Route) {
+        self.init(name: r.finish.name ?? r.name, lat: r.finish.lat, lon: r.finish.lon, route: r.route)
     }
 }
 

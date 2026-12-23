@@ -30,6 +30,9 @@ struct StartRunView: View {
     /// The beach they're starting from: the nearest, within 2 km.
     private var from: String? { here.flatMap { DestinationMemory.start(Fix(t: 0, lat: $0.lat, lon: $0.lon)) } }
 
+    /// The picker's tag for a destination: a route's "route:<id>", else the beach's name.
+    static func tag(_ d: Destination) -> String { d.route.map { "route:" + $0 } ?? d.name }
+
     var body: some View {
         // The approved order (#100): activity, gear, Heading to, Live, Start.
         List {
@@ -38,6 +41,10 @@ struct StartRunView: View {
                      picks: Binding(get: { gear }, set: { gear = $0; gearPicked = true }))
             Picker("Heading to", selection: Binding(get: { dest }, set: { dest = $0; destPicked = true })) {
                 Text("None").tag(String?.none)
+                // Routes starting near here (#160): the finish, guided along the route.
+                ForEach(Beach.routeChoices(near: here)) { r in
+                    Text("\(r.finish.name ?? r.name) · \(r.name)").tag(Optional("route:" + r.route))
+                }
                 ForEach(Beach.destinations(near: here), id: \.name) { Text($0.name).tag(Optional($0.name)) }
             }
             Toggle("Live", isOn: Binding(get: { prefs.live }, set: { prefs.live = $0 }))
@@ -47,7 +54,12 @@ struct StartRunView: View {
             Button {
                 let picks = GearPicks.final(gear, for: choice.activity)
                 choice.used(picks, spot: spot)
-                let d = dest.flatMap { n in Beach.all.first { $0.name == n } }.map(Destination.init)
+                let d: Destination? = dest.flatMap { n in
+                    if n.hasPrefix("route:") {
+                        return Routes.last?.routes.first { "route:" + $0.route == n }.map { Destination($0) }
+                    }
+                    return Beach.all.first { $0.name == n }.map { Destination($0) }
+                }
                 if destPicked, let f = from { DestinationMemory.set(d, for: f) }
                 // The spot comes from GPS (Recorder: nearest within 15 km, else none).
                 Task {
@@ -68,9 +80,9 @@ struct StartRunView: View {
                 spot = recorder.nearSpot
                 pickGear()
             }
-            if !destPicked { dest = from.flatMap { DestinationMemory.get($0)?.name } }
+            if !destPicked { dest = from.flatMap { DestinationMemory.get($0) }.map(Self.tag) }
         }
-        .onChange(of: from) { _, f in if !destPicked { dest = f.flatMap { DestinationMemory.get($0)?.name } } }
+        .onChange(of: from) { _, f in if !destPicked { dest = f.flatMap { DestinationMemory.get($0) }.map(Self.tag) } }
         .onChange(of: recorder.here) { _, _ in
             if let s = recorder.nearSpot, s != spot {
                 spot = s

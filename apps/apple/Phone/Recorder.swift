@@ -47,6 +47,8 @@ final class Recorder: NSObject, ObservableObject {
     @Published private(set) var route: RouteNow?
     private var routes: Routes?
     private var routeTracker = RouteTracker()
+    /// The destination's route last picked for routeTracker.
+    private var pickedRoute: String?
     private let speech = AVSpeechSynthesizer()
 
     /// Stops a run left running after this long without moving.
@@ -134,8 +136,22 @@ final class Recorder: NSObject, ObservableObject {
     private func guideRoute(_ f: Fix) {
         let screen = RunScreenStore.shared.screen
         guard screen.guideRoute else { return }
+        // Only the route picked with the destination (#160, Dustin 2026-12-23:
+        // ask for it explicitly), from the first fix after it's picked.
+        let want = record?.header.destination?.route
+        var picked: RouteTracker.Cue?
+        if want != pickedRoute {
+            if want == nil { routeTracker.drop() }
+            if let w = want, let r = routes?.routes.first(where: { $0.route == w }) {
+                routeTracker.pick(r)
+                picked = .picked(r.name)
+                pickedRoute = w
+            } else if want == nil {
+                pickedRoute = nil
+            }
+        }
         let cue = routeTracker.take(t: f.t, lat: f.lat, lon: f.lon, accuracy: f.acc, speed: f.spd,
-                                    course: f.crs, routes: routes)
+                                    course: f.crs, routes: nil) ?? picked
         route = routeTracker.route.map {
             RouteNow(name: $0.name, guidance: routeTracker.guidance, backAt: routeTracker.backAt, course: f.crs)
         }
@@ -216,6 +232,7 @@ final class Recorder: NSObject, ObservableObject {
         landAsker = LandAsk()
         landAsk = nil
         routeTracker = RouteTracker()
+        pickedRoute = nil
         route = nil
         fetchBeachLand()
         hearHints()
@@ -245,6 +262,7 @@ final class Recorder: NSObject, ObservableObject {
             lastFix = rec.fixes.last
             landAsker = LandAsk()
             routeTracker = RouteTracker()
+            pickedRoute = nil
             fetchBeachLand()
             hearHints()
             phase = .running

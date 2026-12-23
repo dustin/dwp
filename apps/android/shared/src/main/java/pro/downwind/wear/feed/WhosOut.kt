@@ -304,6 +304,13 @@ data class Beach(val name: String, val region: String? = null, val lat: Double, 
             return finishes + beaches.filter { it.region == near.region && it.name !in names }.sortedBy(d)
         }
 
+        /** Routes to offer as destinations (#160): those that start near here (by distance only); all with no position. */
+        fun routeChoices(here: Pair<Double, Double>?, routes: Routes? = Routes.last): List<Routes.Route> {
+            val all = routes?.routes ?: emptyList()
+            here ?: return all.sortedBy { it.name }
+            return all.filter { RouteGuide.picksUp(it, here.first, here.second, null) }
+        }
+
         /** The way a rider is going: from where they were a minute before the last fix to it, once they've moved 50 m. */
         fun course(fixes: List<Fix>): Double? {
             val b = fixes.lastOrNull() ?: return null
