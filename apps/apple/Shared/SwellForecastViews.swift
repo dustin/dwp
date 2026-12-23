@@ -1,0 +1,121 @@
+#if os(iOS)
+import Charts
+#endif
+import DwpFeed
+import DwpUI
+import SwiftUI
+
+// The north shore swell forecast on the Maliko page (watch and phone):
+// a heads-up line up top while a big swell is on the way, and a section
+// with each day's biggest swell (and, on the phone, a 6-day chart), as on
+// downwind.pro/maliko.html.
+
+private let headsUpColor = Color.orange
+
+/// "🌊 Big NNW swell · Mon 15 ft @ 18 s ›": tap for the whole heads-up.
+struct SwellHeadsUpLine: View {
+    let swell: SwellForecast?
+    let now: Date
+    @State private var shown: SwellHeadsUp?
+
+    var body: some View {
+        if let h = swell?.headsUp(now: now) {
+            Button { shown = h } label: {
+                Text("🌊 " + h.short + " ›")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(headsUpColor)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .buttonStyle(.plain)
+            .sheet(item: $shown) { h in SwellHeadsUpSheet(headsUp: h) }
+        }
+    }
+}
+
+struct SwellHeadsUpSheet: View {
+    let headsUp: SwellHeadsUp
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("🌊 Big swell").font(.title3.weight(.bold)).foregroundStyle(headsUpColor)
+                    Text(headsUp.text).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text("Open-water height off Pauwela, from the PacIOOS wave model.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            #if !os(watchOS)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            #endif
+        }
+    }
+}
+
+struct SwellForecastSection: View {
+    let swell: SwellForecast
+    let now: Date
+
+    private var big: Double { swell.big ?? 9 }
+
+    var body: some View {
+        Text("Swell forecast").font(.headline)
+        if let h = swell.headsUp(now: now) {
+            Text(h.text).font(.footnote).foregroundStyle(headsUpColor)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        #if os(iOS)
+        chart.frame(height: 160)
+        #endif
+        ForEach(swell.days) { d in
+            HStack(spacing: 6) {
+                Text(FeedTime.weekday(d.day, now: now)).frame(width: 44, alignment: .leading)
+                Text("\(Int(d.hs.rounded())) ft")
+                    .fontWeight(d.hs >= big ? .bold : .regular)
+                    .foregroundStyle(d.hs >= big ? headsUpColor : .primary)
+                Text("@ \(Int(d.tp.rounded())) s").foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Compass.downwindArrow(Int(d.dp))) \(Int(d.dp))°").foregroundStyle(.secondary)
+            }
+            .font(.footnote.monospacedDigit())
+        }
+        Text("Open-water height off Pauwela (PacIOOS wave model), each day's biggest hour 06:00–18:00. \(Int(big)) ft or more is big.")
+            .font(.caption2).foregroundStyle(.secondary)
+    }
+
+    #if os(iOS)
+    private var chart: some View {
+        let points = swell.hours.compactMap { h in h.date.map { (date: $0, hour: h) } }
+        let peak = points.max { $0.hour.hs < $1.hour.hs }
+        return Chart {
+            RuleMark(y: .value("Big", big))
+                .foregroundStyle(headsUpColor.opacity(0.8))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            ForEach(points, id: \.hour.t) { p in
+                LineMark(x: .value("Time", p.date), y: .value("ft", p.hour.hs))
+                    .interpolationMethod(.catmullRom)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5))
+            }
+            if let peak {
+                PointMark(x: .value("Time", peak.date), y: .value("ft", peak.hour.hs))
+                    .foregroundStyle(headsUpColor)
+                    .annotation(position: .top) {
+                        Text(peak.hour.line).font(.caption2.weight(.semibold)).foregroundStyle(headsUpColor)
+                    }
+            }
+        }
+        .chartYScale(domain: 0...max(big + 3, ((peak?.hour.hs ?? 0) / 3).rounded(.up) * 3 + 2))
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .day)) { _ in
+                AxisGridLine()
+                AxisValueLabel(format: .dateTime.weekday(.abbreviated), centered: true)
+            }
+        }
+        .environment(\.timeZone, FeedTime.hawaii)
+    }
+    #endif
+}

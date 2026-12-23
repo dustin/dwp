@@ -48,6 +48,7 @@ LIVE_HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
 WATCH_EVERY = 60
 FORECAST_EVERY = 1800
 ALERTS_EVERY = 300  # live/surf-alerts polls the NWS every 10 minutes
+SWELL_EVERY = 1800  # live/swell-forecast polls the wave model every 3 hours
 BUOY_EVERY = 600
 # dwp-api, for who's going (GET /public/runs).
 API = os.environ.get("DWP_API")
@@ -239,6 +240,24 @@ class Alerts(Every):
             return None
 
 
+class Swell(Every):
+    """The north shore swell forecast, live/swell.json as live/swell-forecast
+    keeps it (over the CDN; it changes every few hours)."""
+
+    every = SWELL_EVERY
+
+    def keys(self):
+        return {"north"}
+
+    def read(self, key, now):
+        body = fetch(f"{FORECAST_BASE}live/swell.json", timeout=30)
+        try:
+            return body and json.loads(body)
+        except ValueError as e:
+            log(f"swell: {e!r}")
+            return None
+
+
 def counts(api):
     """{spot: {runs: [...]}} for today's (HST) runs from dwp-api's GET
     /public/runs, or {} without it."""
@@ -255,7 +274,7 @@ def counts(api):
 def write_watch(weather, sources, dry_run=False):
     """The watch files, from what live/wind.json has plus the forecast,
     buoys and tides."""
-    forecasts, buoys, tides, alerts = sources
+    forecasts, buoys, tides, alerts, swell = sources
     with weather.lock:
         extra = {k: dict(v) for k, v in weather.extra.items()}
         rating = weather.rating and dict(weather.rating)
@@ -264,7 +283,8 @@ def write_watch(weather, sources, dry_run=False):
     files = watch_feed.build(weather.recent(), extra, rating, forecasts.get(), time.time(),
                              buoys=buoys.get(), tides=tides.get(),
                              motion=motion, cams=cams, counts=counts(API),
-                             alerts=(alerts.get().get("maui") or {}).get("alerts"))
+                             alerts=(alerts.get().get("maui") or {}).get("alerts"),
+                             swell=swell.get().get("north"))
     for key, obj in files.items():
         upload(key, obj, dry_run)
 
@@ -272,7 +292,7 @@ def write_watch(weather, sources, dry_run=False):
 def write_live(weather, dry_run=False):
     """Replace LIVE_KEY with weather's last 24 hours within LIVE_EVERY
     seconds of each new reading, and the watch files every WATCH_EVERY."""
-    sources, watched = (Forecasts(), Buoys(), Tides(), Alerts()), 0
+    sources, watched = (Forecasts(), Buoys(), Tides(), Alerts(), Swell()), 0
     while True:
         weather.changed.wait()
         weather.changed.clear()

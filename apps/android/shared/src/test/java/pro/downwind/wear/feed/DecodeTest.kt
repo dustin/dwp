@@ -55,6 +55,20 @@ class DecodeTest {
         assertNull(f.buoys?.last()?.swellTrend)
     }
 
+    /** maliko.json's swell part from watch_feed.swell_forecast on the 2026-12-23 model run. */
+    @Test
+    fun swellForecast() {
+        val s = FeedClient.json.decodeFromString(SwellForecast.serializer(),
+            javaClass.classLoader!!.getResource("swell.json")!!.readText())
+        assertEquals(9.0, s.big)
+        assertEquals(7, s.days.size)
+        assertEquals(8, s.hours.size)
+        assertEquals("Big NNW swell · Mon 15 ft @ 18 s", s.headsUp?.short)
+        assertEquals("15 ft @ 18 s", s.headsUp?.peak?.line)
+        assertNotNull(s.headsUp(FeedTime.instant("2026-12-24T08:00:00-10:00")!!))
+        assertNull(s.headsUp(FeedTime.instant("2026-12-30T08:00:00-10:00")!!))
+    }
+
     /** buoys.json from live-wind's run on real buoy CSVs, 2026-12-17 (three buoys of nine kept). */
     @Test
     fun buoys() {

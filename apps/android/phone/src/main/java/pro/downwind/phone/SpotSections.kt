@@ -51,6 +51,7 @@ import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Station
 import pro.downwind.wear.feed.SurfAlert
+import pro.downwind.wear.feed.SwellForecast
 import pro.downwind.wear.feed.TideInfo
 import pro.downwind.wear.feed.Water
 import pro.downwind.wear.feed.kn
@@ -58,6 +59,12 @@ import pro.downwind.wear.feed.one
 import pro.downwind.wear.feed.oneAbs
 import java.time.Duration
 import java.time.Instant
+import kotlin.math.roundToInt
+import androidx.compose.foundation.Canvas
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 
 // A spot's page: the lead station, rating, second station, Wailea water,
 // tide, swell and forecast. Every number shows its age. Mirrors
@@ -159,6 +166,7 @@ fun LazyListScope.spotItems(
     val dim = if (status.behind && status.loading) 0.4f else 1f
     val alerts = feed.alerts(now)
     if (alerts.isNotEmpty()) item { AlertLines(alerts, now) }
+    feed.swell?.headsUp(now)?.let { item { SwellHeadsUpLine(feed.swell, now) } }
     item { Box(Modifier.alpha(dim)) { NowSection(feed, now) } }
     item { Divider() }
     item { RunCard(spot, feed.counts, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
@@ -167,6 +175,7 @@ fun LazyListScope.spotItems(
     feed.water?.let { w -> item { Divider() }; item { WaterSection(w, now) } }
     feed.tide?.let { t -> item { Divider() }; item { TideSection(t, now) } }
     feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, buoys, now, openBuoy) } }
+    feed.swell?.let { sw -> item { Divider() }; item { SwellForecastSection(sw, now) } }
     feed.forecast?.let { f -> item { Divider() }; forecastItems(f, now) }
     item { WhereLink { openConditions("replay") } }
 }
@@ -424,3 +433,77 @@ private fun motionNote(m: Water.Motion): String = buildList {
     m.whitecaps?.let { add("$it whitecap${if (it == 1) "" else "s"}") }
     if (m.opposed == true) add("against the run") else if (m.carries == true) add("finish carries")
 }.joinToString(" · ")
+
+
+// Swell forecast (watch_feed.py swell_forecast; Apple: Shared/SwellForecastViews.swift)
+
+private val SwellUpColor = Color(0xFFF59E0B)
+
+/** "🌊 Big NNW swell · Mon 15 ft @ 18 s ›": tap for the whole heads-up. */
+@Composable
+fun SwellHeadsUpLine(swell: SwellForecast?, now: Instant) {
+    val h = swell?.headsUp(now) ?: return
+    var shown by remember { mutableStateOf(false) }
+    T("🌊 ${h.short} ›", Small, SwellUpColor, bold = true, modifier = Modifier.clickable { shown = true })
+    if (shown) AlertDialog(
+        onDismissRequest = { shown = false },
+        title = { Text("🌊 Big swell", color = SwellUpColor, fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(h.text, fontSize = 15.sp)
+                Text("Open-water height off Pauwela, from the PacIOOS wave model.", fontSize = 13.sp, color = Secondary)
+            }
+        },
+        confirmButton = { TextButton(onClick = { shown = false }) { Text("Done") } },
+    )
+}
+
+/** A 6-day chart of the open-water height, then each day's biggest swell. */
+@Composable
+fun SwellForecastSection(swell: SwellForecast, now: Instant) = Section {
+    val big = swell.big ?: 9.0
+    Heading("Swell forecast")
+    swell.headsUp(now)?.let { T(it.text, Small, SwellUpColor) }
+    SwellChart(swell, big)
+    swell.days.forEach { d ->
+        val isBig = d.hs >= big
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            T(FeedTime.weekday(d.day, now), Small, modifier = Modifier.width(56.dp))
+            T("${d.hs.roundToInt()} ft", Small, if (isBig) SwellUpColor else Color.White, bold = isBig)
+            T("  @ ${d.tp.roundToInt()} s", Small, Secondary)
+            Spacer(Modifier.weight(1f))
+            T("${Compass.downwindArrow(d.dp.roundToInt())} ${d.dp.roundToInt()}°", Small, Secondary)
+        }
+    }
+    T("Open-water height off Pauwela (PacIOOS wave model), each day's biggest hour 06:00–18:00. ${big.roundToInt()} ft or more is big.",
+        Tiny, Secondary)
+}
+
+/** Height over the forecast: the dashed line is "big", the dot the peak. */
+@Composable
+private fun SwellChart(swell: SwellForecast, big: Double) {
+    val pts = swell.hours.mapNotNull { h -> FeedTime.instant(h.t)?.let { it.epochSecond to h.hs } }
+    if (pts.size < 2) return
+    val line = Color(0xFF6EA8FE)
+    Canvas(Modifier.fillMaxWidth().height(120.dp).padding(vertical = 4.dp)) {
+        val t0 = pts.first().first.toFloat()
+        val t1 = pts.last().first.toFloat()
+        val top = maxOf(big + 3, kotlin.math.ceil(pts.maxOf { it.second } / 3) * 3 + 2).toFloat()
+        fun x(t: Long) = (t - t0) / (t1 - t0) * size.width
+        fun y(v: Double) = size.height * (1 - v.toFloat() / top)
+        // A faint line at each Hawaiʻi midnight.
+        var day = (pts.first().first + 10 * 3600) / 86400 * 86400 - 10 * 3600 + 86400
+        while (day < pts.last().first) {
+            drawLine(Color(0x33FFFFFF), Offset(x(day), 0f), Offset(x(day), size.height))
+            day += 86400
+        }
+        drawLine(SwellUpColor, Offset(0f, y(big)), Offset(size.width, y(big)),
+            strokeWidth = 2f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f)))
+        val path = Path().apply {
+            pts.forEachIndexed { i, (t, v) -> if (i == 0) moveTo(x(t), y(v)) else lineTo(x(t), y(v)) }
+        }
+        drawPath(path, line, style = Stroke(width = 5f))
+        val peak = pts.maxBy { it.second }
+        drawCircle(SwellUpColor, 8f, Offset(x(peak.first), y(peak.second)))
+    }
+}

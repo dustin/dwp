@@ -45,6 +45,7 @@ import pro.downwind.wear.feed.ForecastHour
 import pro.downwind.wear.feed.Freshness
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SurfAlert
+import pro.downwind.wear.feed.SwellForecast
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Station
 import pro.downwind.wear.feed.TideInfo
@@ -54,6 +55,7 @@ import pro.downwind.wear.feed.one
 import pro.downwind.wear.feed.oneAbs
 import java.time.Duration
 import java.time.Instant
+import kotlin.math.roundToInt
 
 // A spot's page: the lead station, rating, second station, Wailea water,
 // tide, swell and forecast. Every number shows its age. Mirrors
@@ -158,12 +160,14 @@ fun SpotPage(
             val dim = if (status.behind && status.loading) 0.4f else 1f
             val alerts = feed.alerts(now)
             if (alerts.isNotEmpty()) item { AlertLines(alerts, now) }
+            feed.swell?.headsUp(now)?.let { item { SwellHeadsUpLine(feed.swell, now) } }
             item { Box(Modifier.alpha(dim)) { NowSection(feed, now) } }
             item { Divider() }
             item { RunCard(spot, feed.counts, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
             feed.water?.let { w -> item { Divider() }; item { WaterSection(w, now) } }
             feed.tide?.let { t -> item { Divider() }; item { TideSection(t, now) } }
             feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, buoys, now, openBuoy) } }
+            feed.swell?.let { sw -> item { Divider() }; item { SwellForecastSection(sw, now) } }
             feed.forecast?.let { f -> item { Divider() }; forecastItems(f, now) }
         }
     }
@@ -422,3 +426,37 @@ private fun motionNote(m: Water.Motion): String = buildList {
     m.whitecaps?.let { add("$it whitecap${if (it == 1) "" else "s"}") }
     if (m.opposed == true) add("against the run") else if (m.carries == true) add("finish carries")
 }.joinToString(" · ")
+
+
+// Swell forecast (watch_feed.py swell_forecast; Apple: Shared/SwellForecastViews.swift)
+
+private val SwellUpColor = Color(0xFFF59E0B)
+
+/** "🌊 Big NNW swell · Mon 15 ft @ 18 s ▾": tap for the whole heads-up. */
+@Composable
+fun SwellHeadsUpLine(swell: SwellForecast?, now: Instant) {
+    val h = swell?.headsUp(now) ?: return
+    var open by remember { mutableStateOf(false) }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = Modifier.clickable { open = !open },
+    ) {
+        Text("🌊 ${h.short}" + if (open) " ▴" else " ▾",
+            fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, color = SwellUpColor)
+        if (open) Text(h.text, fontSize = 12.sp, textAlign = TextAlign.Start, color = Color(0xFFB0B0B0))
+    }
+}
+
+/** Each day's biggest swell, the big days in orange. */
+@Composable
+fun SwellForecastSection(swell: SwellForecast, now: Instant) = Section {
+    val big = swell.big ?: 9.0
+    Heading("Swell forecast")
+    swell.days.forEach { d ->
+        val isBig = d.hs >= big
+        T("${FeedTime.weekday(d.day, now)}  ${d.hs.roundToInt()} ft @ ${d.tp.roundToInt()} s ${Compass.downwindArrow(d.dp.roundToInt())}",
+            Small, if (isBig) SwellUpColor else Color.White, bold = isBig)
+    }
+    T("Off Pauwela, wave model. ${big.roundToInt()} ft+ is big.", 10.sp, Secondary)
+}

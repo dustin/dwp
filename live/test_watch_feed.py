@@ -3,6 +3,7 @@
 import os
 import sys
 import unittest
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import watch_feed  # noqa: E402
@@ -81,3 +82,29 @@ class BuoyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SwellForecastTest(unittest.TestCase):
+    DOC = {"updated": "2026-12-23T17:30:00+00:00", "big": 9.0,
+           "hours": [{"t": f"2026-12-{d:02d}T{h:02d}:00:00Z", "hs": 10.0 + d - 23 + h / 100, "tp": 16.0, "dp": 330.0}
+                     for d in range(23, 26) for h in range(24)],
+           "headsUp": {"from": "2026-12-23T17:00:00Z", "to": "2026-12-25T23:00:00Z", "through": True,
+                       "peak": {"t": "2026-12-25T23:00:00Z", "hs": 12.2, "tp": 16.0, "dp": 330.0},
+                       "pulses": [], "text": "Big NNW swell now.", "short": "Big NNW swell · Fri 12 ft @ 16 s"}}
+    NOW = datetime(2026, 12, 23, 18, tzinfo=timezone.utc).timestamp()
+
+    def test_hst_days_and_steps(self):
+        s = watch_feed.swell_forecast(self.DOC, self.NOW)
+        self.assertEqual(s["headsUp"]["short"], "Big NNW swell · Fri 12 ft @ 16 s")
+        self.assertEqual(s["headsUp"]["peak"]["t"], "2026-12-25T13:00:00-10:00")
+        self.assertEqual([d["day"] for d in s["days"]], ["2026-12-23", "2026-12-24", "2026-12-25"])
+        self.assertEqual(s["hours"][0]["t"], "2026-12-23T09:00:00-10:00")  # 08:00 is an hour back, off the 3 h steps
+        self.assertTrue(all(int(h["t"][11:13]) % 3 == 0 for h in s["hours"]))
+
+    def test_stale_or_missing(self):
+        self.assertIsNone(watch_feed.swell_forecast(None, self.NOW))
+        self.assertIsNone(watch_feed.swell_forecast(self.DOC, self.NOW + 3 * 86400))
+
+    def test_heads_up_over(self):
+        s = watch_feed.swell_forecast({**self.DOC, "updated": "2026-12-25T12:00:00Z"}, datetime(2026, 12, 25, 23, 30, tzinfo=timezone.utc).timestamp())
+        self.assertIsNone(s["headsUp"])

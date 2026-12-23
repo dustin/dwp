@@ -58,6 +58,8 @@ public struct SpotFeed: Codable, Sendable {
     public var counts: Counts?
     /// NWS surf alerts in force for this spot (none in older feeds).
     public var alerts: [SurfAlert]?
+    /// Maliko: the wave model's swell forecast off Pauwela (none in older feeds).
+    public var swell: SwellForecast?
 
     /// The station that leads the page (Kīhei; Hoʻokipa), when it's reporting.
     public var lead: Station? { stations.first }

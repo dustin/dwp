@@ -63,6 +63,19 @@ final class DecodeTests: XCTestCase {
         XCTAssertNil(f.buoys?.last?.swellTrend)
     }
 
+    /// maliko.json's swell part from watch_feed.swell_forecast on the 2026-12-23 model run.
+    func testSwellForecast() throws {
+        let s = try JSONDecoder().decode(SwellForecast.self, from: fixture("swell"))
+        XCTAssertEqual(s.big, 9)
+        XCTAssertEqual(s.days.count, 7)
+        XCTAssertEqual(s.hours.count, 8)
+        let up = try XCTUnwrap(s.headsUp)
+        XCTAssertEqual(up.short, "Big NNW swell · Mon 15 ft @ 18 s")
+        XCTAssertEqual(up.peak.line, "15 ft @ 18 s")
+        XCTAssertNotNil(s.headsUp(now: FeedTime.date("2026-12-24T08:00:00-10:00")!))
+        XCTAssertNil(s.headsUp(now: FeedTime.date("2026-12-30T08:00:00-10:00")!))
+    }
+
     /// buoys.json from live-wind's run on real buoy CSVs, 2026-12-17 (three buoys of nine kept).
     func testBuoys() throws {
         let f = try JSONDecoder().decode(BuoysFeed.self, from: fixture("buoys"))

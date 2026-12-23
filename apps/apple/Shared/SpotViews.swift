@@ -3,7 +3,7 @@ import DwpUI
 import SwiftUI
 
 // A spot's page, shared by the watch app and the iPhone app: the lead
-// station, rating, runs today (RunCard), second station, Wailea water, tide, swell and forecast.
+// station, rating, runs today (RunCard), second station, Wailea water, tide, swell, swell forecast and forecast.
 // Every number shows its age.
 
 /// What the app knows about its own data: updating, failed, or current.
@@ -115,6 +115,7 @@ struct SpotPage: View {
                 StatusLine(status: status)
                 if let feed {
                     AlertLines(alerts: feed.alerts(now: now), now: now)
+                    SwellHeadsUpLine(swell: feed.swell, now: now)
                     NowSection(feed: feed, now: now)
                         // Off screen for a while: dim until the refresh lands.
                         .opacity(status.behind && status.loading ? 0.4 : 1)
@@ -136,6 +137,10 @@ struct SpotPage: View {
                     if let buoys = feed.buoys, !buoys.isEmpty {
                         Divider()
                         SwellSection(buoys: buoys, now: now)
+                    }
+                    if let swell = feed.swell {
+                        Divider()
+                        SwellForecastSection(swell: swell, now: now)
                     }
                     if let fc = feed.forecast {
                         Divider()

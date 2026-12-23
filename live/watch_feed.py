@@ -3,7 +3,7 @@
 live-wind writes, at most every WATCH_EVERY seconds:
 
     live/watch/kihei.json    Kīhei station (+ Wailea), rating, forecast, tide, surf alerts
-    live/watch/maliko.json   Hoʻokipa (+ Kanaha), rating, forecast, tide, buoys
+    live/watch/maliko.json   Hoʻokipa (+ Kanaha), rating, forecast, tide, buoys, swell forecast
     live/watch/buoys.json    every live buoy: dominant swell, kJ and its trend,
                              swells, the last 24 h of kJ and the latest spectrum
     live/watch/summary.json  each spot's lead reading and the rating, for a
@@ -47,7 +47,8 @@ SPOTS = {
               "tide": ("kihei", "Kaipukaihina", 1.5), "buoys": [], "water": "wailea"},
     "maliko": {"label": "Maliko", "stations": ["hookipa", "kanaha"], "forecast": "hookipa",
                "rating": "ns", "at": (20.933, -156.357),
-               "tide": ("kahului", "Kaʻa", None), "buoys": [("pauwela", "Pauwela"), ("waimea", "Waimea")]},
+               "tide": ("kahului", "Kaʻa", None), "buoys": [("pauwela", "Pauwela"), ("waimea", "Waimea")],
+               "swell": True},
 }
 
 
@@ -569,13 +570,55 @@ def surf_alerts(alerts, spot, now):
     return out
 
 
+SWELL_STEP_H = 3  # hours between the swell chart's points
+
+
+def swell_forecast(doc, now):
+    """The north shore swell forecast from live/swell.json (live/swell-forecast,
+    the PacIOOS wave model off Pauwela) from now on, or None when it's
+    missing or more than two days old: {updated, big (ft), headsUp (null or
+    {text, short, from, to, through, peak {t, hs, tp, dp}, pulses [{t, tp,
+    dp, hs}]}), days [{day, hs, tp, dp}] (each Hawaiʻi day's biggest hour
+    06:00–18:00), hours [{t, hs, tp, dp}] every SWELL_STEP_H hours}. Times
+    are HST; hs ft, tp s, dp degrees from."""
+    def ts(s):
+        return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+    try:
+        if not doc or now - ts(doc["updated"]) > 2 * 86400:
+            return None
+        hours = [{**h, "ts": ts(h["t"])} for h in doc["hours"]]
+    except (KeyError, TypeError, ValueError):
+        return None
+    hours = [h for h in hours if h["ts"] >= now - HOUR and h.get("hs") is not None]
+    if not hours:
+        return None
+    pick = lambda h: {"t": hst(h["ts"]), "hs": h["hs"], "tp": h["tp"], "dp": h["dp"]}
+    days = {}
+    for h in hours:
+        local = datetime.fromtimestamp(h["ts"], HST)
+        if 6 <= local.hour <= 18 and (local.date() not in days or h["hs"] > days[local.date()]["hs"]):
+            days[local.date()] = h
+    up = doc.get("headsUp")
+    if up and ts(up["to"]) > now:
+        up = {"text": up["text"], "short": up["short"], "from": hst(ts(up["from"])), "to": hst(ts(up["to"])),
+              "through": bool(up.get("through")), "peak": {**up["peak"], "t": hst(ts(up["peak"]["t"]))},
+              "pulses": [{**p, "t": hst(ts(p["t"]))} for p in up.get("pulses") or []]}
+    else:
+        up = None
+    return {"updated": hst(ts(doc["updated"])), "big": doc.get("big"), "headsUp": up,
+            "days": [{"day": d.isoformat(), **{k: h[k] for k in ("hs", "tp", "dp")}} for d, h in sorted(days.items())],
+            "hours": [pick(h) for h in hours
+                      if datetime.fromtimestamp(h["ts"], HST).hour % SWELL_STEP_H == 0]}
+
+
 def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=None, cams=None, counts=None,
-          alerts=None):
+          alerts=None, swell=None):
     """{key: object} for every watch file. recent is Weather.recent(),
     extra Weather.extra, rating Weather.rating, forecasts {site: rows},
     buoys {site: (swell rows, partition rows, spectrum rows)}, tides {station: extremes},
     motion and cams Weather.motion and Weather.cams, counts {spot:
-    {runs: [...]}} (dwp-api GET /public/runs) for today's runs, alerts live/alerts.json's alerts."""
+    {runs: [...]}} (dwp-api GET /public/runs) for today's runs, alerts live/alerts.json's alerts,
+    swell live/swell.json."""
     buoys, tides, motion, cams, counts = buoys or {}, tides or {}, motion or {}, cams or {}, counts or {}
     files, summary = {}, {"updated": hst(now), "spots": {}}
     for spot, s in SPOTS.items():
@@ -594,6 +637,8 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
             obj["water"] = water(s["water"], motion.get(s["water"]), cams.get(s["water"]))
         obj["counts"] = counts.get(spot) or {"runs": []}
         obj["alerts"] = surf_alerts(alerts, spot, now)
+        if s.get("swell"):
+            obj["swell"] = swell_forecast(swell, now)
         files[f"live/watch/{spot}.json"] = obj
         first = stations[0] if stations and stations[0]["site"] == s["stations"][0] else None
         summary["spots"][spot] = {
@@ -601,6 +646,7 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
             "now": first and {k: first[k] for k in ("stamp", "avg", "gust", "dir", "class")},
             "rating": obj["rating"],
             "alerts": [a["event"] for a in obj["alerts"]],
+            "swell": ((obj.get("swell") or {}).get("headsUp") or {}).get("short"),
         }
     summary["pick"] = pick({spot: files[f"live/watch/{spot}.json"]["forecast"] for spot in SPOTS}, now,
                            {spot: files[f"live/watch/{spot}.json"]["alerts"] for spot in SPOTS})
