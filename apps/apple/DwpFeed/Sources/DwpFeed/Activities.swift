@@ -104,20 +104,25 @@ public struct GearItem: Codable, Sendable, Equatable, Hashable {
     /// The activities it's for (gear.csv's "for", the bot's !gearfor, dwp
     /// #117): the pickers offer it only for these. Empty: every activity.
     public var only: [String]
+    /// How many runs took it, and the latest one's start (epoch seconds), from gear.csv.
+    public var runs: Int
+    public var last: Double?
 
     public init(kind: String, name: String, retired: Bool = false, activities: [String] = [],
-                only: [String] = []) {
+                only: [String] = [], runs: Int = 0, last: Double? = nil) {
         self.kind = kind
         self.name = name
         self.retired = retired
         self.activities = activities
         self.only = only
+        self.runs = runs
+        self.last = last
     }
 
     /// Whether the pickers offer it for activity.
     public func isFor(_ activity: String) -> Bool { only.isEmpty || only.contains(activity) }
 
-    private enum CodingKeys: String, CodingKey { case kind, name, retired, activities, only }
+    private enum CodingKeys: String, CodingKey { case kind, name, retired, activities, only, runs, last }
 
     // A list saved before "only" existed still reads: for every activity.
     public init(from decoder: Decoder) throws {
@@ -127,6 +132,8 @@ public struct GearItem: Codable, Sendable, Equatable, Hashable {
         retired = try c.decodeIfPresent(Bool.self, forKey: .retired) ?? false
         activities = try c.decodeIfPresent([String].self, forKey: .activities) ?? []
         only = try c.decodeIfPresent([String].self, forKey: .only) ?? []
+        runs = try c.decodeIfPresent(Int.self, forKey: .runs) ?? 0
+        last = try c.decodeIfPresent(Double.self, forKey: .last)
     }
 }
 
@@ -148,6 +155,7 @@ public struct GearList: Codable, Sendable, Equatable {
             return GearList()
         }
         let r = head.firstIndex(of: "retired"), a = head.firstIndex(of: "activities"), f = head.firstIndex(of: "for")
+        let nr = head.firstIndex(of: "runs"), lt = head.firstIndex(of: "last_ts")
         func cell(_ row: [String], _ i: Int?) -> String {
             i.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil } ?? ""
         }
@@ -158,7 +166,8 @@ public struct GearList: Codable, Sendable, Equatable {
             }
             return GearItem(kind: kind, name: name, retired: cell(row, r).lowercased() == "true",
                             activities: cell(row, a).split(separator: ",").map(String.init),
-                            only: cell(row, f).split(separator: ",").map(String.init))
+                            only: cell(row, f).split(separator: ",").map(String.init),
+                            runs: Int(Double(cell(row, nr)) ?? 0), last: Double(cell(row, lt)))
         }
         return GearList(items: items)
     }

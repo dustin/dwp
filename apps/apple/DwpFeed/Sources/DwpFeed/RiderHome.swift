@@ -55,6 +55,8 @@ public struct RiderSummary: Sendable {
     public var courses: [CourseSummary] = []
     /// The runs that were their course's best when ridden (🏆).
     public var courseBests: Set<String> = []
+    /// The foils and boards pages per activity, most runs first (dwp #107).
+    public var gear: [GearScope] = []
 
     public init() {}
 
@@ -102,6 +104,7 @@ public struct RiderSummary: Sendable {
                                  runs: c["runs"] as? [String] ?? [], trend: trend)
         }
         s.courseBests = Set(o["course_bests"] as? [String] ?? [])
+        s.gear = GearScope.list(o["gear"])
         return s
     }
 }

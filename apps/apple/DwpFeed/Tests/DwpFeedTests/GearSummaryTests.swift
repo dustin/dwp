@@ -1,0 +1,64 @@
+@testable import DwpFeed
+import XCTest
+
+final class GearSummaryTests: XCTestCase {
+    let json = #"""
+        {"gear": [{"activity": "sup_foil", "downwind_only": true, "runs": 3,
+          "totals": {"sessions": 3, "time": 7200, "dist": 40.5, "paddle_ups": 6, "foil_dist": 35.2,
+                     "max_speed": {"v": 33.9, "id": "r2"}, "min_hr": {"v": 104, "id": "r1"}, "first": 100, "last": 300},
+          "foils": [{"name": "Orca 685", "sessions": 2, "dist": 30, "max_speed": {"v": 33.9, "id": "r2"},
+                     "min_hr": {"v": 110, "id": "r3"}, "months": {"2026-12": 2}},
+                    {"name": "ART 999", "sessions": 1, "dist": 10.5, "max_speed": {"v": 30.1, "id": "r1"},
+                     "min_hr": {"v": 104, "id": "r1"}, "months": {"2026-11": 1}}],
+          "boards": [{"name": "Gator 95", "sessions": 3, "dist": 40.5, "months": {}}],
+          "board_foils": [{"board": "Gator 95", "foil": "ART 999", "km": 10.5}, {"board": "Gator 95", "foil": "Orca 685", "km": 30}],
+          "board_miles": {"Gator 95": [[100, 10.5], [200, 25], [300, 40.5]]}}]}
+        """#
+
+    func testGearFromSummaryJSON() throws {
+        let s = RiderSummary.from(json: Data(json.utf8))
+        XCTAssertEqual(s.gear.count, 1)
+        let g = try XCTUnwrap(s.gear.first)
+        XCTAssertEqual(g.activity, "sup_foil")
+        XCTAssertTrue(g.downwindOnly)
+        XCTAssertEqual(g.totals.bests["max_speed"], GearBest(value: 33.9, runId: "r2"))
+        XCTAssertEqual(g.foils.map(\.name), ["Orca 685", "ART 999"])
+        XCTAssertEqual(g.foils[0].months, ["2026-12": 2])
+        XCTAssertEqual(g.foils(onBoard: "Gator 95").map(\.foil), ["Orca 685", "ART 999"])
+        XCTAssertEqual(g.boards(underFoil: "ART 999").map(\.board), ["Gator 95"])
+        XCTAssertEqual(g.boardMiles["Gator 95"]?.last?.km, 40.5)
+        XCTAssertTrue(RiderSummary.from(json: Data("{}".utf8)).gear.isEmpty)
+    }
+
+    func testCardsApplyAndSort() throws {
+        let g = try XCTUnwrap(RiderSummary.from(json: Data(json.utf8)).gear.first)
+        let foilCards = GearCard.cards(kind: .foil, foil: true, downwind: true)
+        XCTAssertEqual(foilCards.count, 16)
+        XCTAssertEqual(GearCard.cards(kind: .board, foil: true, downwind: true).count, 13)
+        XCTAssertFalse(GearCard.cards(kind: .board, foil: false, downwind: false).contains { $0.title == "Paddle ups" })
+        let max = try XCTUnwrap(foilCards.first { $0.title == "Max speed" })
+        XCTAssertEqual(max.rows(g.foils).map(\.item.name), ["Orca 685", "ART 999"])
+        XCTAssertEqual(max.run(g.foils[1].stats), "r1")
+        // Lower is better for heart rate.
+        let hr = try XCTUnwrap(foilCards.first { $0.title == "Lowest foiling HR" })
+        XCTAssertEqual(hr.rows(g.foils).map(\.item.name), ["ART 999", "Orca 685"])
+        XCTAssertEqual(GearCard.text(1466, .km), "1,466 km")
+        XCTAssertEqual(GearCard.text(27.27, .pace), "2:12")
+        XCTAssertEqual(GearCard.text(0.9, .percent), "90%")
+    }
+
+    func testEditsShowUntilTheListHasThem() {
+        let list = GearList(items: [GearItem(kind: "foil", name: "Orca 685"), GearItem(kind: "board", name: "Gator 95")])
+        let now = Date()
+        let edits = [GearEdit(kind: "foil", name: "orca 685", to: "Orca 685 v2", retired: true, asked: now),
+                     GearEdit(kind: "foil", name: "Spitfire 1180", activities: ["wing"], asked: now),
+                     GearEdit(kind: "board", name: "Gator 95", retired: true, asked: now.addingTimeInterval(-GearEdit.keep - 1))]
+        let shown = GearEdit.apply(edits, to: list, now: now)
+        XCTAssertEqual(shown.items.map(\.name), ["Orca 685 v2", "Gator 95", "Spitfire 1180"])
+        XCTAssertEqual(shown.items.map(\.retired), [true, false, false])  // the old edit is dropped
+        XCTAssertEqual(shown.items[2].only, ["wing"])
+        // Once the list has the rename, the edit changes nothing.
+        let later = GearList(items: [GearItem(kind: "foil", name: "Orca 685 v2", retired: true)])
+        XCTAssertEqual(GearEdit.apply(Array(edits.prefix(1)), to: later, now: now).items.map(\.name), ["Orca 685 v2"])
+    }
+}

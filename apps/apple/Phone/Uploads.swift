@@ -446,7 +446,7 @@ final class GearStore: ObservableObject {
         let url = Self.base.appendingPathComponent("rider=\(rider)").appendingPathComponent("gear.csv")
         if let text = await Self.fetch(url) {
             let list = GearList.from(csv: text)
-            if self.rider == rider, !list.isEmpty { store.setGear(list) }
+            if self.rider == rider, !list.isEmpty { store.setGear(GearEdits.shared.shown(list)) }  // this phone's changes on top (#107)
         } else if self.rider == rider, let g = gear {
             store.setGear(GearList.from(gear: g))
         }

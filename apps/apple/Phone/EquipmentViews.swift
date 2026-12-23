@@ -1,0 +1,468 @@
+import Charts
+import DwpFeed
+import SwiftUI
+
+// Equipment on the You tab (dwp #107): the site's foils and boards pages
+// as cards (summary.json's gear, publish's numbers), a page per foil or
+// board, and adding, renaming and retiring gear (POST /app/gear; shown at
+// once and kept on top of gear.csv until it has the change).
+// Android: apps/android/phone/.../EquipmentScreens.kt.
+
+/// Gear changes asked for from this phone, until gear.csv shows them.
+@MainActor
+final class GearEdits: ObservableObject {
+    static let shared = GearEdits()
+    private let key = "gear-edits"
+    @Published private(set) var pending: [GearEdit]
+
+    init() {
+        pending = UserDefaults.standard.data(forKey: key)
+            .flatMap { try? JSONDecoder().decode([GearEdit].self, from: $0) } ?? []
+    }
+
+    /// list with this phone's changes on top.
+    func shown(_ list: GearList) -> GearList { GearEdit.apply(pending, to: list) }
+
+    /// false: not sent (no link, no network, or refused); nothing changes then.
+    func send(_ e: GearEdit) async -> Bool {
+        struct Body: Encodable {
+            var key: String
+            var kind: String
+            var name: String
+            var to: String?
+            var retired: Bool?
+            var activities: [String]?
+        }
+        let ok = await RunEditAPI.post("gear") {
+            Body(key: $0, kind: e.kind, name: e.name, to: e.to, retired: e.retired, activities: e.activities)
+        }
+        guard ok else { return false }
+        pending = pending.filter { Date().timeIntervalSince($0.asked) < GearEdit.keep } + [e]
+        if let data = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(data, forKey: key) }
+        let choices = RunChoiceStore.shared
+        choices.setGear(GearEdit.apply([e], to: choices.gear))
+        Pairing.shared.sendToWatch()
+        return true
+    }
+}
+
+/// The site's colours for every foil and board in the rider's summary.
+private func gearColors(_ gear: [GearScope]) -> [String: Color] {
+    GearColors.of(gear.flatMap { $0.foils.map(\.name) + $0.boards.map(\.name) }).mapValues { Color(hex: $0) }
+}
+
+extension Color {
+    /// "#4269d0"
+    init(hex: String) {
+        let v = UInt64(hex.dropFirst(), radix: 16) ?? 0x9498a0
+        self.init(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
+    }
+}
+
+/// Foils | Boards, the activity's chips, then the cards.
+struct EquipmentView: View {
+    @ObservedObject private var store = RiderRuns.shared
+    @ObservedObject private var choices = RunChoiceStore.shared
+    @State private var kind: GearKind = .foil
+    @State private var activity: String?
+    @State private var editing = false
+
+    var body: some View {
+        let scopes = store.summary.gear
+        let scope = scopes.first { $0.activity == activity } ?? scopes.first
+        let colors = gearColors(scopes)
+        List {
+            if let scope {
+                let kinds = GearKind.allCases.filter { !scope.items($0).isEmpty }
+                let shownKind = kinds.contains(kind) ? kind : (kinds.first ?? .board)
+                if kinds.count > 1 {
+                    Picker("Gear", selection: $kind) {
+                        ForEach(kinds, id: \.self) { Text($0.plural).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                }
+                if scopes.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(scopes) { s in
+                                let on = s.activity == scope.activity
+                                Button(Activity.find(s.activity, in: choices.activities).name) { activity = s.activity }
+                                    .buttonStyle(.borderedProminent)
+                                    .tint(on ? .accentColor : Color(.tertiarySystemFill))
+                                    .foregroundStyle(on ? .white : .primary)
+                                    .controlSize(.small)
+                            }
+                        }
+                    }
+                    .listRowBackground(Color.clear)
+                }
+                if let latest = scope.items(shownKind).max(by: { ($0.stats.last ?? 0) < ($1.stats.last ?? 0) }),
+                   let last = latest.stats.last {
+                    Text("Riding ").foregroundStyle(.secondary)
+                        + Text(latest.name).bold().foregroundStyle(colors[latest.name] ?? .primary)
+                        + Text(", out \(RunText.day(Date(timeIntervalSince1970: last)))").foregroundStyle(.secondary)
+                }
+                if shownKind == .board { BoardsOverview(scope: scope, colors: colors) }
+                let foil = Activity.find(scope.activity, in: choices.activities).kinds.contains("foil")
+                ForEach(GearCard.cards(kind: shownKind, foil: foil, downwind: scope.downwindOnly)) { card in
+                    GearCardView(card: card, scope: scope, kind: shownKind, colors: colors)
+                }
+            } else {
+                Text("Your foils and boards show here once downwind.pro has published them.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Equipment")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true } }
+        }
+        .sheet(isPresented: $editing) { GearListEditor(kind: kind) }
+        .refreshable { await store.refresh() }
+    }
+}
+
+/// One card: the total, then a row per foil or board, best first (five,
+/// then "and N more").
+private struct GearCardView: View {
+    let card: GearCard
+    let scope: GearScope
+    let kind: GearKind
+    let colors: [String: Color]
+    @State private var all = false
+
+    var body: some View {
+        let rows = card.rows(scope.items(kind))
+        let top = rows.first?.value ?? 1
+        VStack(alignment: .leading, spacing: 4) {
+            Text(card.title).font(.caption).foregroundStyle(.secondary)
+            if let v = card.value(scope.totals) {
+                Text(GearCard.text(v, card.unit)).font(.title3.bold()).monospacedDigit()
+            }
+            ForEach(Array((all ? rows : Array(rows.prefix(5))).enumerated()), id: \.offset) { _, r in
+                NavigationLink {
+                    GearItemView(name: r.item.name, kind: kind, activity: scope.activity)
+                } label: {
+                    HStack(spacing: 6) {
+                        Circle().fill(colors[r.item.name] ?? .gray).frame(width: 8, height: 8)
+                        Text(r.item.name).font(.caption).lineLimit(1)
+                        Spacer()
+                        Text(GearCard.text(r.value, card.unit)).font(.caption.monospacedDigit())
+                        GeometryReader { g in
+                            let frac = card.lower ? (r.value > 0 ? (rows.first?.value ?? 0) / r.value : 0) : (top > 0 ? r.value / top : 0)
+                            Capsule().fill(Color(.tertiarySystemFill))
+                                .overlay(alignment: .leading) {
+                                    Capsule().fill(colors[r.item.name] ?? .gray).frame(width: g.size.width * min(1, max(0, frac)))
+                                }
+                        }
+                        .frame(width: 54, height: 4)
+                    }
+                }
+            }
+            if rows.count > 5 {
+                Button(all ? "Fewer" : "and \(rows.count - 5) more") { all.toggle() }
+                    .font(.caption).buttonStyle(.plain).foregroundStyle(Color.accentColor)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// Boards: km over time, then each board's km by foil.
+private struct BoardsOverview: View {
+    let scope: GearScope
+    let colors: [String: Color]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Mileage").font(.caption).foregroundStyle(.secondary)
+            Chart {
+                ForEach(scope.boards) { b in
+                    ForEach(Array((scope.boardMiles[b.name] ?? []).enumerated()), id: \.offset) { _, p in
+                        LineMark(x: .value("When", Date(timeIntervalSince1970: p.t)), y: .value("km", p.km),
+                                 series: .value("Board", b.name))
+                            .interpolationMethod(.stepEnd)
+                            .foregroundStyle(colors[b.name] ?? .gray)
+                    }
+                }
+            }
+            .chartLegend(.hidden)
+            .frame(height: 140)
+        }
+        ForEach(scope.boards) { b in
+            NavigationLink {
+                GearItemView(name: b.name, kind: .board, activity: scope.activity)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Circle().fill(colors[b.name] ?? .gray).frame(width: 8, height: 8)
+                        Text(b.name).font(.subheadline.bold()).lineLimit(1)
+                        Spacer()
+                        Text(GearCard.text(b.stats.dist, .km)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    KmByFoilBar(parts: scope.foils(onBoard: b.name), colors: colors)
+                }
+            }
+        }
+    }
+}
+
+/// A board's km split by foil, one bar.
+private struct KmByFoilBar: View {
+    let parts: [(foil: String, km: Double)]
+    let colors: [String: Color]
+
+    var body: some View {
+        let total = max(parts.reduce(0) { $0 + $1.km }, 0.001)
+        VStack(alignment: .leading, spacing: 2) {
+            GeometryReader { g in
+                HStack(spacing: 0) {
+                    ForEach(Array(parts.enumerated()), id: \.offset) { _, p in
+                        Rectangle().fill(colors[p.foil] ?? Color(.systemGray3)).frame(width: g.size.width * p.km / total)
+                    }
+                }
+            }
+            .frame(height: 8)
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            Text(parts.prefix(3).map { "\($0.foil) \(GearCard.text($0.km, .km))" }.joined(separator: " · "))
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+}
+
+/// One foil or board: its numbers (a best opens its run), sessions by
+/// month, what it went with, and its runs.
+struct GearItemView: View {
+    @ObservedObject private var store = RiderRuns.shared
+    @ObservedObject private var choices = RunChoiceStore.shared
+    let name: String
+    let kind: GearKind
+    let activity: String
+
+    var body: some View {
+        let scope = store.summary.gear.first { $0.activity == activity }
+        let item = scope?.items(kind).first { $0.name == name }
+        List {
+            if let scope, let item {
+                let s = item.stats
+                Section {
+                    if let first = s.first, let last = s.last {
+                        Text("First \(RunText.day(Date(timeIntervalSince1970: first))) · last \(RunText.day(Date(timeIntervalSince1970: last))) · \(s.sessions) sessions")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    let foil = Activity.find(activity, in: choices.activities).kinds.contains("foil")
+                    let cards = GearCard.cards(kind: kind, foil: foil, downwind: scope.downwindOnly)
+                        .filter { $0.title != "Sessions" && $0.value(s) != nil }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                        ForEach(cards) { c in
+                            if let id = c.run(s) {
+                                NavigationLink { RunPageView(id: id) } label: { cell(c, s) }.buttonStyle(.plain)
+                            } else {
+                                cell(c, s)
+                            }
+                        }
+                    }
+                }
+                Section("Sessions by month") { MonthBars(months: item.months) }
+                let pairs = kind == .foil ? scope.boards(underFoil: name).map { ($0.board, $0.km) }
+                    : scope.foils(onBoard: name).map { ($0.foil, $0.km) }
+                if !pairs.isEmpty {
+                    Section(kind == .foil ? "On these boards" : "Foils on it") {
+                        ForEach(Array(pairs.enumerated()), id: \.offset) { _, p in
+                            HStack {
+                                Text(p.0)
+                                Spacer()
+                                Text(GearCard.text(p.1, .km)).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
+                    }
+                }
+                let runs = store.runs.filter { (kind == .foil ? $0.foil : $0.board) == name }
+                    .sorted { $0.start > $1.start }
+                Section("Runs") {
+                    ForEach(runs.prefix(50), id: \.id) { r in
+                        NavigationLink { RunPageView(id: r.id) } label: { RunRow(run: r, best: store.bests.contains(r.id)) }
+                    }
+                }
+            } else {
+                Text("No runs on \(name) yet.").foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func cell(_ c: GearCard, _ s: GearStats) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(c.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+            Text(c.value(s).map { GearCard.text($0, c.unit) } ?? "—").font(.headline).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+    }
+}
+
+/// Runs a month for the last twelve months.
+private struct MonthBars: View {
+    let months: [String: Int]
+    static let letters = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"]
+
+    var body: some View {
+        let cal = FeedTime.hawaiiCalendar
+        let now = Date()
+        let keys: [(String, String)] = (0..<12).reversed().compactMap { back in
+            guard let d = cal.date(byAdding: .month, value: -back, to: now) else { return nil }
+            let c = cal.dateComponents([.year, .month], from: d)
+            let key = String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
+            return (key, Self.letters[max(0, min(11, (c.month ?? 1) - 1))])
+        }
+        Chart {
+            ForEach(Array(keys.enumerated()), id: \.offset) { i, k in
+                BarMark(x: .value("Month", "\(i)"), y: .value("Runs", months[k.0] ?? 0))
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: keys.indices.map { "\($0)" }) { v in
+                AxisValueLabel { Text(keys[Int(v.as(String.self) ?? "0") ?? 0].1) }
+            }
+        }
+        .frame(height: 110)
+    }
+}
+
+/// Your gear: riding first, retired below, + Add. Tap one to change it.
+struct GearListEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var choices = RunChoiceStore.shared
+    @ObservedObject private var edits = GearEdits.shared
+    @State var kind: GearKind
+    @State private var form: GearItem?
+    @State private var adding = false
+
+    var body: some View {
+        let mine = edits.shown(choices.gear).items.filter { $0.kind == kind.rawValue }
+        NavigationStack {
+            List {
+                Picker("Gear", selection: $kind) {
+                    ForEach(GearKind.allCases, id: \.self) { Text($0.plural).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                Section("Riding") {
+                    ForEach(mine.filter { !$0.retired }, id: \.name) { row($0) }
+                    Button("Add a \(kind.rawValue)") { adding = true }
+                }
+                let retired = mine.filter(\.retired)
+                if !retired.isEmpty {
+                    Section("Retired · \(retired.count)") {
+                        ForEach(retired, id: \.name) { row($0).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+            .navigationTitle("Your gear")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .sheet(item: Binding(get: { form.map(FormItem.init) }, set: { form = $0?.item })) { f in
+                GearForm(kind: kind, item: f.item)
+            }
+            .sheet(isPresented: $adding) { GearForm(kind: kind, item: nil) }
+        }
+    }
+
+    private struct FormItem: Identifiable {
+        let item: GearItem
+        var id: String { item.kind + "|" + item.name }
+    }
+
+    private func row(_ g: GearItem) -> some View {
+        Button { form = g } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(g.name).foregroundStyle(.primary)
+                Text(([g.runs == 1 ? "1 run" : "\(g.runs) runs"]
+                      + [g.last.map { "last " + RunText.day(Date(timeIntervalSince1970: $0)) }].compactMap { $0 })
+                        .joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Add one, or change one: its name, what it's for, retired.
+struct GearForm: View {
+    @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var choices = RunChoiceStore.shared
+    let kind: GearKind
+    /// nil: a new one.
+    let item: GearItem?
+    @State private var name = ""
+    @State private var only: Set<String> = []
+    @State private var retired = false
+    @State private var sending = false
+    @State private var problem: String?
+
+    var body: some View {
+        let acts = choices.activities.filter { $0.kinds.contains(kind.rawValue) }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        NavigationStack {
+            Form {
+                Section("Name") { TextField(kind == .foil ? "e.g. Axis Spitfire 1180" : "e.g. Kalama Gator 95", text: $name) }
+                Section {
+                    ForEach(acts) { a in
+                        Toggle(a.name, isOn: Binding(get: { only.isEmpty || only.contains(a.slug) }, set: { on in
+                            var s = only.isEmpty ? Set(acts.map(\.slug)) : only
+                            if on { s.insert(a.slug) } else { s.remove(a.slug) }
+                            only = s.count == acts.count ? [] : s
+                        }))
+                    }
+                } header: { Text("Used for") } footer: { Text("The pickers offer it only for these.") }
+                if item != nil {
+                    Section {
+                        Toggle("Retired", isOn: $retired)
+                    } footer: { Text("Retired gear leaves the pickers; its runs and stats stay.") }
+                }
+                Section {
+                    Text(problem ?? (item == nil ? "Takes a minute or two to show on downwind.pro."
+                                     : "A new name changes every run that used it. Takes a minute or two to show."))
+                        .font(.footnote).foregroundStyle(problem == nil ? .secondary : .red)
+                }
+            }
+            .navigationTitle(item == nil ? "New \(kind.rawValue)" : kind.rawValue.capitalized)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if sending { ProgressView() } else {
+                        Button("Save") { save(trimmed) }
+                            .disabled(trimmed.isEmpty || trimmed.count > 80 || GearName.isUnspecified(trimmed))
+                    }
+                }
+            }
+        }
+        .onAppear {
+            name = item?.name ?? ""
+            only = Set(item?.only ?? [])
+            retired = item?.retired ?? false
+        }
+    }
+
+    private func save(_ newName: String) {
+        let e: GearEdit
+        if let item {
+            e = GearEdit(kind: kind.rawValue, name: item.name, to: newName == item.name ? nil : newName,
+                         retired: retired == item.retired ? nil : retired,
+                         activities: Set(item.only) == only ? nil : only.sorted())
+            guard e.to != nil || e.retired != nil || e.activities != nil else { dismiss(); return }
+        } else {
+            e = GearEdit(kind: kind.rawValue, name: newName, activities: only.isEmpty ? nil : only.sorted())
+        }
+        sending = true
+        Task {
+            let ok = await GearEdits.shared.send(e)
+            sending = false
+            if ok { dismiss() } else { problem = "Couldn't reach downwind.pro. Try again in a bit." }
+        }
+    }
+}

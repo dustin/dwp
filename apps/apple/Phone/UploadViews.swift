@@ -452,7 +452,10 @@ struct YouView: View {
                         NavigationLink("Link a browser") { LinkBrowserView(rider: rider) }
                     }
                 }
-                if linkedRider != nil { CoursesSection() }
+                if linkedRider != nil {
+                    Section { NavigationLink("Equipment") { EquipmentView() } }
+                    CoursesSection()
+                }
                 Section("Uploads") {
                     if uploads.log.uploads.isEmpty {
                         Text("Record a run on the watch, or share a GPX file to Downwind Pro, to upload a run.")
