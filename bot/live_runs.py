@@ -2,7 +2,9 @@
 watch app, dwp-api's api/src/API/Live.hs), with a link to follow them on
 downwind.pro/live.html, and again when it ends: the watch said so, or
 nothing came for QUIET. Rooms with "live" on get both, and each quick
-message a rider sends from the run ("Going to be a while", "Need help").
+message a rider sends from the run ("Going to be a while", "Need help"),
+and when a rider goes off the route they picked and comes back on it
+(dwp #170).
 dwp-api sends each as a live message over MQTT (api_link.py).
 """
 
@@ -34,11 +36,12 @@ class Starts:
         self.seen = set(s.get("seen", []))
         self.open = s.get("open", {})  # announced, not yet ended: session -> started
         self.msg_since = s.get("msg_since", time.time() - FIRST_LOOK)  # received time of the last message posted
+        self.off = set(s.get("off", []))  # open runs said to be off their route
 
     def save(self):
         with open(self.path + ".tmp", "w") as f:
             json.dump({"seen": sorted(self.seen)[-200:], "open": self.open,
-                       "msg_since": self.msg_since}, f)
+                       "msg_since": self.msg_since, "off": sorted(self.off & set(self.open))}, f)
         os.replace(self.path + ".tmp", self.path)
 
     def on(self, fact, broadcast, now=None):
@@ -72,7 +75,17 @@ class Starts:
                 broadcast(message(fact))
                 return True
             return False
+        if fact.get("event") in ("off-route", "on-route"):
+            off = fact["event"] == "off-route"
+            if sid not in self.open or fact.get("replay") or off == (sid in self.off):
+                return False
+            (self.off.add if off else self.off.discard)(sid)
+            broadcast(strayed(fact) if off else back(fact))
+            return True
+        if fact.get("event") not in ("ended", "quiet"):
+            return False
         self.seen.add(sid)  # ended, or went quiet: the run is over either way
+        self.off.discard(sid)
         if sid not in self.open:
             return False
         del self.open[sid]
@@ -99,6 +112,30 @@ def message(s):
     return {"msgtype": "m.notice", "body": f"{text} {link}: {url}",
             "format": "org.matrix.custom.html",
             "formatted_body": f"{escape(text)} <a href=\"{escape(url)}\">{escape(link)}</a>"}
+
+
+def distance(m):
+    return f"{m / 1000:.1f} km" if m >= 1000 else f"{round(m)} m"
+
+
+def strayed(s):
+    """A rider gone off the route they picked: which, how far, which side."""
+    who = s["rider"].title()
+    r = s.get("route") or {}
+    side = f" {r['side']}" if r.get("side") in ("left", "right") else ""
+    far = f", {distance(r['edge_m'])}{side} of it" if r.get("edge_m") is not None else ""
+    name = f" ({r['name']})" if r.get("name") else ""
+    text = f"⚠️ {who} is off course{name}{far}."
+    url = f"{FOLLOW}?riders={s['rider']}"
+    return {"msgtype": "m.notice", "body": f"{text} Map: {url}",
+            "format": "org.matrix.custom.html",
+            "formatted_body": f"{escape(text)} <a href=\"{escape(url)}\">Map</a>"}
+
+
+def back(s):
+    r = s.get("route") or {}
+    name = f" ({r['name']})" if r.get("name") else ""
+    return {"msgtype": "m.notice", "body": f"✅ {s['rider'].title()} is back on course{name}."}
 
 
 def ended(s):

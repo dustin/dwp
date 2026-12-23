@@ -74,6 +74,8 @@ sessionRow r =
     , alive = Nothing -- not logged: only the latest matters, and only for a while
     , downwind = col "downwind" r
     , fills = S.empty -- not logged: after a restart a filler's points count as the run's own
+    , route = Nothing -- not logged: the app says it again with its next batch
+    , strayed = False
     }
   where
     -- an old row's icon column says "escort"

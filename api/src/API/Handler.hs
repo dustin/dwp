@@ -522,7 +522,7 @@ replayBatch o = do
     , LiveBatch
         { session, device = replayer, spot = field "spot" o >>= asText, started = Timestamp started, points
         , messages = [], extras = noExtras {Live.destination = maybe Unsaid SetTo dest}, escort = Nothing, hints = []
-        , ended = isTrue (field "ended" o), near = Nothing, alive = Nothing, downwind = Nothing, filler = False } )
+        , ended = isTrue (field "ended" o), near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False } )
   where
     pointOf v = asList v >>= \case
       [t, lat, lon, spd, hr] -> do

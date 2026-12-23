@@ -23,6 +23,7 @@ module API.Live
   , Hint (..)
   , hintKinds
   , Alive (..)
+  , RouteNow (..)
   , Setting (..)
   , settle
   , Extras (..)
@@ -143,6 +144,15 @@ data Alive = Alive {t :: Timestamp, hr :: Maybe Int}
 instance ToJSON Alive where
   toJSON a = object ["t" .= a.t, "hr" .= a.hr]
 
+-- | Where a rider is against the route they picked (dwp #170), as their
+-- app works it out: on it, near an edge, or off; which side; how far from
+-- the edge (meters).
+data RouteNow = RouteNow {id :: Text, name :: Text, state :: Text, side :: Maybe Text, edge :: Double}
+  deriving stock (Eq, Show)
+
+instance ToJSON RouteNow where
+  toJSON r = object ["id" .= r.id, "name" .= r.name, "state" .= r.state, "side" .= r.side, "edge_m" .= r.edge]
+
 -- | What a batch says about a setting: nothing (the key isn't there),
 -- clear it (null), or set it.
 data Setting a = Unsaid | Cleared | SetTo a
@@ -177,6 +187,7 @@ data LiveBatch = LiveBatch
   , near     :: Maybe Timestamp -- ^ the riders around me, points after this
   , alive    :: Maybe Alive -- ^ recording, but no new fix
   , downwind :: Maybe Bool -- ^ whether the run is a downwind (dwp #92); unsaid: as before
+  , route    :: Setting RouteNow -- ^ the picked route's guidance (dwp #170); null: none picked now
     -- | Another device of the same rider recording the same run (the phone,
     -- beside its watch: dwp #149): its points go into the session only
     -- where the session's own device has none for a while.
@@ -216,8 +227,10 @@ parseLive now who o = do
   near <- traverse (\v -> Timestamp <$> number 0 (unstamp (later maxAhead now)) "near" (Just v)) (field "near" o)
   alive <- traverse (aliveOf now) (field "alive" o)
   downwind <- traverse (orRefuse "downwind is true or false" . asBool) (field "downwind" o)
+  route <- routeOf o
+  require (not (isJust escort && route /= Unsaid)) "an escort follows no route"
   require (not (isJust escort && isTrue (field "filler" o))) "an escort fills no one's run"
-  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, ended = isTrue (field "ended" o), near, alive, downwind, filler = isTrue (field "filler" o)}
+  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, ended = isTrue (field "ended" o), near, alive, downwind, route, filler = isTrue (field "filler" o)}
   where
     -- Python's req.get("messages", []): a null is refused
     lookupRaw k = if has k o then Just (fromMaybe Null (field k o)) else Nothing
@@ -247,6 +260,22 @@ aliveOf now v = do
   t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "alive t" (field "t" a)
   hr <- nullable 20 250 "alive hr" (field "hr" a)
   pure Alive {t = Timestamp t, hr = truncate <$> hr}
+
+-- | A batch's route: unsaid when the key isn't there, cleared by null.
+routeOf :: Object -> Check (Setting RouteNow)
+routeOf o
+  | not (has "route" o) = Right Unsaid
+  | otherwise = maybe (Right Cleared) (fmap SetTo . one) (field "route" o)
+  where
+    one v = do
+      r <- orRefuse "route is {id, name, state, side, edge_m}" (asObject v)
+      rid <- orRefuse ("a route's id is 1 to " <> tshow maxName <> " characters") (field "id" r >>= asText >>= keep short)
+      nm <- traverse (orRefuse ("a route's name is 1 to " <> tshow maxName <> " characters") . (asText >=> keep short . T.strip)) (field "name" r)
+      st <- orRefuse "a route's state is on, near or off" (field "state" r >>= asText >>= keep (`elem` ["on", "near", "off"]))
+      sd <- traverse (orRefuse "a route's side is left or right" . (asText >=> keep (`elem` ["left", "right"]))) (field "side" r)
+      e <- number 0 1000000 "route edge_m" (field "edge_m" r)
+      pure RouteNow {id = rid, name = fromMaybe rid nm, state = st, side = sd, edge = e}
+    short x = not (T.null x) && T.length x <= maxName
 
 message :: Timestamp -> Value -> Check QuickMessage
 message now v = do

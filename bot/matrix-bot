@@ -290,7 +290,7 @@ HELP_ROOMS = [
 COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "gear", "gearfor", "activity", "downwind", "glitch", "diag", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export", "maxhr"]
 ROOM_SETTINGS = {"alerts": "run alerts", "sources": "data source alerts",
                  "runs": "new runs from scheduled syncs", "pinned": "pinned conditions",
-                 "live": "riders starting and ending a run with live tracking"}
+                 "live": "riders starting and ending a run with live tracking, and going off course"}
 # What !alerts and !room call each setting: "ratings" for run alerts, since
 # "!alerts alerts off" reads badly; "alerts" still works.
 SETTING_WORDS = {"ratings": "alerts", **{k: k for k in ROOM_SETTINGS}}

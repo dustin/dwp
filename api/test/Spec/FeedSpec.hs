@@ -32,7 +32,7 @@ batchOf :: Text -> Device -> [LivePoint] -> Extras -> Maybe Escort -> Bool -> [Q
 batchOf sid who points extras escort ended msgs =
   LiveBatch
     { session = sid, device = who, spot = Just "maliko", started = sec 1000
-    , points, messages = msgs, extras, escort, hints = [], ended, near = Nothing, alive = Nothing, downwind = Nothing
+    , points, messages = msgs, extras, escort, hints = [], ended, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid
     , filler = False }
 
 -- | A SUP outing (not a downwind): built whole, as 'batchOf' says.
@@ -41,7 +41,7 @@ sup =
   LiveBatch
     { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
     , points = [pointAt 1000 20.9, pointAt 1700 20.9], messages = [], extras = noExtras, escort = Nothing, hints = []
-    , ended = False, near = Nothing, alive = Nothing, downwind = Just False, filler = False }
+    , ended = False, near = Nothing, alive = Nothing, downwind = Just False, route = Unsaid, filler = False }
 
 -- | The rider's phone filling the watch's run (dwp #149): built whole, as
 -- 'batchOf' says.
@@ -50,7 +50,7 @@ fill sid ts ended =
   LiveBatch
     { session = sid, device = Device "phone", spot = Nothing, started = sec 1000
     , points = [pointAt t 21.0 | t <- ts], messages = [], extras = noExtras, escort = Nothing, hints = []
-    , ended, near = Nothing, alive = Nothing, downwind = Nothing, filler = True }
+    , ended, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = True }
 
 -- | Apply batches in turn, as walter unless the batch says another
 -- device; the feed and each batch's edges.
@@ -169,6 +169,14 @@ spec = do
     map (.lat) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" True])
       `shouldBe` Right [Just (Latitude 20.95)]
 
+  it "says once that a rider went off their route, and when they're back on it" do
+    given (run [(walter, sec (1000 + 10 * fromIntegral i), routed i st) | (i, st) <- zip [0 ..] ["on", "near", "off", "near", "off", "on", "off"]]) \(f, es) -> do
+      es `shouldBe` [[Started], [], [OffRoute], [], [], [BackOnRoute], [OffRoute]]
+      map (fmap (.state) . (.route)) (riders f (sec 1060)) `shouldBe` [Just "off"]
+      -- a route dropped while off: no back on, and nothing listed
+      given (run' f (sec 1070) (routedAs 7 Cleared)) \f' ->
+        map (.route) (riders f' (sec 1070)) `shouldBe` [Nothing]
+
   it "finds a run gone quiet once, and one long enough for its went" do
     given (run [(walter, sec 1700, batch "s1" [1000, 1700] False [])]) \(f, _) -> do
       given (due (later active (sec 1700)) f) \(es, f') -> do
@@ -201,7 +209,7 @@ spec = do
     noFix =
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000, points = [], messages = []
-        , extras = noExtras, escort = Nothing, hints = [], ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, filler = False }
+        , extras = noExtras, escort = Nothing, hints = [], ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, route = Unsaid, filler = False }
     dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2))))
     lastOf = listToMaybe . reverse
     given x k = k x
@@ -212,7 +220,15 @@ spec = do
       LiveBatch
         { session = "e1", device = Device "d-e1", spot = Nothing, started = sec 1000, points = [pointAt 1000 20.9]
         , messages = [], extras = noExtras, escort = Just (Escort "⛵" (Just "Support") ["walter"]), hints = hs
-        , ended = False, near = Nothing, alive = Nothing, downwind = Nothing, filler = False }
+        , ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False }
+    routed i st = routedAs i (SetTo (RouteNow "pailolo" "Pailolo Channel" st (Just "left") 120))
+    -- a run's batch with its route, built whole, as 'batchOf' says
+    routedAs :: Int -> Setting RouteNow -> LiveBatch
+    routedAs i r =
+      LiveBatch
+        { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
+        , points = [pointAt (1000 + 10 * fromIntegral i) 20.9], messages = [], extras = noExtras, escort = Nothing
+        , hints = [], ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = r, filler = False }
     body :: Bool -> [Value] -> Object
     body escorting hs =
       KM.fromList

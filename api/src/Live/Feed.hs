@@ -147,6 +147,8 @@ data Session = Session
   , alive       :: Maybe Alive -- ^ the latest word from the app with no new fix
   , downwind    :: Maybe Bool -- ^ what the app said the run is; Nothing: a downwind, as before
   , fills       :: Set Timestamp -- ^ the times of points a filler brought (dwp #149)
+  , route       :: Maybe RouteNow -- ^ the latest guidance on the picked route (dwp #170; not logged)
+  , strayed     :: Bool -- ^ gone off the route, and not back on it since (not logged)
   }
   deriving stock (Eq, Show)
 
@@ -187,7 +189,7 @@ riderFor feed who = fromMaybe (guestName who) (M.lookup who feed.riders)
 
 -- * Changes
 
-data EdgeKind = Started | Ended | Said Message | DestinationChanged | WentDue | WentQuiet
+data EdgeKind = Started | Ended | Said Message | DestinationChanged | WentDue | WentQuiet | OffRoute | BackOnRoute
   deriving stock (Eq, Show)
 
 -- | Something that became true of a session.
@@ -256,13 +258,25 @@ apply rider replay now b feed = case M.lookup b.session feed.sessions of
           , alive = newest alive' base.alive
           , downwind = if filling then base.downwind else b.downwind <|> base.downwind
           , fills = if filling then S.union base.fills (S.fromList (map (.t) added)) else base.fills
+          , route = route'
+          , strayed = stray
           }
+      route' = if filling then base.route else settle base.route b.route
+      -- off once, until back on the route (near an edge isn't back), or no route
+      routeState = (.state) <$> route'
+      stray = case routeState of
+        Just "off" -> True
+        Just "on"  -> False
+        Nothing    -> False
+        _          -> base.strayed
       edge k = Edge k b.session (isJust ses.escort)
       edges =
         [edge Started | isNothing old]
           <> [edge (Said m) | m <- said]
           <> [edge Ended | ended', maybe True (isNothing . (.ended)) old]
           <> [edge DestinationChanged | changed]
+          <> [edge OffRoute | stray, not base.strayed]
+          <> [edge BackOnRoute | base.strayed, routeState == Just "on"]
       pend = Pending (M.fromList [(p.t, p) | p <- added]) new True
       feed' =
         feed
@@ -279,7 +293,7 @@ fresh rider replay b =
     { id = b.session, device = b.device, rider, spot = b.spot, started = b.started, last = Nothing, ended = Nothing
     , went = Nothing, replay, foil = Nothing, board = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
     , escort = Nothing, points = M.empty, messages = M.empty, hints = M.empty, alive = Nothing, downwind = Nothing
-    , fills = S.empty }
+    , fills = S.empty, route = Nothing, strayed = False }
 
 -- | The conditions true of the state, found on each tick: a downwind run
 -- that has gone on long enough at a spot for its went (until it has one;
@@ -305,7 +319,7 @@ markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
         , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board
         , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
         , points = s.points, messages = s.messages, hints = s.hints, alive = s.alive, downwind = s.downwind
-        , fills = s.fills }
+        , fills = s.fills, route = s.route, strayed = s.strayed }
 
 -- | Forget sessions nobody has heard from for 'liveKeep'.
 prune :: Timestamp -> Feed -> Feed
@@ -357,6 +371,7 @@ data RiderRow = RiderRow
   , destination :: Maybe Destination
   , eta         :: Maybe Eta
   , alive       :: Maybe Alive -- ^ heard from since the last point: recording, GPS out
+  , route       :: Maybe RouteNow -- ^ the picked route's guidance, while live (dwp #170)
   , points      :: [LivePoint]
   }
   deriving stock (Eq, Show)
@@ -366,7 +381,7 @@ instance ToJSON RiderRow where
     [ "rider" .= r.rider, "session" .= r.session, "spot" .= r.spot, "started" .= r.started, "last" .= r.last
     , "ended" .= r.ended, "state" .= r.state, "replay" .= r.replay, "message" .= fmap messageJson r.message
     , "foil" .= r.foil, "board" .= r.board, "destination" .= r.destination, "eta" .= r.eta, "alive" .= r.alive
-    , "points" .= r.points ]
+    , "route" .= r.route, "points" .= r.points ]
 
 messageJson :: Message -> Value
 messageJson m = object ["id" .= m.id, "t" .= m.t, "text" .= m.text, "urgent" .= m.urgent]
@@ -424,6 +439,7 @@ row after now s =
     , state = st, replay = s.replay, message = latest now s, foil = s.foil, board = s.board, destination = dest
     , eta = if st == "live" then dest >>= etaOf s else Nothing
     , alive = if st == "live" then mfilter (\a -> Just a.t > s.last) s.alive else Nothing
+    , route = if st == "live" then s.route else Nothing
     , points = if full then thin pts else pts }
   where
     st = stateOf now s
@@ -518,7 +534,7 @@ near sid after now feed = case (M.lookup sid feed.sessions, M.lookup sid feed.se
       RiderRow
         { rider = r.rider, session = r.session, spot = r.spot, started = r.started, last = r.last, ended = r.ended
         , state = r.state, replay = r.replay, message = r.message, foil = r.foil, board = r.board
-        , destination = r.destination, eta = r.eta, alive = r.alive, points = [p] }
+        , destination = r.destination, eta = r.eta, alive = r.alive, route = r.route, points = [p] }
     within a b = meters (a.lat, a.lon) (b.lat, b.lon) <= nearMeters
     lastOf = listToMaybe . reverse
 
@@ -530,7 +546,7 @@ instance ToJSON LiveFacts where
     Nothing -> object ["event" .= f.event, "session" .= f.session]
     Just s -> object $
       [ "event" .= f.event, "session" .= s.id, "rider" .= s.rider, "spot" .= s.spot, "started" .= s.started
-      , "last" .= s.last, "ended" .= s.ended, "km" .= f.km, "replay" .= s.replay ]
+      , "last" .= s.last, "ended" .= s.ended, "km" .= f.km, "replay" .= s.replay, "route" .= s.route ]
         <> [ "message" .= object
                ([ "rider" .= s.rider, "session" .= s.id, "spot" .= s.spot, "id" .= m.id, "t" .= m.t, "text" .= m.text
                 , "urgent" .= m.urgent, "received" .= m.received, "replay" .= s.replay ]
@@ -549,6 +565,8 @@ facts e feed = LiveFacts {event, session = e.session, ses, km = maybe 0 trackKm 
       DestinationChanged -> "destination"
       WentDue            -> "went-due"
       WentQuiet          -> "quiet"
+      OffRoute           -> "off-route"
+      BackOnRoute        -> "on-route"
 
 -- | How far the run has gone: its track's length.
 trackKm :: Session -> Double

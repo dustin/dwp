@@ -57,6 +57,23 @@ class StartsTest(unittest.TestCase):
             "🆘 Walter: Need help (12:28). Last position 20.71234, -156.45678. "
             f"Map: {live_runs.FOLLOW}?riders=walter"])
 
+    def test_off_course_once_until_back(self):
+        route = {"id": "pailolo", "name": "Pailolo Channel", "state": "off", "side": "left", "edge_m": 230.4}
+        self.on(run(), T0 + 20)
+        self.on(run(event="off-route", route=route), T0 + 30)
+        self.on(run(event="off-route", route=route), T0 + 31)  # QoS 1
+        self.on(run(event="on-route", route=dict(route, state="on", side=None, edge_m=0)), T0 + 60)
+        self.on(run(event="destination"), T0 + 70)  # not an end
+        self.on(run(event="off-route", route=dict(route, edge_m=1520)), T0 + 90)
+        self.assertEqual(self.posts[1:], [
+            f"⚠️ Dustin is off course (Pailolo Channel), 230 m left of it. Map: {live_runs.FOLLOW}?riders=dustin",
+            "✅ Dustin is back on course (Pailolo Channel).",
+            f"⚠️ Dustin is off course (Pailolo Channel), 1.5 km left of it. Map: {live_runs.FOLLOW}?riders=dustin"])
+
+    def test_off_course_of_an_unannounced_run_is_quiet(self):
+        self.on(run(event="off-route", session="Z"), T0 + 30)
+        self.assertEqual(self.posts, [])
+
     def test_replay_says_so(self):
         r = run(session="D", spot="kihei", km=2.0, replay={"of": "gpx:run.gpx", "started": 1_764_712_800.0})
         self.on(r, T0 + 20)
