@@ -148,6 +148,7 @@ final class Recorder: NSObject, ObservableObject {
         Nearby.shared.hinted = { [weak self] h in
             self?.log("hint", "\(h.from): \(h.kind.rawValue)")
             WKInterfaceDevice.current().play(.notification)
+            WatchSpeech.shared.say(h.spoken)
         }
     }
 
@@ -419,7 +420,8 @@ final class Recorder: NSObject, ObservableObject {
     }
 
     /// Route guidance (#163): a tap when a route is picked up, two when near
-    /// an edge, a strong one past it (again every 10 s), one when back.
+    /// an edge, a strong one past it (again every 10 s), one when back; said
+    /// aloud too into headphones paired to the watch (WatchSpeech).
     private func guideRoute(_ f: Fix) {
         guard WatchPrefs.shared.screen.guideRoute else { return }
         // Only the route picked with the destination (#160, Dustin 2026-12-23:
@@ -458,6 +460,7 @@ final class Recorder: NSObject, ObservableObject {
         case .back:
             device.play(.success)
         }
+        WatchSpeech.shared.say(RouteNow.spoken(cue, routeTracker.guidance))
     }
 
     private func take(bpm: Double, at date: Date) {

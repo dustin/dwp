@@ -119,7 +119,8 @@ final class Recorder: NSObject, ObservableObject {
             guard let self else { return }
             self.log("hint", "\(h.from): \(h.kind.rawValue)")
             if !self.sawWatch { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
-            if RunScreenStore.shared.screen.routeSpoken { self.say(h.spoken) }
+            // the watch says it when it records (into its headphones, Dustin 2026-12-23)
+            if RunScreenStore.shared.screen.routeSpoken, !self.sawWatch { self.say(h.spoken) }
         }
     }
 
@@ -131,8 +132,8 @@ final class Recorder: NSObject, ObservableObject {
     }
 
     /// Route guidance (#163). The phone says the cues aloud (RunScreen.routeSpoken),
-    /// into earbuds or from its speaker, over any music, also when the watch
-    /// records too (the watch taps and shows them).
+    /// into earbuds or from its speaker, over any music, unless the watch
+    /// records too: then the watch taps, shows and says them (into its headphones).
     private func guideRoute(_ f: Fix) {
         let screen = RunScreenStore.shared.screen
         guard screen.guideRoute else { return }
@@ -170,7 +171,8 @@ final class Recorder: NSObject, ObservableObject {
             default: h.notificationOccurred(.success)
             }
         }
-        if screen.routeSpoken { say(RouteNow.spoken(cue, routeTracker.guidance)) }
+        // the watch says it when it records (into its headphones, Dustin 2026-12-23)
+        if screen.routeSpoken, !sawWatch { say(RouteNow.spoken(cue, routeTracker.guidance)) }
     }
 
     private func say(_ words: String) {

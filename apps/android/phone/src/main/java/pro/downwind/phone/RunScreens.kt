@@ -885,7 +885,7 @@ fun RunScreenEditor() {
         if (screen.guideRoute || screen.trustedEscorts.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Say route cues and escort hints aloud (phone)", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text("Say route cues and escort hints aloud (the watch into its headphones when it records)", fontSize = 15.sp, modifier = Modifier.weight(1f))
                     Switch(checked = screen.routeSpoken, onCheckedChange = { set(screen.copy(routeSpoken = it)) })
                 }
             }
