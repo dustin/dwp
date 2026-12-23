@@ -30,6 +30,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
+import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -156,7 +157,15 @@ object Recorder {
         val onChange: () -> Unit = {},
         /** Another device sends this run's live track (the phone, while its watch records with Live on). */
         val liveElsewhere: () -> Boolean = { false },
+        /**
+         * Last touches to the recording notification before it's built: the watch makes it
+         * an Ongoing Activity, so the run screen stays up instead of the watch face.
+         */
+        val ongoing: (Context, Int, NotificationCompat.Builder, PendingIntent) -> Unit = { _, _, _, _ -> },
     )
+
+    /** The recording notification's id (the foreground service's). */
+    const val NOTE_ID = 1
 
     lateinit var config: Config
         private set
@@ -811,14 +820,15 @@ object Recorder {
             ctx, 0, Intent(ctx, config.activity).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        return Notification.Builder(ctx, "run")
+        val b = NotificationCompat.Builder(ctx, "run")
             .setSmallIcon(config.icon)
             .setContentTitle("Recording a run")
             .setContentText("Downwind Pro")
             .setContentIntent(open)
             .setOngoing(true)
-            .setCategory(Notification.CATEGORY_WORKOUT)
-            .build()
+            .setCategory(NotificationCompat.CATEGORY_WORKOUT)
+        config.ongoing(ctx, NOTE_ID, b, open)
+        return b.build()
     }
 
     /** Location, and health when heart rate is allowed: what the service may run as. */
@@ -839,11 +849,11 @@ class RecorderService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         var note: String? = null
         val ok = runCatching {
-            startForeground(1, Recorder.notification(), Recorder.serviceTypes())
+            startForeground(Recorder.NOTE_ID, Recorder.notification(), Recorder.serviceTypes())
         }.recoverCatching {
             // Restarted from the background, where location may not start a service: health alone.
             if (Recorder.config.heartRate && Build.VERSION.SDK_INT >= 34) {
-                startForeground(1, Recorder.notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
+                startForeground(Recorder.NOTE_ID, Recorder.notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_HEALTH)
                 note = "foreground as health only (location refused: ${it.message}); GPS may stop with the screen off"
             } else {
                 throw it

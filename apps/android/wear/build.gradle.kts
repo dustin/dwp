@@ -95,6 +95,10 @@ dependencies {
     implementation("androidx.compose.foundation:foundation:1.7.5")
     implementation("androidx.wear.compose:compose-foundation:1.4.1")
     implementation("androidx.wear.compose:compose-material:1.4.1")
+    // Stay on screen during a run: Ongoing Activity (Wear OS 5+ keeps the app up instead of
+    // the watch face) and always-on support (AmbientLifecycleObserver).
+    implementation("androidx.wear:wear-ongoing:1.0.0")
+    implementation("androidx.wear:wear:1.3.0")
 
     // 1.5: asking for a tile update on Wear OS 5 (API 34) no longer throws for apps targeting 35.
     implementation("androidx.wear.tiles:tiles:1.5.0")

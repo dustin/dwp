@@ -1,6 +1,8 @@
 package pro.downwind.wear
 
 import android.app.Application
+import androidx.wear.ongoing.OngoingActivity
+import androidx.wear.ongoing.Status
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.record.LiveSender
 import pro.downwind.wear.record.OutNow
@@ -28,6 +30,16 @@ class DwpApp : Application() {
                 app = "wear", device = "watch", activity = MainActivity::class.java, icon = R.drawable.ic_wind,
                 heartRate = true, sink = RunUploads,
                 onChange = { Pairing.tellPhone(this) },
+                ongoing = { ctx, id, note, open ->
+                    // Keeps the run screen up rather than the watch face, and puts a
+                    // one-tap way back on the watch face when it isn't.
+                    OngoingActivity.Builder(ctx, id, note)
+                        .setStaticIcon(R.drawable.ic_wind)
+                        .setTouchIntent(open)
+                        .setStatus(Status.Builder().addTemplate("Recording").build())
+                        .build()
+                        .apply(ctx)
+                },
             ),
         )
         WearPush.init(this)

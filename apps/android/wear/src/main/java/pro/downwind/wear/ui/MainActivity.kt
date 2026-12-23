@@ -45,6 +45,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.wear.ambient.AmbientLifecycleObserver
 import androidx.wear.compose.material.SwipeToDismissBox
 import androidx.wear.compose.foundation.rememberSwipeToDismissBoxState
 import androidx.wear.compose.material.MaterialTheme
@@ -89,8 +90,26 @@ class MainActivity : ComponentActivity() {
         pro.downwind.wear.Pairing.tellPhone(this)
     }
 
+    /** Dimmed (always-on) rather than off: the run screen stays, the feeds wait. */
+    @Volatile private var ambient = false
+
+    private val ambientObserver = AmbientLifecycleObserver(
+        this,
+        object : AmbientLifecycleObserver.AmbientLifecycleCallback {
+            override fun onEnterAmbient(ambientDetails: AmbientLifecycleObserver.AmbientDetails) {
+                ambient = true
+            }
+
+            override fun onExitAmbient() {
+                ambient = false
+                if (!Recorder.ui.value.running) lifecycleScope.launch { store.refresh() } // current when looked at
+            }
+        },
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycle.addObserver(ambientObserver)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 Recorder.resumeIfNeeded() // a run whose service didn't come back
@@ -106,7 +125,7 @@ class MainActivity : ComponentActivity() {
                             store.refresh()
                             refreshed = System.currentTimeMillis()
                         }
-                    } else {
+                    } else if (!ambient) { // nobody is reading a dimmed conditions page
                         store.refresh()
                         refreshed = System.currentTimeMillis()
                         runs.kick() // anything still in the run outbox, in the background

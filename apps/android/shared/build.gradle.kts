@@ -38,6 +38,8 @@ dependencies {
     api("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     // Ed25519 signing for run events, live points and uploads.
     implementation("com.google.crypto.tink:tink-android:1.15.0")
+    // NotificationCompat, which the watch's Ongoing Activity builds on.
+    api("androidx.core:core:1.13.1")
 
     testImplementation("junit:junit:4.13.2")
 }
