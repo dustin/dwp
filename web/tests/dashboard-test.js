@@ -53,11 +53,15 @@ async function requiredLinks() {
 //   https://d2qwe1xndvncw9.cloudfront.net/runs/beach-lines.json
 //     (the course lines, dwp #143: maps draw without them, and the file
 //     only exists once a publish with it has run)
+//   https://d2qwe1xndvncw9.cloudfront.net/runs/hub.json
+//     (the hub front page's summary, dwp #155: without it the page makes
+//     the same from the riders' runs.csv files)
 // The track CSV (/runs/.../data.csv) is deliberately excluded -- a missing
 // track is a real failure.
 function isOptionalDataRequest(url) {
   return (
     url === 'https://d2qwe1xndvncw9.cloudfront.net/runs/beach-lines.json' ||
+    url === 'https://d2qwe1xndvncw9.cloudfront.net/runs/hub.json' ||
     /^https:\/\/d2qwe1xndvncw9\.cloudfront\.net\/(wind|swell_partition|swell_spectrum|cam_motion|cam_images)\/site%3D[^/]+\/day%3D[^/]+\/data\.csv$/.test(
       url
     )
