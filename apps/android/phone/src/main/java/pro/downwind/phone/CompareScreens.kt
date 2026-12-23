@@ -130,7 +130,7 @@ object OtherRiders {
 }
 
 /** Blue for you, orange for the first other rider, as on the site; then more. */
-private val COLORS = listOf("#4c9bff", "#e8743b", "#3ca951", "#a463f2")
+private val COLORS = listOf("#4c9bff", "#e8743b", "#3ca951", "#a463f2", "#eab308", "#ec4899", "#14b8a6", "#f43f5e")
 private fun colorOf(i: Int) = Color(android.graphics.Color.parseColor(COLORS[i % COLORS.size]))
 
 private fun lineOf(points: List<TrackPoint>): JsonObject = buildJsonObject {
@@ -213,11 +213,12 @@ fun CompareScreen(runs: List<String>, together: Boolean) {
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(readout(clock, c, pairs, together), fontWeight = FontWeight.SemiBold)
                 Slider(f, { f = it })
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     pairs.forEachIndexed { i, (r, id) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(8.dp).background(colorOf(i), CircleShape))
-                            Text(if (together) OtherRiders.name(r) else OtherRiders.run(r, id)?.let { RunText.day(it.start) } ?: id,
+                            Text(if (together) OtherRiders.name(r)
+                                else (if (r == pairs[0].first) "" else OtherRiders.name(r) + " ") + (OtherRiders.run(r, id)?.let { RunText.day(it.start) } ?: id),
                                 fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
                         }
                     }
@@ -230,6 +231,14 @@ fun CompareScreen(runs: List<String>, together: Boolean) {
 
 private fun readout(clock: RunsOnOneClock, c: Double, pairs: List<Pair<String, String>>, together: Boolean): String {
     val at = if (together) RunText.clock(c) else RunText.duration(c - clock.start)
+    if (pairs.size > 2) {
+        // The leader by distance, and by how much over the next.
+        val ds = pairs.indices.mapNotNull { i -> clock.at(i, c)?.let { i to it.distance } }.sortedByDescending { it.second }
+        if (ds.size < 2) return at
+        val (r, id) = pairs[ds[0].first]
+        val lead = if (together) OtherRiders.name(r) else OtherRiders.run(r, id)?.let { RunText.day(it.start) } ?: "Run ${ds[0].first + 1}"
+        return "$at · $lead leads by ${(ds[0].second - ds[1].second).roundToInt()} m"
+    }
     val d = clock.ahead(c)
     if (d == null || pairs.size < 2) return at
     if (abs(d) < 5) return "$at · level"
@@ -275,46 +284,71 @@ fun ComparePickScreen(runId: String, open: (List<String>, Boolean) -> Unit) {
     val run = st.runs.firstOrNull { it.id == runId } ?: return
     val me = st.rider ?: return
     var any by rememberSaveable { mutableStateOf(false) }
+    // "rider/id" picked, in order, and those that rode with you.
+    var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
+    var pickedTogether by rememberSaveable { mutableStateOf(setOf<String>()) }
+    fun toggle(k: String, together: Boolean) {
+        if (k in picked) { picked = picked - k; pickedTogether = pickedTogether - k }
+        else { picked = picked + k; if (together) pickedTogether = pickedTogether + k }
+    }
     val together = (st.together[run.id] ?: emptyList()).filter { o ->
         riders.firstOrNull { it.rider == o.rider }?.let { it.compare && it.together } ?: true
     }
     val course = st.runs.filter { it.id != run.id && it.startBeach == run.startBeach && it.endBeach == run.endBeach }.sortedByDescending { it.start }
     val fastest = course.filter { it.courseSec != null }.minByOrNull { it.courseSec!! }?.id
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (any) {
-            items(st.runs.filter { it.id != run.id }, key = { "a-" + it.id }) { r ->
-                RunRow(r, r.id in st.bests) { open(listOf("$me/${run.id}", "$me/${r.id}"), false) }
+    Column(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (any) {
+                items(st.runs.filter { it.id != run.id }, key = { "a-" + it.id }) { r ->
+                    val k = "$me/${r.id}"
+                    PickRow(RunText.day(r.start) + " · " + RunText.title(r), "", k in picked) { toggle(k, false) }
+                }
+                return@LazyColumn
             }
-            return@LazyColumn
-        }
-        if (together.isNotEmpty()) {
-            item { SectionHeading("Rode together · ${RunText.day(run.start)}") }
-            items(together, key = { "t-" + it.runId }) { o ->
-                PickRow(OtherRiders.name(o.rider), o.overlapSec?.let { "together ${RunText.duration(it)}" } ?: "") {
-                    open(listOf("$me/${run.id}", "${o.rider}/${o.runId}"), true)
+            if (together.isNotEmpty()) {
+                item { SectionHeading("Rode together · ${RunText.day(run.start)}") }
+                items(together, key = { "t-" + it.runId }) { o ->
+                    val k = "${o.rider}/${o.runId}"
+                    PickRow(OtherRiders.name(o.rider), o.overlapSec?.let { "together ${RunText.duration(it)}" } ?: "", k in picked) { toggle(k, true) }
                 }
             }
-        }
-        if (course.isNotEmpty()) {
-            item { SectionHeading("Your runs on this course") }
-            items(course.take(20), key = { "c-" + it.id }) { r ->
-                PickRow(RunText.day(r.start), r.courseSec?.let { (if (r.id == fastest) "🏆 " else "") + "course ${RunText.duration(it)}" } ?: "") {
-                    open(listOf("$me/${run.id}", "$me/${r.id}"), false)
+            if (course.isNotEmpty()) {
+                item { SectionHeading("Your runs on this course") }
+                items(course.take(20), key = { "c-" + it.id }) { r ->
+                    val k = "$me/${r.id}"
+                    PickRow(RunText.day(r.start), r.courseSec?.let { (if (r.id == fastest) "🏆 " else "") + "course ${RunText.duration(it)}" } ?: "", k in picked) {
+                        toggle(k, false)
+                    }
                 }
             }
+            item {
+                Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).clickable { any = true }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)) {
+                    Text("Any run…", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text("›", color = Secondary)
+                }
+            }
+            item { Text("Pick as many as you like. Riders who opted out of compare or together aren't listed.", color = Secondary, fontSize = 12.sp) }
         }
-        item { PickRow("Any run…", "") { any = true } }
-        item { Text("Riders who opted out of compare or together aren't listed.", color = Secondary, fontSize = 12.sp) }
+        Text(if (picked.size > 1) "Compare ${picked.size}" else "Compare", textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold,
+            color = if (picked.isEmpty()) Secondary else Color.White,
+            modifier = Modifier.fillMaxWidth().padding(16.dp)
+                .background(if (picked.isEmpty()) Card else MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                .clickable(enabled = picked.isNotEmpty()) {
+                    // On the time of day only when every pick rode with you.
+                    open(listOf("$me/${run.id}") + picked, picked.all { it in pickedTogether })
+                }
+                .padding(vertical = 12.dp))
     }
 }
 
 @Composable
-private fun PickRow(title: String, sub: String, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+private fun PickRow(title: String, sub: String, on: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(if (on) CardHigh else Card, RoundedCornerShape(12.dp)).clickable(onClick = onClick)
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Text(title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1)
         Text(sub, color = Secondary, fontSize = 12.sp)
-        Text("  ›", color = Secondary)
+        Text(if (on) "  ✓" else "  ○", color = if (on) MaterialTheme.colorScheme.primary else Secondary)
     }
 }
 

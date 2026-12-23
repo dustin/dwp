@@ -490,6 +490,11 @@ fun RunPageScreen(
                 st.together[run.id]?.filter { o -> riders.firstOrNull { it.rider == o.rider }?.together ?: true }
                     ?.takeIf { it.isNotEmpty() }?.let { others ->
                     SectionHeading("Rode with you")
+                    if (others.size > 1) {
+                        Box(Modifier.fillMaxWidth().clickable {
+                            openCompare(listOf("${st.rider}/${run.id}") + others.map { "${it.rider}/${it.runId}" }, true)
+                        }) { Fact("Everyone ›", "${others.size + 1} riders on one map") }
+                    }
                     others.forEach { o ->
                         Box(Modifier.fillMaxWidth().clickable { openCompare(listOf("${st.rider}/${run.id}", "${o.rider}/${o.runId}"), true) }) {
                             Fact("${o.rider.replaceFirstChar { it.uppercase() }} ›", o.overlapSec?.let { "together ${RunText.duration(it)}" } ?: "")

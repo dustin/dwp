@@ -65,7 +65,7 @@ struct CompareTarget: Hashable, Identifiable {
 }
 
 /// Blue for you, orange for the first other rider, as on the site; then more.
-let compareColors: [Color] = [Color(hex: "#4c9bff"), Color(hex: "#e8743b"), Color(hex: "#3ca951"), Color(hex: "#a463f2")]
+let compareColors: [Color] = ["#4c9bff", "#e8743b", "#3ca951", "#a463f2", "#eab308", "#ec4899", "#14b8a6", "#f43f5e"].map { Color(hex: $0) }
 
 @MainActor
 private func shownName(_ rider: String, _ others: OtherRiders) -> String {
@@ -127,6 +127,14 @@ struct CompareView: View {
 
     private func readout(_ clock: RunsOnOneClock, _ c: Double) -> String {
         let when = together ? RunText.clock(Date(timeIntervalSince1970: c)) : RunText.duration(c - clock.start)
+        if runs.count > 2 {
+            // The leader by distance, and by how much over the next.
+            let ds = runs.indices.compactMap { i in clock.at(i, c).map { (i, $0.distance) } }.sorted { $0.1 > $1.1 }
+            guard ds.count > 1 else { return when }
+            let lead = together ? shownName(runs[ds[0].0].rider, others)
+                : others.run(runs[ds[0].0].rider, runs[ds[0].0].id).map { RunText.day($0.start) } ?? "Run \(ds[0].0 + 1)"
+            return "\(when) · \(lead) leads by \(Int((ds[0].1 - ds[1].1).rounded())) m"
+        }
         guard let d = clock.ahead(c), runs.count > 1 else { return when }
         if abs(d) < 5 { return "\(when) · level" }
         let who = shownName(runs[d > 0 ? 0 : 1].rider, others)
@@ -135,12 +143,17 @@ struct CompareView: View {
     }
 
     private var legend: some View {
+        ScrollView(.horizontal, showsIndicators: false) { legendRow }
+    }
+
+    private var legendRow: some View {
         HStack(spacing: 12) {
             ForEach(Array(runs.enumerated()), id: \.offset) { i, r in
                 HStack(spacing: 4) {
                     Circle().fill(compareColors[i % compareColors.count]).frame(width: 8, height: 8)
                     Text(together ? shownName(r.rider, others)
-                         : others.run(r.rider, r.id).map { RunText.day($0.start) } ?? r.id)
+                         : (r.rider == runs[0].rider ? "" : shownName(r.rider, others) + " ")
+                            + (others.run(r.rider, r.id).map { RunText.day($0.start) } ?? r.id))
                         .font(.caption)
                 }
             }
@@ -187,8 +200,10 @@ struct ComparePicker: View {
     @ObservedObject private var store = RiderRuns.shared
     @ObservedObject private var others = OtherRiders.shared
     let run: RunSummary
-    let pick: (RiderRun, Bool) -> Void
-    @State private var any = false
+    /// The runs picked to compare, and whether all rode together (then on the time of day).
+    let pick: ([RiderRun], Bool) -> Void
+    @State private var picked: [RiderRun] = []
+    @State private var pickedTogether: Set<RiderRun> = []
 
     var body: some View {
         let me = store.rider ?? ""
@@ -203,11 +218,16 @@ struct ComparePicker: View {
                 if !together.isEmpty {
                     Section("Rode together · \(RunText.day(run.start))") {
                         ForEach(together, id: \.runId) { o in
-                            Button { choose(RiderRun(rider: o.rider, id: o.runId), true) } label: {
-                                VStack(alignment: .leading) {
-                                    Text(shownName(o.rider, others)).foregroundStyle(.primary)
-                                    Text(o.overlapSec.map { "together \(RunText.duration($0))" } ?? "")
-                                        .font(.footnote).foregroundStyle(.secondary)
+                            let r = RiderRun(rider: o.rider, id: o.runId)
+                            Button { toggle(r, true) } label: {
+                                HStack {
+                                    VStack(alignment: .leading) {
+                                        Text(shownName(o.rider, others)).foregroundStyle(.primary)
+                                        Text(o.overlapSec.map { "together \(RunText.duration($0))" } ?? "")
+                                            .font(.footnote).foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    check(r)
                                 }
                             }
                         }
@@ -216,7 +236,8 @@ struct ComparePicker: View {
                 if !course.isEmpty {
                     Section("Your runs on this course") {
                         ForEach(course.prefix(20)) { r in
-                            Button { choose(RiderRun(rider: me, id: r.id), false) } label: {
+                            let rr = RiderRun(rider: me, id: r.id)
+                            Button { toggle(rr, false) } label: {
                                 HStack {
                                     Text(RunText.day(r.start)).foregroundStyle(.primary)
                                     Spacer()
@@ -224,6 +245,7 @@ struct ComparePicker: View {
                                         Text((r.id == fastest ? "🏆 " : "") + "course \(RunText.duration(s))")
                                             .font(.footnote).foregroundStyle(.secondary)
                                     }
+                                    check(rr)
                                 }
                             }
                         }
@@ -232,26 +254,50 @@ struct ComparePicker: View {
                 Section {
                     NavigationLink("Any run…") {
                         List(store.runs.filter { $0.id != run.id }) { r in
-                            Button { choose(RiderRun(rider: me, id: r.id), false) } label: {
-                                RunRow(run: r, best: store.bests.contains(r.id))
+                            let rr = RiderRun(rider: me, id: r.id)
+                            Button { toggle(rr, false) } label: {
+                                HStack {
+                                    RunRow(run: r, best: store.bests.contains(r.id))
+                                    check(rr)
+                                }
                             }
                         }
                         .navigationTitle("Pick a run")
                     }
                 } footer: {
-                    Text("Riders who opted out of compare or together aren't listed.")
+                    Text("Pick as many as you like. Riders who opted out of compare or together aren't listed.")
                 }
             }
             .navigationTitle("Compare with…")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(picked.count > 1 ? "Compare \(picked.count)" : "Compare") {
+                        // On the time of day only when every pick rode with you.
+                        pick(picked, picked.allSatisfy { pickedTogether.contains($0) })
+                        dismiss()
+                    }
+                    .disabled(picked.isEmpty)
+                }
+            }
             .task { await others.loadRiders() }
         }
     }
 
-    private func choose(_ r: RiderRun, _ together: Bool) {
-        pick(r, together)
-        dismiss()
+    private func toggle(_ r: RiderRun, _ together: Bool) {
+        if let i = picked.firstIndex(of: r) {
+            picked.remove(at: i)
+            pickedTogether.remove(r)
+        } else {
+            picked.append(r)
+            if together { pickedTogether.insert(r) }
+        }
+    }
+
+    private func check(_ r: RiderRun) -> some View {
+        Image(systemName: picked.contains(r) ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(picked.contains(r) ? Color.accentColor : Color.secondary)
     }
 }
 

@@ -120,8 +120,8 @@ struct RunPageView: View {
             }
         }
         .sheet(isPresented: $picking) {
-            ComparePicker(run: run) { other, together in
-                comparing = CompareTarget(runs: [RiderRun(rider: store.rider ?? "", id: run.id), other], together: together)
+            ComparePicker(run: run) { picked, together in
+                comparing = CompareTarget(runs: [RiderRun(rider: store.rider ?? "", id: run.id)] + picked, together: together)
             }
         }
         .navigationDestination(item: $comparing) { t in CompareView(runs: t.runs, together: t.together) }
@@ -165,6 +165,17 @@ struct RunPageView: View {
         }
         if !others.isEmpty {
             Heading("Rode with you")
+            if others.count > 1 {
+                Button {
+                    comparing = CompareTarget(runs: [RiderRun(rider: me, id: run.id)] + others.map { RiderRun(rider: $0.rider, id: $0.runId) },
+                                              together: true)
+                } label: {
+                    HStack {
+                        Fact(label: "Everyone", value: "\(others.count + 1) riders on one map")
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }
+                }
+            }
             ForEach(others, id: \.runId) { o in
                 Button {
                     comparing = CompareTarget(runs: [RiderRun(rider: me, id: run.id), RiderRun(rider: o.rider, id: o.runId)],
