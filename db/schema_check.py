@@ -25,6 +25,8 @@ REQUIRED = [
     ("migrate-courses.sql", "dwlist_resolved", "course_sec"),
     ("migrate-matrix-imports.sql", "matrix_imports", None),
     ("migrate-track-source.sql", "riders", "track_source"),
+    ("migrate-routes.sql", "routes", None),
+    ("migrate-routes.sql", "route_edges", None),
 ]
 
 

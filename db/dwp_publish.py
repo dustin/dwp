@@ -625,6 +625,7 @@ def import_sql(env):
 
 BEACH_LAND = "runs/beach-land.json"
 BEACH_LINES = "runs/beach-lines.json"
+ROUTES = "runs/routes.json"
 
 
 def beach_land_fp():
@@ -651,6 +652,16 @@ def beach_lines_rows():
              for r in rows for gk, shape in nearest_land.wkb_parts(bytes.fromhex(r["wkb"])) if gk == "line"]
     return digest([json.dumps(r, sort_keys=True) for r in rows], "beach-lines v1"), \
         {"type": "FeatureCollection", "features": feats}
+
+
+def routes_rows():
+    """(fingerprint, dict) of runs/routes.json (#160): every route with its
+    edges, as route_geom.routes_json makes it for the apps (#163)."""
+    import route_geom
+    got = queries({"routes": "select * exclude (updated_at) from routes",
+                   "edges": "select route, side, source, coords from route_edges"}, what="routes")
+    data = route_geom.routes_json(got["routes"], got["edges"])
+    return digest(json.dumps(data, sort_keys=True), f"routes v{route_geom.VERSION}"), data
 
 
 def beach_edges_sql():
@@ -1475,6 +1486,16 @@ def _publish(manifest, dry_run, everything, aggregates):
                 json.dump(bln, fh, separators=(",", ":"))
             lists.append((BEACH_LINES, path, bln_fp, JSON_SHORT, False))
             log("beach lines: made")
+        # The routes the apps guide riders along (#160).
+        rt_fp, rt = routes_rows()
+        old_rt = have.get(ROUTES)
+        if everything or not old_rt or old_rt["fp"] != rt_fp or old_rt["headers"] != json.dumps(JSON_SHORT):
+            path = os.path.join(lists_dir, ROUTES)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                json.dump(rt, fh, separators=(",", ":"))
+            lists.append((ROUTES, path, rt_fp, JSON_SHORT, False))
+            log(f"routes: made ({len(rt['routes'])})")
         if script:
             duckdb("\n".join(script), what=f"export {len(files)} files, {len(lists)} lists")
         for t, big in bigs:

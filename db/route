@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""Make and edit routes (dwp #160): corridors the apps guide riders to stay
+inside (#163). See routes, route_tracks and route_edges in schema.sql.
+
+    ./route import ROUTE TRACKS.csv [RANKS.csv] --name NAME [options]
+        Load a route's external track set (#162), replacing any it had, and
+        make the route if it's new: its start area and finish come from
+        where the tracks start and end (the ranked ones, when there are
+        ranks), unless --start/--finish say. Then suggest its edges.
+
+        TRACKS.csv: track, ts, lat, lon (ts epoch seconds or milliseconds,
+        or ISO 8601). RANKS.csv: track, rank, activity (rank 1 = best in
+        its activity). Other names for the columns are taken too, so a
+        race tracker's export loads as it is: bib/id for track, time for
+        ts, lng for lon, place for rank, contest_name/class for activity
+        (e.g. dustin/pailolo web/src/data/trails.csv + results.csv).
+
+    ./route add ROUTE --name NAME --start LAT,LON --finish LAT,LON [options]
+        A route with no track set: its edges come from our runs only.
+
+    ./route suggest ROUTE [--good 0.5] [--no-runs] [--no-tracks]
+        Suggest the edges again from the good tracks (the best --good of
+        the track set's ranked tracks in each activity, or all of them
+        unranked; and the best --good of our downwinds by average speed
+        that start near the start area and end at the finish).
+
+    ./route kml ROUTE > ROUTE.kml
+        The route's edges (drawn, else suggested), start area and finish
+        as KML, to adjust in Google Earth or My Maps.
+    ./route edges ROUTE ROUTE.kml
+        Take the lines named left, right (and center) from an adjusted KML
+        as the route's drawn edges, which win over suggested ones.
+    ./route edges ROUTE --clear
+        Go back to the suggested edges.
+
+    ./route set ROUTE [--name ..] [--finish-name ..] [--warn-m M]
+                      [--pickup-m M] [--activities A,B]
+    ./route list
+    ./route delete ROUTE
+
+Publish writes runs/routes.json from the tables. Run it from db's nix dev
+shell, like add-run.
+"""
+
+import argparse
+import csv
+import datetime as dt
+import json
+import math
+import os
+import statistics
+import sys
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import dwp_publish as P  # noqa: E402
+import route_geom as G  # noqa: E402
+
+ALIASES = {
+    "track": ("track", "bib", "id", "name"),
+    "ts": ("ts", "time", "timestamp", "time_utc"),
+    "lat": ("lat", "latitude"),
+    "lon": ("lon", "lng", "long", "longitude"),
+    "rank": ("rank", "place", "position"),
+    "activity": ("activity", "contest_name", "class", "category", "division"),
+}
+
+
+def column(header, key, need=True):
+    low = {h.strip().lower(): h for h in header}
+    for a in ALIASES[key]:
+        if a in low:
+            return low[a]
+    if need:
+        sys.exit(f"route: no {key} column (any of {', '.join(ALIASES[key])}) in {', '.join(header)}")
+    return None
+
+
+def parse_ts(v):
+    v = v.strip()
+    try:
+        x = float(v)
+    except ValueError:
+        t = dt.datetime.fromisoformat(v.replace("Z", "+00:00"))
+        return (t if t.tzinfo else t.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc)
+    if x > 1e11:  # milliseconds
+        x /= 1000
+    return dt.datetime.fromtimestamp(x, dt.timezone.utc)
+
+
+def read_tracks(path):
+    """{track: [(ts, lat, lon), ...] in time order}."""
+    with open(path, newline="") as fh:
+        rd = csv.DictReader(fh)
+        ct, cs, ca, co = (column(rd.fieldnames, k) for k in ("track", "ts", "lat", "lon"))
+        out = {}
+        for r in rd:
+            try:
+                out.setdefault(r[ct].strip(), []).append((parse_ts(r[cs]), float(r[ca]), float(r[co])))
+            except (ValueError, TypeError):
+                continue
+    for v in out.values():
+        v.sort()
+    return out
+
+
+def read_ranks(path):
+    """{track: (rank or None, activity or None)}; a blank or non-numeric
+    rank (did not finish) is None."""
+    with open(path, newline="") as fh:
+        rd = csv.DictReader(fh)
+        ct, cr = column(rd.fieldnames, "track"), column(rd.fieldnames, "rank")
+        cact = column(rd.fieldnames, "activity", need=False)
+        out = {}
+        for r in rd:
+            rank = (r.get(cr) or "").strip()
+            out[r[ct].strip()] = (int(rank) if rank.isdigit() else None,
+                                  (r.get(cact) or "").strip() or None if cact else None)
+    return out
+
+
+def good_tracks(tracks, ranks, frac, activities=None):
+    """The track ids that count: ranked ones within the best frac of their
+    activity (activities, when given, limits which), or all unranked."""
+    if not ranks:
+        return sorted(tracks)
+    by = {}
+    for t, (rank, act) in ranks.items():
+        if rank is None or t not in tracks:
+            continue
+        if activities and act not in activities:
+            continue
+        by.setdefault(act, []).append((rank, t))
+    out = []
+    for xs in by.values():
+        xs.sort()
+        out += [t for _, t in xs[:max(1, math.ceil(len(xs) * frac))]]
+    return sorted(out)
+
+
+def centre(points, lo=200.0, hi=3000.0):
+    """(lat, lon, r): the median point, and a radius holding 80% of them."""
+    lat = statistics.median(p[0] for p in points)
+    lon = statistics.median(p[1] for p in points)
+    r = G.percentile([G.dist_m((lat, lon), p) for p in points], 0.8)
+    return round(lat, 6), round(lon, 6), round(max(lo, min(hi, r)), 0)
+
+
+def latlon(s):
+    a, b = s.split(",")
+    return float(a), float(b)
+
+
+def q(sql, what):
+    return P.duckdb(sql, json_out=True, what=what) or []
+
+
+def get_route(route):
+    rows = q(f"select * from routes where route = {P.sql_str(route)};", "route")
+    if not rows:
+        sys.exit(f"route: no route {route!r} (./route list)")
+    return rows[0]
+
+
+def upsert_route(route, fields):
+    cols = ["route"] + list(fields)
+    vals = [P.sql_str(route)] + [P.sql_lit(v, "DOUBLE" if isinstance(v, (int, float)) else "VARCHAR")
+                                  for v in fields.values()]
+    sets = ", ".join(f'"{c}" = x."{c}"' for c in fields)
+    return f"""
+merge into routes r using (select {', '.join(f'{v} as "{c}"' for c, v in zip(cols, vals))}) x
+on r.route = x.route
+when matched then update set {sets}, updated_at = now()
+when not matched then insert ({', '.join(f'"{c}"' for c in cols)}, updated_at)
+  values ({', '.join(f'x."{c}"' for c in cols)}, now());"""
+
+
+def our_runs(rt, frac, step=10):
+    """Our good downwinds on route rt: [[(lat, lon), ...]], every step-th
+    point: they start within the start area plus pickup_m, end at the
+    finish, and are the best frac of those by average speed."""
+    k = math.cos(math.radians(rt["start_lat"]))
+    reach = (rt["pickup_m"] or 2000.0) + rt["start_r"]
+
+    def near(lat_col, lon_col, lat, lon, r):
+        return (f"sqrt(power(({lat_col} - {lat}) * {G.M_PER_DEG}, 2) + "
+                f"power(({lon_col} - {lon}) * {G.M_PER_DEG * k}, 2)) <= {r}")
+    rows = q(f"""
+with ends as (
+  select dwid, arg_min(lat, ts) as lat0, arg_min(lon, ts) as lon0,
+         arg_max(lat, ts) as lat1, arg_max(lon, ts) as lon1
+  from run_points where not synthetic group by dwid),
+ok as (
+  select d.id from dwlist d join ends e on e.dwid = d.id
+  where d.downwind is not false
+    and {near('e.lat0', 'e.lon0', rt['start_lat'], rt['start_lon'], reach)}
+    and {near('e.lat1', 'e.lon1', rt['finish_lat'], rt['finish_lon'], rt['finish_r'])}
+  qualify row_number() over (order by d.avg_speed_kmh desc nulls last)
+          <= greatest(1, ceil(count(*) over () * {frac})))
+select p.dwid::varchar as dwid, list([p.lat, p.lon] order by p.ts) as pts
+from (select dwid, ts, lat, lon, row_number() over (partition by dwid order by ts) as n
+      from run_points where dwid in (select id from ok) and not synthetic) p
+where p.n % {step} = 1
+group by p.dwid;""", "our runs on the route")
+    return [[tuple(p) for p in r["pts"]] for r in rows]
+
+
+def suggest(route, frac=0.5, runs=True, tracks=True):
+    rt = get_route(route)
+    acts = set(a.strip() for a in (rt["activities"] or "").split(",") if a.strip()) or None
+    got = []
+    if tracks:
+        rows = q(f"""select t.track, list([t.lat, t.lon] order by t.ts) as pts
+                     from route_tracks t where t.route = {P.sql_str(route)} group by t.track;""", "track set")
+        ranks = {r["track"]: (r["rank"], r["activity"]) for r in
+                 q(f"select track, \"rank\", activity from route_track_ranks where route = {P.sql_str(route)};",
+                   "ranks")}
+        trs = {r["track"]: [tuple(p) for p in r["pts"]] for r in rows}
+        fin = (rt["finish_lat"], rt["finish_lon"])
+        trs = {t: v for t, v in trs.items() if G.dist_m(v[-1], fin) <= rt["finish_r"] * 2}
+        keep = good_tracks(trs, ranks, frac, acts)
+        got += [trs[t] for t in keep]
+        print(f"route: {len(keep)} of {len(rows)} tracks in the set count", file=sys.stderr)
+    if runs:
+        ours = our_runs(rt, frac)
+        got += ours
+        print(f"route: {len(ours)} of our runs count", file=sys.stderr)
+    r = G.suggest(got, (rt["start_lat"], rt["start_lon"]), (rt["finish_lat"], rt["finish_lon"]))
+    P.duckdb(f"""begin;
+delete from route_edges where route = {P.sql_str(route)} and source = 'suggested';
+insert into route_edges values
+""" + ",\n".join(f"({P.sql_str(route)}, {P.sql_str(side)}, 'suggested', {P.sql_str(json.dumps(r[side]))}, now())"
+                 for side in ("left", "right", "center")) + ";\ncommit;", what="suggested edges")
+    w = [G.dist_m(a, b) for a, b in zip(r["left"], r["right"])]
+    print(f"route: {route}: suggested from {len(got)} tracks, {len(r['center'])} points, "
+          f"{min(w):.0f}-{max(w):.0f} m wide", file=sys.stderr)
+
+
+def edges_of(route):
+    """{side: [(lat, lon)]}: drawn where there are any, else suggested."""
+    rows = q(f"""select side, source, coords from route_edges where route = {P.sql_str(route)}
+                 order by source = 'drawn' desc;""", "edges")
+    src = rows[0]["source"] if rows else None
+    return {r["side"]: json.loads(r["coords"]) for r in rows if r["source"] == src}, src
+
+
+def circle(lat, lon, r, n=36):
+    f = G.Frame(lat, lon)
+    return [f.ll(r * math.sin(2 * math.pi * i / n), r * math.cos(2 * math.pi * i / n)) for i in range(n + 1)]
+
+
+def kml(route):
+    rt = get_route(route)
+    edges, src = edges_of(route)
+    colors = {"left": "ff3a45ff", "right": "ff0a9fff", "center": "ffff840a"}
+
+    def coords(pts):
+        return " ".join(f"{lon:.6f},{lat:.6f},0" for lat, lon in pts)
+    marks = [f"""<Placemark><name>{side}</name><Style><LineStyle><color>{colors[side]}</color><width>3</width></LineStyle></Style>
+<LineString><tessellate>1</tessellate><coordinates>{coords(pts)}</coordinates></LineString></Placemark>"""
+             for side, pts in edges.items()]
+    marks += [f"""<Placemark><name>{n} (not read back)</name><LineString><coordinates>{coords(circle(la, lo, r))}</coordinates></LineString></Placemark>"""
+              for n, la, lo, r in (("start area", rt["start_lat"], rt["start_lon"], rt["start_r"]),
+                                   ("finish", rt["finish_lat"], rt["finish_lon"], rt["finish_r"]))]
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>{rt['name']} ({src or 'no'} edges)</name>
+<description>Move the left and right lines' points, keep their names, and give it back with: ./route edges {route} FILE.kml</description>
+{chr(10).join(marks)}
+</Document></kml>
+"""
+
+
+def read_edges_kml(path):
+    """{side: [(lat, lon)]} from the LineStrings named left, right, center."""
+    out = {}
+    for pm in ET.parse(path).getroot().iter():
+        if not pm.tag.endswith("Placemark"):
+            continue
+        name = next((c.text or "" for c in pm if c.tag.endswith("name")), "").strip().lower()
+        if name not in ("left", "right", "center"):
+            continue
+        cs = next((c.text for c in pm.iter() if c.tag.endswith("coordinates")), "") or ""
+        pts = []
+        for tok in cs.split():
+            lon, lat = tok.split(",")[:2]
+            pts.append((round(float(lat), 6), round(float(lon), 6)))
+        out[name] = pts
+    if not {"left", "right"} <= set(out):
+        sys.exit("route: the KML needs lines named left and right")
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def route_opts(p):
+        p.add_argument("--name")
+        p.add_argument("--start", type=latlon, help="LAT,LON of the start area")
+        p.add_argument("--finish", type=latlon, help="LAT,LON of the finish")
+        p.add_argument("--start-r", type=float, help="start area radius, meters")
+        p.add_argument("--finish-r", type=float, help="finish radius, meters")
+        p.add_argument("--finish-name")
+        p.add_argument("--activities", help="the track set's activities that count, comma-separated")
+        p.add_argument("--warn-m", type=float)
+        p.add_argument("--pickup-m", type=float)
+    p = sub.add_parser("import")
+    p.add_argument("route")
+    p.add_argument("tracks")
+    p.add_argument("ranks", nargs="?")
+    p.add_argument("--good", type=float, default=0.5)
+    p.add_argument("--no-suggest", action="store_true")
+    route_opts(p)
+    p = sub.add_parser("add")
+    p.add_argument("route")
+    p.add_argument("--good", type=float, default=0.5)
+    p.add_argument("--no-suggest", action="store_true")
+    route_opts(p)
+    p = sub.add_parser("set")
+    p.add_argument("route")
+    route_opts(p)
+    p = sub.add_parser("suggest")
+    p.add_argument("route")
+    p.add_argument("--good", type=float, default=0.5)
+    p.add_argument("--no-runs", action="store_true")
+    p.add_argument("--no-tracks", action="store_true")
+    p = sub.add_parser("kml")
+    p.add_argument("route")
+    p = sub.add_parser("edges")
+    p.add_argument("route")
+    p.add_argument("kml", nargs="?")
+    p.add_argument("--clear", action="store_true")
+    sub.add_parser("list")
+    p = sub.add_parser("delete")
+    p.add_argument("route")
+    a = ap.parse_args(argv)
+
+    def fields(base=None):
+        f = dict(base or {})
+        for k in ("name", "finish_name", "activities", "warn_m", "pickup_m", "start_r", "finish_r"):
+            if getattr(a, k, None) is not None:
+                f[k] = getattr(a, k)
+        if getattr(a, "start", None):
+            f["start_lat"], f["start_lon"] = a.start
+        if getattr(a, "finish", None):
+            f["finish_lat"], f["finish_lon"] = a.finish
+        return f
+
+    if a.cmd == "import":
+        tracks = read_tracks(a.tracks)
+        ranks = read_ranks(a.ranks) if a.ranks else {}
+        if not tracks:
+            sys.exit(f"route: no tracks in {a.tracks}")
+        acts = set(x.strip() for x in (a.activities or "").split(",") if x.strip()) or None
+        ranked = [t for t in tracks if ranks.get(t, (None,))[0] is not None] if ranks else list(tracks)
+        base = {}
+        if ranked:
+            sla, slo, sr = centre([tracks[t][0][1:] for t in ranked])
+            fla, flo, fr = centre([tracks[t][-1][1:] for t in ranked], hi=1500.0)
+            base = {"start_lat": sla, "start_lon": slo, "start_r": sr,
+                    "finish_lat": fla, "finish_lon": flo, "finish_r": fr}
+        f = fields(base)
+        f.setdefault("name", a.route)
+        rows = [(a.route, t, ts, la, lo) for t, pts in tracks.items() for ts, la, lo in pts]
+        rk = [(a.route, t, r, act) for t, (r, act) in ranks.items()]
+        sql = ["begin;",
+               f"delete from route_tracks where route = {P.sql_str(a.route)};",
+               f"delete from route_track_ranks where route = {P.sql_str(a.route)};",
+               P.temp_table("rt_in", [("route", "VARCHAR"), ("track", "VARCHAR"), ("ts", "TIMESTAMPTZ"),
+                                      ("lat", "DOUBLE"), ("lon", "DOUBLE")],
+                            [(r, t, ts.isoformat(), la, lo) for r, t, ts, la, lo in rows]),
+               "insert into route_tracks select * from rt_in;"]
+        if rk:
+            sql += [P.temp_table("rk_in", [("route", "VARCHAR"), ("track", "VARCHAR"), ("rank", "INTEGER"),
+                                           ("activity", "VARCHAR")], rk),
+                    "insert into route_track_ranks select * from rk_in;"]
+        sql += [upsert_route(a.route, f), "commit;"]
+        P.duckdb("\n".join(sql), what=f"import {len(tracks)} tracks")
+        print(f"route: {a.route}: {len(tracks)} tracks ({len(rows)} points), {len(rk)} ranks"
+              + (f"; activities {', '.join(sorted(acts))}" if acts else ""), file=sys.stderr)
+        if not a.no_suggest:
+            suggest(a.route, a.good)
+    elif a.cmd == "add":
+        if not (a.start and a.finish):
+            sys.exit("route: add needs --start and --finish")
+        f = fields({"start_r": 500.0, "finish_r": 500.0})
+        f.setdefault("name", a.route)
+        P.duckdb(upsert_route(a.route, f), what="add route")
+        if not a.no_suggest:
+            suggest(a.route, a.good, tracks=False)
+    elif a.cmd == "set":
+        get_route(a.route)
+        f = fields()
+        if not f:
+            sys.exit("route: nothing to set")
+        P.duckdb(upsert_route(a.route, f), what="set route")
+    elif a.cmd == "suggest":
+        suggest(a.route, a.good, runs=not a.no_runs, tracks=not a.no_tracks)
+    elif a.cmd == "kml":
+        sys.stdout.write(kml(a.route))
+    elif a.cmd == "edges":
+        get_route(a.route)
+        if a.clear:
+            P.duckdb(f"delete from route_edges where route = {P.sql_str(a.route)} and source = 'drawn';",
+                     what="clear drawn edges")
+            return
+        if not a.kml:
+            sys.exit("route: edges needs a KML file (or --clear)")
+        got = read_edges_kml(a.kml)
+        P.duckdb(f"""begin;
+delete from route_edges where route = {P.sql_str(a.route)} and source = 'drawn';
+insert into route_edges values
+""" + ",\n".join(f"({P.sql_str(a.route)}, {P.sql_str(s)}, 'drawn', {P.sql_str(json.dumps(v))}, now())"
+                 for s, v in got.items()) + ";\ncommit;", what="drawn edges")
+        print(f"route: {a.route}: drawn {', '.join(sorted(got))}", file=sys.stderr)
+    elif a.cmd == "list":
+        for r in q("""select r.route, r."name", r.warn_m, r.pickup_m,
+                        (select count(distinct track) from route_tracks t where t.route = r.route) as tracks,
+                        (select string_agg(distinct source, ',') from route_edges e where e.route = r.route) as edges
+                      from routes r order by r.route;""", "routes"):
+            print(f"{r['route']}\t{r['name']}\t{r['tracks']} tracks\tedges: {r['edges'] or 'none'}")
+    elif a.cmd == "delete":
+        rs = P.sql_str(a.route)
+        P.duckdb(f"""begin; delete from route_edges where route = {rs}; delete from route_tracks where route = {rs};
+delete from route_track_ranks where route = {rs}; delete from routes where route = {rs}; commit;""",
+                 what="delete route")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except P.PublishError as e:
+        sys.exit(f"route: {e}")

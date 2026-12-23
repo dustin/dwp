@@ -12,6 +12,7 @@ here, as JSON, and every copy runs all of them:
 | run-filters.json | the Runs tab's facets, search and option counts | SharedCasesTests.swift and SharedCasesTest.kt (RunFilter) |
 | destination-override.json | private destination overrides (#136): a viewer's pick for one rider's session (kept a day) replaces the destination; ETA from the trail as dwp-api works it out (30 s window, 15 s minimum, minutes only closing over 0.3 m/s; km 2 places, km/h 1) | web/tests/shared-cases-test.mjs (dest-override.js), DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (DestinationOverrides) |
 | tide-curve.json | tide height between NOAA's highs and lows (half-cosine), when it crosses a level, spans at or above it; and the tides page's spots and stations (#109) | web/tests/shared-cases-test.mjs (tides.js), DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (TideCurve, TideSpot) |
+| route-guide.json | route guidance (#160, #163): on, near (100 m) or off a route's corridor, which edge, how far, across position, along, the way back; whether a run picks a route up (2 km from its start area, heading within 60° of the finish) | db/test_route.py (route_geom.guide, picks_up), DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (RouteGuide) |
 
 Course times (run-stats.sql only) and the rider home and course numbers
 (publish's summary.json since #155) have one copy each, so they're tested

@@ -43,6 +43,53 @@ CREATE TABLE beach_lines(
   geom GEOMETRY
 );
 
+-- Routes (dwp #160): a corridor between a left and a right edge (as seen
+-- going start to finish) that the apps guide riders to stay inside
+-- (#163). A route is known by its finish and a start area, not a start
+-- beach, so a run starting in the water or from a nearby beach still
+-- picks it up (Pailolo). db/route makes and edits them; publish writes
+-- runs/routes.json from them (route_geom.py says what the apps do).
+CREATE TABLE routes(
+  route VARCHAR, -- a slug, e.g. 'pailolo'
+  "name" VARCHAR, -- what riders see, e.g. 'Pailolo Channel'
+  start_lat DOUBLE, start_lon DOUBLE, start_r DOUBLE, -- the start area (meters)
+  finish_lat DOUBLE, finish_lon DOUBLE, finish_r DOUBLE, -- the finish (meters)
+  finish_name VARCHAR, -- e.g. 'Kaunakakai'; null: the name
+  activities VARCHAR, -- the track set's activities that count, comma-separated; null: all
+  warn_m DOUBLE, -- warn this near an edge; null: 100
+  pickup_m DOUBLE, -- a run this near the start area picks it up; null: 2000
+  updated_at TIMESTAMPTZ
+);
+
+-- A route's external track set (#162), e.g. a race's trackers: used only
+-- to suggest the route's edges, never shown as anyone's runs. rank and
+-- activity come from the set's optional ranks file (null without one).
+CREATE TABLE route_tracks(
+  route VARCHAR, -- routes.route
+  track VARCHAR, -- the set's id for the track, e.g. a bib
+  ts TIMESTAMPTZ,
+  lat DOUBLE,
+  lon DOUBLE
+);
+CREATE TABLE route_track_ranks(
+  route VARCHAR,
+  track VARCHAR,
+  "rank" INTEGER, -- 1 = best, within its activity
+  activity VARCHAR
+);
+
+-- A route's edges and centerline: coords is JSON [[lat, lon], ...] from
+-- start to finish. source 'suggested' is what db/route suggest made from
+-- good tracks; 'drawn' is what someone adjusted by hand (db/route edges),
+-- which wins.
+CREATE TABLE route_edges(
+  route VARCHAR,
+  side VARCHAR, -- 'left', 'right' or 'center'
+  source VARCHAR, -- 'suggested' or 'drawn'
+  coords VARCHAR,
+  made_at TIMESTAMPTZ
+);
+
 -- What each rider takes part in on the site (published as
 -- runs/riders.csv). A rider without a row, or a null flag, is in: hub
 -- (listed on downwind.pro's pages), versus (versus.html), compare

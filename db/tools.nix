@@ -22,7 +22,7 @@ stdenvNoCC.mkDerivation {
     fileset = lib.fileset.unions [
       ../web/lib/node-web.mjs ../web/lib/components
       ./app-json.mjs ./cam-ingest ./forecast-ingest ./wind-ingest ./run-events-sync ./publish ./publishd ./dwp_publish.py ./dwp_mqtt.py
-      ./beach_land.py ./nearest_land.py ./coastline.parquet
+      ./beach_land.py ./nearest_land.py ./coastline.parquet ./route_geom.py
       ./replicate ./failover ./schema.sql
       ./export-lists.sql
       ./update-buoys ./swell/collect ./swell/update.sql ./swell/stdmet.sql ./swell/recent-export.sql
