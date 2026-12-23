@@ -135,6 +135,7 @@ fun LazyListScope.spotItems(
     feed.tide?.let { t -> item { Divider() }; item { TideSection(t, now) } }
     feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, buoys, now, openBuoy) } }
     feed.forecast?.let { f -> item { Divider() }; forecastItems(f, now) }
+    item { WhereLink { openConditions("replay") } }
 }
 
 // Now

@@ -29,13 +29,10 @@ struct ConditionsLinks: View {
     let spot: Spot
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                link("Cams", "camera") { CamsView(spot: spot) }
-                link("Wind", "wind") { WindHistoryView(spot: spot) }
-                link("Tides", "water.waves") { TidesView() }
-            }
-            link("Downwind replay", "play.circle") { DownwindReplayView(spot: spot) }
+        HStack(spacing: 8) {
+            link("Cams", "camera") { CamsView(spot: spot) }
+            link("Wind", "wind") { WindHistoryView(spot: spot) }
+            link("Tides", "water.waves") { TidesView() }
         }
     }
 
@@ -46,6 +43,18 @@ struct ConditionsLinks: View {
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// A plain link at the foot of a spot page to where people ride (heat map, replay).
+struct WhereLink: View {
+    let spot: Spot
+
+    var body: some View {
+        NavigationLink { DownwindReplayView(spot: spot) } label: {
+            Text("See where people ride →").font(.subheadline)
+        }
+        .padding(.vertical, 12)
     }
 }
 

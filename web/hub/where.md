@@ -1,15 +1,16 @@
 ---
 theme: dashboard
-title: Downwind replay
+title: Where people ride
 toc: false
 ---
 
-# Downwind replay
+# Where people ride
 
-Experimental: every run in a spot, all started at the same moment and played sped up on one clock.
+Every rider's runs in a spot: where they go, and every run replayed at once.
 
 ```js
 import {fetchRiders} from "./components/data.js";
+import {fetchHeatmap, heatmapCard} from "./components/trail-heatmap.js";
 import {fetchReplay, replayCard} from "./components/downwind-replay.js";
 // ?spot=maliko for the north shore; Kīhei otherwise.
 const SPOTS = [["kihei", "Kīhei"], ["maliko", "North Shore"]];
@@ -19,9 +20,20 @@ const order = (await fetchRiders().catch(() => [])).map(r => r.rider);
 ```
 
 ```js
-const replay = await fetchReplay(spot);
+const [heat, replay] = await Promise.all([fetchHeatmap(spot), fetchReplay(spot)]);
+const maxHeight = spot === "kihei" ? 900 : undefined;
 ```
 
+## Heat map
+
+<div class="grid grid-cols-1" style="max-width: 1100px;">${heat.cells.length
+  ? heatmapCard(heat, {resize, maxHeight})
+  : html`<div class="card"><div class="muted">No trail map yet.</div></div>`}</div>
+
+## Every run at once
+
+Every run started at the same moment and played sped up on one clock.
+
 <div class="grid grid-cols-1" style="max-width: 1100px;">${replay.runs.length
-  ? replayCard(replay, {resize, order, maxHeight: spot === "kihei" ? 900 : undefined})
+  ? replayCard(replay, {resize, order, maxHeight})
   : html`<div class="card"><div class="muted">No replay yet.</div></div>`}</div>

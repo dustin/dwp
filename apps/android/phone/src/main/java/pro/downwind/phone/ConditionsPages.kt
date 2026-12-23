@@ -132,9 +132,14 @@ fun ConditionsLinks(spot: Spot, open: (String) -> Unit) {
                     modifier = Modifier.weight(1f).background(Card, RoundedCornerShape(10.dp)).clickable { open(k) }.padding(vertical = 8.dp))
             }
         }
-        Text("Downwind replay", textAlign = TextAlign.Center, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(10.dp)).clickable { open("replay") }.padding(vertical = 8.dp))
     }
+}
+
+/** A plain link at the foot of a spot page to where people ride (heat map, replay). */
+@Composable
+fun WhereLink(open: () -> Unit) {
+    Text("See where people ride →", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.clickable(onClick = open).padding(vertical = 12.dp))
 }
 
 /** A spot's cams: chips pick one, the big picture is the latest; the strip (or a swipe) goes back through the day. */

@@ -99,6 +99,9 @@ struct SpotPage: View {
                         Divider()
                         ForecastSection(forecast: fc, now: now)
                     }
+                    #if os(iOS)
+                    WhereLink(spot: spot)
+                    #endif
                 } else {
                     Text(spot.label).font(.headline)
                     ProgressView()

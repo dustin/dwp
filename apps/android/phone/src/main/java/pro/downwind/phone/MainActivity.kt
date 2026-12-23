@@ -314,7 +314,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     is Screen.Cams -> Framed("Cams", back) { CamsScreen(top.spot) }
                     is Screen.Wind -> Framed("Wind", back) { WindHistoryScreen(top.spot) }
                     Screen.Tides -> Framed("Tides", back) { TidesScreen() }
-                    is Screen.Replay -> Framed("Downwind replay", back) { DownwindReplayScreen(top.spot) }
+                    is Screen.Replay -> Framed("Where people ride", back) { DownwindReplayScreen(top.spot) }
                     is Screen.RunMap -> RunMapScreen(top.id, back)
                     is Screen.Course -> Framed(top.name, back) { CourseScreen(top.name) { stack.add(Screen.Run(it)) } }
                     Screen.Calendar -> Framed("Calendar", back) { CalendarScreen { stack.add(Screen.Run(it)) } }

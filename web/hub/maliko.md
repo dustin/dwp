@@ -246,15 +246,4 @@ ${buoyNow
 
 ${similarRunsCard(windLike, top, {station: "Hoʻokipa", region: "North shore", buoy: true})}
 
-## Where everyone rides
-
-```js
-import {fetchHeatmap, heatmapCard} from "./components/trail-heatmap.js";
-const heat = await fetchHeatmap("maliko");
-```
-
-<div class="grid grid-cols-1 spot-col">${heat.cells.length
-  ? heatmapCard(heat, {resize, runs: nsRuns.filter(d => d.has_track).length})
-  : html`<div class="card"><div class="muted">No trail map yet.</div></div>`}</div>
-
-<a href="replay.html?spot=maliko">Watch every run replayed at once →</a>
+<a href="where.html?spot=maliko">See where people ride →</a>

@@ -83,7 +83,7 @@ struct DownwindReplayView: View {
             }
             .padding()
         }
-        .navigationTitle("Downwind replay")
+        .navigationTitle("Where people ride")
         .navigationBarTitleDisplayMode(.inline)
         .task {
             let parse: @Sendable (Data) -> [ReplayRun] = { DownwindReplay.runs(csv: String(decoding: $0, as: UTF8.self)) }
