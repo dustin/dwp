@@ -21,6 +21,7 @@ import * as hst from './hst.js';
 import { mapboxgl, mapStyle, setAccessToken, whenStyleReady } from './gl-map.js';
 import { choices, loadOverrides, seen, setOverride } from './dest-override.js';
 import { landDistance } from './land-distance.js';
+import { fetchRoutes } from './data.js';
 
 export const LIVE_API = 'https://api.downwind.pro/public/live';
 const POLL_MS = 10e3;
@@ -174,6 +175,40 @@ export function seaArc(a, b, rings) {
   return best.line;
 }
 
+// A circle of r meters around {lat, lon} as a ring of [lon, lat]s.
+export function circle(c, r, n = 48) {
+  const k = Math.cos(rad(c.lat));
+  const out = [];
+  for (let i = 0; i <= n; i++) {
+    const a = (2 * Math.PI * i) / n;
+    out.push([c.lon + (r * Math.sin(a)) / (111320 * k), c.lat + (r * Math.cos(a)) / 110540]);
+  }
+  return out;
+}
+
+// The routes (runs/routes.json, #160) as map features (#169): the corridor
+// between the edges (kind area), each edge (edge), the start and finish
+// areas (spot) and labels at them (label).
+export function routeFeatures(routes) {
+  const ll = pts => pts.map(([lat, lon]) => [lon, lat]);
+  const out = [];
+  for (const r of routes ?? []) {
+    if (!r.left?.length || !r.right?.length) continue;
+    const left = ll(r.left), right = ll(r.right);
+    const f = (kind, geometry, extra = {}) => out.push({ type: 'Feature', properties: { kind, route: r.route, ...extra }, geometry });
+    f('area', { type: 'Polygon', coordinates: [[...left, ...[...right].reverse(), left[0]]] });
+    f('edge', { type: 'LineString', coordinates: left });
+    f('edge', { type: 'LineString', coordinates: right });
+    for (const [end, spot] of [['start', r.start], ['finish', r.finish]]) {
+      if (!spot) continue;
+      f('spot', { type: 'Polygon', coordinates: [circle(spot, spot.r || 200)] }, { end });
+      const name = end === 'start' ? `${r.name} start` : (spot.name ?? r.name);
+      f('label', { type: 'Point', coordinates: [spot.lon, spot.lat] }, { end, name });
+    }
+  }
+  return out;
+}
+
 // A rider's latest quick message from the run, with when they sent it.
 const said = m => `${m.text} · ${clock(new Date(m.t * 1000))}`;
 
@@ -262,8 +297,14 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   // dest-override.js): seen only here, in place of the rider's.
   let picks = loadOverrides();
   const arcsBtn = html`<button class="live-me">${arcsOn ? 'Hide destinations' : 'Show destinations'}</button>`;
+  // Routes (#169): the corridors riders are guided along, off unless asked
+  // for; remembered in this browser.
+  let routesOn = false;
+  try { routesOn = localStorage.getItem('live-routes') === '1'; } catch {}
+  let routes = [];
+  const routesBtn = html`<button class="live-me">${routesOn ? 'Hide routes' : 'Show routes'}</button>`;
   const root = html`<div class="live-app">${mapEl}<div class="live-panel">
-    <div class="live-head"><b>Live</b>${status}${arcsBtn}${meBtn}</div>${list}</div></div>`;
+    <div class="live-head"><b>Live</b>${status}${routesBtn}${arcsBtn}${meBtn}</div>${list}</div></div>`;
 
   const map = new mapboxgl.Map({
     container: mapEl,
@@ -289,6 +330,21 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   let heard = 0; // when the stream last said anything (ms)
   let styled = false;
   whenStyleReady(map, () => {
+    // Routes under everything else: a light corridor, dashed edges, the
+    // start and finish areas.
+    map.addSource('routes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+    map.addLayer({ id: 'route-area', type: 'fill', source: 'routes', filter: ['==', ['get', 'kind'], 'area'],
+      paint: { 'fill-color': '#facc15', 'fill-opacity': 0.08 } });
+    map.addLayer({ id: 'route-spots', type: 'fill', source: 'routes', filter: ['==', ['get', 'kind'], 'spot'],
+      paint: { 'fill-color': ['match', ['get', 'end'], 'start', '#22c55e', '#f8fafc'], 'fill-opacity': 0.18 } });
+    map.addLayer({ id: 'route-spot-rims', type: 'line', source: 'routes', filter: ['==', ['get', 'kind'], 'spot'],
+      paint: { 'line-color': ['match', ['get', 'end'], 'start', '#22c55e', '#f8fafc'], 'line-width': 1.5, 'line-opacity': 0.8 } });
+    map.addLayer({ id: 'route-edges', type: 'line', source: 'routes', filter: ['==', ['get', 'kind'], 'edge'],
+      layout: { 'line-join': 'round' },
+      paint: { 'line-color': '#facc15', 'line-width': 2, 'line-dasharray': [3, 2], 'line-opacity': 0.85 } });
+    map.addLayer({ id: 'route-labels', type: 'symbol', source: 'routes', filter: ['==', ['get', 'kind'], 'label'],
+      layout: { 'text-field': ['get', 'name'], 'text-size': 12, 'text-offset': [0, 1.2], 'text-anchor': 'top' },
+      paint: { 'text-color': '#fff', 'text-halo-color': '#000', 'text-halo-width': 1.5 } });
     map.addSource('trails', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
     map.addLayer({ id: 'trails-casing', type: 'line', source: 'trails',
       layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -443,6 +499,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     Object.assign(s, { destination: v.destination, eta: v.eta, picked: v.overridden });
   }
 
+  let routesDrawn = null; // the routes on the map (null: none), so they're set only when they change
   function draw() {
     const features = [];
     const arcs = [];
@@ -487,6 +544,10 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     }
     if (styled) map.getSource('trails')?.setData({ type: 'FeatureCollection', features });
     if (styled) map.getSource('arcs')?.setData({ type: 'FeatureCollection', features: arcs });
+    if (styled && routesDrawn !== (routesOn ? routes : null)) {
+      routesDrawn = routesOn ? routes : null;
+      map.getSource('routes')?.setData({ type: 'FeatureCollection', features: routesOn ? routeFeatures(routes) : [] });
+    }
     if (hovered) showInfo();
     list.replaceChildren(...(cards.length ? cards : [html`<p class="muted">Nobody's live right now. This page fills in
       when someone starts a run with the Downwind Pro watch app.</p>`]),
@@ -572,6 +633,15 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     arcsOn = !arcsOn;
     try { localStorage.setItem('live-arcs', arcsOn ? '1' : '0'); } catch {}
     arcsBtn.textContent = arcsOn ? 'Hide destinations' : 'Show destinations';
+    draw();
+  };
+  const loadRoutes = () => fetchRoutes().then(r => { routes = r; draw(); });
+  if (routesOn) loadRoutes();
+  routesBtn.onclick = () => {
+    routesOn = !routesOn;
+    try { localStorage.setItem('live-routes', routesOn ? '1' : '0'); } catch {}
+    routesBtn.textContent = routesOn ? 'Hide routes' : 'Show routes';
+    if (routesOn) loadRoutes();
     draw();
   };
   map.on('click', () => { hovered = pinned = menu = null; info.remove(); });

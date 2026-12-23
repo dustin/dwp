@@ -17,6 +17,10 @@ import SwiftUI
 /// watched ones first. Kept between visits; riders who aren't out don't
 /// count, so a stale pick never empties the map.
 ///
+/// Routes (#160, runs/routes.json) can be drawn too (#169): the corridor
+/// lightly shaded between dashed edges, the start and finish areas. Off
+/// unless asked for from the toolbar; kept between visits.
+///
 /// Escorts (#68, Escort.swift) show with an icon and a short grey tail, and
 /// their own cards under the riders'. Anyone can become one from the bar
 /// at the top of the panel.
@@ -34,6 +38,10 @@ struct LiveMapView: View {
     @State private var focused = false
     /// A rider whose live session page is open (a tapped card).
     @State private var openRun: String?
+    @AppStorage("liveRoutes") private var routesOn = false
+    /// The routes as last read: the copy in memory at first (nothing read
+    /// from disk while drawing), then the cached or fetched one.
+    @State private var routes: [Routes.Route] = Routes.last?.routes ?? []
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
@@ -49,6 +57,7 @@ struct LiveMapView: View {
             let onMap = watched.isEmpty ? all : help + watched
             MapReader { proxy in
             Map(position: $camera) {
+                if routesOn { RouteLayer(routes: routes) }
                 ForEach(onMap) { t in
                     let color = RiderColor.of(t.rider)
                     ForEach(Array(t.lines.enumerated()), id: \.offset) { _, line in
@@ -113,6 +122,12 @@ struct LiveMapView: View {
         .navigationTitle("Live")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { routesOn.toggle() } label: {
+                    Image(systemName: "road.lanes").foregroundStyle(routesOn ? Color.yellow : Color.secondary)
+                }
+                .accessibilityLabel(routesOn ? "Hide routes" : "Show routes")
+            }
             if let record {
                 ToolbarItem(placement: .topBarTrailing) { record }
             } else {
@@ -123,6 +138,10 @@ struct LiveMapView: View {
         .navigationDestination(item: $openRun) { LiveRunView(rider: $0) }
         .onAppear(perform: center)
         .onChange(of: out.trails.asOf) { _, _ in center() }
+        .task(id: routesOn) {
+            guard routesOn, let r = await Routes.load() else { return }
+            routes = r.routes
+        }
     }
 
     /// The map on `focus` as soon as there's a point of theirs, once.
@@ -390,6 +409,42 @@ extension View {
                 sheet(isPresented: isPresented) { LiveSheet() }
             }
         }
+    }
+}
+
+/// The routes on a map (#169), as live.html draws them: a light yellow
+/// corridor between dashed edges, a green start area and a white finish
+/// area, each named.
+struct RouteLayer: MapContent {
+    var routes: [Routes.Route]
+
+    var body: some MapContent {
+        ForEach(routes) { r in
+            let left = r.left.map(Self.coord), right = r.right.map(Self.coord)
+            MapPolygon(coordinates: left + right.reversed())
+                .foregroundStyle(Color.yellow.opacity(0.1))
+            MapPolyline(coordinates: left)
+                .stroke(Color.yellow.opacity(0.85), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            MapPolyline(coordinates: right)
+                .stroke(Color.yellow.opacity(0.85), style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+            spot(r.start, name: "\(r.name) start", color: .green)
+            spot(r.finish, name: r.finish.name ?? r.name, color: .white)
+        }
+    }
+
+    @MapContentBuilder
+    private func spot(_ s: Routes.Spot, name: String, color: Color) -> some MapContent {
+        let c = CLLocationCoordinate2D(latitude: s.lat, longitude: s.lon)
+        MapCircle(center: c, radius: s.r > 0 ? s.r : 200)
+            .foregroundStyle(color.opacity(0.18))
+            .stroke(color.opacity(0.8), lineWidth: 1.5)
+        Annotation(name, coordinate: c, anchor: .center) {
+            Circle().fill(color).frame(width: 6, height: 6)
+        }
+    }
+
+    private static func coord(_ p: [Double]) -> CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: p[0], longitude: p[1])
     }
 }
 

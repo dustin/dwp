@@ -197,6 +197,18 @@ export function fetchBeachLines() {
   return beachLinesP;
 }
 
+// The routes (dwp #160), published as runs/routes.json by db/publish
+// (db/route_geom.py routes_json): each with start and finish ({lat, lon, r
+// meters, name}) and left, right and center edges as [lat, lon]s. None
+// when it can't be read, so maps still draw.
+let routesP = null;
+export function fetchRoutes() {
+  routesP ??= d3.json(`https://${DATAHOST}/runs/routes.json`)
+    .then(r => r?.routes ?? [])
+    .catch(() => []);
+  return routesP;
+}
+
 // The lines a run is timed on: its start beach's start line and its end
 // beach's finish line, as {kind, name, coords: [[lon, lat], ...]}.
 export function courseLinesFor(lines, meta) {

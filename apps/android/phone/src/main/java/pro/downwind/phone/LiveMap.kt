@@ -43,7 +43,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -61,6 +63,7 @@ import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.Property
@@ -73,7 +76,9 @@ import pro.downwind.wear.feed.escortsShown
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.OutText
+import pro.downwind.wear.feed.Routes
 import pro.downwind.wear.feed.RunText
+import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.RunPrefs
@@ -94,6 +99,10 @@ import kotlin.math.roundToInt
 // arrow page. Your own position comes from
 // the phone and never leaves it. Polling and the trails are OutNow's
 // (apps/android/shared), the data LiveTrails.kt.
+//
+// Routes (#160, runs/routes.json) can be drawn too (#169): the corridor
+// lightly shaded between dashed edges, the start and finish areas. Off
+// unless asked for (Show routes in the panel); kept between visits.
 //
 // Escorts (#68, Escort.kt): an icon with a short grey dashed tail, and
 // their own cards under the riders'. Anyone can become one from the bar
@@ -178,6 +187,49 @@ private fun geojson(trails: List<LiveTrails.Trail>, now: Double, me: Pair<Double
     }
     return lines.toString() to points.toString()
 }
+
+/** A circle of r meters around (lat, lon) as a ring of [lon, lat]s. */
+private fun circle(lat: Double, lon: Double, r: Double, n: Int = 48): JsonArray {
+    val k = kotlin.math.cos(Math.toRadians(lat))
+    return buildJsonArray {
+        for (i in 0..n) {
+            val a = 2 * Math.PI * i / n
+            add(buildJsonArray {
+                add(JsonPrimitive(lon + r * kotlin.math.sin(a) / (111_320 * k)))
+                add(JsonPrimitive(lat + r * kotlin.math.cos(a) / 110_540))
+            })
+        }
+    }
+}
+
+/**
+ * The routes as GeoJSON (#169), as live.html draws them: kind area (the corridor), edge (each edge) and spot
+ * (the start and finish areas, with end start or finish).
+ */
+internal fun routesJson(routes: List<Routes.Route>): String = buildJsonObject {
+    put("type", "FeatureCollection")
+    putJsonArray("features") {
+        fun ll(pts: List<List<Double>>) = pts.map { p -> buildJsonArray { add(JsonPrimitive(p[1])); add(JsonPrimitive(p[0])) } }
+        fun feature(kind: String, type: String, coords: JsonArray, end: String? = null) = add(
+            buildJsonObject {
+                put("type", "Feature")
+                putJsonObject("properties") { put("kind", kind); if (end != null) put("end", end) }
+                putJsonObject("geometry") { put("type", type); put("coordinates", coords) }
+            },
+        )
+        for (r in routes) {
+            if (r.left.isEmpty() || r.right.isEmpty()) continue
+            val left = ll(r.left)
+            val right = ll(r.right)
+            feature("area", "Polygon", JsonArray(listOf(JsonArray(left + right.reversed() + left.first()))))
+            feature("edge", "LineString", JsonArray(left))
+            feature("edge", "LineString", JsonArray(right))
+            for ((end, s) in listOf("start" to r.start, "finish" to r.finish)) {
+                feature("spot", "Polygon", JsonArray(listOf(circle(s.lat, s.lon, if (s.r > 0) s.r else 200.0))), end)
+            }
+        }
+    }
+}.toString()
 
 /** Escorts' tails as GeoJSON lines and their heads as points with an icon name. */
 private fun escortJson(escorts: List<EscortTrail>): Pair<String, String> {
@@ -285,11 +337,23 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
     val me = OutNow.position()
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var fitted by remember { mutableStateOf(false) }
+    val prefs = remember { context.getSharedPreferences("liveMap", android.content.Context.MODE_PRIVATE) }
+    var routesOn by remember { mutableStateOf(prefs.getBoolean("routes", false)) }
+    // The copy in memory at first (nothing read from disk while drawing), then the cached or fetched one.
+    var routes by remember { mutableStateOf(Routes.last?.routes ?: emptyList()) }
+    LaunchedEffect(routesOn) {
+        if (!routesOn) return@LaunchedEffect
+        withContext(Dispatchers.IO) { Routes.load(SiteFiles(context.applicationContext.cacheDir)) }?.let { routes = it.routes }
+    }
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             MapLibreView(Modifier.fillMaxSize()) { m -> map = m }
             val m = map
+            LaunchedEffect(m, routesOn, routes) {
+                val style = m?.style ?: return@LaunchedEffect
+                (style.getSource("routes") as? GeoJsonSource)?.setGeoJson(routesJson(if (routesOn) routes else emptyList()))
+            }
             LaunchedEffect(m, trails, escorts, me, now.toLong() / 5) {
                 val style = m?.style ?: return@LaunchedEffect
                 val (lines, points) = geojson(trails, now, me)
@@ -319,7 +383,10 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
                 }
             }
         }
-        Panel(trails, escorts, now, me, out.failing, out.polledAt, out.heading, openRun, openRider) { lat, lon ->
+        Panel(trails, escorts, now, me, out.failing, out.polledAt, out.heading, openRun, openRider, routesOn, {
+            routesOn = !routesOn
+            prefs.edit().putBoolean("routes", routesOn).apply()
+        }) { lat, lon ->
             map?.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), 14.0))
         }
     }
@@ -329,6 +396,30 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
 @Composable
 private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
     SatelliteMap(modifier) { m, style ->
+        // Routes under everything else (#169).
+        style.addSource(GeoJsonSource("routes", """{"type":"FeatureCollection","features":[]}"""))
+        style.addLayer(
+            FillLayer("route-area", "routes").withFilter(Expression.eq(Expression.get("kind"), "area")).withProperties(
+                PropertyFactory.fillColor("#FACC15"), PropertyFactory.fillOpacity(0.1f),
+            ),
+        )
+        val spotColor = Expression.match(Expression.get("end"), Expression.literal("#F8FAFC"), Expression.stop("start", "#22C55E"))
+        style.addLayer(
+            FillLayer("route-spots", "routes").withFilter(Expression.eq(Expression.get("kind"), "spot")).withProperties(
+                PropertyFactory.fillColor(spotColor), PropertyFactory.fillOpacity(0.18f),
+            ),
+        )
+        style.addLayer(
+            LineLayer("route-spot-rims", "routes").withFilter(Expression.eq(Expression.get("kind"), "spot")).withProperties(
+                PropertyFactory.lineColor(spotColor), PropertyFactory.lineWidth(1.5f), PropertyFactory.lineOpacity(0.8f),
+            ),
+        )
+        style.addLayer(
+            LineLayer("route-edges", "routes").withFilter(Expression.eq(Expression.get("kind"), "edge")).withProperties(
+                PropertyFactory.lineColor("#FACC15"), PropertyFactory.lineWidth(2f), PropertyFactory.lineOpacity(0.85f),
+                PropertyFactory.lineDasharray(arrayOf(3f, 2f)), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+            ),
+        )
         style.addSource(GeoJsonSource("trails", """{"type":"FeatureCollection","features":[]}"""))
         style.addSource(GeoJsonSource("heads", """{"type":"FeatureCollection","features":[]}"""))
         style.addSource(GeoJsonSource("escort-tails", """{"type":"FeatureCollection","features":[]}"""))
@@ -428,6 +519,8 @@ private fun Panel(
     heading: Double?,
     openRun: ((rider: String) -> Unit)?,
     openRider: (rider: String, session: String) -> Unit,
+    routesOn: Boolean,
+    toggleRoutes: () -> Unit,
     goTo: (Double, Double) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(Color(0xFF111113)).padding(horizontal = 12.dp, vertical = 10.dp)) {
@@ -438,6 +531,12 @@ private fun Panel(
                 else "${if (trails.isEmpty()) "none" else trails.size.toString()} live" +
                     (polledAt?.let { " · updated ${OutText.age(System.currentTimeMillis() / 1000.0 - it / 1000.0)} ago" } ?: ""),
                 fontSize = 13.sp, color = if (failing) OldColor else Secondary,
+                modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (routesOn) "Hide routes" else "Show routes", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFFACC15),
+                modifier = Modifier.clickable(onClick = toggleRoutes).padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
         EscortBar(trails)
