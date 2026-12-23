@@ -337,7 +337,18 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     val h = rec.header
     // The pages for the activity picked at the start (#102).
     val pages = screen.pagesFor(h?.activity, h?.downwind, activities)
-    val pager = rememberPagerState(initialPage = 1) { pages.size + 1 }
+    // Near or off the route, or just back (#163): a page between Stop and the first, turned to when it comes up.
+    val guideRoute = rec.route
+    val guideState = guideRoute?.screen(now)
+    val gs = if (guideState != null) 1 else 0
+    val pager = rememberPagerState(initialPage = 1) { pages.size + 1 + gs }
+    var guideShown by remember { mutableStateOf<Guidance.State?>(null) }
+    LaunchedEffect(guideState) {
+        val was = guideShown
+        guideShown = guideState
+        if (guideState != null && guideState != Guidance.State.ON && guideState != was) pager.scrollToPage(1)
+        else if (guideState == null && was != null && pager.currentPage > 1) pager.scrollToPage(pager.currentPage - 1)
+    }
     val lead = h?.spot?.let { feeds[it]?.lead }
     val (windTop, windEnd) = WindEnds.winds(h?.spot, h?.spot?.let { feeds[it] }, rec.firstFix?.let { it.lat to it.lon },
         h?.destination?.let { it.lat to it.lon }, now)
@@ -358,12 +369,12 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     // Only while the page on screen has the radar or a Near field, with the screen on, is anyone asked about riders nearby.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val life by lifecycle.currentStateFlow.collectAsState()
-    val wants = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 &&
-        pages.getOrNull(pager.currentPage - 1)?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field.nearby } } == true
+    val wants = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 + gs &&
+        pages.getOrNull(pager.currentPage - 1 - gs)?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field.nearby } } == true
     LaunchedEffect(wants) { Nearby.show(wants) }
     // A Land or Beach field on screen: the compass turns their arrows when standing still (#119).
-    val pointing = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 &&
-        pages.getOrNull(pager.currentPage - 1)?.slots?.any { it.field.place } == true
+    val pointing = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 + gs &&
+        pages.getOrNull(pager.currentPage - 1 - gs)?.slots?.any { it.field.place } == true
     LaunchedEffect(pointing) { Nearby.point(pointing) }
     DisposableEffect(Unit) { onDispose { Nearby.show(false); Nearby.point(false) } }
     val f = rec.lastFix
@@ -373,8 +384,10 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { i ->
             if (i == 0) StopPage(rec, lead?.dir)
-            else if (pages[i - 1].layout == PageLayout.RADAR) RadarPage(n, active = pager.currentPage == i)
-            else PageView(pages[i - 1], n, screen.showUnits)
+            else if (gs == 1 && i == 1 && guideRoute != null && guideState != null) RouteGuideView(guideRoute, guideState, Nearby.up(now))
+            else pages.getOrNull(i - 1 - gs)?.let { p ->
+                if (p.layout == PageLayout.RADAR) RadarPage(n, active = pager.currentPage == i) else PageView(p, n, screen.showUnits)
+            }
         }
         top?.let {
             Text(
@@ -384,7 +397,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
             )
         }
         Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            (0..pages.size).forEach { i ->
+            (0 until pager.pageCount).forEach { i ->
                 Box(
                     Modifier.size(5.dp).background(
                         if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f), CircleShape,
@@ -399,8 +412,6 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
             LandAskView(ask, rec.meters, now - (h?.started ?: now))
         } else if (hint != null && hint.full) {
             HintView(hint, Nearby.up(now), route?.course) { Nearby.dismissHint(hint.hint.id) }
-        } else if (route != null) {
-            route.screen(now)?.let { RouteGuideView(route, it, Nearby.up(now)) }
         }
     }
 }
@@ -432,8 +443,8 @@ private fun RouteBand(pos: Double, modifier: Modifier) {
 private val RouteGreen = Color(0xFF30D158)
 
 /**
- * Near or past a route's edge, or just back on it (#163): the whole screen, yellow, red or green, with a big
- * arrow the way back. Nothing to touch: it goes once the run is back on route.
+ * Near or past a route's edge, or just back on it (#163): a page of its own, yellow, red or green, with a big
+ * arrow and the way to steer in words ("Veer right", "Turn right"). It goes once the run is back on route.
  */
 @Composable
 private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Double?) {
@@ -451,10 +462,10 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
             } else {
                 FieldArrow(route.turn(heading) ?: 0.0, fg, 64.dp)
                 val side = if (g.side == Guidance.Side.LEFT) "Left" else "Right"
-                Text(if (state == Guidance.State.OFF) "Off route" else "$side edge", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = fg)
+                Text(route.headline, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = fg)
                 val (v, u) = Geo.distance(g.edgeMeters)
                 Text(
-                    if (state == Guidance.State.OFF) "$v $u ${g.side.id} · steer ${g.back.roundToInt() % 360}°" else "$v $u · ${route.name}",
+                    if (state == Guidance.State.OFF) "Off route, $v $u out · steer ${g.back.roundToInt() % 360}°" else "$side edge $v $u · ${route.name}",
                     fontSize = 11.sp, color = Color.White, textAlign = TextAlign.Center, maxLines = 2,
                 )
                 RouteBand(g.pos, Modifier.padding(top = 6.dp).width(110.dp).height(8.dp))

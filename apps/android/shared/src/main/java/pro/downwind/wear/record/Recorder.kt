@@ -285,7 +285,7 @@ object Recorder {
             }
         }
         val cue = routeTracker.take(f.t, f.lat, f.lon, f.acc, f.spd, f.crs, null) ?: picked
-        val now = routeTracker.route?.let { RouteNow(it.name, routeTracker.guidance, routeTracker.backAt, f.crs) }
+        val now = routeTracker.route?.let { RouteNow(it.name, routeTracker.guidance, routeTracker.backAt, f.crs ?: routeTracker.course) }
         state.update { it.copy(route = now) }
         cue ?: return
         when (cue) {

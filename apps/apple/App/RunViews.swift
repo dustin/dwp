@@ -122,6 +122,8 @@ struct RunView: View {
     @ObservedObject private var nearby = Nearby.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.isLuminanceReduced) private var dimmed
+    /// The route guidance page's tag (#163): between Stop (-1) and the first page (0).
+    static let guidePage = -3
     @State private var page = 0
     @State private var locked = true
 
@@ -129,6 +131,7 @@ struct RunView: View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
             let n = now(tl.date)
             let screen = prefs.screen
+            let guide = recorder.route.flatMap { r in r.screen(at: tl.date.timeIntervalSince1970).map { (r, $0) } }
             VStack(spacing: 2) {
                 // watchOS already shows the time and the Water Lock drop up top;
                 // this line is only for something wrong.
@@ -142,6 +145,11 @@ struct RunView: View {
                     QuickMessagesView(messages: prefs.messages, locked: locked, destination: false,
                                       windFrom: windFrom).tag(-2)
                     StopPage(locked: locked, windFrom: windFrom).tag(-1)
+                    // Near or off the route, or just back (#163): a page between Stop and the
+                    // first, turned to when it comes up, so the rest stay a swipe away.
+                    if let g = guide {
+                        RouteGuideView(route: g.0, state: g.1, heading: nearby.heading).tag(Self.guidePage)
+                    }
                     ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
                         if p.layout == .radar {
                             RadarPage(now: n).tag(i)
@@ -152,6 +160,11 @@ struct RunView: View {
                     }
                 }
                 .tabViewStyle(.page)
+            }
+            .onChange(of: guide?.1) { was, state in
+                // to it when it comes up or gets worse (near to off), off it once it's gone
+                if let state, state != .on, state != was { page = Self.guidePage }
+                if state == nil, page == Self.guidePage { page = 0 }
             }
             .onChange(of: tl.date) { _, _ in
                 // Water Lock blocks touches, so pages only change once it's off.
@@ -165,8 +178,6 @@ struct RunView: View {
                 LandAskView(beach: beach, locked: locked)
             } else if let h = nearby.hint(now: Date()), h.full {
                 HintView(hint: h, heading: nearby.heading, course: recorder.route?.course) { nearby.dismissHint(h.hint.id) }
-            } else if let r = recorder.route, let state = r.screen(at: Date().timeIntervalSince1970) {
-                RouteGuideView(route: r, state: state, heading: nearby.heading)
             }
         }
         .onAppear { nearby.show(wantsNearby); nearby.point(wantsCompass) }

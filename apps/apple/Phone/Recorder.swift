@@ -153,7 +153,7 @@ final class Recorder: NSObject, ObservableObject {
         let cue = routeTracker.take(t: f.t, lat: f.lat, lon: f.lon, accuracy: f.acc, speed: f.spd,
                                     course: f.crs, routes: nil) ?? picked
         route = routeTracker.route.map {
-            RouteNow(name: $0.name, guidance: routeTracker.guidance, backAt: routeTracker.backAt, course: f.crs)
+            RouteNow(name: $0.name, guidance: routeTracker.guidance, backAt: routeTracker.backAt, course: f.crs ?? routeTracker.course)
         }
         guard let cue else { return }
         switch cue {

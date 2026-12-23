@@ -362,7 +362,7 @@ private fun RouteBand(pos: Double, modifier: Modifier) {
     }
 }
 
-/** Near or past a route's edge, or just back on it (#163): yellow, red or green over the pages, a big arrow the way back. */
+/** Near or past a route's edge, or just back on it (#163): a page of its own, yellow, red or green, a big arrow and the way to steer in words. */
 @Composable
 private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Double?) {
     val g = route.guidance
@@ -379,10 +379,10 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
             } else {
                 CellArrow(route.turn(heading) ?: 0.0, fg, 140.dp)
                 val side = if (g.side == Guidance.Side.LEFT) "Left" else "Right"
-                Text(if (state == Guidance.State.OFF) "Off route" else "$side edge", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = fg)
+                Text(route.headline, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = fg)
                 val (v, u) = Geo.distance(g.edgeMeters)
                 Text(
-                    if (state == Guidance.State.OFF) "$v $u ${g.side.id} · steer ${kotlin.math.round(g.back).toInt() % 360}°" else "$v $u · ${route.name}",
+                    if (state == Guidance.State.OFF) "Off route, $v $u out · steer ${kotlin.math.round(g.back).toInt() % 360}°" else "$side edge $v $u · ${route.name}",
                     fontSize = 17.sp, color = Color.White,
                 )
                 RouteBand(g.pos, Modifier.fillMaxWidth(0.7f).height(12.dp))
@@ -408,7 +408,18 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
     val activities by RunPrefs.activities.collectAsState()
     // The pages for the activity picked at the start (#102).
     val pages = screen.pagesFor(h?.activity, h?.downwind, activities)
-    val pager = rememberPagerState { pages.size }
+    // Near or off the route, or just back (#163): a page before the first, turned to when it comes up.
+    val guideRoute = rec.route
+    val guideState = guideRoute?.screen(now)
+    val gs = if (guideState != null) 1 else 0
+    val pager = rememberPagerState { pages.size + gs }
+    var guideShown by remember { mutableStateOf<Guidance.State?>(null) }
+    LaunchedEffect(guideState) {
+        val was = guideShown
+        guideShown = guideState
+        if (guideState != null && guideState != Guidance.State.ON && guideState != was) pager.scrollToPage(0)
+        else if (guideState == null && was != null && pager.currentPage > 0) pager.scrollToPage(pager.currentPage - 1)
+    }
     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("● Recording" + (h?.spot?.let { " · ${it.label}" } ?: ""), color = BadColor, fontSize = 15.sp, modifier = Modifier.weight(1f))
@@ -425,20 +436,18 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
         warning?.let { Text(it, color = OldColor, fontSize = 13.sp) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), pageSpacing = 12.dp) { i ->
-                pages.getOrNull(i)?.let { PhonePage(it, n, screen.showUnits) }
+                if (gs == 1 && i == 0 && guideRoute != null && guideState != null) RouteGuideView(guideRoute, guideState, n.heading)
+                else pages.getOrNull(i - gs)?.let { PhonePage(it, n, screen.showUnits) }
             }
-            // Near or off the route, or just back (#163): over the pages only, so Stop stays in reach.
-            // A trusted escort's hint (#164) comes first.
+            // A trusted escort's hint (#164): over the pages only, so Stop stays in reach.
             val hint = n.hint
             if (hint != null && hint.full) {
                 HintView(hint, n.heading, rec.route?.course) { Nearby.dismissHint(hint.hint.id) }
-            } else {
-                rec.route?.let { r -> r.screen(now)?.let { RouteGuideView(r, it, n.heading) } }
             }
         }
-        if (pages.size > 1) {
+        if (pager.pageCount > 1) {
             Row(Modifier.align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                repeat(pages.size) { i ->
+                repeat(pager.pageCount) { i ->
                     Box(Modifier.size(7.dp).background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f), CircleShape))
                 }
             }

@@ -201,6 +201,9 @@ object RouteGuide {
  * recorder feeds it every fix; it never stops anything. As the Apple RouteTracker.
  */
 class RouteTracker {
+    /** The last course over ground: the fix's own, else from the fix before (#163). */
+    var course: Double? = null
+        private set
     sealed interface Cue {
         /** Picked up a route (one tap). */
         data class Picked(val name: String) : Cue
@@ -266,6 +269,7 @@ class RouteTracker {
             if (course == null && m >= 5) course = Geo.bearing(p.second, p.third, lat, lon)
         }
         prev = Triple(t, lat, lon)
+        if (course != null) this.course = course
         val r = route
         if (r == null) {
             if (routes == null || speed == null || speed < MOVING || course == null) return null
@@ -324,7 +328,28 @@ data class RouteNow(
     val course: Double? = null,
 ) {
     /** Degrees to turn an arrow pointing the way back (0: straight ahead). */
-    fun turn(heading: Double?): Double? = guidance?.let { Radar.turn(it.back, course ?: heading) }
+    fun turn(heading: Double?): Double? {
+        val g = guidance ?: return null
+        // With no course or heading to turn it by, it leans the way to steer: a bearing drawn north-up reads as a turn, the wrong one half the time.
+        val by = course ?: heading ?: run {
+            val lean = if (g.state == Guidance.State.OFF) 90.0 else 45.0
+            return if (steer == Guidance.Side.RIGHT) lean else 360 - lean
+        }
+        return Radar.turn(g.back, by)
+    }
+
+    /** The way to steer: away from the nearest edge, back across the one crossed. */
+    val steer: Guidance.Side?
+        get() = guidance?.let { if (it.side == Guidance.Side.LEFT) Guidance.Side.RIGHT else Guidance.Side.LEFT }
+
+    /** What the guidance screen says in big letters: "Veer right", "Turn right". */
+    val headline: String
+        get() {
+            val g = guidance
+            val s = steer
+            if (g == null || g.state == Guidance.State.ON || s == null) return "Back on route"
+            return (if (g.state == Guidance.State.OFF) "Turn " else "Veer ") + s.id
+        }
 
     /** What the full-screen guidance shows at t: near, off, or just back (ON). */
     fun screen(t: Double): Guidance.State? {
@@ -335,15 +360,15 @@ data class RouteNow(
         return null
     }
 
-    /** The short line shown: "Left edge 80 m", "Off route 140 m left". */
+    /** The short line shown: "Veer right · 80 m" (to the edge), "Turn right · 140 m out". */
     val words: String
         get() {
             val g = guidance ?: return name
             val (v, u) = Geo.distance(g.edgeMeters)
             return when (g.state) {
                 Guidance.State.ON -> "On route"
-                Guidance.State.NEAR -> "${if (g.side == Guidance.Side.LEFT) "Left" else "Right"} edge $v $u"
-                Guidance.State.OFF -> "Off route $v $u ${g.side.id}"
+                Guidance.State.NEAR -> "$headline · $v $u"
+                Guidance.State.OFF -> "$headline · $v $u out"
             }
         }
 
@@ -357,9 +382,9 @@ data class RouteNow(
             RouteTracker.Cue.Back -> "Back on route"
             is RouteTracker.Cue.Warn -> {
                 val m = g?.let { (it.edgeMeters / 10).roundToInt() * 10 } ?: 0
-                "${if (cue.side == Guidance.Side.LEFT) "Left" else "Right"} edge, $m meters"
+                "${if (cue.side == Guidance.Side.LEFT) "Left" else "Right"} edge, $m meters, veer ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
             }
-            is RouteTracker.Cue.Off -> "Off route, back ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
+            is RouteTracker.Cue.Off -> "Off route, turn ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
         }
     }
 }

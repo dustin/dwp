@@ -247,6 +247,8 @@ public enum RouteGuide {
 /// tell the rider something. The watch and phone recorders feed it every
 /// fix; it never stops anything.
 public struct RouteTracker: Sendable {
+    /// The last course over ground: the fix's own, else from the fix before (#163).
+    public private(set) var course: Double?
     public enum Cue: Equatable, Sendable {
         /// Picked up a route (one tap).
         case picked(String)
@@ -311,6 +313,7 @@ public struct RouteTracker: Sendable {
             if course == nil, m >= 5 { course = Geo.bearing(p.lat, p.lon, lat, lon) }
         }
         prev = (t, lat, lon)
+        if let course { self.course = course }
         guard let r = route else {
             guard let routes, let s = speed, s >= Self.moving, let c = course else { return nil }
             guard let r = routes.routes.first(where: {
@@ -372,9 +375,26 @@ public struct RouteNow: Sendable, Equatable {
     }
 
     /// Degrees to turn an arrow pointing the way back (0: straight ahead).
+    /// With no course or heading to turn it by, it leans the way to steer:
+    /// a bearing drawn north-up reads as a turn, the wrong one half the time.
     public func turn(heading: Double?) -> Double? {
         guard let g = guidance else { return nil }
-        return Radar.turn(g.back, heading: course ?? heading)
+        guard let by = course ?? heading else {
+            let lean: Double = g.state == .off ? 90 : 45
+            return steer == .right ? lean : 360 - lean
+        }
+        return Radar.turn(g.back, heading: by)
+    }
+
+    /// The way to steer: away from the nearest edge, back across the one crossed.
+    public var steer: Guidance.Side? {
+        guidance.map { $0.side == .left ? .right : .left }
+    }
+
+    /// What the guidance screen says in big letters: "Veer right", "Turn right".
+    public var headline: String {
+        guard let g = guidance, g.state != .on, let s = steer else { return "Back on route" }
+        return (g.state == .off ? "Turn " : "Veer ") + s.rawValue
     }
 
     /// How long Back on route stays on screen.
@@ -387,14 +407,14 @@ public struct RouteNow: Sendable, Equatable {
         return nil
     }
 
-    /// The short line said and shown: "Left edge 80 m", "Off route 140 m".
+    /// The short line shown: "Veer right · 80 m" (to the edge), "Turn right · 140 m out".
     public var words: String {
         guard let g = guidance else { return name }
         let (v, u) = Geo.distance(g.edgeMeters)
         switch g.state {
         case .on: return "On route"
-        case .near: return "\(g.side == .left ? "Left" : "Right") edge \(v) \(u)"
-        case .off: return "Off route \(v) \(u) \(g.side == .left ? "left" : "right")"
+        case .near: return "\(headline) · \(v) \(u)"
+        case .off: return "\(headline) · \(v) \(u) out"
         }
     }
 
@@ -406,9 +426,9 @@ public struct RouteNow: Sendable, Equatable {
         case .back: return "Back on route"
         case .warn(let s):
             let m = g.map { Int(($0.edgeMeters / 10).rounded() * 10) } ?? 0
-            return "\(s == .left ? "Left" : "Right") edge, \(m) meters"
+            return "\(s == .left ? "Left" : "Right") edge, \(m) meters, veer \(s == .left ? "right" : "left")"
         case .off(let s):
-            return "Off route, back \(s == .left ? "right" : "left")"
+            return "Off route, turn \(s == .left ? "right" : "left")"
         }
     }
 }

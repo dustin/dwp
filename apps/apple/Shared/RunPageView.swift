@@ -162,9 +162,9 @@ struct RouteBand: View {
     }
 }
 
-/// Near or past a route's edge, or just back on it (#163): the whole
-/// screen, yellow, red or green, with a big arrow the way back. Nothing to
-/// touch: it goes once the run is back on route.
+/// Near or past a route's edge, or just back on it (#163): a page of its
+/// own, yellow, red or green, with a big arrow and the way to steer in
+/// words ("Veer right", "Turn right"). It goes once the run is back on route.
 struct RouteGuideView: View {
     let route: RouteNow
     let state: Guidance.State
@@ -186,11 +186,10 @@ struct RouteGuideView: View {
                 } else if let g {
                     Arrow().fill(fg).frame(width: 56, height: 68)
                         .rotationEffect(.degrees(route.turn(heading: heading) ?? 0))
-                    Text(state == .off ? "Off route" : "\(g.side == .left ? "Left" : "Right") edge")
-                        .font(.headline).foregroundStyle(fg)
+                    Text(route.headline).font(.title3.bold()).foregroundStyle(fg)
                     let (v, u) = Geo.distance(g.edgeMeters)
-                    Text(state == .off ? "\(v) \(u) \(g.side == .left ? "left" : "right") · steer \(Int(g.back.rounded()) % 360)°"
-                         : "\(v) \(u) · \(route.name)")
+                    Text(state == .off ? "Off route, \(v) \(u) out · steer \(Int(g.back.rounded()) % 360)°"
+                         : "\(g.side == .left ? "Left" : "Right") edge \(v) \(u) · \(route.name)")
                         .font(.footnote).multilineTextAlignment(.center)
                     RouteBand(pos: g.pos).frame(height: 8).padding(.horizontal, 10).padding(.top, 4)
                 }

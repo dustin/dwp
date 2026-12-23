@@ -64,7 +64,13 @@ class RouteTrackerTest {
         assertEquals(Guidance.State.ON, RouteNow("T", g, backAt = 9.0).screen(10.0))
         val off = g.copy(state = Guidance.State.OFF)
         assertEquals(Guidance.State.OFF, RouteNow("T", off).screen(10.0))
-        assertEquals("Off route, back right", RouteNow.spoken(RouteTracker.Cue.Off(Guidance.Side.LEFT), off))
+        assertEquals("Off route, turn right", RouteNow.spoken(RouteTracker.Cue.Off(Guidance.Side.LEFT), off))
+        // Near the left edge: veer right, and with no course the arrow leans right too.
+        val near = g.copy(state = Guidance.State.NEAR)
+        assertEquals("Veer right", RouteNow("T", near).headline)
+        assertEquals(45.0, RouteNow("T", near).turn(null)!!, 0.001)
+        assertEquals("Turn right", RouteNow("T", off).headline)
+        assertEquals(180.0, RouteNow("T", off, course = 270.0).turn(null)!!, 0.001) // back is 90
         assertEquals(
             "--", Slot(Field.ROUTE).shown(RunNow(now = 0.0, started = 0.0)).value,
         )

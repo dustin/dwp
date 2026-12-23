@@ -109,6 +109,8 @@ struct PhoneRunView: View {
     @State private var outNow = false
     @State private var messaging = false
     @State private var page = 0
+    /// The route guidance page's tag (#163), before the first page (0).
+    static let guidePage = -3
     @ObservedObject private var nearby = Nearby.shared
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var quick = QuickMessagesStore.shared
@@ -146,24 +148,30 @@ struct PhoneRunView: View {
                     .padding(12)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color(.systemGray6)))
                 }
+                let guide = recorder.route.flatMap { r in r.screen(at: tl.date.timeIntervalSince1970).map { (r, $0) } }
                 TabView(selection: $page) {
+                    // Near or off the route, or just back (#163): a page before the first,
+                    // turned to when it comes up, so the rest stay a swipe away.
+                    if let g = guide {
+                        RouteGuideView(route: g.0, state: g.1, heading: nearby.heading)
+                            .clipShape(RoundedRectangle(cornerRadius: 18)).padding(.bottom, 36).tag(Self.guidePage)
+                    }
                     ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
                         PhonePage(page: p, now: n, units: screens.screen.showUnits).padding(.bottom, 36).tag(i)
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
+                .onChange(of: guide?.1) { was, state in
+                    if let state, state != .on, state != was { page = Self.guidePage }
+                    if state == nil, page == Self.guidePage { page = 0 }
+                }
                 .overlay {
-                    // Near or off the route, or just back (#163): over the pages only,
-                    // so Stop and the rest stay in reach.
-                    // A trusted escort's hint (#164) comes first.
+                    // A trusted escort's hint (#164), over the pages only, so Stop and the rest stay in reach.
                     if let h = n.hint, h.full {
                         HintView(hint: h, heading: nearby.heading, course: recorder.route?.course) {
                             nearby.dismissHint(h.hint.id)
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 18))
-                    } else if let r = recorder.route, let state = r.screen(at: tl.date.timeIntervalSince1970) {
-                        RouteGuideView(route: r, state: state, heading: nearby.heading)
-                            .clipShape(RoundedRectangle(cornerRadius: 18))
                     }
                 }
                 DestinationRow(windFrom: windFrom).buttonStyle(.plain)

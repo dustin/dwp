@@ -61,6 +61,13 @@ final class RouteTrackerTests: XCTestCase {
         var off = g
         off.state = .off
         XCTAssertEqual(RouteNow(name: "T", guidance: off).screen(at: 10), .off)
-        XCTAssertEqual(RouteNow.spoken(.off(.left), off), "Off route, back right")
+        XCTAssertEqual(RouteNow.spoken(.off(.left), off), "Off route, turn right")
+        // Near the left edge: veer right, and with no course the arrow leans right too.
+        var near = g
+        near.state = .near
+        XCTAssertEqual(RouteNow(name: "T", guidance: near).headline, "Veer right")
+        XCTAssertEqual(RouteNow(name: "T", guidance: near).turn(heading: nil), 45)
+        XCTAssertEqual(RouteNow(name: "T", guidance: off).headline, "Turn right")
+        XCTAssertEqual(RouteNow(name: "T", guidance: off, course: 270).turn(heading: nil), 180)  // back is 90
     }
 }
