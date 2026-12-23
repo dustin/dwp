@@ -189,3 +189,29 @@ class BeachLandTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CodeDigestTest(unittest.TestCase):
+    """The code behind an output is in its fingerprint (dwp #154)."""
+
+    def test_app_json_follows_components(self):
+        names = {os.path.relpath(f, os.path.dirname(dp.DB_DIR))
+                 for f in dp.code_files(os.path.join(dp.DB_DIR, "app-json.mjs"))}
+        # loaded by component(), and imported by those in turn
+        for f in ("web/lib/components/achievements.js", "web/lib/components/timeline.js",
+                  "web/lib/components/color.js", "web/lib/components/scope.js"):
+            self.assertIn(f, names)
+        self.assertFalse(any("node_modules" in n for n in names))
+
+    def test_a_change_changes_the_digest(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        main, dep = os.path.join(tmp, "main.mjs"), os.path.join(tmp, "dep.js")
+        with open(main, "w") as f:
+            f.write("import {x} from './dep.js';\nimport * as d3 from 'npm:d3';\n")
+        with open(dep, "w") as f:
+            f.write("export const x = 1;\n")
+        before = dp.code_digest(main)
+        with open(dep, "w") as f:
+            f.write("export const x = 2;\n")
+        self.assertNotEqual(dp.code_digest(main), before)

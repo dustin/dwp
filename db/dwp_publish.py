@@ -756,6 +756,40 @@ def fingerprint_rows(rows, name):
     return out
 
 
+WEB_LIB = os.path.join(os.path.dirname(DB_DIR), "web", "lib")
+# What a JS file loads: node-web's component('x.js') (from web/lib/components),
+# and relative imports, static or dynamic. npm: and node: modules aren't ours.
+_JS_LOADS = re.compile(r"""component\(\s*['"]([^'"]+)['"]\s*\)|(?:from|import)\s*\(?\s*['"](\.{1,2}/[^'"]+)['"]""")
+
+
+def code_files(*entries):
+    """Every file the entries (paths) load, themselves included, followed
+    through web/lib/components: what a JS output depends on besides data."""
+    seen, todo = set(), [os.path.abspath(e) for e in entries]
+    while todo:
+        f = todo.pop()
+        if f in seen or not os.path.isfile(f):
+            continue
+        seen.add(f)
+        if not f.endswith((".js", ".mjs")):
+            continue
+        with open(f) as fh:
+            for comp, rel in _JS_LOADS.findall(fh.read()):
+                todo.append(os.path.join(WEB_LIB, "components", comp) if comp
+                            else os.path.normpath(os.path.join(os.path.dirname(f), rel)))
+    return sorted(seen)
+
+
+def code_digest(*entries):
+    """A fingerprint of the code behind an output (code_files' contents), so
+    a change to it remakes the output without a version bump (dwp #154)."""
+    h = hashlib.sha256()
+    for f in code_files(*entries):
+        with open(f, "rb") as fh:
+            h.update(os.path.relpath(f, os.path.dirname(DB_DIR)).encode() + b"\0" + fh.read() + b"\0")
+    return h.hexdigest()[:32]
+
+
 def digest(*parts):
     """A fingerprint of parts (strings, or lists of them, order ignored)."""
     h = hashlib.sha256()
@@ -819,7 +853,7 @@ def list_fingerprints(riders_rows, runs, tracks, activities_rows, gear_rows=()):
     for rider, hs in by_rider.items():
         if not RIDER.fullmatch(rider):
             continue
-        own = digest(LISTS_FORMAT, hs, tracks_by_rider.get(rider, []), gear_by_rider.get(rider, []))
+        own = digest(LISTS_FORMAT, lists_code(), hs, tracks_by_rider.get(rider, []), gear_by_rider.get(rider, []))
         for n in LISTS:
             out[f"runs/rider={rider}/{n}.csv"] = digest(all_runs, riders_fp) if n == "together" else own
     return out
@@ -862,11 +896,11 @@ def app_fingerprints(riders_rows, runs, tracks, activities_rows, list_fps):
     for t in tracks:
         if t["rider"] in rider_fp and RIDER.fullmatch(t["rider"]) and t["dwid"] in run_h:
             out[f"runs/rider={t['rider']}/dwid={t['dwid']}/run.json"] = digest(
-                APP_JSON, t["fp"], run_h[t["dwid"]], exp[t["dwid"]], rider_fp[t["rider"]], acts_fp)
+                APP_JSON, app_code(), t["fp"], run_h[t["dwid"]], exp[t["dwid"]], rider_fp[t["rider"]], acts_fp)
     for rider in rider_fp:
         if RIDER.fullmatch(rider):
             out[f"runs/rider={rider}/summary.json"] = digest(
-                APP_JSON, list_fps[f"runs/rider={rider}/runs.csv"], acts_fp)
+                APP_JSON, app_code(), list_fps[f"runs/rider={rider}/runs.csv"], acts_fp)
     return out
 
 
@@ -1197,12 +1231,35 @@ LISTS_FORMAT = "v8: runs.csv course times"
 # The activities table (db/schema.sql), published as runs/activities.csv.
 ACTIVITIES_CSV = "v1: slug, name, health, kinds"
 # The phone apps' JSON (app-json.mjs): a run.json beside each track and a
-# summary.json beside each rider's runs.csv. Bump it when app-json.mjs or the
-# web code it runs changes what they hold, and every one is made again. v2: segments by the stats' rule (#104).
+# summary.json beside each rider's runs.csv. Bump it to force every one to
+# be made again; code changes do that on their own (app_code). v2: segments by the stats' rule (#104).
 # v3: the trim and its trimmed-off points (#142).
 # v4: ups under 15 s folded into the downs around them.
 # v5: the readings dropped from the top speed (#112).
 APP_JSON = "v5"
+# Besides those versions, the code itself is in the fingerprints (dwp #154):
+# app-json.mjs and every web component it loads, and export-lists.sql. A
+# change there remakes what it changes the next publish; bump a version only
+# to force a remake the code doesn't show (a change in the database's data).
+
+
+def app_code():
+    """code_digest of app-json.mjs and what it loads (once per process)."""
+    global _APP_CODE
+    if _APP_CODE is None:
+        _APP_CODE = code_digest(os.path.join(DB_DIR, "app-json.mjs"), os.path.join(WEB_LIB, "node-web.mjs"))
+    return _APP_CODE
+
+
+def lists_code():
+    """code_digest of export-lists.sql (once per process)."""
+    global _LISTS_CODE
+    if _LISTS_CODE is None:
+        _LISTS_CODE = code_digest(os.path.join(DB_DIR, "export-lists.sql"))
+    return _LISTS_CODE
+
+
+_APP_CODE = _LISTS_CODE = None
 
 
 def riders_sql(path):
