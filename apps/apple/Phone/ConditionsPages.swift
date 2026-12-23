@@ -13,6 +13,7 @@ private let qualityFiles = SiteFiles(base: ConditionsFiles.windQuality.deletingL
                                      cacheDir: SiteFiles.defaultCacheDir?.appendingPathComponent("quality", isDirectory: true))
 
 /// A file's cached copy at once, then the CDN's.
+@MainActor
 func cachedThenFresh<T: Sendable>(_ files: SiteFiles, _ path: String, _ parse: @escaping @Sendable (Data) -> T,
                                           _ take: (T) -> Void) async {
     if let c = await Task.detached(priority: .userInitiated, operation: { files.cached(path).map { parse($0.data) } }).value {
@@ -75,7 +76,7 @@ struct CamsView: View {
                                 Button(c.name) { site = c.site; picked = nil }
                                     .buttonStyle(.borderedProminent).controlSize(.small)
                                     .tint(c.site == cam.site ? .accentColor : Color(.tertiarySystemFill))
-                                    .foregroundStyle(c.site == cam.site ? .white : .primary)
+                                    .foregroundStyle(c.site == cam.site ? Color.white : Color.primary)
                             }
                         }
                     }
@@ -254,7 +255,7 @@ struct WindHistoryView: View {
                 let cls = r.wdir.flatMap { quality?.cls(site, dir: $0) }
                 Image(systemName: "arrow.down")
                     .rotationEffect(.degrees(r.wdir ?? 0))
-                    .foregroundStyle(cls.flatMap { quality?.colors[$0] }.map { Color(hex: $0) } ?? .secondary)
+                    .foregroundStyle(cls.flatMap { quality?.colors[$0] }.map { Color(hex: $0) } ?? Color.secondary)
                     .frame(maxWidth: .infinity)
             }
         }

@@ -36,11 +36,8 @@ final class OtherRiders: ObservableObject {
     }
 
     func load(_ rider: String) async {
-        async let r: Void = get(SiteFiles.Path.runs(rider), { RunList.from(csv: String(decoding: $0, as: UTF8.self)) }) {
-            runs[rider] = $0
-        }
-        async let s: Void = get(SiteFiles.Path.summary(rider), { RiderSummary.from(json: $0) }) { summaries[rider] = $0 }
-        _ = await (r, s)
+        await get(SiteFiles.Path.runs(rider), { RunList.from(csv: String(decoding: $0, as: UTF8.self)) }) { runs[rider] = $0 }
+        await get(SiteFiles.Path.summary(rider), { RiderSummary.from(json: $0) }) { summaries[rider] = $0 }
     }
 
     /// A run's track, cached first; [] until there's one.
@@ -70,6 +67,7 @@ struct CompareTarget: Hashable, Identifiable {
 /// Blue for you, orange for the first other rider, as on the site; then more.
 let compareColors: [Color] = [Color(hex: "#4c9bff"), Color(hex: "#e8743b"), Color(hex: "#3ca951"), Color(hex: "#a463f2")]
 
+@MainActor
 private func shownName(_ rider: String, _ others: OtherRiders) -> String {
     rider == RiderRuns.shared.rider ? "You" : others.rider(rider)?.name ?? rider.capitalized
 }
@@ -160,7 +158,7 @@ struct CompareView: View {
                         ForEach(Array(rs.enumerated()), id: \.offset) { i, r in
                             Text(text(row, r)).font(.subheadline.monospacedDigit())
                                 .fontWeight(w == i ? .bold : .regular)
-                                .foregroundStyle(w == i ? compareColors[i % compareColors.count] : .primary)
+                                .foregroundStyle(w == i ? compareColors[i % compareColors.count] : Color.primary)
                         }
                     }
                 }
@@ -335,12 +333,12 @@ struct VersusView: View {
     private func sides(_ a: String, _ b: String, _ w: Int, label: String) -> some View {
         HStack {
             Text(a).monospacedDigit().fontWeight(w == -1 ? .bold : .regular)
-                .foregroundStyle(w == -1 ? compareColors[0] : .primary)
+                .foregroundStyle(w == -1 ? compareColors[0] : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(label).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
             Text(b).monospacedDigit().fontWeight(w == 1 ? .bold : .regular)
-                .foregroundStyle(w == 1 ? compareColors[1] : .primary)
+                .foregroundStyle(w == 1 ? compareColors[1] : Color.primary)
                 .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }

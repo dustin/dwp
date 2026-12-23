@@ -90,7 +90,7 @@ struct EquipmentView: View {
                                 Button(Activity.find(s.activity, in: choices.activities).name) { activity = s.activity }
                                     .buttonStyle(.borderedProminent)
                                     .tint(on ? .accentColor : Color(.tertiarySystemFill))
-                                    .foregroundStyle(on ? .white : .primary)
+                                    .foregroundStyle(on ? Color.white : Color.primary)
                                     .controlSize(.small)
                             }
                         }
@@ -426,7 +426,7 @@ struct GearForm: View {
                 Section {
                     Text(problem ?? (item == nil ? "Takes a minute or two to show on downwind.pro."
                                      : "A new name changes every run that used it. Takes a minute or two to show."))
-                        .font(.footnote).foregroundStyle(problem == nil ? .secondary : .red)
+                        .font(.footnote).foregroundStyle(problem == nil ? Color.secondary : Color.red)
                 }
             }
             .navigationTitle(item == nil ? "New \(kind.rawValue)" : kind.rawValue.capitalized)
