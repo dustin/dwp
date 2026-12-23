@@ -18,7 +18,7 @@ import           API.Check     (Check, asBool, asList, asText, field, keep, orRe
 import           API.Types     (Device, Rider)
 import           API.Units     (Timestamp)
 import           Control.Monad ((>=>))
-import           Data.Aeson    (Object, ToJSON (..), object, (.=))
+import           Data.Aeson    (Object, ToJSON (..), Value, object, (.=))
 import           Data.Char     (isAsciiLower, isControl)
 import           Data.Maybe    (catMaybes)
 import           Data.Text     (Text)
@@ -67,6 +67,7 @@ parseGear o = (,,)
         <*> optional "activities" "activities is a list of activities, like sup_foil" (asList >=> traverse (asText >=> keep slugShaped)))
   where
     nameRule = "name is the gear's name, up to 80 characters"
+    optional :: Text -> Text -> (Value -> Maybe a) -> Check (Maybe a)
     optional key why parse = maybe (pure Nothing) (fmap Just . orRefuse why . parse) (field key o)
     slugShaped t = not (T.null t) && T.length t <= 20 && T.all (\c -> isAsciiLower c || c == '_') t
     nameShaped t = not (T.null t) && T.length t <= 80 && not (T.any isControl t)
