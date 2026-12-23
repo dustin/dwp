@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import mqtt_link  # noqa: E402
 
 CLIENT = "dwp-matrix-bot-api"  # stable: the broker keeps our session (not the Weather client's id)
-SLOW = ("upload", "export", "trim", "run-gear", "glitch")
+SLOW = ("upload", "export", "trim", "run-gear", "glitch", "split")
 INBOX = """
 CREATE TABLE IF NOT EXISTS inbox(  -- dwp-api's messages, until handled (api_link.py)
   seq INTEGER PRIMARY KEY,

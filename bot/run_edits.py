@@ -1,7 +1,8 @@
 """matrix-bot's changes to a run already in the database: !gear (and its
 !foil and !board shortcuts), !activity and !downwind, !gearfor (what a
 piece of gear is for, not a run's), !glitch, !trim,
-!split / !unsplit and !delete. Each is one transaction, then a publish.
+!split / !unsplit and !delete, and the same from the rider's site (app_*).
+Each is one transaction, then a publish.
 
 Only the Python standard library, like db/.
 """
@@ -369,6 +370,56 @@ def raw_span(dwid):
     return (rows[0]["t0"], rows[0]["t1"]) if rows and rows[0]["t0"] is not None else None
 
 
+def kept_span(dwid, span):
+    """(first, last) epoch seconds of the part of run dwid its trim keeps,
+    given its raw span."""
+    trim = query("select epoch(start_ts) as s, epoch(end_ts) as e from run_trims "
+                 f"where dwid = '{dwid}'")
+    return (trim and trim[0]["s"]) or span[0], (trim and trim[0]["e"]) or span[1]
+
+
+def split_change(dwid, new, t):
+    """SQL splitting run dwid at epoch seconds t: a copy of its dwlist row
+    and gear becomes run new, its trackpoints from t on (with their speed
+    exclusions and the run's end trim) move to it."""
+    return (
+        f"insert into dwlist select * replace ('{new}'::uuid as id) from dwlist where id = '{dwid}'; "
+        f"insert into run_gear select '{new}', gear_id from run_gear where dwid = '{dwid}'; "
+        f"update dws set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
+        f"update speed_exclusions set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
+        f"insert into run_trims select '{new}', null, end_ts, reason, added_at from run_trims "
+        f"where dwid = '{dwid}' and end_ts is not null; "
+        f"update run_trims set end_ts = null where dwid = '{dwid}'; "
+        f"delete from run_trims where dwid = '{dwid}' and start_ts is null; ")
+
+
+def split_off(dwid, rider, end):
+    """The rider's run split off run dwid, whose track ends at end (epoch
+    seconds): the one run whose track starts within a minute after it
+    (separate runs are always further apart), or None."""
+    nxt = query(f"select dwid::varchar as id from dws where dwid in "
+                f"(select id from dwlist where rider = {sql_str(rider)} and id <> '{dwid}') "
+                f"group by dwid having min(ts) > to_timestamp({end}) "
+                f"and min(ts) <= to_timestamp({end}) + interval 60 second")
+    return nxt[0]["id"] if len(nxt) == 1 else None
+
+
+def unsplit_change(dwid, nxt, reason):
+    """SQL joining run nxt back onto run dwid: its trackpoints move back, it
+    is deleted, dwid keeps its own start trim and takes nxt's end trim."""
+    return (
+        f"create temp table joined as select "
+        f"(select start_ts from run_trims where dwid = '{dwid}') as s, "
+        f"(select end_ts from run_trims where dwid = '{nxt}') as e; "
+        f"delete from run_trims where dwid in ('{dwid}', '{nxt}'); "
+        f"insert into run_trims select '{dwid}', s, e, {sql_str(reason)}, now() "
+        "from joined where s is not null or e is not null; drop table joined; "
+        f"update dws set dwid = '{dwid}' where dwid = '{nxt}'; "
+        f"update speed_exclusions set dwid = '{dwid}' where dwid = '{nxt}'; "
+        f"delete from run_gear where dwid = '{nxt}'; "
+        f"delete from dwlist where id = '{nxt}'; ")
+
+
 def split(mx, room, event_id, dwid, rider, sender, at):
     """Split run dwid at trim point at (TRIM_AT): a copy of its dwlist row
     becomes a new run, its trackpoints from there on move to it (with their
@@ -379,10 +430,7 @@ def split(mx, room, event_id, dwid, rider, sender, at):
         mx.notice(room, "That run has no track to split.", reply_to=event_id)
         return
     t0, t1 = span
-    trim = query("select epoch(start_ts) as s, epoch(end_ts) as e from run_trims "
-                 f"where dwid = '{dwid}'")
-    lo = (trim and trim[0]["s"]) or t0
-    hi = (trim and trim[0]["e"]) or t1
+    lo, hi = kept_span(dwid, span)
     t = trim_at(at, t0, t1, False)
     if t is None:
         mx.notice(room, "!split takes a time like 12:45 or minutes in like 40m.",
@@ -394,16 +442,7 @@ def split(mx, room, event_id, dwid, rider, sender, at):
         return
     mx.react(room, event_id, "👀")
     new = str(uuid.uuid4())
-    change = (
-        f"insert into dwlist select * replace ('{new}'::uuid as id) from dwlist where id = '{dwid}'; "
-        f"insert into run_gear select '{new}', gear_id from run_gear where dwid = '{dwid}'; "
-        f"update dws set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
-        f"update speed_exclusions set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
-        f"insert into run_trims select '{new}', null, end_ts, reason, added_at from run_trims "
-        f"where dwid = '{dwid}' and end_ts is not null; "
-        f"update run_trims set end_ts = null where dwid = '{dwid}'; "
-        f"delete from run_trims where dwid = '{dwid}' and start_ts is null; ")
-    ok, out = db_change("split", dwid, change, [dwid, new])
+    ok, out = db_change("split", dwid, split_change(dwid, new, t), [dwid, new])
     if not ok:
         mx.notice(room, f"❌ couldn't split the run:\n{tail(out)}", reply_to=event_id,
                   html=f"❌ couldn't split the run:<pre><code>{escape(tail(out))}</code></pre>")
@@ -420,34 +459,18 @@ def split(mx, room, event_id, dwid, rider, sender, at):
 def unsplit(mx, room, event_id, dwid, rider, sender):
     """Join run dwid with the run split off it: the rider's run whose track
     starts within a minute of dwid's end (separate runs are always further
-    apart). Its trackpoints move back, it is deleted, dwid keeps its own
-    start trim and takes the other's end trim, and dwid is recomputed."""
+    apart; split_off). unsplit_change joins them, and dwid is recomputed."""
     span = raw_span(dwid)
     if not span:
         mx.notice(room, "That run has no track.", reply_to=event_id)
         return
-    nxt = query(f"select dwid::varchar as id from dws where dwid in "
-                f"(select id from dwlist where rider = {sql_str(rider)} and id <> '{dwid}') "
-                f"group by dwid having min(ts) > to_timestamp({span[1]}) "
-                f"and min(ts) <= to_timestamp({span[1]}) + interval 60 second")
-    if len(nxt) != 1:
+    nxt = split_off(dwid, rider, span[1])
+    if not nxt:
         mx.notice(room, "No run starts right where that one ends, so it wasn't split "
                         "(or give the first half).", reply_to=event_id)
         return
-    nxt = nxt[0]["id"]
     mx.react(room, event_id, "👀")
-    change = (
-        f"create temp table joined as select "
-        f"(select start_ts from run_trims where dwid = '{dwid}') as s, "
-        f"(select end_ts from run_trims where dwid = '{nxt}') as e; "
-        f"delete from run_trims where dwid in ('{dwid}', '{nxt}'); "
-        f"insert into run_trims select '{dwid}', s, e, {sql_str('!unsplit by ' + sender)}, now() "
-        "from joined where s is not null or e is not null; drop table joined; "
-        f"update dws set dwid = '{dwid}' where dwid = '{nxt}'; "
-        f"update speed_exclusions set dwid = '{dwid}' where dwid = '{nxt}'; "
-        f"delete from run_gear where dwid = '{nxt}'; "
-        f"delete from dwlist where id = '{nxt}'; ")
-    ok, out = db_change("unsplit", dwid, change, [dwid])
+    ok, out = db_change("unsplit", dwid, unsplit_change(dwid, nxt, "!unsplit by " + sender), [dwid])
     if not ok:
         mx.notice(room, f"❌ couldn't unsplit the run:\n{tail(out)}", reply_to=event_id,
                   html=f"❌ couldn't unsplit the run:<pre><code>{escape(tail(out))}</code></pre>")
@@ -575,6 +598,53 @@ def app_glitch(msg, say):
     what = "put back every dropped reading" if action == "restore" else "dropped a top-speed reading"
     fmt = lambda v: "—" if v is None else f"{v:.1f}"  # noqa: E731
     say(f"🌐 {rider} {what} from the site: top speed {fmt(was)} → {fmt(now)} km/h.\n{url}")
+
+
+def app_split(msg, say):
+    """A split or join from the rider's site (dwp #148): dwp-api's
+    dwp/api/split {split: {rider, run, action, at?}}. Only on the rider's
+    own run: split cuts it in two at time at (epoch seconds), at least a
+    minute inside the part its trim keeps (as !split); join puts back the
+    run split off it, the one starting within a minute of its end (as
+    !unsplit; run is the first part). Then restat and republish, and
+    say(text) tells the admin room what was done."""
+    m = msg.get("split") or {}
+    dwid, rider, action = str(m.get("run") or ""), m.get("rider"), m.get("action")
+    if action not in ("split", "join") or not RUN_ID.fullmatch(dwid) or not rider:
+        return
+    url = f"https://{rider}.downwind.pro/run.html?id="
+    if not query(f"select 1 from dwlist where id = '{dwid}' and rider = {sql_str(rider)}"):
+        say(f"🌐 {rider} asked to {action} a run that isn't theirs; left alone.\n{url}{dwid}")
+        return
+    span = raw_span(dwid)
+    if not span:
+        say(f"🌐 {rider} asked to {action} a run with no track; left alone.\n{url}{dwid}")
+        return
+    if action == "split":
+        try:
+            t = float(m.get("at"))
+        except (TypeError, ValueError):
+            return
+        lo, hi = kept_span(dwid, span)
+        if not lo + 60 <= t <= hi - 60:
+            say(f"🌐 {rider}'s split from the site at {hm(t)} isn't within the run "
+                f"({hm(lo)}–{hm(hi)}); left alone.\n{url}{dwid}")
+            return
+        new = str(uuid.uuid4())
+        ok, out = db_change("split", dwid, split_change(dwid, new, t), [dwid, new])
+        done = f"split a run from the site at {hm(t)}.\n{url}{dwid}\n{url}{new}"
+    else:
+        nxt = split_off(dwid, rider, span[1])
+        if not nxt:
+            say(f"🌐 {rider} asked to join a run from the site, but no run of theirs starts "
+                f"right where it ends; left alone.\n{url}{dwid}")
+            return
+        ok, out = db_change("unsplit", dwid, unsplit_change(dwid, nxt, "site join by " + rider), [dwid])
+        done = f"joined a run back up from the site.\n{url}{dwid}"
+    if not ok:
+        say(f"❌ {rider}'s {action} from the site failed:\n{tail(out)}\n{url}{dwid}")
+        return
+    say(f"🌐 {rider} {done}")
 
 
 GEAR_KIND = re.compile(r"[a-z_]{1,20}")

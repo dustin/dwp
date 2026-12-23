@@ -11,7 +11,7 @@ module API.Handler
   , readCapped
   ) where
 
-import           API.Bus                   (ApiMessage (GlitchMsg, RunGearMsg, TrimMsg),
+import           API.Bus                   (ApiMessage (GlitchMsg, RunGearMsg, SplitMsg, TrimMsg),
                                             Change (..), changeMessage)
 import           API.Check                 (Check, asList, asNumber, asObject,
                                             asText, field, isTrue)
@@ -30,6 +30,8 @@ import qualified API.Limit                 as Limit
 import qualified API.Health                as Health
 import           API.RunGear               (RunGearRequest (..), parseRunGear)
 import qualified API.RunGear               as RunGear
+import           API.Splits                (SplitRequest (..), parseSplit)
+import qualified API.Splits                as Splits
 import           API.Trims                 (TrimRequest (..), parseTrim)
 import qualified API.Trims                 as Trims
 import           API.Live                  (Destination (..), LiveBatch (..),
@@ -123,6 +125,7 @@ routes token =
   , (POST, "/app/link", linkPost)
   , (POST, "/app/run-gear", runGearPost)
   , (POST, "/app/glitch", glitchPost)
+  , (POST, "/app/split", splitPost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
@@ -375,6 +378,17 @@ glitchPost = do
   t <- lift now
   lift (send (`GlitchMsg` GlitchRequest {rider, run, action, device = who, requested = timestamp t}))
   withState who ["glitch" .= object ["run" .= run, "action" .= action]]
+
+-- | Split a run in two, or join a split run back up, from the rider's site
+-- (dwp #148): the bot does it.
+splitPost :: Api es => Action es ()
+splitPost = do
+  (who, o) <- signed Splits.maxBody withKey
+  (run, action) <- checked (parseSplit o)
+  rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
+  t <- lift now
+  lift (send (`SplitMsg` SplitRequest {rider, run, action, device = who, requested = timestamp t}))
+  withState who ["split" .= object ["run" .= run, "action" .= action]]
 
 healthPost :: Api es => Action es ()
 healthPost = do

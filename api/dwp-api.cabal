@@ -31,6 +31,7 @@ library
       API.Push
       API.RunGear
       API.Signed
+      API.Splits
       API.State
       API.Stream
       API.Time

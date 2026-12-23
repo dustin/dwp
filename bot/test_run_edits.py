@@ -225,6 +225,62 @@ class AppGlitchTest(EditTest):
         self.assertEqual(len(said), n)
 
 
+class AppSplitTest(EditTest):
+    def setUp(self):
+        super().setUp()
+        # 30 points 10 s apart, trimmed to T0+20..T0+270, a speed exclusion late on
+        pts = ",".join(f"(to_timestamp({T0 + 10 * i}), {T0 + 10 * i}, 20, '{RUN}')" for i in range(30))
+        self.sql(f"insert into dws (ts, tsi, speed, dwid) values {pts};"
+                 f"insert into dwlist (id, rider) values ('{RUN}', 'dustin');"
+                 f"insert into run_gear values ('{RUN}', '{GATOR}');"
+                 f"insert into speed_exclusions select dwid, ts, speed, 'x', now() from dws where tsi = {T0 + 250};"
+                 f"insert into run_trims values ('{RUN}', to_timestamp({T0 + 20}), to_timestamp({T0 + 270}), 'auto: on land', now());")
+        self.restat = []
+        def db_change(what, dwid, change, dwids, auto_trim=False):
+            self.restat.append(sorted(dwids))
+            return self.cli(["-c", change])
+        self.patches.append(p := mock.patch.object(run_edits, "db_change", db_change))
+        p.start()
+
+    def runs(self):
+        return [(r["id"], r["n"], r["s"], r["e"], r["g"], r["x"]) for r in self.query(
+            f"select l.id::varchar as id, (select count(*) from dws where dwid = l.id) as n, "
+            f"(select epoch(start_ts) - {T0} from run_trims where dwid = l.id) as s, "
+            f"(select epoch(end_ts) - {T0} from run_trims where dwid = l.id) as e, "
+            "(select count(*) from run_gear where dwid = l.id) as g, "
+            "(select count(*) from speed_exclusions where dwid = l.id) as x "
+            "from dwlist l order by (select min(ts) from dws where dwid = l.id)")]
+
+    def test_split_and_join_from_the_site(self):
+        """dwp/api/split (#148): split where the site says, join the first part back up."""
+        said = []
+        def ask(action, rider="dustin", run=RUN, **kw):
+            run_edits.app_split({"split": {"rider": rider, "run": run, "action": action, **kw}}, said.append)
+        ask("split", rider="walter", at=T0 + 150)
+        self.assertIn("isn't theirs", said[-1])
+        ask("split", at=T0 + 40)  # within a minute of the kept start
+        self.assertIn("isn't within the run", said[-1])
+        self.assertEqual(len(self.runs()), 1)
+        ask("split", at=T0 + 150)
+        runs = self.runs()
+        self.assertEqual(len(runs), 2)
+        new = runs[1][0]
+        self.assertEqual(runs, [(RUN, 15, 20, None, 1, 0), (new, 15, None, 270, 1, 1)])
+        self.assertEqual(self.restat[-1], sorted([RUN, new]))
+        self.assertIn(f"run.html?id={new}", said[-1])
+        ask("join", run=new)  # the second part: nothing starts where it ends
+        self.assertIn("no run of theirs starts right where it ends", said[-1])
+        ask("join")
+        self.assertEqual(self.runs(), [(RUN, 30, 20, 270, 1, 1)])
+        self.assertIn("joined a run back up", said[-1])
+        reason = self.query(f"select reason from run_trims where dwid = '{RUN}'")[0]["reason"]
+        self.assertEqual(reason, "site join by dustin")
+        n = len(said)
+        ask("split")  # no time
+        ask("split", run="x'; drop table dws; --", at=T0 + 150)
+        self.assertEqual(len(said), n)
+
+
 class AppGearTest(EditTest):
     def gear(self):
         return [(r["kind"], r["name"]) for r in self.query(

@@ -506,6 +506,20 @@ spec = do
         `shouldBe` [ (Just (String "drop"), Just (Number 1766401234), Just (String "walter"))
                    , (Just (String "restore"), Nothing, Just (String "walter")) ]
 
+    it "hands a split or a join to the bot for the device's rider (dwp #148)" do
+      w <- newWorld
+      let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text
+      link w secretA
+      noAt <- signedPost w secretA "/app/split" [("run", String run), ("action", "split")]
+      at ["error"] (jsonBody noAt) `shouldBe` Just (String "action is join, or split with where to split at (epoch seconds)")
+      r <- signedPost w secretA "/app/split" [("run", String run), ("action", "split"), ("at", Number 1766401234)]
+      at ["split", "action"] (jsonBody r) `shouldBe` Just (String "split")
+      _ <- signedPost w secretA "/app/split" [("run", String run), ("action", "join")]
+      ss <- filter ((== "split") . apiKind) <$> sentMessages w
+      map (\m -> (at ["split", "action"] (toJSON m), at ["split", "at"] (toJSON m), at ["split", "run"] (toJSON m))) ss
+        `shouldBe` [ (Just (String "split"), Just (Number 1766401234), Just (String (T.toLower run)))
+                   , (Just (String "join"), Nothing, Just (String (T.toLower run))) ]
+
     it "hands a run's gear change to the bot for the device's rider (dwp #97)" do
       w <- newWorld
       let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text
