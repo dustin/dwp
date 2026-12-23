@@ -3,6 +3,7 @@ import * as d3 from 'npm:d3';
 import * as fmt from './formatters.js';
 import * as hst from './hst.js';
 import { FOIL_THRESHOLD_KPH } from './color.js';
+import { HUB_VERSION, hubSummary, hubDates } from './hub-summary.js';
 
 // The Hawaii week (from Sunday) and month a run is in, whatever the
 // viewer's time zone.
@@ -151,6 +152,19 @@ export function fetchRiders() {
 
 // The riders with runs who take part in `flag`, e.g. ridersWith('hub').
 export const ridersWith = flag => fetchRiders().then(rs => rs.filter(r => r[flag] && r.runs !== 0));
+
+// The hub front page's riders and recent runs (runs/hub.json, dwp #155),
+// times as Dates. Until publish has made it, it's made here from every hub
+// rider's runs.csv, by the same code (hub-summary.js).
+export async function fetchHub() {
+  const h = await d3.json(`https://${DATAHOST}/runs/hub.json`).catch(() => null);
+  if (h?.v === HUB_VERSION) return hubDates(h);
+  const riders = await Promise.all((await ridersWith('hub')).map(async r => ({
+    rider: r.rider, name: r.name,
+    runs: await fetchMeta(() => riderFile('runs.csv', r.rider)).catch(() => []),
+  })));
+  return hubDates(hubSummary(riders));
+}
 
 // What riders do on the water (the activities table, db/schema.sql),
 // published as runs/activities.csv by db/publish: slug, name, health (the

@@ -877,6 +877,20 @@ def experience(runs):
     return out
 
 
+# The hub front page's riders and recent runs (dwp #155), made by
+# app-json.mjs with the web's hub-summary.js.
+HUB_JSON = "runs/hub.json"
+
+
+def hub_riders(riders_rows, runs):
+    """[(rider, name)] on the hub front page: riders who take part (hub not
+    false) with a downwind, in riders order, as the page's ridersWith('hub')
+    picks them."""
+    downwinds = {r["rider"] for r in runs if r["downwind"] is not False}
+    return [(r["rider"], r.get("name") or r["rider"][:1].upper() + r["rider"][1:]) for r in riders_rows
+            if r.get("hub") is not False and r["rider"] in downwinds and RIDER.fullmatch(r["rider"])]
+
+
 def app_fingerprints(riders_rows, runs, tracks, activities_rows, list_fps):
     """key -> fingerprint for the apps' JSON (app-json.mjs): each track's
     run.json from the track, its dwlist row, the experience going into it,
@@ -901,15 +915,19 @@ def app_fingerprints(riders_rows, runs, tracks, activities_rows, list_fps):
         if RIDER.fullmatch(rider):
             out[f"runs/rider={rider}/summary.json"] = digest(
                 APP_JSON, app_code(), list_fps[f"runs/rider={rider}/runs.csv"], acts_fp)
+    hub = hub_riders(riders_rows, runs)
+    if hub:
+        out[HUB_JSON] = digest(APP_JSON, app_code(), acts_fp,
+                               [f"{i}:{r}:{n}:{list_fps[f'runs/rider={r}/runs.csv']}" for i, (r, n) in enumerate(hub)])
     return out
 
 
-def app_json(tmp, raw, todo, activities_rows):
+def app_json(tmp, raw, todo, activities_rows, hub=()):
     """Make the apps' JSON wanted in todo ({key: fp}) with app-json.mjs,
     from the tracks and runs.csv files this publish exported to raw (the
-    caller exported every one they need). Returns the keys made; one that
-    failed is left out, so it isn't recorded and the next publish tries
-    again."""
+    caller exported every one they need), and HUB_JSON from hub's
+    [(rider, name)] runs.csv files. Returns the keys made; one that failed
+    is left out, so it isn't recorded and the next publish tries again."""
     if not todo:
         return set()
     node = shutil.which("node")
@@ -918,6 +936,8 @@ def app_json(tmp, raw, todo, activities_rows):
         return set()
     riders_ = {}
     for k in todo:
+        if k == HUB_JSON:
+            continue
         m = re.fullmatch(r"runs/rider=([^/]+)/(?:dwid=([^/]+)/run|summary)\.json", k)
         r = riders_.setdefault(m.group(1), {"rider": m.group(1), "max_hr": None, "summary": None, "tracks": [],
                                            "runs": os.path.join(raw, "lists", m.group(1), "runs.csv")})
@@ -930,7 +950,7 @@ def app_json(tmp, raw, todo, activities_rows):
     # The max heart rate riders.csv gives (riders_sql), for zones on runs
     # whose workout didn't record its own.
     names = ", ".join(sql_str(r) for r in riders_)
-    for row in duckdb(f"""
+    for row in [] if not riders_ else duckdb(f"""
             with h as (select l.rider, quantile_disc(p.hr, 0.99) as p99
                        from dws p join dwlist l on l.id = p.dwid
                        where l.rider in ({names}) and p.hr between 40 and 240
@@ -980,10 +1000,14 @@ def app_json(tmp, raw, todo, activities_rows):
         w.writerow(["slug", "kinds"])
         for a in activities_rows:
             w.writerow([a["slug"], a["kinds"] or ""])
+    os.makedirs(os.path.dirname(os.path.join(raw, HUB_JSON)), exist_ok=True)
     job = os.path.join(tmp, "app-json.json")
     with open(job, "w") as f:
         json.dump({"activities": acts, "trims": trims_file, "dropped": dropped_file,
-                   "riders": list(riders_.values())}, f)
+                   "riders": list(riders_.values()),
+                   "hub": {"out": os.path.join(raw, HUB_JSON),
+                           "riders": [{"rider": r, "name": n, "runs": os.path.join(raw, "lists", r, "runs.csv")}
+                                      for r, n in hub]} if HUB_JSON in todo else None}, f)
     t0 = time.monotonic()
     r = subprocess.run([node, os.path.join(DB_DIR, "app-json.mjs"), job], capture_output=True, text=True)
     note(f"app-json {len(todo)}", t0)
@@ -1050,7 +1074,8 @@ def gather(cutoff):
     lists = list_fingerprints(riders_rows, got["runs"], got["fp tracks"], got["activities"], got["gear"])
     apps = app_fingerprints(riders_rows, got["runs"], got["fp tracks"], got["activities"], lists)
     return (Manifest.rows(got["manifest"]), got["manifest_count"][0]["n"],
-            {r["key"]: r["file"] for r in got["images"]}, fps, lists, apps, got["activities"])
+            {r["key"]: r["file"] for r in got["images"]}, fps, lists, apps, got["activities"],
+            hub_riders(riders_rows, got["runs"]))
 
 
 def fingerprints(t):
@@ -1341,7 +1366,7 @@ def _publish(manifest, dry_run, everything, aggregates):
     cutoff = None if everything else (today - timedelta(days=DAYS)).isoformat()
     PHASE[0] = "fingerprints"
     try:
-        have, total, images, fps, list_fps, app_fps, activities_rows = gather(cutoff)
+        have, total, images, fps, list_fps, app_fps, activities_rows, hub = gather(cutoff)
     except PublishError as e:
         raise explain_failure(e) from e
     seed = not total
@@ -1350,7 +1375,7 @@ def _publish(manifest, dry_run, everything, aggregates):
         aggregates = True
         if cutoff:
             everything, cutoff = True, None
-            have, total, images, fps, list_fps, app_fps, activities_rows = gather(cutoff)
+            have, total, images, fps, list_fps, app_fps, activities_rows, hub = gather(cutoff)
     in_s3 = list_bucket() if seed else {}
 
     # key -> (fingerprint, headers, adopt): what to export this time.
@@ -1384,13 +1409,14 @@ def _publish(manifest, dry_run, everything, aggregates):
     tracks_t = TABLES[0]
     app_todo, app_hdr = {}, {}
     for k, fp in app_fps.items():
-        hdr = JSON_SHORT if k.endswith("/summary.json") else GZ_JSON
+        hdr = JSON_SHORT if k.endswith("/summary.json") or k == HUB_JSON else GZ_JSON
         old = have.get(k)
         if not old or old["fp"] != fp or old["headers"] != json.dumps(hdr):
             app_todo[k], app_hdr[k] = fp, hdr
-            rider = re.match(r"runs/rider=([^/]+)/", k).group(1)
-            if "runs" not in wanted.get(rider, []):
-                wanted.setdefault(rider, []).append("runs")
+            # hub.json is made from every hub rider's runs.csv.
+            for rider in ([r for r, _ in hub] if k == HUB_JSON else [re.match(r"runs/rider=([^/]+)/", k).group(1)]):
+                if "runs" not in wanted.get(rider, []):
+                    wanted.setdefault(rider, []).append("runs")
             if k.endswith("/run.json"):
                 track = k.removesuffix("run.json") + "data.csv"
                 if track not in todo[tracks_t] and track in fps[tracks_t.name]:
@@ -1456,11 +1482,11 @@ def _publish(manifest, dry_run, everything, aggregates):
             size = split(big, raw)
             note(f"split {t.name} ({size >> 10} KB)", t0)
         PHASE[0] = "app json"
-        made = app_json(tmp, raw, app_todo, activities_rows)
+        made = app_json(tmp, raw, app_todo, activities_rows, hub)
         files += [(k, os.path.join(raw, k), app_todo[k], app_hdr[k], False)
                   for k in sorted(made) if k.endswith("/run.json")]
         lists += [(k, os.path.join(raw, k), app_todo[k], app_hdr[k], False)
-                  for k in sorted(made) if k.endswith("/summary.json")]
+                  for k in sorted(made) if k.endswith("/summary.json") or k == HUB_JSON]
 
         # Images first: the cam_images files point at them. They never
         # change, so one in the manifest is done.
@@ -1561,6 +1587,7 @@ def orphans(manifest, delete=False, force=False, dry_run=False):
     # The apps' JSON (app_fingerprints): beside each track and each runs.csv.
     expected |= {k.removesuffix("data.csv") + "run.json" for k in expected if k.endswith("/data.csv") and k.startswith("runs/")}
     expected |= {f"runs/rider={r}/summary.json" for r in riders()}
+    expected.add(HUB_JSON)
     orphaned = sorted(inventory - expected)
     for k in orphaned:
         print(f"orphan: {k}")

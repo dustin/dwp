@@ -48,7 +48,7 @@ display(liveBanner(liveNow));
 ```js
 import * as fmt from "./components/formatters.js";
 import * as hst from "./components/hst.js";
-import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, fetchBuoySnapshot, fetchSwellPartitionWindow} from "./components/data.js";
+import {fetchHub, ridersWith, fetchRecentWind, fetchLiveWind, fetchBuoySnapshot, fetchSwellPartitionWindow} from "./components/data.js";
 import {compassPoint, renderSpectrumSparkline, renderMiniRose} from "./components/spectrum.js";
 import {SPOTS, fetchExtremes, heightAt} from "./components/tides.js";
 import {qualityStrip, qualityBadge, CLASSES} from "./components/wind-quality.js";
@@ -105,10 +105,9 @@ const tidesNow = (async () => {
   const stations = [...new Set(SPOTS.map(s => s.station))];
   return Object.fromEntries(await Promise.all(stations.map(async s => [s, await fetchExtremes(s, start, end)])));
 })().catch(() => null);
-const riders = Promise.all(RIDER_NAMES.map(async ([slug, name]) => {
-  const runs = await fetchMeta(() => riderFile("runs.csv", slug)).catch(() => []);
-  return {slug, name, runs};
-}));
+// Each hub rider's latest run and years, the last 90 days' runs and every
+// run's wind, in one file publish makes (runs/hub.json, dwp #155).
+const hub = fetchHub();
 ```
 
 ```js
@@ -176,15 +175,14 @@ function tideCard(ex) {
     ${rows.some(Boolean) ? htl.html`<div class="nav-rows">${rows}</div>` : htl.html`<div class="nav-muted">Tide predictions unavailable</div>`}</a>`;
 }
 
-function riderCard({slug, name, runs}) {
-  const latest = d3.greatest(runs, d => d.ts);
-  const year = runs.filter(d => hst.year(d.ts) === hst.year(new Date()));
+function riderCard({rider: slug, name, latest, years}) {
+  const year = years[String(hst.year(new Date()))] ?? {runs: 0, km: 0};
   return htl.html`<a class="card nav-card rider-card" href=${riderHref(slug)}>
     <h2>${name} <span class="nav-card-arrow">→</span></h2>
     ${latest ? htl.html`
       <div class="nav-lead">${latest.start_beach}${latest.end_beach !== latest.start_beach ? ` → ${latest.end_beach}` : ""}</div>
       <div class="nav-muted">Last run ${fmt.relativeTime(latest.ts)} · ${latest.distance_km.toFixed(1)} km</div>
-      <div class="nav-muted">${year.length} runs · ${fmt.comma(Math.round(d3.sum(year, d => d.distance_km)))} km this year</div>`
+      <div class="nav-muted">${year.runs} runs · ${fmt.comma(Math.round(year.km))} km this year</div>`
     : ""}
     <div class="rider-host">${slug}.downwind.pro</div>
   </a>`;
@@ -218,9 +216,9 @@ const surfedOut = (site, alerts) => alerts.filter(a => a.spots.includes(ALERT_SP
   && (!a.shores.length || a.shores.some(s => EXPOSED[site].includes(s))));
 const warned = o => o.surf.some(a => /warning/i.test(a.event)) ? 1 : 0;
 const weight = o => o.score * (o.surf.length ? 0.5 : 1);
-function pickCard(wind, forecasts, riders, alerts = []) {
+function pickCard(wind, forecasts, hub, alerts = []) {
   const now = new Date();
-  const runs = riders.flatMap(r => r.runs);
+  const runs = hub.wind.map(([region, avg_wavg, avg_wdir, start_beach, end_beach]) => ({region, avg_wavg, avg_wdir, start_beach, end_beach}));
   const opts = wind.map(({site, name, rows}) => {
     const w = todayWindow(site, forecasts[site] ?? [], rows, now);
     return {site, name: RUN_NAME[site] ?? name, w, score: d3.sum(w.ok, h => CLASSES[h.cls].rank),
@@ -249,20 +247,20 @@ function pickCard(wind, forecasts, riders, alerts = []) {
 ```
 
 <div class="grid grid-cols-4">
-  ${pickCard(windNow, forecasts, riders, surfNow)}
+  ${pickCard(windNow, forecasts, hub, surfNow)}
   ${windNow.map(({site, name, rows}) => forecastMini(site, forecasts[site] ?? [], rows, {name, href: WIND_PAGES[site] && `${WIND_PAGES[site]}#forecast`}))}
 </div>
 
 ## Riders <a class="heading-link" href="versus.html">Compare two riders →</a>
 
 <div class="grid grid-cols-4">
-  ${riders.filter(r => r.runs.length).map(riderCard)}
+  ${hub.riders.filter(r => r.latest).map(riderCard)}
 </div>
 
 ```js
-// Every rider's runs in one list, newest first.
-const allRuns = riders.flatMap(r => r.runs.map(d => ({...d, riderName: r.name, riderSlug: r.slug})))
-  .sort((a, b) => d3.descending(a.ts, b.ts));
+// The hub riders' last 90 days or so of runs, newest first.
+const riderNames = new Map(hub.riders.map(r => [r.rider, r.name]));
+const allRuns = hub.recent.map(d => ({...d, riderName: riderNames.get(d.rider) ?? d.rider, riderSlug: d.rider}));
 const today = hst.timeDay(new Date());
 const since90 = hst.timeDay.offset(today, -90);
 const recent90 = allRuns.filter(d => d.ts >= since90);

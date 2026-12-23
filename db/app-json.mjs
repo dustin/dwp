@@ -12,7 +12,11 @@
 //    "dropped": "dropped.json or null": {id: [[tsi, speed]]},
 //    "riders": [{"rider": "dustin", "max_hr": 180, "runs": "runs.csv",
 //                "summary": "summary.json out, or null",
-//                "tracks": [{"id": "...", "track": "data.csv", "out": "run.json"}]}]}
+//                "tracks": [{"id": "...", "track": "data.csv", "out": "run.json"}]}],
+//    "hub": null or {"out": "hub.json", "riders": [{"rider", "name", "runs": "runs.csv"}]}}
+//
+// hub.json, runs/hub.json on the CDN: the hub front page's riders and
+// recent runs (hubSummary in web/lib/components/hub-summary.js, dwp #155).
 //
 // run.json, beside each run's data.csv on the CDN (APP_JSON_VERSION):
 //   {v, id, show: {foil, downwind, foilDownwind},
@@ -75,6 +79,7 @@ const { workoutBounds, zoneBounds, timeInZones } = await component('hr-zones.js'
 const { runRelevance } = await component('relevance.js');
 const { computeAchievements, achievementsJson } = await component('achievements.js');
 const { courses, courseAxis, rollingMedian, bestsWhenRidden } = await component('courses.js');
+const { hubSummary } = await component('hub-summary.js');
 
 const trims = job.trims ? JSON.parse(fs.readFileSync(job.trims, 'utf8')) : {};
 const dropped = job.dropped ? JSON.parse(fs.readFileSync(job.dropped, 'utf8')) : {};
@@ -248,5 +253,19 @@ for (const r of job.riders) {
     }
   }
   if (r.summary) fs.writeFileSync(r.summary, JSON.stringify(summaryJson(r.rider, runs)));
+}
+if (job.hub) {
+  try {
+    // Downwinds only, as the hub has always counted them.
+    const riders = await Promise.all(job.hub.riders.map(async r => {
+      const text = fs.readFileSync(r.runs, 'utf8');
+      return { rider: r.rider, name: r.name,
+               runs: await fetchMeta(() => ({ csv: () => Promise.resolve(d3.csvParse(text, d3.autoType)) })) };
+    }));
+    fs.writeFileSync(job.hub.out, JSON.stringify(hubSummary(riders)));
+  } catch (e) {
+    console.error(`app-json: hub: ${e.stack ?? e}`);
+    failed++;
+  }
 }
 process.exit(failed ? 1 : 0);

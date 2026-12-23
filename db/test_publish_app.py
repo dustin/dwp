@@ -55,8 +55,26 @@ class AppFingerprintsTest(unittest.TestCase):
     def test_keys(self):
         runs = [run("a", "2026-01-01"), run("b", "2026-02-01", rider="walter"), run("c", "2026-03-01")]
         got = self.fps(runs, [track("a"), track("b", rider="walter")])  # c has no track
-        self.assertEqual(sorted(got), ["runs/rider=dustin/dwid=a/run.json", "runs/rider=dustin/summary.json",
+        self.assertEqual(sorted(got), ["runs/hub.json",
+                                       "runs/rider=dustin/dwid=a/run.json", "runs/rider=dustin/summary.json",
                                        "runs/rider=walter/dwid=b/run.json", "runs/rider=walter/summary.json"])
+
+    def test_hub(self):
+        runs = [run("a", "2026-01-01"), run("b", "2026-02-01", rider="walter")]
+        base = self.fps(runs, [])
+        self.assertEqual(dp.hub_riders(RIDERS, runs), [("dustin", "Dustin"), ("walter", "Walter")])
+        # Who takes part, their names and their runs move it.
+        out = [{**RIDERS[0]}, {**RIDERS[1], "hub": False}]
+        self.assertEqual(dp.hub_riders(out, runs), [("dustin", "Dustin")])
+        self.assertNotEqual(self.fps(runs, [], riders=out)[dp.HUB_JSON], base[dp.HUB_JSON])
+        named = [{**RIDERS[0], "name": "D"}, RIDERS[1]]
+        self.assertNotEqual(self.fps(runs, [], riders=named)[dp.HUB_JSON], base[dp.HUB_JSON])
+        self.assertNotEqual(self.fps([runs[0], run("b", "2026-02-01", rider="walter", h="new")], [])[dp.HUB_JSON],
+                            base[dp.HUB_JSON])
+        # A rider with no downwind isn't on the hub; nobody: no file.
+        self.assertEqual(dp.hub_riders(RIDERS, [runs[0], run("b", "2026-02-01", rider="walter", downwind=False)]),
+                         [("dustin", "Dustin")])
+        self.assertNotIn(dp.HUB_JSON, self.fps([], []))
 
     def test_what_moves_a_run_json(self):
         runs = [run("a", "2026-01-01"), run("b", "2026-02-01")]
@@ -130,6 +148,16 @@ class AppJsonTest(unittest.TestCase):
         self.assertEqual(made_json["id"], good)
         self.assertTrue(made_json["trim"]["auto"])
         self.assertEqual(made_json["dropped"], [[1700000000.0, 52.1]])  # dwp #112
+
+    def test_hub_json(self):
+        with mock.patch.object(dp, "duckdb") as db:
+            made = dp.app_json(self.tmp, self.raw, {dp.HUB_JSON: "f"}, [], [("dustin", "Dustin")])
+        db.assert_not_called()  # no run.json or summary.json, so no database
+        self.assertEqual(made, {dp.HUB_JSON})
+        with open(os.path.join(self.raw, dp.HUB_JSON)) as f:
+            hub = json.load(f)
+        self.assertEqual([(r["rider"], r["name"]) for r in hub["riders"]], [("dustin", "Dustin")])
+        self.assertEqual(hub["recent"][0]["id"], self.ids[0])
 
     def test_nothing_to_do_runs_nothing(self):
         with mock.patch.object(dp, "duckdb") as db:

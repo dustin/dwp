@@ -55,6 +55,7 @@ const courseSummary = path.join(tmp, 'course-summary.json');
 // publish makes from Fixtures/rider-runs.csv. UPDATE_FIXTURES=1 rewrites it.
 const FIXTURES = path.join(ROOT, 'apps/apple/DwpFeed/Tests/DwpFeedTests/Fixtures');
 const fixtureSummary = path.join(tmp, 'rider-summary.json');
+const hubOut = path.join(tmp, 'hub.json');
 fs.writeFileSync(job, JSON.stringify({
   activities: acts,
   trims: trimsFile,
@@ -62,6 +63,7 @@ fs.writeFileSync(job, JSON.stringify({
              tracks: [{ id: ID, track, out }, { id: 'not-a-run', track, out: path.join(tmp, 'no.json') }] },
            { rider: 'walter', runs: courseRuns, summary: courseSummary },
            { rider: 'fixture', runs: path.join(FIXTURES, 'rider-runs.csv'), summary: fixtureSummary }],
+  hub: { out: hubOut, riders: [{ rider: 'dustin', name: 'Dustin', runs: RUNS }, { rider: 'walter', name: 'Walter', runs: courseRuns }] },
 }));
 
 // One run isn't in runs.csv: it fails alone (exit 1), and the rest are made.
@@ -132,6 +134,21 @@ assert.equal(c.trend[0][1], 2850);
 assert.deepEqual(cs.course_bests, ['c0', 'c1', 'c3', 'c6', 'c8']);
 assert.equal(cs.years['2026'].months[10], 230);
 assert.equal(cs.totals.days, 12);
+
+// The hub front page's file (dwp #155): each rider's latest run and years,
+// the runs within 91 days of the newest, and every run with wind.
+const hub = JSON.parse(fs.readFileSync(hubOut, 'utf8'));
+assert.deepEqual(hub.riders.map(r => r.rider), ['dustin', 'walter']);
+assert.equal(hub.riders[1].latest.id, 'u0');
+assert.equal(hub.riders[1].latest.end_beach, 'Kanaha');
+assert.deepEqual(hub.riders[1].years, { 2026: { runs: 12, km: 230 } });
+assert.deepEqual(hub.riders[0].years['2026'], { runs: 1, km: 18.1 });
+// Dustin's 2026-12-15 run is the newest: Walter's November runs are within
+// 91 days of it, Dustin's 2024 one isn't.
+assert.equal(hub.recent[0].rider, 'dustin');
+assert.equal(hub.recent.length, 13);
+assert(hub.recent.every((d, i) => i === 0 || d.ts <= hub.recent[i - 1].ts));
+assert(Array.isArray(hub.wind));
 
 // Achievements are left out: they're tested from their own JSON, and some
 // depend on the day the test runs.
