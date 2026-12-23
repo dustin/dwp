@@ -7,41 +7,41 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
 
-// Same runs and numbers as apps/apple/DwpFeed/Tests/DwpFeedTests/RiderHomeTests.swift.
+// summary.json as publish makes it (Fixtures/rider-summary.json, from
+// Fixtures/rider-runs.csv by db/app-json.mjs; web/tests/app-json-test.mjs
+// keeps it up to date). Same numbers as DwpFeedTests/RiderHomeTests.swift.
 class RiderHomeTest {
-    // Hawaii times: 2026-12-15 13:00 and 16:00, 2025-12-31 23:30 (2026 in UTC), and a non-downwind on 2026-12-14.
-    private val runs = RunList.fromCsv(
-        "id,ts,distance_km,duration_sec,distance_on_foil,duration_on_foil,downwind\n" +
-            "a,1797375600,18,3600,15000,3000,true\n" +
-            "b,1797386400,6,1800,5000,1500,true\n" +
-            "c,1767259800,10,3600,,,true\n" +
-            "d,1797278400,5,1200,,,false\n",
-    )
+    private fun fixture(name: String) = javaClass.classLoader!!.getResource(name)!!.readText()
+    private val summary = RiderSummary.fromJson(fixture("rider-summary.json"))
+    private val runs = RunList.fromCsv(fixture("rider-runs.csv"))
 
     @Test
     fun totals() {
-        val y = RiderHome.totals(runs, 2026)
-        assertEquals(2, y.runs)
-        assertEquals(24.0, y.km, 1e-9)
-        assertEquals(1.5, y.hours, 1e-9)
-        assertEquals(20.0, y.foilKm, 1e-9)
-        assertEquals(1.25, y.foilHours, 1e-9)
+        val y = RiderHome.totals(summary, 2025)
+        assertEquals(1, y.runs)
+        assertEquals(10.0, y.km, 1e-9)
         assertEquals(1, y.days)
-        val all = RiderHome.totals(runs)
-        assertEquals(3, all.runs)
-        assertEquals(34.0, all.km, 1e-9)
-        assertEquals(2, all.days)
-        assertEquals(listOf(2026, 2025), RiderHome.years(runs))
-        assertEquals(24.0, RiderHome.monthKm(runs, 2026)[11], 1e-9)
-        assertEquals(10.0, RiderHome.monthKm(runs, 2025)[11], 1e-9)
+        val all = RiderHome.totals(summary)
+        assertEquals(18, all.runs)
+        assertEquals(124.0, all.km, 1e-9)
+        assertEquals(7.6, all.hours, 1e-9)
+        assertEquals(99.0, all.foilKm, 1e-9)
+        assertEquals(5.5, all.foilHours, 1e-9)
+        assertEquals(17, all.days)
+        assertEquals(HomeTotals(), RiderHome.totals(summary, 1999))
+        assertEquals(listOf(2026, 2025), RiderHome.years(summary))
+        assertEquals(64.0, RiderHome.monthKm(summary, 2026)[11], 1e-9)
+        assertEquals(10.0, RiderHome.monthKm(summary, 2025)[11], 1e-9)
+        assertEquals(listOf(2025 to 10.0, 2026 to 114.0), RiderHome.yearKm(summary))
         assertEquals(listOf("a", "b"), RiderHome.runsOn(runs, "2026-12-15").map { it.id })
+        assertEquals(RiderSummary(), RiderSummary.fromJson("nope"))
     }
 
     @Test
     fun calendar() {
-        val days = RiderHome.days(runs)
+        val days = summary.days
         assertEquals(HomeDay(2, 24.0), days["2026-12-15"])
-        assertNull(days["2026-12-14"])
+        assertNull(days["2026-12-14"])  // d wasn't a downwind
         // Tuesday 12-15 through Monday 12-21: two weeks, Sunday first.
         val w = RiderHome.weeks(LocalDate.of(2026, 12, 15), LocalDate.of(2026, 12, 21), days)
         assertEquals(2, w.size)
@@ -68,6 +68,7 @@ class RiderHomeTest {
         """.trimIndent()
         val a = Achievements.fromJson(json)
         assertEquals(listOf("a", "c"), a.map { it.runId })
+        assertEquals(a, RiderSummary.fromJson(json).achievements)
         assertEquals("was 22.80 km", a[0].records[0].was)
         assertTrue(a[0].records[0].holds)
         assertEquals("Fastest course (Maliko → Kahului Harbor)", a[0].records[1].title)

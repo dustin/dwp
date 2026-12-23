@@ -1,20 +1,22 @@
 package pro.downwind.wear.feed
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import java.time.Instant
 import java.time.LocalDate
 
 // The rider home on the phone's You page (dwp #106): totals for a year or
 // all time, a calendar of km a day, km by month (or by year), and the
-// rider's achievements. Totals, calendar and months are sums over runs.csv
-// (downwinds only, as everywhere on the site, dwp #98), Hawaii days; the
-// achievements are summary.json's (db/app-json.mjs, from the site's
-// achievements.js). Mirrors apps/apple/DwpFeed/Sources/DwpFeed/RiderHome.swift.
+// rider's achievements. All of it is summary.json's (db/app-json.mjs, from
+// the site's code: downwinds only, Hawaii days), shown as it is (dwp #155):
+// the sums live only in publish. Laying out the calendar is done here.
+// Mirrors apps/apple/DwpFeed/Sources/DwpFeed/RiderHome.swift.
 
 /** A year's (or every year's) downwinds added up. */
 data class HomeTotals(
@@ -33,6 +35,72 @@ data class HomeDay(val runs: Int = 0, val km: Double = 0.0)
 /** One calendar cell: a Hawaii day (yyyy-MM-dd), its km and shade 0 (no run) to 4. */
 data class HomeCell(val day: String, val km: Double, val level: Int)
 
+/** One Hawaii year's downwinds: its totals and km a month, January first. */
+data class HomeYear(val totals: HomeTotals = HomeTotals(), val months: List<Double> = List(12) { 0.0 })
+
+/**
+ * The rider's summary.json (db/app-json.mjs): totals, years, days,
+ * achievements and courses, as publish worked them out. Unreadable or not
+ * fetched yet: empty.
+ */
+data class RiderSummary(
+    val totals: HomeTotals = HomeTotals(),
+    val years: Map<Int, HomeYear> = emptyMap(),
+    val days: Map<String, HomeDay> = emptyMap(),
+    /** Newest first. */
+    val achievements: List<AchievementRun> = emptyList(),
+    /** Most ridden first. */
+    val courses: List<CourseSummary> = emptyList(),
+    /** The runs that were their course's best when ridden (🏆). */
+    val courseBests: Set<String> = emptySet(),
+) {
+    companion object {
+        private fun JsonObject.num(k: String): Double = (this[k] as? JsonPrimitive)?.doubleOrNull ?: 0.0
+        private fun totals(o: JsonObject?): HomeTotals = if (o == null) HomeTotals() else HomeTotals(
+            runs = o.num("runs").toInt(), km = o.num("km"), hours = o.num("hours"),
+            foilKm = o.num("foil_km"), foilHours = o.num("foil_hours"), days = o.num("days").toInt(),
+        )
+        private fun strings(e: JsonElement?): List<String> =
+            (e as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: emptyList()
+
+        fun fromJson(text: String): RiderSummary = runCatching {
+            val o = FeedClient.json.parseToJsonElement(text).jsonObject
+            RiderSummary(
+                totals = totals(o["totals"] as? JsonObject),
+                years = (o["years"] as? JsonObject)?.entries?.mapNotNull { (k, v) ->
+                    val y = k.toIntOrNull() ?: return@mapNotNull null
+                    val yo = v as? JsonObject ?: return@mapNotNull null
+                    val months = (yo["months"] as? JsonArray)?.map { (it as? JsonPrimitive)?.doubleOrNull ?: 0.0 }
+                    y to HomeYear(totals(yo), months?.takeIf { it.size == 12 } ?: List(12) { 0.0 })
+                }?.toMap() ?: emptyMap(),
+                days = (o["days"] as? JsonObject)?.entries?.mapNotNull { (k, v) ->
+                    val d = v as? JsonObject ?: return@mapNotNull null
+                    k to HomeDay(d.num("runs").toInt(), d.num("km"))
+                }?.toMap() ?: emptyMap(),
+                achievements = Achievements.fromJson(text),
+                courses = (o["courses"] as? JsonArray)?.mapNotNull { e ->
+                    val c = e as? JsonObject ?: return@mapNotNull null
+                    val ax = c["axis"] as? JsonObject ?: return@mapNotNull null
+                    CourseSummary(
+                        start = (c["start"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null,
+                        end = (c["end"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null,
+                        best = c.num("best"), median = c.num("median"),
+                        axis = Course.Axis(ax.num("lo"), ax.num("hi"), ax.num("step")),
+                        runs = strings(c["runs"]),
+                        trend = (c["trend"] as? JsonArray)?.mapNotNull { t ->
+                            val p = t as? JsonArray ?: return@mapNotNull null
+                            val id = (p.getOrNull(0) as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                            val sec = (p.getOrNull(1) as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+                            id to sec
+                        } ?: emptyList(),
+                    )
+                } ?: emptyList(),
+                courseBests = strings(o["course_bests"]).toSet(),
+            )
+        }.getOrDefault(RiderSummary())
+    }
+}
+
 object RiderHome {
     fun downwinds(runs: List<RunSummary>): List<RunSummary> = runs.filter { it.downwind }
 
@@ -41,27 +109,12 @@ object RiderHome {
     /** yyyy-MM-dd in Hawaii. */
     fun day(t: Double): String = date(t).toString()
 
-    fun year(t: Double): Int = date(t).year
-
     /** The years with a downwind, newest first. */
-    fun years(runs: List<RunSummary>): List<Int> = downwinds(runs).map { year(it.start) }.distinct().sortedDescending()
+    fun years(s: RiderSummary): List<Int> = s.years.keys.sortedDescending()
 
     /** One year's totals, or every year's (null). */
-    fun totals(runs: List<RunSummary>, year: Int? = null): HomeTotals {
-        val rs = downwinds(runs).filter { year == null || year(it.start) == year }
-        return HomeTotals(
-            runs = rs.size,
-            km = rs.sumOf { it.distanceKm },
-            hours = rs.sumOf { it.durationSec } / 3600,
-            foilKm = rs.sumOf { it.distanceOnFoil ?: 0.0 } / 1000,
-            foilHours = rs.sumOf { it.durationOnFoil ?: 0.0 } / 3600,
-            days = rs.map { day(it.start) }.distinct().size,
-        )
-    }
-
-    /** Each Hawaii day's downwinds, by yyyy-MM-dd. */
-    fun days(runs: List<RunSummary>): Map<String, HomeDay> =
-        downwinds(runs).groupBy { day(it.start) }.mapValues { (_, rs) -> HomeDay(rs.size, rs.sumOf { it.distanceKm }) }
+    fun totals(s: RiderSummary, year: Int? = null): HomeTotals =
+        if (year == null) s.totals else s.years[year]?.totals ?: HomeTotals()
 
     /** A day's shade: none, then up to 10 km, 18, 30 and past. */
     fun level(km: Double): Int = when {
@@ -109,18 +162,10 @@ object RiderHome {
     )
 
     /** km a month in one Hawaii year, January first (12 of them). */
-    fun monthKm(runs: List<RunSummary>, year: Int): List<Double> {
-        val out = DoubleArray(12)
-        for (r in downwinds(runs)) {
-            val d = date(r.start)
-            if (d.year == year) out[d.monthValue - 1] += r.distanceKm
-        }
-        return out.toList()
-    }
+    fun monthKm(s: RiderSummary, year: Int): List<Double> = s.years[year]?.months ?: List(12) { 0.0 }
 
     /** km a year, oldest first. */
-    fun yearKm(runs: List<RunSummary>): List<Pair<Int, Double>> =
-        downwinds(runs).groupBy { year(it.start) }.map { (y, rs) -> y to rs.sumOf { it.distanceKm } }.sortedBy { it.first }
+    fun yearKm(s: RiderSummary): List<Pair<Int, Double>> = s.years.entries.sortedBy { it.key }.map { it.key to it.value.totals.km }
 
     /** A day's downwinds, earliest first. */
     fun runsOn(runs: List<RunSummary>, day: String): List<RunSummary> =

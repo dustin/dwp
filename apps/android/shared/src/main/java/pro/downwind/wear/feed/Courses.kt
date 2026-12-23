@@ -7,79 +7,60 @@ import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.max
 
 // Course times (dwp #138) as the apps show them: a course is a start
 // beach's start line to an end beach's finish line, timed by publish
-// (runs.csv course_sec, course_start). Each course's best, median and runs,
-// and which runs were a best when ridden, come from the runs list here. The
-// lines themselves are runs/beach-lines.json. Mirrors
-// apps/apple/DwpFeed/Sources/DwpFeed/Courses.swift.
+// (runs.csv course_sec, course_start). Each course's best, median, graph
+// axis and trend line, and which runs were a best when ridden, are
+// summary.json's (db/app-json.mjs, from the site's courses.js), shown as
+// they are (dwp #155); the runs themselves are runs.csv's. The lines are
+// runs/beach-lines.json. Mirrors apps/apple/DwpFeed/Sources/DwpFeed/Courses.swift.
 
-/** One start → finish the rider has a time on; runs fastest first. */
-data class Course(val start: String, val end: String, val runs: List<RunSummary>) {
+/** A course as summary.json has it: its runs by id, fastest first; trend (id, seconds) oldest first. */
+data class CourseSummary(
+    val start: String,
+    val end: String,
+    val best: Double,
+    val median: Double,
+    val axis: Course.Axis,
+    val runs: List<String>,
+    val trend: List<Pair<String, Double>>,
+)
+
+/**
+ * One start → finish the rider has a time on; runs fastest first. axis is
+ * the graph's time axis in seconds (slower runs sit on its top edge), and
+ * rollingMedian its trend line, oldest first.
+ */
+data class Course(
+    val start: String,
+    val end: String,
+    val runs: List<RunSummary>,
+    val best: Double,
+    val median: Double,
+    val axis: Axis,
+    val rollingMedian: List<Pair<RunSummary, Double>>,
+) {
     val name: String get() = "$start → $end"
-    val best: Double get() = runs.firstOrNull()?.courseSec ?: 0.0
-    val median: Double get() = Courses.median(runs.mapNotNull { it.courseSec })
     val last: Double? get() = runs.maxOfOrNull { it.start }
 
     /** Its runs oldest first: the graph's order. */
     val byDate: List<RunSummary> get() = runs.sortedBy { it.start }
 
-    /**
-     * The graph's time axis in seconds: whole steps (10 min; 5 or 1 for short
-     * courses) from just under the best to as far above the median as the
-     * best is below it, so a few very slow runs don't squash the rest. Slower
-     * runs sit on its top edge.
-     */
-    val axis: Axis
-        get() {
-            val step = if (best >= 1200) 600.0 else if (best >= 300) 300.0 else 60.0
-            val lo = floor(best / step) * step
-            return Axis(lo, max(lo + step, ceil((2 * median - lo) / step) * step), step)
-        }
-
-    /** Oldest first, each run with the median of its last 15 (it and the 14 before it): the trend line. Starts at the 8th run. */
-    val rollingMedian: List<Pair<RunSummary, Double>>
-        get() {
-            val rs = byDate.filter { it.courseSec != null }
-            if (rs.size < 8) return emptyList()
-            return (7 until rs.size).map { i -> rs[i] to Courses.median(rs.subList(max(0, i - 14), i + 1).mapNotNull { it.courseSec }) }
-        }
-
     data class Axis(val lo: Double, val hi: Double, val step: Double)
 }
 
 object Courses {
-    /** The middle value (the mean of the middle two); 0 for none. */
-    fun median(xs: List<Double>): Double {
-        val s = xs.sorted()
-        if (s.isEmpty()) return 0.0
-        return if (s.size % 2 == 1) s[s.size / 2] else (s[s.size / 2 - 1] + s[s.size / 2]) / 2
-    }
-
-    private fun key(r: RunSummary) = "${r.startBeach} → ${r.endBeach}"
-
-    /** Every course with a timed run, most ridden first. */
-    fun from(runs: List<RunSummary>): List<Course> =
-        runs.filter { it.courseSec != null }.groupBy { key(it) }.values
-            .map { rs -> Course(rs[0].startBeach, rs[0].endBeach, rs.sortedWith(compareBy({ it.courseSec }, { it.start }))) }
-            .sortedWith(compareByDescending<Course> { it.runs.size }.thenByDescending { it.last ?: 0.0 })
-
-    /** The runs that were the best on their course when ridden (the first one counts): the 🏆. */
-    fun bests(runs: List<RunSummary>): Set<String> {
-        val fastest = HashMap<String, Double>()
-        val out = HashSet<String>()
-        for (r in runs.sortedBy { it.start }) {
-            val s = r.courseSec ?: continue
-            if (s < (fastest[key(r)] ?: Double.POSITIVE_INFINITY)) {
-                fastest[key(r)] = s
-                out += r.id
-            }
+    /** summary.json's courses, most ridden first, with their runs from runs.csv. A course none of whose runs are listed is left out. */
+    fun from(summary: RiderSummary, runs: List<RunSummary>): List<Course> {
+        val byId = runs.associateBy { it.id }
+        return summary.courses.mapNotNull { c ->
+            val rs = c.runs.mapNotNull { byId[it] }
+            if (rs.isEmpty()) null else Course(
+                c.start, c.end, rs, c.best, c.median, c.axis,
+                c.trend.mapNotNull { (id, sec) -> byId[id]?.let { it to sec } },
+            )
         }
-        return out
     }
 }
 

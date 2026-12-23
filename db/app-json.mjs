@@ -38,10 +38,21 @@
 // epoch seconds (data.csv's), HR bpm.
 //
 // summary.json, beside the rider's runs.csv:
-//   {v, rider, totals: {runs, km, hours, foil_km, foil_hours},
+//   {v, rider, totals: {runs, km, hours, foil_km, foil_hours, days},
+//    years: {"YYYY": {runs, km, hours, foil_km, foil_hours, days,
+//                     months: [12 km, January first]}},
 //    days: {"YYYY-MM-DD": {runs, km}} (Hawaii days),
-//    achievements: [...]} (achievementsJson in achievements.js)
-// Downwinds only, as everywhere on the site (dwp #98).
+//    achievements: [...], (achievementsJson in achievements.js)
+//    courses: [{start, end, best, median, axis: {lo, hi, step},
+//               runs: [id, fastest first], trend: [[id, sec]]}],
+//    course_bests: [id]}
+// Totals, years, days and achievements are downwinds only, as everywhere
+// on the site (dwp #98); totals.days and a year's days count Hawaii days
+// with a downwind. Courses (courses.js) are every timed run, most ridden
+// first: axis is the graph's (courseAxis), trend its rolling median
+// (rollingMedian), course_bests the runs that were their course's best
+// when ridden. The apps show these as they are (dwp #155), so the sums
+// and course rules live only in the web's code.
 
 import fs from 'node:fs';
 import { loadWeb } from '../web/lib/node-web.mjs';
@@ -63,6 +74,7 @@ const { findCallouts } = await component('callouts.js');
 const { workoutBounds, zoneBounds, timeInZones } = await component('hr-zones.js');
 const { runRelevance } = await component('relevance.js');
 const { computeAchievements, achievementsJson } = await component('achievements.js');
+const { courses, courseAxis, rollingMedian, bestsWhenRidden } = await component('courses.js');
 
 const trims = job.trims ? JSON.parse(fs.readFileSync(job.trims, 'utf8')) : {};
 const dropped = job.dropped ? JSON.parse(fs.readFileSync(job.dropped, 'utf8')) : {};
@@ -167,6 +179,21 @@ function runJson(meta, rows, maxHr) {
   };
 }
 
+// Runs, km, hours and Hawaii days of some downwinds.
+function totalsOf(rows) {
+  return {
+    runs: rows.length,
+    km: round(d3.sum(rows, r => r.distance_km), 1),
+    hours: round(d3.sum(rows, r => r.duration_sec) / 3600, 1),
+    foil_km: round(d3.sum(rows, r => r.distance_on_foil) / 1000, 1),
+    foil_hours: round(d3.sum(rows, r => r.duration_on_foil) / 3600, 1),
+    days: new Set(rows.map(r => hstDay(r.ts))).size,
+  };
+}
+
+const hstYear = d3.timeFormat('%Y');
+const hstMonth = d => +d3.timeFormat('%m')(d) - 1;
+
 function summaryJson(rider, runs) {
   const downwinds = runs.filter(r => r.downwind !== false);
   const days = {};
@@ -175,19 +202,30 @@ function summaryJson(rider, runs) {
     d.runs++;
     d.km = round(d.km + (r.distance_km || 0));
   }
+  const years = {};
+  for (const [y, rows] of d3.groups(downwinds, r => hstYear(r.ts)).sort((a, b) => d3.ascending(a[0], b[0]))) {
+    const months = Array(12).fill(0);
+    for (const r of rows) months[hstMonth(r.ts)] += r.distance_km || 0;
+    years[y] = { ...totalsOf(rows), months: months.map(km => round(km, 1)) };
+  }
   return {
     v: APP_JSON_VERSION,
     rider,
-    totals: {
-      runs: downwinds.length,
-      km: round(d3.sum(downwinds, r => r.distance_km), 1),
-      hours: round(d3.sum(downwinds, r => r.duration_sec) / 3600, 1),
-      foil_km: round(d3.sum(downwinds, r => r.distance_on_foil) / 1000, 1),
-      foil_hours: round(d3.sum(downwinds, r => r.duration_on_foil) / 3600, 1),
-    },
+    totals: totalsOf(downwinds),
+    years,
     days,
     // Per activity (dwp #122): each activity's downwinds keep their own records.
     achievements: achievementsJson(computeAchievements(downwinds, { activities })),
+    courses: courses(runs).map(c => ({
+      start: c.start,
+      end: c.end,
+      best: round(c.best, 1),
+      median: round(c.median, 1),
+      axis: courseAxis(c.best, c.median),
+      runs: c.runs.map(r => String(r.id)),
+      trend: rollingMedian(c.byDate).map(t => [String(t.run.id), round(t.sec, 1)]),
+    })),
+    course_bests: [...bestsWhenRidden(runs)].map(String),
   };
 }
 

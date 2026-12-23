@@ -11,17 +11,18 @@ final class RiderRuns: ObservableObject {
     let files = SiteFiles()
 
     @Published private(set) var rider: String?
-    @Published private(set) var runs: [RunSummary] = [] {
-        didSet { bests = Courses.bests(runs) }
-    }
-    /// The runs that were a best on their course when ridden (🏆).
-    @Published private(set) var bests: Set<String> = []
+    @Published private(set) var runs: [RunSummary] = []
     /// Every beach's start and finish lines, for the run map.
     @Published private(set) var lines: [BeachLine] = []
     @Published private(set) var together: [String: [RodeWith]] = [:]
     @Published private(set) var buoys: [String: RunBuoy] = [:]
-    /// The rider's achievements, newest first (summary.json, dwp #106).
-    @Published private(set) var achievements: [AchievementRun] = []
+    /// The rider's summary.json: totals, calendar, achievements, courses
+    /// (dwp #106, #155).
+    @Published private(set) var summary = RiderSummary()
+    /// The rider's achievements, newest first.
+    var achievements: [AchievementRun] { summary.achievements }
+    /// The runs that were a best on their course when ridden (🏆).
+    var bests: Set<String> { summary.courseBests }
     /// When runs.csv was last fetched (or confirmed unchanged).
     @Published private(set) var fetched: Date?
     @Published private(set) var refreshing = false
@@ -32,7 +33,7 @@ final class RiderRuns: ObservableObject {
             runs = []
             together = [:]
             buoys = [:]
-            achievements = []
+            summary = RiderSummary()
             fetched = nil
             let files = files
             Task.detached(priority: .userInitiated) {
@@ -41,14 +42,14 @@ final class RiderRuns: ObservableObject {
                 let t = files.cached(SiteFiles.Path.together(rider)).map { Together.from(csv: String(decoding: $0.data, as: UTF8.self)) }
                 let b = files.cached(SiteFiles.Path.runBuoy(rider)).map { RunBuoys.from(csv: String(decoding: $0.data, as: UTF8.self)) }
                 let l = files.cached(SiteFiles.Path.beachLines).map { BeachLines.from(json: $0.data) }
-                let a = files.cached(SiteFiles.Path.summary(rider)).map { Achievements.from(json: $0.data) }
+                let a = files.cached(SiteFiles.Path.summary(rider)).map { RiderSummary.from(json: $0.data) }
                 await MainActor.run {
                     if self.lines.isEmpty, let l { self.lines = l }
                     guard self.rider == rider else { return }
                     if self.runs.isEmpty, let parsed { self.runs = parsed; self.fetched = r?.fetched }
                     if self.together.isEmpty, let t { self.together = t }
                     if self.buoys.isEmpty, let b { self.buoys = b }
-                    if self.achievements.isEmpty, let a { self.achievements = a }
+                    if self.summary.isEmpty, let a { self.summary = a }
                 }
             }
         }
@@ -71,13 +72,13 @@ final class RiderRuns: ObservableObject {
             (runsCopy.map { RunList.from(csv: String(decoding: $0.data, as: UTF8.self)) },
              togetherCopy.map { Together.from(csv: String(decoding: $0.data, as: UTF8.self)) },
              buoyCopy.map { RunBuoys.from(csv: String(decoding: $0.data, as: UTF8.self)) },
-             summaryCopy.map { Achievements.from(json: $0.data) })
+             summaryCopy.map { RiderSummary.from(json: $0.data) })
         }.value
         guard self.rider == rider else { return }
         if let p = parsed.0 { runs = p; fetched = runsCopy?.fetched }
         if let p = parsed.1 { together = p }
         if let p = parsed.2 { buoys = p }
-        if let p = parsed.3 { achievements = p }
+        if let p = parsed.3 { summary = p }
     }
 
     func run(_ id: String) -> RunSummary? { runs.first { $0.id == id } }
@@ -334,7 +335,7 @@ struct CoursesSection: View {
     @ObservedObject private var store = RiderRuns.shared
 
     var body: some View {
-        let courses = Courses.from(store.runs)
+        let courses = Courses.from(store.summary, runs: store.runs)
         if !courses.isEmpty {
             Section("Courses") {
                 ForEach(courses) { c in
@@ -369,7 +370,7 @@ struct CourseView: View {
     @State private var picked: String?
 
     var body: some View {
-        if let c = Courses.from(store.runs).first(where: { $0.name == name }) {
+        if let c = Courses.from(store.summary, runs: store.runs).first(where: { $0.name == name }) {
             List {
                 Section {
                     GlanceGrid(cards: [("Best", RunText.duration(c.best)), ("Median", RunText.duration(c.median)),

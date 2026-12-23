@@ -42,6 +42,20 @@ export function courses(runs) {
 export const courseOf = (list, run) =>
   timed(run) ? list.find(c => c.start === run.start_beach && c.end === run.end_beach) ?? null : null;
 
+/** The ids of the runs that were the best on their course when ridden
+ *  (the first one on a course counts): what gets the 🏆 in the apps. */
+export function bestsWhenRidden(runs) {
+  const fastest = new Map(), out = new Set();
+  for (const r of runs.filter(timed).sort((a, b) => a.ts - b.ts)) {
+    const k = courseName(r.start_beach, r.end_beach);
+    if (r.course_sec < (fastest.get(k) ?? Infinity)) {
+      fastest.set(k, r.course_sec);
+      out.add(r.id);
+    }
+  }
+  return out;
+}
+
 /** The course page's address. */
 export const courseHref = c =>
   `course.html?${new URLSearchParams({start: c.start, end: c.end})}`;

@@ -122,11 +122,13 @@ object RiderRuns {
         val refreshing: Boolean = false,
         /** Every beach's start and finish lines, for the run map. */
         val lines: List<BeachLine> = emptyList(),
-        /** The rider's achievements, newest first (summary.json, dwp #106). */
-        val achievements: List<AchievementRun> = emptyList(),
+        /** The rider's summary.json: totals, calendar, achievements, courses (dwp #106, #155). */
+        val summary: RiderSummary = RiderSummary(),
     ) {
+        /** The rider's achievements, newest first. */
+        val achievements: List<AchievementRun> get() = summary.achievements
         /** The runs that were a best on their course when ridden (🏆). */
-        val bests: Set<String> by lazy { Courses.bests(runs) }
+        val bests: Set<String> get() = summary.courseBests
     }
 
     private val state = MutableStateFlow(State())
@@ -146,12 +148,12 @@ object RiderRuns {
                 val t = f.cached(SiteFiles.together(rider))?.let { Together.fromCsv(it.text) }
                 val b = f.cached(SiteFiles.runBuoy(rider))?.let { RunBuoys.fromCsv(it.text) }
                 val l = f.cached(SiteFiles.BEACH_LINES)?.let { BeachLines.fromJson(it.text) }
-                val a = f.cached(SiteFiles.summary(rider))?.let { Achievements.fromJson(it.text) }
+                val a = f.cached(SiteFiles.summary(rider))?.let { RiderSummary.fromJson(it.text) }
                 state.update {
                     if (it.rider != rider) it else it.copy(
                         runs = runs ?: it.runs, fetched = r?.fetched ?: it.fetched,
                         together = t ?: it.together, buoys = b ?: it.buoys, lines = l ?: it.lines,
-                        achievements = a ?: it.achievements,
+                        summary = a ?: it.summary,
                     )
                 }
             }
@@ -181,12 +183,12 @@ object RiderRuns {
                     val together = tc?.let { Together.fromCsv(it.text) }
                     val buoys = bc?.let { RunBuoys.fromCsv(it.text) }
                     val lines = lc?.let { BeachLines.fromJson(it.text) }
-                    val achievements = sc?.let { Achievements.fromJson(it.text) }
+                    val summary = sc?.let { RiderSummary.fromJson(it.text) }
                     state.update {
                         if (it.rider != rider) it else it.copy(
                             runs = runs ?: it.runs, fetched = rc?.fetched ?: it.fetched,
                             together = together ?: it.together, buoys = buoys ?: it.buoys, lines = lines ?: it.lines,
-                            achievements = achievements ?: it.achievements,
+                            summary = summary ?: it.summary,
                         )
                     }
                 }

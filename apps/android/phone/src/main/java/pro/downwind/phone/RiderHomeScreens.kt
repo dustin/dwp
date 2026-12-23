@@ -44,7 +44,7 @@ import pro.downwind.wear.feed.AchievementRun
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.HomeCell
 import pro.downwind.wear.feed.RiderHome
-import pro.downwind.wear.feed.RunSummary
+import pro.downwind.wear.feed.RiderSummary
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
@@ -79,16 +79,16 @@ internal object HomeText {
 @Composable
 private fun Label(text: String) = Text(text.uppercase(), color = Secondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
 
-/** The You page's home: nothing until the runs are cached. */
+/** The You page's home: nothing until summary.json is cached. */
 @Composable
 fun RiderHomePanel(openCalendar: () -> Unit, openAchievements: () -> Unit, openRun: (String) -> Unit) {
     val st by RiderRuns.ui.collectAsState()
-    val years = RiderHome.years(st.runs)
+    val years = RiderHome.years(st.summary)
     val latest = years.firstOrNull() ?: return
     // The year shown; 0 for all time.
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
     val year = (picked ?: latest).takeIf { it != 0 }
-    val t = RiderHome.totals(st.runs, year)
+    val t = RiderHome.totals(st.summary, year)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(10.dp)).padding(2.dp)) {
             listOf(latest to "$latest", 0 to "All time").forEach { (v, label) ->
@@ -110,11 +110,11 @@ fun RiderHomePanel(openCalendar: () -> Unit, openAchievements: () -> Unit, openR
         )
         Label("Calendar")
         Box(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).clickable { openCalendar() }.padding(10.dp)) {
-            HeatGrid(remember(st.runs) { RiderHome.recentWeeks(26, RiderHome.days(st.runs)) })
+            HeatGrid(remember(st.summary) { RiderHome.recentWeeks(26, st.summary.days) })
         }
         Label(if (year == null) "Distance by year" else "Distance by month")
         Box(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(10.dp)) {
-            DistanceBars(st.runs, year)
+            DistanceBars(st.summary, year)
         }
         val records = st.achievements.flatMap { a -> a.records.map { a to it } }.take(2)
         if (records.isNotEmpty()) {
@@ -165,13 +165,13 @@ private fun HeatGrid(weeks: List<List<HomeCell?>>, selected: String? = null, tap
 
 /** km a month in one year (this month lighter), or km a year for all time. */
 @Composable
-private fun DistanceBars(runs: List<RunSummary>, year: Int?) {
+private fun DistanceBars(summary: RiderSummary, year: Int?) {
     val now = Instant.now().atZone(FeedTime.hawaii).toLocalDate()
     val bars: List<Triple<String, Double, Boolean>> = if (year != null) {
         val letters = "JFMAMJJASOND"
-        RiderHome.monthKm(runs, year).mapIndexed { i, km -> Triple(letters[i].toString(), km, now.year == year && now.monthValue == i + 1) }
+        RiderHome.monthKm(summary, year).mapIndexed { i, km -> Triple(letters[i].toString(), km, now.year == year && now.monthValue == i + 1) }
     } else {
-        RiderHome.yearKm(runs).map { (y, km) -> Triple("$y", km, false) }
+        RiderHome.yearKm(summary).map { (y, km) -> Triple("$y", km, false) }
     }
     val top = bars.maxOfOrNull { it.second }?.takeIf { it > 0 } ?: 1.0
     Column {
@@ -198,7 +198,7 @@ private fun DistanceBars(runs: List<RunSummary>, year: Int?) {
 @Composable
 fun CalendarScreen(openRun: (String) -> Unit) {
     val st by RiderRuns.ui.collectAsState()
-    val days = remember(st.runs) { RiderHome.days(st.runs) }
+    val days = st.summary.days
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         selected?.let { day ->
@@ -223,8 +223,8 @@ fun CalendarScreen(openRun: (String) -> Unit) {
                 }
             }
         }
-        items(RiderHome.years(st.runs), key = { "year-$it" }) { y ->
-            val t = RiderHome.totals(st.runs, y)
+        items(RiderHome.years(st.summary), key = { "year-$it" }) { y ->
+            val t = RiderHome.totals(st.summary, y)
             Column(
                 Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),

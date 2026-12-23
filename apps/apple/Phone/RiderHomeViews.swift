@@ -8,7 +8,7 @@ import SwiftUI
 // RiderRuns (runs.csv and summary.json, cached), so it draws at once.
 // Android: apps/android/phone/.../RiderHome.kt.
 
-/// The You tab's home sections. Empty until the runs are cached.
+/// The You tab's home sections. Empty until summary.json is cached.
 struct RiderHomeSections: View {
     @ObservedObject private var store = RiderRuns.shared
     /// The year shown, or nil for all time.
@@ -16,10 +16,10 @@ struct RiderHomeSections: View {
     @State private var picked = false
 
     var body: some View {
-        let years = RiderHome.years(store.runs)
+        let years = RiderHome.years(store.summary)
         if let latest = years.first {
             let shown = picked ? year : latest
-            let t = RiderHome.totals(store.runs, year: shown)
+            let t = RiderHome.totals(store.summary, year: shown)
             Section {
                 Picker("Totals", selection: Binding(get: { shown ?? 0 }, set: { year = $0 == 0 ? nil : $0; picked = true })) {
                     Text(String(latest)).tag(latest)
@@ -35,12 +35,12 @@ struct RiderHomeSections: View {
             }
             Section {
                 NavigationLink { HomeCalendarView() } label: {
-                    HeatGrid(weeks: RiderHome.recentWeeks(26, days: RiderHome.days(store.runs)))
+                    HeatGrid(weeks: RiderHome.recentWeeks(26, days: store.summary.days))
                         .padding(.vertical, 4)
                 }
             } header: { Text("Calendar") }
             Section {
-                DistanceBars(runs: store.runs, year: shown)
+                DistanceBars(summary: store.summary, year: shown)
             } header: { Text(shown == nil ? "Distance by year" : "Distance by month") }
             let latestRecords = store.achievements.flatMap { a in a.records.map { (a, $0) } }.prefix(2)
             if !latestRecords.isEmpty {
@@ -127,7 +127,7 @@ struct HeatGrid: View {
 
 /// km a month in one year (this month lighter), or km a year for all time.
 struct DistanceBars: View {
-    let runs: [RunSummary]
+    let summary: RiderSummary
     let year: Int?
 
     var body: some View {
@@ -136,11 +136,11 @@ struct DistanceBars: View {
             if let year {
                 let now = Calendar.current.dateComponents(in: FeedTime.hawaii, from: Date())
                 let names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-                return RiderHome.monthKm(runs, year: year).enumerated().map { i, km in
+                return RiderHome.monthKm(summary, year: year).enumerated().map { i, km in
                     (names[i], km, now.year == year && now.month == i + 1)
                 }
             }
-            return RiderHome.yearKm(runs).map { (String($0.year), $0.km, false) }
+            return RiderHome.yearKm(summary).map { (String($0.year), $0.km, false) }
         }()
         Chart {
             ForEach(Array(bars.enumerated()), id: \.offset) { _, b in
@@ -170,7 +170,7 @@ struct HomeCalendarView: View {
     @State private var selected: String?
 
     var body: some View {
-        let days = RiderHome.days(store.runs)
+        let days = store.summary.days
         List {
             if let selected {
                 let runs = RiderHome.runs(store.runs, on: selected)
@@ -190,8 +190,8 @@ struct HomeCalendarView: View {
                     }
                 }
             }
-            ForEach(RiderHome.years(store.runs), id: \.self) { y in
-                let t = RiderHome.totals(store.runs, year: y)
+            ForEach(RiderHome.years(store.summary), id: \.self) { y in
+                let t = RiderHome.totals(store.summary, year: y)
                 Section {
                     VStack(spacing: 8) {
                         ForEach(Array(RiderHome.halves(y, days: days).enumerated()), id: \.offset) { _, half in

@@ -2,11 +2,11 @@ import Foundation
 
 // The rider home on the phone's You tab (dwp #106): totals for a year or
 // all time, a calendar of km a day, km by month (or by year), and the
-// rider's achievements. Totals, calendar and months are sums over runs.csv
-// (downwinds only, as everywhere on the site, dwp #98), Hawaii days; the
-// achievements are summary.json's (db/app-json.mjs, from the site's
-// achievements.js). Parsing and sums only, no network. The Android app has
-// the same in apps/android/shared (feed/RiderHome.kt); keep them in step.
+// rider's achievements. All of it is summary.json's (db/app-json.mjs, from
+// the site's code: downwinds only, Hawaii days), shown as it is (dwp #155):
+// the sums live only in publish. Laying out the calendar is done here.
+// The Android app has the same in apps/android/shared (feed/RiderHome.kt);
+// keep them in step.
 
 /// A year's (or every year's) downwinds added up.
 public struct HomeTotals: Sendable, Equatable {
@@ -36,6 +36,76 @@ public struct HomeCell: Sendable, Equatable {
     public var level: Int
 }
 
+/// One Hawaii year's downwinds: its totals and km a month, January first.
+public struct HomeYear: Sendable, Equatable {
+    public var totals = HomeTotals()
+    public var months = Array(repeating: 0.0, count: 12)
+}
+
+/// The rider's summary.json (db/app-json.mjs): totals, years, days,
+/// achievements and courses, as publish worked them out. Unreadable or not
+/// fetched yet: empty.
+public struct RiderSummary: Sendable {
+    public var totals = HomeTotals()
+    public var years: [Int: HomeYear] = [:]
+    public var days: [String: HomeDay] = [:]
+    /// Newest first.
+    public var achievements: [AchievementRun] = []
+    /// Most ridden first.
+    public var courses: [CourseSummary] = []
+    /// The runs that were their course's best when ridden (🏆).
+    public var courseBests: Set<String> = []
+
+    public init() {}
+
+    /// Nothing in it: not fetched yet, or unreadable.
+    public var isEmpty: Bool { totals.runs == 0 && years.isEmpty && achievements.isEmpty && courses.isEmpty }
+
+    static func num(_ v: Any?) -> Double { (v as? NSNumber)?.doubleValue ?? 0 }
+
+    static func totals(_ o: [String: Any]?) -> HomeTotals {
+        var t = HomeTotals()
+        guard let o else { return t }
+        t.runs = Int(num(o["runs"]))
+        t.km = num(o["km"])
+        t.hours = num(o["hours"])
+        t.foilKm = num(o["foil_km"])
+        t.foilHours = num(o["foil_hours"])
+        t.days = Int(num(o["days"]))
+        return t
+    }
+
+    public static func from(json: Data) -> RiderSummary {
+        var s = RiderSummary()
+        guard let o = try? JSONSerialization.jsonObject(with: json) as? [String: Any] else { return s }
+        s.totals = totals(o["totals"] as? [String: Any])
+        for (k, v) in o["years"] as? [String: Any] ?? [:] {
+            guard let y = Int(k), let yo = v as? [String: Any] else { continue }
+            let months = (yo["months"] as? [Any])?.map { num($0) }
+            s.years[y] = HomeYear(totals: totals(yo),
+                                  months: months?.count == 12 ? months! : Array(repeating: 0.0, count: 12))
+        }
+        for (k, v) in o["days"] as? [String: Any] ?? [:] {
+            guard let d = v as? [String: Any] else { continue }
+            s.days[k] = HomeDay(runs: Int(num(d["runs"])), km: num(d["km"]))
+        }
+        s.achievements = Achievements.from(json: json)
+        s.courses = (o["courses"] as? [[String: Any]] ?? []).compactMap { c -> CourseSummary? in
+            guard let start = c["start"] as? String, let end = c["end"] as? String,
+                  let ax = c["axis"] as? [String: Any] else { return nil }
+            let trend: [(id: String, sec: Double)] = (c["trend"] as? [[Any]] ?? []).compactMap { p -> (id: String, sec: Double)? in
+                guard p.count == 2, let id = p[0] as? String else { return nil }
+                return (id, num(p[1]))
+            }
+            return CourseSummary(start: start, end: end, best: num(c["best"]), median: num(c["median"]),
+                                 axis: (num(ax["lo"]), num(ax["hi"]), num(ax["step"])),
+                                 runs: c["runs"] as? [String] ?? [], trend: trend)
+        }
+        s.courseBests = Set(o["course_bests"] as? [String] ?? [])
+        return s
+    }
+}
+
 public enum RiderHome {
     /// The rider's downwinds (runs.csv's other outings are listed, not counted).
     public static func downwinds(_ runs: [RunSummary]) -> [RunSummary] { runs.filter(\.downwind) }
@@ -46,39 +116,13 @@ public enum RiderHome {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
-    /// The Hawaii year a run started in.
-    public static func year(_ d: Date) -> Int { FeedTime.hawaiiCalendar.component(.year, from: d) }
-
     /// The years with a downwind, newest first.
-    public static func years(_ runs: [RunSummary]) -> [Int] {
-        Array(Set(downwinds(runs).map { year($0.start) })).sorted(by: >)
-    }
+    public static func years(_ s: RiderSummary) -> [Int] { s.years.keys.sorted(by: >) }
 
     /// One year's totals, or every year's (nil).
-    public static func totals(_ runs: [RunSummary], year y: Int? = nil) -> HomeTotals {
-        var t = HomeTotals()
-        var days = Set<String>()
-        for r in downwinds(runs) where y == nil || year(r.start) == y {
-            t.runs += 1
-            t.km += r.distanceKm
-            t.hours += r.durationSec / 3600
-            t.foilKm += (r.distanceOnFoil ?? 0) / 1000
-            t.foilHours += (r.durationOnFoil ?? 0) / 3600
-            days.insert(day(r.start))
-        }
-        t.days = days.count
-        return t
-    }
-
-    /// Each Hawaii day's downwinds, by yyyy-MM-dd.
-    public static func days(_ runs: [RunSummary]) -> [String: HomeDay] {
-        var out: [String: HomeDay] = [:]
-        for r in downwinds(runs) {
-            let k = day(r.start)
-            out[k, default: HomeDay()].runs += 1
-            out[k, default: HomeDay()].km += r.distanceKm
-        }
-        return out
+    public static func totals(_ s: RiderSummary, year y: Int? = nil) -> HomeTotals {
+        guard let y else { return s.totals }
+        return s.years[y]?.totals ?? HomeTotals()
     }
 
     /// A day's shade: none, then up to 10 km, 18, 30 and past.
@@ -129,20 +173,13 @@ public enum RiderHome {
     }
 
     /// km a month in one Hawaii year, January first (12 of them).
-    public static func monthKm(_ runs: [RunSummary], year y: Int) -> [Double] {
-        var out = Array(repeating: 0.0, count: 12)
-        for r in downwinds(runs) where year(r.start) == y {
-            let m = FeedTime.hawaiiCalendar.component(.month, from: r.start)
-            out[m - 1] += r.distanceKm
-        }
-        return out
+    public static func monthKm(_ s: RiderSummary, year y: Int) -> [Double] {
+        s.years[y]?.months ?? Array(repeating: 0.0, count: 12)
     }
 
     /// km a year, oldest first.
-    public static func yearKm(_ runs: [RunSummary]) -> [(year: Int, km: Double)] {
-        var by: [Int: Double] = [:]
-        for r in downwinds(runs) { by[year(r.start), default: 0] += r.distanceKm }
-        return by.keys.sorted().map { ($0, by[$0] ?? 0) }
+    public static func yearKm(_ s: RiderSummary) -> [(year: Int, km: Double)] {
+        s.years.keys.sorted().map { ($0, s.years[$0]?.totals.km ?? 0) }
     }
 
     /// A day's downwinds, earliest first.

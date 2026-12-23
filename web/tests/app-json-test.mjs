@@ -43,11 +43,25 @@ fs.writeFileSync(trimsFile, JSON.stringify({ [ID]: { start_tsi: T0, end_tsi: nul
 const out = path.join(tmp, 'run.json');
 const summary = path.join(tmp, 'summary.json');
 const job = path.join(tmp, 'job.json');
+// A second rider for courses (dwp #155): eleven Maliko → Kahului Harbor
+// times, one a day, and an untimed run.
+const SECS = [3000, 2800, 2900, 2700, 3100, 2750, 2650, 2950, 2600, 2850, 2700];
+const courseRuns = path.join(tmp, 'course-runs.csv');
+fs.writeFileSync(courseRuns, ['ts,id,distance_km,duration_sec,downwind,start_beach,end_beach,course_sec',
+  ...SECS.map((s, i) => `${Date.UTC(2026, 10, i + 1, 18) / 1000},c${i},20,${s + 300},true,Maliko,Kahului Harbor,${s}`),
+  `${Date.UTC(2026, 10, 20, 18) / 1000},u0,10,1800,true,Maliko,Kanaha,`].join('\n'));
+const courseSummary = path.join(tmp, 'course-summary.json');
+// The apps' summary.json fixture (dwp #155): the apps' tests read what
+// publish makes from Fixtures/rider-runs.csv. UPDATE_FIXTURES=1 rewrites it.
+const FIXTURES = path.join(ROOT, 'apps/apple/DwpFeed/Tests/DwpFeedTests/Fixtures');
+const fixtureSummary = path.join(tmp, 'rider-summary.json');
 fs.writeFileSync(job, JSON.stringify({
   activities: acts,
   trims: trimsFile,
   riders: [{ rider: 'dustin', max_hr: 180, runs: RUNS, summary,
-             tracks: [{ id: ID, track, out }, { id: 'not-a-run', track, out: path.join(tmp, 'no.json') }] }],
+             tracks: [{ id: ID, track, out }, { id: 'not-a-run', track, out: path.join(tmp, 'no.json') }] },
+           { rider: 'walter', runs: courseRuns, summary: courseSummary },
+           { rider: 'fixture', runs: path.join(FIXTURES, 'rider-runs.csv'), summary: fixtureSummary }],
 }));
 
 // One run isn't in runs.csv: it fails alone (exit 1), and the rest are made.
@@ -96,6 +110,36 @@ assert.equal(sum.totals.runs, 2);
 assert.equal(sum.totals.km, 20.7);
 assert.deepEqual(Object.keys(sum.days).sort(), ['2024-07-01', '2026-12-15']);
 assert(Array.isArray(sum.achievements));
+assert.equal(sum.totals.days, 2);
+assert.deepEqual(Object.keys(sum.years), ['2024', '2026']);
+assert.equal(sum.years['2026'].km, 18.1);
+assert.equal(sum.years['2026'].months[11], 18.1);
+assert.equal(sum.years['2026'].months.length, 12);
+assert.deepEqual(sum.courses, []);
+
+const cs = JSON.parse(fs.readFileSync(courseSummary, 'utf8'));
+assert.equal(cs.courses.length, 1);
+const c = cs.courses[0];
+assert.equal(`${c.start} → ${c.end}`, 'Maliko → Kahului Harbor');
+assert.equal(c.best, 2600);
+assert.equal(c.median, 2800);
+assert.deepEqual(c.axis, { lo: 2400, hi: 3600, step: 600 });
+assert.deepEqual(c.runs.slice(0, 3), ['c8', 'c6', 'c3']);
+assert.equal(c.runs.length, 11);
+// The trend starts at the 8th run: the median of runs 1–8, 1–9, ...
+assert.deepEqual(c.trend.map(t => t[0]), ['c7', 'c8', 'c9', 'c10']);
+assert.equal(c.trend[0][1], 2850);
+assert.deepEqual(cs.course_bests, ['c0', 'c1', 'c3', 'c6', 'c8']);
+assert.equal(cs.years['2026'].months[10], 230);
+assert.equal(cs.totals.days, 12);
+
+// Achievements are left out: they're tested from their own JSON, and some
+// depend on the day the test runs.
+const made = { ...JSON.parse(fs.readFileSync(fixtureSummary, 'utf8')), achievements: [] };
+const committed = path.join(FIXTURES, 'rider-summary.json');
+if (process.env.UPDATE_FIXTURES) fs.writeFileSync(committed, JSON.stringify(made, null, 1) + '\n');
+assert.deepEqual(JSON.parse(fs.readFileSync(committed, 'utf8')), made,
+  'Fixtures/rider-summary.json is out of date: UPDATE_FIXTURES=1 node tests/app-json-test.mjs');
 
 fs.rmSync(tmp, { recursive: true });
 console.log('app-json: ok');

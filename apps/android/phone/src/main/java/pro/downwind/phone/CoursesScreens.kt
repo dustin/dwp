@@ -56,7 +56,7 @@ private val Best = Color(0xFFF5A524)
 @Composable
 fun CoursesPanel(open: (String) -> Unit) {
     val st by RiderRuns.ui.collectAsState()
-    val courses = Courses.from(st.runs)
+    val courses = Courses.from(st.summary, st.runs)
     if (courses.isEmpty()) return
     Column(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(14.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -81,7 +81,7 @@ fun CoursesPanel(open: (String) -> Unit) {
 @Composable
 fun CourseScreen(name: String, openRun: (String) -> Unit) {
     val st by RiderRuns.ui.collectAsState()
-    val c = Courses.from(st.runs).firstOrNull { it.name == name }
+    val c = Courses.from(st.summary, st.runs).firstOrNull { it.name == name }
     if (c == null) {
         Text("No course times.", color = Secondary, modifier = Modifier.padding(24.dp))
         return

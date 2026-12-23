@@ -4,35 +4,32 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class CoursesTest {
-    private fun run(id: String, start: Double, from: String, to: String, course: Double?) =
-        RunList.fromCsv("id,ts,start_beach,end_beach,course_sec\n$id,$start,$from,$to,${course ?: ""}\n")[0]
+    // summary.json as publish makes it (see RiderHomeTest).
+    private fun fixture(name: String) = javaClass.classLoader!!.getResource(name)!!.readText()
+    private val summary = RiderSummary.fromJson(fixture("rider-summary.json"))
+    private val runs = RunList.fromCsv(fixture("rider-runs.csv"))
 
     @Test
     fun coursesAndBests() {
-        val runs = listOf(
-            run("a", 100.0, "Maliko", "Kahului Harbor", 2700.0),
-            run("b", 200.0, "Maliko", "Kahului Harbor", 2900.0),
-            run("c", 300.0, "Maliko", "Kahului Harbor", 2400.0),
-            run("d", 400.0, "Ulua", "Sugar Beach", 1500.0),
-            run("e", 500.0, "Maliko", "Kanaha", null),
-        )
-        val cs = Courses.from(runs)
-        assertEquals(listOf("Maliko → Kahului Harbor", "Ulua → Sugar Beach"), cs.map { it.name })
-        assertEquals(listOf("c", "a", "b"), cs[0].runs.map { it.id })
-        assertEquals(2400.0, cs[0].best, 0.0)
-        assertEquals(2700.0, cs[0].median, 0.0)
-        assertEquals(setOf("a", "c", "d"), Courses.bests(runs))
+        val cs = Courses.from(summary, runs)
+        assertEquals(listOf("A → B", "Maliko → Kahului Harbor", "Ulua → Sugar Beach"), cs.map { it.name })
+        assertEquals(listOf("m3", "m1", "m2"), cs[1].runs.map { it.id })
+        assertEquals(2400.0, cs[1].best, 0.0)
+        assertEquals(2700.0, cs[1].median, 0.0)
+        assertEquals(setOf("t1", "m1", "m3", "u1"), summary.courseBests)
+        // A course whose runs aren't in runs.csv (yet) isn't shown.
+        assertEquals(listOf("A → B"), Courses.from(summary, runs.filter { it.id.startsWith("t") }).map { it.name })
     }
 
     @Test
     fun graphAxisAndTrend() {
-        val c = Courses.from(listOf(2092.0, 2674.0, 9000.0).mapIndexed { i, s -> run("r$i", i.toDouble(), "Maliko", "Kahului Harbor", s) })[0]
-        assertEquals(Course.Axis(1800.0, 3600.0, 600.0), c.axis)
-        assertEquals(0, c.rollingMedian.size)
-        val t = Courses.from((1..10).map { run("t$it", it.toDouble(), "A", "B", it * 100.0) })[0]
+        val cs = Courses.from(summary, runs)
+        assertEquals(Course.Axis(2400.0, 3000.0, 600.0), cs[1].axis)
+        assertEquals(0, cs[1].rollingMedian.size)
+        val t = cs[0]
         assertEquals(listOf("t8", "t9", "t10"), t.rollingMedian.map { it.first.id })
         assertEquals(listOf(450.0, 500.0, 550.0), t.rollingMedian.map { it.second })
-        assertEquals(60.0, t.axis.step, 0.0)
+        assertEquals(Course.Axis(60.0, 1080.0, 60.0), t.axis)
     }
 
     @Test
