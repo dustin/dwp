@@ -67,7 +67,7 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
 
 ```js
 // The Edit menu (dwp #112), for the run's rider signed in on this browser
-// (signin.md): equipment (#97), trim and top speed. Its panels open below
+// (signin.md): equipment (#97), trim, top speed and split / join (#148). Its panels open below
 // the header; a change is on its way until the next publish shows it.
 const editMenu = html`<details class="dwp-edit"><summary>Edit ▾</summary><div class="dwp-edit-items"></div></details>`;
 const editBox = display(html`<div></div>`);
@@ -75,7 +75,7 @@ const editBox = display(html`<div></div>`);
 
 ```js
 import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, flush} from "./components/sign-in.js";
-import {trimPanel, topSpeedPanel} from "./components/run-edit.js";
+import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
 {
   const key = await deviceKey();
   const kinds = (await fetchActivities()).find(a => a.slug === runMeta.activity)?.kinds ?? [];
@@ -83,7 +83,7 @@ import {trimPanel, topSpeedPanel} from "./components/run-edit.js";
   const runJson = runMeta.has_track ? fetchRunJson(runMeta) : Promise.resolve(null);
   let account = key ? lastAccount() : null;
   let gear = null;
-  let open = null; // gear | trim | speed
+  let open = null; // gear | trim | speed | split
   let shown = null; // the open panel, for its dispose
   let note = "";
   const back = `run.html?id=${runMeta.id}`;
@@ -123,6 +123,13 @@ import {trimPanel, topSpeedPanel} from "./components/run-edit.js";
   };
 
   const close = () => { open = null; draw(); };
+  // The rider's runs that end right where this one starts and start right
+  // where it ends: a split's two parts, which a join puts back together
+  // (the bot checks it to the second: run_edits.split_off).
+  const endOf = r => +r.ts / 1000 + (r.duration_sec ?? 0);
+  const touching = (a, b) => a.has_track && b.has_track && Math.abs(+b.ts / 1000 - endOf(a)) <= 90;
+  const prevRun = allRuns.find(r => r.id !== runMeta.id && touching(r, runMeta)) ?? null;
+  const nextRun = allRuns.find(r => r.id !== runMeta.id && touching(runMeta, r)) ?? null;
   const ask = (what, fields) => {
     note = saved;
     open = null;
@@ -146,6 +153,20 @@ import {trimPanel, topSpeedPanel} from "./components/run-edit.js";
         restore: () => ask("glitch", {action: "restore"}),
         cancel: close,
       }})},
+    split: {title: "Split / join", make: async () => splitPanel({
+      meta: runMeta, recorded: runCsv, prev: prevRun, next: nextRun, pending: pendingEdits(runMeta.id).split,
+      on: {
+        split: at => ask("split", {action: "split", at: Math.round(at)}),
+        // A join is asked of the first part; this page may be the second.
+        join: first => {
+          note = first === runMeta.id ? saved
+            : html`<span>Saved. Once it's published, the joined run is <a href="run.html?id=${first}">the first part</a>; this one goes away.</span>`;
+          open = null;
+          editRun(first, "split", {action: "join"}, refused).then(draw);
+          draw();
+        },
+        cancel: close,
+      }})},
   };
 
   const item = (label, what, hint) => html`<a href="#" onclick=${e => {
@@ -166,6 +187,7 @@ import {trimPanel, topSpeedPanel} from "./components/run-edit.js";
       ...(runMeta.has_track ? [
         item("Trim…", "trim", onItsWay("trim")),
         item("Top speed…", "speed", onItsWay("glitch") || (runMeta.max_speed_kmh ? fmt.speed(runMeta.max_speed_kmh) : "")),
+        item("Split / join…", "split", onItsWay("split") || (prevRun || nextRun ? "can join" : "")),
       ] : []),
     ] : [html`<a href=${signInHref}>${key && account?.status === "pending" ? "Finish signing in" : "Sign in"} to edit</a>`]));
     const n = ++drawn;
@@ -316,6 +338,9 @@ function formatIndividualSwells(ts) {
 .dwp-edit-buttons button { font: inherit; font-size: 0.85rem; padding: 3px 10px; border-radius: 5px; cursor: pointer;
   border: 1px solid var(--theme-foreground-faint); background: none; color: inherit; }
 .dwp-edit-buttons button:disabled { opacity: 0.5; cursor: default; }
+.dwp-edit-inline { font: inherit; font-size: 0.85rem; padding: 2px 9px; margin-left: 4px; border-radius: 5px; cursor: pointer;
+  border: 1px solid var(--theme-foreground-faint); background: none; color: inherit; }
+.dwp-edit-inline:disabled { opacity: 0.5; cursor: default; }
 .dwp-edit-buttons .dwp-edit-primary { background: var(--theme-foreground-focus); border-color: var(--theme-foreground-focus); color: #fff; }
 .dwp-edit-buttons .dwp-edit-quiet { color: var(--theme-foreground-muted); }
 /* Hold the map's space while the track loads, so the page doesn't jump when

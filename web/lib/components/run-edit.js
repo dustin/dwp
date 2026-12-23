@@ -1,6 +1,7 @@
 // The run page's Edit panels (dwp #112), for the run's rider signed in on
 // this browser (sign-in.js): Trim, on a map and a speed strip of the whole
-// recording, and Top speed, to drop a glitch or put dropped readings back.
+// recording, Top speed, to drop a glitch or put dropped readings back, and
+// Split / join, to cut a run in two or put a split run back together (#148).
 // Each panel only draws and calls back; run.md sends the change.
 
 import * as d3 from 'npm:d3';
@@ -287,5 +288,202 @@ export function topSpeedPanel({ meta, recorded, dropped, pending, on }) {
   const resize = new ResizeObserver(draw);
   resize.observe(strip.node());
   el.dispose = () => resize.disconnect();
+  return el;
+}
+
+// --- Split / join (dwp #148) ---------------------------------------------
+
+const SECOND_COLOR = '#e8743b';
+// How far inside the kept part a split must be, as the bot has it
+// (run_edits.app_split).
+const SPLIT_MARGIN_S = 60;
+// Below this a rider is stopped (changing gear, say): the default split is
+// in the middle of the longest such stretch.
+const STOPPED_KPH = 4;
+
+function scissors() {
+  return html`<div style="width: 26px; height: 26px; border-radius: 50%; background: #fff; color: #222;
+    display: flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1;
+    box-shadow: 0 1px 4px #0008; cursor: grab">✂</div>`;
+}
+
+// Where to split by default: the middle of the longest stop within [a, b]
+// (indexes into pts), else the middle of the run.
+function likelySplit(pts, a, b) {
+  let best = null;
+  let from = null;
+  for (let i = a; i <= b + 1; i++) {
+    const slow = i <= b && pts[i].speed != null && pts[i].speed < STOPPED_KPH;
+    if (slow && from == null) from = i;
+    if (!slow && from != null) {
+      const len = pts[i - 1].tsi - pts[from].tsi;
+      if (!best || len > best.len) best = { len, at: Math.round((from + i - 1) / 2) };
+      from = null;
+    }
+  }
+  return best && best.len >= 10 ? best.at : Math.round((a + b) / 2);
+}
+
+// meta: the run's runs.csv row; recorded: its data.csv points without
+// synthesized ones (the part its trim keeps); prev, next: the rider's run
+// that ends right where this one starts, and the one that starts right
+// where it ends (runs.csv rows, or null), which a join puts back together;
+// pending: a split or join asked for and not yet published ({action, at?}).
+// on.split(tsi), on.join(firstId), on.cancel().
+export function splitPanel({ meta, recorded, prev, next, pending, on }) {
+  const pts = recorded.filter(d => d.lat != null && d.lon != null && d.tsi != null);
+  const when = t => fmt.time(new Date(t * 1000));
+  const joinText = r => `${fmt.time(r.ts)} from ${r.start_beach} to ${r.end_beach}`;
+  const joins = html`<div>
+    ${prev ? html`<p style="font-size: 0.9rem; margin: 10px 0 0">This run starts right where your run at ${joinText(prev)} ends.
+      <button class="dwp-edit-inline" disabled=${pending?.action === 'join'} onclick=${() => on.join(prev.id)}>Join it to that one</button></p>` : ''}
+    ${next ? html`<p style="font-size: 0.9rem; margin: 10px 0 0">Your run at ${joinText(next)} starts right where this one ends.
+      <button class="dwp-edit-inline" disabled=${pending?.action === 'join'} onclick=${() => on.join(meta.id)}>Join that one on</button></p>` : ''}
+    ${pending?.action === 'join' ? html`<p class="muted" style="font-size: 0.85rem; margin: 6px 0 0">Joining; the runs show it once published.</p>` : ''}
+  </div>`;
+
+  const first = pts.findIndex(d => d.tsi >= pts[0].tsi + SPLIT_MARGIN_S);
+  const last = pts.findLastIndex(d => d.tsi <= pts.at(-1).tsi - SPLIT_MARGIN_S);
+  if (pts.length < 2 || first < 0 || last < first) {
+    return html`<div><p class="muted">This run is too short to split.</p>${joins}
+      <div class="dwp-edit-buttons"><button class="dwp-edit-quiet" onclick=${() => on.cancel()}>Cancel</button></div></div>`;
+  }
+  let at = pending?.action === 'split' ? nearestTime(pts, pending.at) : likelySplit(pts, first, last);
+  at = Math.max(first, Math.min(last, at));
+  const t0 = pts[0].tsi;
+  const t1 = pts.at(-1).tsi;
+
+  const mapEl = html`<div style="height: 340px; border-radius: 6px; overflow: hidden"></div>`;
+  const strip = d3.create('svg').attr('height', 90).style('display', 'block').style('width', '100%')
+    .style('margin-top', '6px').style('touch-action', 'none');
+  const firstLabel = html`<span></span>`;
+  const secondLabel = html`<span></span>`;
+  const save = html`<button class="dwp-edit-primary">Split here</button>`;
+  const el = html`<div>
+    ${mapEl}${strip.node()}
+    <div style="display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; font-size: 0.85rem; margin-top: 4px">
+      ${firstLabel}${secondLabel}
+    </div>
+    <p class="muted" style="font-size: 0.8rem; margin: 4px 0 0">Drag the ✂ along the track on the map, or the handle under it.
+      Each part becomes a run of its own, with this run's equipment; set either one's afterwards.</p>
+    <div class="dwp-edit-buttons">
+      ${save}
+      <button class="dwp-edit-quiet" onclick=${() => on.cancel()}>Cancel</button>
+    </div>
+    ${joins}
+  </div>`;
+  save.onclick = () => on.split(pts[at].tsi);
+
+  const part = (a, b) => {
+    const m = d3.sum(d3.pairs(pts.slice(a, b + 1)), ([p, q]) => metres(p, q));
+    return html`<b>${fmt.clock(new Date(pts[a].tsi * 1000))}–${fmt.clock(new Date(pts[b].tsi * 1000))}</b>
+      <span class="muted">(${fmt.seconds(pts[b].tsi - pts[a].tsi)}, ${(m / 1000).toFixed(2)} km)</span>`;
+  };
+  function labels() {
+    firstLabel.replaceChildren(html`<span style="color: ${KEPT_COLOR}">●</span> First part ${part(0, at - 1)}`);
+    secondLabel.replaceChildren(html`<span style="color: ${SECOND_COLOR}">●</span> Second part ${part(at, pts.length - 1)}`);
+    save.disabled = pending?.action === 'split' && Math.round(pending.at) === Math.round(pts[at].tsi);
+    save.textContent = `Split at ${when(pts[at].tsi)}`;
+  }
+
+  // --- The speed strip ---------------------------------------------------
+  const H = 90;
+  const x = d3.scaleLinear().domain([t0, t1]);
+  const y = d3.scaleLinear().domain([0, Math.max(10, d3.max(pts, d => d.speed) ?? 10)]).range([H - 16, 4]).nice();
+  const line = d3.line().x(d => x(d.tsi)).y(d => y(d.speed ?? 0));
+  const paths = strip.append('g').attr('fill', 'none');
+  const axis = strip.append('g').attr('transform', `translate(0,${H - 14})`);
+  const handle = strip.append('g').style('cursor', 'ew-resize');
+  handle.append('line').attr('y1', 2).attr('y2', H - 16).attr('stroke', '#888').attr('stroke-width', 2);
+  handle.append('rect').attr('x', -6).attr('y', (H - 16) / 2 - 12).attr('width', 12).attr('height', 24)
+    .attr('rx', 3).attr('fill', '#fff').attr('stroke', '#222');
+  handle.append('rect').attr('x', -12).attr('y', 0).attr('width', 24).attr('height', H - 14).attr('fill', 'transparent');
+  handle.call(d3.drag().on('drag', event => move(nearestTime(pts, x.invert(event.x)))));
+  function drawStrip() {
+    const w = strip.node().getBoundingClientRect().width || 600;
+    x.range([6, w - 6]);
+    strip.attr('viewBox', `0 0 ${w} ${H}`);
+    paths.selectAll('path').data([[pts.slice(0, at + 1), KEPT_COLOR], [pts.slice(at), SECOND_COLOR]])
+      .join('path').attr('d', d => line(d[0])).attr('stroke', d => d[1]).attr('stroke-width', 1.5);
+    axis.call(d3.axisBottom(x).ticks(Math.max(2, Math.floor(w / 110)))
+      .tickFormat(t => fmt.clock(new Date(t * 1000))).tickSizeOuter(0))
+      .call(g => g.select('.domain').remove());
+    handle.attr('transform', `translate(${x(pts[at].tsi)},0)`);
+  }
+
+  // --- The map -----------------------------------------------------------
+  let map = null;
+  let marker = null;
+  const features = () => ({
+    type: 'FeatureCollection',
+    features: [[pts.slice(0, at + 1), KEPT_COLOR], [pts.slice(at), SECOND_COLOR]]
+      .filter(([p]) => p.length > 1)
+      .map(([p, color]) => ({ type: 'Feature', properties: { color },
+        geometry: { type: 'LineString', coordinates: p.map(d => [d.lon, d.lat]) } })),
+  });
+  // The point nearest the marker where a split may go.
+  function snap({ lng, lat }) {
+    const k = Math.cos((lat * Math.PI) / 180);
+    let best = at;
+    let bestD = Infinity;
+    for (let i = first; i <= last; i++) {
+      const dd = ((pts[i].lon - lng) * k) ** 2 + (pts[i].lat - lat) ** 2;
+      if (dd < bestD) {
+        bestD = dd;
+        best = i;
+      }
+    }
+    return best;
+  }
+  function startMap() {
+    setAccessToken();
+    map = new mapboxgl.Map({
+      container: mapEl,
+      style: mapStyle(),
+      bounds: pointBounds(pts),
+      fitBoundsOptions: { padding: 30 },
+      attributionControl: false,
+      pitchWithRotate: false,
+      dragRotate: false,
+    });
+    map.addControl(new mapboxgl.AttributionControl({ compact: true }), 'bottom-left');
+    map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
+    whenStyleReady(map, () => {
+      map.addSource('split', { type: 'geojson', data: features(), tolerance: 0.2 });
+      const layout = { 'line-cap': 'round', 'line-join': 'round' };
+      map.addLayer({ id: 'split-casing', type: 'line', source: 'split', layout,
+        paint: { 'line-color': '#000', 'line-opacity': 0.35, 'line-width': 7 } });
+      map.addLayer({ id: 'split-parts', type: 'line', source: 'split', layout,
+        paint: { 'line-color': ['get', 'color'], 'line-width': 4 } });
+    });
+    marker = new mapboxgl.Marker({ element: scissors(), draggable: true });
+    marker.on('drag', () => move(snap(marker.getLngLat()), { keepMarker: true }));
+    marker.on('dragend', () => drawMap());
+    marker.setLngLat([pts[at].lon, pts[at].lat]).addTo(map);
+  }
+  function drawMap() {
+    map?.getSource('split')?.setData(features());
+    marker?.setLngLat([pts[at].lon, pts[at].lat]);
+  }
+
+  function move(i, { keepMarker = false } = {}) {
+    at = Math.max(first, Math.min(last, i));
+    labels();
+    drawStrip();
+    if (keepMarker) map?.getSource('split')?.setData(features());
+    else drawMap();
+  }
+
+  labels();
+  requestAnimationFrame(() => {
+    drawStrip();
+    startMap();
+  });
+  const resize = new ResizeObserver(() => drawStrip());
+  resize.observe(strip.node());
+  el.dispose = () => {
+    resize.disconnect();
+    map?.remove();
+  };
   return el;
 }

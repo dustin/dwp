@@ -244,9 +244,9 @@ export function pendingEdits(run) {
   return out;
 }
 
-const ROUTES = { trim: '/app/trim', glitch: '/app/glitch' };
+const ROUTES = { trim: '/app/trim', glitch: '/app/glitch', split: '/app/split' };
 
-// Ask for an edit of run (what: trim or glitch; fields as its route takes
+// Ask for an edit of run (what: trim, glitch or split; fields as its route takes
 // them, e.g. {action: 'set', start, end}). Shown at once as on its way;
 // the bot does it and the site shows it once published.
 export function editRun(run, what, fields, onRefused) {
