@@ -99,6 +99,10 @@ sealed interface Screen {
     /** You → the calendar and the achievements (dwp #106). */
     data object Calendar : Screen
     data object Achievements : Screen
+    /** You → Equipment, a foil's or board's page, and the gear list to edit (dwp #107). */
+    data object Equipment : Screen
+    data class GearItem(val name: String, val kind: pro.downwind.wear.feed.GearKind, val activity: String) : Screen
+    data class GearList(val kind: pro.downwind.wear.feed.GearKind) : Screen
     /** You → Link a browser (dwp #97). */
     data class LinkBrowser(val rider: String) : Screen
     /** A rider's live session and its map full screen (dwp #104). */
@@ -262,6 +266,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                             linkBrowser = { stack.add(Screen.LinkBrowser(it)) },
                             openRun = { stack.add(Screen.Run(it)) }, openCalendar = { stack.add(Screen.Calendar) },
                             openAchievements = { stack.add(Screen.Achievements) },
+                            openEquipment = { stack.add(Screen.Equipment) },
                         )
                     }
                     is Screen.Detail -> Framed("Upload", back) {
@@ -293,6 +298,11 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     is Screen.Course -> Framed(top.name, back) { CourseScreen(top.name) { stack.add(Screen.Run(it)) } }
                     Screen.Calendar -> Framed("Calendar", back) { CalendarScreen { stack.add(Screen.Run(it)) } }
                     Screen.Achievements -> Framed("Achievements", back) { AchievementsScreen { stack.add(Screen.Run(it)) } }
+                    Screen.Equipment -> Framed("Equipment", back) {
+                        EquipmentScreen({ n, k, a -> stack.add(Screen.GearItem(n, k, a)) }) { stack.add(Screen.GearList(it)) }
+                    }
+                    is Screen.GearItem -> Framed(top.name, back) { GearItemScreen(top.name, top.kind, top.activity) { stack.add(Screen.Run(it)) } }
+                    is Screen.GearList -> Framed("Your gear", back) { GearListScreen(top.kind) }
                     Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
                     is Screen.LinkBrowser -> Framed("Link a browser", back) { LinkBrowserScreen(top.rider) }
                     Screen.RiderColors -> Framed("Rider colors", back) { RiderColorsScreen() }
@@ -348,6 +358,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
                     linkBrowser = { open(Screen.LinkBrowser(it)) },
                     openRun = { open(Screen.Run(it)) }, openCalendar = { open(Screen.Calendar) },
                     openAchievements = { open(Screen.Achievements) },
+                    openEquipment = { open(Screen.Equipment) },
                 )
             }
         }

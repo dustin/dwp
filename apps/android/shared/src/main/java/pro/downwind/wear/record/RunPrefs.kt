@@ -60,6 +60,9 @@ object RunPrefs {
     private var fetched = 0L
     private var fetchedFor: String? = null
 
+    /** The fetched gear list with the phone's own changes on top, until gear.csv has them (dwp #107). */
+    var shownGear: (GearList) -> GearList = { it }
+
     /** Called after the gear or the screen changes (the phone app sends them to the watch). */
     var onChange: (() -> Unit)? = null
 
@@ -174,7 +177,7 @@ object RunPrefs {
                 ?.let { takeActivities(Activity.fromCsv(it.body)) }
             val r = Net.get("${BASE}rider=$rider/gear.csv", 10_000)?.takeIf { it.status == 200 }
             val list = r?.let { GearList.fromCsv(it.body) }
-            if (list != null && !list.isEmpty()) takeGearList(list)
+            if (list != null && !list.isEmpty()) takeGearList(shownGear(list))
         }
     }
 

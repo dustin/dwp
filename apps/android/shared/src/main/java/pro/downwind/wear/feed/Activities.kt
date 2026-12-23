@@ -87,6 +87,9 @@ data class GearItem(
     val activities: List<String> = emptyList(),
     /** The activities it's for (gear.csv's "for", the bot's !gearfor, dwp #117): the pickers offer it only for these. Empty: every activity. */
     val only: List<String> = emptyList(),
+    /** How many runs took it, and the latest one's start (epoch seconds), from gear.csv. */
+    val runs: Int = 0,
+    val last: Double? = null,
 ) {
     /** Whether the pickers offer it for activity. */
     fun isFor(activity: String) = only.isEmpty() || activity in only
@@ -119,6 +122,8 @@ data class GearList(val items: List<GearItem> = emptyList()) {
             val r = head.indexOf("retired")
             val a = head.indexOf("activities")
             val f = head.indexOf("for")
+            val nr = head.indexOf("runs")
+            val lt = head.indexOf("last_ts")
             fun cell(row: List<String>, i: Int): String = if (i in row.indices) row[i].trim() else ""
             return GearList(rows.drop(1).mapNotNull { row ->
                 val kind = cell(row, k).lowercase()
@@ -128,7 +133,8 @@ data class GearList(val items: List<GearItem> = emptyList()) {
                 }
                 GearItem(kind, name, cell(row, r).lowercase() == "true",
                     cell(row, a).split(",").map { it.trim() }.filter { it.isNotEmpty() },
-                    cell(row, f).split(",").map { it.trim() }.filter { it.isNotEmpty() })
+                    cell(row, f).split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                    cell(row, nr).toDoubleOrNull()?.toInt() ?: 0, cell(row, lt).toDoubleOrNull())
             })
         }
 
