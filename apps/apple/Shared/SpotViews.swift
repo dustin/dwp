@@ -36,36 +36,63 @@ struct StatusLine: View {
 }
 
 /// Surf alerts in force, one line each: red for a warning, orange for an
-/// advisory. Tap a line for the NWS details (what to expect), tap again to
-/// fold them away.
+/// advisory. Tap a line for the original NWS text in a sheet.
 struct AlertLines: View {
     let alerts: [SurfAlert]
     let now: Date
-    @State private var open: Set<String> = []
+    @State private var shown: SurfAlert?
 
     var body: some View {
         if !alerts.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(alerts) { a in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(a.line(now: now) + (a.what == nil ? "" : open.contains(a.id) ? " ▴" : " ▾"))
+                    Button {
+                        if a.details != nil { shown = a }
+                    } label: {
+                        Text(a.line(now: now) + (a.details == nil ? "" : " ›"))
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(a.warning == true ? .red : .orange)
+                            .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
-                        if open.contains(a.id), let what = a.what {
-                            Text(what)
-                                .font(.footnote)
-                                .foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard a.what != nil else { return }
-                        if open.contains(a.id) { open.remove(a.id) } else { open.insert(a.id) }
-                    }
+                    .buttonStyle(.plain)
                 }
             }
+            .sheet(item: $shown) { a in AlertSheet(alert: a, now: now) }
+        }
+    }
+}
+
+/// The original NWS text of a surf alert.
+struct AlertSheet: View {
+    let alert: SurfAlert
+    let now: Date
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("⚠ " + alert.event)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(alert.warning == true ? .red : .orange)
+                    Text(alert.line(now: now).replacingOccurrences(of: "⚠ " + alert.event + " · ", with: "") + "\n" + alert.issued)
+                        .font(.footnote).foregroundStyle(.secondary)
+                    ForEach(Array((alert.details ?? "").components(separatedBy: "\n\n").enumerated()), id: \.offset) { _, p in
+                        Text(p).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    }
+                    #if !os(watchOS)
+                    if let u = alert.url, let url = URL(string: u) {
+                        Link("NWS Honolulu", destination: url).font(.footnote).padding(.top, 4)
+                    }
+                    #endif
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding()
+            }
+            #if !os(watchOS)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            #endif
         }
     }
 }

@@ -68,11 +68,25 @@ data class SurfAlert(
     val warning: Boolean? = null,
     val headline: String? = null,
     val what: String? = null,
+    /** The full NWS text, paragraphs split by blank lines (null in older feeds). */
+    val description: String? = null,
     val shores: List<String>? = null,
+    /** When NWS issued it, HST ISO (null in older feeds). */
+    val sent: String? = null,
     /** HST ISO, or null when open-ended. */
     val ends: String? = null,
     val url: String? = null,
 ) {
+    /** "Issued 12-23 03:04 · NWS Honolulu", for the details popup. */
+    fun issued(): String {
+        val s = sent ?: return "NWS Honolulu"
+        val d = FeedTime.instant(s) ?: return "NWS Honolulu"
+        return "Issued " + RunClock.day(d).drop(5) + " " + FeedTime.clock(s) + " · NWS Honolulu"
+    }
+
+    /** The full text when the feed has it, else the WHAT paragraph. */
+    fun details(): String? = description ?: what
+
     /**
      * "⚠ High Surf Advisory · north facing shores · until 18:00" (the date
      * too when it ends another day: "until 12-04 06:00").

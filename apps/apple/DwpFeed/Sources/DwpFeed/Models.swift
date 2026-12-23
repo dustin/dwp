@@ -74,10 +74,23 @@ public struct SurfAlert: Codable, Sendable, Hashable, Identifiable {
     public var warning: Bool?
     public var headline: String?
     public var what: String?
+    /// The full NWS text, paragraphs split by blank lines (nil in older feeds).
+    public var description: String?
     public var shores: [String]?
+    /// When NWS issued it, HST ISO (nil in older feeds).
+    public var sent: String?
     /// HST ISO, or nil when open-ended.
     public var ends: String?
     public var url: String?
+
+    /// The full text when the feed has it, else the WHAT paragraph.
+    public var details: String? { description ?? what }
+
+    /// "Issued 12-23 03:04 · NWS Honolulu", for the details sheet.
+    public var issued: String {
+        guard let s = sent, let d = FeedTime.date(s) else { return "NWS Honolulu" }
+        return "Issued " + String(RunClock.day(d).dropFirst(5)) + " " + FeedTime.clock(s) + " · NWS Honolulu"
+    }
 
     /// Shores too: NWS often issues one advisory per shore set with the
     /// same end, and SwiftUI repeats the first row for duplicate ids.

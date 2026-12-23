@@ -34,6 +34,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import pro.downwind.wear.feed.BuoysFeed
 import pro.downwind.wear.feed.Compass
 import pro.downwind.wear.feed.FeedTime
@@ -106,26 +112,37 @@ fun StatusLine(status: FetchStatus) {
     }
 }
 
-/** Surf alerts in force, one line each: red for a warning, orange for an advisory. */
+/** Surf alerts in force, one line each: red for a warning, orange for an advisory. Tap one for the original NWS text. */
 @Composable
 fun AlertLines(alerts: List<SurfAlert>, now: Instant) {
     if (alerts.isEmpty()) return
-    // Tap a line for the NWS details (what to expect), tap again to fold them.
-    var open by remember { mutableStateOf(setOf<String>()) }
+    var shown by remember { mutableStateOf<SurfAlert?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         alerts.forEach { a ->
-            val key = a.key()
-            val shown = key in open
-            Column(
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = if (a.what == null) Modifier else Modifier.clickable { open = if (shown) open - key else open + key },
-            ) {
-                T(a.line(now) + (if (a.what == null) "" else if (shown) " ▴" else " ▾"), Small,
-                    if (a.warning == true) BadColor else Color(0xFFF59E0B), bold = true)
-                if (shown) a.what?.let { T(it, Small, Color(0xFFB0B0B0)) }
-            }
+            val color = if (a.warning == true) BadColor else Color(0xFFF59E0B)
+            T(a.line(now) + (if (a.details() == null) "" else " ›"), Small, color, bold = true,
+                modifier = if (a.details() == null) Modifier else Modifier.clickable { shown = a })
         }
     }
+    shown?.let { a -> AlertDialogFor(a, now) { shown = null } }
+}
+
+/** The original NWS text of a surf alert, scrolling. */
+@Composable
+private fun AlertDialogFor(a: SurfAlert, now: Instant, onDismiss: () -> Unit) {
+    val uri = LocalUriHandler.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("⚠ ${a.event}", color = if (a.warning == true) BadColor else Color(0xFFF59E0B), fontWeight = FontWeight.Bold) },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(a.line(now).removePrefix("⚠ ${a.event} · ") + "\n" + a.issued(), fontSize = 13.sp, color = Secondary)
+                (a.details() ?: "").split("\n\n").forEach { Text(it, fontSize = 15.sp) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+        dismissButton = { a.url?.let { u -> TextButton(onClick = { uri.openUri(u) }) { Text("NWS Honolulu") } } },
+    )
 }
 
 /** A spot's sections as list items, under the pick card and the spot picker. */

@@ -111,7 +111,7 @@ fun StatusLine(status: FetchStatus) {
 @Composable
 fun AlertLines(alerts: List<SurfAlert>, now: Instant) {
     if (alerts.isEmpty()) return
-    // Tap a line for the NWS details (what to expect), tap again to fold them.
+    // Tap a line for the original NWS text, tap again to fold it.
     var open by remember { mutableStateOf(setOf<String>()) }
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         alerts.forEach { a ->
@@ -120,15 +120,15 @@ fun AlertLines(alerts: List<SurfAlert>, now: Instant) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
-                modifier = if (a.what == null) Modifier else Modifier.clickable { open = if (shown) open - key else open + key },
+                modifier = if (a.details() == null) Modifier else Modifier.clickable { open = if (shown) open - key else open + key },
             ) {
                 Text(
-                    a.line(now) + (if (a.what == null) "" else if (shown) " ▴" else " ▾"),
+                    a.line(now) + (if (a.details() == null) "" else if (shown) " ▴" else " ▾"),
                     fontSize = 12.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
                     color = if (a.warning == true) BadColor else Color(0xFFF59E0B),
                 )
-                if (shown) a.what?.let {
-                    Text(it, fontSize = 12.sp, textAlign = TextAlign.Center, color = Color(0xFFB0B0B0))
+                if (shown) a.details()?.split("\n\n")?.forEach {
+                    Text(it, fontSize = 12.sp, textAlign = TextAlign.Start, color = Color(0xFFB0B0B0))
                 }
             }
         }

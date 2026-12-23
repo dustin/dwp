@@ -536,10 +536,23 @@ def pick(forecasts, now, alerts=None):
     return obj
 
 
+def unwrap(text):
+    """NWS text with its hard line wraps joined, paragraphs kept."""
+    if not text:
+        return text
+    return "\n\n".join(" ".join(p.split("\n")).strip() for p in text.split("\n\n") if p.strip())
+
+
 def surf_alerts(alerts, spot, now):
     """The NWS High Surf Advisories / Warnings in force for a spot, from
     live/alerts.json (live/surf-alerts): [{event, warning, headline, what,
-    shores, ends, url}], ends as an HST time or null."""
+    description, shores, sent, ends, url}], sent and ends as HST times or
+    null, description the full NWS text unwrapped into paragraphs."""
+    def stamp(s):
+        try:
+            return hst(datetime.fromisoformat(s).timestamp()) if s else None
+        except ValueError:
+            return None
     out = []
     for a in alerts or []:
         try:
@@ -549,8 +562,10 @@ def surf_alerts(alerts, spot, now):
         if spot not in (a.get("spots") or []) or (ends is not None and ends <= now):
             continue
         out.append({"event": a.get("event"), "warning": "warning" in (a.get("event") or "").lower(),
-                    "headline": a.get("headline"), "what": a.get("what"), "shores": a.get("shores") or [],
-                    "ends": hst(ends) if ends is not None else None, "url": a.get("url")})
+                    "headline": a.get("headline"), "what": a.get("what"),
+                    "description": unwrap(a.get("description")), "shores": a.get("shores") or [],
+                    "sent": stamp(a.get("sent")), "ends": hst(ends) if ends is not None else None,
+                    "url": a.get("url")})
     return out
 
 
