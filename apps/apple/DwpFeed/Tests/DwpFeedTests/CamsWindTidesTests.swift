@@ -19,7 +19,7 @@ final class CamsWindTidesTests: XCTestCase {
     }
 
     func testWindQualityClasses() throws {
-        let json = #"{"classes": {"good": {"color": "#3ca951"}}, "stations": {"kihei": {"floor": 12, "ranges": [{"from": 328, "to": 347, "class": "magic"}, {"from": 348, "to": 12, "class": "good"}]}}}"#
+        let json = ##"{"classes": {"good": {"color": "#3ca951"}}, "stations": {"kihei": {"floor": 12, "ranges": [{"from": 328, "to": 347, "class": "magic"}, {"from": 348, "to": 12, "class": "good"}]}}}"##
         let q = try XCTUnwrap(WindQuality.from(json: Data(json.utf8)))
         XCTAssertEqual(q.stations["kihei"]?.floor, 12)
         XCTAssertEqual(q.cls("kihei", dir: 340), "magic")
