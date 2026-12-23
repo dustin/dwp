@@ -33,4 +33,70 @@ final class SharedCasesTests: XCTestCase {
             XCTAssertEqual(f.paddleUps, (expect["paddle_ups"] as! NSNumber).intValue, name)
         }
     }
+
+    func testWindAt() throws {
+        let doc = try testcase("wind-at.json")
+        let rule = try XCTUnwrap(doc["rule"] as? [String: Double])
+        XCTAssertEqual(rule["max_gap_s"], StationWind.maxGap)
+        XCTAssertEqual(rule["held_exact_s"], StationWind.heldExact)
+        func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        let wind = (doc["readings"] as! [[Any]]).map {
+            WindReading(t: num($0[0])!, wavg: num($0[1]), wgust: num($0[2]), wlull: num($0[3]), wdir: num($0[4]))
+        }
+        for c in doc["cases"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let got = StationWind.at(num(c["t"])!, in: wind)
+            guard let e = c["expect"] as? [String: Any] else {
+                XCTAssertNil(got, name)
+                continue
+            }
+            let w = try XCTUnwrap(got, name)
+            for (k, v) in [("wavg", w.wavg), ("wgust", w.wgust), ("wlull", w.wlull), ("wdir", w.wdir)] {
+                if let x = num(e[k]) {
+                    XCTAssertEqual(try XCTUnwrap(v, "\(name): \(k)"), x, accuracy: 1e-6, "\(name): \(k)")
+                } else {
+                    XCTAssertNil(v, "\(name): \(k)")
+                }
+            }
+            XCTAssertEqual(w.approx, e["approx"] as? Bool, name)
+        }
+    }
+
+    func testBeachLand() throws {
+        let doc = try testcase("beach-land.json")
+        XCTAssertEqual((doc["rule"] as? [String: Double])?["shore_m"], BeachLand.shore)
+        let land = try XCTUnwrap(BeachLand.decode(try JSONSerialization.data(withJSONObject: doc["data"]!)))
+        for c in doc["cases"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let e = c["expect"] as! [Any]
+            let beach = e[1] as? String ?? ""
+            let want: BeachLand.Place
+            switch e[0] as! String {
+            case "land": want = .land(beach)
+            case "water": want = .water(beach)
+            case "shore": want = .shore(beach)
+            default: want = .away
+            }
+            let lat = (c["lat"] as! NSNumber).doubleValue, lon = (c["lon"] as! NSNumber).doubleValue
+            XCTAssertEqual(land.place(lat: lat, lon: lon), want, name)
+        }
+    }
+
+    func testRunFilters() throws {
+        let doc = try testcase("run-filters.json")
+        let runs = RunList.from(csv: doc["runs_csv"] as! String)
+        func filter(_ c: [String: Any]) -> RunFilter {
+            var picks: [RunFacet: String] = [:]
+            for (k, v) in c["picks"] as? [String: String] ?? [:] { picks[RunFacet(rawValue: k)!] = v }
+            return RunFilter(query: c["query"] as? String ?? "", picks: picks)
+        }
+        for c in doc["cases"] as! [[String: Any]] {
+            XCTAssertEqual(filter(c).apply(runs).map(\.id), c["ids"] as? [String], c["name"] as? String)
+        }
+        for c in doc["options"] as! [[String: Any]] {
+            let got = filter(c).options(RunFacet(rawValue: c["facet"] as! String)!, in: runs)
+            let want = (c["expect"] as! [[Any]]).map { "\($0[0])=\(($0[1] as! NSNumber).intValue)" }
+            XCTAssertEqual(got.map { "\($0.value)=\($0.count)" }, want, c["name"] as? String)
+        }
+    }
 }

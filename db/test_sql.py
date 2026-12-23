@@ -180,9 +180,9 @@ class CourseTest(DbTest):
             sql = dwp_publish.run_stats_sql(list(dwids))
         self.sql(sql)
 
-    def ride(self, dwid, lons, step=10):
+    def ride(self, dwid, lons, step=10, metres=1000):
         self.sql(f"insert into dwlist (id, rider) values ('{dwid}', 'd');")
-        vals = ",\n".join(f"({T0 + i * step}, to_timestamp({T0 + i * step}), {LAT}, {lo}, 10, {i * 1000}, '{dwid}')"
+        vals = ",\n".join(f"({T0 + i * step}, to_timestamp({T0 + i * step}), {LAT}, {lo}, 10, {i * metres}, '{dwid}')"
                           for i, lo in enumerate(lons))
         self.sql(f"insert into dws (tsi, ts, lat, lon, speed, distance, dwid) values {vals};")
 
@@ -228,6 +228,22 @@ class CourseTest(DbTest):
         self.ride(A, [-156.39 - 0.01 * i for i in range(9)])
         self.stats(self.LINES, A)
         self.assertEqual(self.course(A), (None, None, None, None))
+
+    def test_one_line_for_start_and_finish(self):
+        # #159: a loop from M and back over M's one line, with a wobble at
+        # it on the way out (15 s, 25 s, 35 s) and on the way back.
+        lines = [{"beach": M, "kind": "start", "wkb": line_at(-156.38)},
+                 {"beach": M, "kind": "finish", "wkb": line_at(-156.38)}]
+        out = [-156.365, -156.375, -156.385, -156.375, -156.385, -156.395, -156.405]
+        back = [-156.395, -156.385, -156.375, -156.385, -156.375, -156.365]
+        self.ride(A, out + back, metres=250)  # the wobbles are 250 m apart
+        self.stats(lines, A)
+        s, e, sec, dist = self.course(A)
+        # the first finish crossing with a start at least 1 km of track
+        # before it, back at 85 s; the last such start, out at 35 s
+        self.assertAlmostEqual(s, 35, places=3)
+        self.assertAlmostEqual(e, 85, places=3)
+        self.assertAlmostEqual(dist, 1250, places=1)
 
 
 if __name__ == "__main__":

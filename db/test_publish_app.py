@@ -208,6 +208,19 @@ class BeachLandTest(unittest.TestCase):
         self.assertEqual(beach_land.classify(data, 20.855, -156.445)[0], "water")
         self.assertEqual(beach_land.classify(data, 20.846, -156.445)[0], "land")
 
+    def test_shared_cases(self):
+        # testcases/beach-land.json (dwp #151): the apps run the same.
+        with open(os.path.join(HERE, "..", "testcases", "beach-land.json")) as f:
+            doc = json.load(f)
+        self.assertEqual(doc["rule"], {"shore_m": beach_land.SHORE_M})
+        island = [[self.ISLAND[0][0], [(20.85, -156.45), (20.85, -156.44), (20.86, -156.44), (20.86, -156.45)]]]
+        pond = wkb_polygon([(-156.452, 20.848), (-156.438, 20.848), (-156.438, 20.862), (-156.452, 20.862)])
+        self.assertEqual(json.loads(json.dumps(beach_land.build([("Ka'a", self.BEACH), ("Pond", pond)], island))),
+                         doc["data"])  # what publish makes
+        for c in doc["cases"]:
+            with self.subTest(c["name"]):
+                self.assertEqual(list(beach_land.classify(doc["data"], c["lat"], c["lon"])), c["expect"])
+
     def test_written_file_is_compact_json(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "beach-land.json")

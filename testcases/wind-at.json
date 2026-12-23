@@ -1,0 +1,138 @@
+{
+ "about": "The wind at a moment of a run, interpolated between station readings (dwp #115): web/lib/components/wind-at.js windAt, the apps' StationWind.at (dwp #151). Speeds linearly, direction the short way round, a missing value stays missing, nothing across a gap over max_gap_s, a reading held past either end is approx beyond held_exact_s. Readings are [t s, wavg, wgust, wlull, wdir]; expect is null or {wavg, wgust, wlull, wdir, approx}. Made by windAt; compare numbers to 1e-6.",
+ "rule": {
+  "max_gap_s": 1800,
+  "held_exact_s": 300
+ },
+ "readings": [
+  [
+   1797000000,
+   18,
+   24,
+   12,
+   350
+  ],
+  [
+   1797000300,
+   20,
+   26,
+   null,
+   10
+  ],
+  [
+   1797000600,
+   22,
+   28,
+   15,
+   20
+  ],
+  [
+   1797002401,
+   15,
+   20,
+   10,
+   40
+  ],
+  [
+   1797003000,
+   16,
+   21,
+   11,
+   null
+  ]
+ ],
+ "cases": [
+  {
+   "name": "before the first, within 5 min: held, read",
+   "t": 1796999800,
+   "expect": {
+    "wavg": 18,
+    "wgust": 24,
+    "wlull": 12,
+    "wdir": 350,
+    "approx": false
+   }
+  },
+  {
+   "name": "before the first, 10 min: held, approx",
+   "t": 1796999400,
+   "expect": {
+    "wavg": 18,
+    "wgust": 24,
+    "wlull": 12,
+    "wdir": 350,
+    "approx": true
+   }
+  },
+  {
+   "name": "before the first, over 30 min: nothing",
+   "t": 1796998199,
+   "expect": null
+  },
+  {
+   "name": "on a reading",
+   "t": 1797000300,
+   "expect": {
+    "wavg": 20,
+    "wgust": 26,
+    "wlull": null,
+    "wdir": 10,
+    "approx": false
+   }
+  },
+  {
+   "name": "halfway, direction through north",
+   "t": 1797000150,
+   "expect": {
+    "wavg": 19,
+    "wgust": 25,
+    "wlull": null,
+    "wdir": 0,
+    "approx": true
+   }
+  },
+  {
+   "name": "a lull missing on one side stays missing",
+   "t": 1797000450,
+   "expect": {
+    "wavg": 21,
+    "wgust": 27,
+    "wlull": null,
+    "wdir": 15,
+    "approx": true
+   }
+  },
+  {
+   "name": "in the gap: nothing",
+   "t": 1797001000,
+   "expect": null
+  },
+  {
+   "name": "a direction missing on one side stays missing",
+   "t": 1797002701,
+   "expect": {
+    "wavg": 15.500834725,
+    "wgust": 20.500834725,
+    "wlull": 10.500834725,
+    "wdir": null,
+    "approx": true
+   }
+  },
+  {
+   "name": "after the last, 4 min: held, read",
+   "t": 1797003240,
+   "expect": {
+    "wavg": 16,
+    "wgust": 21,
+    "wlull": 11,
+    "wdir": null,
+    "approx": false
+   }
+  },
+  {
+   "name": "after the last, 31 min: nothing",
+   "t": 1797004860,
+   "expect": null
+  }
+ ]
+}

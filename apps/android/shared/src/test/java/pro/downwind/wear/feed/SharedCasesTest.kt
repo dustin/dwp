@@ -1,12 +1,20 @@
 package pro.downwind.wear.feed
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,6 +45,78 @@ class SharedCasesTest {
             }
             assertEquals(name, expect["foil_m"]!!.jsonPrimitive.double, f.meters, 1e-6)
             assertEquals(name, expect["paddle_ups"]!!.jsonPrimitive.int, f.paddleUps)
+        }
+    }
+
+    @Test
+    fun windAt() {
+        val doc = testcase("wind-at.json")
+        val rule = doc["rule"]!!.jsonObject
+        assertEquals(StationWind.MAX_GAP, rule["max_gap_s"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(StationWind.HELD_EXACT, rule["held_exact_s"]!!.jsonPrimitive.double, 0.0)
+        fun num(e: JsonElement?): Double? = (e as? JsonPrimitive)?.doubleOrNull
+        val wind = doc["readings"]!!.jsonArray.map { r ->
+            val a = r.jsonArray
+            WindReading(num(a[0])!!, num(a[1]), num(a[2]), num(a[3]), num(a[4]))
+        }
+        for (c in doc["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val got = StationWind.at(num(c["t"])!!, wind)
+            val e = c["expect"] as? JsonObject
+            if (e == null) {
+                assertNull(name, got)
+                continue
+            }
+            assertNotNull(name, got)
+            for ((k, v) in listOf("wavg" to got!!.wavg, "wgust" to got.wgust, "wlull" to got.wlull, "wdir" to got.wdir)) {
+                val x = num(e[k])
+                if (x == null) assertNull("$name: $k", v) else assertEquals("$name: $k", x, v!!, 1e-6)
+            }
+            assertEquals(name, e["approx"]!!.jsonPrimitive.boolean, got.approx)
+        }
+    }
+
+    @Test
+    fun beachLand() {
+        val doc = testcase("beach-land.json")
+        assertEquals(BeachLand.SHORE, doc["rule"]!!.jsonObject["shore_m"]!!.jsonPrimitive.double, 0.0)
+        val data = doc["data"]!!.jsonObject
+        val land = BeachLand(data["v"]!!.jsonPrimitive.int, data["beaches"]!!.jsonArray.map { b ->
+            val o = b.jsonObject
+            BeachLand.Beach(o["name"]!!.jsonPrimitive.content,
+                o["box"]!!.jsonArray.map { it.jsonPrimitive.double }, o["edges"]!!.jsonArray.map { it.jsonPrimitive.double })
+        })
+        for (c in doc["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val e = c["expect"]!!.jsonArray
+            val beach = (e[1] as? JsonPrimitive)?.contentOrNull ?: ""
+            val want = when (e[0].jsonPrimitive.content) {
+                "land" -> BeachLand.Place.Land(beach)
+                "water" -> BeachLand.Place.Water(beach)
+                "shore" -> BeachLand.Place.Shore(beach)
+                else -> BeachLand.Place.Away
+            }
+            assertEquals(c["name"]!!.jsonPrimitive.content, want,
+                land.place(c["lat"]!!.jsonPrimitive.double, c["lon"]!!.jsonPrimitive.double))
+        }
+    }
+
+    @Test
+    fun runFilters() {
+        val doc = testcase("run-filters.json")
+        val runs = RunList.fromCsv(doc["runs_csv"]!!.jsonPrimitive.content)
+        fun filter(c: JsonObject) = RunFilter(
+            c["query"]?.jsonPrimitive?.content ?: "",
+            (c["picks"] as? JsonObject ?: JsonObject(emptyMap())).entries
+                .associate { (k, v) -> RunFacet.valueOf(k.uppercase()) to v.jsonPrimitive.content },
+        )
+        for (c in doc["cases"]!!.jsonArray.map { it.jsonObject }) {
+            assertEquals(c["name"]!!.jsonPrimitive.content, c["ids"]!!.jsonArray.map { it.jsonPrimitive.content },
+                filter(c).apply(runs).map { it.id })
+        }
+        for (c in doc["options"]!!.jsonArray.map { it.jsonObject }) {
+            val got = filter(c).options(RunFacet.valueOf(c["facet"]!!.jsonPrimitive.content.uppercase()), runs)
+            val want = c["expect"]!!.jsonArray.map { val p = it.jsonArray; "${p[0].jsonPrimitive.content}=${p[1].jsonPrimitive.int}" }
+            assertEquals(c["name"]!!.jsonPrimitive.content, want, got.map { "${it.value}=${it.count}" })
         }
     }
 }

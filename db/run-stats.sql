@@ -136,7 +136,9 @@ DROP TABLE restat_ends;
 -- first finish crossing that comes after a start crossing; the start is
 -- the last start crossing before it, so paddling out past the start line
 -- and coming back to it doesn't count. Either direction across a line
--- counts. Lines and track are plain (lat, lon): whether and where along a
+-- counts. The finish has to be at least 1 km of track after the start
+-- (#159): a beach with one line for both, or a wobble at a line, would
+-- otherwise time a few seconds. Lines and track are plain (lat, lon): whether and where along a
 -- step two segments cross doesn't change under the stretch between degrees
 -- and meters. Synthesized points (synth_points) aren't timed.
 UPDATE dwlist AS l
@@ -170,9 +172,10 @@ FROM (
            e.bx - e.ax AS sx, e.by - e.ay AS sy,
            e.ax - st.px AS wx, e.ay - st.py AS wy
     FROM steps st
-    JOIN runs r USING (dwid)
-    JOIN course_edges e
-      ON (e.kind = 'start' AND e.beach = r.start_pos) OR (e.kind = 'finish' AND e.beach = r.end_pos)
+    -- two plain joins, not an OR (which DuckDB runs as a nested loop)
+    JOIN (SELECT dwid, 'start' AS kind, start_pos AS beach FROM runs
+          UNION ALL SELECT dwid, 'finish', end_pos FROM runs) r USING (dwid)
+    JOIN course_edges e ON e.kind = r.kind AND e.beach = r.beach
     WHERE st.px IS NOT NULL
       AND greatest(st.px, st.qx) >= least(e.ax, e.bx) AND least(st.px, st.qx) <= greatest(e.ax, e.bx)
       AND greatest(st.py, st.qy) >= least(e.ay, e.by) AND least(st.py, st.qy) <= greatest(e.ay, e.by)
@@ -190,7 +193,7 @@ FROM (
     SELECT f.dwid, f.ct AS f_t, f.cd AS f_d,
            arg_max({'t': s.ct, 'd': s.cd}, s.ct) AS s
     FROM hits f
-    JOIN hits s ON s.dwid = f.dwid AND s.kind = 'start' AND s.ct < f.ct
+    JOIN hits s ON s.dwid = f.dwid AND s.kind = 'start' AND s.ct < f.ct AND f.cd - s.cd >= 1000
     WHERE f.kind = 'finish'
     GROUP BY f.dwid, f.ct, f.cd
   )

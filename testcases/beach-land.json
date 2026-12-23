@@ -1,0 +1,128 @@
+{
+ "about": "Where a point is for the apps' stop-recording question (dwp #141): db/beach_land.py classify and the apps' BeachLand.place (dwp #151). data is runs/beach-land.json as publish makes it (beach_land.build: an island south of 20.9 with a pond in it). expect is [kind, beach]: land, water or shore at that beach, or [\"away\", null].",
+ "rule": {
+  "shore_m": 25
+ },
+ "data": {
+  "v": 1,
+  "margin_m": 300,
+  "beaches": [
+   {
+    "name": "Ka'a",
+    "box": [
+     20.896302,
+     -156.462888,
+     20.904698,
+     -156.437112
+    ],
+    "edges": [
+     20.9,
+     -156.4,
+     20.9,
+     -156.5
+    ]
+   },
+   {
+    "name": "Pond",
+    "box": [
+     20.845302,
+     -156.454887,
+     20.864698,
+     -156.435113
+    ],
+    "edges": [
+     20.86,
+     -156.45,
+     20.86,
+     -156.44,
+     20.86,
+     -156.44,
+     20.85,
+     -156.44,
+     20.85,
+     -156.44,
+     20.85,
+     -156.45,
+     20.85,
+     -156.45,
+     20.86,
+     -156.45
+    ]
+   }
+  ]
+ },
+ "cases": [
+  {
+   "name": "~111 m inland",
+   "lat": 20.899,
+   "lon": -156.45,
+   "expect": [
+    "land",
+    "Ka'a"
+   ]
+  },
+  {
+   "name": "~111 m out",
+   "lat": 20.901,
+   "lon": -156.45,
+   "expect": [
+    "water",
+    "Ka'a"
+   ]
+  },
+  {
+   "name": "~11 m out: the shore",
+   "lat": 20.9001,
+   "lon": -156.45,
+   "expect": [
+    "shore",
+    "Ka'a"
+   ]
+  },
+  {
+   "name": "~11 m inland: the shore",
+   "lat": 20.8999,
+   "lon": -156.45,
+   "expect": [
+    "shore",
+    "Ka'a"
+   ]
+  },
+  {
+   "name": "out of every box",
+   "lat": 20.95,
+   "lon": -156.45,
+   "expect": [
+    "away",
+    null
+   ]
+  },
+  {
+   "name": "in the pond",
+   "lat": 20.855,
+   "lon": -156.445,
+   "expect": [
+    "water",
+    "Pond"
+   ]
+  },
+  {
+   "name": "beside the pond",
+   "lat": 20.846,
+   "lon": -156.445,
+   "expect": [
+    "land",
+    "Pond"
+   ]
+  },
+  {
+   "name": "near a corner of the pond",
+   "lat": 20.8502,
+   "lon": -156.4497,
+   "expect": [
+    "shore",
+    "Pond"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,166 @@
+{
+ "about": "The apps' Runs tab filters and search (dwp #105): RunFilter.swift and RunFilter.kt (dwp #151). runs is a runs.csv each side parses its own way. A case's ids are RunFilter(query, picks).apply(runs) newest first; an option case's expect is options(facet) as [value, count]. Facets: year, region, beach, foil, board.",
+ "runs_csv": "id,ts,start_beach,end_beach,region,foil,board,activity,distance_km,duration_sec\na,1797375600,Maliko,Kahului Harbor,Maui North Shore,Axis 1180,Gator 105,sup_foil,18,3000\nb,1797386400,Ulua,Ulua,Kihei,F4 Hammerhead 688,Gator 105,sup_foil,6,1800\nc,1767259800,Kīhei,Sugar Beach,Kihei,Axis 1180,,wing,10,3600\nd,1796000000,Hoʻokipa,Kanaha,Maui North Shore,,Gator 105,sup_foil,12,2400\n",
+ "cases": [
+  {
+   "name": "nothing picked: every run",
+   "query": "",
+   "picks": {},
+   "ids": [
+    "b",
+    "a",
+    "d",
+    "c"
+   ]
+  },
+  {
+   "name": "a year is the Hawaii year (c is 2025 in Hawaii, 2026 in UTC)",
+   "query": "",
+   "picks": {
+    "year": "2025"
+   },
+   "ids": [
+    "c"
+   ]
+  },
+  {
+   "name": "beach is either end",
+   "query": "",
+   "picks": {
+    "beach": "Kahului Harbor"
+   },
+   "ids": [
+    "a"
+   ]
+  },
+  {
+   "name": "no foil is None",
+   "query": "",
+   "picks": {
+    "foil": "None"
+   },
+   "ids": [
+    "d"
+   ]
+  },
+  {
+   "name": "search ignores case, accents and the ʻokina",
+   "query": "KIHEI",
+   "picks": {},
+   "ids": [
+    "b",
+    "c"
+   ]
+  },
+  {
+   "name": "hookipa finds Hoʻokipa",
+   "query": "hookipa",
+   "picks": {},
+   "ids": [
+    "d"
+   ]
+  },
+  {
+   "name": "every word has to match",
+   "query": "axis wing",
+   "picks": {},
+   "ids": [
+    "c"
+   ]
+  },
+  {
+   "name": "the month and date are searched",
+   "query": "december 2026-12-15",
+   "picks": {},
+   "ids": [
+    "b",
+    "a"
+   ]
+  },
+  {
+   "name": "search and a pick together",
+   "query": "gator",
+   "picks": {
+    "region": "Kihei"
+   },
+   "ids": [
+    "b"
+   ]
+  }
+ ],
+ "options": [
+  {
+   "name": "foils under no other filter: most runs first, then by name",
+   "query": "",
+   "picks": {},
+   "facet": "foil",
+   "expect": [
+    [
+     "Axis 1180",
+     2
+    ],
+    [
+     "F4 Hammerhead 688",
+     1
+    ],
+    [
+     "None",
+     1
+    ]
+   ]
+  },
+  {
+   "name": "years newest first",
+   "query": "",
+   "picks": {},
+   "facet": "year",
+   "expect": [
+    [
+     "2026",
+     3
+    ],
+    [
+     "2025",
+     1
+    ]
+   ]
+  },
+  {
+   "name": "a facet's own pick doesn't narrow it; the others do",
+   "query": "",
+   "picks": {
+    "region": "Kihei",
+    "foil": "Axis 1180"
+   },
+   "facet": "foil",
+   "expect": [
+    [
+     "Axis 1180",
+     1
+    ],
+    [
+     "F4 Hammerhead 688",
+     1
+    ]
+   ]
+  },
+  {
+   "name": "the picked value stays listed at 0",
+   "query": "ulua",
+   "picks": {
+    "board": "None"
+   },
+   "facet": "board",
+   "expect": [
+    [
+     "Gator 105",
+     1
+    ],
+    [
+     "None",
+     0
+    ]
+   ]
+  }
+ ]
+}
