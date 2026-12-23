@@ -176,12 +176,21 @@ final class Recorder: NSObject, ObservableObject {
     }
 
     private func say(_ words: String) {
-        let session = AVAudioSession.sharedInstance()
-        try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
-        try? session.setActive(true)
+        // The audio session can block for a while: set it up off the main thread.
+        Self.audio.async {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+            try? session.setActive(true)
+            Task { @MainActor in Recorder.shared.speak(words) }
+        }
+    }
+
+    private func speak(_ words: String) {
         if speech.isSpeaking { speech.stopSpeaking(at: .immediate) }
         speech.speak(AVSpeechUtterance(string: words))
     }
+
+    nonisolated private static let audio = DispatchQueue(label: "pro.downwind.speech")
 
     /// "Keep going" on the ask: it asks again only after the run is back on the water.
     func keepGoing() {
