@@ -2,9 +2,9 @@ name: Android
 on:
   push:
     branches: ['main']
-    paths: ['apps/android/**', 'apps/apple/DwpFeed/Tests/DwpFeedTests/Fixtures/**', 'apps/apple/DwpFeed/Sources/DwpFeed/Resources/**', '.github/workflows/android.yml']
+    paths: ['apps/android/**', 'testcases/**', 'apps/apple/DwpFeed/Tests/DwpFeedTests/Fixtures/**', 'apps/apple/DwpFeed/Sources/DwpFeed/Resources/**', '.github/workflows/android.yml']
   pull_request:
-    paths: ['apps/android/**', 'apps/apple/DwpFeed/Tests/DwpFeedTests/Fixtures/**', 'apps/apple/DwpFeed/Sources/DwpFeed/Resources/**', '.github/workflows/android.yml']
+    paths: ['apps/android/**', 'testcases/**', 'apps/apple/DwpFeed/Tests/DwpFeedTests/Fixtures/**', 'apps/apple/DwpFeed/Sources/DwpFeed/Resources/**', '.github/workflows/android.yml']
   workflow_dispatch:
 permissions:
   contents: read

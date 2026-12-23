@@ -8,7 +8,7 @@ name: DB and bot (Python, SQL)
 on:
   push:
     branches: [main, master]
-    paths: ['db/**', 'bot/**', 'web/lib/**', 'nix/duckdb.nix', '.github/workflows/python.yml']
+    paths: ['db/**', 'testcases/**', 'bot/**', 'web/lib/**', 'nix/duckdb.nix', '.github/workflows/python.yml']
   pull_request:
     branches: [main, master]
   workflow_dispatch:

@@ -81,8 +81,8 @@ const MIN_UP_MS = 15000;
 // The run's up and down segments, by the same rule as the stored run stats
 // (db/run-stats.sql's fast islands), so the segment table agrees with
 // Longest up, paddle ups and distance on foil: points over
-// FOIL_THRESHOLD_KPH are up; slow stretches under BRIDGE_MS are bridged
-// into the up around them; ups shorter than MIN_UP_MS are folded into the
+// FOIL_THRESHOLD_KPH are up; slow stretches under BRIDGE_MS between ups
+// are bridged into them; ups shorter than MIN_UP_MS are folded into the
 // downs around them; and synthesized points, which have no speed,
 // are left out. Each segment is {start, end, onFoil, data}, start and end
 // its first and last point's ts.
@@ -98,9 +98,12 @@ export function computeSegments(data) {
   }
   // Bridge brief slow islands, then merge neighbours on the same side.
   const segments = [];
-  for (const island of islands) {
+  // Only a slow stretch between two ups is bridged: one at either end of
+  // the run has no up on its other side.
+  for (const [i, island] of islands.entries()) {
     const span = +island.data[island.data.length - 1].ts - +island.data[0].ts;
-    const onFoil = island.onFoil || span < BRIDGE_MS;
+    const between = i > 0 && i < islands.length - 1;
+    const onFoil = island.onFoil || (between && span < BRIDGE_MS);
     const last = segments[segments.length - 1];
     if (last && last.onFoil === onFoil) last.data.push(...island.data);
     else segments.push({onFoil, data: [...island.data]});

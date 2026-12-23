@@ -26,6 +26,8 @@ android {
         // The Apple Watch package's sample feed files, so all the apps test
         // against the same JSON.
         getByName("test").resources.srcDir("../../apple/DwpFeed/Tests/DwpFeedTests/Fixtures")
+        // The cases every copy of a rule runs: SQL, web, Swift, Kotlin (dwp #151).
+        getByName("test").resources.srcDir("../../../testcases")
         // Place names for Who's out: the Apple Watch package's beaches.json
         // (apps/apple/beaches-json makes it from db/beach-sources.txt).
         getByName("main").assets.srcDir("../../apple/DwpFeed/Sources/DwpFeed/Resources")

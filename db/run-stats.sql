@@ -256,8 +256,10 @@ WHERE  list_contains(getvariable('restat_ids'), l.id)
 
 -- Debounced on/off-foil islands, shared by the four blocks below.
 -- raw_islands: alternating fast/slow runs from speed > 11.
--- fast_islands_merged: slow gaps under 15s are bridged (reclassified
--- fast) and re-merged, since a brief drop does not mean coming off foil.
+-- fast_islands_merged: slow gaps under 15s between fast islands are
+-- bridged (reclassified fast) and re-merged, since a brief drop does not
+-- mean coming off foil. A slow spell at either end of the run is never
+-- bridged: there's no up on its other side (testcases/foil-islands.json).
 -- fast_sec is the time actually over 11 km/h, without the bridged gaps.
 -- Synthesized points (synth_points in schema.sql) have no speed, so they
 -- say nothing about being on foil and are left out.
@@ -292,10 +294,14 @@ WITH reclassified AS (
   SELECT *, fast AS raw_fast, duration_sec AS raw_sec,
     CASE
       WHEN fast THEN TRUE
-      WHEN NOT fast AND duration_sec < 15 THEN TRUE   -- bridge brief drops
+      -- bridge brief drops; raw islands alternate, so one with islands
+      -- on both sides is between two fast ones
+      WHEN duration_sec < 15
+           AND LAG(grp) OVER w IS NOT NULL AND LEAD(grp) OVER w IS NOT NULL THEN TRUE
       ELSE FALSE
     END AS effective_fast
   FROM raw_islands
+  WINDOW w AS (PARTITION BY dwid ORDER BY grp)
 ),
 changes2 AS (
   SELECT *,

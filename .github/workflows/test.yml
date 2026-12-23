@@ -70,6 +70,11 @@ jobs:
       - name: Test course times
         run: node tests/courses-test.mjs
 
+      # The run page's segments (dwp #132, #133) and testcases/ (dwp #151),
+      # the cases run-stats.sql and the apps run too.
+      - name: Test segments and shared cases
+        run: node tests/segment-test.mjs && node tests/shared-cases-test.mjs
+
       # scope.js (dwp #101): the rider page's activity picker and switch
       # show only when they change something.
       - name: Test rider page scope

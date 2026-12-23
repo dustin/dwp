@@ -266,3 +266,35 @@ class SchemaCheckTest(DbTest):
         import schema_check
         files = {f for f in os.listdir(HERE) if f.startswith("migrate-") and f.endswith(".sql")}
         self.assertEqual(files, {m for m, _, _ in schema_check.REQUIRED})
+
+
+CASES = os.path.join(os.path.dirname(HERE), "testcases")
+
+
+class FoilIslandsCaseTest(DbTest):
+    """testcases/foil-islands.json against run-stats.sql (dwp #151): the
+    same cases the web and both apps run."""
+
+    def test_cases(self):
+        with open(os.path.join(CASES, "foil-islands.json")) as f:
+            doc = json.load(f)
+        self.assertEqual(doc["rule"], {"foil_kmh": 11, "bridge_s": 15, "paddle_up_s": 30, "min_up_s": 15})
+        for i, case in enumerate(doc["cases"]):
+            with self.subTest(case["name"]):
+                dwid = f"00000000-0000-0000-0001-{i:012d}"
+                self.sql(f"insert into dwlist (id, rider) values ('{dwid}', 'd');")
+                vals = ",\n".join(f"({T0 + t}, to_timestamp({T0 + t}), {LAND[0]}, {LAND[1]}, {v}, {m}, '{dwid}')"
+                                  for t, v, m in case["points"])
+                self.sql(f"insert into dws (tsi, ts, lat, lon, speed, distance, dwid) values {vals};")
+                with mock.patch.object(dwp_publish, "duckdb", return_value=[]):
+                    sql = dwp_publish.run_stats_sql([dwid])
+                self.sql(sql)
+                got = self.sql(f"select duration_on_foil as foil_s, distance_on_foil as foil_m, "
+                               f"longest_segment_distance as longest_up_m, coalesce(paddle_up_count, 0) as paddle_ups, "
+                               f"epoch(longest_segment_start) - {T0} as ls, epoch(longest_segment_end) - {T0} as le "
+                               f"from dwlist where id = '{dwid}';")[0]
+                e = case["expect"]
+                self.assertEqual((got["foil_s"], got["foil_m"], got["longest_up_m"], got["paddle_ups"]),
+                                 (e["foil_s"], e["foil_m"], e["longest_up_m"], e["paddle_ups"]))
+                longest = max(e["islands"], key=lambda s: s[1] - s[0])
+                self.assertEqual([got["ls"], got["le"]], longest)
