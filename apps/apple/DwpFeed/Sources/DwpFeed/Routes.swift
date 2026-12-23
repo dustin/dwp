@@ -65,15 +65,38 @@ public struct Routes: Codable, Sendable, Equatable {
     }
 
     public static func cached(_ files: SiteFiles = SiteFiles()) -> Routes? {
-        files.cached(path).flatMap { decode($0.data) }
+        let r = files.cached(path).flatMap { decode($0.data) }
+        if let r { known.set(r) }
+        return r
     }
+
+    /// The last copy read or fetched, kept in memory for the start screen's
+    /// destinations (no disk read while drawing); nil before any.
+    public static var last: Routes? { known.get() }
+
+    final class Known: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: Routes?
+        func get() -> Routes? { lock.lock(); defer { lock.unlock() }; return value }
+        func set(_ r: Routes) { lock.lock(); value = r; lock.unlock() }
+    }
+
+    static let known = Known()
 
     /// The cached copy, refreshed from the CDN when it's over a day old.
     public static func load(_ files: SiteFiles = SiteFiles(), maxAge: TimeInterval = 86400) async -> Routes? {
         let old = files.cached(path)
-        if let old, Date().timeIntervalSince(old.fetched) < maxAge { return decode(old.data) }
-        if let new = await files.refresh(path), let r = decode(new.data) { return r }
-        return old.flatMap { decode($0.data) }
+        if let old, Date().timeIntervalSince(old.fetched) < maxAge, let r = decode(old.data) {
+            known.set(r)
+            return r
+        }
+        if let new = await files.refresh(path), let r = decode(new.data) {
+            known.set(r)
+            return r
+        }
+        let r = old.flatMap { decode($0.data) }
+        if let r { known.set(r) }
+        return r
     }
 }
 

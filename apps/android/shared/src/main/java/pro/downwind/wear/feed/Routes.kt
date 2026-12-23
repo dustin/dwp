@@ -41,14 +41,20 @@ data class Routes(val v: Int = 1, val routes: List<Route>) {
 
         fun decode(text: String): Routes? = runCatching { runJson.decodeFromString(serializer(), text) }.getOrNull()
 
-        fun cached(files: SiteFiles): Routes? = files.cached(PATH)?.let { decode(it.text) }
+        /** The last copy read or fetched, kept in memory for the start screen's destinations; null before any. */
+        @Volatile var last: Routes? = null
+            private set
+
+        private fun kept(r: Routes?): Routes? = r?.also { last = it }
+
+        fun cached(files: SiteFiles): Routes? = kept(files.cached(PATH)?.let { decode(it.text) })
 
         /** The cached copy, refreshed from the CDN when it's over a day old. */
         suspend fun load(files: SiteFiles, maxAgeMs: Long = DAY_MS): Routes? {
             val old = files.cached(PATH)
-            if (old != null && System.currentTimeMillis() - old.fetched < maxAgeMs) return decode(old.text)
-            files.refresh(PATH)?.let { c -> decode(c.text)?.let { return it } }
-            return old?.let { decode(it.text) }
+            if (old != null && System.currentTimeMillis() - old.fetched < maxAgeMs) decode(old.text)?.let { return kept(it) }
+            files.refresh(PATH)?.let { c -> decode(c.text)?.let { return kept(it) } }
+            return kept(old?.let { decode(it.text) })
         }
     }
 }

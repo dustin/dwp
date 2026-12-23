@@ -321,13 +321,24 @@ extension Beach {
         return d < 500 ? "Landed at \(b.name)" : "Ended \(offset(b, d, lat, lon))"
     }
 
-    /// Where a rider could be headed (#62): the beaches in the region of the
-    /// one nearest `here`, nearest first; with no position, all by name.
-    public static func destinations(near here: (lat: Double, lon: Double)?, beaches: [Beach] = Beach.all) -> [Beach] {
+    /// Where a rider could be headed (#62): first the finish of any route
+    /// that starts near `here` (#160: Pailolo from Kapalua to Kaunakakai,
+    /// another island), then the beaches in the region of the one nearest
+    /// `here`, nearest first; with no position, all by name.
+    public static func destinations(near here: (lat: Double, lon: Double)?, beaches: [Beach] = Beach.all,
+                                    routes: Routes? = Routes.last) -> [Beach] {
         guard let here else { return beaches.sorted { $0.name < $1.name } }
         let d = { (b: Beach) in Geo.meters(here.lat, here.lon, b.lat, b.lon) }
         guard let near = beaches.min(by: { d($0) < d($1) }) else { return [] }
-        return beaches.filter { $0.region == near.region }.sorted { d($0) < d($1) }
+        var finishes: [Beach] = []
+        for r in routes?.routes ?? [] where RouteGuide.picksUp(r, lat: here.lat, lon: here.lon, course: nil) {
+            if let b = beaches.min(by: { Geo.meters(r.finish.lat, r.finish.lon, $0.lat, $0.lon) < Geo.meters(r.finish.lat, r.finish.lon, $1.lat, $1.lon) }),
+               Geo.meters(r.finish.lat, r.finish.lon, b.lat, b.lon) <= 2000, !finishes.contains(where: { $0.name == b.name }) {
+                finishes.append(b)
+            }
+        }
+        let names = Set(finishes.map(\.name))
+        return finishes + beaches.filter { $0.region == near.region && !names.contains($0.name) }.sorted { d($0) < d($1) }
     }
 
     /// The way a rider is going: from where they were a minute before the

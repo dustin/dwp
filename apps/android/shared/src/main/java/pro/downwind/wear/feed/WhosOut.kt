@@ -288,11 +288,20 @@ data class Beach(val name: String, val region: String? = null, val lat: Double, 
         }
 
         /** Where a rider could be headed (#62): the beaches in the region of the one nearest `here`, nearest first; with no position, all by name. */
-        fun destinations(here: Pair<Double, Double>?, beaches: List<Beach>): List<Beach> {
+        fun destinations(here: Pair<Double, Double>?, beaches: List<Beach>, routes: Routes? = Routes.last): List<Beach> {
             here ?: return beaches.sortedBy { it.name }
             val d = { b: Beach -> Geo.meters(here.first, here.second, b.lat, b.lon) }
             val near = beaches.minByOrNull(d) ?: return emptyList()
-            return beaches.filter { it.region == near.region }.sortedBy(d)
+            // First the finish of any route that starts near here (#160: Pailolo, Kapalua to Kaunakakai, another island).
+            val finishes = (routes?.routes ?: emptyList())
+                .filter { RouteGuide.picksUp(it, here.first, here.second, null) }
+                .mapNotNull { r ->
+                    beaches.minByOrNull { Geo.meters(r.finish.lat, r.finish.lon, it.lat, it.lon) }
+                        ?.takeIf { Geo.meters(r.finish.lat, r.finish.lon, it.lat, it.lon) <= 2000 }
+                }
+                .distinctBy { it.name }
+            val names = finishes.map { it.name }.toSet()
+            return finishes + beaches.filter { it.region == near.region && it.name !in names }.sortedBy(d)
         }
 
         /** The way a rider is going: from where they were a minute before the last fix to it, once they've moved 50 m. */

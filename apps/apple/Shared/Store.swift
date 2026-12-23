@@ -34,7 +34,11 @@ final class Store: ObservableObject {
             }
             let summary = client.cachedSummary()
             let buoys = client.cachedBuoys()
+            // Routes (#160), for the start screen's destinations: a route's
+            // finish on another island is offered when starting near its start.
+            _ = Routes.cached()
             await self?.takeCached(cached, summary: summary, buoys: buoys)
+            _ = await Routes.load()
         }
     }
 
