@@ -70,6 +70,78 @@ data class GearStats(
     }
 }
 
+/**
+ * The same numbers worked out on the phone from runs.csv rows (web
+ * gear-stats.js statsOf): a foil's or board's page narrowed to some of what
+ * it went with, which summary.json has no totals for.
+ */
+fun gearStatsOf(runs: List<RunSummary>): GearStats {
+    fun mean(v: List<Double>): Double? = if (v.isEmpty()) null else v.sum() / v.size
+    fun hr(v: Double?): Double? = v?.takeIf { it > 0 }
+    fun foiling(r: RunSummary): Double? {
+        val t = r.durationOnFoil?.takeIf { it > 0 } ?: return null
+        return 3.6 * (r.distanceOnFoil ?: 0.0) / t
+    }
+    val bests = mutableMapOf<String, GearBest>()
+    fun best(key: String, lowest: Boolean = false, f: (RunSummary) -> Double?) {
+        var b: GearBest? = null
+        for (r in runs) {
+            val v = f(r) ?: continue
+            val cur = b
+            if (cur == null || (if (lowest) v < cur.value else v > cur.value)) b = GearBest(v, r.id)
+        }
+        b?.let { bests[key] = it }
+    }
+    best("best_foil_speed") { foiling(it) }
+    best("min_hr", lowest = true) { hr(it.minFoilingHr) }
+    best("min_avg_hr", lowest = true) { hr(it.avgFoilingHr) }
+    best("max_speed") { it.maxSpeedKmh }
+    best("best_km") { it.bestKmKmh }
+    best("longest_seg") { it.longestSegment }
+    best("longest_run") { it.distanceKm }
+    best("max_dist") { it.maxDistanceFromLand }
+    val foilMeters = runs.sumOf { it.distanceOnFoil ?: 0.0 }
+    val foilTime = runs.sumOf { it.durationOnFoil ?: 0.0 }
+    return GearStats(
+        sessions = runs.size,
+        time = runs.sumOf { it.durationSec },
+        dist = runs.sumOf { it.distanceKm },
+        paddleUps = runs.sumOf { it.paddleUps ?: 0 },
+        pctOnFoil = mean(runs.mapNotNull { it.onFoilFraction }),
+        foilTime = foilTime,
+        foilDist = foilMeters / 1000,
+        foilSpeed = if (foilTime > 0) 3.6 * foilMeters / foilTime else null,
+        avgHr = mean(runs.mapNotNull { hr(it.avgFoilingHr) }),
+        bests = bests,
+        first = runs.minOfOrNull { it.start },
+        last = runs.maxOfOrNull { it.start },
+    )
+}
+
+/** Runs a Hawaii month ("YYYY-MM"), as summary.json's months. */
+fun gearMonthsOf(runs: List<RunSummary>): Map<String, Int> {
+    val zone = java.time.ZoneId.of("Pacific/Honolulu")
+    return runs.groupingBy {
+        val d = java.time.Instant.ofEpochMilli((it.start * 1000).toLong()).atZone(zone)
+        String.format(Locale.US, "%04d-%02d", d.year, d.monthValue)
+    }.eachCount()
+}
+
+/** Which foil or board a runs.csv row went with, by summary.json's names. */
+object GearOf {
+    private val area = Regex("""\s+\d+\.\d+ cm2""")
+
+    /** The site's foil name (data.js normalizeFoil drops the area). */
+    fun foil(r: RunSummary): String? = r.foil?.replace(area, "")
+
+    /** r's foil or board, or null with none. */
+    fun name(r: RunSummary, kind: GearKind): String? = if (kind == GearKind.FOIL) foil(r) else r.board
+
+    /** Whether r went with name; "unknown" (or "unknown foil") is none. */
+    fun uses(r: RunSummary, kind: GearKind, name: String): Boolean =
+        name(r, kind)?.let { it == name } ?: name.startsWith("unknown")
+}
+
 /** One foil or board: its name, numbers and runs a month ("YYYY-MM"). */
 data class GearItemStats(val name: String, val stats: GearStats, val months: Map<String, Int> = emptyMap())
 

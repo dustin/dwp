@@ -59,6 +59,75 @@ public struct GearStats: Sendable, Equatable {
     }
 }
 
+extension GearStats {
+    /// The same numbers worked out on the phone from runs.csv rows (web
+    /// gear-stats.js statsOf): a foil's or board's page narrowed to some of
+    /// what it went with, which summary.json has no totals for.
+    public static func of(_ runs: [RunSummary]) -> GearStats {
+        var s = GearStats()
+        func mean(_ v: [Double]) -> Double? { v.isEmpty ? nil : v.reduce(0, +) / Double(v.count) }
+        func hr(_ v: Double?) -> Double? { v.flatMap { $0 > 0 ? $0 : nil } }
+        func foiling(_ r: RunSummary) -> Double? {
+            guard let t = r.durationOnFoil, t > 0 else { return nil }
+            return 3.6 * (r.distanceOnFoil ?? 0) / t
+        }
+        func best(_ key: String, lowest: Bool = false, _ f: (RunSummary) -> Double?) {
+            var b: GearBest?
+            for r in runs {
+                guard let v = f(r) else { continue }
+                if b == nil || (lowest ? v < b!.value : v > b!.value) { b = GearBest(value: v, runId: r.id) }
+            }
+            s.bests[key] = b
+        }
+        s.sessions = runs.count
+        s.time = runs.reduce(0) { $0 + $1.durationSec }
+        s.dist = runs.reduce(0) { $0 + $1.distanceKm }
+        s.paddleUps = runs.reduce(0) { $0 + ($1.paddleUps ?? 0) }
+        s.pctOnFoil = mean(runs.compactMap(\.onFoilFraction))
+        let foilMeters = runs.reduce(0) { $0 + ($1.distanceOnFoil ?? 0) }
+        s.foilTime = runs.reduce(0) { $0 + ($1.durationOnFoil ?? 0) }
+        s.foilDist = foilMeters / 1000
+        s.foilSpeed = s.foilTime > 0 ? 3.6 * foilMeters / s.foilTime : nil
+        s.avgHr = mean(runs.compactMap { hr($0.avgFoilingHr) })
+        best("best_foil_speed", foiling)
+        best("min_hr", lowest: true) { hr($0.minFoilingHr) }
+        best("min_avg_hr", lowest: true) { hr($0.avgFoilingHr) }
+        best("max_speed") { $0.maxSpeedKmh }
+        best("best_km") { $0.bestKmKmh }
+        best("longest_seg") { $0.longestSegment }
+        best("longest_run") { $0.distanceKm }
+        best("max_dist") { $0.maxDistanceFromLand }
+        s.first = runs.map(\.start.timeIntervalSince1970).min()
+        s.last = runs.map(\.start.timeIntervalSince1970).max()
+        return s
+    }
+
+    /// Runs a Hawaii month ("YYYY-MM"), as summary.json's months.
+    public static func months(_ runs: [RunSummary]) -> [String: Int] {
+        let cal = FeedTime.hawaiiCalendar
+        return runs.reduce(into: [:]) { m, r in
+            let c = cal.dateComponents([.year, .month], from: r.start)
+            m[String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0), default: 0] += 1
+        }
+    }
+}
+
+/// Which foil or board a runs.csv row went with, by summary.json's names.
+public enum GearOf {
+    /// The site's foil name (data.js normalizeFoil drops the area).
+    public static func foil(_ r: RunSummary) -> String? {
+        r.foil.map { $0.replacingOccurrences(of: #"\s+\d+\.\d+ cm2"#, with: "", options: .regularExpression) }
+    }
+
+    /// r's foil or board, or nil with none.
+    public static func name(_ r: RunSummary, _ kind: GearKind) -> String? { kind == .foil ? foil(r) : r.board }
+
+    /// Whether r went with name; "unknown" (or "unknown foil") is none.
+    public static func uses(_ r: RunSummary, _ kind: GearKind, _ name: String) -> Bool {
+        self.name(r, kind).map { $0 == name } ?? name.hasPrefix("unknown")
+    }
+}
+
 /** One foil or board: its name, numbers and runs a month ("YYYY-MM"). */
 public struct GearItemStats: Sendable, Equatable, Identifiable {
     public var name: String

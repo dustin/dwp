@@ -248,7 +248,10 @@ private struct KmByFoilBar: View {
 }
 
 /// One foil or board: its numbers (a best opens its run), sessions by
-/// month, what it went with, and its runs.
+/// month, what it went with, and its runs. What it went with doubles as a
+/// filter: untick a foil on a board's page (a board on a foil's) and the
+/// numbers, months and runs leave its runs out, worked out on the phone
+/// (GearStats.of). Remembered per page.
 struct GearItemView: View {
     @ObservedObject private var store = RiderRuns.shared
     @ObservedObject private var choices = RunChoiceStore.shared
@@ -256,16 +259,38 @@ struct GearItemView: View {
     let kind: GearKind
     let activity: String
     @State private var openRun: String?
+    /// The unticked names, one a line.
+    @AppStorage private var unticked: String
+
+    init(name: String, kind: GearKind, activity: String) {
+        self.name = name
+        self.kind = kind
+        self.activity = activity
+        _unticked = AppStorage(wrappedValue: "", "gear-filter|\(kind.rawValue)|\(activity)|\(name)")
+    }
+
+    private var other: GearKind { kind == .foil ? .board : .foil }
 
     var body: some View {
         let scope = store.summary.gear.first { $0.activity == activity }
         let item = scope?.items(kind).first { $0.name == name }
         List {
             if let scope, let item {
-                let s = item.stats
+                let pairs = kind == .foil ? scope.boards(underFoil: name).map { ($0.board, $0.km) }
+                    : scope.foils(onBoard: name).map { ($0.foil, $0.km) }
+                // Names no longer on the page don't filter.
+                let off = Set(unticked.split(separator: "\n").map(String.init)).intersection(pairs.map(\.0))
+                // The scope's runs, as its numbers (web scope.js scopeRuns).
+                let all = store.runs.filter {
+                    GearOf.uses($0, kind, name) && $0.activity == activity && (!scope.downwindOnly || $0.downwind)
+                }
+                    .sorted { $0.start > $1.start }
+                let runs = off.isEmpty ? all : all.filter { r in !off.contains { GearOf.uses(r, other, $0) } }
+                let s = off.isEmpty ? item.stats : GearStats.of(runs)
                 Section {
                     if let first = s.first, let last = s.last {
-                        Text("First \(RunText.day(Date(timeIntervalSince1970: first))) · last \(RunText.day(Date(timeIntervalSince1970: last))) · \(s.sessions) sessions")
+                        let count = off.isEmpty ? "\(s.sessions) sessions" : "\(s.sessions) of \(item.stats.sessions) sessions"
+                        Text("First \(RunText.day(Date(timeIntervalSince1970: first))) · last \(RunText.day(Date(timeIntervalSince1970: last))) · \(count)")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                     let foil = Activity.find(activity, in: choices.activities).kinds.contains("foil")
@@ -282,27 +307,42 @@ struct GearItemView: View {
                         }
                     }
                 }
-                Section("Sessions by month") { MonthBars(months: item.months) }
-                let pairs = kind == .foil ? scope.boards(underFoil: name).map { ($0.board, $0.km) }
-                    : scope.foils(onBoard: name).map { ($0.foil, $0.km) }
-                if !pairs.isEmpty {
-                    Section(kind == .foil ? "On these boards" : "Foils on it") {
+                Section("Sessions by month") { MonthBars(months: off.isEmpty ? item.months : GearStats.months(runs)) }
+                if pairs.count > 1 {
+                    Section {
                         ForEach(Array(pairs.enumerated()), id: \.offset) { _, p in
-                            HStack {
-                                Text(p.0)
-                                Spacer()
-                                Text(GearCard.text(p.1, .km)).foregroundStyle(.secondary).monospacedDigit()
+                            let on = !off.contains(p.0)
+                            Button { toggle(p.0, off: off, names: pairs.map(\.0)) } label: {
+                                HStack {
+                                    Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(on ? Color.accentColor : Color.secondary)
+                                    Text(p.0).foregroundStyle(on ? .primary : .secondary)
+                                    Spacer()
+                                    Text(GearCard.text(p.1, .km)).foregroundStyle(.secondary).monospacedDigit()
+                                }
                             }
+                        }
+                    } header: {
+                        HStack {
+                            Text(kind == .foil ? "On these boards" : "Foils on it")
+                            Spacer()
+                            if !off.isEmpty {
+                                Button("Show all") { unticked = "" }.font(.caption).textCase(nil)
+                            }
+                        }
+                    } footer: {
+                        Text(off.isEmpty ? "Untick one to leave its runs out." : "\(pairs.count - off.count) of \(pairs.count)")
+                    }
+                } else if let p = pairs.first {
+                    Section(kind == .foil ? "On these boards" : "Foils on it") {
+                        HStack {
+                            Text(p.0)
+                            Spacer()
+                            Text(GearCard.text(p.1, .km)).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
                 }
-                // The scope's runs, as its numbers (web scope.js scopeRuns).
-                let runs = store.runs.filter {
-                    (kind == .foil ? $0.foil : $0.board) == name && $0.activity == activity
-                        && (!scope.downwindOnly || $0.downwind)
-                }
-                    .sorted { $0.start > $1.start }
-                Section("Runs") {
+                Section(off.isEmpty ? "Runs" : "Runs · \(runs.count)") {
                     ForEach(runs.prefix(50), id: \.id) { r in
                         NavigationLink { RunPageView(id: r.id) } label: { RunRow(run: r, best: store.bests.contains(r.id)) }
                     }
@@ -314,6 +354,13 @@ struct GearItemView: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openRun) { RunPageView(id: $0) }
+    }
+
+    /// Ticks or unticks one; at least one stays ticked.
+    private func toggle(_ n: String, off: Set<String>, names: [String]) {
+        var o = off
+        if o.contains(n) { o.remove(n) } else if o.count + 1 < names.count { o.insert(n) }
+        unticked = names.filter(o.contains).joined(separator: "\n")
     }
 
     private func cell(_ c: GearCard, _ s: GearStats) -> some View {

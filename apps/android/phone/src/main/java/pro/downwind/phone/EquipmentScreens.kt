@@ -71,9 +71,12 @@ import pro.downwind.wear.feed.GearItem
 import pro.downwind.wear.feed.GearKind
 import pro.downwind.wear.feed.GearList
 import pro.downwind.wear.feed.GearName
+import pro.downwind.wear.feed.GearOf
 import pro.downwind.wear.feed.GearScope
 import pro.downwind.wear.feed.GearStats
 import pro.downwind.wear.feed.GearUnit
+import pro.downwind.wear.feed.gearMonthsOf
+import pro.downwind.wear.feed.gearStatsOf
 import pro.downwind.wear.record.Net
 import pro.downwind.wear.record.RunPrefs
 import java.time.YearMonth
@@ -295,46 +298,96 @@ private fun KmByFoil(parts: List<Pair<String, Double>>, colors: Map<String, Colo
         color = Secondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
-/** One foil or board: its numbers (a best opens its run), sessions by month, what it went with, and its runs. */
+/**
+ * One foil or board: its numbers (a best opens its run), sessions by month,
+ * what it went with, and its runs. What it went with doubles as a filter:
+ * untick a foil on a board's page (a board on a foil's) and the numbers,
+ * months and runs leave its runs out, worked out on the phone
+ * (gearStatsOf). Remembered per page. Mirrors EquipmentViews.swift.
+ */
 @Composable
 fun GearItemScreen(name: String, kind: GearKind, activity: String, openRun: (String) -> Unit) {
     val st by RiderRuns.ui.collectAsState()
     val activities by RunPrefs.activities.collectAsState()
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("gear-filter", Context.MODE_PRIVATE) }
+    val key = "${kind.slug}|$activity|$name"
+    // The unticked names, one a line, remembered per page.
+    var unticked by remember(key) { mutableStateOf(prefs.getString(key, "") ?: "") }
     val scope = st.summary.gear.firstOrNull { it.activity == activity }
     val item = scope?.items(kind)?.firstOrNull { it.name == name }
     if (scope == null || item == null) {
         Text("No runs on $name yet.", color = Secondary, modifier = Modifier.padding(24.dp))
         return
     }
-    val s = item.stats
+    val other = if (kind == GearKind.FOIL) GearKind.BOARD else GearKind.FOIL
+    val pairs = if (kind == GearKind.FOIL) scope.boardsUnderFoil(name) else scope.foilsOnBoard(name)
+    val names = pairs.map { it.first }
+    // Names no longer on the page don't filter.
+    val off = unticked.split("\n").filter { it in names }.toSet()
+    fun setOff(o: Set<String>) {
+        unticked = names.filter { it in o }.joinToString("\n")
+        prefs.edit().putString(key, unticked).apply()
+    }
+    // The scope's runs, as its numbers (web scope.js scopeRuns).
+    val all = st.runs.filter {
+        GearOf.uses(it, kind, name) && it.activity == activity && (!scope.downwindOnly || it.downwind)
+    }.sortedByDescending { it.start }
+    val runs = if (off.isEmpty()) all else all.filter { r -> off.none { GearOf.uses(r, other, it) } }
+    val s = if (off.isEmpty()) item.stats else gearStatsOf(runs)
+    val months = if (off.isEmpty()) item.months else gearMonthsOf(runs)
     val cards = GearCard.cards(kind, rides(activity, activities), scope.downwindOnly)
         .filter { it.title != "Sessions" && it.value(s) != null }
-    val pairs = if (kind == GearKind.FOIL) scope.boardsUnderFoil(name) else scope.foilsOnBoard(name)
-    // The scope's runs, as its numbers (web scope.js scopeRuns).
-    val runs = st.runs.filter {
-        (if (kind == GearKind.FOIL) it.foil else it.board) == name && it.activity == activity &&
-            (!scope.downwindOnly || it.downwind)
-    }.sortedByDescending { it.start }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (s.first != null && s.last != null) {
             item {
-                Text("First ${RunText.day(s.first!!)} · last ${RunText.day(s.last!!)} · ${s.sessions} sessions",
+                val count = if (off.isEmpty()) "${s.sessions} sessions" else "${s.sessions} of ${item.stats.sessions} sessions"
+                Text("First ${RunText.day(s.first!!)} · last ${RunText.day(s.last!!)} · $count",
                     color = Secondary, fontSize = 13.sp)
             }
         }
         item { StatGrid(cards, s, openRun) }
         item { SectionHeading("Sessions by month") }
-        item { MonthBars(item.months) }
+        item { MonthBars(months) }
         if (pairs.isNotEmpty()) {
-            item { SectionHeading(if (kind == GearKind.FOIL) "On these boards" else "Foils on it") }
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SectionHeading(if (kind == GearKind.FOIL) "On these boards" else "Foils on it") }
+                    if (off.isNotEmpty()) {
+                        Text("Show all", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
+                            modifier = Modifier.clickable { setOff(emptySet()) }.padding(4.dp))
+                    }
+                }
+            }
             items(pairs, key = { "p-" + it.first }) { (n, km) ->
-                Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    Text(n, modifier = Modifier.weight(1f))
+                val on = n !in off
+                val pick = pairs.size > 1
+                Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(10.dp))
+                    .then(if (pick) Modifier.clickable {
+                        // At least one stays ticked.
+                        if (!on) setOff(off - n) else if (off.size + 1 < pairs.size) setOff(off + n)
+                    } else Modifier)
+                    .padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (pick) {
+                        Box(Modifier.size(18.dp).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape)
+                            .then(if (on) Modifier else Modifier.background(CardHigh, CircleShape)),
+                            contentAlignment = Alignment.Center) {
+                            if (on) Text("✓", color = Color.White, fontSize = 11.sp)
+                        }
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(n, modifier = Modifier.weight(1f), color = if (on) Color.Unspecified else Secondary)
                     Text(GearCard.text(km, GearUnit.KM), color = Secondary)
                 }
             }
+            if (pairs.size > 1) {
+                item {
+                    Text(if (off.isEmpty()) "Untick one to leave its runs out." else "${pairs.size - off.size} of ${pairs.size}",
+                        color = Secondary, fontSize = 12.sp)
+                }
+            }
         }
-        item { SectionHeading("Runs") }
+        item { SectionHeading(if (off.isEmpty()) "Runs" else "Runs · ${runs.size}") }
         items(runs.take(50), key = { it.id }) { r -> RunRow(r, r.id in st.bests) { openRun(r.id) } }
     }
 }

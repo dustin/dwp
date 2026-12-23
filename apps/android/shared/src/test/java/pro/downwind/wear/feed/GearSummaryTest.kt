@@ -78,4 +78,29 @@ class GearSummaryTest {
         assertEquals(12, l.items[0].runs)
         assertEquals(1766000000.0, l.items[0].last!!, 1e-9)
     }
+
+    @Test
+    fun statsFromRuns() {
+        // 2026-12-20 and 2026-11-20, noon Hawaii.
+        val a = RunSummary(id = "a", start = 1797804000.0, durationSec = 3600.0, distanceKm = 10.0, maxSpeedKmh = 30.0,
+            bestKmKmh = 20.0, foil = "Orca 685 1200.0 cm2", board = "Gator 95", distanceOnFoil = 8000.0,
+            durationOnFoil = 1800.0, paddleUps = 2, minFoilingHr = 110.0, avgFoilingHr = 140.0)
+        val b = RunSummary(id = "b", start = 1795212000.0, durationSec = 1800.0, distanceKm = 5.0, maxSpeedKmh = 32.0,
+            bestKmKmh = 18.0, board = "Gator 95", distanceOnFoil = 4000.0, durationOnFoil = 1200.0, paddleUps = 1,
+            minFoilingHr = 0.0, avgFoilingHr = 130.0)
+        val s = gearStatsOf(listOf(a, b))
+        assertEquals(2, s.sessions)
+        assertEquals(15.0, s.dist, 1e-9)
+        assertEquals(3, s.paddleUps)
+        assertEquals(12.0, s.foilDist, 1e-9)
+        assertEquals(3.6 * 12000 / 3000, s.foilSpeed!!, 1e-9)
+        assertEquals(GearBest(32.0, "b"), s.bests["max_speed"])
+        assertEquals(GearBest(20.0, "a"), s.bests["best_km"])
+        assertEquals(GearBest(110.0, "a"), s.bests["min_hr"])
+        assertEquals(GearBest(130.0, "b"), s.bests["min_avg_hr"])
+        assertEquals(mapOf("2026-12" to 1, "2026-11" to 1), gearMonthsOf(listOf(a, b)))
+        assertTrue(GearOf.uses(a, GearKind.FOIL, "Orca 685"))
+        assertTrue(GearOf.uses(b, GearKind.FOIL, "unknown foil"))
+        assertFalse(GearOf.uses(a, GearKind.FOIL, "unknown"))
+    }
 }

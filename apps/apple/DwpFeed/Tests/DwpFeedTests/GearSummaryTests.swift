@@ -61,4 +61,33 @@ final class GearSummaryTests: XCTestCase {
         let later = GearList(items: [GearItem(kind: "foil", name: "Orca 685 v2", retired: true)])
         XCTAssertEqual(GearEdit.apply(Array(edits.prefix(1)), to: later, now: now).items.map(\.name), ["Orca 685 v2"])
     }
+
+    func testStatsFromRuns() {
+        // 2026-12-20 and 2026-11-20, noon Hawaii. Same case as GearSummaryTest.kt.
+        func run(_ id: String, _ t: Double, _ dur: Double, _ km: Double, _ max: Double, _ best: Double, foil: String?,
+                 _ onFoil: Double, _ foilSec: Double, _ ups: Int, _ minHr: Double, _ avgHr: Double) -> RunSummary {
+            RunSummary(id: id, start: Date(timeIntervalSince1970: t), durationSec: dur, distanceKm: km, maxSpeedKmh: max,
+                       bestKmKmh: best, startBeach: "", endBeach: "", region: "", activity: "sup_foil", downwind: true,
+                       foil: foil, board: "Gator 95", hasTrack: true, distanceOnFoil: onFoil, durationOnFoil: foilSec,
+                       paddleUps: ups, firstPaddleUp: nil, maxDistanceFromLand: nil, avgFoilingHr: avgHr,
+                       minFoilingHr: minHr, longestSegment: nil, windAvg: nil, windGust: nil, windDir: nil,
+                       effort: nil, activeKcal: nil)
+        }
+        let a = run("a", 1797804000, 3600, 10, 30, 20, foil: "Orca 685 1200.0 cm2", 8000, 1800, 2, 110, 140)
+        let b = run("b", 1795212000, 1800, 5, 32, 18, foil: nil, 4000, 1200, 1, 0, 130)
+        let s = GearStats.of([a, b])
+        XCTAssertEqual(s.sessions, 2)
+        XCTAssertEqual(s.dist, 15, accuracy: 1e-9)
+        XCTAssertEqual(s.paddleUps, 3)
+        XCTAssertEqual(s.foilDist, 12, accuracy: 1e-9)
+        XCTAssertEqual(s.foilSpeed ?? 0, 3.6 * 12000 / 3000, accuracy: 1e-9)
+        XCTAssertEqual(s.bests["max_speed"], GearBest(value: 32, runId: "b"))
+        XCTAssertEqual(s.bests["best_km"], GearBest(value: 20, runId: "a"))
+        XCTAssertEqual(s.bests["min_hr"], GearBest(value: 110, runId: "a"))
+        XCTAssertEqual(s.bests["min_avg_hr"], GearBest(value: 130, runId: "b"))
+        XCTAssertEqual(GearStats.months([a, b]), ["2026-12": 1, "2026-11": 1])
+        XCTAssertTrue(GearOf.uses(a, .foil, "Orca 685"))
+        XCTAssertTrue(GearOf.uses(b, .foil, "unknown foil"))
+        XCTAssertFalse(GearOf.uses(a, .foil, "unknown"))
+    }
 }
