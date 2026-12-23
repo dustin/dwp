@@ -180,4 +180,50 @@ class SharedCasesTest {
             assertEquals(name, eta(expect["eta"]), got.eta)
         }
     }
+
+    @Test
+    fun tideCurve() {
+        val doc = testcase("tide-curve.json")
+        val spots = doc["spots"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(TideSpot.all.map { it.name }, spots.map { it["name"]!!.jsonPrimitive.content })
+        spots.zip(TideSpot.all).forEach { (s, mine) ->
+            assertEquals(mine.region, s["region"]!!.jsonPrimitive.content)
+            assertEquals(mine.station, s["station"]!!.jsonPrimitive.content)
+            assertEquals(mine.enough, s["enough"]!!.jsonPrimitive.doubleOrNull)
+        }
+        val stations = doc["stations"]!!.jsonObject
+        assertEquals(TideSpot.stations.keys, stations.keys)
+        stations.forEach { (k, v) ->
+            assertEquals(TideSpot.stations[k]!!.first, v.jsonObject["id"]!!.jsonPrimitive.content)
+            assertEquals(TideSpot.stations[k]!!.second, v.jsonObject["name"]!!.jsonPrimitive.content)
+        }
+        val turns = doc["extremes"]!!.jsonArray.map { e ->
+            val a = e.jsonArray
+            TideTurn(a[0].jsonPrimitive.double, a[1].jsonPrimitive.double, a[2].jsonPrimitive.boolean)
+        }
+        for (h in doc["heights"]!!.jsonArray.map { it.jsonArray }) {
+            val t = h[0].jsonPrimitive.double
+            val want = h[1].jsonPrimitive.doubleOrNull
+            val got = TideCurve.height(turns, t)
+            if (want == null) assertNull("height at $t", got) else assertEquals("height at $t", want, got!!, 1e-3)
+        }
+        val span = doc["span"]!!.jsonArray.map { it.jsonPrimitive.double }
+        for (l in doc["levels"]!!.jsonArray.map { it.jsonObject }) {
+            val level = l["level"]!!.jsonPrimitive.double
+            val xs = TideCurve.crossings(turns, level)
+            val want = l["crossings"]!!.jsonArray.map { it.jsonArray }
+            assertEquals("crossings of $level", want.size, xs.size)
+            xs.zip(want).forEach { (x, w) ->
+                assertEquals(w[0].jsonPrimitive.double, x.first, 1e-3)
+                assertEquals(w[1].jsonPrimitive.boolean, x.second)
+            }
+            val spans = TideCurve.enoughSpans(turns, level, span[0], span[1])
+            val wantSpans = l["spans"]!!.jsonArray.map { it.jsonArray }
+            assertEquals("spans over $level", wantSpans.size, spans.size)
+            spans.zip(wantSpans).forEach { (s, w) ->
+                assertEquals(w[0].jsonPrimitive.double, s.first, 1e-3)
+                assertEquals(w[1].jsonPrimitive.double, s.second, 1e-3)
+            }
+        }
+    }
 }

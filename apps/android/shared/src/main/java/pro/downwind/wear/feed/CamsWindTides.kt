@@ -1,0 +1,261 @@
+package pro.downwind.wear.feed
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.cos
+
+// The conditions pages' cams, wind history and tides on the phone (dwp
+// #109): the same files the site reads (cam_motion and cam_images per day,
+// the wind stations' days, NOAA's highs and lows), and the site's rules
+// for reading them (tides.js, wind-quality.json). Mirrors
+// apps/apple/DwpFeed/Sources/DwpFeed/CamsWindTides.swift.
+
+object ConditionsFiles {
+    /** The CDN's root: cam_motion/, cam_images/ and the images (their keys). */
+    const val ROOT = "https://d2qwe1xndvncw9.cloudfront.net/"
+    /** wind-quality.json's folder, read where Node-RED reads it so there's one copy. */
+    const val QUALITY_BASE = "https://raw.githubusercontent.com/dustin/dwp/main/web/lib/data/"
+    const val QUALITY = "wind-quality.json"
+
+    fun camMotion(site: String, day: String) = "cam_motion/site=$site/day=$day/data.csv"
+    fun camImages(site: String, day: String) = "cam_images/site=$site/day=$day/data.csv"
+}
+
+/** A cam on a spot's page, as the site's pages list them (kihei.md, maliko.md). */
+data class CamSite(
+    val site: String,
+    val name: String,
+    /** Which image to show: "flow" (motion arrows) for the motion cams, a crop for the panorama. */
+    val kinds: List<String>,
+    /** Where dx < 0 and > 0 go; null for pictures only. */
+    val left: String? = null,
+    val right: String? = null,
+) {
+    companion object {
+        private const val MAKENA = "toward Mākena"
+        private const val KIHEI = "toward Kīhei"
+
+        fun of(spot: Spot): List<CamSite> = when (spot) {
+            Spot.KIHEI -> listOf(
+                CamSite("ulua", "Ulua", listOf("flow", "frame"), MAKENA, KIHEI),
+                CamSite("wailea", "Wailea", listOf("flow", "frame"), MAKENA, KIHEI),
+                CamSite("poolenalena", "Poʻolenalena", listOf("flow", "frame"), "offshore", "inshore"),
+                CamSite("wailea_pano", "Hillside", listOf("kihei", "wailea", "makena")),
+            )
+            Spot.MALIKO -> listOf(CamSite("kahului_harbor", "Kahului Harbor", listOf("flow", "frame"), "left", "right"))
+        }
+    }
+}
+
+/** One moment of a cam: its pictures (kind → URL) and, for a motion cam, the water's reading. */
+data class CamShot(
+    val t: Double,
+    val images: Map<String, String> = emptyMap(),
+    /** px/s, < 0 toward left; null when it wasn't measured. */
+    val dx: Double? = null,
+    val share: Double? = null,
+    val whitecaps: Int? = null,
+    /** Why it wasn't measured, if it wasn't. */
+    val skipped: String? = null,
+) {
+    companion object {
+        /** A day's cam_motion (may be empty, for pictures only) and cam_images, oldest first. */
+        fun day(motion: String, images: String): List<CamShot> {
+            val shots = sortedMapOf<Double, CamShot>()
+            Csv.parse(motion).let { rows ->
+                val head = rows.firstOrNull() ?: return@let
+                val col = Columns(head)
+                for (row in rows.drop(1)) {
+                    val t = col.text(row, "ts")?.let { StationWind.epoch(it) } ?: continue
+                    val dx = col.num(row, "dx")
+                    val skipped = col.text(row, "skipped")
+                    shots[t] = CamShot(t, emptyMap(), if (skipped == null) dx else null,
+                        dx?.let { col.num(row, if (it < 0) "left" else "right") }, col.num(row, "whitecaps")?.toInt(), skipped)
+                }
+            }
+            Csv.parse(images).let { rows ->
+                val head = rows.firstOrNull() ?: return@let
+                val col = Columns(head)
+                for (row in rows.drop(1)) {
+                    val t = col.text(row, "ts")?.let { StationWind.epoch(it) } ?: continue
+                    val kind = col.text(row, "kind") ?: continue
+                    val key = col.text(row, "key") ?: continue
+                    val s = shots[t] ?: CamShot(t)
+                    shots[t] = s.copy(images = s.images + (kind to ConditionsFiles.ROOT + key))
+                }
+            }
+            return shots.values.toList()
+        }
+    }
+}
+
+/** wind-quality.json: each station's good-wind ranges (degrees, clockwise, inclusive) and floor (kn). */
+data class WindQuality(val colors: Map<String, String>, val stations: Map<String, Station>) {
+    data class Range(val from: Double, val to: Double, val cls: String)
+    data class Station(val floor: Double?, val ranges: List<Range>)
+
+    /** The class of a direction at a station: the first range holding it (wrapping through north), else "nogo". */
+    fun cls(site: String, dir: Double): String? {
+        val s = stations[site] ?: return null
+        val d = ((dir % 360) + 360) % 360
+        return s.ranges.firstOrNull { r -> if (r.from <= r.to) d >= r.from && d <= r.to else d >= r.from || d <= r.to }?.cls ?: "nogo"
+    }
+
+    companion object {
+        fun fromJson(text: String): WindQuality? = runCatching {
+            val o = FeedClient.json.parseToJsonElement(text).jsonObject
+            val st = o["stations"] as? JsonObject ?: return null
+            val classes = o["classes"] as? JsonObject
+            WindQuality(
+                colors = classes?.entries?.mapNotNull { (k, v) -> ((v as? JsonObject)?.get("color") as? JsonPrimitive)?.contentOrNull?.let { k to it } }?.toMap() ?: emptyMap(),
+                stations = st.entries.mapNotNull { (k, v) ->
+                    val s = v as? JsonObject ?: return@mapNotNull null
+                    k to Station((s["floor"] as? JsonPrimitive)?.doubleOrNull, (s["ranges"] as? JsonArray)?.mapNotNull { re ->
+                        val r = re as? JsonObject ?: return@mapNotNull null
+                        val f = (r["from"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+                        val t = (r["to"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+                        val c = (r["class"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                        Range(f, t, c)
+                    } ?: emptyList())
+                }.toMap(),
+            )
+        }.getOrNull()
+    }
+}
+
+/** The wind history page's stations and how far back it looks. */
+object WindHistory {
+    enum class Span(val label: String) { SIX_HOURS("6 h"), TODAY("Today"), THREE_DAYS("3 days") }
+
+    data class Window(val from: Double, val to: Double, val days: List<String>)
+
+    /** (site, name) for a spot's page, top of the run first. */
+    fun stations(spot: Spot): List<Pair<String, String>> = when (spot) {
+        Spot.KIHEI -> listOf("kihei" to "Kīhei station", "wailea" to "Wailea")
+        Spot.MALIKO -> listOf("hookipa" to "Hoʻokipa")
+    }
+
+    /** The window (epoch s) and the HST days it covers, oldest first. */
+    fun window(span: Span, now: Double): Window {
+        val today = Instant.ofEpochMilli((now * 1000).toLong()).atZone(FeedTime.hawaii).toLocalDate()
+        val midnight = today.atStartOfDay(FeedTime.hawaii).toEpochSecond().toDouble()
+        val from = when (span) {
+            Span.SIX_HOURS -> now - 6 * 3600
+            Span.TODAY -> midnight
+            Span.THREE_DAYS -> today.minusDays(2).atStartOfDay(FeedTime.hawaii).toEpochSecond().toDouble()
+        }
+        val days = mutableListOf<String>()
+        var d = from
+        while (d <= now) {
+            val k = StationWind.day(d)
+            if (days.lastOrNull() != k) days.add(k)
+            d += 3600
+        }
+        val last = StationWind.day(now)
+        if (days.lastOrNull() != last) days.add(last)
+        return Window(from, now, days)
+    }
+
+    /** One reading an hour (at each hour mark) for the direction arrows. */
+    fun hourly(rs: List<WindReading>, from: Double, to: Double): List<WindReading> {
+        val out = mutableListOf<WindReading>()
+        var h = Math.ceil(from / 3600) * 3600
+        while (h <= to) {
+            StationWind.at(h, rs)?.takeIf { it.wdir != null }?.let { out.add(WindReading(h, it.wavg, it.wgust, it.wlull, it.wdir)) }
+            h += 3600
+        }
+        return out
+    }
+}
+
+/** A tides page spot and NOAA station, as tides.js has them (testcases/tide-curve.json checks they match). */
+data class TideSpot(val name: String, val region: String, val station: String, val enough: Double? = null) {
+    companion object {
+        val stations = mapOf(
+            "kahului" to ("1615680" to "Kahului Harbor"),
+            "kihei" to ("TPT2797" to "Kīhei (Maʻalaea Bay)"),
+            "lahaina" to ("TPT2799" to "Lahaina"),
+        )
+
+        val all = listOf(
+            TideSpot("Kaipukaihina", "Kīhei", "kihei", 1.5),
+            TideSpot("Maʻalaea", "Kīhei", "kihei"),
+            TideSpot("Ukumehame", "West Side", "kihei", 1.2),
+            TideSpot("Guardrails", "West Side", "lahaina", 1.0),
+            TideSpot("Kaʻa", "North Shore", "kahului"),
+        )
+
+        private val ymd = DateTimeFormatter.ofPattern("yyyyMMdd", Locale.US).withZone(ZoneOffset.UTC)
+
+        /** NOAA's highs and lows for a station over [from, to] (epoch s) plus a day either side, in GMT. */
+        fun noaaUrl(station: String, from: Double, to: Double): String? {
+            val id = stations[station]?.first ?: return null
+            fun day(t: Double) = ymd.format(Instant.ofEpochSecond(t.toLong()))
+            return "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&station=$id" +
+                "&begin_date=${day(from - 86400)}&end_date=${day(to + 86400)}&datum=MLLW&units=english" +
+                "&time_zone=gmt&interval=hilo&format=json&application=dwp"
+        }
+    }
+}
+
+/** A high or low: epoch seconds, ft above MLLW. */
+data class TideTurn(val t: Double, val ft: Double, val high: Boolean) {
+    companion object {
+        private val gmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
+
+        /** NOAA's JSON ({"predictions": [{"t": "2026-12-22 03:12", "v": "1.234", "type": "H"}]}), times in GMT. */
+        fun noaa(text: String): List<TideTurn> = runCatching {
+            val ps = FeedClient.json.parseToJsonElement(text).jsonObject["predictions"] as? JsonArray ?: return emptyList()
+            ps.mapNotNull { pe ->
+                val p = pe as? JsonObject ?: return@mapNotNull null
+                val ts = (p["t"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
+                val v = (p["v"] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull() ?: return@mapNotNull null
+                val t = runCatching { LocalDateTime.parse(ts, gmt).toEpochSecond(ZoneOffset.UTC).toDouble() }.getOrNull() ?: return@mapNotNull null
+                TideTurn(t, v, (p["type"] as? JsonPrimitive)?.contentOrNull == "H")
+            }
+        }.getOrDefault(emptyList())
+    }
+}
+
+/** The tide between NOAA's turns, as web/lib/components/tides.js reads it. */
+object TideCurve {
+    /** Height at t on NOAA's half-cosine between the turns either side; null outside them. */
+    fun height(turns: List<TideTurn>, t: Double): Double? {
+        val i = turns.indexOfFirst { it.t > t }
+        if (i <= 0) return null
+        val a = turns[i - 1]
+        val b = turns[i]
+        val f = (t - a.t) / (b.t - a.t)
+        return a.ft + (b.ft - a.ft) * (1 - cos(PI * f)) / 2
+    }
+
+    /** When the curve crosses level, and whether it's rising then. */
+    fun crossings(turns: List<TideTurn>, level: Double): List<Pair<Double, Boolean>> = turns.zipWithNext().mapNotNull { (a, b) ->
+        if ((level - a.ft) * (level - b.ft) >= 0) return@mapNotNull null
+        val f = acos(1 - 2 * (level - a.ft) / (b.ft - a.ft)) / PI
+        (a.t + f * (b.t - a.t)) to (b.ft > a.ft)
+    }
+
+    /** Spans at or above level, clipped to [from, to]. */
+    fun enoughSpans(turns: List<TideTurn>, level: Double, from: Double, to: Double): List<Pair<Double, Double>> {
+        val spans = mutableListOf<Pair<Double, Double>>()
+        var start: Double? = if ((height(turns, from) ?: Double.NEGATIVE_INFINITY) >= level) from else null
+        for ((t, rising) in crossings(turns, level)) {
+            if (rising) start = t
+            else start?.let { spans.add(it to t); start = null }
+        }
+        start?.let { spans.add(it to to) }
+        return spans.filter { it.second > from && it.first < to }.map { maxOf(it.first, from) to minOf(it.second, to) }
+    }
+}

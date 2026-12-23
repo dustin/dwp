@@ -115,7 +115,7 @@ fun AlertLines(alerts: List<SurfAlert>, now: Instant) {
 /** A spot's sections as list items, under the pick card and the spot picker. */
 fun LazyListScope.spotItems(
     spot: Spot, feed: SpotFeed?, now: Instant, status: FetchStatus,
-    buoys: BuoysFeed? = null, openBuoy: (String) -> Unit = {},
+    buoys: BuoysFeed? = null, openConditions: (String) -> Unit = {}, openBuoy: (String) -> Unit = {},
 ) {
     if (feed == null) {
         item { Heading(spot.label) }
@@ -129,6 +129,8 @@ fun LazyListScope.spotItems(
     item { Box(Modifier.alpha(dim)) { NowSection(feed, now) } }
     item { Divider() }
     item { RunCard(spot, feed.counts, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
+    // Cams, wind history and tides (dwp #109): "cams", "wind" or "tides".
+    item { ConditionsLinks(spot, openConditions) }
     feed.water?.let { w -> item { Divider() }; item { WaterSection(w, now) } }
     feed.tide?.let { t -> item { Divider() }; item { TideSection(t, now) } }
     feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, buoys, now, openBuoy) } }
