@@ -34,13 +34,15 @@ final class Store: ObservableObject {
             }
             let summary = client.cachedSummary()
             let buoys = client.cachedBuoys()
-            await MainActor.run {
-                guard let self else { return }
-                for (spot, f) in cached where self.feeds[spot] == nil { self.feeds[spot] = f }
-                if self.summary == nil { self.summary = summary }
-                if self.buoys == nil { self.buoys = buoys }
-            }
+            await self?.takeCached(cached, summary: summary, buoys: buoys)
         }
+    }
+
+    /// The cached copies, where no fetch has landed first.
+    private func takeCached(_ cached: [Spot: SpotFeed], summary: Summary?, buoys: BuoysFeed?) {
+        for (spot, f) in cached where feeds[spot] == nil { feeds[spot] = f }
+        if self.summary == nil { self.summary = summary }
+        if self.buoys == nil { self.buoys = buoys }
     }
 
     /// Today's pick, when it's for today.
