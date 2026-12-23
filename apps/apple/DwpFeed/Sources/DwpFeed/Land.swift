@@ -10,7 +10,7 @@ import Foundation
 public struct Land: Sendable {
     /// Each ring as flat lon, lat pairs, closed, and its box (south, west,
     /// north, east) to skip rings that can't be nearer.
-    let rings: [[Double]]
+    public let rings: [[Double]]
     let boxes: [[Double]]
 
     static let kx = 111320.0

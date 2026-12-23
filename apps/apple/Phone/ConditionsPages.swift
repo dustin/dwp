@@ -13,7 +13,7 @@ private let qualityFiles = SiteFiles(base: ConditionsFiles.windQuality.deletingL
                                      cacheDir: SiteFiles.defaultCacheDir?.appendingPathComponent("quality", isDirectory: true))
 
 /// A file's cached copy at once, then the CDN's.
-private func cachedThenFresh<T: Sendable>(_ files: SiteFiles, _ path: String, _ parse: @escaping @Sendable (Data) -> T,
+func cachedThenFresh<T: Sendable>(_ files: SiteFiles, _ path: String, _ parse: @escaping @Sendable (Data) -> T,
                                           _ take: (T) -> Void) async {
     if let c = await Task.detached(priority: .userInitiated, operation: { files.cached(path).map { parse($0.data) } }).value {
         take(c)
@@ -28,10 +28,13 @@ struct ConditionsLinks: View {
     let spot: Spot
 
     var body: some View {
-        HStack(spacing: 8) {
-            link("Cams", "camera") { CamsView(spot: spot) }
-            link("Wind", "wind") { WindHistoryView(spot: spot) }
-            link("Tides", "water.waves") { TidesView() }
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                link("Cams", "camera") { CamsView(spot: spot) }
+                link("Wind", "wind") { WindHistoryView(spot: spot) }
+                link("Tides", "water.waves") { TidesView() }
+            }
+            link("Downwind replay", "play.circle") { DownwindReplayView(spot: spot) }
         }
     }
 

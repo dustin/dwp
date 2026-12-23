@@ -5,6 +5,10 @@ import android.content.Intent
 import android.graphics.PointF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -837,12 +841,14 @@ private fun RunTrackMap(
     track: List<TrackPoint>, detail: RunDetail?, foil: Boolean, scrub: Double?, interactive: Boolean,
     onScrub: (Double) -> Unit, onTap: () -> Unit = {}, callouts: Boolean = false, recenter: Int = 0,
     lines: List<BeachLine> = emptyList(), modifier: Modifier,
+    /** Others on the same clock in a run replay (#110): color (#rrggbb) and where. */
+    heads: List<Pair<String, TrackPoint>> = emptyList(),
 ) {
     val context = LocalContext.current
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts")) {
+            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts", "heads")) {
                 style.addSource(GeoJsonSource(id, collection(emptyList())))
             }
             // What the trim cut off, faint, from the start and finish dots out.
@@ -875,6 +881,9 @@ private fun RunTrackMap(
             style.addLayer(SymbolLayer("callouts-icon", "callouts").withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true), PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM)))
+            style.addLayer(CircleLayer("heads-dot", "heads").withProperties(
+                PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(6f),
+                PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2f)))
             style.addLayer(CircleLayer("scrub-dot", "scrub").withProperties(
                 PropertyFactory.circleColor("#FFFFFF"), PropertyFactory.circleRadius(6f),
                 PropertyFactory.circleStrokeColor("#1C6FD1"), PropertyFactory.circleStrokeWidth(3f)))
@@ -951,6 +960,11 @@ private fun RunTrackMap(
             runCatching { m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), pad)) }
         }
     }
+    LaunchedEffect(map, heads) {
+        val style = map?.style ?: return@LaunchedEffect
+        (style.getSource("heads") as? GeoJsonSource)?.setGeoJson(
+            collection(heads.map { (c, p) -> feature(point(p.lat, p.lon), mapOf("color" to c)) }))
+    }
     val showNearest = interactive && layerOn(MapLayer.NEAREST_LAND)
     LaunchedEffect(map, scrub, track, showNearest) {
         val style = map?.style ?: return@LaunchedEffect
@@ -1004,10 +1018,48 @@ fun RunMapScreen(id: String, back: () -> Unit) {
     val buoy = st.buoys[run.id]
     val stationWind = rememberWind(run)
     LaunchedEffect(recorded) { if (scrub == null) scrub = recorded.firstOrNull()?.t }
+    // Run replay (#110): playing at speed× from the scrub, with the riders
+    // switched on playing on the same clock.
+    val context = LocalContext.current
+    var playing by remember(id) { mutableStateOf(false) }
+    var speed by remember { mutableStateOf(30) }
+    var shownWith by remember(id) { mutableStateOf(setOf<String>()) }
+    val withTracks = remember(id) { mutableStateMapOf<String, List<TrackPoint>>() }
+    val riders by OtherRiders.riders.collectAsState()
+    val together = st.together[run.id]?.filter { o -> riders.firstOrNull { it.rider == o.rider }?.together ?: true } ?: emptyList()
+    LaunchedEffect(playing, speed, recorded) {
+        val end = recorded.lastOrNull()?.t ?: return@LaunchedEffect
+        if (!playing) return@LaunchedEffect
+        if ((scrub ?: 0.0) >= end) scrub = recorded.first().t
+        var last = -1L
+        while (playing) {
+            withFrameNanos { now ->
+                if (last >= 0) {
+                    val s = (scrub ?: recorded.first().t) + (now - last) / 1e9 * speed
+                    scrub = minOf(s, end)
+                    if (s >= end) playing = false
+                }
+                last = now
+            }
+        }
+    }
+    shownWith.forEach { rid ->
+        val o = together.firstOrNull { it.runId == rid } ?: return@forEach
+        LaunchedEffect(rid) {
+            if (withTracks[rid] == null) OtherRiders.track(context, o.rider, rid) { pts -> withTracks[rid] = pts.filter { !it.synthetic } }
+        }
+    }
+    val heads = scrub?.let { t ->
+        together.mapIndexedNotNull { i, o ->
+            val pts = withTracks[o.runId]?.takeIf { o.runId in shownWith && it.isNotEmpty() } ?: return@mapIndexedNotNull null
+            if (t < pts.first().t || t > pts.last().t) return@mapIndexedNotNull null
+            Track.at(t, pts)?.let { REPLAY_COLORS[(i + 1) % REPLAY_COLORS.size] to it }
+        }
+    } ?: emptyList()
     Box(Modifier.fillMaxSize()) {
         val lines = BeachLines.forRun(st.lines, run)
         RunTrackMap(track, detail, foil, scrub, interactive = true, onScrub = { scrub = it }, callouts = true,
-            recenter = recenter, lines = lines, modifier = Modifier.fillMaxSize())
+            recenter = recenter, lines = lines, modifier = Modifier.fillMaxSize(), heads = heads)
         Column(Modifier.align(Alignment.TopStart).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1055,6 +1107,29 @@ fun RunMapScreen(id: String, back: () -> Unit) {
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.75f))
             .padding(horizontal = 12.dp, vertical = 8.dp)) {
+            if (recorded.size > 1) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (playing) "❚❚" else "▶", fontSize = 18.sp, color = Color.White,
+                        modifier = Modifier.clickable { playing = !playing }.padding(horizontal = 8.dp, vertical = 4.dp))
+                    listOf(10, 30, 60).forEach { x ->
+                        Text("$x×", fontSize = 13.sp, color = if (x == speed) Color.White else Secondary,
+                            modifier = Modifier.background(if (x == speed) CardHigh else Card, RoundedCornerShape(6.dp))
+                                .clickable { speed = x }.padding(horizontal = 10.dp, vertical = 4.dp))
+                    }
+                }
+                if (together.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        together.forEachIndexed { i, o ->
+                            val on = o.runId in shownWith
+                            Text("● ${OtherRiders.name(o.rider)}", fontSize = 12.sp,
+                                color = Color(android.graphics.Color.parseColor(REPLAY_COLORS[(i + 1) % REPLAY_COLORS.size])).copy(alpha = if (on) 1f else 0.5f),
+                                modifier = Modifier.background(if (on) CardHigh else Card, RoundedCornerShape(50))
+                                    .clickable { shownWith = if (on) shownWith - o.runId else shownWith + o.runId }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp))
+                        }
+                    }
+                }
+            }
             val p = scrub?.let { Track.at(it, track) }
             val first = track.firstOrNull()?.t ?: 0.0
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -1079,3 +1154,6 @@ private fun Big(v: String, unit: String) {
         if (unit.isNotEmpty()) Text(" $unit", fontSize = 11.sp, color = Secondary, modifier = Modifier.padding(bottom = 2.dp))
     }
 }
+
+/** Blue for you, then the riders who rode with you, as on compare. */
+private val REPLAY_COLORS = listOf("#4c9bff", "#e8743b", "#3ca951", "#a463f2")

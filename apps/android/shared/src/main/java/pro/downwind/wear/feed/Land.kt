@@ -21,7 +21,7 @@ import kotlin.math.sqrt
  */
 class Land(rings: List<List<List<Double>>>) {
     /** Each ring as flat lon, lat pairs, and its box (south, west, north, east) to skip rings that can't be nearer. */
-    internal val rings: List<DoubleArray>
+    val rings: List<DoubleArray>
     private val boxes: List<DoubleArray>
 
     init {

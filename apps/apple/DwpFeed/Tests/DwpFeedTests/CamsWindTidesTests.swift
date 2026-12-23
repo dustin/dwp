@@ -50,3 +50,22 @@ final class CamsWindTidesTests: XCTestCase {
         XCTAssertTrue(TideTurn.noaa(Data("{}".utf8)).isEmpty)
     }
 }
+
+final class DownwindReplayTests: XCTestCase {
+    func testRunsFromTheReplayFile() throws {
+        let csv = "run,rider,start,t,dx,dy\n1,dustin,1719880361,0,-15646131,2077915\n1,,,6,-8,0\n1,,,9,-4,2\n2,walter,1719880400,0,-15646000,2077900\n3,walter,1719880500,0,-15646000,2077900\n3,,,20,100,0\n"
+        let runs = DownwindReplay.runs(csv: csv)
+        XCTAssertEqual(runs.map(\.id), [1, 3])  // run 2 has one point
+        XCTAssertEqual(runs[0].rider, "dustin")
+        XCTAssertEqual(runs[0].lon[1], -156.46139, accuracy: 1e-9)
+        XCTAssertEqual(runs[0].lat[2], 20.77917, accuracy: 1e-9)
+        XCTAssertEqual(runs[0].duration, 9)
+        let p = try XCTUnwrap(runs[1].at(10))
+        XCTAssertEqual(p.lon, -156.46 + 0.0005, accuracy: 1e-9)
+        XCTAssertNil(runs[1].at(20))
+        XCTAssertEqual(DownwindReplay.median(runs), 14.5)
+        XCTAssertEqual(DownwindReplay.riders(runs), ["dustin", "walter"])
+        XCTAssertEqual(DownwindReplay.speedStep(0), 0)
+        XCTAssertEqual(DownwindReplay.speedStep(10), 7)
+    }
+}

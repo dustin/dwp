@@ -133,7 +133,10 @@ struct RunPageView: View {
         .fullScreenCover(isPresented: $fullMap) {
             RunMapScreen(run: run, track: track, detail: detail, foil: show.foil,
                          buoy: store.buoys[run.id], lines: BeachLines.forRun(store.lines, run),
-                         scrub: $scrub, onTrimSent: { trimSent = Date() })
+                         scrub: $scrub, onTrimSent: { trimSent = Date() },
+                         together: (store.together[run.id] ?? []).filter { o in
+                             OtherRiders.shared.rider(o.rider).map { $0.together } ?? true
+                         })
         }
     }
 
@@ -615,6 +618,8 @@ struct RunMap: View {
     /// The course's start and finish lines.
     var courseLines: [BeachLine] = []
     @Binding var camera: MapCameraPosition
+    /// Others on the same clock in a run replay (#110): a dot each.
+    var heads: [MapHead] = []
     private var layers = MapLayers()
     /// Full screen, where the scrub came to rest, and how far its line to
     /// land has grown (0...1): drawn once the finger stops, not while it moves.
@@ -622,8 +627,10 @@ struct RunMap: View {
     @State private var grow = 0.0
 
     init(track: [TrackPoint], detail: RunDetail?, foil: Bool, scrub: Binding<Double?>, interactive: Bool,
-         callouts: Bool = false, lines: [BeachLine] = [], camera: Binding<MapCameraPosition> = .constant(.automatic)) {
+         callouts: Bool = false, lines: [BeachLine] = [], camera: Binding<MapCameraPosition> = .constant(.automatic),
+         heads: [MapHead] = []) {
         self.courseLines = lines
+        self.heads = heads
         self.track = track
         self.detail = detail
         self.foil = foil
@@ -698,6 +705,11 @@ struct RunMap: View {
                             CalloutBadge(callout: c) { if let t = c.t { scrub = t } }
                         }
                         .annotationTitles(.hidden)
+                    }
+                }
+                ForEach(heads) { h in
+                    Annotation("", coordinate: h.coordinate) {
+                        Circle().fill(h.color).frame(width: 12, height: 12).overlay(Circle().stroke(.white, lineWidth: 2))
                     }
                 }
                 if let t = scrub, let p = Track.at(t, in: track) {
@@ -791,17 +803,25 @@ struct RunMapScreen: View {
     var lines: [BeachLine] = []
     @Binding var scrub: Double?
     var onTrimSent: () -> Void = {}
+    /// Who rode with you, for the replay.
+    var together: [RodeWith] = []
     @State private var camera: MapCameraPosition = .automatic
     private var layers = MapLayers()
     /// The station's readings that day, for the wind where the scrub is.
     @State private var wind: [WindReading] = []
+    /// Run replay (#110): playing at speed× from the scrub, with the
+    /// riders switched on playing on the same clock.
+    @State private var playing = false
+    @State private var speed = 30.0
+    @State private var shownWith: Set<String> = []
+    @State private var withTracks: [String: [TrackPoint]] = [:]
 
     static let pauwela = CLLocationCoordinate2D(latitude: 21.018, longitude: -156.421)
 
     var body: some View {
         let recorded = track.filter { !$0.synthetic }
         RunMap(track: track, detail: detail, foil: foil, scrub: $scrub, interactive: true, callouts: true,
-               lines: lines, camera: $camera)
+               lines: lines, camera: $camera, heads: heads)
             .ignoresSafeArea()
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -836,6 +856,7 @@ struct RunMapScreen: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(alignment: .leading, spacing: 4) {
+                    if recorded.count > 1 { replayBar(recorded) }
                     ScrubNumbers(track: track, scrub: scrub)
                     if recorded.count > 1 {
                         SpeedChart(points: recorded, foil: foil, scrub: $scrub, dark: true).frame(height: 56)
@@ -848,6 +869,72 @@ struct RunMapScreen: View {
             .statusBarHidden()
             .onAppear { if scrub == nil { scrub = recorded.first?.t } }
             .task(id: run.id) { wind = await RunWind.load(run) }
+            .task(id: playing) {
+                guard playing, let end = recorded.last?.t else { return }
+                if (scrub ?? 0) >= end { scrub = recorded.first?.t }
+                var last = Date()
+                while playing && !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(33))
+                    let now = Date()
+                    let s = (scrub ?? recorded.first?.t ?? end) + now.timeIntervalSince(last) * speed
+                    last = now
+                    scrub = min(s, end)
+                    if s >= end { playing = false }
+                }
+            }
+    }
+
+    /// The others' dots where they were at the scrub, on the time of day.
+    private var heads: [MapHead] {
+        guard let t = scrub else { return [] }
+        return together.enumerated().compactMap { i, o in
+            guard shownWith.contains(o.runId), let pts = withTracks[o.runId], let first = pts.first, let last = pts.last,
+                  t >= first.t, t <= last.t, let p = Track.at(t, in: pts) else { return nil }
+            return MapHead(id: o.runId, color: compareColors[(i + 1) % compareColors.count], coordinate: p.coordinate)
+        }
+    }
+
+    /// ▶ and the speed; the riders who rode with you, to switch on.
+    private func replayBar(_ recorded: [TrackPoint]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 12) {
+                Button { playing.toggle() } label: {
+                    Image(systemName: playing ? "pause.fill" : "play.fill").font(.title3)
+                }
+                .accessibilityLabel(playing ? "Pause the replay" : "Play the run")
+                Picker("Speed", selection: $speed) {
+                    ForEach([10.0, 30.0, 60.0], id: \.self) { Text("\(Int($0))×").tag($0) }
+                }
+                .pickerStyle(.segmented).frame(maxWidth: 180)
+                Spacer()
+            }
+            if !together.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(together.enumerated()), id: \.element.runId) { i, o in
+                            let on = shownWith.contains(o.runId)
+                            Button {
+                                if on { shownWith.remove(o.runId) } else { shownWith.insert(o.runId) }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Circle().fill(compareColors[(i + 1) % compareColors.count]).frame(width: 8, height: 8)
+                                    Text(OtherRiders.shared.rider(o.rider)?.name ?? o.rider.capitalized).font(.caption)
+                                }
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(.white.opacity(on ? 0.25 : 0.08)))
+                            }
+                            .buttonStyle(.plain)
+                            .task(id: on) {
+                                guard on, withTracks[o.runId] == nil else { return }
+                                await OtherRiders.shared.track(o.rider, o.runId) { pts in
+                                    withTracks[o.runId] = pts.filter { !$0.synthetic }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /// The layers this run has something for.
@@ -951,4 +1038,11 @@ private struct WindCard: View {
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.6)))
     }
+}
+
+/// Another rider's dot on the run map, in a run replay.
+struct MapHead: Identifiable {
+    var id: String
+    var color: Color
+    var coordinate: CLLocationCoordinate2D
 }

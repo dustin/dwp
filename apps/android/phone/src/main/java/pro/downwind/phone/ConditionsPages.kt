@@ -83,10 +83,10 @@ import kotlin.math.abs
 // files the site reads, cached on the phone with short timeouts: each page
 // draws from the cache at once. Mirrors apps/apple/Phone/ConditionsPages.swift.
 
-private fun files(context: Context, dir: String, base: String) = SiteFiles(File(context.applicationContext.cacheDir, dir), base)
+internal fun files(context: Context, dir: String, base: String) = SiteFiles(File(context.applicationContext.cacheDir, dir), base)
 
 /** A file's cached copy at once, then the CDN's. */
-private suspend fun <T> cachedThenFresh(f: SiteFiles, path: String, parse: (String) -> T, take: (T) -> Unit) {
+internal suspend fun <T> cachedThenFresh(f: SiteFiles, path: String, parse: (String) -> T, take: (T) -> Unit) {
     withContext(Dispatchers.Default) { f.cached(path)?.let { parse(it.text) } }?.let(take)
     f.refresh(path)?.let { c -> take(withContext(Dispatchers.Default) { parse(c.text) }) }
 }
@@ -125,11 +125,15 @@ private suspend fun loadImage(context: Context, url: String): Bitmap? = images.g
 /** Cams · Wind · Tides, under a spot's numbers. */
 @Composable
 fun ConditionsLinks(spot: Spot, open: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("cams" to "Cams", "wind" to "Wind", "tides" to "Tides").forEach { (k, label) ->
-            Text(label, textAlign = TextAlign.Center, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.weight(1f).background(Card, RoundedCornerShape(10.dp)).clickable { open(k) }.padding(vertical = 8.dp))
+    Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("cams" to "Cams", "wind" to "Wind", "tides" to "Tides").forEach { (k, label) ->
+                Text(label, textAlign = TextAlign.Center, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f).background(Card, RoundedCornerShape(10.dp)).clickable { open(k) }.padding(vertical = 8.dp))
+            }
         }
+        Text("Downwind replay", textAlign = TextAlign.Center, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.fillMaxWidth().background(Card, RoundedCornerShape(10.dp)).clickable { open("replay") }.padding(vertical = 8.dp))
     }
 }
 

@@ -111,6 +111,7 @@ sealed interface Screen {
     data class Cams(val spot: pro.downwind.wear.feed.Spot) : Screen
     data class Wind(val spot: pro.downwind.wear.feed.Spot) : Screen
     data object Tides : Screen
+    data class Replay(val spot: pro.downwind.wear.feed.Spot) : Screen
     /** You → Link a browser (dwp #97). */
     data class LinkBrowser(val rider: String) : Screen
     /** A rider's live session and its map full screen (dwp #104). */
@@ -313,6 +314,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     is Screen.Cams -> Framed("Cams", back) { CamsScreen(top.spot) }
                     is Screen.Wind -> Framed("Wind", back) { WindHistoryScreen(top.spot) }
                     Screen.Tides -> Framed("Tides", back) { TidesScreen() }
+                    is Screen.Replay -> Framed("Downwind replay", back) { DownwindReplayScreen(top.spot) }
                     is Screen.RunMap -> RunMapScreen(top.id, back)
                     is Screen.Course -> Framed(top.name, back) { CourseScreen(top.name) { stack.add(Screen.Run(it)) } }
                     Screen.Calendar -> Framed("Calendar", back) { CalendarScreen { stack.add(Screen.Run(it)) } }
@@ -446,7 +448,7 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
                 }
                 if (spot != null) {
                     spotItems(spot, ui.feeds[spot], ui.now, ui.status, ui.buoys, openConditions = { k ->
-                        open(when (k) { "cams" -> Screen.Cams(spot); "wind" -> Screen.Wind(spot); else -> Screen.Tides })
+                        open(when (k) { "cams" -> Screen.Cams(spot); "wind" -> Screen.Wind(spot); "replay" -> Screen.Replay(spot); else -> Screen.Tides })
                     }) { open(Screen.Buoy(it)) }
                 } else {
                     buoyItems(ui.buoys, ui.now) { open(Screen.Buoy(it)) }
