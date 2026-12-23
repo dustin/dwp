@@ -193,7 +193,7 @@ CREATE TABLE dwlist(
   paddle_up_count int,
   distance_to_first_paddle_up double,
   distance_computed double, -- the distance from WS is unreliable
-  region text,
+  -- (No region here: dwlist_resolved's region is the start beach's, dwp #157.)
   distance_on_foil double,
   duration_on_foil double,
   max_hr double, -- only for runs entered by hand (import-manual.sql)

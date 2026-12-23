@@ -232,3 +232,17 @@ class CourseTest(DbTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ResolvedViewTest(DbTest):
+    """dwlist_resolved has one region, the start beach's (dwp #157)."""
+
+    def test_one_region_column(self):
+        cols = [r["column_name"] for r in self.sql(
+            "select column_name from information_schema.columns "
+            "where table_name = 'dwlist_resolved' order by ordinal_position;")]
+        self.assertEqual([c for c in cols if c.startswith("region")], ["region"])
+        self.assertEqual(len(cols), len(set(cols)))
+        self.sql("insert into beaches (id, name, region) values ('" + A + "', 'Maliko', 'Maui North Shore');"
+                 "insert into dwlist (id, rider, start_pos) values ('" + B + "', 'dustin', '" + A + "');")
+        self.assertEqual(self.sql("select region from dwlist_resolved;"), [{"region": "Maui North Shore"}])
