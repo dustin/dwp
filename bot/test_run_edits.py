@@ -186,7 +186,7 @@ class TrimUndoTest(EditTest):
         self.assertEqual(self.trims(), [(30, None, "auto: on land")])
         ask(40, 150)
         self.assertEqual(self.trims(), [(40, 150, "site trim by dustin")])
-        self.assertIn("trimmed a run from the site", said[-1])
+        self.assertIn("trimmed a run to", said[-1])
         ask(0, 190)  # the track's own ends: no trim there
         self.assertEqual(self.trims(), [(None, None, "site trim by dustin")])
         ask(100, 130)  # under a minute
@@ -331,6 +331,22 @@ class AppGearTest(EditTest):
         ask("dustin", "downwind", "maybe")
         self.assertIn("true or false", said[-1])
         self.assertEqual(row(), ("wing", False))
+
+
+class WhereFromTest(unittest.TestCase):
+    def test_says_what_asked(self):
+        """The admin room's line says the site, the app or the command line."""
+        import app_people
+        devices = {"devices": [{"device": "b", "kind": "browser"}, {"device": "a", "kind": None},
+                               {"device": "c", "kind": "cli"}]}
+        with mock.patch.object(app_people, "_call", return_value=devices):
+            self.assertEqual(run_edits.where_from("b"), " from the site")
+            self.assertEqual(run_edits.where_from("a"), " from the app")
+            self.assertEqual(run_edits.where_from("c"), " from the command line")
+            self.assertEqual(run_edits.where_from("z"), "")
+            self.assertEqual(run_edits.where_from(None), "")
+        with mock.patch.object(app_people, "_call", side_effect=app_people.Trouble("no token")):
+            self.assertEqual(run_edits.where_from("b"), "")
 
 
 if __name__ == "__main__":

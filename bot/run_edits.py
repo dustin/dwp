@@ -518,6 +518,7 @@ def app_trim(msg, say):
     start/end; an end at or past the track's own is no trim there). Then
     restat and republish, and say(text) tells the admin room what was done."""
     t = msg.get("trim") or {}
+    src = where_from(t.get("device"))
     dwid, rider, action = str(t.get("run") or ""), t.get("rider"), t.get("action")
     if action not in ("undo", "auto", "set") or not RUN_ID.fullmatch(dwid) or not rider:
         return
@@ -536,7 +537,7 @@ def app_trim(msg, say):
         except (TypeError, ValueError):
             return
         if not span or e - s < 60 or e <= span[0] or s >= span[1]:
-            say(f"🌐 {rider}'s trim from the site leaves too little of the run; left alone.\n{url}")
+            say(f"🌐 {rider}'s trim{src} leaves too little of the run; left alone.\n{url}")
             return
         ts = lambda v, edge: "null" if edge else f"to_timestamp({v})"  # noqa: E731
         # Undone ends are a row with neither, as undo leaves (auto trim skips it).
@@ -548,7 +549,7 @@ def app_trim(msg, say):
         say(f"❌ {rider}'s {done} failed:\n{tail(out)}\n{url}")
         return
     if action == "set":
-        say(f"🌐 {rider} trimmed a run from the site to {hm(max(s, span[0]))}–{hm(min(e, span[1]))} "
+        say(f"🌐 {rider} trimmed a run{src} to {hm(max(s, span[0]))}–{hm(min(e, span[1]))} "
             f"of {hm(span[0])}–{hm(span[1])}.\n{url}")
         return
     say(f"📱 {rider} {'undid the trim on' if action == 'undo' else 'auto trimmed'} a run from the app.\n{url}")
@@ -562,6 +563,7 @@ def app_glitch(msg, say):
     dropped reading back (as !glitch undo). Then republish, and say(text)
     tells the admin room what was done."""
     g = msg.get("glitch") or {}
+    src = where_from(g.get("device"))
     dwid, rider, action = str(g.get("run") or ""), g.get("rider"), g.get("action")
     if action not in ("drop", "restore") or not RUN_ID.fullmatch(dwid) or not rider:
         return
@@ -592,12 +594,12 @@ def app_glitch(msg, say):
         except dwp_publish.PublishError as e:
             ok, out = False, str(e)
     if not ok:
-        say(f"❌ {rider}'s top speed change from the site failed:\n{tail(out)}\n{url}")
+        say(f"❌ {rider}'s top speed change{src} failed:\n{tail(out)}\n{url}")
         return
     now = top_speed(dwid)
     what = "put back every dropped reading" if action == "restore" else "dropped a top-speed reading"
     fmt = lambda v: "—" if v is None else f"{v:.1f}"  # noqa: E731
-    say(f"🌐 {rider} {what} from the site: top speed {fmt(was)} → {fmt(now)} km/h.\n{url}")
+    say(f"🌐 {rider} {what}{src}: top speed {fmt(was)} → {fmt(now)} km/h.\n{url}")
 
 
 def app_split(msg, say):
@@ -609,6 +611,7 @@ def app_split(msg, say):
     !unsplit; run is the first part). Then restat and republish, and
     say(text) tells the admin room what was done."""
     m = msg.get("split") or {}
+    src = where_from(m.get("device"))
     dwid, rider, action = str(m.get("run") or ""), m.get("rider"), m.get("action")
     if action not in ("split", "join") or not RUN_ID.fullmatch(dwid) or not rider:
         return
@@ -627,22 +630,22 @@ def app_split(msg, say):
             return
         lo, hi = kept_span(dwid, span)
         if not lo + 60 <= t <= hi - 60:
-            say(f"🌐 {rider}'s split from the site at {hm(t)} isn't within the run "
+            say(f"🌐 {rider}'s split{src} at {hm(t)} isn't within the run "
                 f"({hm(lo)}–{hm(hi)}); left alone.\n{url}{dwid}")
             return
         new = str(uuid.uuid4())
         ok, out = db_change("split", dwid, split_change(dwid, new, t), [dwid, new])
-        done = f"split a run from the site at {hm(t)}.\n{url}{dwid}\n{url}{new}"
+        done = f"split a run{src} at {hm(t)}.\n{url}{dwid}\n{url}{new}"
     else:
         nxt = split_off(dwid, rider, span[1])
         if not nxt:
-            say(f"🌐 {rider} asked to join a run from the site, but no run of theirs starts "
+            say(f"🌐 {rider} asked to join a run{src}, but no run of theirs starts "
                 f"right where it ends; left alone.\n{url}{dwid}")
             return
         ok, out = db_change("unsplit", dwid, unsplit_change(dwid, nxt, "site join by " + rider), [dwid])
-        done = f"joined a run back up from the site.\n{url}{dwid}"
+        done = f"joined a run back up{src}.\n{url}{dwid}"
     if not ok:
-        say(f"❌ {rider}'s {action} from the site failed:\n{tail(out)}\n{url}{dwid}")
+        say(f"❌ {rider}'s {action}{src} failed:\n{tail(out)}\n{url}{dwid}")
         return
     say(f"🌐 {rider} {done}")
 
@@ -659,6 +662,7 @@ def app_gear(msg, say):
     publish, and say(text) tells the admin room what was done."""
     g = msg.get("gear") or {}
     dwid, rider = str(g.get("run") or ""), g.get("rider")
+    src = where_from(g.get("device"))
     kind, name = str(g.get("kind") or ""), str(g.get("name") or "").strip()
     if not RUN_ID.fullmatch(dwid) or not rider or not GEAR_KIND.fullmatch(kind) or not name:
         return
@@ -677,7 +681,7 @@ def app_gear(msg, say):
         value, why = resolve_gear(rider, kind, name)
         change = None if why else gear_sql(dwid, kind, value, rider)
     if why:
-        say(f"🌐 {rider}'s {kind} change from the site didn't match: {why}.\n{url}")
+        say(f"🌐 {rider}'s {kind} change{src} didn't match: {why}.\n{url}")
         return
     ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
                    f"use dwp; begin; {change}commit;"], cwd=DWP_DB_DIR)
@@ -687,9 +691,25 @@ def app_gear(msg, say):
         except dwp_publish.PublishError as e:
             ok, out = False, str(e)
     if not ok:
-        say(f"❌ {rider}'s {kind} change from the site failed:\n{tail(out)}\n{url}")
+        say(f"❌ {rider}'s {kind} change{src} failed:\n{tail(out)}\n{url}")
         return
-    say(f"🌐 {rider} set a run's {kind} to {value or 'none'} from the site.\n{url}")
+    say(f"🌐 {rider} set a run's {kind} to {value or 'none'}{src}.\n{url}")
+
+
+def where_from(device):
+    """" from the site", " from the app" or " from the command line" for
+    the device that asked (dwp-api's /backend/devices kind), for the admin
+    room's line; "" when that can't be told."""
+    if not device:
+        return ""
+    try:
+        import app_people
+        for p in app_people._call("/backend/devices?days=2")["devices"]:
+            if p.get("device") == device:
+                return {"browser": " from the site", "cli": " from the command line"}.get(p.get("kind") or "", " from the app")
+    except Exception:  # no token, no dwp-api: say less, do the edit anyway
+        pass
+    return ""
 
 
 # What else dwp/api/run-gear can set on a run besides its gear: the
