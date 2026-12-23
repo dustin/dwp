@@ -146,35 +146,30 @@ object Uploads : RunSink {
             created = run.created, source = run.source,
         )
         if (!write(u.id, data)) return
-        update { it.accept(u).supersede(u, now()).first } // the phone's own copy of this run stays a backup
+        update { it.accept(u) } // the phone's own copy of this run goes too: the server merges them (dwp #149)
         kick()
     }
 
     /**
-     * A run recorded on the phone (Recorder): into the list and Downloads.
-     * If the watch recorded the same run, the watch's goes (it has heart
-     * rate) and this one is kept as a backup; if the watch was recording
-     * but its run isn't here yet, this one waits for it. null: it couldn't
-     * be saved (the journal stays for the next try).
+     * A run recorded on the phone (Recorder): into the list and Downloads,
+     * and sent. If the watch recorded the same run, its copy goes too and
+     * the server makes one run of both (dwp #149): the rider's preferred
+     * device's positions, the watch's heart rate, and each filling the
+     * other's gaps. null: it couldn't be saved (the journal stays for the
+     * next try).
      */
     override fun accept(rec: RunRecord): String? {
         val id = rec.header.session
         if (state.value[id] != null) return id
         val data = rec.gpx()
         saveCopy(data, rec.fileName.replace(".gpx", " phone.gpx"))
-        val saw = sawWatch(id)
         val u = Upload(
             id = id, fileName = rec.fileName, foil = rec.header.foil ?: GearName.UNSPECIFIED, board = rec.header.board,
             summary = GPXSummary.read(data), created = rec.header.started, source = rec.header.app,
-            state = if (saw) UploadState.HELD else UploadState.ACCEPTED,
+            state = UploadState.ACCEPTED,
         )
         if (!write(id, data)) return null
-        update { l ->
-            val next = l.accept(u)
-            val w = next.uploads.firstOrNull { it.fromWatch && it.overlaps(u) }
-            if (w != null) next.supersede(w, now()).first else next
-        }
-        prefs.edit().remove("saw-watch").apply()
+        update { it.accept(u) }
         kick()
         return id
     }
@@ -182,16 +177,6 @@ object Uploads : RunSink {
     override fun has(id: String) = state.value[id] != null
 
     override fun forgotten(id: String) = prefs.getStringSet("forgotten", emptySet())?.contains(id) == true
-
-    /** The watch recorded during this phone run (Pairing): its upload waits for the watch's copy. */
-    private fun sawWatch(session: String) = prefs.getString("saw-watch", null) == session
-
-    /** The recorder started, stopped or changed Live; and Pairing heard the watch is recording. */
-    fun recorderChanged() {
-        val r = Recorder.ui.value
-        val h = r.header ?: return
-        if (r.phase == Recorder.Phase.RUNNING && Pairing.watchRecordingNow) prefs.edit().putString("saw-watch", h.session).apply()
-    }
 
     private fun update(f: (UploadLog) -> UploadLog) {
         state.update(f)
@@ -233,7 +218,7 @@ object Uploads : RunSink {
     suspend fun step() {
         if (!stepping.tryLock()) return
         try {
-            update { it.release(now()) } // phone runs whose watch copy never came
+            update { it.release() } // phone runs an older version held for the watch's copy
             var failed = false
             if (System.currentTimeMillis() >= notLinked.value) {
                 // The watch may have sent its runs already: ask before sending again.
@@ -258,7 +243,7 @@ object Uploads : RunSink {
         }
     }
 
-    /** Anything left for the background: unsent, waiting on the import, or held for the watch's copy. */
+    /** Anything left for the background: unsent, waiting on the import, or held by an older version. */
     val unfinished: Boolean
         get() = state.value.let {
             it.unsent.isNotEmpty() || it.waiting.isNotEmpty() || it.held.isNotEmpty() || it.gearUnsent.isNotEmpty() || it.retryUnsent.isNotEmpty()

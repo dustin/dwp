@@ -91,7 +91,6 @@ object Pairing {
                 )
                 state.value = s
                 s.device?.let { Runs.get(ctx).vouch(it) }
-                Uploads.recorderChanged()
             }
             path.startsWith(RUN) -> {
                 val asset = m.getAsset("gpx") ?: return

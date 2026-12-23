@@ -33,7 +33,6 @@ class PhoneApp : Application() {
             Recorder.Config(
                 app = "phone", device = "phone", activity = MainActivity::class.java, icon = R.drawable.ic_wind,
                 heartRate = false, sink = Uploads,
-                onChange = { Uploads.recorderChanged() },
                 liveElsewhere = { Pairing.watchLive },
             ),
         )

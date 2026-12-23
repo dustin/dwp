@@ -109,23 +109,21 @@ class PhoneTest {
         Upload(id, "$id.gpx", "f", null, GPXSummary(start, end, 1000.0, 10), start, state, source = source)
 
     @Test
-    fun phoneRunsWaitForTheWatch() {
+    fun phoneRunsGoWithTheWatchs() {
+        // An older version held a phone run for the watch's copy: it's sent now (dwp #149).
         var log = UploadLog().accept(up("p", "phone/1.0", 1000.0, 2000.0, UploadState.HELD))
-        // Not yet 3 h after the run: still held. After: sent after all.
-        assertEquals(UploadState.HELD, log.release(2000.0 + 3600)["p"]!!.state)
-        assertEquals(UploadState.ACCEPTED, log.release(2000.0 + UploadLog.HOLD_FOR + 1)["p"]!!.state)
-        // The watch's run arrives: the phone's becomes a backup, told already.
+        log = log.release()
+        assertEquals(UploadState.ACCEPTED, log["p"]!!.state)
+        // The watch's run arrives too: both go, the server merges them.
         val w = up("w", "wear/1.0.5", 990.0, 2010.0)
         log = log.accept(w)
-        val (next, ids) = log.supersede(w, 2100.0)
-        assertEquals(listOf("p"), ids)
-        assertEquals(UploadState.BACKUP, next["p"]!!.state)
-        assertTrue(next["p"]!!.told)
-        assertTrue(next["p"]!!.state.settled)
+        assertEquals(setOf("p", "w"), log.unsent.map { it.id }.toSet())
         assertTrue(w.fromWatch)
         assertFalse(w.fromPhone)
-        // A run at another time isn't touched.
+        assertTrue(up("p2", "phone/1", 1500.0, 1600.0).overlaps(w))
         assertFalse(up("x", "phone/1", 5000.0, 6000.0).overlaps(w))
+        // An old backup stays where it is.
+        assertEquals(UploadState.BACKUP, UploadLog().accept(up("b", "phone/1", 0.0, 1.0, UploadState.BACKUP)).release()["b"]!!.state)
     }
 
     @Test

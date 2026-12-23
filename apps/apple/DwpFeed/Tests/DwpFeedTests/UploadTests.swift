@@ -251,7 +251,7 @@ final class UploadTests: XCTestCase {
         XCTAssertNil(GPXSummary.read(Data("<kml/>".utf8)))
     }
 
-    func testPhoneRunGivesWayToTheWatchRun() {
+    func testPhoneRunGoesWithTheWatchRun() {
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         func run(_ id: String, _ source: String, from: Double, to: Double) -> Upload {
             Upload(watchRun: id, fileName: "\(id).gpx", foil: "x", board: nil,
@@ -266,18 +266,18 @@ final class UploadTests: XCTestCase {
         XCTAssertTrue(log.unsent.map(\.id) == ["p2"])
         let watch = run("w1", "watch/1.0", from: 60, to: 3500)
         log.accept(watch)
-        XCTAssertEqual(log.supersede(by: watch, now: t0 + 4000), ["p1"])
-        XCTAssertEqual(log["p1"]?.state, .backup)
-        XCTAssertEqual(log["p2"]?.state, .accepted)
-        XCTAssertTrue(log.untold.isEmpty)  // a backup tells nobody
+        XCTAssertTrue(watch.overlaps(held))
+        // An older version held p1 for the watch's copy: now both go, and
+        // the server merges them (dwp #149).
+        log.release()
+        XCTAssertEqual(log["p1"]?.state, .accepted)
+        XCTAssertEqual(Set(log.unsent.map(\.id)), ["p1", "p2", "w1"])
 
-        var late = run("p3", "phone/1.0", from: 20000, to: 23600)
-        late.state = .held
-        log.accept(late)
-        log.release(now: t0 + 23600 + 600)
-        XCTAssertEqual(log["p3"]?.state, .held)
-        log.release(now: t0 + 23600 + UploadLog.holdFor + 1)
-        XCTAssertEqual(log["p3"]?.state, .accepted)  // no watch copy came: it goes
+        var old = run("p3", "phone/1.0", from: 20000, to: 23600)
+        old.state = .backup
+        log.accept(old)
+        log.release()
+        XCTAssertEqual(log["p3"]?.state, .backup)  // an old backup stays where it is
     }
 
     func testRunWindows() {

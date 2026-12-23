@@ -210,7 +210,7 @@ final class Recorder: NSObject, ObservableObject {
                                            d: "the app was ended mid-run and not relaunched in time; saved at the next launch, "
                                                + "\(Int((now - rec.lastAlive).rounded())) s after the last record"))
             }
-            if Uploads.shared.acceptRecorded(rec.trimmed(), sawWatch: id == current && sawWatch) {
+            if Uploads.shared.acceptRecorded(rec.trimmed()) {
                 try? FileManager.default.removeItem(at: url)
             }
             if id == current { current = nil }
@@ -435,7 +435,7 @@ final class Recorder: NSObject, ObservableObject {
         let id = rec.header.session
         // Saved as the upload's GPX (and iCloud Drive): the journal can go.
         // If that failed, the journal stays and the next launch tries again.
-        if Uploads.shared.acceptRecorded(rec.trimmed(), sawWatch: sawWatch) {
+        if Uploads.shared.acceptRecorded(rec.trimmed()) {
             try? FileManager.default.removeItem(at: Self.journal(id))
         }
         phase = .done(id)

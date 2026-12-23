@@ -14,11 +14,11 @@ import kotlinx.serialization.Serializable
 //   failed     the report says why
 //   trial      kept on the server for comparison, never imported (runs
 //              recorded by the app while it's on trial)
-//   held       (phone app) recorded on the phone while the watch recorded
-//              too: kept until the watch's run arrives (it has heart rate),
-//              or sent after UploadLog.HOLD_FOR if it never does
-//   backup     (phone app) recorded on the phone, the watch's run went
-//              instead: kept on the phone, never sent
+//   held       (phone app, before dwp #149) recorded on the phone while the
+//              watch recorded too, waiting for the watch's run; now sent
+//              at once, like any other (the server merges the two)
+//   backup     (phone app, before dwp #149) recorded on the phone, the
+//              watch's run went instead: kept on the phone, never sent
 //
 // The Android phone app uses the same log for GPX files shared to it, its
 // own recorded runs and the runs its watch hands it (same id as the
@@ -243,7 +243,6 @@ data class UploadLog(
         const val KEEP = 10
 
         /** How long a phone run waits for the watch's copy of the same run (seconds). */
-        const val HOLD_FOR = 3 * 3600.0
     }
 
     operator fun get(id: String): Upload? = uploads.firstOrNull { it.id == id }
@@ -392,26 +391,13 @@ data class UploadLog(
 
     fun told(id: String): UploadLog = copy(uploads = uploads.map { if (it.id == id) it.copy(told = true) else it })
 
-    /** A watch run arrived: unsent phone runs of the same time become backups. Returns the new log and their ids. */
-    fun supersede(watch: Upload, now: Double): Pair<UploadLog, List<String>> {
-        val ids = ArrayList<String>()
-        val next = uploads.map { u ->
-            if (u.fromPhone && (u.state == UploadState.HELD || u.state == UploadState.ACCEPTED) && u.overlaps(watch)) {
-                ids += u.id
-                // Nothing to tell: the watch's run is the news.
-                u.copy(state = UploadState.BACKUP, finished = now, told = true)
-            } else {
-                u
-            }
-        }
-        return copy(uploads = next) to ids
-    }
-
-    /** Held runs whose watch copy never came: send them after all. */
-    fun release(now: Double): UploadLog = copy(
-        uploads = uploads.map { u ->
-            if (u.state == UploadState.HELD && now - (u.summary?.end ?: u.created) > HOLD_FOR) u.copy(state = UploadState.ACCEPTED) else u
-        },
+    /**
+     * Phone runs an older version held for the watch's copy: sent now. A
+     * run recorded on both goes up from both, and the server makes one run
+     * of the two (dwp #149).
+     */
+    fun release(): UploadLog = copy(
+        uploads = uploads.map { u -> if (u.state == UploadState.HELD) u.copy(state = UploadState.ACCEPTED) else u },
     )
 
     /** The server refused it outright (not a GPX, too big): failed here, and the server never took it (tries 0). */

@@ -19,11 +19,11 @@ import FoundationXML
 //   failed     the report says why; "Try again" makes a new upload
 //   trial      kept on the server for comparison, never imported: only in
 //              logs from before trials went (2026-12); nothing makes one now
-//   held       recorded on the phone while the watch recorded too: kept
-//              until the watch's run arrives (it has heart rate), or sent
-//              after `UploadLog.holdFor` if it never does
-//   backup     recorded on the phone, the watch's run went instead: kept
-//              on the phone and in iCloud Drive, never sent
+//   held       (before dwp #149) recorded on the phone while the watch
+//              recorded too, waiting for the watch's run; now sent at once
+//              like any other (the server merges the two)
+//   backup     (before dwp #149) recorded on the phone, the watch's run
+//              went instead: kept on the phone and in iCloud Drive, never sent
 //
 // Runs recorded on the watch use the same machine, on the watch and (relayed
 // over WatchConnectivity) on the phone, with the same id: dwp-api takes a
@@ -304,28 +304,11 @@ public struct UploadLog: Codable, Sendable {
     /// server may import one later (then it moves on like any other).
     public var trials: [Upload] { uploads.filter { $0.state == .trial } }
 
-    /// How long a phone run waits for the watch's copy of the same run.
-    public static let holdFor: TimeInterval = 3 * 3600
-
-    /// A watch run arrived: unsent phone runs of the same time become
-    /// backups. Returns their ids.
-    @discardableResult
-    public mutating func supersede(by watch: Upload, now: Date = Date()) -> [String] {
-        var ids: [String] = []
-        for i in uploads.indices where uploads[i].fromPhone && (uploads[i].state == .held || uploads[i].state == .accepted)
-            && uploads[i].overlaps(watch) {
-            uploads[i].state = .backup
-            uploads[i].finished = now
-            uploads[i].told = true  // nothing to tell: the watch's run is the news
-            ids.append(uploads[i].id)
-        }
-        return ids
-    }
-
-    /// Held runs whose watch copy never came: send them after all.
-    public mutating func release(now: Date = Date()) {
-        for i in uploads.indices where uploads[i].state == .held
-            && now.timeIntervalSince(uploads[i].summary?.end ?? uploads[i].created) > Self.holdFor {
+    /// Phone runs an older version held for the watch's copy: sent now. A
+    /// run recorded on both goes up from both, and the server makes one
+    /// run of the two (dwp #149).
+    public mutating func release() {
+        for i in uploads.indices where uploads[i].state == .held {
             uploads[i].state = .accepted
         }
     }

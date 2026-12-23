@@ -260,7 +260,7 @@ fun StartRunScreen(onDone: () -> Unit) {
         if (watch.recording != null && Pairing.watchRecordingNow) {
             item {
                 Text(
-                    "Your watch is recording this run too. The phone keeps its copy as a backup, and the watch's (with heart rate) is the one that uploads.",
+                    "Your watch is recording this run too. Both copies upload, and they become one run with your watch's heart rate.",
                     fontSize = 13.sp, color = Secondary,
                 )
             }
