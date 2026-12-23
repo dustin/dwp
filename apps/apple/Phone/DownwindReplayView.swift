@@ -26,7 +26,12 @@ struct DownwindReplayView: View {
     @State private var heat: [HeatCell] = []
     @State private var loading = true
     @State private var land: Land?
-    @State private var playing = true
+    /// Paused until the map is mostly on screen (started), then it plays on its own.
+    @State private var playing = false
+    @State private var started = false
+    /// The part of the screen the scroll view shows, between the bars (global y):
+    /// the replay and its controls fit in it.
+    @State private var visible: ClosedRange<CGFloat> = 0...600
     @State private var secsPerRun = 10.0
     @State private var mode = Mode.one
     @State private var hidden: Set<String> = []
@@ -65,6 +70,12 @@ struct DownwindReplayView: View {
                             map(t, median: median, riders: riders)
                                 .aspectRatio(aspect, contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
+                                // Room under it for the controls (about 210 pt), so all of it fits on screen.
+                                .frame(maxHeight: max(200, visible.upperBound - visible.lowerBound - 210))
+                                .frame(maxWidth: .infinity)
+                                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
+                                    autoStart(f, median: median, longest: longest)
+                                }
                             HStack {
                                 Text(clock(t)).font(.title3.monospacedDigit().bold())
                                 Text("\(out(t)) of \(runs.filter { !hidden.contains($0.rider) }.count) still out")
@@ -76,6 +87,7 @@ struct DownwindReplayView: View {
                                 .accessibilityLabel(playing ? "Pause" : "Play")
                             }
                             Slider(value: Binding(get: { t }, set: { v in
+                                started = true
                                 playing = false
                                 anchorT = v
                             }), in: 0...longest)
@@ -97,6 +109,11 @@ struct DownwindReplayView: View {
             }
             .padding()
         }
+        // Under the nav and tab bars doesn't count: inset by the safe area, if the scroll view reaches under them.
+        .onGeometryChange(for: ClosedRange<CGFloat>.self) { g in
+            let f = g.frame(in: .global)
+            return (f.minY + g.safeAreaInsets.top)...max(f.minY + g.safeAreaInsets.top, f.maxY - g.safeAreaInsets.bottom)
+        } action: { visible = $0 }
         .navigationTitle("Where people ride")
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -132,7 +149,23 @@ struct DownwindReplayView: View {
         anchorDate = Date()
     }
 
+    /// Starts the replay from the beginning 2 s after three quarters of the map
+    /// comes into view, unless it was played or scrubbed meanwhile.
+    private func autoStart(_ f: CGRect, median: Double, longest: Double) {
+        guard !started, f.height > 0 else { return }
+        let shown = max(0, min(f.maxY, visible.upperBound) - max(f.minY, visible.lowerBound))
+        guard shown >= 0.75 * f.height else { return }
+        started = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !playing, anchorT == 0 else { return }
+            anchorDate = Date()
+            playing = true
+        }
+    }
+
     private func setPlaying(_ on: Bool, median: Double, longest: Double) {
+        started = true
         reanchor(median: median, longest: longest)
         if on && anchorT >= longest { anchorT = 0 }
         playing = on
