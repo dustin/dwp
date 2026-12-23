@@ -23,6 +23,9 @@ struct StartRunView: View {
     /// this start beach until they pick.
     @State private var dest: String?
     @State private var destPicked = false
+    /// Routes (#160), kept here so the list redraws when they've loaded:
+    /// a screen drawn before the launch load finished would never show them.
+    @State private var routes: Routes? = Routes.last
 
     private var here: (lat: Double, lon: Double)? {
         recorder.here.map { ($0.coordinate.latitude, $0.coordinate.longitude) }
@@ -41,12 +44,12 @@ struct StartRunView: View {
                      picks: Binding(get: { gear }, set: { gear = $0; gearPicked = true }))
             Picker("Heading to", selection: Binding(get: { dest }, set: { dest = $0; destPicked = true })) {
                 Text("None").tag(String?.none)
-                ForEach(Beach.destinations(near: here), id: \.name) { Text($0.name).tag(Optional($0.name)) }
+                ForEach(Beach.destinations(near: here, routes: routes), id: \.name) { Text($0.name).tag(Optional($0.name)) }
                 // Routes starting near here (#160), last under their own heading: the finish, guided along the route.
-                let routes = Beach.routeChoices(near: here)
-                if !routes.isEmpty {
+                let choices = Beach.routeChoices(near: here, routes: routes)
+                if !choices.isEmpty {
                     Section("Courses") {
-                        ForEach(routes) { r in
+                        ForEach(choices) { r in
                             Text("\(r.finish.name ?? r.name) · \(r.name)").tag(Optional("route:" + r.route))
                         }
                     }
@@ -61,7 +64,7 @@ struct StartRunView: View {
                 choice.used(picks, spot: spot)
                 let d: Destination? = dest.flatMap { n in
                     if n.hasPrefix("route:") {
-                        return Routes.last?.routes.first { "route:" + $0.route == n }.map { Destination($0) }
+                        return routes?.routes.first { "route:" + $0.route == n }.map { Destination($0) }
                     }
                     return Beach.all.first { $0.name == n }.map { Destination($0) }
                 }
@@ -77,6 +80,7 @@ struct StartRunView: View {
             .listRowBackground(RoundedRectangle(cornerRadius: 12).fill(Color.green))
             .foregroundStyle(.black)
         }
+        .task { if let r = await Routes.load() { routes = r } }
         .onAppear {
             recorder.locate()
             Task { await recorder.askPermissions() }

@@ -3,6 +3,7 @@ package pro.downwind.wear.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -14,19 +15,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -49,17 +49,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.items
 import androidx.wear.compose.foundation.lazy.rememberScalingLazyListState
@@ -69,45 +70,48 @@ import androidx.wear.compose.material.CompactChip
 import androidx.wear.compose.material.Text
 import androidx.wear.compose.material.ToggleChip
 import androidx.wear.compose.material.ToggleChipDefaults
+import java.util.Locale
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.Activity
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.Destination
+import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.FeedTime
-import pro.downwind.wear.feed.Fix
 import pro.downwind.wear.feed.Field
+import pro.downwind.wear.feed.FieldShown
+import pro.downwind.wear.feed.Fix
+import pro.downwind.wear.feed.GearName
+import pro.downwind.wear.feed.GearPicks
+import pro.downwind.wear.feed.Geo
+import pro.downwind.wear.feed.Guidance
+import pro.downwind.wear.feed.HintNow
 import pro.downwind.wear.feed.PageLayout
-import pro.downwind.wear.feed.WindEnds
+import pro.downwind.wear.feed.Radar
+import pro.downwind.wear.feed.RouteNow
+import pro.downwind.wear.feed.Routes
 import pro.downwind.wear.feed.RunNow
 import pro.downwind.wear.feed.RunPage
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.RunText
+import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.Slot
-import pro.downwind.wear.feed.FieldShown
-import pro.downwind.wear.feed.GearName
-import pro.downwind.wear.feed.Geo
-import pro.downwind.wear.feed.EscortHint
-import pro.downwind.wear.feed.Guidance
-import pro.downwind.wear.feed.HintNow
-import pro.downwind.wear.feed.Radar
-import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Upload
+import pro.downwind.wear.feed.WindEnds
 import pro.downwind.wear.feed.shown
 import pro.downwind.wear.feed.stateLine
 import pro.downwind.wear.record.LiveSender
-import pro.downwind.wear.feed.Activity
-import pro.downwind.wear.feed.GearPicks
-import androidx.activity.compose.BackHandler
 import pro.downwind.wear.record.Nearby
 import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.Recorder
 import pro.downwind.wear.record.RunPrefs
 import pro.downwind.wear.record.RunUploads
-import java.util.Locale
-import kotlin.math.roundToInt
 
 // The run screens, as on the Apple Watch (apps/apple/App/RunViews.swift): Start,
 // the run pages, hold-to-stop, and the summary.
@@ -142,6 +146,9 @@ fun StartScreen(onDone: () -> Unit) {
     val from = remember { here?.let { Beach.startOf(Fix(t = 0.0, lat = it.first, lon = it.second), OutNow.beaches) } }
     var dest by remember { mutableStateOf(from?.let(RunPrefs::destination)) }
     var destPicked by remember { mutableStateOf(false) }
+    // Routes (#160), kept here so the list redraws once they've loaded: drawn before the launch load finished, it would never show them.
+    var routes by remember { mutableStateOf(Routes.last) }
+    LaunchedEffect(Unit) { withContext(Dispatchers.IO) { Routes.load(SiteFiles(context.applicationContext.cacheDir)) }?.let { routes = it } }
 
     val start = {
         val picks = GearPicks.final(gear, activity)
@@ -178,7 +185,7 @@ fun StartScreen(onDone: () -> Unit) {
                         Chip(onClick = { dest = null; destPicked = true; choosing = null }, label = { Text("None") },
                             colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth())
                     }
-                    items(Beach.destinations(here, OutNow.beaches)) { b ->
+                    items(Beach.destinations(here, OutNow.beaches, routes)) { b ->
                         Chip(
                             onClick = { dest = Destination(b); destPicked = true; choosing = null },
                             label = { Text(b.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -187,9 +194,9 @@ fun StartScreen(onDone: () -> Unit) {
                         )
                     }
                     // Routes starting near here (#160), last under their own heading: the finish, guided along the route.
-                    val routes = Beach.routeChoices(here)
-                    if (routes.isNotEmpty()) item { CoursesHeader() }
-                    items(routes) { r ->
+                    val choices = Beach.routeChoices(here, routes)
+                    if (choices.isNotEmpty()) item { CoursesHeader() }
+                    items(choices) { r ->
                         Chip(
                             onClick = { dest = Destination(r); destPicked = true; choosing = null },
                             label = { Text(r.finish.name ?: r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
