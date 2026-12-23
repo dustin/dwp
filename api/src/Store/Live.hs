@@ -70,6 +70,7 @@ sessionRow r =
     , escort = escortOf <$> col "escort" r <*> pure (col "escort_label" r) <*> pure (col "escort_for" r)
     , points = M.empty
     , messages = M.empty
+    , hints = M.empty -- not logged: they only matter for a few minutes
     , alive = Nothing -- not logged: only the latest matters, and only for a while
     , downwind = col "downwind" r
     , fills = S.empty -- not logged: after a restart a filler's points count as the run's own

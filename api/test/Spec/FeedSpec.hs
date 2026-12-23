@@ -4,6 +4,8 @@ module Spec.FeedSpec (spec) where
 import           API.Live
 import           API.Types
 import           API.Units
+import           Data.Aeson      (Object, Value, object, toJSON, (.=))
+import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Map.Strict as M
 import           Data.Maybe      (listToMaybe)
 import           Data.Text       (Text)
@@ -30,14 +32,15 @@ batchOf :: Text -> Device -> [LivePoint] -> Extras -> Maybe Escort -> Bool -> [Q
 batchOf sid who points extras escort ended msgs =
   LiveBatch
     { session = sid, device = who, spot = Just "maliko", started = sec 1000
-    , points, messages = msgs, extras, escort, ended, near = Nothing, alive = Nothing, downwind = Nothing, filler = False }
+    , points, messages = msgs, extras, escort, hints = [], ended, near = Nothing, alive = Nothing, downwind = Nothing
+    , filler = False }
 
 -- | A SUP outing (not a downwind): built whole, as 'batchOf' says.
 sup :: LiveBatch
 sup =
   LiveBatch
     { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
-    , points = [pointAt 1000 20.9, pointAt 1700 20.9], messages = [], extras = noExtras, escort = Nothing
+    , points = [pointAt 1000 20.9, pointAt 1700 20.9], messages = [], extras = noExtras, escort = Nothing, hints = []
     , ended = False, near = Nothing, alive = Nothing, downwind = Just False, filler = False }
 
 -- | The rider's phone filling the watch's run (dwp #149): built whole, as
@@ -46,7 +49,7 @@ fill :: Text -> [Double] -> Bool -> LiveBatch
 fill sid ts ended =
   LiveBatch
     { session = sid, device = Device "phone", spot = Nothing, started = sec 1000
-    , points = [pointAt t 21.0 | t <- ts], messages = [], extras = noExtras, escort = Nothing
+    , points = [pointAt t 21.0 | t <- ts], messages = [], extras = noExtras, escort = Nothing, hints = []
     , ended, near = Nothing, alive = Nothing, downwind = Nothing, filler = True }
 
 -- | Apply batches in turn, as walter unless the batch says another
@@ -147,6 +150,25 @@ spec = do
         (map (.rider) n.riders, map (.session) n.escorts) `shouldBe` ([], ["e1"])
       map (\r -> length r.points) (near "s2" (sec 2000) (sec 1000) f).riders `shouldBe` []
 
+  it "carries an escort's hints for 'hintShown'" do
+    given (run [(Rider "boat", sec 1000, hinted [wider 1000, hazard 1010])]) \(f, _) -> do
+      map (map (.kind) . (.hints)) (snapshot Nothing (PointsAfter (sec 0)) (sec 1020) f).escorts
+        `shouldBe` [["wider", "hazard"]]
+      -- the first has gone stale by the next batch; the same id isn't kept twice
+      given (run' f (later hintShown (sec 1005)) (hinted [hazard 1010])) \f' ->
+        map (map (.id) . (.hints)) (snapshot Nothing (PointsAfter (sec 0)) (later hintShown (sec 1005)) f').escorts
+          `shouldBe` [["h2"]]
+
+  it "takes hints from an escort only, with a place for a hazard" do
+    map (.kind) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "wider" False])
+      `shouldBe` Right ["wider"]
+    fmap (const ()) (parseLive (sec 1000) (Device "d-s1") (body False [hintJson "wider" False]))
+      `shouldBe` Left (Refusal "only an escort sends hints")
+    fmap (const ()) (parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" False]))
+      `shouldBe` Left (Refusal "a hazard or a place to head for has lat and lon")
+    map (.lat) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" True])
+      `shouldBe` Right [Just (Latitude 20.95)]
+
   it "finds a run gone quiet once, and one long enough for its went" do
     given (run [(walter, sec 1700, batch "s1" [1000, 1700] False [])]) \(f, _) -> do
       given (due (later active (sec 1700)) f) \(es, f') -> do
@@ -179,7 +201,26 @@ spec = do
     noFix =
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000, points = [], messages = []
-        , extras = noExtras, escort = Nothing, ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, filler = False }
+        , extras = noExtras, escort = Nothing, hints = [], ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, filler = False }
     dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2))))
     lastOf = listToMaybe . reverse
     given x k = k x
+    wider at = Hint "h1" (sec at) "wider" [] Nothing Nothing
+    hazard at = Hint "h2" (sec at) "hazard" ["walter"] (Just (Latitude 20.95)) (Just (Longitude (-156.3)))
+    -- an escort's batch with hints, built whole, as 'batchOf' says
+    hinted hs =
+      LiveBatch
+        { session = "e1", device = Device "d-e1", spot = Nothing, started = sec 1000, points = [pointAt 1000 20.9]
+        , messages = [], extras = noExtras, escort = Just (Escort "⛵" (Just "Support") ["walter"]), hints = hs
+        , ended = False, near = Nothing, alive = Nothing, downwind = Nothing, filler = False }
+    body :: Bool -> [Value] -> Object
+    body escorting hs =
+      KM.fromList
+        ( [ ("session", "e1-00000000"), ("started", "1970-01-01T00:16:40Z"), ("points", toJSON ([] :: [Value]))
+          , ("hints", toJSON hs) ]
+            <> [("escort", object ["label" .= ("Support" :: Text), "icon" .= ("⛵" :: Text)]) | escorting] )
+    hintJson :: Text -> Bool -> Value
+    hintJson kind placed =
+      object (["id" .= ("h1-00000000" :: Text), "t" .= (1000 :: Double), "kind" .= kind]
+        <> concat [["lat" .= (20.95 :: Double), "lon" .= (-156.3 :: Double)] | placed])
+    run' f t b = either (error . show) (\(_, _, f') -> f') (apply (Rider "boat") Nothing t b f)

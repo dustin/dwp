@@ -11,12 +11,17 @@
 -- messages, gear or destination and never shows among the riders; or
 -- @alive@, the app still recording with no new GPS fix (its time and the
 -- heart rate then), so followers see a rider whose GPS is out isn't gone.
+-- An escort's batch may carry @hints@ (dwp #164): one-tap guidance for the
+-- riders it escorts ("go wider", a hazard at a place), which riders who
+-- trust that escort see on their watch and phone for 'hintShown'.
 module API.Live
   ( -- * A batch
     LivePoint (..)
   , QuickMessage (..)
   , Destination (..)
   , Escort (..)
+  , Hint (..)
+  , hintKinds
   , Alive (..)
   , Setting (..)
   , settle
@@ -35,6 +40,7 @@ module API.Live
   , liveKeep
   , maxAhead
   , escortIcon
+  , hintShown
   , spots
   ) where
 
@@ -79,6 +85,15 @@ liveKeep = 2 * nominalDay
 maxAhead :: NominalDiffTime
 maxAhead = 120
 
+-- | An escort's hint is shown this long after it's sent.
+hintShown :: NominalDiffTime
+hintShown = 10 * 60
+
+-- | What a hint says: go wider (further out), come in, a hazard at a
+-- place, head to a place, come to the escort, wait or regroup.
+hintKinds :: [Text]
+hintKinds = ["wider", "in", "hazard", "here", "boat", "wait"]
+
 -- | An escort that picked no icon.
 escortIcon :: Text
 escortIcon = "🛥️"
@@ -110,6 +125,15 @@ instance ToJSON Destination where
 -- riders they're with.
 data Escort = Escort {icon :: Text, label :: Maybe Text, for :: [Text]}
   deriving stock (Eq, Show)
+
+-- | Guidance from an escort (dwp #164): a kind from 'hintKinds', the
+-- riders it's for (none: all the escort is with), and for a hazard or a
+-- place to head for, where.
+data Hint = Hint {id :: Text, t :: Timestamp, kind :: Text, to :: [Text], lat :: Maybe Latitude, lon :: Maybe Longitude}
+  deriving stock (Eq, Show)
+
+instance ToJSON Hint where
+  toJSON h = object ["id" .= h.id, "t" .= h.t, "kind" .= h.kind, "to" .= h.to, "lat" .= h.lat, "lon" .= h.lon]
 
 -- | The app recording with no new fix: when it last spoke, and the heart
 -- rate then.
@@ -148,6 +172,7 @@ data LiveBatch = LiveBatch
   , messages :: [QuickMessage]
   , extras   :: Extras
   , escort   :: Maybe Escort
+  , hints    :: [Hint] -- ^ an escort's guidance for its riders (dwp #164)
   , ended    :: Bool
   , near     :: Maybe Timestamp -- ^ the riders around me, points after this
   , alive    :: Maybe Alive -- ^ recording, but no new fix
@@ -184,11 +209,15 @@ parseLive now who o = do
   extras <- extrasOf o
   escort <- traverse escortOf (field "escort" o)
   require (not (isJust escort && (not (null messages) || extras /= noExtras))) "an escort sends no messages, gear or destination"
+  hs <- orRefuse ("hints is a list of at most " <> tshow maxMessages)
+    (maybe (Just []) (asList >=> keep ((<= maxMessages) . length)) (field "hints" o))
+  hints <- traverse (hint now) hs
+  require (null hints || isJust escort) "only an escort sends hints"
   near <- traverse (\v -> Timestamp <$> number 0 (unstamp (later maxAhead now)) "near" (Just v)) (field "near" o)
   alive <- traverse (aliveOf now) (field "alive" o)
   downwind <- traverse (orRefuse "downwind is true or false" . asBool) (field "downwind" o)
   require (not (isJust escort && isTrue (field "filler" o))) "an escort fills no one's run"
-  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, ended = isTrue (field "ended" o), near, alive, downwind, filler = isTrue (field "filler" o)}
+  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, ended = isTrue (field "ended" o), near, alive, downwind, filler = isTrue (field "filler" o)}
   where
     -- Python's req.get("messages", []): a null is refused
     lookupRaw k = if has k o then Just (fromMaybe Null (field k o)) else Nothing
@@ -229,6 +258,20 @@ message now v = do
   pure QuickMessage {id = mid, t = Timestamp t, text = T.strip text, urgent = isTrue (field "urgent" m)}
   where
     control c = ord c < 32 || (ord c >= 0x7f && ord c < 0xa0)
+
+hint :: Timestamp -> Value -> Check Hint
+hint now v = do
+  h <- orRefuse "a hint is an object" (asObject v)
+  hid <- orRefuse "a hint's id is a UUID" (field "id" h >>= asText >>= keep uuidLike)
+  t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "hint t" (field "t" h)
+  kind <- orRefuse ("a hint's kind is one of " <> T.intercalate ", " hintKinds) (field "kind" h >>= asText >>= keep (`elem` hintKinds))
+  to <- orRefuse ("a hint's to is a list of at most " <> tshow maxFor <> " rider names")
+    (maybe (Just []) (asList >=> keep ((<= maxFor) . length) >=> traverse (asText >=> keep (\r -> T.length r > 0 && T.length r <= maxText))) (field "to" h))
+  lat <- traverse (\x -> number (-90) 90 "hint lat" (Just x)) (field "lat" h)
+  lon <- traverse (\x -> number (-180) 180 "hint lon" (Just x)) (field "lon" h)
+  require (isJust lat == isJust lon) "a hint has both lat and lon, or neither"
+  require (kind `notElem` ["hazard", "here"] || isJust lat) "a hazard or a place to head for has lat and lon"
+  pure Hint {id = hid, t = Timestamp t, kind, to = nubOrd to, lat = Latitude <$> lat, lon = Longitude <$> lon}
 
 -- | The gear and destination keys the batch has.
 extrasOf :: Object -> Check Extras
