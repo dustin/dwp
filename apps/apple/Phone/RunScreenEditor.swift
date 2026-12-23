@@ -73,7 +73,7 @@ struct RunScreenEditor: View {
                 Toggle("Ask to stop once ashore", isOn: $store.screen.askOnLand)
                 Toggle("Guide me on routes", isOn: $store.screen.guideRoute)
                 if store.screen.guideRoute || !store.screen.trustedEscorts.isEmpty {
-                    Toggle("Say route cues and escort hints aloud (the watch into its headphones when it records)", isOn: $store.screen.routeSpoken)
+                    Toggle("Say route cues and escort hints aloud (the watch says them when it records)", isOn: $store.screen.routeSpoken)
                 }
                 if editing == nil {
                     Button("Back to the standard pages") { store.screen.pages = RunScreen.standard.pages }

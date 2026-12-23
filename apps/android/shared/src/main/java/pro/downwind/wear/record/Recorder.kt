@@ -22,8 +22,6 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.media.AudioAttributes
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -169,7 +167,7 @@ object Recorder {
         val liveElsewhere: () -> Boolean = { false },
         /** That device's live session, which this one fills where it has nothing (dwp #149). */
         val liveSession: () -> String? = { null },
-        /** Says the route cues aloud (RunScreen.routeSpoken) from its speaker or earbuds: the phone. Without it, only into headphones. */
+        /** The phone: it says the cues only when its watch isn't recording too (the watch says them then). */
         val speaks: Boolean = false,
         /**
          * Last touches to the recording notification before it's built: the watch makes it
@@ -310,19 +308,9 @@ object Recorder {
 
     /**
      * Whether to say route cues and escort hints aloud (Dustin 2026-12-23): the phone does unless its watch records
-     * too; the watch does into headphones paired to it, never from its speaker.
+     * too; the watch does, into its headphones or from its speaker.
      */
-    private fun speaking(): Boolean {
-        if (!RunPrefs.screen.value.routeSpoken) return false
-        if (config.speaks) return !config.liveElsewhere()
-        val audio = ctx.getSystemService(AudioManager::class.java) ?: return false
-        return audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { it.type in HEADPHONES }
-    }
-
-    private val HEADPHONES = setOf(
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-        AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, 26, // 26: TYPE_BLE_HEADSET (API 31)
-    )
+    private fun speaking(): Boolean = RunPrefs.screen.value.routeSpoken && (!config.speaks || !config.liveElsewhere())
 
     private fun say(words: String) {
         val t = tts
