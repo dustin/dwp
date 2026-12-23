@@ -224,11 +224,13 @@ function summaryJson(rider, runs) {
     courses: courses(runs).map(c => ({
       start: c.start,
       end: c.end,
-      best: round(c.best, 1),
-      median: round(c.median, 1),
+      // To the ms, as runs.csv has them: rounded to 0.1 s here, a best of
+      // 2683.45 showed as 44:44 on the list but 44:43 on its run.
+      best: round(c.best, 3),
+      median: round(c.median, 3),
       axis: courseAxis(c.best, c.median),
       runs: c.runs.map(r => String(r.id)),
-      trend: rollingMedian(c.byDate).map(t => [String(t.run.id), round(t.sec, 1)]),
+      trend: rollingMedian(c.byDate).map(t => [String(t.run.id), round(t.sec, 3)]),
     })),
     course_bests: [...bestsWhenRidden(runs)].map(String),
   };
