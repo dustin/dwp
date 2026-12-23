@@ -57,6 +57,13 @@ final class WhosOut: NSObject, ObservableObject {
         counted(feed)
     }
 
+    /// This phone's own pick of where a rider is going on this run (nil:
+    /// back to theirs), seen only here (#136). Shown at once.
+    func pick(_ d: Destination?, for rider: String) {
+        guard let session = trails.riders[rider]?.session else { return }
+        trails.applyPicks(DestinationOverrides.set(d, rider: rider, session: session))
+    }
+
     private var trailsFile: URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("live-trails.json")
     }
@@ -150,6 +157,7 @@ final class WhosOut: NSObject, ObservableObject {
         board.take(feed)
         #if os(iOS)
         trails.take(feed, full: full)
+        trails.applyPicks(DestinationOverrides.load())
         counted(feed)
         #endif
         let board = board, file = file  // written off the main thread

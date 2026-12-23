@@ -1,7 +1,10 @@
 package pro.downwind.wear.feed
 
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.boolean
@@ -117,6 +120,44 @@ class SharedCasesTest {
             val got = filter(c).options(RunFacet.valueOf(c["facet"]!!.jsonPrimitive.content.uppercase()), runs)
             val want = c["expect"]!!.jsonArray.map { val p = it.jsonArray; "${p[0].jsonPrimitive.content}=${p[1].jsonPrimitive.int}" }
             assertEquals(c["name"]!!.jsonPrimitive.content, want, got.map { "${it.value}=${it.count}" })
+        }
+    }
+
+    @Test
+    fun destinationOverride() {
+        val doc = testcase("destination-override.json")
+        val rule = doc["rule"]!!.jsonObject
+        assertEquals(DestinationOverrides.WINDOW, rule["window_s"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(DestinationOverrides.MIN_SPAN, rule["min_span_s"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(DestinationOverrides.CLOSING, rule["closing_ms"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(DestinationOverrides.KEEP, rule["keep_s"]!!.jsonPrimitive.double, 0.0)
+        val now = doc["now"]!!.jsonPrimitive.double
+        val cases = doc["cases"]!!.jsonArray
+        assertTrue(cases.isNotEmpty())
+        val json = Json { ignoreUnknownKeys = true }
+        fun dest(e: JsonElement?) = e?.takeIf { it !is JsonNull }?.let { json.decodeFromJsonElement(Destination.serializer(), it) }
+        fun eta(e: JsonElement?) = e?.takeIf { it !is JsonNull }?.let { json.decodeFromJsonElement(LiveFeed.Eta.serializer(), it) }
+        for (c in cases.map { it.jsonObject }) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val s = c["session"]!!.jsonObject
+            val rider = s["rider"]!!.jsonPrimitive.content
+            val t = LiveTrails.Trail(
+                rider, s["session"]!!.jsonPrimitive.content,
+                state = s["state"]!!.jsonPrimitive.content,
+                ridersDestination = dest(s["destination"]), ridersEta = eta(s["eta"]),
+                points = c["points"]!!.jsonArray.map { p ->
+                    val v = p.jsonArray.map { it.jsonPrimitive.double }
+                    OutRider.Pt(v[0], v[1], v[2])
+                },
+            )
+            val overrides = json.decodeFromJsonElement(
+                MapSerializer(String.serializer(), DestinationOverride.serializer()), c["overrides"]!!,
+            )
+            val got = LiveTrails(riders = mapOf(rider to t)).applyPicks(overrides, now).riders[rider]!!
+            val expect = c["expect"]!!.jsonObject
+            assertEquals(name, dest(expect["destination"]), got.destination)
+            assertEquals(name, expect["overridden"]!!.jsonPrimitive.boolean, got.picked)
+            assertEquals(name, eta(expect["eta"]), got.eta)
         }
     }
 }

@@ -9,6 +9,7 @@ here, as JSON, and every copy runs all of them:
 | wind-at.json | the station wind at a moment: interpolated between readings, nothing across a gap over 30 min, direction the short way round, a reading held past either end is approx beyond 5 min | web/tests/shared-cases-test.mjs (wind-at.js windAt), SharedCasesTests.swift and SharedCasesTest.kt (StationWind.at) |
 | beach-land.json | land, water or shore (25 m) at a beach for the stop-recording question, from runs/beach-land.json | db/test_publish_app.py (beach_land.classify; also checks the data is what build makes), SharedCasesTests.swift and SharedCasesTest.kt (BeachLand.place) |
 | run-filters.json | the Runs tab's facets, search and option counts | SharedCasesTests.swift and SharedCasesTest.kt (RunFilter) |
+| destination-override.json | private destination overrides (#136): a viewer's pick for one rider's session (kept a day) replaces the destination; ETA from the trail as dwp-api works it out (30 s window, 15 s minimum, minutes only closing over 0.3 m/s; km 2 places, km/h 1) | web/tests/shared-cases-test.mjs (dest-override.js), DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (DestinationOverrides) |
 
 Course times (run-stats.sql only) and the rider home and course numbers
 (publish's summary.json since #155) have one copy each, so they're tested

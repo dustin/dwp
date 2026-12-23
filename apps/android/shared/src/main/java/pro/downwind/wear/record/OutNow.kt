@@ -24,14 +24,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import pro.downwind.wear.AppApi
 import pro.downwind.wear.feed.Beach
+import pro.downwind.wear.feed.Destination
+import pro.downwind.wear.feed.DestinationOverride
+import pro.downwind.wear.feed.DestinationOverrides
 import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.EscortRow
 import pro.downwind.wear.feed.OutBoard
 import pro.downwind.wear.feed.escortRows
 import pro.downwind.wear.feed.OutRow
+import pro.downwind.wear.feed.applyPicks
 import pro.downwind.wear.feed.recJson
 import java.io.File
 
@@ -86,6 +92,27 @@ object OutNow {
         }
     }
 
+    private val pickStore get() = ctx.getSharedPreferences("destination-overrides", Context.MODE_PRIVATE)
+
+    private fun nowS() = System.currentTimeMillis() / 1000.0
+
+    /** This phone's private destination picks (#136), by rider. */
+    private fun picks(): Map<String, DestinationOverride> =
+        runCatching {
+            recJson.decodeFromString(
+                MapSerializer(String.serializer(), DestinationOverride.serializer()),
+                pickStore.getString("all", null) ?: "{}",
+            )
+        }.getOrDefault(emptyMap())
+
+    /** This phone's own pick of where a rider is going on this run (null: back to theirs), seen only here (#136). Shown at once. */
+    fun pick(d: Destination?, rider: String) {
+        val session = state.value.trails.riders[rider]?.session ?: return
+        val all = DestinationOverrides.set(picks(), d, rider, session, nowS())
+        pickStore.edit().putString("all", recJson.encodeToString(MapSerializer(String.serializer(), DestinationOverride.serializer()), all)).apply()
+        state.update { it.copy(trails = it.trails.applyPicks(all, nowS())) }
+    }
+
     /** The page came on screen. */
     @SuppressLint("MissingPermission")
     fun start() {
@@ -137,7 +164,7 @@ object OutNow {
             return
         }
         val board = state.value.board.take(feed)
-        val trails = if (trailsOn) state.value.trails.take(feed, full) else state.value.trails
+        val trails = if (trailsOn) state.value.trails.take(feed, full).applyPicks(picks(), nowS()) else state.value.trails
         state.update { it.copy(board = board, trails = trails, failing = false, polledAt = System.currentTimeMillis()) }
         runCatching { file.writeText(recJson.encodeToString(OutBoard.serializer(), board)) }
     }

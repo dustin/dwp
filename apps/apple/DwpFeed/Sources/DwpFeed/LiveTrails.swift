@@ -36,8 +36,15 @@ public struct LiveTrails: Codable, Sendable {
         /// "live", "ended" or "quiet" (#59).
         public var state: String?
         public var foil: String?
+        /// Where they're going as this phone sees it: the rider's own, or
+        /// this phone's private pick (`picked`, #136, DestinationOverride.swift).
         public var destination: Destination?
         public var eta: LiveFeed.Eta?
+        /// The rider's own destination and the feed's ETA for it.
+        public var ridersDestination: Destination?
+        public var ridersEta: LiveFeed.Eta?
+        /// true: `destination` is this phone's pick, not the rider's.
+        public var picked: Bool?
         /// Oldest first, one per t.
         public var points: [OutRider.Pt] = []
 
@@ -154,7 +161,8 @@ public struct LiveTrails: Codable, Sendable {
     }
 
     /// Merge a poll. A full poll (after=0) also drops riders no longer in
-    /// it; a rider's new session starts a new trail.
+    /// it; a rider's new session starts a new trail. Follow it with
+    /// `apply` for this phone's own destination picks (#136).
     public mutating func take(_ feed: LiveFeed, full: Bool) {
         asOf = feed.now
         var seen = Set<String>()
@@ -175,6 +183,9 @@ public struct LiveTrails: Codable, Sendable {
             t.foil = s.foil
             t.destination = s.destination
             t.eta = s.eta
+            t.ridersDestination = s.destination
+            t.ridersEta = s.eta
+            t.picked = nil
             var byT = Dictionary(t.points.map { ($0.t, $0) }, uniquingKeysWith: { a, _ in a })
             for p in s.points where p.count >= 3 {
                 guard let pt = p[0], let lat = p[1], let lon = p[2] else { continue }

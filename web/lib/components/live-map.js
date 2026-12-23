@@ -19,6 +19,7 @@ import { html } from 'npm:htl';
 import { FileAttachment } from 'observablehq:stdlib';
 import * as hst from './hst.js';
 import { mapboxgl, mapStyle, setAccessToken, whenStyleReady } from './gl-map.js';
+import { loadOverrides, seen } from './dest-override.js';
 
 export const LIVE_API = 'https://api.downwind.pro/public/live';
 const POLL_MS = 10e3;
@@ -277,6 +278,9 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   // finishing. Off unless asked for; remembered in this browser.
   let arcsOn = false;
   try { arcsOn = localStorage.getItem('live-arcs') === '1'; } catch {}
+  // This browser's own picks of where riders are going (#136,
+  // dest-override.js): seen only here, in place of the rider's.
+  let picks = loadOverrides();
   const arcsBtn = html`<button class="live-me">${arcsOn ? 'Hide destinations' : 'Show destinations'}</button>`;
   const root = html`<div class="live-app">${mapEl}<div class="live-panel">
     <div class="live-head"><b>Live</b>${status}${arcsBtn}${meBtn}</div>${list}</div></div>`;
@@ -377,9 +381,10 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       }
       Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null,
         message: r.message ?? null, state: r.state ?? (r.ended != null ? 'ended' : 'live'),
-        foil: r.foil ?? null, destination: r.destination ?? null, eta: r.eta ?? null, alive: r.alive ?? null });
+        foil: r.foil ?? null, own: { destination: r.destination ?? null, eta: r.eta ?? null }, alive: r.alive ?? null });
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
+      pick(r.rider, s);
     }
     const seenE = new Set();
     for (const e of data.escorts ?? []) {
@@ -412,6 +417,14 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
 
   function sorted(s) {
     return [...s.points.values()].sort((a, b) => a.t - b.t);
+  }
+
+  // destination and eta as this browser sees them: its own pick for the
+  // session (picked), else the rider's (s.own).
+  function pick(rider, s) {
+    const o = picks[rider]?.session === s.session ? sorted(s) : [];
+    const v = seen({ rider, ...s, ...s.own }, o, picks, Date.now() / 1000);
+    Object.assign(s, { destination: v.destination, eta: v.eta, picked: v.overridden });
   }
 
   function draw() {

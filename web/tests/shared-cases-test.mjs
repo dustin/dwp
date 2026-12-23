@@ -41,3 +41,13 @@ for (const c of wind.cases) {
   assert.equal(got.approx, c.expect.approx, c.name);
 }
 console.log(`ok: ${wind.cases.length} wind-at cases`);
+
+// Private destination overrides (#136): dest-override.js, as the live map uses it.
+const dest = await component('dest-override.js');
+const od = JSON.parse(fs.readFileSync(path.join(CASES, 'destination-override.json'), 'utf8'));
+assert.deepEqual(od.rule, { window_s: dest.WINDOW_S, min_span_s: dest.MIN_SPAN_S, closing_ms: dest.CLOSING_MS, keep_s: dest.KEEP_S });
+for (const c of od.cases) {
+  const points = c.points.map(([t, lat, lon]) => ({ t, lat, lon }));
+  assert.deepEqual(dest.seen(c.session, points, c.overrides, od.now), c.expect, c.name);
+}
+console.log(`ok: ${od.cases.length} destination-override cases`);

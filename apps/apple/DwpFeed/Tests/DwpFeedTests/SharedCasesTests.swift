@@ -99,4 +99,45 @@ final class SharedCasesTests: XCTestCase {
             XCTAssertEqual(got.map { "\($0.value)=\($0.count)" }, want, c["name"] as? String)
         }
     }
+
+    func testDestinationOverride() throws {
+        let doc = try testcase("destination-override.json")
+        let rule = try XCTUnwrap(doc["rule"] as? [String: Double])
+        XCTAssertEqual(rule["window_s"], DestinationOverrides.window)
+        XCTAssertEqual(rule["min_span_s"], DestinationOverrides.minSpan)
+        XCTAssertEqual(rule["closing_ms"], DestinationOverrides.closing)
+        XCTAssertEqual(rule["keep_s"], DestinationOverrides.keep)
+        let now = (doc["now"] as! NSNumber).doubleValue
+        let cases = try XCTUnwrap(doc["cases"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        func decode<T: Decodable>(_ type: T.Type, _ v: Any?) throws -> T? {
+            guard let v, !(v is NSNull) else { return nil }
+            return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: v, options: .fragmentsAllowed))
+        }
+        for c in cases {
+            let name = c["name"] as! String
+            let s = c["session"] as! [String: Any]
+            let rider = s["rider"] as! String
+            var t = LiveTrails.Trail(rider: rider, session: s["session"] as! String, isReplay: false)
+            t.state = s["state"] as? String
+            t.ridersDestination = try decode(Destination.self, s["destination"])
+            t.ridersEta = try decode(LiveFeed.Eta.self, s["eta"])
+            t.points = (c["points"] as! [[Double]]).map { OutRider.Pt(t: $0[0], lat: $0[1], lon: $0[2]) }
+            var trails = LiveTrails()
+            trails.riders[rider] = t
+            trails.applyPicks(try XCTUnwrap(decode([String: DestinationOverride].self, c["overrides"])), now: now)
+            let got = try XCTUnwrap(trails.riders[rider])
+            let expect = c["expect"] as! [String: Any]
+            XCTAssertEqual(got.destination, try decode(Destination.self, expect["destination"]), name)
+            XCTAssertEqual(got.picked ?? false, expect["overridden"] as! Bool, name)
+            let want = try decode(LiveFeed.Eta.self, expect["eta"])
+            XCTAssertEqual(got.eta == nil, want == nil, name)
+            if let e = got.eta, let w = want {
+                XCTAssertEqual(e.km, w.km, accuracy: 1e-9, name)
+                XCTAssertEqual(e.kmh == nil, w.kmh == nil, name)
+                if let a = e.kmh, let b = w.kmh { XCTAssertEqual(a, b, accuracy: 1e-9, name) }
+                XCTAssertEqual(e.minutes, w.minutes, name)
+            }
+        }
+    }
 }

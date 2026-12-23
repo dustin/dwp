@@ -40,8 +40,14 @@ data class LiveTrails(
         /** "live", "ended" or "quiet" (#59). */
         val state: String? = null,
         val foil: String? = null,
+        /** Where they're going as this phone sees it: the rider's own, or this phone's private pick ([picked], #136, DestinationOverride.kt). */
         val destination: Destination? = null,
         val eta: LiveFeed.Eta? = null,
+        /** The rider's own destination and the feed's ETA for it. */
+        val ridersDestination: Destination? = null,
+        val ridersEta: LiveFeed.Eta? = null,
+        /** true: [destination] is this phone's pick, not the rider's. */
+        val picked: Boolean = false,
         /** Their latest quick message from the run. */
         val message: LiveMessage? = null,
         /** Oldest first, one per t. */
@@ -161,7 +167,10 @@ data class LiveTrails(
         val seconds: Double,
     )
 
-    /** Merge a poll. A full poll (after=0) also drops riders no longer in it; a rider's new session starts a new trail. */
+    /**
+     * Merge a poll. A full poll (after=0) also drops riders no longer in it; a rider's new session starts a new trail.
+     * Follow it with [applyPicks] for this phone's own destination picks (#136).
+     */
     fun take(feed: LiveFeed, full: Boolean): LiveTrails {
         var after = this.after
         val next = HashMap(riders)
@@ -188,6 +197,7 @@ data class LiveTrails(
                 replayOf = s.replay?.let { it.started ?: 0.0 },
                 state = s.state ?: if (s.ended != null) "ended" else "live",
                 foil = s.foil, destination = s.destination, eta = s.eta, message = s.message,
+                ridersDestination = s.destination, ridersEta = s.eta, picked = false,
                 points = byT.values.sortedBy { it.t },
             )
         }
