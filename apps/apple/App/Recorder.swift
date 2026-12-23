@@ -184,7 +184,8 @@ final class Recorder: NSObject, ObservableObject {
         log("start", Self.deviceInfo(location))
         observeApp()
         wantsStart = false  // the start screen is done with
-        WKInterfaceDevice.current().enableWaterLock()  // splashes can't tap anything from here on
+        // Water Lock only takes once the workout session is running, which
+        // is after this; workoutSession(_:didChangeTo:) turns it on then.
         WKInterfaceDevice.current().play(.start)
         switch location.authorizationStatus {
         case .notDetermined:
@@ -680,7 +681,15 @@ extension Recorder: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_ s: HKWorkoutSession, didChangeTo to: HKWorkoutSessionState,
                                     from: HKWorkoutSessionState, date: Date) {
         let what = "\(Self.name(from)) → \(Self.name(to))"
-        Task { @MainActor in self.log("session", what) }
+        Task { @MainActor in
+            self.log("session", what)
+            // watchOS ignores enableWaterLock() until the app's workout session
+            // is running, so Start's lock goes on here: splashes can't tap
+            // anything from here on.
+            if to == .running, s === self.session, self.phase == .running {
+                WKInterfaceDevice.current().enableWaterLock()
+            }
+        }
     }
 
     nonisolated func workoutSession(_ s: HKWorkoutSession, didFailWithError error: Error) {
