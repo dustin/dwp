@@ -1,5 +1,6 @@
 package pro.downwind.wear.feed
 
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -125,7 +126,8 @@ class WhosOutTest {
         fun sent(h: RunHeader, r: RouteNow?) = liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h, emptyList(), ended = false, route = r))
         assertTrue(sent(h, off).contains("\"route\":{\"id\":\"pailolo\",\"name\":\"Pailolo Channel\",\"state\":\"off\",\"side\":\"left\",\"edge_m\":230.4}"))
         assertTrue(sent(h.copy(destination = null), off).contains("\"route\":null")) // none picked: cleared
-        assertFalse(sent(h, null).contains("\"route\"")) // no guidance yet: left out
+        // no guidance yet: left out (the destination has a route of its own)
+        assertFalse(kotlinx.serialization.json.Json.parseToJsonElement(sent(h, null)).jsonObject.containsKey("route"))
     }
 
     @Test
