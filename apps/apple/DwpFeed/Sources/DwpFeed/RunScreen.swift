@@ -28,6 +28,9 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     /// list, from the device's own last fix (Whereabouts, #119): arrow,
     /// distance, bearing in degrees.
     case land, beach
+    /// Where the run is on the route it picked up (#163, RouteTracker):
+    /// a band between the route's edges, and the way back when near or off.
+    case route
 
     public var id: String { rawValue }
 
@@ -78,6 +81,7 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .avgSpeed: return "Avg speed"
         case .land: return "Land"
         case .beach: return "Beach"
+        case .route: return "Route"
         }
     }
 
@@ -103,6 +107,7 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .avgSpeed: return "AVG SPEED"
         case .land: return "LAND"
         case .beach: return "BEACH"
+        case .route: return "ROUTE"
         }
     }
 
@@ -259,9 +264,15 @@ public struct RunScreen: Codable, Sendable, Equatable {
     public var hrZoneColors: Bool
     /// Ask whether to stop once ashore at a beach after being out (#141, LandAsk).
     public var askOnLand: Bool
+    /// Guide along a route the run picks up (#163, RouteTracker): screens,
+    /// haptics, and on the phone, sounds.
+    public var guideRoute: Bool
+    /// The phone says the route cues aloud (to earbuds, or its speaker).
+    public var routeSpoken: Bool
 
     public init(pages: [RunPage], byActivity: [String: [RunPage]] = [:], clockOnTop: Bool = true,
-                maxHaptic: Bool = false, showUnits: Bool = true, hrZoneColors: Bool = false, askOnLand: Bool = true) {
+                maxHaptic: Bool = false, showUnits: Bool = true, hrZoneColors: Bool = false, askOnLand: Bool = true,
+                guideRoute: Bool = true, routeSpoken: Bool = true) {
         self.pages = pages
         self.byActivity = byActivity
         self.clockOnTop = clockOnTop
@@ -269,9 +280,13 @@ public struct RunScreen: Codable, Sendable, Equatable {
         self.showUnits = showUnits
         self.hrZoneColors = hrZoneColors
         self.askOnLand = askOnLand
+        self.guideRoute = guideRoute
+        self.routeSpoken = routeSpoken
     }
 
-    enum CodingKeys: String, CodingKey { case pages, byActivity, clockOnTop, maxHaptic, showUnits, hrZoneColors, askOnLand }
+    enum CodingKeys: String, CodingKey {
+        case pages, byActivity, clockOnTop, maxHaptic, showUnits, hrZoneColors, askOnLand, guideRoute, routeSpoken
+    }
 
     /// Setups saved before a setting existed get its default.
     public init(from decoder: Decoder) throws {
@@ -283,6 +298,8 @@ public struct RunScreen: Codable, Sendable, Equatable {
         showUnits = try c.decodeIfPresent(Bool.self, forKey: .showUnits) ?? true
         hrZoneColors = try c.decodeIfPresent(Bool.self, forKey: .hrZoneColors) ?? false
         askOnLand = try c.decodeIfPresent(Bool.self, forKey: .askOnLand) ?? true
+        guideRoute = try c.decodeIfPresent(Bool.self, forKey: .guideRoute) ?? true
+        routeSpoken = try c.decodeIfPresent(Bool.self, forKey: .routeSpoken) ?? true
     }
 
     /// The pages a run of this activity shows: its own, else Default,
@@ -353,6 +370,8 @@ public struct RunNow: Sendable {
     /// The nearest coast and beach from the last fix (Land, Beach fields);
     /// nil before a fix.
     public var whereabouts: Whereabouts?
+    /// The route the run is on (Route field); nil when none.
+    public var route: RouteNow?
     /// When riders nearby last came in, and whether the last try failed.
     public var nearbyAt: Date?
     public var nearbyFailing = false
@@ -404,6 +423,9 @@ public struct FieldShown: Sendable, Equatable {
     public var zone: Int?
     /// Who the value is about (the Near field), for their color.
     public var rider: String?
+    /// Across a route's corridor (the Route field): left edge -1, right
+    /// edge 1, drawn as a band in place of the note.
+    public var band: Double?
 
     public init(_ value: String, _ unit: String = "", dim: Bool = false, warn: Bool = false,
                 arrow: Double? = nil, note: String? = nil, label: String? = nil) {
@@ -509,6 +531,15 @@ extension Slot {
             let (v, u) = Geo.distance(m)
             return FieldShown(v, u, dim: n.now.timeIntervalSince(at) > 30, arrow: Radar.turn(b, heading: n.heading),
                               note: Self.degrees(b), label: name.uppercased())
+        case .route:
+            guard let r = n.route else { return FieldShown("--", "", dim: true, note: "No route") }
+            guard let g = r.guidance else { return FieldShown("--", "", dim: true, note: r.name) }
+            let (v, u) = Geo.distance(g.edgeMeters)
+            var f = FieldShown(v, u, warn: g.state != .on,
+                               arrow: g.state == .on ? nil : r.turn(heading: n.heading),
+                               note: r.words, label: g.state == .off ? "OFF ROUTE" : "ROUTE")
+            f.band = g.pos
+            return f
         case .rider:
             let who = (rider ?? "").lowercased()
             guard !who.isEmpty else { return FieldShown("--", "", dim: true, note: "Pick a rider") }

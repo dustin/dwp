@@ -1,0 +1,348 @@
+package pro.downwind.wear.feed
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+/**
+ * Routes (dwp #160): corridors between a left and a right edge (as seen going start to finish) that the apps
+ * guide riders to stay inside (#163). Publish makes runs/routes.json (db/route_geom.py routes_json, which has
+ * the same guide and picks_up for tests: testcases/route-guide.json). Fetched like the site's other files, so
+ * the last copy works offline. Keep in step with the Apple Routes.swift.
+ */
+@Serializable
+data class Routes(val v: Int = 1, val routes: List<Route>) {
+    @Serializable
+    data class Spot(val lat: Double, val lon: Double, val r: Double, val name: String? = null)
+
+    @Serializable
+    data class Route(
+        val route: String,
+        val name: String,
+        val start: Spot,
+        val finish: Spot,
+        @SerialName("warn_m") val warnM: Double = 100.0,
+        @SerialName("pickup_m") val pickupM: Double = 2000.0,
+        /** [lat, lon] from start to finish. */
+        val center: List<List<Double>>,
+        val left: List<List<Double>>,
+        val right: List<List<Double>>,
+    )
+
+    companion object {
+        const val PATH = "routes.json"
+        private const val DAY_MS = 86_400_000L
+
+        fun decode(text: String): Routes? = runCatching { runJson.decodeFromString(serializer(), text) }.getOrNull()
+
+        fun cached(files: SiteFiles): Routes? = files.cached(PATH)?.let { decode(it.text) }
+
+        /** The cached copy, refreshed from the CDN when it's over a day old. */
+        suspend fun load(files: SiteFiles, maxAgeMs: Long = DAY_MS): Routes? {
+            val old = files.cached(PATH)
+            if (old != null && System.currentTimeMillis() - old.fetched < maxAgeMs) return decode(old.text)
+            files.refresh(PATH)?.let { c -> decode(c.text)?.let { return it } }
+            return old?.let { decode(it.text) }
+        }
+    }
+}
+
+/** Where a fix is on a route (RouteGuide.guide). */
+data class Guidance(
+    val state: State,
+    /** The edge nearest, or the one crossed when off. */
+    val side: Side,
+    /** Meters to that edge; past it when off. */
+    val edgeMeters: Double,
+    /** Across the corridor: left edge -1, right edge 1, beyond them when off. */
+    val pos: Double,
+    /** 0..1 along the centerline. */
+    val along: Double,
+    /** Bearing (degrees true) toward the corridor's middle, a little ahead. */
+    val back: Double,
+) {
+    enum class State(val id: String) { ON("on"), NEAR("near"), OFF("off") }
+    enum class Side(val id: String) { LEFT("left"), RIGHT("right") }
+}
+
+object RouteGuide {
+    private const val M_PER_DEG = 111195.0
+    /** Heading this near the finish's bearing picks a route up. */
+    const val HEADING_DEG = 60.0
+    const val DEFAULT_WARN = 100.0
+    const val DEFAULT_PICKUP = 2000.0
+
+    private class Frame(val lat0: Double, val lon0: Double) {
+        val k = cos(Math.toRadians(lat0))
+        fun xy(lat: Double, lon: Double) = doubleArrayOf((lon - lon0) * M_PER_DEG * k, (lat - lat0) * M_PER_DEG)
+    }
+
+    fun distance(aLat: Double, aLon: Double, bLat: Double, bLon: Double): Double {
+        val k = cos(Math.toRadians((aLat + bLat) / 2))
+        val dy = (aLat - bLat) * M_PER_DEG
+        val dx = (aLon - bLon) * M_PER_DEG * k
+        return sqrt(dx * dx + dy * dy)
+    }
+
+    private data class Proj(val s: Double, val d: Double, val i: Int)
+
+    /** (s along, d to the left, segment) of the origin on line, s running on past the ends: as route_geom.project. */
+    private fun project(line: List<DoubleArray>): Proj {
+        var best: Proj? = null
+        var bestGap = Double.MAX_VALUE
+        var cum = 0.0
+        val n = line.size
+        for (i in 0 until n - 1) {
+            val a = line[i]
+            val b = line[i + 1]
+            val dx = b[0] - a[0]
+            val dy = b[1] - a[1]
+            val l = sqrt(dx * dx + dy * dy)
+            if (l == 0.0) continue
+            var t = (-a[0] * dx + -a[1] * dy) / (l * l)
+            if (i > 0) t = max(t, 0.0)
+            if (i < n - 2) t = min(t, 1.0)
+            val qx = a[0] + t * dx
+            val qy = a[1] + t * dy
+            val gap = sqrt(qx * qx + qy * qy)
+            val side = (dx * -a[1] - dy * -a[0]) / l
+            if (gap < bestGap) {
+                bestGap = gap
+                best = Proj(cum + t * l, side, i)
+            }
+            cum += l
+        }
+        return best ?: Proj(0.0, 0.0, 0)
+    }
+
+    /** What to tell a rider at (lat, lon) on route: as route_geom.guide. */
+    fun guide(route: Routes.Route, lat: Double, lon: Double, warn: Double? = null): Guidance? {
+        if (route.center.size < 2 || route.left.size < 2 || route.right.size < 2) return null
+        val w = warn ?: route.warnM
+        val f = Frame(lat, lon)
+        fun pts(l: List<List<Double>>) = l.map { f.xy(it[0], it[1]) }
+        val center = pts(route.center)
+        val (s, d, i) = project(center)
+        var total = 0.0
+        for (j in 0 until center.size - 1) {
+            val a = center[j]
+            val b = center[j + 1]
+            total += sqrt((b[0] - a[0]) * (b[0] - a[0]) + (b[1] - a[1]) * (b[1] - a[1]))
+        }
+        val dl = project(pts(route.left)).d   // > 0: outside, left
+        val dr = project(pts(route.right)).d  // < 0: outside, right
+        val wl = d - dl
+        val wr = d - dr
+        val mid = (wl + wr) / 2
+        val half = max(1.0, (wl - wr) / 2)
+        val pos = -(d - mid) / half
+        var state = Guidance.State.OFF
+        var side = Guidance.Side.LEFT
+        var edge = dl
+        if (dl > 0) {
+            // past the left edge: as set
+        } else if (dr < 0) {
+            side = Guidance.Side.RIGHT
+            edge = -dr
+        } else {
+            if (-dl <= dr) {
+                edge = -dl
+            } else {
+                side = Guidance.Side.RIGHT
+                edge = dr
+            }
+            state = if (edge <= w) Guidance.State.NEAR else Guidance.State.ON
+        }
+        val a = center[min(i, center.size - 2)]
+        val b = center[min(i + 1, center.size - 1)]
+        var tx = b[0] - a[0]
+        var ty = b[1] - a[1]
+        val tl = max(sqrt(tx * tx + ty * ty), 1e-9)
+        tx /= tl
+        ty /= tl
+        val nx = -ty
+        val ny = tx
+        val ahead = max(50.0, abs(d - mid))
+        val gx = tx * ahead + nx * (mid - d)
+        val gy = ty * ahead + ny * (mid - d)
+        var back = Math.toDegrees(atan2(gx, gy))
+        if (back < 0) back += 360
+        return Guidance(state, side, edge, pos, if (total > 0) (s / total).coerceIn(0.0, 1.0) else 0.0, back)
+    }
+
+    /** Whether a run at (lat, lon) going course (degrees true; null when not moving) takes route up: as route_geom.picks_up. */
+    fun picksUp(route: Routes.Route, lat: Double, lon: Double, course: Double?): Boolean {
+        val reach = route.pickupM + route.start.r
+        if (distance(lat, lon, route.start.lat, route.start.lon) > reach) return false
+        if (course == null) return true
+        val xy = Frame(lat, lon).xy(route.finish.lat, route.finish.lon)
+        var to = Math.toDegrees(atan2(xy[0], xy[1]))
+        if (to < 0) to += 360
+        var diff = (course - to + 180) % 360
+        if (diff < 0) diff += 360
+        return abs(diff - 180) <= HEADING_DEG
+    }
+}
+
+/**
+ * Follows a run along whichever route it picks up (#163) and says when to tell the rider something. The
+ * recorder feeds it every fix; it never stops anything. As the Apple RouteTracker.
+ */
+class RouteTracker {
+    sealed interface Cue {
+        /** Picked up a route (one tap). */
+        data class Picked(val name: String) : Cue
+        /** Came within warn of an edge. */
+        data class Warn(val side: Guidance.Side) : Cue
+        /** Went past an edge, and again every REPEAT_OFF while still off. */
+        data class Off(val side: Guidance.Side) : Cue
+        /** Back between the edges, clear of the warning. */
+        data object Back : Cue
+        /** Reached the finish. */
+        data class Finished(val name: String) : Cue
+    }
+
+    companion object {
+        /** Fixes rougher than this say nothing. */
+        const val MAX_ACCURACY = 25.0
+        /** Off route: cue again this often. */
+        const val REPEAT_OFF = 10.0
+        /** Back to On only this far clear of the warning distance. */
+        const val CLEAR = 20.0
+        /** Beyond this from the corridor the run has left the route: it's dropped. */
+        const val LEAVE = 5000.0
+        /** Slower than this (m/s) the course says nothing about where they're going. */
+        const val MOVING = 1.5
+    }
+
+    var route: Routes.Route? = null
+        private set
+    var guidance: Guidance? = null
+        private set
+    /** When the run last came back on route: the screen shows Back on route for a few seconds after. */
+    var backAt: Double? = null
+        private set
+    private var offCueAt: Double? = null
+    private val done = mutableSetOf<String>()
+
+    /** Follow this route from now on (picked by hand). */
+    fun pick(r: Routes.Route) {
+        route = r
+        guidance = null
+        offCueAt = null
+        done.remove(r.route)
+    }
+
+    fun drop() {
+        route?.let { done.add(it.route) }
+        route = null
+        guidance = null
+        offCueAt = null
+    }
+
+    /** Takes a fix; what to tell the rider, if anything. */
+    fun take(t: Double, lat: Double, lon: Double, accuracy: Double?, speed: Double?, course: Double?, routes: Routes?): Cue? {
+        if (accuracy != null && accuracy > MAX_ACCURACY) return null
+        val r = route
+        if (r == null) {
+            if (routes == null || speed == null || speed < MOVING || course == null) return null
+            val found = routes.routes.firstOrNull { it.route !in done && RouteGuide.picksUp(it, lat, lon, course) }
+                ?: return null
+            pick(found)
+            guidance = RouteGuide.guide(found, lat, lon)
+            return Cue.Picked(found.name)
+        }
+        if (RouteGuide.distance(lat, lon, r.finish.lat, r.finish.lon) <= r.finish.r) {
+            drop()
+            return Cue.Finished(r.name)
+        }
+        var g = RouteGuide.guide(r, lat, lon) ?: return null
+        if (g.state == Guidance.State.OFF && g.edgeMeters > LEAVE) {
+            drop()
+            return null
+        }
+        val was = guidance?.state
+        if (g.state == Guidance.State.ON && (was == Guidance.State.NEAR || was == Guidance.State.OFF) &&
+            g.edgeMeters < r.warnM + CLEAR
+        ) {
+            g = g.copy(state = Guidance.State.NEAR)
+        }
+        guidance = g
+        return when {
+            g.state == Guidance.State.OFF -> {
+                if (was != Guidance.State.OFF || t - (offCueAt ?: 0.0) >= REPEAT_OFF) {
+                    offCueAt = t
+                    Cue.Off(g.side)
+                } else {
+                    null
+                }
+            }
+            g.state == Guidance.State.NEAR && (was == Guidance.State.ON || was == null) -> Cue.Warn(g.side)
+            g.state == Guidance.State.NEAR && was == Guidance.State.OFF -> {
+                offCueAt = null
+                Cue.Warn(g.side)
+            }
+            g.state == Guidance.State.ON && (was == Guidance.State.NEAR || was == Guidance.State.OFF) -> {
+                backAt = t
+                Cue.Back
+            }
+            else -> null
+        }
+    }
+}
+
+/** The route as a run field and the guidance screens show it. */
+data class RouteNow(
+    val name: String,
+    val guidance: Guidance?,
+    /** When the run last came back on route (Back on route shows a few seconds). */
+    val backAt: Double? = null,
+    /** The run's course over ground (degrees true) when moving: arrows turn by it, else by the compass. */
+    val course: Double? = null,
+) {
+    /** Degrees to turn an arrow pointing the way back (0: straight ahead). */
+    fun turn(heading: Double?): Double? = guidance?.let { Radar.turn(it.back, course ?: heading) }
+
+    /** What the full-screen guidance shows at t: near, off, or just back (ON). */
+    fun screen(t: Double): Guidance.State? {
+        val g = guidance
+        if (g != null && g.state != Guidance.State.ON) return g.state
+        val b = backAt
+        if (b != null && t - b < BACK_SHOWS) return Guidance.State.ON
+        return null
+    }
+
+    /** The short line shown: "Left edge 80 m", "Off route 140 m left". */
+    val words: String
+        get() {
+            val g = guidance ?: return name
+            val (v, u) = Geo.distance(g.edgeMeters)
+            return when (g.state) {
+                Guidance.State.ON -> "On route"
+                Guidance.State.NEAR -> "${if (g.side == Guidance.Side.LEFT) "Left" else "Right"} edge $v $u"
+                Guidance.State.OFF -> "Off route $v $u ${g.side.id}"
+            }
+        }
+
+    companion object {
+        const val BACK_SHOWS = 3.0
+
+        /** What to say aloud for a cue (the phone, #163). */
+        fun spoken(cue: RouteTracker.Cue, g: Guidance?): String = when (cue) {
+            is RouteTracker.Cue.Picked -> "Guiding on ${cue.name}"
+            is RouteTracker.Cue.Finished -> "${cue.name} finished"
+            RouteTracker.Cue.Back -> "Back on route"
+            is RouteTracker.Cue.Warn -> {
+                val m = g?.let { (it.edgeMeters / 10).roundToInt() * 10 } ?: 0
+                "${if (cue.side == Guidance.Side.LEFT) "Left" else "Right"} edge, $m meters"
+            }
+            is RouteTracker.Cue.Off -> "Off route, back ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
+        }
+    }
+}

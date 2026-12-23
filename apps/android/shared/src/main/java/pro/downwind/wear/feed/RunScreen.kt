@@ -42,7 +42,9 @@ enum class Field(val label: String, val short: String) {
     @SerialName("avgSpeed") AVG_SPEED("Avg speed", "AVG SPEED"),
     /** The nearest coast of any island and the nearest beach, from the device's own last fix (Whereabouts, #119). */
     @SerialName("land") LAND("Land", "LAND"),
-    @SerialName("beach") BEACH("Beach", "BEACH");
+    @SerialName("beach") BEACH("Beach", "BEACH"),
+    /** Where the run is on the route it picked up (#163, RouteTracker): a band between its edges, the way back when near or off. */
+    @SerialName("route") ROUTE("Route", "ROUTE");
 
     val isSpeed: Boolean get() = this == SPEED || this == MAX_SPEED5 || this == BEST_SPEED || this == AVG_SPEED
     /** Takes a distance unit (pace is per one of it). */
@@ -135,6 +137,10 @@ data class RunScreen(
     val showUnits: Boolean = true,
     /** Ask whether to stop once ashore at a beach after being out (#141, LandAsk). */
     val askOnLand: Boolean = true,
+    /** Guide along a route the run picks up (#163, RouteTracker): screens, buzzes, and on the phone, speech. */
+    val guideRoute: Boolean = true,
+    /** The phone says the route cues aloud (to earbuds, or its speaker). */
+    val routeSpoken: Boolean = true,
 ) {
     /** The pages a run of this activity shows: its own, else Default, with fields that don't fit swapped for stand-ins. */
     fun pagesFor(activity: Activity, downwind: Boolean): List<RunPage> {
@@ -197,6 +203,8 @@ data class RunNow(
     val paddleUps: Int? = null,
     /** The nearest coast and beach from the last fix (Land, Beach); null before a fix. */
     val whereabouts: Whereabouts? = null,
+    /** The route the run is on (Route field); null when none. */
+    val route: RouteNow? = null,
 ) {
     /** The run's average speed (m/s): distance over time, null before there's any of either. */
     val average: Double? get() = (now - started).takeIf { it >= 1 && meters > 0 }?.let { meters / it }
@@ -216,6 +224,8 @@ data class FieldShown(
     val label: String? = null,
     /** Who the value is about (the Near field), for their color. */
     val rider: String? = null,
+    /** Across a route's corridor (the Route field): left edge -1, right edge 1, drawn as a band in place of the note. */
+    val band: Double? = null,
 )
 
 /** A wind station as a run field shows it. [age] in seconds. */
@@ -333,6 +343,20 @@ fun Slot.shown(n: RunNow): FieldShown {
                     val (v, u) = Geo.distance(m)
                     FieldShown(v, u, dim = n.now - at > 30, arrow = Radar.turn(b, n.heading), note = RunText.degrees(b),
                         label = name.uppercase())
+                }
+            }
+        }
+        Field.ROUTE -> {
+            val r = n.route
+            val g = r?.guidance
+            when {
+                r == null -> FieldShown("--", dim = true, note = "No route")
+                g == null -> FieldShown("--", dim = true, note = r.name)
+                else -> {
+                    val (v, u) = Geo.distance(g.edgeMeters)
+                    FieldShown(v, u, warn = g.state != Guidance.State.ON,
+                        arrow = if (g.state == Guidance.State.ON) null else r.turn(n.heading),
+                        note = r.words, label = if (g.state == Guidance.State.OFF) "OFF ROUTE" else "ROUTE", band = g.pos)
                 }
             }
         }

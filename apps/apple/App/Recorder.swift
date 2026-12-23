@@ -60,6 +60,12 @@ final class Recorder: NSObject, ObservableObject {
     /// The land at the beaches (runs/beach-land.json), the last copy fetched.
     private var beachLand: BeachLand?
     private var landAsker = LandAsk()
+    /// The route the run picked up and where it is on it (#163): the
+    /// Route field and the guidance screens.
+    @Published private(set) var route: RouteNow?
+    /// runs/routes.json, the last copy fetched.
+    private var routes: Routes?
+    private var routeTracker = RouteTracker()
 
     /// Stops a run left running after this long without moving.
     static let idleStop: TimeInterval = 30 * 60
@@ -137,7 +143,9 @@ final class Recorder: NSObject, ObservableObject {
     /// The beaches' land: the cached copy at once, a fresh one if it's a day old.
     private func fetchBeachLand() {
         if beachLand == nil { beachLand = BeachLand.cached() }
+        if routes == nil { routes = Routes.cached() }
         Task { if let l = await BeachLand.load() { self.beachLand = l } }
+        Task { if let r = await Routes.load() { self.routes = r } }
     }
 
     /// "Keep going" on the ask: it asks again only after the run is back on the water.
@@ -172,6 +180,8 @@ final class Recorder: NSObject, ObservableObject {
         maxTold = 0
         landAsker = LandAsk()
         landAsk = nil
+        routeTracker = RouteTracker()
+        route = nil
         fetchBeachLand()
         heartRate = nil
         hrZones = nil
@@ -257,6 +267,8 @@ final class Recorder: NSObject, ObservableObject {
         heartRate = record!.beats.last
         landAsker = LandAsk()
         landAsk = nil
+        routeTracker = RouteTracker()
+        route = nil
         fetchBeachLand()
         session = s
         s.delegate = self
@@ -353,6 +365,7 @@ final class Recorder: NSObject, ObservableObject {
         }
         maxHaptic(at: f.t)
         askIfAshore(f)
+        guideRoute(f)
         if record?.header.spot == nil, let s = Spot.near(lat: f.lat, lon: f.lon) {
             record?.header.spot = s
             note { try journal?.spot(s) }
@@ -388,6 +401,34 @@ final class Recorder: NSObject, ObservableObject {
             landAsk = beach
             log("land-ask", beach)
             WKInterfaceDevice.current().play(.notification)
+        }
+    }
+
+    /// Route guidance (#163): a tap when a route is picked up, two when near
+    /// an edge, a strong one past it (again every 10 s), one when back.
+    private func guideRoute(_ f: Fix) {
+        guard WatchPrefs.shared.screen.guideRoute else { return }
+        let cue = routeTracker.take(t: f.t, lat: f.lat, lon: f.lon, accuracy: f.acc, speed: f.spd,
+                                    course: f.crs, routes: routes)
+        route = routeTracker.route.map {
+            RouteNow(name: $0.name, guidance: routeTracker.guidance, backAt: routeTracker.backAt, course: f.crs)
+        }
+        guard let cue else { return }
+        let device = WKInterfaceDevice.current()
+        switch cue {
+        case .picked(let n):
+            log("route", "picked up \(n)")
+            device.play(.click)
+        case .finished(let n):
+            log("route", "finished \(n)")
+            device.play(.notification)
+        case .warn:
+            device.play(.retry)
+        case .off(let side):
+            log("route", "off route, \(side.rawValue)")
+            device.play(.failure)
+        case .back:
+            device.play(.success)
         }
     }
 

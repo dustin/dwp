@@ -104,6 +104,40 @@ final class SharedCasesTests: XCTestCase {
         }
     }
 
+    func testRouteGuide() throws {
+        let doc = try testcase("route-guide.json")
+        let rule = try XCTUnwrap(doc["rule"] as? [String: Double])
+        XCTAssertEqual(rule["warn_m"], RouteGuide.defaultWarn)
+        XCTAssertEqual(rule["pickup_m"], RouteGuide.defaultPickup)
+        XCTAssertEqual(rule["heading_deg"], RouteGuide.headingDeg)
+        let route = try JSONDecoder().decode(Routes.Route.self,
+                                             from: JSONSerialization.data(withJSONObject: doc["route"]!))
+        let cases = try XCTUnwrap(doc["guide"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let name = c["name"] as! String
+            let e = c["expect"] as! [String: Any]
+            let g = try XCTUnwrap(RouteGuide.guide(route, lat: (c["lat"] as! NSNumber).doubleValue,
+                                                   lon: (c["lon"] as! NSNumber).doubleValue), name)
+            XCTAssertEqual(g.state.rawValue, e["state"] as? String, name)
+            XCTAssertEqual(g.side.rawValue, e["side"] as? String, name)
+            XCTAssertEqual(g.edgeMeters, (e["edge_m"] as! NSNumber).doubleValue, accuracy: 1, name)
+            XCTAssertEqual(g.pos, (e["pos"] as! NSNumber).doubleValue, accuracy: 0.01, name)
+            XCTAssertEqual(g.along, (e["along"] as! NSNumber).doubleValue, accuracy: 0.01, name)
+            var d = (g.back - (e["back"] as! NSNumber).doubleValue).truncatingRemainder(dividingBy: 360)
+            if d > 180 { d -= 360 }
+            if d < -180 { d += 360 }
+            XCTAssertLessThan(abs(d), 1, name)
+        }
+        for c in doc["picks_up"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            XCTAssertEqual(RouteGuide.picksUp(route, lat: (c["lat"] as! NSNumber).doubleValue,
+                                              lon: (c["lon"] as! NSNumber).doubleValue,
+                                              course: (c["course"] as? NSNumber)?.doubleValue),
+                           c["expect"] as? Bool, name)
+        }
+    }
+
     func testRunFilters() throws {
         let doc = try testcase("run-filters.json")
         let runs = RunList.from(csv: doc["runs_csv"] as! String)

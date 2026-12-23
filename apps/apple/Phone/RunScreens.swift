@@ -151,6 +151,14 @@ struct PhoneRunView: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
+                .overlay {
+                    // Near or off the route, or just back (#163): over the pages only,
+                    // so Stop and the rest stay in reach.
+                    if let r = recorder.route, let state = r.screen(at: tl.date.timeIntervalSince1970) {
+                        RouteGuideView(route: r, state: state, heading: nearby.heading)
+                            .clipShape(RoundedRectangle(cornerRadius: 18))
+                    }
+                }
                 DestinationRow(windFrom: windFrom).buttonStyle(.plain)
                 HStack(spacing: 10) {
                     Button { outNow = true } label: {
@@ -242,6 +250,7 @@ struct PhoneRunView: View {
         }
         n.onFoilMeters = st.foil.meters
         n.paddleUps = st.foil.paddleUps
+        n.route = recorder.route
         return n
     }
 

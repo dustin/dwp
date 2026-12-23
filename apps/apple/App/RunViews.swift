@@ -142,6 +142,8 @@ struct RunView: View {
         .overlay {
             if let beach = recorder.landAsk {
                 LandAskView(beach: beach, locked: locked)
+            } else if let r = recorder.route, let state = r.screen(at: Date().timeIntervalSince1970) {
+                RouteGuideView(route: r, state: state, heading: nearby.heading)
             }
         }
         .onAppear { nearby.show(wantsNearby); nearby.point(wantsCompass) }
@@ -211,6 +213,7 @@ struct RunView: View {
         if let f = recorder.lastFix {
             n.whereabouts = Whereabouts(lat: f.lat, lon: f.lon, land: Land.bundled(), beaches: Beach.all)
         }
+        n.route = recorder.route
         return n
     }
 }

@@ -36,6 +36,7 @@ class PhoneApp : Application() {
                 heartRate = false, sink = Uploads,
                 liveElsewhere = { Pairing.watchLive },
                 liveSession = { Pairing.watchLiveSession },
+                speaks = true,
             ),
         )
         LiveAlerts.init(this)

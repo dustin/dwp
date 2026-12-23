@@ -80,6 +80,8 @@ import pro.downwind.wear.feed.Activity
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.GearPicks
 import pro.downwind.wear.feed.Geo
+import pro.downwind.wear.feed.Guidance
+import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.OutText
 import androidx.compose.ui.graphics.drawscope.rotate
 import pro.downwind.wear.feed.PageLayout
@@ -295,11 +297,59 @@ private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot,
         // The run's GPS course while moving, for the Land and Beach arrows; north up when still.
         heading = Nearby.up(now),
         whereabouts = rec.lastFix?.let { OutNow.whereabouts(it.lat, it.lon) },
+        route = rec.route,
     )
 }
 
 /** Land and Beach fields (#119). */
 private val PlaceColor = Color(0xFF5AC8FA)
+private val RouteGreen = Color(0xFF30D158)
+
+/**
+ * Where the run is across a route's corridor (#163): the corridor green in the middle 64%, the run a white tick.
+ * Mirrors RouteBand in apps/apple/Shared/RunPageView.swift.
+ */
+@Composable
+private fun RouteBand(pos: Double, modifier: Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        drawRoundRect(Color.White.copy(alpha = 0.15f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2, h / 2))
+        drawRect(RouteGreen.copy(alpha = 0.45f), topLeft = androidx.compose.ui.geometry.Offset(w * 0.18f, 0f),
+            size = androidx.compose.ui.geometry.Size(w * 0.64f, h))
+        val x = w / 2 + pos.coerceIn(-1.5, 1.5).toFloat() * w * 0.32f
+        drawRect(Color.White, topLeft = androidx.compose.ui.geometry.Offset(x - 2f, -1f), size = androidx.compose.ui.geometry.Size(4f, h + 2f))
+    }
+}
+
+/** Near or past a route's edge, or just back on it (#163): yellow, red or green over the pages, a big arrow the way back. */
+@Composable
+private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Double?) {
+    val g = route.guidance
+    val (bg, fg) = when (state) {
+        Guidance.State.NEAR -> Color(0xFF3A2A00) to Color(0xFFFFD60A)
+        Guidance.State.OFF -> Color(0xFF5C0B08) to Color.White
+        Guidance.State.ON -> Color(0xFF0B3A17) to RouteGreen
+    }
+    Box(Modifier.fillMaxSize().background(bg, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state == Guidance.State.ON || g == null) {
+                Text("✓", fontSize = 96.sp, fontWeight = FontWeight.Black, color = fg)
+                Text("Back on route", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            } else {
+                CellArrow(route.turn(heading) ?: 0.0, fg, 140.dp)
+                val side = if (g.side == Guidance.Side.LEFT) "Left" else "Right"
+                Text(if (state == Guidance.State.OFF) "Off route" else "$side edge", fontSize = 30.sp, fontWeight = FontWeight.Bold, color = fg)
+                val (v, u) = Geo.distance(g.edgeMeters)
+                Text(
+                    if (state == Guidance.State.OFF) "$v $u ${g.side.id} · steer ${kotlin.math.round(g.back).toInt() % 360}°" else "$v $u · ${route.name}",
+                    fontSize = 17.sp, color = Color.White,
+                )
+                RouteBand(g.pos, Modifier.fillMaxWidth(0.7f).height(12.dp))
+            }
+        }
+    }
+}
 
 /** While recording, full screen: status, the pages, Out now and Stop. */
 @Composable
@@ -333,8 +383,12 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
             else -> null
         }
         warning?.let { Text(it, color = OldColor, fontSize = 13.sp) }
-        HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth(), pageSpacing = 12.dp) { i ->
-            pages.getOrNull(i)?.let { PhonePage(it, n, screen.showUnits) }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), pageSpacing = 12.dp) { i ->
+                pages.getOrNull(i)?.let { PhonePage(it, n, screen.showUnits) }
+            }
+            // Near or off the route, or just back (#163): over the pages only, so Stop stays in reach.
+            rec.route?.let { r -> r.screen(now)?.let { RouteGuideView(r, it, n.heading) } }
         }
         if (pages.size > 1) {
             Row(Modifier.align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -482,6 +536,7 @@ private fun PhoneCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier, 
         slot.field.isSpeed -> LiveColor
         f.rider != null -> RiderColor.of(f.rider!!)
         slot.field.place -> PlaceColor
+        slot.field == Field.ROUTE -> RouteGreen
         else -> Color.White
     }
     BoxWithConstraints(
@@ -498,6 +553,7 @@ private fun PhoneCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier, 
             if (slot.field == Field.HEART_RATE) "HR (watch)" else f.label ?: slot.field.short,
             fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.align(Alignment.TopStart),
         )
+        f.band?.let { RouteBand(it, Modifier.align(Alignment.BottomCenter).fillMaxWidth(0.7f).height(10.dp)) }
         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.Bottom) {
             f.arrow?.let { CellArrow(it, color, with(density) { (size * 0.7f).toDp() }, Modifier.padding(bottom = (size.value * 0.15f).dp)) }
             Text(f.value, fontSize = size, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
@@ -755,6 +811,20 @@ fun RunScreenEditor() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Ask to stop once ashore", fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Switch(checked = screen.askOnLand, onCheckedChange = { set(screen.copy(askOnLand = it)) })
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Guide me on routes", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Switch(checked = screen.guideRoute, onCheckedChange = { set(screen.copy(guideRoute = it)) })
+            }
+        }
+        if (screen.guideRoute) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Say route cues aloud (phone)", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Switch(checked = screen.routeSpoken, onCheckedChange = { set(screen.copy(routeSpoken = it)) })
+                }
             }
         }
         if (activity == null) {

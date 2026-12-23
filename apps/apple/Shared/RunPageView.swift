@@ -102,7 +102,8 @@ private struct Cell: View {
             : slot.field.isSpeed ? .green
             : slot.field == .heartRate ? (zoneColors ? f.zone.map(HRZone.color) ?? .red : .red)
             : slot.field.nearby ? f.rider.map(RiderColor.of) ?? .mint
-            : slot.field.place ? .cyan : .white
+            : slot.field.place ? .cyan
+        : slot.field == .route ? .green : .white
         GeometryReader { g in
             // Without its unit a number has more width: let it grow.
             let fs = max(14, min(units ? size : size * 1.15, (g.size.height - (boxed ? 24 : 16)) * 0.95))
@@ -124,7 +125,9 @@ private struct Cell: View {
                 }
                 .foregroundStyle(color)
                 .frame(maxWidth: .infinity)
-                if let note = f.note {
+                if let band = f.band {
+                    RouteBand(pos: band).frame(height: 8).padding(.top, 2)
+                } else if let note = f.note {
                     Text(note).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
                         .minimumScaleFactor(0.7).frame(maxWidth: .infinity)
                 }
@@ -135,6 +138,65 @@ private struct Cell: View {
         .opacity(f.dim ? 0.45 : 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(boxed ? 0.08 : 0)))
+    }
+}
+
+/// Where the run is across a route's corridor (the Route field, #163):
+/// the corridor green between its edges, the run a white tick; past an
+/// edge the tick sits outside it.
+struct RouteBand: View {
+    /// Left edge -1, right edge 1.
+    let pos: Double
+
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width, h = g.size.height
+            // The corridor fills the middle 64%; beyond it is off route.
+            let x = w / 2 + CGFloat(max(-1.5, min(1.5, pos))) * w * 0.32
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.15))
+                Rectangle().fill(Color.green.opacity(0.45)).frame(width: w * 0.64).offset(x: w * 0.18)
+                RoundedRectangle(cornerRadius: 1).fill(Color.white).frame(width: 3, height: h + 2).offset(x: x - 1.5)
+            }
+        }
+    }
+}
+
+/// Near or past a route's edge, or just back on it (#163): the whole
+/// screen, yellow, red or green, with a big arrow the way back. Nothing to
+/// touch: it goes once the run is back on route.
+struct RouteGuideView: View {
+    let route: RouteNow
+    let state: Guidance.State
+    let heading: Double?
+
+    var body: some View {
+        let g = route.guidance
+        let (bg, fg): (Color, Color) = switch state {
+        case .near: (Color(red: 0.23, green: 0.16, blue: 0), .yellow)
+        case .off: (Color(red: 0.36, green: 0.04, blue: 0.03), .white)
+        case .on: (Color(red: 0.04, green: 0.23, blue: 0.09), .green)
+        }
+        ZStack {
+            bg.ignoresSafeArea()
+            VStack(spacing: 4) {
+                if state == .on {
+                    Image(systemName: "checkmark").font(.system(size: 64, weight: .heavy)).foregroundStyle(fg)
+                    Text("Back on route").font(.headline)
+                } else if let g {
+                    Arrow().fill(fg).frame(width: 56, height: 68)
+                        .rotationEffect(.degrees(route.turn(heading: heading) ?? 0))
+                    Text(state == .off ? "Off route" : "\(g.side == .left ? "Left" : "Right") edge")
+                        .font(.headline).foregroundStyle(fg)
+                    let (v, u) = Geo.distance(g.edgeMeters)
+                    Text(state == .off ? "\(v) \(u) \(g.side == .left ? "left" : "right") · steer \(Int(g.back.rounded()) % 360)°"
+                         : "\(v) \(u) · \(route.name)")
+                        .font(.footnote).multilineTextAlignment(.center)
+                    RouteBand(pos: g.pos).frame(height: 8).padding(.horizontal, 10).padding(.top, 4)
+                }
+            }
+        }
+        .allowsHitTesting(false)
     }
 }
 
@@ -153,6 +215,9 @@ extension RunNow {
         n.paddleUps = 3
         // Off Kanaha: the editor's preview of Land and Beach.
         n.whereabouts = Whereabouts(lat: 20.912, lon: -156.43, land: Land.bundled(), beaches: Beach.all)
+        n.route = RouteNow(name: "Maliko to Harbor",
+                           guidance: Guidance(state: .on, side: .left, edgeMeters: 240, pos: -0.3, along: 0.4, back: 290),
+                           course: 300)
         n.nearby = [OutRow(rider: "walter", session: "a", meters: 420, bearing: 340, age: 12),
                     OutRow(rider: "apphia", session: "b", meters: 780, bearing: 250, age: 130),
                     OutRow(rider: "swift-honu", session: "c", meters: 2300, bearing: 300, age: 8)]

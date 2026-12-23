@@ -86,6 +86,8 @@ import pro.downwind.wear.feed.Slot
 import pro.downwind.wear.feed.FieldShown
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.Geo
+import pro.downwind.wear.feed.Guidance
+import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.Upload
@@ -365,7 +367,71 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
                 )
             }
         }
-        rec.landAsk?.let { LandAskView(it, rec.meters, now - (h?.started ?: now)) }
+        val ask = rec.landAsk
+        val route = rec.route
+        if (ask != null) {
+            LandAskView(ask, rec.meters, now - (h?.started ?: now))
+        } else if (route != null) {
+            route.screen(now)?.let { RouteGuideView(route, it, Nearby.up(now)) }
+        }
+    }
+}
+
+/** The note under a value, or for the Route field, where the run is across the corridor. */
+@Composable
+private fun NoteOrBand(f: FieldShown) {
+    val b = f.band
+    if (b != null) RouteBand(b, Modifier.width(64.dp).height(7.dp).padding(top = 1.dp))
+    else f.note?.let { Text(it, fontSize = 9.sp, color = Secondary, maxLines = 1) }
+}
+
+/**
+ * Where the run is across a route's corridor (#163): the corridor green in the middle 64%, the run a white tick;
+ * past an edge the tick sits outside it. Mirrors RouteBand in apps/apple/Shared/RunPageView.swift.
+ */
+@Composable
+private fun RouteBand(pos: Double, modifier: Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        drawRoundRect(Color.White.copy(alpha = 0.15f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(h / 2, h / 2))
+        drawRect(RouteGreen.copy(alpha = 0.45f), topLeft = Offset(w * 0.18f, 0f), size = Size(w * 0.64f, h))
+        val x = w / 2 + pos.coerceIn(-1.5, 1.5).toFloat() * w * 0.32f
+        drawRect(Color.White, topLeft = Offset(x - 1.5f, -1f), size = Size(3f, h + 2f))
+    }
+}
+
+private val RouteGreen = Color(0xFF30D158)
+
+/**
+ * Near or past a route's edge, or just back on it (#163): the whole screen, yellow, red or green, with a big
+ * arrow the way back. Nothing to touch: it goes once the run is back on route.
+ */
+@Composable
+private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Double?) {
+    val g = route.guidance
+    val (bg, fg) = when (state) {
+        Guidance.State.NEAR -> Color(0xFF3A2A00) to Color(0xFFFFD60A)
+        Guidance.State.OFF -> Color(0xFF5C0B08) to Color.White
+        Guidance.State.ON -> Color(0xFF0B3A17) to RouteGreen
+    }
+    Box(Modifier.fillMaxSize().background(bg), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 18.dp)) {
+            if (state == Guidance.State.ON || g == null) {
+                Text("✓", fontSize = 52.sp, fontWeight = FontWeight.Black, color = fg)
+                Text("Back on route", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            } else {
+                FieldArrow(route.turn(heading) ?: 0.0, fg, 64.dp)
+                val side = if (g.side == Guidance.Side.LEFT) "Left" else "Right"
+                Text(if (state == Guidance.State.OFF) "Off route" else "$side edge", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = fg)
+                val (v, u) = Geo.distance(g.edgeMeters)
+                Text(
+                    if (state == Guidance.State.OFF) "$v $u ${g.side.id} · steer ${g.back.roundToInt() % 360}°" else "$v $u · ${route.name}",
+                    fontSize = 11.sp, color = Color.White, textAlign = TextAlign.Center, maxLines = 2,
+                )
+                RouteBand(g.pos, Modifier.padding(top = 6.dp).width(110.dp).height(8.dp))
+            }
+        }
     }
 }
 
@@ -455,6 +521,7 @@ private fun fieldColor(slot: Slot, f: FieldShown): Color = when {
     slot.field == Field.HEART_RATE -> BadColor
     slot.field.nearby -> f.rider?.let(::riderColor) ?: NearColor
     slot.field.place -> PlaceColor
+    slot.field == Field.ROUTE -> RouteGreen
     else -> Color.White
 }
 
@@ -475,7 +542,7 @@ private fun SmallCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier,
             Text(f.value, fontSize = if (units) size else size * 1.15f, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
             if (units && f.unit.isNotEmpty()) Text(" " + f.unit, fontSize = 9.sp, color = Secondary, maxLines = 1, modifier = Modifier.padding(bottom = 3.dp))
         }
-        f.note?.let { Text(it, fontSize = 9.sp, color = Secondary, maxLines = 1) }
+        NoteOrBand(f)
         if (labelBelow) label()
     }
 }
@@ -499,7 +566,7 @@ private fun Cell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, unit
             Text(f.value, fontSize = if (units) size else size * 1.15f, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
         }
         if (units && f.unit.isNotEmpty()) Text(f.unit, fontSize = 9.sp, color = Secondary, maxLines = 1)
-        f.note?.let { Text(it, fontSize = 9.sp, color = Secondary, maxLines = 1) }
+        NoteOrBand(f)
     }
 }
 
@@ -551,6 +618,7 @@ private fun BareCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier, u
                 if (unit) Text(" " + f.unit, fontSize = maxOf(9f, size.value * 0.25f).sp, color = Secondary, maxLines = 1,
                     modifier = Modifier.padding(bottom = (size.value * 0.1f).dp))
             }
+            f.band?.let { RouteBand(it, Modifier.width(56.dp).height(6.dp)) }
         }
     }
 }

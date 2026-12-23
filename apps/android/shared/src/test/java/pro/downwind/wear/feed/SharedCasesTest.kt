@@ -226,4 +226,36 @@ class SharedCasesTest {
             }
         }
     }
+    @Test
+    fun routeGuide() {
+        val doc = testcase("route-guide.json")
+        val rule = doc["rule"]!!.jsonObject
+        assertEquals(RouteGuide.DEFAULT_WARN, rule["warn_m"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(RouteGuide.DEFAULT_PICKUP, rule["pickup_m"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(RouteGuide.HEADING_DEG, rule["heading_deg"]!!.jsonPrimitive.double, 0.0)
+        val route = runJson.decodeFromJsonElement(Routes.Route.serializer(), doc["route"]!!)
+        val cases = doc["guide"]!!.jsonArray.map { it.jsonObject }
+        assertTrue(cases.isNotEmpty())
+        for (c in cases) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val e = c["expect"]!!.jsonObject
+            val g = RouteGuide.guide(route, c["lat"]!!.jsonPrimitive.double, c["lon"]!!.jsonPrimitive.double)
+            assertNotNull(name, g)
+            assertEquals(name, e["state"]!!.jsonPrimitive.content, g!!.state.id)
+            assertEquals(name, e["side"]!!.jsonPrimitive.content, g.side.id)
+            assertEquals(name, e["edge_m"]!!.jsonPrimitive.double, g.edgeMeters, 1.0)
+            assertEquals(name, e["pos"]!!.jsonPrimitive.double, g.pos, 0.01)
+            assertEquals(name, e["along"]!!.jsonPrimitive.double, g.along, 0.01)
+            var d = (g.back - e["back"]!!.jsonPrimitive.double) % 360
+            if (d > 180) d -= 360
+            if (d < -180) d += 360
+            assertTrue(name, kotlin.math.abs(d) < 1)
+        }
+        for (c in doc["picks_up"]!!.jsonArray.map { it.jsonObject }) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val course = c["course"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.double
+            assertEquals(name, c["expect"]!!.jsonPrimitive.boolean,
+                RouteGuide.picksUp(route, c["lat"]!!.jsonPrimitive.double, c["lon"]!!.jsonPrimitive.double, course))
+        }
+    }
 }

@@ -71,13 +71,19 @@ struct RunScreenEditor: View {
                 Toggle("Show units (km/h, bpm…)", isOn: $store.screen.showUnits)
                 Toggle("Color heart rate by zone", isOn: $store.screen.hrZoneColors)
                 Toggle("Ask to stop once ashore", isOn: $store.screen.askOnLand)
+                Toggle("Guide me on routes", isOn: $store.screen.guideRoute)
+                if store.screen.guideRoute {
+                    Toggle("Say route cues aloud (phone)", isOn: $store.screen.routeSpoken)
+                }
                 if editing == nil {
                     Button("Back to the standard pages") { store.screen.pages = RunScreen.standard.pages }
                 }
             } header: {
                 Text("Every activity")
             } footer: {
-                Text("Swipe between pages on the watch. Changes go to the watch the next time it's in range.")
+                Text("Swipe between pages on the watch. Changes go to the watch the next time it's in range. "
+                     + "Routes guide you once a run starts near one, heading for its finish: yellow near an edge, "
+                     + "red past it, with taps on the watch.")
             }
         }
         .navigationTitle("Run screen")

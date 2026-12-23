@@ -21,6 +21,7 @@ import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.media.AudioAttributes
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -30,6 +31,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.speech.tts.TextToSpeech
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -48,6 +50,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.BeachLand
 import pro.downwind.wear.feed.LandAsk
+import pro.downwind.wear.feed.RouteNow
+import pro.downwind.wear.feed.RouteTracker
+import pro.downwind.wear.feed.Routes
 import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.Beat
 import pro.downwind.wear.feed.ActivityChoice
@@ -133,6 +138,8 @@ object Recorder {
         val ended: Double? = null,
         /** Ashore at this beach after being out (#141): the run screen asks whether to stop. */
         val landAsk: String? = null,
+        /** The route the run picked up and where it is on it (#163): the Route field and the guidance screens. */
+        val route: RouteNow? = null,
     ) {
         val running: Boolean get() = phase == Phase.RUNNING || phase == Phase.SAVING
     }
@@ -159,6 +166,8 @@ object Recorder {
         val liveElsewhere: () -> Boolean = { false },
         /** That device's live session, which this one fills where it has nothing (dwp #149). */
         val liveSession: () -> String? = { null },
+        /** Says the route cues aloud (RunScreen.routeSpoken): the phone. */
+        val speaks: Boolean = false,
         /**
          * Last touches to the recording notification before it's built: the watch makes it
          * an Ongoing Activity, so the run screen stays up instead of the watch face.
@@ -202,6 +211,10 @@ object Recorder {
     /** The land at the beaches (runs/beach-land.json), the last copy fetched (#141). */
     @Volatile private var beachLand: BeachLand? = null
     private var landAsker = LandAsk()
+    /** runs/routes.json, the last copy fetched (#160). */
+    @Volatile private var routes: Routes? = null
+    private var routeTracker = RouteTracker()
+    private var tts: TextToSpeech? = null
     private val siteFiles by lazy { SiteFiles(ctx.cacheDir) }
 
     private val prefs by lazy { ctx.getSharedPreferences("recorder", Context.MODE_PRIVATE) }
@@ -232,8 +245,60 @@ object Recorder {
     fun fetchBeachLand() {
         scope.launch(Dispatchers.IO) {
             if (beachLand == null) beachLand = BeachLand.cached(siteFiles)
+            if (routes == null) routes = Routes.cached(siteFiles)
             BeachLand.load(siteFiles)?.let { beachLand = it }
+            Routes.load(siteFiles)?.let { routes = it }
         }
+    }
+
+    /**
+     * Route guidance (#163): a tap when a route is picked up, two when near an edge, a long one past it (again
+     * every 10 s), one when back. The phone also says them aloud, also while the watch records too.
+     */
+    private fun guideRoute(f: Fix) {
+        val screen = RunPrefs.screen.value
+        if (!screen.guideRoute) return
+        val cue = routeTracker.take(f.t, f.lat, f.lon, f.acc, f.spd, f.crs, routes)
+        val now = routeTracker.route?.let { RouteNow(it.name, routeTracker.guidance, routeTracker.backAt, f.crs) }
+        state.update { it.copy(route = now) }
+        cue ?: return
+        when (cue) {
+            is RouteTracker.Cue.Picked -> log("route", "picked up ${cue.name}")
+            is RouteTracker.Cue.Finished -> log("route", "finished ${cue.name}")
+            is RouteTracker.Cue.Off -> log("route", "off route, ${cue.side.id}")
+            else -> {}
+        }
+        if (!config.liveElsewhere()) {
+            buzz(
+                when (cue) {
+                    is RouteTracker.Cue.Off -> longArrayOf(0, 500, 150, 500)
+                    is RouteTracker.Cue.Warn -> longArrayOf(0, 120, 120, 120)
+                    else -> longArrayOf(0, 80)
+                },
+            )
+        }
+        if (config.speaks && screen.routeSpoken) say(RouteNow.spoken(cue, routeTracker.guidance))
+    }
+
+    private fun say(words: String) {
+        val t = tts
+        if (t == null) {
+            // The first cue starts the engine; it speaks once ready.
+            var made: TextToSpeech? = null
+            made = TextToSpeech(ctx) { ok -> if (ok == TextToSpeech.SUCCESS) speakNow(made, words) }
+            tts = made
+        } else {
+            speakNow(t, words)
+        }
+    }
+
+    private fun speakNow(t: TextToSpeech?, words: String) {
+        t ?: return
+        t.setAudioAttributes(
+            AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+        )
+        t.speak(words, TextToSpeech.QUEUE_FLUSH, null, "route")
     }
 
     /** "Keep going" on the ask: it asks again only after the run is back on the water. */
@@ -325,6 +390,7 @@ object Recorder {
         warnedBattery = false
         lastKick = 0.0
         landAsker = LandAsk()
+        routeTracker = RouteTracker()
         fetchBeachLand()
         state.value = State(phase = Phase.RUNNING, header = h, beats = beats.size, beatSum = beats.sumOf { it.bpm })
         publish(problem = null)
@@ -638,6 +704,7 @@ object Recorder {
         }
         maxTap(f.t)
         askIfAshore(f)
+        guideRoute(f)
         val h = header
         if (h != null && h.spot == null) {
             spotNear(f.lat, f.lon)?.let { s ->

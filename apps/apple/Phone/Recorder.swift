@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreLocation
 import DwpFeed
 import Foundation
@@ -42,6 +43,11 @@ final class Recorder: NSObject, ObservableObject {
     private var beachLand: BeachLand?
     private var landAsker = LandAsk()
     static let landAskNote = "land-ask"
+    /// The route the run picked up and where it is on it (#163).
+    @Published private(set) var route: RouteNow?
+    private var routes: Routes?
+    private var routeTracker = RouteTracker()
+    private let speech = AVSpeechSynthesizer()
 
     /// Stops a run left running after this long without moving.
     static let idleStop: TimeInterval = 30 * 60
@@ -105,7 +111,46 @@ final class Recorder: NSObject, ObservableObject {
     /// The beaches' land: the cached copy at once, a fresh one if it's a day old.
     private func fetchBeachLand() {
         if beachLand == nil { beachLand = BeachLand.cached() }
+        if routes == nil { routes = Routes.cached() }
         Task { if let l = await BeachLand.load() { self.beachLand = l } }
+        Task { if let r = await Routes.load() { self.routes = r } }
+    }
+
+    /// Route guidance (#163). The phone says the cues aloud (RunScreen.routeSpoken),
+    /// into earbuds or from its speaker, over any music, also when the watch
+    /// records too (the watch taps and shows them).
+    private func guideRoute(_ f: Fix) {
+        let screen = RunScreenStore.shared.screen
+        guard screen.guideRoute else { return }
+        let cue = routeTracker.take(t: f.t, lat: f.lat, lon: f.lon, accuracy: f.acc, speed: f.spd,
+                                    course: f.crs, routes: routes)
+        route = routeTracker.route.map {
+            RouteNow(name: $0.name, guidance: routeTracker.guidance, backAt: routeTracker.backAt, course: f.crs)
+        }
+        guard let cue else { return }
+        switch cue {
+        case .picked(let n): log("route", "picked up \(n)")
+        case .finished(let n): log("route", "finished \(n)")
+        case .off(let side): log("route", "off route, \(side.rawValue)")
+        default: break
+        }
+        if !sawWatch {
+            let h = UINotificationFeedbackGenerator()
+            switch cue {
+            case .off: h.notificationOccurred(.error)
+            case .warn: h.notificationOccurred(.warning)
+            default: h.notificationOccurred(.success)
+            }
+        }
+        if screen.routeSpoken { say(RouteNow.spoken(cue, routeTracker.guidance)) }
+    }
+
+    private func say(_ words: String) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+        try? session.setActive(true)
+        if speech.isSpeaking { speech.stopSpeaking(at: .immediate) }
+        speech.speak(AVSpeechUtterance(string: words))
     }
 
     /// "Keep going" on the ask: it asks again only after the run is back on the water.
@@ -158,6 +203,8 @@ final class Recorder: NSObject, ObservableObject {
         problem = nil
         landAsker = LandAsk()
         landAsk = nil
+        routeTracker = RouteTracker()
+        route = nil
         fetchBeachLand()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         phase = .running
@@ -184,6 +231,7 @@ final class Recorder: NSObject, ObservableObject {
             stats = st
             lastFix = rec.fixes.last
             landAsker = LandAsk()
+            routeTracker = RouteTracker()
             fetchBeachLand()
             phase = .running
             log("relaunched", "the app was ended mid-run and iOS relaunched it; last record "
@@ -297,6 +345,7 @@ final class Recorder: NSObject, ObservableObject {
         stats.add(f)
         lastFix = f
         askIfAshore(f)
+        guideRoute(f)
         if record?.fixes.count == 1, record?.header.destination == nil,
            let s = DestinationMemory.start(f), let d = DestinationMemory.get(s) {
             setDestination(d, remember: false)  // the one last picked on runs from here
