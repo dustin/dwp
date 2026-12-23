@@ -10,7 +10,7 @@
 module API.GearEdits
   ( GearRequest (..)
   , GearChange (..)
-  , parseGear
+  , parseGearEdit
   , maxBody
   ) where
 
@@ -57,8 +57,8 @@ instance ToJSON GearRequest where
 
 -- | The kind, the name and the change from a signed body: {kind, name,
 -- to?, retired?, activities?}.
-parseGear :: Object -> Check (Text, Text, GearChange)
-parseGear o = (,,)
+parseGearEdit :: Object -> Check (Text, Text, GearChange)
+parseGearEdit o = (,,)
   <$> orRefuse "kind is a kind of gear, like foil or board" (field "kind" o >>= asText >>= keep slugShaped . T.toLower)
   <*> orRefuse nameRule (field "name" o >>= asText >>= keep nameShaped . T.strip)
   <*> (GearChange

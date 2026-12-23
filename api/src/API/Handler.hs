@@ -23,7 +23,7 @@ import           API.Events                (EventBatch (..), linkCode,
 import qualified API.Events                as Events
 import           API.Exports               (ExportView (..))
 import qualified API.Exports               as Exports
-import           API.GearEdits             (GearRequest (..), parseGear)
+import           API.GearEdits             (GearRequest (..), parseGearEdit)
 import qualified API.GearEdits             as GearEdits
 import           API.Glitches              (GlitchRequest (..), parseGlitch)
 import qualified API.Glitches              as Glitches
@@ -387,7 +387,7 @@ glitchPost = do
 gearEditPost :: Api es => Action es ()
 gearEditPost = do
   (who, o) <- signed GearEdits.maxBody withKey
-  (kind, name, change) <- checked (parseGear o)
+  (kind, name, change) <- checked (parseGearEdit o)
   rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
   t <- lift now
   lift (send (`GearMsg` GearRequest {rider, kind, name, change, device = who, requested = timestamp t}))
