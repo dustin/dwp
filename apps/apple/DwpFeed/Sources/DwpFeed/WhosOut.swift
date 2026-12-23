@@ -340,8 +340,16 @@ extension Beach {
             }
         }
         let names = Set(finishes.map(\.name))
-        return finishes + beaches.filter { $0.region == near.region && !names.contains($0.name) }.sorted { d($0) < d($1) }
+        let own = beaches.filter { $0.region == near.region && !names.contains($0.name) }.sorted { d($0) < d($1) }
+        let across = Set(crossings[near.region ?? ""] ?? [])
+        let far = beaches.filter { across.contains($0.region ?? "") && !names.contains($0.name) }.sorted { d($0) < d($1) }
+        return finishes + own + far
     }
+
+    /// Regions a run commonly crosses a channel to (Dustin 2026-12-23: from
+    /// West Maui to Kaunakakai, the Pailolo): their beaches are offered as
+    /// destinations after the region's own.
+    public static let crossings: [String: [String]] = ["West Maui": ["Molokai"]]
 
     /// Routes to offer as destinations (#160): those that start near `here`
     /// (as a run picks one up, by distance only); all of them with no position.

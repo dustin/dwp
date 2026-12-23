@@ -17,6 +17,10 @@ class WhosOutTest {
     fun beachesShipWithTheApp() {
         val all = Beach.decode(javaClass.classLoader!!.getResource("beaches.json")!!.readText())
         assertTrue(all.any { it.name == "Maliko" })
+        // From West Maui, Molokai across the Pailolo after West Maui's own (no routes needed).
+        val names = Beach.destinations(21.0237 to -156.6511, all, routes = null).map { it.name }
+        assertEquals(listOf("Honolua", "DT Fleming"), names.take(2))
+        assertTrue("Kaunakakai" in names)
     }
 
     @Test

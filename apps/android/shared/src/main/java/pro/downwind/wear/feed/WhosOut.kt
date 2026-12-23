@@ -322,8 +322,13 @@ data class Beach(val name: String, val region: String? = null, val lat: Double, 
                 }
                 .distinctBy { it.name }
             val names = finishes.map { it.name }.toSet()
-            return finishes + beaches.filter { it.region == near.region && it.name !in names }.sortedBy(d)
+            val across = CROSSINGS[near.region].orEmpty()
+            return finishes + beaches.filter { it.region == near.region && it.name !in names }.sortedBy(d) +
+                beaches.filter { it.region in across && it.name !in names }.sortedBy(d)
         }
+
+        /** Regions a run commonly crosses a channel to (Dustin 2026-12-23: West Maui to Kaunakakai, the Pailolo): offered after the region's own beaches. */
+        val CROSSINGS: Map<String?, List<String>> = mapOf("West Maui" to listOf("Molokai"))
 
         /** Routes to offer as destinations (#160): those that start near here (by distance only); all with no position. */
         fun routeChoices(here: Pair<Double, Double>?, routes: Routes? = Routes.last): List<Routes.Route> {
