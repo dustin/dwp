@@ -93,6 +93,15 @@ public struct Guidance: Sendable, Equatable {
     public var along: Double
     /// Bearing (degrees true) toward the corridor's middle, a little ahead.
     public var back: Double
+
+    public init(state: State, side: Side, edgeMeters: Double, pos: Double, along: Double, back: Double) {
+        self.state = state
+        self.side = side
+        self.edgeMeters = edgeMeters
+        self.pos = pos
+        self.along = along
+        self.back = back
+    }
 }
 
 public enum RouteGuide {
