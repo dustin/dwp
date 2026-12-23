@@ -235,6 +235,8 @@ class RouteTracker {
     var backAt: Double? = null
         private set
     private var offCueAt: Double? = null
+    /** The last fix taken, for a speed and course when a fix has none (simulated locations; some devices now and then). */
+    private var prev: Triple<Double, Double, Double>? = null
     private val done = mutableSetOf<String>()
 
     /** Follow this route from now on (picked by hand). */
@@ -253,8 +255,17 @@ class RouteTracker {
     }
 
     /** Takes a fix; what to tell the rider, if anything. */
-    fun take(t: Double, lat: Double, lon: Double, accuracy: Double?, speed: Double?, course: Double?, routes: Routes?): Cue? {
+    fun take(t: Double, lat: Double, lon: Double, accuracy: Double?, speed0: Double?, course0: Double?, routes: Routes?): Cue? {
         if (accuracy != null && accuracy > MAX_ACCURACY) return null
+        var speed = speed0
+        var course = course0
+        val p = prev
+        if (p != null && t > p.first && t - p.first <= 30 && (speed == null || course == null)) {
+            val m = RouteGuide.distance(p.second, p.third, lat, lon)
+            if (speed == null) speed = m / (t - p.first)
+            if (course == null && m >= 5) course = Geo.bearing(p.second, p.third, lat, lon)
+        }
+        prev = Triple(t, lat, lon)
         val r = route
         if (r == null) {
             if (routes == null || speed == null || speed < MOVING || course == null) return null

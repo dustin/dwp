@@ -49,6 +49,14 @@ class RouteTrackerTest {
         assertNull(t.route)
     }
 
+    /** Fixes with no speed or course (an emulator's GPX) still pick up: both come from the last fix. */
+    @Test
+    fun picksUpWithoutSpeedOrCourse() {
+        val t = RouteTracker()
+        assertNull(t.take(0.0, 21.0, -156.5, 5.0, null, null, routes))
+        assertEquals(RouteTracker.Cue.Picked("Test"), t.take(1.0, 21.0, -156.4999, 5.0, null, null, routes))
+    }
+
     @Test
     fun screenAndWords() {
         val g = Guidance(Guidance.State.ON, Guidance.Side.LEFT, 150.0, 0.0, 0.5, 90.0)

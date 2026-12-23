@@ -279,6 +279,9 @@ public struct RouteTracker: Sendable {
     public private(set) var backAt: Double?
     private var offCueAt: Double?
     private var done: Set<String> = []
+    /// The last fix taken, for a speed and course when a fix has none
+    /// (simulated locations; some devices now and then).
+    private var prev: (t: Double, lat: Double, lon: Double)?
 
     public init() {}
 
@@ -301,6 +304,13 @@ public struct RouteTracker: Sendable {
     public mutating func take(t: Double, lat: Double, lon: Double, accuracy: Double?, speed: Double?,
                               course: Double?, routes: Routes?) -> Cue? {
         if let a = accuracy, a > Self.maxAccuracy { return nil }
+        var speed = speed, course = course
+        if let p = prev, t > p.t, t - p.t <= 30, speed == nil || course == nil {
+            let m = RouteGuide.distance((p.lat, p.lon), (lat, lon))
+            if speed == nil { speed = m / (t - p.t) }
+            if course == nil, m >= 5 { course = Geo.bearing(p.lat, p.lon, lat, lon) }
+        }
+        prev = (t, lat, lon)
         guard let r = route else {
             guard let routes, let s = speed, s >= Self.moving, let c = course else { return nil }
             guard let r = routes.routes.first(where: {

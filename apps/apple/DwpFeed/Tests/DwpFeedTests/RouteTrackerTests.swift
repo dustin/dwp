@@ -45,6 +45,15 @@ final class RouteTrackerTests: XCTestCase {
         XCTAssertNil(t.route)
     }
 
+    /// Fixes with no speed or course (a simulator's GPX) still pick up:
+    /// both come from the last fix.
+    func testPicksUpWithoutSpeedOrCourse() {
+        var t = RouteTracker()
+        XCTAssertNil(t.take(t: 0, lat: 21, lon: -156.5, accuracy: 5, speed: nil, course: nil, routes: routes))
+        XCTAssertEqual(t.take(t: 1, lat: 21, lon: -156.4999, accuracy: 5, speed: nil, course: nil, routes: routes),
+                       .picked("Test"))
+    }
+
     func testScreen() {
         let g = Guidance(state: .on, side: .left, edgeMeters: 150, pos: 0, along: 0.5, back: 90)
         XCTAssertNil(RouteNow(name: "T", guidance: g).screen(at: 10))
