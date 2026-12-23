@@ -14,6 +14,12 @@ display(surfAlertLines(surfNow));
 ```
 
 ```js
+// A big north shore swell on the way (the wave model's heads-up).
+import {fetchSwellForecast, swellHeadsUpLine} from "./components/swell-forecast.js";
+display(swellHeadsUpLine(await fetchSwellForecast()));
+```
+
+```js
 // Anyone recording with live tracking on right now, linking to the follow
 // page. Checked every minute while the page is visible; says nothing when
 // nobody's out or the live feed can't be reached.

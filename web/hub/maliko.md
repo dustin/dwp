@@ -48,6 +48,13 @@ display(surfAlertBanner(await fetchSurfAlerts("maliko")));
 ```
 
 ```js
+// The wave model's heads-up when a big north shore swell is on the way.
+import {fetchSwellForecast, swellHeadsUp, swellForecastCard} from "./components/swell-forecast.js";
+const swellFc = await fetchSwellForecast();
+display(swellHeadsUp(swellFc));
+```
+
+```js
 import * as fmt from "./components/formatters.js";
 import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, runCountsFeed, fetchCamReadings, fetchWindForecast, fetchSwellPartitionWindow, fetchSwellSpectrumWindow, fetchBuoySnapshot, runBuoySnapshots} from "./components/data.js";
 import {forecastCard, finishCard} from "./components/forecast.js";
@@ -206,6 +213,8 @@ function buoyCard(readings, {snap = null, site = "pauwela", name = "Pauwela buoy
 
 <div class="section-head" id="forecast"><h2>Forecast</h2><span class="muted">models, not readings</span></div>
 
+<div class="grid grid-cols-1 spot-col" id="swell-forecast">${swellForecastCard(swellFc, {resize})}</div>
+
 <div class="grid grid-cols-1 spot-col">${(() => {
   // The page's live readings are newer than the day's file; use them where they overlap.
   const live = station.rows;
@@ -222,7 +231,7 @@ function buoyCard(readings, {snap = null, site = "pauwela", name = "Pauwela buoy
 ```js
 // The cards above load their data after the browser has jumped to a #forecast
 // link, so jump again once they're in (only the first time; the wind refreshes).
-buoyRows, swellLike;
+buoyRows, swellLike, swellFc;
 if (location.hash && !window.hashJumped) {
   window.hashJumped = true;
   requestAnimationFrame(() => document.getElementById(location.hash.slice(1))?.scrollIntoView());

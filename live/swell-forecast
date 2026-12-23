@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Keep live/swell.json in the bucket from the PacIOOS Hawaiʻi wave model
+(WaveWatch III, ERDDAP griddap ww3_hawaii): the next ~6 days, hourly, at
+a point in open water off Pauwela, and a heads-up when it says a big swell
+(BIG_FT or more) is on the way.
+
+The Maliko page and the hub read it (web/lib/components/swell-forecast.js);
+the heads-up is worked out here so every reader says the same thing.
+
+    swell-forecast [--every SECONDS] [--once] [--dry-run] [--file ERDDAP.csv]
+
+--file reads a saved ERDDAP .csv response instead of fetching (for
+testing). Uploads with rclone (RCLONE_CONFIG picks the config) to
+$DWP_DEST (default s3:db.downwind.pro). A failed fetch leaves the last
+file in place; the page shows how old it is.
+
+hours: [{t (UTC ISO), hs (significant height, ft), tp (peak period, s),
+dp (peak direction, degrees from), sh/sp/sd (the swell part), wh (the wind
+sea's height, ft)}]. headsUp: null, or {from, to (first and last hour at
+BIG_FT or more), through (true when it's still big at the forecast's
+end), peak {t, hs, tp, dp}, pulses [{t, tp, dp, hs}] (long-period
+forerunners of a new swell arriving), text, short}.
+"""
+
+import argparse
+import csv
+import gzip
+import io
+import json
+import os
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from datetime import datetime, timedelta, timezone
+
+DEST = (os.environ.get("DWP_DEST") or "s3:db.downwind.pro").rstrip("/") + "/"
+KEY = "live/swell.json"
+ERDDAP = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_hawaii.csv"
+# Open water just off Pauwela (the model's grid is 0.05°, longitude 0–360).
+LAT, LON = 21.05, 203.6
+VARS = ["Thgt", "Tper", "Tdir", "shgt", "sper", "sdir", "whgt"]
+HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
+           "Cache-Control: public, max-age=300"]
+FT = 3.28084
+HST = timezone(timedelta(hours=-10))
+
+BIG_FT = 9.0          # Dustin, 2026-12-23
+PULSE_JUMP_S = 3      # peak period this much above the last PULSE_LOOKBACK hours ...
+PULSE_MIN_S = 15      # ... and at least this long: a new swell's forerunners
+PULSE_LOOKBACK = 6
+PULSE_GAP_H = 24      # one pulse a day at most
+PULSE_MIN_FT = 3.0    # swell part at least this big
+
+AGENT = "downwind.pro swell forecast (https://downwind.pro)"
+
+
+def log(msg):
+    print(f"{time.strftime('%F %T')} swell-forecast: {msg}", file=sys.stderr, flush=True)
+
+
+def fetch(path=None, now=None):
+    if path:
+        with open(path) as f:
+            return f.read()
+    now = now or datetime.now(timezone.utc)
+    start = now.replace(minute=0, second=0, microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sub = f"[({start}):1:(last)][(0.0)][({LAT})][({LON})]"
+    url = ERDDAP + "?" + ",".join(v + sub for v in VARS)
+    url = url.replace("[", "%5B").replace("]", "%5D")
+    # The server resets TLS 1.3 handshakes now and then.
+    ctx = ssl.create_default_context()
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    req = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    last = None
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=120, context=ctx) as r:
+                return r.read().decode()
+        except Exception as e:
+            last = e
+            time.sleep(10 * (attempt + 1))
+    raise last
+
+
+def parse(text):
+    """ERDDAP csv (a header row, then a units row) to hours."""
+    rows = list(csv.DictReader(io.StringIO(text)))[1:]
+    num = lambda v: None if v in ("", "NaN") else float(v)
+    out = []
+    for r in rows:
+        hs = num(r["Thgt"])
+        if hs is None:
+            continue
+        f = lambda k, scale=1, nd=1: None if num(r[k]) is None else round(num(r[k]) * scale, nd)
+        out.append({"t": r["time"], "hs": f("Thgt", FT), "tp": f("Tper"), "dp": f("Tdir", nd=0),
+                    "sh": f("shgt", FT), "sp": f("sper"), "sd": f("sdir", nd=0), "wh": f("whgt", FT)})
+    return out
+
+
+POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"]
+
+
+def compass(deg):
+    return POINTS[round((deg or 0) / 22.5) % 16]
+
+
+def when(t):
+    """'Sun 20:00' in Hawaiʻi time."""
+    return datetime.fromisoformat(t.replace("Z", "+00:00")).astimezone(HST).strftime("%a %H:%M")
+
+
+def pulses(hours):
+    """Hours where the peak period jumps: a new long-period swell's
+    forerunners showing up."""
+    out = []
+    for i in range(PULSE_LOOKBACK, len(hours)):
+        h = hours[i]
+        before = [x["tp"] for x in hours[i - PULSE_LOOKBACK:i] if x["tp"] is not None]
+        if h["tp"] is None or not before or (h["sh"] or 0) < PULSE_MIN_FT:
+            continue
+        if h["tp"] >= PULSE_MIN_S and h["tp"] >= min(before) + PULSE_JUMP_S:
+            t = datetime.fromisoformat(h["t"].replace("Z", "+00:00"))
+            if out and t - datetime.fromisoformat(out[-1]["t"].replace("Z", "+00:00")) < timedelta(hours=PULSE_GAP_H):
+                continue
+            out.append({"t": h["t"], "tp": h["tp"], "dp": h["dp"], "hs": h["hs"]})
+    return out
+
+
+def heads_up(hours):
+    big = [h for h in hours if h["hs"] >= BIG_FT]
+    if not big:
+        return None
+    peak = max(hours, key=lambda h: h["hs"])
+    first, last = big[0], big[-1]
+    through = last is hours[-1]
+    arriving = [p for p in pulses(hours) if p["t"] <= last["t"]]
+    now = first is hours[0]
+    ft = lambda v: f"{v:.0f} ft"
+    name = f"{compass(peak['dp'])} swell"
+    parts = [f"Big {name} " + ("now" if now else f"from {when(first['t'])}")
+             + (f", through at least {when(last['t'])} (the forecast's end)." if through else f" until {when(last['t'])}.")]
+    for p in arriving:
+        parts.append(f"New {p['tp']:.0f} s pulse from {compass(p['dp'])} arrives {when(p['t'])}.")
+    parts.append(f"Peaks ~{ft(peak['hs'])} @ {peak['tp']:.0f} s from {peak['dp']:.0f}° {when(peak['t'])}.")
+    day = when(peak["t"]).split()[0]
+    return {"from": first["t"], "to": last["t"], "through": through,
+            "peak": {k: peak[k] for k in ("t", "hs", "tp", "dp")},
+            "pulses": arriving, "text": " ".join(parts),
+            "short": f"Big {compass(peak['dp'])} swell · {day} {ft(peak['hs'])} @ {peak['tp']:.0f} s"}
+
+
+def upload(doc, dry_run):
+    body = gzip.compress(json.dumps(doc, separators=(",", ":")).encode(), mtime=0)
+    if dry_run:
+        log(f"would write {KEY}: {json.dumps({**doc, 'hours': f'{len(doc['hours'])} hours'}, indent=1)}")
+        return True
+    with tempfile.NamedTemporaryFile(suffix=".json.gz", delete=False) as tmp:
+        tmp.write(body)
+        tmp_path = tmp.name
+    try:
+        args = ["rclone", "copyto", tmp_path, DEST + KEY, "--no-check-dest",
+                "--s3-no-head", "--s3-no-check-bucket"]
+        for h in HEADERS:
+            args += ["--header-upload", h]
+        r = subprocess.run(args, capture_output=True)
+        if r.returncode != 0:
+            log(f"writing {KEY} failed: {r.stderr.decode(errors='replace').strip()}")
+        return r.returncode == 0
+    finally:
+        os.unlink(tmp_path)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--every", type=int, default=3 * 3600, help="seconds between polls")
+    ap.add_argument("--once", action="store_true")
+    ap.add_argument("--dry-run", action="store_true", help="log instead of uploading")
+    ap.add_argument("--file", help="a saved ERDDAP .csv response to read instead")
+    args = ap.parse_args(argv)
+
+    while True:
+        try:
+            now = datetime.now(timezone.utc)
+            hours = parse(fetch(args.file, now))
+            if hours:
+                doc = {"updated": now.isoformat(timespec="seconds"), "model": "PacIOOS WaveWatch III Hawaiʻi",
+                       "point": {"lat": LAT, "lon": LON - 360, "name": "off Pauwela"}, "big": BIG_FT,
+                       "hours": hours, "headsUp": heads_up(hours)}
+                if upload(doc, args.dry_run):
+                    log(f"{len(hours)} hours to {hours[-1]['t']}; "
+                        + (doc["headsUp"]["short"] if doc["headsUp"] else "nothing big"))
+            else:
+                log("no hours in the response")
+        except Exception as e:
+            log(f"poll failed: {e!r}")
+        if args.once:
+            return
+        time.sleep(args.every)
+
+
+if __name__ == "__main__":
+    main()
