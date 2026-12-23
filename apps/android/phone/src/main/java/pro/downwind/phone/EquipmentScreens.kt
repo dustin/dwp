@@ -310,7 +310,11 @@ fun GearItemScreen(name: String, kind: GearKind, activity: String, openRun: (Str
     val cards = GearCard.cards(kind, rides(activity, activities), scope.downwindOnly)
         .filter { it.title != "Sessions" && it.value(s) != null }
     val pairs = if (kind == GearKind.FOIL) scope.boardsUnderFoil(name) else scope.foilsOnBoard(name)
-    val runs = st.runs.filter { (if (kind == GearKind.FOIL) it.foil else it.board) == name }.sortedByDescending { it.start }
+    // The scope's runs, as its numbers (web scope.js scopeRuns).
+    val runs = st.runs.filter {
+        (if (kind == GearKind.FOIL) it.foil else it.board) == name && it.activity == activity &&
+            (!scope.downwindOnly || it.downwind)
+    }.sortedByDescending { it.start }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (s.first != null && s.last != null) {
             item {

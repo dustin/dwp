@@ -296,7 +296,11 @@ struct GearItemView: View {
                         }
                     }
                 }
-                let runs = store.runs.filter { (kind == .foil ? $0.foil : $0.board) == name }
+                // The scope's runs, as its numbers (web scope.js scopeRuns).
+                let runs = store.runs.filter {
+                    (kind == .foil ? $0.foil : $0.board) == name && $0.activity == activity
+                        && (!scope.downwindOnly || $0.downwind)
+                }
                     .sorted { $0.start > $1.start }
                 Section("Runs") {
                     ForEach(runs.prefix(50), id: \.id) { r in
