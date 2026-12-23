@@ -375,6 +375,15 @@ data class RouteNow(
     companion object {
         const val BACK_SHOWS = 3.0
 
+        /** Hawaiian place names the voices say badly, spelled the way they should sound (Dustin 2026-12-23: Pailolo came out poorly). */
+        val SAY_AS = listOf(
+            "Pailolo" to "Pie-lo-lo", "Kaunakakai" to "Cow-na-ka-kai", "Honolua" to "Ho-no-loo-ah",
+            "Kīhei" to "Kee-hay", "Kihei" to "Kee-hay", "Maliko" to "Mah-lee-ko", "Hoʻokipa" to "Ho-oh-kee-pa",
+        )
+
+        /** Words to hand a voice: the names in SAY_AS respelled. */
+        fun forVoice(words: String): String = SAY_AS.fold(words) { w, (from, to) -> w.replace(from, to, ignoreCase = true) }
+
         /** What to say aloud for a cue (the phone, #163). */
         fun spoken(cue: RouteTracker.Cue, g: Guidance?): String = when (cue) {
             is RouteTracker.Cue.Picked -> "Guiding on ${cue.name}"

@@ -187,7 +187,7 @@ final class Recorder: NSObject, ObservableObject {
 
     private func speak(_ words: String) {
         if speech.isSpeaking { speech.stopSpeaking(at: .immediate) }
-        speech.speak(AVSpeechUtterance(string: words))
+        speech.speak(AVSpeechUtterance(string: RouteNow.forVoice(words)))
     }
 
     nonisolated private static let audio = DispatchQueue(label: "pro.downwind.speech")

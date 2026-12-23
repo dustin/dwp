@@ -27,7 +27,7 @@ final class WatchSpeech: NSObject {
 
     private func speak(_ words: String) {
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
-        synth.speak(AVSpeechUtterance(string: words))
+        synth.speak(AVSpeechUtterance(string: RouteNow.forVoice(words)))
     }
 
     nonisolated private static let audio = DispatchQueue(label: "pro.downwind.speech")

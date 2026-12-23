@@ -418,6 +418,18 @@ public struct RouteNow: Sendable, Equatable {
         }
     }
 
+    /// Hawaiian place names the voices say badly, spelled the way they
+    /// should sound (Dustin 2026-12-23: Pailolo came out poorly).
+    public static let sayAs: [(String, String)] = [
+        ("Pailolo", "Pie-lo-lo"), ("Kaunakakai", "Cow-na-ka-kai"), ("Honolua", "Ho-no-loo-ah"),
+        ("Kīhei", "Kee-hay"), ("Kihei", "Kee-hay"), ("Maliko", "Mah-lee-ko"), ("Hoʻokipa", "Ho-oh-kee-pa"),
+    ]
+
+    /// Words to hand a voice: the names in `sayAs` respelled.
+    public static func forVoice(_ words: String) -> String {
+        sayAs.reduce(words) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .caseInsensitive) }
+    }
+
     /// What to say aloud for a cue (the phone, #163).
     public static func spoken(_ cue: RouteTracker.Cue, _ g: Guidance?) -> String {
         switch cue {

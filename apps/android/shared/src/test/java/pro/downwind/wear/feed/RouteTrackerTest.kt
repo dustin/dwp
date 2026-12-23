@@ -65,6 +65,7 @@ class RouteTrackerTest {
         val off = g.copy(state = Guidance.State.OFF)
         assertEquals(Guidance.State.OFF, RouteNow("T", off).screen(10.0))
         assertEquals("Off route, turn right", RouteNow.spoken(RouteTracker.Cue.Off(Guidance.Side.LEFT), off))
+        assertEquals("Guiding on Pie-lo-lo Channel", RouteNow.forVoice("Guiding on Pailolo Channel"))
         // Near the left edge: veer right, and with no course the arrow leans right too.
         val near = g.copy(state = Guidance.State.NEAR)
         assertEquals("Veer right", RouteNow("T", near).headline)

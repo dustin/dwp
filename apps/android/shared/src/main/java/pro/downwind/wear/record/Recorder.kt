@@ -330,7 +330,7 @@ object Recorder {
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
         )
-        t.speak(words, TextToSpeech.QUEUE_FLUSH, null, "route")
+        t.speak(RouteNow.forVoice(words), TextToSpeech.QUEUE_FLUSH, null, "route")
     }
 
     /** "Keep going" on the ask: it asks again only after the run is back on the water. */
