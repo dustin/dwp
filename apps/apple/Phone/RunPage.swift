@@ -817,7 +817,8 @@ struct RunMapScreen: View {
     /// Who rode with you, for the replay.
     var together: [RodeWith] = []
     @State private var camera: MapCameraPosition = .automatic
-    private var layers = MapLayers()
+    /// Not private: a private stored property makes the memberwise init private.
+    var layers = MapLayers()
     /// The station's readings that day, for the wind where the scrub is.
     @State private var wind: [WindReading] = []
     /// Run replay (#110): playing at speed× from the scrub, with the
