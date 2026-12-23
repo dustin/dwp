@@ -139,7 +139,7 @@ object LiveSender {
                 if (points.isEmpty() && alive == null && !ended) return true
                 val signer = Runs.get(ctx).signer() ?: return false // no key yet: later
                 val near = if (ended) null else Nearby.ask
-                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive))
+                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive, Recorder.ui.value.route))
                     .toByteArray()
                 val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS)
                 if (r == null) {

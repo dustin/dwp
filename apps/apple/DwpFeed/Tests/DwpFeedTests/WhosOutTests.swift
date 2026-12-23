@@ -106,6 +106,21 @@ final class WhosOutTests: XCTestCase {
         XCTAssertTrue(none["destination"] is NSNull)  // taken back: cleared on the server
     }
 
+    func testRouteInTheBatch() throws {
+        func sent(_ r: LiveRoute??) throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(
+                LiveBody(key: "k", session: "s", spot: nil, started: 0, points: [], ended: false, route: r))) as! [String: Any]
+        }
+        let off = RouteNow(name: "Pailolo Channel",
+                           guidance: Guidance(state: .off, side: .left, edgeMeters: 230.44, pos: -1.2, along: 0.3, back: 90))
+        let r = try sent(LiveRoute.field(picked: "pailolo", now: off))["route"] as? [String: Any]
+        XCTAssertEqual(r?["state"] as? String, "off")
+        XCTAssertEqual(r?["side"] as? String, "left")
+        XCTAssertEqual(r?["edge_m"] as? Double, 230.4)
+        XCTAssertTrue(try sent(LiveRoute.field(picked: nil, now: off))["route"] is NSNull)  // none picked: cleared
+        XCTAssertNil(try sent(LiveRoute.field(picked: "pailolo", now: nil))["route"])        // no guidance yet: left out
+    }
+
     func testFinishedRunsAndEta() throws {
         let feed = """
         {"now": 5000, "riders": [

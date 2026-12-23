@@ -609,6 +609,41 @@ public struct LivePoint: Codable, Sendable, Equatable {
     public var hr: Int?
 }
 
+/// Where the rider is against the route they picked (dwp #170), so the
+/// live map and the rooms can say who's off course.
+public struct LiveRoute: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var state: String
+    public var side: String?
+    public var edge_m: Double
+
+    public init(id: String, name: String, state: String, side: String?, edge_m: Double) {
+        self.id = id
+        self.name = name
+        self.state = state
+        self.side = side
+        self.edge_m = edge_m
+    }
+
+    /// The live map's flag for a rider off it: "Off course 230 m left · Pailolo Channel".
+    public var offWords: String? {
+        guard state == "off" else { return nil }
+        let far = edge_m >= 1000 ? String(format: "%.1f km", edge_m / 1000) : "\(Int(edge_m.rounded())) m"
+        return "Off course \(far)" + (side.map { " \($0)" } ?? "") + " · \(name)"
+    }
+
+    /// What a batch says of the route: nil leaves it out (no guidance yet,
+    /// the server keeps what it had); .some(nil) is null (no route picked).
+    public static func field(picked: String?, now: RouteNow?) -> LiveRoute?? {
+        guard let id = picked else { return .some(nil) }
+        guard let r = now, let g = r.guidance else { return nil }
+        return .some(LiveRoute(id: id, name: r.name, state: g.state.rawValue,
+                               side: g.state == .on ? nil : g.side.rawValue,
+                               edge_m: (g.edgeMeters * 10).rounded() / 10))
+    }
+}
+
 /// Still recording, with no new fix (GPS out): when, and the heart rate
 /// then, so followers see the rider isn't gone (dwp-api keeps the run live).
 public struct LiveAlive: Codable, Sendable, Equatable {
@@ -646,8 +681,11 @@ public struct LiveBody: Codable, Sendable {
     /// Fills another device's session of the same run (the phone, its
     /// watch's: dwp #149); nil: left out, its own.
     public var filler: Bool?
+    /// The picked route's guidance (LiveRoute.field): nil left out,
+    /// .some(nil) null.
+    public var route: LiveRoute??
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive, downwind, filler }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive, downwind, filler, route }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -665,12 +703,14 @@ public struct LiveBody: Codable, Sendable {
         try c.encodeIfPresent(alive, forKey: .alive)
         try c.encodeIfPresent(downwind, forKey: .downwind)
         try c.encodeIfPresent(filler, forKey: .filler)
+        if let r = route { try c.encode(r, forKey: .route) }
     }
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
                 messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
                 destination: Destination? = nil, near: Double? = nil, alive: LiveAlive? = nil,
-                downwind: Bool? = nil, filler: Bool? = nil) {
+                downwind: Bool? = nil, filler: Bool? = nil, route: LiveRoute?? = nil) {
+        self.route = route
         self.downwind = downwind
         self.filler = filler
         self.near = near

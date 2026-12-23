@@ -41,6 +41,8 @@ pager: false
   .live-msg { margin-top: 4px; font-size: 13px; font-weight: 600; }
   .live-msg.urgent, .live-card.help .live-name b { color: #ff6b66; }
   .live-card.help { background: #3a1312; border-left-color: #e5322d; }
+  .live-off { margin-top: 4px; font-size: 13px; font-weight: 600; color: #ff9f0a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .live-head-dot.off { box-shadow: 0 0 0 3px #ff9500, 0 0 0 4px #0006; }
   .live-head-dot.help { background: #e5322d; animation: live-help 1.6s ease-out infinite; }
   .live-head-dot.help span { background: #e5322d; color: #fff; padding: 1px 6px; border-radius: 9px; text-shadow: none; }
   @keyframes live-help { from { box-shadow: 0 0 0 0 #e5322dcc; } to { box-shadow: 0 0 0 16px #e5322d00; } }

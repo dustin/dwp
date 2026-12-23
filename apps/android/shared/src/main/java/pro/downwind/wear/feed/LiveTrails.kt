@@ -52,7 +52,12 @@ data class LiveTrails(
         val message: LiveMessage? = null,
         /** Oldest first, one per t. */
         val points: List<OutRider.Pt> = emptyList(),
+        /** Their guidance on the route they picked, while live (#170). */
+        val route: LiveFeed.Route? = null,
     ) {
+        /** Off the route they picked: flagged on the map. */
+        val offCourse: Boolean get() = state == "live" && route?.state == "off"
+
         /** The trail as line pieces (each at least two points), broken where the device had no fix for GAP. */
         val lines: List<List<OutRider.Pt>>
             get() {
@@ -201,7 +206,7 @@ data class LiveTrails(
                 replayOf = s.replay?.let { it.started ?: 0.0 },
                 state = s.state ?: if (s.ended != null) "ended" else "live",
                 foil = s.foil, destination = s.destination, eta = s.eta, message = s.message,
-                ridersDestination = s.destination, ridersEta = s.eta, picked = false,
+                ridersDestination = s.destination, ridersEta = s.eta, picked = false, route = s.route,
                 points = byT.values.sortedBy { it.t },
             )
         }

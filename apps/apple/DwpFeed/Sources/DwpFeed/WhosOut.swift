@@ -34,6 +34,8 @@ public struct LiveFeed: Codable, Sendable {
         public var board: String?
         public var destination: Destination?
         public var eta: Eta?
+        /// Where they are against the route they picked, while live (#170).
+        public var route: LiveRoute?
 
         public var finished: Bool { (state ?? (ended != nil ? "ended" : "live")) != "live" }
     }

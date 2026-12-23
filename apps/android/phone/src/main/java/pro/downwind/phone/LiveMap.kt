@@ -161,6 +161,7 @@ private fun geojson(trails: List<LiveTrails.Trail>, now: Double, me: Pair<Double
                         putJsonObject("properties") {
                             put("color", hex(RiderColor.of(t.rider)))
                             put("opacity", if (t.finished || now - p.t > LiveTrails.QUIET) 0.55 else 1.0)
+                            put("off", t.offCourse) // off the route they picked (#170)
                         }
                         putJsonObject("geometry") {
                             put("type", "Point")
@@ -455,6 +456,12 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
             true
         }
         style.addLayer(
+            CircleLayer("heads-off", "heads").withProperties(
+                PropertyFactory.circleRadius(12f), PropertyFactory.circleOpacity(0f),
+                PropertyFactory.circleStrokeColor("#FF9500"), PropertyFactory.circleStrokeWidth(3f),
+            ).withFilter(Expression.eq(Expression.get("off"), true)),
+        )
+        style.addLayer(
             CircleLayer("heads-dot", "heads").withProperties(
                 PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(7f),
                 PropertyFactory.circleOpacity(Expression.get("opacity")),
@@ -587,6 +594,9 @@ private fun RiderCard(
                     listOfNotNull(t.spot?.let { s -> Spot.entries.firstOrNull { it.file == s }?.label }, whenLine(t, st), t.foil).joinToString(" · "),
                     fontSize = 12.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+            }
+            t.route?.offWords?.takeIf { t.offCourse }?.let {
+                Text("⚠ $it", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFFF9500), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             t.place(st.speed, OutNow.beaches)?.let { Text(it, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             t.heading?.let { Text(it, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }

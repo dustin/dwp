@@ -1,6 +1,7 @@
 package pro.downwind.wear.feed
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -115,6 +116,16 @@ class WhosOutTest {
         assertTrue(body.contains("\"destination\":{\"name\":\"Kanaha\""))
         val none = liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h.copy(destination = null), emptyList(), ended = false))
         assertTrue(none.contains("\"destination\":null")) // taken back: cleared on the server
+    }
+
+    @Test
+    fun routeInTheBatch() {
+        val h = RunHeader(started = 1000.0, app = "wear/1", destination = Destination("Kaunakakai", 21.08, -157.03, route = "pailolo"))
+        val off = RouteNow("Pailolo Channel", Guidance(Guidance.State.OFF, Guidance.Side.LEFT, 230.44, -1.2, 0.3, 90.0))
+        fun sent(h: RunHeader, r: RouteNow?) = liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h, emptyList(), ended = false, route = r))
+        assertTrue(sent(h, off).contains("\"route\":{\"id\":\"pailolo\",\"name\":\"Pailolo Channel\",\"state\":\"off\",\"side\":\"left\",\"edge_m\":230.4}"))
+        assertTrue(sent(h.copy(destination = null), off).contains("\"route\":null")) // none picked: cleared
+        assertFalse(sent(h, null).contains("\"route\"")) // no guidance yet: left out
     }
 
     @Test

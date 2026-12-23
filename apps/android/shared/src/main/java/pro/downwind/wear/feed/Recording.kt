@@ -1,6 +1,12 @@
 package pro.downwind.wear.feed
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
@@ -559,6 +565,10 @@ data class LiveBody(
     val alive: LiveAlive? = null,
     /** Fills another device's session of the same run (the watch's, dwp #149); null: its own. */
     val filler: Boolean? = null,
+    /** The picked route's guidance (Live.route, dwp #170): left out when null, JsonNull when none picked. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val route: JsonElement? = null,
 )
 
 object Live {
@@ -568,10 +578,27 @@ object Live {
     private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX").withZone(FeedTime.hawaii)
 
     fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean, near: Double? = null,
-             alive: LiveAlive? = null) =
+             alive: LiveAlive? = null, route: RouteNow? = null) =
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
             foil = h.foil, board = h.board, destination = h.destination, near = near,
-            downwind = h.downwind, alive = alive)
+            downwind = h.downwind, alive = alive, route = route(h.destination?.route, route))
+
+    /**
+     * What a batch says of the picked route (dwp #170), so the live map and
+     * the rooms can say who's off course: null leaves it out (no guidance
+     * yet: the server keeps what it had), JsonNull clears it (none picked).
+     */
+    fun route(picked: String?, now: RouteNow?): JsonElement? {
+        picked ?: return JsonNull
+        val g = now?.guidance ?: return null
+        return buildJsonObject {
+            put("id", picked)
+            put("name", now.name)
+            put("state", g.state.id)
+            put("side", if (g.state == Guidance.State.ON) null else g.side.id)
+            put("edge_m", Math.round(g.edgeMeters * 10) / 10.0)
+        }
+    }
 
     /**
      * The phone's points for its watch's live session (dwp #149): the

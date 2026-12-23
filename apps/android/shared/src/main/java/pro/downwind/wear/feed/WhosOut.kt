@@ -1,5 +1,6 @@
 package pro.downwind.wear.feed
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.Locale
 import kotlin.math.PI
@@ -42,8 +43,28 @@ data class LiveFeed(
         val eta: Eta? = null,
         /** The rider's latest quick message from the run, or null. */
         val message: LiveMessage? = null,
+        /** Where they are against the route they picked, while live (#170). */
+        val route: Route? = null,
     ) {
         val finished: Boolean get() = (state ?: if (ended != null) "ended" else "live") != "live"
+    }
+
+    /** A rider's guidance on the route they picked (#170): on, near an edge or off; which side; meters from the edge. */
+    @Serializable
+    data class Route(
+        val id: String,
+        val name: String,
+        val state: String,
+        val side: String? = null,
+        @SerialName("edge_m") val edgeM: Double = 0.0,
+    ) {
+        /** The live map's flag for a rider off it: "Off course 230 m left · Pailolo Channel". */
+        val offWords: String?
+            get() {
+                if (state != "off") return null
+                val far = if (edgeM >= 1000) String.format(java.util.Locale.US, "%.1f km", edgeM / 1000) else "${Math.round(edgeM)} m"
+                return "Off course $far" + (side?.let { " $it" } ?: "") + " · $name"
+            }
     }
 
     /** Straight-line km to the destination, how fast they've been closing on it (km/h), minutes to go when they are (#62). */

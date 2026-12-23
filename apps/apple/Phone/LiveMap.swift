@@ -75,6 +75,8 @@ struct LiveMapView: View {
                                 if urgent { HelpPulse() }
                                 Circle().fill(urgent ? .red : color).frame(width: 14, height: 14)
                                     .overlay(Circle().stroke(.white, lineWidth: 2))
+                                // off the route they picked (#170)
+                                if t.offCourse { Circle().stroke(.orange, lineWidth: 3).frame(width: 24, height: 24) }
                             }
                             .opacity(!urgent && (t.finished || now - p.t > LiveTrails.quiet) ? 0.55 : 1)
                         }
@@ -251,6 +253,10 @@ struct LiveMapView: View {
                 }
                 if let m = t.message {
                     Text(OutText.said(m)).font(.subheadline.bold()).foregroundStyle(m.urgent ? .red : .primary)
+                }
+                if t.offCourse, let off = t.route?.offWords {
+                    Label(off, systemImage: "exclamationmark.triangle.fill")
+                        .font(.subheadline.bold()).foregroundStyle(.orange).lineLimit(1).minimumScaleFactor(0.8)
                 }
                 if let place = t.place(speed: st.speed) {
                     Text(place).font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)

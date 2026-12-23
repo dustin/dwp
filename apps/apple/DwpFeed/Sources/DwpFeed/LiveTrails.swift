@@ -45,6 +45,10 @@ public struct LiveTrails: Codable, Sendable {
         public var ridersEta: LiveFeed.Eta?
         /// true: `destination` is this phone's pick, not the rider's.
         public var picked: Bool?
+        /// Their guidance on the route they picked, while live (#170).
+        public var route: LiveRoute?
+        /// Off the route they picked: flagged on the map.
+        public var offCourse: Bool { state == "live" && route?.state == "off" }
         /// Oldest first, one per t.
         public var points: [OutRider.Pt] = []
 
@@ -191,6 +195,7 @@ public struct LiveTrails: Codable, Sendable {
             t.ridersDestination = s.destination
             t.ridersEta = s.eta
             t.picked = nil
+            t.route = s.route
             var byT = Dictionary(t.points.map { ($0.t, $0) }, uniquingKeysWith: { a, _ in a })
             for p in s.points where p.count >= 3 {
                 guard let pt = p[0], let lat = p[1], let lon = p[2] else { continue }

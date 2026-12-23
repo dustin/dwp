@@ -106,6 +106,14 @@ export function place(p, { state = 'live', moving = false, beaches = BEACHES } =
 }
 
 // "→ Kanahā · 3.2 km · 25 min", or "· not getting closer" (#62).
+// Off the route they picked, while live (dwp #170): "Off course 230 m left · Pailolo Channel".
+export function offCourse(s) {
+  const r = s.route;
+  if (s.state !== 'live' || r?.state !== 'off') return null;
+  const far = r.edge_m >= 1000 ? `${(r.edge_m / 1000).toFixed(1)} km` : `${Math.round(r.edge_m)} m`;
+  return `Off course ${far}${r.side ? ` ${r.side}` : ''} · ${r.name}`;
+}
+
 export function heading(dest, eta) {
   if (!dest) return null;
   const bits = [`→ ${dest.name}`];
@@ -453,7 +461,8 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       }
       Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null,
         message: r.message ?? null, state: r.state ?? (r.ended != null ? 'ended' : 'live'),
-        foil: r.foil ?? null, own: { destination: r.destination ?? null, eta: r.eta ?? null }, alive: r.alive ?? null });
+        foil: r.foil ?? null, own: { destination: r.destination ?? null, eta: r.eta ?? null }, alive: r.alive ?? null,
+        route: r.route ?? null });
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
       applyPick(r.rider, s);
@@ -518,6 +527,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       const dot = s.marker.getElement();
       dot.classList.toggle('quiet', (s.state !== 'live' || st.age > QUIET_S) && !s.message?.urgent);
       dot.classList.toggle('help', !!s.message?.urgent);
+      dot.classList.toggle('off', !!offCourse(s));
       const label = `${names.get(rider) ?? rider}${s.replay ? ' (replay)' : ''}${gpsOut(s, st) ? ' (no GPS)' : ''}${s.message ? `: ${said(s.message)}` : ''}`;
       if (dot.firstChild.textContent !== label) dot.firstChild.textContent = label;
       cards.push(card(rider, s, st, color));
@@ -594,6 +604,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       ${to ? html`<div class="live-to" title=${to}>${to}</div>` : ''}
       ${where ? html`<div class="muted">${where}</div>` : ''}
       ${s.message ? html`<div class="live-msg${s.message.urgent ? ' urgent' : ''}">${said(s.message)}</div>` : ''}
+      ${offCourse(s) ? html`<div class="live-off" title=${offCourse(s)}>⚠ ${offCourse(s)}</div>` : ''}
       ${s.replay ? html`<div class="live-replay">▶ ${replayNote(s.replay)}</div>` : ''}
     </div>`;
     el.classList.toggle('help', !!s.message?.urgent);
