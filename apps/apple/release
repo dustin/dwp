@@ -2,11 +2,54 @@
 # Build the iPhone app (which carries the watch app) and upload it to
 # TestFlight. Run on the Mac from anywhere:  apps/apple/release
 #
-# The Apple team ID comes from apps/apple/TEAM (see gen). Signing and the upload use the Apple
-# account signed in to Xcode (Settings → Accounts). Each run gets a fresh
-# build number (UTC yyyymmddHHMM), so there's nothing to bump by hand.
+# The Apple team ID comes from apps/apple/TEAM (see gen). Each run gets a
+# fresh build number (UTC yyyymmddHHMM), so there's nothing to bump by hand.
+#
+# Signing and the upload use an App Store Connect API key when one is set up,
+# which works over ssh/mosh where Xcode's signed-in account can't be reached:
+#   ~/.config/dwp/asc/AuthKey_<KEYID>.p8   the key (Team key, Admin role)
+#   ~/.config/dwp/asc/issuer               the issuer ID
+# (or DWP_ASC_KEY, DWP_ASC_KEY_ID, DWP_ASC_ISSUER). Without a key it uses the
+# Apple account signed in to Xcode (Settings → Accounts), as before.
 set -euo pipefail
 cd "$(dirname "$0")"
+
+# Signing needs the login keychain unlocked, and over ssh it usually isn't.
+# Check before spending minutes on the archive.
+kc="$HOME/Library/Keychains/login.keychain-db"
+if [ -e "$kc" ] && ! security show-keychain-info "$kc" >/dev/null 2>&1; then
+  if [ -t 0 ]; then
+    echo "release: the login keychain is locked; unlocking it (your Mac login password)"
+    security unlock-keychain "$kc"
+  else
+    echo "release: the login keychain is locked. Run: security unlock-keychain $kc" >&2
+    exit 1
+  fi
+fi
+
+# App Store Connect API key, if there is one.
+asc_dir="$HOME/.config/dwp/asc"
+asc_key="${DWP_ASC_KEY:-}"
+if [ -z "$asc_key" ]; then
+  for f in "$asc_dir"/AuthKey_*.p8; do
+    [ -e "$f" ] && asc_key="$f" && break
+  done
+fi
+auth=()
+if [ -n "$asc_key" ]; then
+  asc_id="${DWP_ASC_KEY_ID:-$(basename "$asc_key" .p8)}"
+  asc_id="${asc_id#AuthKey_}"
+  asc_issuer="${DWP_ASC_ISSUER:-$(tr -d "[:space:]" < "$asc_dir/issuer" 2>/dev/null || true)}"
+  if [ -z "$asc_issuer" ]; then
+    echo "release: found $asc_key but no issuer ID; put it in $asc_dir/issuer or DWP_ASC_ISSUER" >&2
+    exit 1
+  fi
+  auth=(-authenticationKeyPath "$asc_key" -authenticationKeyID "$asc_id"
+        -authenticationKeyIssuerID "$asc_issuer")
+  echo "release: signing with App Store Connect API key $asc_id"
+else
+  echo "release: no API key in $asc_dir; using the account signed in to Xcode"
+fi
 
 build="$(date -u +%Y%m%d%H%M)"
 out=build
@@ -18,7 +61,7 @@ team="${DWP_TEAM:-$(tr -d "[:space:]" < TEAM)}"  # gen checked it
 
 xcodebuild -project DwpWatch.xcodeproj -scheme DwpPhone -configuration Release \
   -destination 'generic/platform=iOS' -archivePath "$out/DwpPhone.xcarchive" \
-  -allowProvisioningUpdates CURRENT_PROJECT_VERSION="$build" archive
+  -allowProvisioningUpdates ${auth[@]+"${auth[@]}"} CURRENT_PROJECT_VERSION="$build" archive
 
 cat > "$out/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -35,6 +78,6 @@ PLIST
 
 xcodebuild -exportArchive -archivePath "$out/DwpPhone.xcarchive" \
   -exportOptionsPlist "$out/ExportOptions.plist" -exportPath "$out/export" \
-  -allowProvisioningUpdates
+  -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
 
 echo "release: build $build uploaded; it shows in TestFlight once App Store Connect has processed it"

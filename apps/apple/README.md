@@ -292,8 +292,18 @@ under "Downwind Pro".
 
 ## TestFlight
 
-Needs the paid Apple Developer Program, and an Apple account signed in to
-Xcode (Settings → Accounts).
+Needs the paid Apple Developer Program, and either an Apple account signed in
+to Xcode (Settings → Accounts) or an App Store Connect API key. The key is what
+works over ssh/mosh, where Xcode's account isn't reachable:
+
+- App Store Connect → Users and Access → Integrations → App Store Connect API →
+  Team Keys → +, access **Admin** (cloud signing for distribution needs it).
+- Download the .p8 (only once) to `~/.config/dwp/asc/AuthKey_<KEYID>.p8`, keep
+  the file name as Apple gives it, and `chmod 600` it.
+- Put the Issuer ID shown above the keys list in `~/.config/dwp/asc/issuer`.
+
+`release` also checks that the login keychain is unlocked before archiving, and
+over ssh offers `security unlock-keychain`.
 
 Already done: the team ID (N6X26WACUN) is in `apps/apple/TEAM`, and the app
 exists in App Store Connect as `pro.downwind.app`.
