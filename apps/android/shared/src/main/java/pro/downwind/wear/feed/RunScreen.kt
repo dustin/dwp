@@ -141,6 +141,8 @@ data class RunScreen(
     val guideRoute: Boolean = true,
     /** The phone says the route cues aloud (to earbuds, or its speaker). */
     val routeSpoken: Boolean = true,
+    /** Escorts whose hints show (#164, HintTracker), by who shares them (Escort.name); anyone else's are passed over. */
+    val trustedEscorts: List<String> = emptyList(),
 ) {
     /** The pages a run of this activity shows: its own, else Default, with fields that don't fit swapped for stand-ins. */
     fun pagesFor(activity: Activity, downwind: Boolean): List<RunPage> {
@@ -205,6 +207,8 @@ data class RunNow(
     val whereabouts: Whereabouts? = null,
     /** The route the run is on (Route field); null when none. */
     val route: RouteNow? = null,
+    /** A trusted escort's hint showing (#164): in the Route field as an arrow. */
+    val hint: HintNow? = null,
 ) {
     /** The run's average speed (m/s): distance over time, null before there's any of either. */
     val average: Double? get() = (now - started).takeIf { it >= 1 && meters > 0 }?.let { meters / it }
@@ -349,7 +353,15 @@ fun Slot.shown(n: RunNow): FieldShown {
         Field.ROUTE -> {
             val r = n.route
             val g = r?.guidance
+            val h = n.hint
+            val hm = h?.meters
+            val hb = h?.bearing
             when {
+                h != null && h.kind.arrow && hm != null && hb != null -> {
+                    val (v, u) = Geo.distance(hm)
+                    FieldShown(v, u, arrow = Radar.turn(hb, r?.course ?: n.heading), note = "${h.kind.emoji} ${h.from}",
+                        label = if (h.kind == EscortHint.Kind.HAZARD) "HAZARD" else "ESCORT")
+                }
                 r == null -> FieldShown("--", dim = true, note = "No route")
                 g == null -> FieldShown("--", dim = true, note = r.name)
                 else -> {

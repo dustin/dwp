@@ -269,10 +269,13 @@ public struct RunScreen: Codable, Sendable, Equatable {
     public var guideRoute: Bool
     /// The phone says the route cues aloud (to earbuds, or its speaker).
     public var routeSpoken: Bool
+    /// Escorts whose hints show (#164, HintTracker), by who shares them
+    /// (LiveFeed.Escort.name); anyone else's are passed over.
+    public var trustedEscorts: [String]
 
     public init(pages: [RunPage], byActivity: [String: [RunPage]] = [:], clockOnTop: Bool = true,
                 maxHaptic: Bool = false, showUnits: Bool = true, hrZoneColors: Bool = false, askOnLand: Bool = true,
-                guideRoute: Bool = true, routeSpoken: Bool = true) {
+                guideRoute: Bool = true, routeSpoken: Bool = true, trustedEscorts: [String] = []) {
         self.pages = pages
         self.byActivity = byActivity
         self.clockOnTop = clockOnTop
@@ -282,10 +285,11 @@ public struct RunScreen: Codable, Sendable, Equatable {
         self.askOnLand = askOnLand
         self.guideRoute = guideRoute
         self.routeSpoken = routeSpoken
+        self.trustedEscorts = trustedEscorts
     }
 
     enum CodingKeys: String, CodingKey {
-        case pages, byActivity, clockOnTop, maxHaptic, showUnits, hrZoneColors, askOnLand, guideRoute, routeSpoken
+        case pages, byActivity, clockOnTop, maxHaptic, showUnits, hrZoneColors, askOnLand, guideRoute, routeSpoken, trustedEscorts
     }
 
     /// Setups saved before a setting existed get its default.
@@ -300,6 +304,7 @@ public struct RunScreen: Codable, Sendable, Equatable {
         askOnLand = try c.decodeIfPresent(Bool.self, forKey: .askOnLand) ?? true
         guideRoute = try c.decodeIfPresent(Bool.self, forKey: .guideRoute) ?? true
         routeSpoken = try c.decodeIfPresent(Bool.self, forKey: .routeSpoken) ?? true
+        trustedEscorts = try c.decodeIfPresent([String].self, forKey: .trustedEscorts) ?? []
     }
 
     /// The pages a run of this activity shows: its own, else Default,
@@ -372,6 +377,8 @@ public struct RunNow: Sendable {
     public var whereabouts: Whereabouts?
     /// The route the run is on (Route field); nil when none.
     public var route: RouteNow?
+    /// A trusted escort's hint showing (#164): in the Route field as an arrow.
+    public var hint: HintNow?
     /// When riders nearby last came in, and whether the last try failed.
     public var nearbyAt: Date?
     public var nearbyFailing = false
@@ -532,6 +539,11 @@ extension Slot {
             return FieldShown(v, u, dim: n.now.timeIntervalSince(at) > 30, arrow: Radar.turn(b, heading: n.heading),
                               note: Self.degrees(b), label: name.uppercased())
         case .route:
+            if let h = n.hint, h.kind.arrow, let m = h.meters, let b = h.bearing {
+                let (v, u) = Geo.distance(m)
+                return FieldShown(v, u, arrow: Radar.turn(b, heading: n.route?.course ?? n.heading),
+                                  note: "\(h.kind.emoji) \(h.from)", label: h.kind == .hazard ? "HAZARD" : "ESCORT")
+            }
             guard let r = n.route else { return FieldShown("--", "", dim: true, note: "No route") }
             guard let g = r.guidance else { return FieldShown("--", "", dim: true, note: r.name) }
             let (v, u) = Geo.distance(g.edgeMeters)

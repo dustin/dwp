@@ -142,6 +142,8 @@ struct RunView: View {
         .overlay {
             if let beach = recorder.landAsk {
                 LandAskView(beach: beach, locked: locked)
+            } else if let h = nearby.hint(now: Date()), h.full {
+                HintView(hint: h, heading: nearby.heading, course: recorder.route?.course) { nearby.dismissHint(h.hint.id) }
             } else if let r = recorder.route, let state = r.screen(at: Date().timeIntervalSince1970) {
                 RouteGuideView(route: r, state: state, heading: nearby.heading)
             }

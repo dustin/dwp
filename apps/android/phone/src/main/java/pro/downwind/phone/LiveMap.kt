@@ -67,6 +67,7 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import pro.downwind.wear.feed.Compass
+import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.EscortTrail
 import pro.downwind.wear.feed.escortsShown
 import pro.downwind.wear.feed.Geo
@@ -75,6 +76,7 @@ import pro.downwind.wear.feed.OutText
 import pro.downwind.wear.feed.RunText
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.record.OutNow
+import pro.downwind.wear.record.RunPrefs
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -198,6 +200,23 @@ private fun escortJson(escorts: List<EscortTrail>): Pair<String, String> {
         put("type", "FeatureCollection")
         putJsonArray("features") {
             for (e in escorts) {
+                // Its placed hints (#164): a hazard, a place to head for.
+                for (h in e.escort.hints) {
+                    val k = h.known ?: continue
+                    val lat = h.lat ?: continue
+                    val lon = h.lon ?: continue
+                    if (!k.placed) continue
+                    add(
+                        buildJsonObject {
+                            put("type", "Feature")
+                            putJsonObject("properties") { put("icon", "escort-" + k.emoji) }
+                            putJsonObject("geometry") {
+                                put("type", "Point")
+                                putJsonArray("coordinates") { add(JsonPrimitive(lon)); add(JsonPrimitive(lat)) }
+                            }
+                        },
+                    )
+                }
                 val p = e.points.lastOrNull() ?: continue
                 add(
                     buildJsonObject {
@@ -278,7 +297,7 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
                 (style.getSource("heads") as? GeoJsonSource)?.setGeoJson(points)
                 // Each escort's icon as a map image, made the first time it shows.
                 val px = (28 * context.resources.displayMetrics.density).toInt()
-                escorts.map { it.escort.icon }.distinct().forEach { i ->
+                (escorts.map { it.escort.icon } + EscortHint.Kind.entries.filter { it.placed }.map { it.emoji }).distinct().forEach { i ->
                     if (style.getImage("escort-$i") == null) style.addImage("escort-$i", emojiBitmap(i, px))
                 }
                 val (tails, heads) = escortJson(escorts)
@@ -338,6 +357,12 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
                 PropertyFactory.iconIgnorePlacement(true),
             ),
         )
+        // An escort placing a Hazard or Head here (#164): the tap is the place.
+        m.addOnMapClickListener { ll ->
+            val k = Escort.ui.value.placing ?: return@addOnMapClickListener false
+            Escort.hint(k, ll.latitude to ll.longitude)
+            true
+        }
         style.addLayer(
             CircleLayer("heads-dot", "heads").withProperties(
                 PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(7f),
@@ -520,6 +545,20 @@ private fun EscortCard(e: EscortTrail, now: Double, me: Pair<Double, Double>?, g
                 Text("${d.first} ${d.second} ${Geo.compass(b)} of you", fontSize = 12.sp, color = Secondary)
             }
         }
+        // Hints from it show on your watch and phone during a run (#164).
+        val screen by RunPrefs.screen.collectAsState()
+        val trusted = screen.trustedEscorts.any { it.equals(e.escort.name, ignoreCase = true) }
+        Text(
+            if (trusted) "✓ Trusted" else "Trust hints", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            color = if (trusted) Color.White else Color(0xFF0A84FF),
+            modifier = Modifier.background(if (trusted) Color(0xFF0A3D7A) else Color.Transparent, RoundedCornerShape(8.dp))
+                .clickable {
+                    val list = if (trusted) screen.trustedEscorts.filterNot { it.equals(e.escort.name, ignoreCase = true) }
+                    else screen.trustedEscorts + e.escort.name
+                    RunPrefs.setScreen(screen.copy(trustedEscorts = list))
+                }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }
 

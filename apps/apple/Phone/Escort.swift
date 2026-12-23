@@ -12,6 +12,10 @@ import SwiftUI
 /// (CLLocationUpdate.liveUpdates under a CLBackgroundActivitySession), so
 /// it carries on with the screen locked. Stops by itself after `maxTime`.
 /// Not while the phone records a run of its own.
+///
+/// Hints (#164): one tap sends guidance to one rider or all it's with
+/// (EscortHint), with the next batch, right away; Hazard and Head here are
+/// placed with a tap on the map first. Riders who trust this escort see them.
 @MainActor
 final class EscortSender: ObservableObject {
     static let shared = EscortSender()
@@ -29,11 +33,19 @@ final class EscortSender: ObservableObject {
     /// The server refused it: stopped.
     @Published private(set) var refused: String?
     @Published private(set) var problem: String?
+    /// Hazard or Head here, waiting for a tap on the map to place it.
+    @Published var placing: EscortHint.Kind?
+    /// Who the next hint is for: nil, all it's with.
+    @Published var hintTo: String?
+    /// The last hint sent, and when it got through.
+    @Published private(set) var lastHint: EscortHint?
+    @Published private(set) var hintSentAt: Date?
 
     var on: Bool { info != nil }
 
     private var session = ""
     private var pending: [LivePoint] = []
+    private var pendingHints: [EscortHint] = []
     private var lastT = 0.0
     private var background: CLBackgroundActivitySession?
     private var updates: Task<Void, Never>?
@@ -50,6 +62,11 @@ final class EscortSender: ObservableObject {
         refused = nil
         problem = nil
         pending = []
+        pendingHints = []
+        placing = nil
+        hintTo = nil
+        lastHint = nil
+        hintSentAt = nil
         lastT = 0
         let manager = CLLocationManager()
         if manager.authorizationStatus == .notDetermined { manager.requestWhenInUseAuthorization() }
@@ -84,6 +101,17 @@ final class EscortSender: ObservableObject {
     func update(_ info: EscortInfo) {
         guard on else { return }
         self.info = info
+    }
+
+    /// Send a hint now (with a place for Hazard and Head here).
+    func hint(_ kind: EscortHint.Kind, at place: (lat: Double, lon: Double)? = nil) {
+        guard on else { return }
+        placing = nil
+        let h = EscortHint(t: Date().timeIntervalSince1970.rounded(), kind: kind, to: hintTo.map { [$0] } ?? [], at: place)
+        pendingHints.append(h)
+        lastHint = h
+        hintSentAt = nil
+        Task { await send(ended: false) }
     }
 
     /// Stop sharing: the last batch says so, and the escort leaves the map.
@@ -121,10 +149,11 @@ final class EscortSender: ObservableObject {
     private func send(ended: Bool) async {
         guard !sending, let info, let start = since, refused == nil else { return }
         let points = pending
-        if points.isEmpty && !ended { return }
+        let hints = pendingHints
+        if points.isEmpty && hints.isEmpty && !ended { return }
         guard let id = Identity.load() else { return }
         let body = EscortBody(key: id.publicKey, session: session, started: start.timeIntervalSince1970,
-                              points: points, ended: ended, escort: info)
+                              points: points, ended: ended, escort: info, hints: hints)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else { return }
         sending = true
         defer { sending = false }
@@ -145,6 +174,9 @@ final class EscortSender: ObservableObject {
             sentAt = Date()
             let sent = Set(points.map(\.t))
             pending.removeAll { sent.contains($0.t) }
+            let through = Set(hints.map(\.id))
+            pendingHints.removeAll { through.contains($0.id) }
+            if let l = lastHint, through.contains(l.id) { hintSentAt = Date() }
         case 400, 401, 403:
             struct Problem: Decodable { var error: String }
             refused = (try? JSONDecoder().decode(Problem.self, from: reply))?.error ?? "refused (\(status))"
@@ -247,6 +279,7 @@ struct EscortBar: View {
                     Button("Stop", role: .destructive) { Task { await escort.stop() } }
                         .buttonStyle(.borderedProminent).tint(.red).font(.caption.bold())
                 }
+                HintBar(riders: info.riders)
             } else if recorder.phase != .running && recorder.phase != .saving {
                 Button { setup = true } label: {
                     Label("Be an escort", systemImage: "ferry")
@@ -266,5 +299,52 @@ struct EscortBar: View {
         let with = escort.info.flatMap { $0.riders.isEmpty ? nil : "with " + $0.riders.map(\.capitalized).joined(separator: ", ") }
         let sent = escort.sentAt.map { "sent \(OutText.age(Date().timeIntervalSince($0))) ago" } ?? "starting…"
         return [with, sent].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// An escort's one-tap hints (#164, mockup row 3): who it's for, then a
+/// chip each. Hazard and Head here ask for a tap on the map first.
+struct HintBar: View {
+    let riders: [String]
+    @ObservedObject private var escort = EscortSender.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Menu {
+                    Button(riders.count > 1 ? "All \(riders.count)" : "Everyone") { escort.hintTo = nil }
+                    ForEach(riders, id: \.self) { r in Button(r.capitalized) { escort.hintTo = r } }
+                } label: {
+                    Label("To \(escort.hintTo?.capitalized ?? (riders.count > 1 ? "all \(riders.count)" : "everyone"))",
+                          systemImage: "chevron.down")
+                        .font(.caption.bold())
+                }
+                Spacer()
+                Text(status).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                ForEach(EscortHint.Kind.allCases, id: \.self) { k in
+                    Button {
+                        if k.placed {
+                            escort.placing = escort.placing == k ? nil : k
+                        } else {
+                            escort.hint(k)
+                        }
+                    } label: {
+                        Text("\(k.emoji) \(k.words)").font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                    }
+                    .buttonStyle(.bordered)
+                    .tint(escort.placing == k ? .yellow : .blue)
+                }
+            }
+        }
+    }
+
+    private var status: String {
+        if let k = escort.placing { return "Tap the map to place \(k.words.lowercased())" }
+        guard let h = escort.lastHint, let k = h.known else { return "Riders who trust you see these" }
+        guard let at = escort.hintSentAt else { return "\(k.words): sending…" }
+        return "\(k.words) sent \(OutText.age(Date().timeIntervalSince(at))) ago"
     }
 }

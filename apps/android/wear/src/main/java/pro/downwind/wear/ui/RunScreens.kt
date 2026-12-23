@@ -10,6 +10,7 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -86,7 +87,10 @@ import pro.downwind.wear.feed.Slot
 import pro.downwind.wear.feed.FieldShown
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.Geo
+import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.Guidance
+import pro.downwind.wear.feed.HintNow
+import pro.downwind.wear.feed.Radar
 import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
@@ -329,6 +333,8 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         onFoilMeters = rec.onFoilMeters, paddleUps = rec.paddleUps,
         nearby = near.let { Nearby.rows(now, me) }, escorts = near.let { Nearby.escortRows(now) }, heading = Nearby.up(now), nearbyAt = near.at, nearbyFailing = near.failing,
         whereabouts = rec.lastFix?.let { OutNow.whereabouts(it.lat, it.lon) },
+        route = rec.route,
+        hint = near.let { Nearby.hint(now) },
     )
     // Only while the page on screen has the radar or a Near field, with the screen on, is anyone asked about riders nearby.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -369,8 +375,11 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         }
         val ask = rec.landAsk
         val route = rec.route
+        val hint = n.hint
         if (ask != null) {
             LandAskView(ask, rec.meters, now - (h?.started ?: now))
+        } else if (hint != null && hint.full) {
+            HintView(hint, Nearby.up(now), route?.course) { Nearby.dismissHint(hint.hint.id) }
         } else if (route != null) {
             route.screen(now)?.let { RouteGuideView(route, it, Nearby.up(now)) }
         }
@@ -430,6 +439,32 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
                     fontSize = 11.sp, color = Color.White, textAlign = TextAlign.Center, maxLines = 2,
                 )
                 RouteBand(g.pos, Modifier.padding(top = 6.dp).width(110.dp).height(8.dp))
+            }
+        }
+    }
+}
+
+/**
+ * A trusted escort's hint filling the screen (#164): blue, the escort's color, so it never looks like a route
+ * alarm. A tap puts it away. Mirrors HintView in apps/apple/Shared/RunPageView.swift.
+ */
+@Composable
+private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(Color(0xFF0A295C)).clickable(onClick = dismiss), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 18.dp)) {
+            Text("${hint.icon} ${hint.from}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+            val b = hint.bearing
+            if (b != null && hint.kind.arrow) {
+                FieldArrow(Radar.turn(b, course ?: heading), if (hint.kind == EscortHint.Kind.HAZARD) Color(0xFFFFD60A) else Color.White, 60.dp)
+            } else {
+                Text(hint.kind.emoji, fontSize = 44.sp)
+            }
+            Text(if (hint.kind == EscortHint.Kind.HAZARD) "Hazard ahead" else hint.kind.words, fontSize = 15.sp,
+                fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center)
+            val m = hint.meters
+            if (m != null && hint.kind.arrow) {
+                val (v, u) = Geo.distance(m)
+                Text(if (hint.kind == EscortHint.Kind.HAZARD) "$v $u · keep clear" else "$v $u", fontSize = 11.sp, color = Color.White)
             }
         }
     }

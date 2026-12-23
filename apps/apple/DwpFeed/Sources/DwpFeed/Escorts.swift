@@ -29,8 +29,10 @@ extension LiveFeed {
         public var last: Double?
         /// [t, lat, lon, spd], oldest first. Emptied once taken in (trimmed).
         public var points: [[Double?]]
+        /// Its hints from the last ten minutes (#164, Hints.swift).
+        public var hints: [EscortHint]?
 
-        enum CodingKeys: String, CodingKey { case name, session, label, picked = "icon", riders = "for", last, points }
+        enum CodingKeys: String, CodingKey { case name, session, label, picked = "icon", riders = "for", last, points, hints }
 
         public var icon: String { picked ?? EscortIcon.icon }
         /// Its name ("Walter's boat"), else who's sharing it: "Escort · Swift-honu".
@@ -165,14 +167,18 @@ public struct EscortBody: Encodable, Sendable {
     public var points: [LivePoint]
     public var ended: Bool?
     public var escort: EscortInfo
+    /// Hints not yet through (#164); left out when none.
+    public var hints: [EscortHint]?
 
-    public init(key: String, session: String, started: Double, points: [LivePoint], ended: Bool, escort: EscortInfo) {
+    public init(key: String, session: String, started: Double, points: [LivePoint], ended: Bool, escort: EscortInfo,
+                hints: [EscortHint] = []) {
         self.key = key
         self.session = session
         self.started = Live.iso(started)
         self.points = points
         self.ended = ended ? true : nil
         self.escort = escort
+        self.hints = hints.isEmpty ? nil : hints
     }
 }
 

@@ -49,6 +49,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.BeachLand
+import pro.downwind.wear.feed.HintNow
 import pro.downwind.wear.feed.LandAsk
 import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.RouteTracker
@@ -239,6 +240,14 @@ object Recorder {
         this.config = config
         scope.launch { finishOrphans() }
         fetchBeachLand()
+        Nearby.hinted = ::hint
+    }
+
+    /** Escort hints (#164): a long buzz (unless the watch records too: it buzzes), and the phone says it. */
+    private fun hint(h: HintNow) {
+        log("hint", "${h.from}: ${h.kind.id}")
+        if (!config.liveElsewhere()) buzz(longArrayOf(0, 300, 120, 300, 120, 300))
+        if (config.speaks && RunPrefs.screen.value.routeSpoken) say(h.spoken)
     }
 
     /** The beaches' land: the cached copy at once, a fresh one if it's a day old. */

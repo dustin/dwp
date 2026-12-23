@@ -72,8 +72,8 @@ struct RunScreenEditor: View {
                 Toggle("Color heart rate by zone", isOn: $store.screen.hrZoneColors)
                 Toggle("Ask to stop once ashore", isOn: $store.screen.askOnLand)
                 Toggle("Guide me on routes", isOn: $store.screen.guideRoute)
-                if store.screen.guideRoute {
-                    Toggle("Say route cues aloud (phone)", isOn: $store.screen.routeSpoken)
+                if store.screen.guideRoute || !store.screen.trustedEscorts.isEmpty {
+                    Toggle("Say route cues and escort hints aloud (phone)", isOn: $store.screen.routeSpoken)
                 }
                 if editing == nil {
                     Button("Back to the standard pages") { store.screen.pages = RunScreen.standard.pages }
@@ -84,6 +84,20 @@ struct RunScreenEditor: View {
                 Text("Swipe between pages on the watch. Changes go to the watch the next time it's in range. "
                      + "Routes guide you once a run starts near one, heading for its finish: yellow near an edge, "
                      + "red past it, with taps on the watch.")
+            }
+            Section {
+                if store.screen.trustedEscorts.isEmpty {
+                    Text("None yet").foregroundStyle(.secondary)
+                }
+                ForEach(store.screen.trustedEscorts, id: \.self) { name in
+                    Text(name.capitalized)
+                }
+                .onDelete { store.screen.trustedEscorts.remove(atOffsets: $0) }
+            } header: {
+                Text("Trusted escorts")
+            } footer: {
+                Text("Hints from these escorts (Go wider, Hazard, Head here…) show on the watch and phone during a Live run. "
+                     + "Trust an escort from its card on the live map; anyone else's hints are ignored.")
             }
         }
         .navigationTitle("Run screen")

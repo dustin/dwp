@@ -14,6 +14,10 @@ import SwiftUI
 /// - Without Live, it reads GET /public/live every 15 s, only while the radar
 ///   or Near field is on screen.
 /// - Wrist down, or the run over: nothing.
+///
+/// Trusting an escort (#164, RunScreen.trustedEscorts) makes every Live
+/// batch ask too, for its hints (HintTracker); without Live, hints come
+/// only while the radar or a Near field is on screen.
 @MainActor
 final class Nearby: NSObject, ObservableObject {
     static let shared = Nearby()
@@ -38,9 +42,15 @@ final class Nearby: NSObject, ObservableObject {
         compass.headingFilter = 5
     }
 
+    /// A trusted escort's hint just came (#164): the recorder taps and,
+    /// on the phone, says it.
+    var hinted: ((HintNow) -> Void)?
+    private var hints = HintTracker()
+
     /// A run started: start over.
     func begin() {
         running = true
+        hints = HintTracker()
         board = OutBoard()
         at = nil
         failing = false
@@ -99,7 +109,16 @@ final class Nearby: NSObject, ObservableObject {
 
     /// For LiveSender's next batch: ask for riders nearby (`near`), or nil.
     var ask: Double? {
-        running && showing ? board.after : nil
+        running && (showing || !trusted.isEmpty) ? board.after : nil
+    }
+
+    /// Escorts whose hints show (#164).
+    var trusted: [String] {
+        #if os(watchOS)
+        WatchPrefs.shared.screen.trustedEscorts
+        #else
+        RunScreenStore.shared.screen.trustedEscorts
+        #endif
     }
 
     /// A batch's reply (or a poll) brought riders nearby.
@@ -107,6 +126,23 @@ final class Nearby: NSObject, ObservableObject {
         board.take(feed)
         at = Date()
         failing = false
+        guard running, let es = feed.escorts else { return }
+        if let h = hints.take(es, me: WhosOut.me, trusted: trusted, now: Date().timeIntervalSince1970),
+           let n = hint(now: Date()), n.hint.id == h.id {
+            hinted?(n)
+        }
+    }
+
+    /// The hint to show now from where the run is (#164).
+    func hint(now: Date) -> HintNow? {
+        let f = Recorder.shared.lastFix.flatMap { now.timeIntervalSince1970 - $0.t < 30 ? $0 : nil }
+        return hints.now(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon)
+    }
+
+    /// Put the hint showing away (a tap on it).
+    func dismissHint(_ id: String) {
+        hints.dismiss(id)
+        objectWillChange.send()
     }
 
     private var moving = false
@@ -172,6 +208,7 @@ extension RunNow {
         n.heading = nearby.up(now: date)
         n.nearbyAt = nearby.at
         n.nearbyFailing = nearby.failing
+        n.hint = nearby.hint(now: date)
         return n
     }
 }

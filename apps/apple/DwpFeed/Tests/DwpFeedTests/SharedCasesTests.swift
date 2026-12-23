@@ -138,6 +138,44 @@ final class SharedCasesTests: XCTestCase {
         }
     }
 
+    func testEscortHints() throws {
+        let doc = try testcase("escort-hints.json")
+        let rule = try XCTUnwrap(doc["rule"] as? [String: Any])
+        XCTAssertEqual((rule["shown_s"] as! NSNumber).doubleValue, HintTracker.shown)
+        XCTAssertEqual((rule["screen_s"] as! NSNumber).doubleValue, HintTracker.screen)
+        XCTAssertEqual((rule["arrived_m"] as! NSNumber).doubleValue, HintTracker.arrived)
+        XCTAssertEqual((rule["hazard_near_m"] as! NSNumber).doubleValue, HintTracker.hazardNear)
+        XCTAssertEqual(rule["kinds"] as? [String], EscortHint.Kind.allCases.map(\.rawValue))
+        let escorts = try JSONDecoder().decode([LiveFeed.Escort].self,
+                                               from: JSONSerialization.data(withJSONObject: doc["escorts"]!))
+        let trusted = doc["trusted"] as! [String]
+        for c in doc["for_me"] as! [[String: Any]] {
+            XCTAssertEqual(HintTracker.forMe(escorts, me: c["me"] as? String, trusted: trusted).map(\.id),
+                           c["expect"] as? [String], c["me"] as! String)
+        }
+        let tr = doc["tracker"] as! [String: Any]
+        var tracker = HintTracker()
+        for (i, step) in (tr["steps"] as! [[String: Any]]).enumerated() {
+            if let now = step["take"] as? NSNumber {
+                let fresh = tracker.take(escorts, me: tr["me"] as? String, trusted: trusted, now: now.doubleValue)
+                XCTAssertEqual(fresh?.id, step["expect_new"] as? String, "step \(i)")
+            } else if let id = step["dismiss"] as? String {
+                tracker.dismiss(id)
+            } else {
+                let n = tracker.now(t: (step["t"] as! NSNumber).doubleValue, lat: (step["lat"] as! NSNumber).doubleValue,
+                                    lon: (step["lon"] as! NSNumber).doubleValue)
+                guard let e = step["expect"] as? [String: Any] else {
+                    XCTAssertNil(n, "step \(i)")
+                    continue
+                }
+                let got = try XCTUnwrap(n, "step \(i)")
+                XCTAssertEqual(got.hint.id, e["id"] as? String, "step \(i)")
+                XCTAssertEqual(got.full, e["full"] as? Bool, "step \(i)")
+                XCTAssertEqual(try XCTUnwrap(got.meters), (e["meters"] as! NSNumber).doubleValue, accuracy: 5, "step \(i)")
+            }
+        }
+    }
+
     func testRunFilters() throws {
         let doc = try testcase("run-filters.json")
         let runs = RunList.from(csv: doc["runs_csv"] as! String)

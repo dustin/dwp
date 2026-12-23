@@ -106,9 +106,21 @@ final class Recorder: NSObject, ObservableObject {
         if location.authorizationStatus == .notDetermined { location.requestWhenInUseAuthorization() }
         if phase != .running { location.requestLocation() }
         fetchBeachLand()
+        hearHints()
     }
 
     /// The beaches' land: the cached copy at once, a fresh one if it's a day old.
+    /// Escort hints (#164): said aloud as route cues are (RunScreen.routeSpoken),
+    /// and a tap when the watch isn't recording too (it taps).
+    private func hearHints() {
+        Nearby.shared.hinted = { [weak self] h in
+            guard let self else { return }
+            self.log("hint", "\(h.from): \(h.kind.rawValue)")
+            if !self.sawWatch { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
+            if RunScreenStore.shared.screen.routeSpoken { self.say(h.spoken) }
+        }
+    }
+
     private func fetchBeachLand() {
         if beachLand == nil { beachLand = BeachLand.cached() }
         if routes == nil { routes = Routes.cached() }
@@ -206,6 +218,7 @@ final class Recorder: NSObject, ObservableObject {
         routeTracker = RouteTracker()
         route = nil
         fetchBeachLand()
+        hearHints()
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         phase = .running
         log("start", Self.deviceInfo(location))
@@ -233,6 +246,7 @@ final class Recorder: NSObject, ObservableObject {
             landAsker = LandAsk()
             routeTracker = RouteTracker()
             fetchBeachLand()
+            hearHints()
             phase = .running
             log("relaunched", "the app was ended mid-run and iOS relaunched it; last record "
                 + "\(Int((now - rec.lastAlive).rounded())) s before (\(UIApplication.shared.applicationState == .background ? "in the background" : "opened"))")

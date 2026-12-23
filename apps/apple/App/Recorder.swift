@@ -141,6 +141,14 @@ final class Recorder: NSObject, ObservableObject {
     }
 
     /// The beaches' land: the cached copy at once, a fresh one if it's a day old.
+    /// Escort hints (#164): a long tap when a trusted escort's hint comes.
+    private func hearHints() {
+        Nearby.shared.hinted = { [weak self] h in
+            self?.log("hint", "\(h.from): \(h.kind.rawValue)")
+            WKInterfaceDevice.current().play(.notification)
+        }
+    }
+
     private func fetchBeachLand() {
         if beachLand == nil { beachLand = BeachLand.cached() }
         if routes == nil { routes = Routes.cached() }
@@ -183,6 +191,7 @@ final class Recorder: NSObject, ObservableObject {
         routeTracker = RouteTracker()
         route = nil
         fetchBeachLand()
+        hearHints()
         heartRate = nil
         hrZones = nil
         Task { await loadZones() }
@@ -270,6 +279,7 @@ final class Recorder: NSObject, ObservableObject {
         routeTracker = RouteTracker()
         route = nil
         fetchBeachLand()
+        hearHints()
         session = s
         s.delegate = self
         let b = s.associatedWorkoutBuilder()

@@ -22,6 +22,8 @@ import SwiftUI
 /// at the top of the panel.
 struct LiveMapView: View {
     @ObservedObject private var out = WhosOut.shared
+    @ObservedObject private var screens = RunScreenStore.shared
+    @ObservedObject private var escort = EscortSender.shared
     @Environment(\.dismiss) private var dismiss
     @State private var camera: MapCameraPosition = .automatic
     @State private var watching = Set(UserDefaults.standard.stringArray(forKey: "liveWatching") ?? [])
@@ -45,6 +47,7 @@ struct LiveMapView: View {
             let rest = all.filter { !watching.contains($0.rider) && $0.message?.urgent != true }
             let trails = help + watched + rest
             let onMap = watched.isEmpty ? all : help + watched
+            MapReader { proxy in
             Map(position: $camera) {
                 ForEach(onMap) { t in
                     let color = RiderColor.of(t.rider)
@@ -73,6 +76,14 @@ struct LiveMapView: View {
                         MapPolyline(coordinates: line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
                             .stroke(Color(white: 0.85).opacity(0.8), style: StrokeStyle(lineWidth: 2.5, dash: [4, 3]))
                     }
+                    // Its placed hints (#164): a hazard, a place to head for.
+                    ForEach(e.escort.hints ?? []) { h in
+                        if let k = h.known, k.placed, let lat = h.lat, let lon = h.lon, now - h.t < HintTracker.shown {
+                            Annotation(k.words, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon), anchor: .center) {
+                                Text(k.emoji).font(.system(size: 20)).shadow(color: .black, radius: 2)
+                            }
+                        }
+                    }
                     if let p = e.points.last {
                         Annotation([e.escort.title, e.escort.with].compactMap { $0 }.joined(separator: " · "),
                                    coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon),
@@ -84,6 +95,12 @@ struct LiveMapView: View {
                 UserAnnotation()
             }
             .mapStyle(.hybrid(elevation: .flat))
+            // An escort placing a Hazard or Head here (#164): the tap is the place.
+            .onTapGesture(coordinateSpace: .local) { pt in
+                guard let k = escort.placing, let c = proxy.convert(pt, from: .local) else { return }
+                escort.hint(k, at: (c.latitude, c.longitude))
+            }
+            }
             .mapControls {
                 MapUserLocationButton()
                 MapCompass()
@@ -278,6 +295,20 @@ struct LiveMapView: View {
                 }
             }
             Spacer(minLength: 0)
+            // Hints from it show on your watch and phone during a run (#164).
+            let trusted = screens.screen.trustedEscorts.contains { $0.lowercased() == e.escort.name.lowercased() }
+            Button {
+                if trusted {
+                    screens.screen.trustedEscorts.removeAll { $0.lowercased() == e.escort.name.lowercased() }
+                } else {
+                    screens.screen.trustedEscorts.append(e.escort.name)
+                }
+            } label: {
+                Label(trusted ? "Trusted" : "Trust hints", systemImage: trusted ? "checkmark.shield.fill" : "shield")
+                    .font(.caption.bold())
+            }
+            .buttonStyle(.bordered)
+            .tint(trusted ? .blue : .secondary)
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 8).fill(Color(.secondarySystemBackground)))

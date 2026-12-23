@@ -31,6 +31,8 @@ data class Escort(
     val last: Double? = null,
     /** [t, lat, lon, spd], oldest first. Emptied once taken in (trimmed). */
     val points: List<List<Double?>> = emptyList(),
+    /** Its hints from the last ten minutes (#164, Hints.kt). */
+    val hints: List<EscortHint> = emptyList(),
 ) {
     val icon: String get() = picked ?: ESCORT_ICON
 
@@ -118,4 +120,6 @@ data class EscortBody(
     val points: List<LivePoint>,
     val ended: Boolean? = null,
     val escort: EscortInfo,
+    /** Hints not yet through (#164); left out when none (the encoder drops defaults). */
+    val hints: List<EscortHint>? = null,
 )

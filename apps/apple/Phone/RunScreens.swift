@@ -154,7 +154,13 @@ struct PhoneRunView: View {
                 .overlay {
                     // Near or off the route, or just back (#163): over the pages only,
                     // so Stop and the rest stay in reach.
-                    if let r = recorder.route, let state = r.screen(at: tl.date.timeIntervalSince1970) {
+                    // A trusted escort's hint (#164) comes first.
+                    if let h = n.hint, h.full {
+                        HintView(hint: h, heading: nearby.heading, course: recorder.route?.course) {
+                            nearby.dismissHint(h.hint.id)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 18))
+                    } else if let r = recorder.route, let state = r.screen(at: tl.date.timeIntervalSince1970) {
                         RouteGuideView(route: r, state: state, heading: nearby.heading)
                             .clipShape(RoundedRectangle(cornerRadius: 18))
                     }

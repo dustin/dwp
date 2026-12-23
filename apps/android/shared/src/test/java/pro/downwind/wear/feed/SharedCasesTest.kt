@@ -258,4 +258,45 @@ class SharedCasesTest {
                 RouteGuide.picksUp(route, c["lat"]!!.jsonPrimitive.double, c["lon"]!!.jsonPrimitive.double, course))
         }
     }
+
+    @Test
+    fun escortHints() {
+        val doc = testcase("escort-hints.json")
+        val rule = doc["rule"]!!.jsonObject
+        assertEquals(HintTracker.SHOWN, rule["shown_s"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(HintTracker.SCREEN, rule["screen_s"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(HintTracker.ARRIVED, rule["arrived_m"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(HintTracker.HAZARD_NEAR, rule["hazard_near_m"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(rule["kinds"]!!.jsonArray.map { it.jsonPrimitive.content }, EscortHint.Kind.entries.map { it.id })
+        val escorts = doc["escorts"]!!.jsonArray.map { runJson.decodeFromJsonElement(Escort.serializer(), it) }
+        val trusted = doc["trusted"]!!.jsonArray.map { it.jsonPrimitive.content }
+        for (c in doc["for_me"]!!.jsonArray.map { it.jsonObject }) {
+            val me = c["me"]!!.jsonPrimitive.content
+            assertEquals(me, c["expect"]!!.jsonArray.map { it.jsonPrimitive.content }, HintTracker.forMe(escorts, me, trusted).map { it.id })
+        }
+        val tr = doc["tracker"]!!.jsonObject
+        val me = tr["me"]!!.jsonPrimitive.content
+        val tracker = HintTracker()
+        tr["steps"]!!.jsonArray.map { it.jsonObject }.forEachIndexed { i, step ->
+            val take = step["take"]?.jsonPrimitive?.double
+            val dismiss = step["dismiss"]?.jsonPrimitive?.content
+            when {
+                take != null -> assertEquals("step $i", step["expect_new"]?.jsonPrimitive?.contentOrNull,
+                    tracker.take(escorts, me, trusted, take)?.id)
+                dismiss != null -> tracker.dismiss(dismiss)
+                else -> {
+                    val n = tracker.now(step["t"]!!.jsonPrimitive.double, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double)
+                    val e = step["expect"]?.takeIf { it !is JsonNull }?.jsonObject
+                    if (e == null) {
+                        assertNull("step $i", n)
+                    } else {
+                        assertNotNull("step $i", n)
+                        assertEquals("step $i", e["id"]!!.jsonPrimitive.content, n!!.hint.id)
+                        assertEquals("step $i", e["full"]!!.jsonPrimitive.boolean, n.full)
+                        assertEquals("step $i", e["meters"]!!.jsonPrimitive.double, n.meters!!, 5.0)
+                    }
+                }
+            }
+        }
+    }
 }

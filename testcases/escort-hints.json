@@ -1,0 +1,211 @@
+{
+ "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5.",
+ "rule": {
+  "shown_s": 600,
+  "screen_s": 10,
+  "arrived_m": 50,
+  "hazard_near_m": 200,
+  "kinds": [
+   "wider",
+   "in",
+   "hazard",
+   "here",
+   "boat",
+   "wait"
+  ]
+ },
+ "escorts": [
+  {
+   "name": "ka-a-boat",
+   "session": "E1",
+   "label": "Ka'a boat",
+   "icon": "🛥️",
+   "for": [
+    "dustin",
+    "walter"
+   ],
+   "last": 1004,
+   "points": [
+    [
+     1004,
+     21.002,
+     -156.502,
+     2
+    ]
+   ],
+   "hints": [
+    {
+     "id": "h1",
+     "t": 1000,
+     "kind": "wider"
+    },
+    {
+     "id": "h2",
+     "t": 1010,
+     "kind": "hazard",
+     "to": [
+      "walter"
+     ],
+     "lat": 21.0,
+     "lon": -156.499
+    },
+    {
+     "id": "h3",
+     "t": 1020,
+     "kind": "here",
+     "to": [
+      "dustin"
+     ],
+     "lat": 21.01,
+     "lon": -156.5
+    },
+    {
+     "id": "h4",
+     "t": 1030,
+     "kind": "jump"
+    }
+   ]
+  },
+  {
+   "name": "stranger",
+   "session": "E2",
+   "label": null,
+   "icon": "🚤",
+   "for": [],
+   "last": 1000,
+   "points": [
+    [
+     1000,
+     21.1,
+     -156.6,
+     0
+    ]
+   ],
+   "hints": [
+    {
+     "id": "h5",
+     "t": 1000,
+     "kind": "wider"
+    }
+   ]
+  },
+  {
+   "name": "Other-Boat",
+   "session": "E3",
+   "label": "Support",
+   "icon": "⛵",
+   "for": [
+    "walter"
+   ],
+   "last": 1004,
+   "points": [
+    [
+     1004,
+     21.0,
+     -156.51,
+     1
+    ]
+   ],
+   "hints": [
+    {
+     "id": "h6",
+     "t": 1005,
+     "kind": "boat"
+    }
+   ]
+  }
+ ],
+ "trusted": [
+  "Ka-a-boat",
+  "other-boat"
+ ],
+ "for_me": [
+  {
+   "me": "dustin",
+   "expect": [
+    "h1",
+    "h3"
+   ]
+  },
+  {
+   "me": "Walter",
+   "expect": [
+    "h1",
+    "h6",
+    "h2"
+   ]
+  },
+  {
+   "me": "apphia",
+   "expect": []
+  }
+ ],
+ "tracker": {
+  "me": "walter",
+  "steps": [
+   {
+    "take": 1012,
+    "expect_new": "h2"
+   },
+   {
+    "t": 1012,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": {
+     "id": "h2",
+     "full": true,
+     "meters": 103.8
+    }
+   },
+   {
+    "take": 1015,
+    "expect_new": null
+   },
+   {
+    "t": 1030,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": {
+     "id": "h2",
+     "full": true,
+     "meters": 103.8
+    }
+   },
+   {
+    "t": 1030,
+    "lat": 21.05,
+    "lon": -156.5,
+    "expect": {
+     "id": "h2",
+     "full": false,
+     "meters": 5560.7
+    }
+   },
+   {
+    "dismiss": "h2"
+   },
+   {
+    "t": 1030,
+    "lat": 21.05,
+    "lon": -156.5,
+    "expect": {
+     "id": "h6",
+     "full": false,
+     "meters": 5655.8
+    }
+   },
+   {
+    "t": 1031,
+    "lat": 21.0002,
+    "lon": -156.51,
+    "expect": null
+   },
+   {
+    "t": 1700,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": null
+   }
+  ]
+ }
+}

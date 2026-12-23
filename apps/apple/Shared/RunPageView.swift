@@ -200,6 +200,39 @@ struct RouteGuideView: View {
     }
 }
 
+/// A trusted escort's hint filling the screen (#164): blue, the escort's
+/// color, so it never looks like a route alarm. A tap puts it away.
+struct HintView: View {
+    let hint: HintNow
+    let heading: Double?
+    var course: Double? = nil
+    var dismiss: () -> Void = {}
+
+    var body: some View {
+        ZStack {
+            Color(red: 0.04, green: 0.16, blue: 0.36).ignoresSafeArea()
+            VStack(spacing: 4) {
+                Text("\(hint.icon) \(hint.from)").font(.footnote.bold()).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                if let b = hint.bearing, hint.kind.arrow {
+                    Arrow().fill(hint.kind == .hazard ? Color.yellow : Color.white).frame(width: 52, height: 64)
+                        .rotationEffect(.degrees(Radar.turn(b, heading: course ?? heading)))
+                } else {
+                    Text(hint.kind.emoji).font(.system(size: 52))
+                }
+                Text(hint.kind == .hazard ? "Hazard ahead" : hint.kind.words).font(.headline).foregroundStyle(.white)
+                if let m = hint.meters, hint.kind.arrow {
+                    let (v, u) = Geo.distance(m)
+                    Text(hint.kind == .hazard ? "\(v) \(u) · keep clear" : "\(v) \(u)")
+                        .font(.footnote).foregroundStyle(.white)
+                }
+            }
+            .padding(.horizontal, 6)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: dismiss)
+    }
+}
+
 extension RunNow {
     /// Made-up values for the editor's preview: a fast run 42 minutes in.
     static func sample(_ date: Date = Date()) -> RunNow {

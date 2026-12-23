@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -80,7 +81,10 @@ import pro.downwind.wear.feed.Activity
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.GearPicks
 import pro.downwind.wear.feed.Geo
+import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.Guidance
+import pro.downwind.wear.feed.HintNow
+import pro.downwind.wear.feed.Radar
 import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.OutText
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -298,7 +302,34 @@ private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot,
         heading = Nearby.up(now),
         whereabouts = rec.lastFix?.let { OutNow.whereabouts(it.lat, it.lon) },
         route = rec.route,
+        hint = Nearby.hint(now),
     )
+}
+
+/** A trusted escort's hint filling the screen (#164): blue, the escort's color, so it never looks like a route alarm. A tap puts it away. */
+@Composable
+private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(Color(0xFF0A295C), RoundedCornerShape(18.dp)).clickable(onClick = dismiss),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${hint.icon} ${hint.from}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+            val b = hint.bearing
+            if (b != null && hint.kind.arrow) {
+                CellArrow(Radar.turn(b, course ?: heading), if (hint.kind == EscortHint.Kind.HAZARD) Color(0xFFFFD60A) else Color.White, 140.dp)
+            } else {
+                Text(hint.kind.emoji, fontSize = 88.sp)
+            }
+            Text(if (hint.kind == EscortHint.Kind.HAZARD) "Hazard ahead" else hint.kind.words, fontSize = 30.sp,
+                fontWeight = FontWeight.Bold, color = Color.White)
+            val m = hint.meters
+            if (m != null && hint.kind.arrow) {
+                val (v, u) = Geo.distance(m)
+                Text(if (hint.kind == EscortHint.Kind.HAZARD) "$v $u · keep clear" else "$v $u", fontSize = 17.sp, color = Color.White)
+            }
+        }
+    }
 }
 
 /** Land and Beach fields (#119). */
@@ -388,7 +419,13 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
                 pages.getOrNull(i)?.let { PhonePage(it, n, screen.showUnits) }
             }
             // Near or off the route, or just back (#163): over the pages only, so Stop stays in reach.
-            rec.route?.let { r -> r.screen(now)?.let { RouteGuideView(r, it, n.heading) } }
+            // A trusted escort's hint (#164) comes first.
+            val hint = n.hint
+            if (hint != null && hint.full) {
+                HintView(hint, n.heading, rec.route?.course) { Nearby.dismissHint(hint.hint.id) }
+            } else {
+                rec.route?.let { r -> r.screen(now)?.let { RouteGuideView(r, it, n.heading) } }
+            }
         }
         if (pages.size > 1) {
             Row(Modifier.align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -819,13 +856,28 @@ fun RunScreenEditor() {
                 Switch(checked = screen.guideRoute, onCheckedChange = { set(screen.copy(guideRoute = it)) })
             }
         }
-        if (screen.guideRoute) {
+        if (screen.guideRoute || screen.trustedEscorts.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Say route cues aloud (phone)", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text("Say route cues and escort hints aloud (phone)", fontSize = 15.sp, modifier = Modifier.weight(1f))
                     Switch(checked = screen.routeSpoken, onCheckedChange = { set(screen.copy(routeSpoken = it)) })
                 }
             }
+        }
+        item { Text("Trusted escorts", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+        if (screen.trustedEscorts.isEmpty()) item { Text("None yet", fontSize = 15.sp, color = Secondary) }
+        items(screen.trustedEscorts) { name ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name.replaceFirstChar { it.uppercase() }, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { set(screen.copy(trustedEscorts = screen.trustedEscorts - name)) }) { Text("Remove") }
+            }
+        }
+        item {
+            Text(
+                "Hints from these escorts (Go wider, Hazard, Head here…) show on the watch and phone during a Live run. " +
+                    "Trust an escort from its card on the live map; anyone else's hints are ignored.",
+                fontSize = 13.sp, color = Secondary,
+            )
         }
         if (activity == null) {
             item { TextButton(onClick = { set(screen.copy(pages = RunScreen.standard.pages)) }) { Text("Back to the standard pages") } }

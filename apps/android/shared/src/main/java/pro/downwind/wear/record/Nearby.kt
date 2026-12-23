@@ -18,7 +18,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.EscortRow
+import pro.downwind.wear.feed.HintNow
+import pro.downwind.wear.feed.HintTracker
 import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.OutBoard
 import pro.downwind.wear.feed.OutRow
@@ -33,6 +36,10 @@ import pro.downwind.wear.feed.recJson
  * during a Live run LiveSender's batch (every 10 s anyway) asks for `near`
  * and the reply carries everyone live within 10 km; without Live it reads
  * GET /public/live every 15 s while showing. Mirrors apps/apple/Shared/Nearby.swift.
+ *
+ * Trusting an escort (#164, RunScreen.trustedEscorts) makes every Live batch
+ * ask too, for its hints (HintTracker); without Live, hints come only while
+ * the radar or a Near field is on screen.
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object Nearby {
@@ -43,6 +50,8 @@ object Nearby {
         /** When riders nearby last came in (epoch seconds). */
         val at: Double? = null,
         val failing: Boolean = false,
+        /** Bumped when a hint comes or is put away, so the run screen looks again. */
+        val hints: Int = 0,
     )
 
     private var ctx: Context? = null
@@ -52,6 +61,10 @@ object Nearby {
     @Volatile private var showing = false
     @Volatile private var running = false
     private var loop: Job? = null
+    @Volatile private var hints = HintTracker()
+
+    /** A trusted escort's hint just came (#164): the recorder buzzes and, on the phone, says it. */
+    @Volatile var hinted: ((HintNow) -> Unit)? = null
 
     fun init(context: Context) {
         ctx = context.applicationContext
@@ -60,6 +73,7 @@ object Nearby {
     /** A run started: start over. */
     fun begin() {
         running = true
+        hints = HintTracker()
         state.value = State()
     }
 
@@ -115,11 +129,35 @@ object Nearby {
     }
 
     /** For LiveSender's next batch: ask for riders nearby (`near`), or null. */
-    val ask: Double? get() = if (running && showing) state.value.board.after else null
+    val ask: Double? get() = if (running && (showing || trusted().isNotEmpty())) state.value.board.after else null
+
+    /** Escorts whose hints show (#164). */
+    private fun trusted(): List<String> = RunPrefs.screen.value.trustedEscorts
+
+    /** Who this device rides as, once linked. */
+    private fun me(): String? = ctx?.let { c -> Runs.get(c).log.value.account?.takeIf { it.status == "linked" }?.name }
 
     /** A batch's reply (or a poll) brought riders nearby. */
     fun took(feed: LiveFeed) {
         state.update { it.copy(board = it.board.take(feed), at = System.currentTimeMillis() / 1000.0, failing = false) }
+        val es = feed.escorts ?: return
+        if (!running) return
+        val now = System.currentTimeMillis() / 1000.0
+        val fresh = hints.take(es, me(), trusted(), now) ?: return
+        state.update { it.copy(hints = it.hints + 1) }
+        hint(now)?.takeIf { it.hint.id == fresh.id }?.let { n -> hinted?.invoke(n) }
+    }
+
+    /** The hint to show now from where the run is (#164). */
+    fun hint(now: Double): HintNow? {
+        val f = Recorder.ui.value.lastFix?.takeIf { now - it.t < 30 }
+        return hints.now(now, f?.lat, f?.lon)
+    }
+
+    /** Put the hint showing away (a tap on it). */
+    fun dismissHint(id: String) {
+        hints.dismiss(id)
+        state.update { it.copy(hints = it.hints + 1) }
     }
 
     @Volatile private var moving = false

@@ -31,6 +31,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.EscortBody
+import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.EscortInfo
 import pro.downwind.wear.feed.Live
 import pro.downwind.wear.feed.LivePoint
@@ -50,6 +51,10 @@ import java.util.UUID
  * a run's. A foreground service (EscortService) keeps it going with the
  * screen off. Stops by itself after MAX_S, or when a run starts. Mirrors
  * apps/apple/Phone/Escort.swift.
+ *
+ * Hints (#164): one tap sends guidance to one rider or all it's with
+ * (EscortHint), right away; Hazard and Head here are placed with a tap on
+ * the map first. Riders who trust this escort see them.
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object Escort {
@@ -66,6 +71,13 @@ object Escort {
         /** The server refused it: stopped. */
         val refused: String? = null,
         val problem: String? = null,
+        /** Hazard or Head here, waiting for a tap on the map to place it. */
+        val placing: EscortHint.Kind? = null,
+        /** Who the next hint is for: null, all it's with. */
+        val hintTo: String? = null,
+        /** The last hint sent, and when it got through. */
+        val lastHint: EscortHint? = null,
+        val hintSentAt: Double? = null,
     ) {
         val on: Boolean get() = info != null
     }
@@ -77,6 +89,7 @@ object Escort {
 
     private var session = ""
     private val pending = ArrayList<LivePoint>()
+    private val pendingHints = ArrayList<EscortHint>()
     private var lastT = 0.0
     private var loop: Job? = null
     private var thread: HandlerThread? = null
@@ -93,6 +106,7 @@ object Escort {
         stopLocal()
         session = UUID.randomUUID().toString()
         synchronized(pending) { pending.clear() }
+        synchronized(pendingHints) { pendingHints.clear() }
         lastT = 0.0
         state.value = State(info = info, since = now())
         if (!granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
@@ -116,6 +130,26 @@ object Escort {
     /** Changed who they're with or the label: goes with the next batch. */
     fun update(info: EscortInfo) {
         if (state.value.on) state.update { it.copy(info = info) }
+    }
+
+    /** Hazard or Head here waits for a tap on the map; null puts it back. */
+    fun place(kind: EscortHint.Kind?) {
+        state.update { it.copy(placing = kind) }
+    }
+
+    /** Who the next hints are for (null: all it's with). */
+    fun hintTo(rider: String?) {
+        state.update { it.copy(hintTo = rider) }
+    }
+
+    /** Send a hint now (with a place for Hazard and Head here). */
+    fun hint(kind: EscortHint.Kind, at: Pair<Double, Double>? = null) {
+        val s = state.value
+        if (!s.on) return
+        val h = EscortHint.make(Math.round(now()).toDouble(), kind, listOfNotNull(s.hintTo), at)
+        synchronized(pendingHints) { pendingHints += h }
+        state.update { it.copy(placing = null, lastHint = h, hintSentAt = null) }
+        scope.launch { send(ended = false) }
     }
 
     /** Stop sharing: the last batch says so, and the escort leaves the map. */
@@ -172,11 +206,12 @@ object Escort {
             val since = s.since ?: return
             if (s.refused != null) return
             val points = synchronized(pending) { pending.toList() }
-            if (points.isEmpty() && !ended) return
+            val hints = synchronized(pendingHints) { pendingHints.toList() }
+            if (points.isEmpty() && hints.isEmpty() && !ended) return
             val signer = Runs.get(ctx).signer() ?: return
             val body = liveJson.encodeToString(
                 EscortBody.serializer(),
-                EscortBody(signer.publicKey, session, Live.iso(since), points, if (ended) true else null, info),
+                EscortBody(signer.publicKey, session, Live.iso(since), points, if (ended) true else null, info, hints.ifEmpty { null }),
             ).toByteArray()
             val r = Net.post(LiveSender.API, body, signer.sign(body), LiveSender.TIMEOUT_MS)
             when {
@@ -184,7 +219,11 @@ object Escort {
                 r.status == 200 -> {
                     val sent = points.map { it.t }.toSet()
                     synchronized(pending) { pending.removeAll { it.t in sent } }
-                    state.update { it.copy(failing = null, sentAt = now()) }
+                    val through = hints.map { it.id }.toSet()
+                    synchronized(pendingHints) { pendingHints.removeAll { it.id in through } }
+                    state.update { st ->
+                        st.copy(failing = null, sentAt = now(), hintSentAt = if (st.lastHint?.id in through) now() else st.hintSentAt)
+                    }
                 }
                 r.status in listOf(400, 401, 403) -> {
                     val why = runCatching { recJson.decodeFromString(Problem.serializer(), r.body).error }.getOrNull()
