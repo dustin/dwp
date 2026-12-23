@@ -66,6 +66,15 @@
 // (rollingMedian), course_bests the runs that were their course's best
 // when ridden. The apps show these as they are (dwp #155), so the sums
 // and course rules live only in the web's code.
+//
+// versus (dwp #108) is this rider's side of the versus page (versus.js,
+// SUP foil runs), as of publishing: {year, first, latest (epoch s),
+// total: {n, km, h, foilKm, foilH, paddleUps, avgKm, onFoil},
+// this_year: {n, km, h, foilKm, foilH}, recent (90 days): {n, km, foilKm,
+// foilH, days}, avg: {speed, foilSpeed, topSpeed, km, onFoil, segment,
+// paddleUps, hr, minHr, wind}, spot_count, months: [12 km, oldest first,
+// ending this Hawaii month], records: [{key, label, lower, value, display,
+// id, ts, route}]}; a value is null where there's none.
 
 import fs from 'node:fs';
 import { loadWeb } from '../web/lib/node-web.mjs';
@@ -91,6 +100,7 @@ const { courses, courseAxis, rollingMedian, bestsWhenRidden } = await component(
 const { hubSummary } = await component('hub-summary.js');
 const { statsOf, gearStats, boardFoils, boardMiles, foilSpeed, avgHr, minHr } = await component('gear-stats.js');
 const { pickDownwindOnly, scopeRuns } = await component('scope.js');
+const { versusRuns, versusSummary, versusJson } = await component('versus.js');
 
 const trims = job.trims ? JSON.parse(fs.readFileSync(job.trims, 'utf8')) : {};
 const dropped = job.dropped ? JSON.parse(fs.readFileSync(job.dropped, 'utf8')) : {};
@@ -245,6 +255,7 @@ function summaryJson(rider, runs) {
     })),
     course_bests: [...bestsWhenRidden(runs)].map(String),
     gear: gearJson(runs),
+    versus: versusJson(versusSummary(versusRuns(runs))),
   };
 }
 

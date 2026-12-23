@@ -161,9 +161,20 @@ assert.equal(hub.recent.length, 13);
 assert(hub.recent.every((d, i) => i === 0 || d.ts <= hub.recent[i - 1].ts));
 assert(Array.isArray(hub.wind));
 
-// Achievements are left out: they're tested from their own JSON, and some
+// The versus side (dwp #108): all-time numbers and records, which don't
 // depend on the day the test runs.
-const made = { ...JSON.parse(fs.readFileSync(fixtureSummary, 'utf8')), achievements: [] };
+const vs = cs.versus;
+assert.equal(vs.total.n, 12);
+assert.equal(vs.total.km, 230);
+assert.equal(vs.months.length, 12);
+const longest = vs.records.find(r => r.key === 'longest_run');
+assert.equal(longest.value, 20);
+assert.equal(longest.lower, false);
+assert(vs.records.some(r => r.key === 'course' && r.lower));
+
+// Achievements and versus are left out: they're tested above, and some of
+// them depend on the day the test runs.
+const made = { ...JSON.parse(fs.readFileSync(fixtureSummary, 'utf8')), achievements: [], versus: null };
 const committed = path.join(FIXTURES, 'rider-summary.json');
 if (process.env.UPDATE_FIXTURES) fs.writeFileSync(committed, JSON.stringify(made, null, 1) + '\n');
 assert.deepEqual(JSON.parse(fs.readFileSync(committed, 'utf8')), made,
