@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""The importer service (dwp #150): makes runs of the GPX files asked for in
+the import queue, apart from the Matrix bot, which only asks and then says
+how it went (import_queue.py, importer.py).
+
+    ./dwp-importer [--workers N] [--spool DIR]
+
+Up to --workers riders' imports run at once (default 2), each rider's one
+at a time, oldest first. When the queue empties after imports it asks
+publishd for a publish. As it starts it puts back what a crash left half
+done, and asks again for room runs the database lost (originals.py).
+
+Runs where the database and add-run do (the bot's host), with the bot's
+environment (bin/dwp-bot-env): DWP_DB, DWP_MQTT for publishd,
+RCLONE_CONFIG and DWP_ORIGINALS for the archive, DWP_API and
+DWP_API_TOKEN_FILE for app uploads' other copies.
+"""
+
+import argparse
+import os
+import sys
+
+BOT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, BOT_DIR)
+import common  # noqa: E402,F401 - puts db/ on the path
+import import_queue  # noqa: E402
+import importer  # noqa: E402
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--workers", type=int, default=2, help="riders imported at once")
+    ap.add_argument("--spool", default=None, help="the queue's directory (DWP_IMPORT_SPOOL)")
+    args = ap.parse_args()
+    common.log(f"importer: {args.workers} at once, queue in {args.spool or import_queue.SPOOL}")
+    importer.Importer(args.workers, args.spool).run_forever()
+
+
+if __name__ == "__main__":
+    main()

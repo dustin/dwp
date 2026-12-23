@@ -35,12 +35,19 @@ let
     "--mqtt" cfg.mqtt
     "--api-mqtt" cfg.apiMqtt
   ]
+  ++ [ "--importer" (if cfg.importer.enable then "service" else "here") "--import-workers" (toString cfg.importer.workers) ]
   ++ lib.optional (!cfg.live) "--no-live"
   ++ lib.optionals (cfg.ollama != null) [ "--ollama" cfg.ollama ]
   ++ lib.optionals (cfg.exportUpload != null) [ "--export-upload" cfg.exportUpload "--export-link" cfg.exportLink ]
   ++ lib.concatMap (room: [ "--room" room ]) (lib.optional (cfg.room != null) cfg.room ++ cfg.rooms);
   # The bot's publishes ask publishd on the same broker it reads weather
   # from (on macOS a launchd agent may only reach it by a Tailscale name).
+  # The importer service (bot/dwp-importer, dwp #150): imports apart from the bot.
+  importerCommand = [
+    "${cfg.package}/bin/dwp-bot-env"
+    "${root}/bot/dwp-importer"
+    "--workers" (toString cfg.importer.workers)
+  ];
   publishEnv = lib.optionalAttrs (cfg.mqtt != "") { DWP_MQTT = cfg.mqtt; }
     // lib.optionalAttrs (cfg.rcloneConfig != null) { RCLONE_CONFIG = cfg.rcloneConfig; }
     // lib.optionalAttrs (cfg.originals != null) { DWP_ORIGINALS = cfg.originals; }
@@ -135,6 +142,18 @@ in
       default = null;
       description = "RCLONE_CONFIG for the bot: its s3 remote (publish) and one remote per Drive rider (drive-sync).";
     };
+    importer = {
+      enable = mkOption {
+        type = types.bool;
+        default = true;
+        description = "Run the importer as its own service (dwp-importer); off, the bot imports in a thread of its own.";
+      };
+      workers = mkOption {
+        type = types.int;
+        default = 2;
+        description = "How many riders' runs import at once (each rider's one at a time).";
+      };
+    };
     originals = mkOption {
       type = types.nullOr types.str;
       default = null;
@@ -161,6 +180,22 @@ in
           } // publishEnv;
         };
       };
+      launchd.agents.dwp-importer = lib.mkIf cfg.importer.enable {
+        enable = true;
+        config = {
+          Label = "pro.downwind.importer";
+          ProgramArguments = importerCommand;
+          RunAtLoad = true;
+          KeepAlive = true;
+          ThrottleInterval = 30;
+          StandardOutPath = "${config.home.homeDirectory}/Library/Logs/dwp-importer.log";
+          StandardErrorPath = "${config.home.homeDirectory}/Library/Logs/dwp-importer.log";
+          EnvironmentVariables = {
+            HOME = config.home.homeDirectory;
+            LANG = "en_US.UTF-8";
+          } // publishEnv;
+        };
+      };
     })
     (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
       systemd.user.services.dwp-matrix-bot = {
@@ -173,6 +208,19 @@ in
           Environment = lib.mapAttrsToList (k: v: "${k}=${v}") publishEnv;
           Restart = "always";
           RestartSec = 30;
+        };
+        Install.WantedBy = [ "default.target" ];
+      };
+      systemd.user.services.dwp-importer = lib.mkIf cfg.importer.enable {
+        Unit = {
+          Description = "downwind.pro importer (GPX to runs, for the bot and the apps)";
+          After = [ "network-online.target" ];
+        };
+        Service = {
+          ExecStart = lib.escapeShellArgs importerCommand;
+          Environment = lib.mapAttrsToList (k: v: "${k}=${v}") publishEnv;
+          Restart = "always";
+          RestartSec = 10;
         };
         Install.WantedBy = [ "default.target" ];
       };

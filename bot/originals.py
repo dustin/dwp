@@ -17,8 +17,8 @@ logged and said once in the room.
 The dwp database can lose a run after its import (moving between pitrick
 and the standby, or an older copy taking over). App uploads come back from
 dwp-api (phone_uploads.find_lost); room imports come back from here: each
-is recorded in the database's matrix_imports, and when the bot starts it
-imports again every archived room file with no record and no run
+is recorded in the database's matrix_imports, and when the importer
+starts it imports again every archived room file with no record and no run
 (find_lost). A run deleted, split or replaced since keeps its record, so it
 isn't brought back. A file archived before the table's first record (the
 bot ran before migrate-matrix-imports.sql, so it couldn't record) is only
@@ -34,7 +34,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timezone
 
-from common import DWP_DB_DIR, latest, log, query, run, runs, sql_str, tail
+from common import DWP_DB_DIR, latest, log, query, run, sql_str, tail
 
 
 def archive():
@@ -161,10 +161,11 @@ def lost(files, recorded, present, metas, since=None):
     return to_record, again
 
 
-def find_lost(add_run_cmd, publish, lock, say=None):
-    """Once, as the bot starts: import again the room files the database
-    lost. Only with a database we can write to (a read-only one is the
-    standby's, and behind), and nothing on any doubt."""
+def find_lost(say=None):
+    """Once, as the importer starts: ask for the room files the database
+    lost to be imported again (import_queue.py, source "lost"). Only with
+    a database we can write to (a read-only one is the standby's, and
+    behind), and nothing on any doubt."""
     if not archive():
         return
     try:
@@ -200,27 +201,22 @@ def find_lost(add_run_cmd, publish, lock, say=None):
     record(to_record)
     if not again:
         return
-    back, failed = [], []
-    with tempfile.TemporaryDirectory(prefix="dwp-originals-") as tmp, lock:
+    import import_queue
+    asked, failed = [], []
+    with tempfile.TemporaryDirectory(prefix="dwp-originals-") as tmp:
         for rider, s, m in again:
             path = os.path.join(tmp, f"{s}.gpx")
             ok, _, err = _rclone("copyto", f"{archive()}/matrix/{rider}/{s}.gpx", path)
-            if ok:
-                before = runs(rider)
-                ok, err = run(add_run_cmd(path, m.get("foil") or "unspecified", m.get("board") or "unspecified",
-                                          rider, publish=False, activity=m.get("activity") or ""))
-                new = runs(rider) - before if ok else set()
             if not ok:
                 failed.append((rider, m.get("name") or s, tail(err, 1)))
                 continue
-            dwid = new.pop() if len(new) == 1 else None
-            record([(s, rider, dwid)])
-            back.append((rider, m.get("name") or s))
-    if back:
-        publish()
-    log(f"originals: imported again {len(back)} room file(s) the database lost, {len(failed)} failed")
-    if say and (back or failed):
+            import_queue.submit(path, rider, "lost", sha=s, name=m.get("name") or s,
+                                foil=m.get("foil") or "unspecified", board=m.get("board") or "unspecified",
+                                activity=m.get("activity") or "")
+            asked.append((rider, m.get("name") or s))
+    log(f"originals: asked to import again {len(asked)} room file(s) the database lost, {len(failed)} unreadable")
+    if say and (asked or failed):
         say("💾 The database lost " + (f"{len(again)} runs" if len(again) > 1 else "a run")
-            + " sent to the room; imported again from the archive: "
-            + (", ".join(f"{r.title()} {n}" for r, n in back) or "none")
+            + " sent to the room; importing again from the archive: "
+            + (", ".join(f"{r.title()} {n}" for r, n in asked) or "none")
             + "".join(f"\n❌ {r.title()} {n}: {why}" for r, n, why in failed))

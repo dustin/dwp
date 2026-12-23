@@ -1,6 +1,7 @@
 """matrix-bot's imports: GPX files and zips sent to the room (or fetched
-from a link) become runs through db/add-run, then a publish, and the
-summaries of new runs a sync brings in.
+from a link) are asked of the importer (import_queue.py, importer.py:
+dwp #150), and the bot says how they went; and the summaries of new runs a
+sync brings in.
 
 Only the Python standard library, like db/.
 """
@@ -8,15 +9,14 @@ Only the Python standard library, like db/.
 import os
 import re
 import shutil
-import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
 
-from common import achievements, escape, latest, run, runs, summary, tail
-import originals
+from common import achievements, escape, latest, summary
+import import_queue
 import dwp_publish  # db/, which common puts on the path
 from run_edits import resolve_gear
 
@@ -86,6 +86,20 @@ def publish_timed():
         return time.monotonic() - t, None
     except dwp_publish.PublishError as e:
         return time.monotonic() - t, str(e)
+
+
+def published_ok():
+    """publish_timed as import_queue.wait wants it: (ok, error)."""
+    _, err = publish_timed()
+    return err is None, err
+
+
+def queued(rid, publish=True):
+    """The result of import request rid, once it's imported: by the
+    importer, or here when it isn't running (then published here too,
+    unless publish is false: more of a batch to come)."""
+    import importer  # it uses this module's add_run_cmd
+    return import_queue.wait(rid, importer.do_import, publish=published_ok if publish else None)
 
 
 def foil_lookup_failed(out):
@@ -172,65 +186,51 @@ def import_files(mx, room, event_id, files, foil, board, rider, fetched=None):
     head = f"Importing {len(files)} GPX files as {rider}'s runs"
     status = mx.notice(room, head + "…", reply_to=event_id)
     progress = (lambda text: mx.edit(room, status, text)) if status else (lambda text: None)
-    failed, unknown, parse, db = [], 0, 0.0, 0.0
-    waited = time.monotonic()
-    with SYNC_LOCK:
-        start = time.monotonic()
-        if start - waited > 5:
-            progress(f"{head}… (waited for a sync to finish)")
-        before = runs(rider)
-        had = before
-        shown = start
-        for i, (name, f) in enumerate(files, 1):
-            ok, out = run(add_run_cmd(f, foil, board, rider, publish=False))
-            if not ok and foil == "-" and foil_lookup_failed(out):
-                # nothing ridden from that beach yet: fix the foil later
-                p, l = import_times(out)
-                parse, db = parse + p, db + l
-                ok, out = run(add_run_cmd(f, "new unknown", board, rider, publish=False))
-                unknown += ok
-            p, l = import_times(out)
-            parse, db = parse + p, db + l
-            if not ok:
-                failed.append((name, tail(out, 1)))
-                originals.keep_failed(f, name, rider, tail(out, 3),
-                                      say=lambda t: mx.notice(room, t, reply_to=event_id))
-            else:  # kept for good, with the run it made (dwp #123)
-                now = runs(rider)
-                made = now - had
-                had = now
-                originals.keep_room_file(f, name, rider, made.pop() if len(made) == 1 else None,
-                                         say=lambda t: mx.notice(room, t, reply_to=event_id))
-            if time.monotonic() - shown > 15 and i < len(files):  # edits are cheap, not free
-                shown = time.monotonic()
-                progress(f"{head}… {i}/{len(files)}"
-                         + (f", {len(failed)} failed" if failed else ""))
-        new = runs(rider) - before
-        done = len(files) - len(failed)
-        took = time.monotonic() - start
-        published = pub_time = None
-        if done:
-            progress(f"💾 {rider}: {done} of {len(files)} runs saved to the database. "
-                     "Publishing…")
-            pub_time, published = publish_timed()
-            progress(f"💾 {rider}: {done} of {len(files)} runs saved to the database. "
-                     + ("❌ publish failed." if published else "📤 published."))
+    failed, unknown, parse, db, new, last = [], 0, 0.0, 0.0, set(), None
+    start = time.monotonic()
+    # All asked for at once: the importer takes them in order.
+    ids = [(name, import_queue.submit(f, rider, "room", name=name, foil=foil, board=board, batch=True,
+                                      unknown_foil_ok=True)) for name, f in files]
+    shown = start
+    for i, (name, rid) in enumerate(ids, 1):
+        r = queued(rid, publish=i == len(ids))
+        parse, db = parse + (r.get("parse") or 0), db + (r.get("db") or 0)
+        for note in r.get("notes") or []:
+            mx.notice(room, note, reply_to=event_id)
+        if r.get("ok"):
+            new |= set(r.get("dwids") or [])
+            unknown += bool(r.get("unknown_foil"))
+            last = rid
         else:
-            progress(f"❌ {rider}: nothing saved to the database")
+            failed.append((name, r.get("why") or "failed"))
+        if time.monotonic() - shown > 15 and i < len(ids):  # edits are cheap, not free
+            shown = time.monotonic()
+            progress(f"{head}… {i}/{len(ids)}" + (f", {len(failed)} failed" if failed else ""))
+    done = len(files) - len(failed)
+    took = time.monotonic() - start
+    published = pub_time = None
+    if done:
+        progress(f"💾 {rider}: {done} of {len(files)} runs saved to the database. Publishing…")
+        t = time.monotonic()
+        pub = import_queue.wait_published(last) or {"ok": False, "error": "no word from the publish"}
+        pub_time, published = time.monotonic() - t, pub.get("error") if not pub.get("ok") else None
+        progress(f"💾 {rider}: {done} of {len(files)} runs saved to the database. "
+                 + ("❌ publish failed." if published else "📤 published."))
+    else:
+        progress(f"❌ {rider}: nothing saved to the database")
     lines = [f"{'✅' if done else '❌'} {rider}: imported {done} of {len(files)} GPX files"]
     profile(mx, f"{rider}: {done} of {len(files)} GPX files in "
                 f"{secs(took + (pub_time or 0) + (fetched or 0))}: "
                 + (f"download {secs(fetched)} · " if fetched is not None else "")
                 + f"parse {secs(parse)} · db {secs(db)} (import {secs(took)} wall)"
-                + (f" · publish {secs(pub_time)}" if pub_time is not None else "")
-                + (f" · waited {secs(start - waited)} for a sync" if start - waited > 1 else ""))
+                + (f" · publish {secs(pub_time)}" if pub_time is not None else ""))
     if unknown:
         lines.append(f"{unknown} with foil unknown (no earlier foil from that beach)")
     if failed:
         lines.append(f"{len(failed)} failed:")
         lines += [f"  {n}: {why}" for n, why in failed[:10]]
         if len(failed) > 10:
-            lines.append(f"  … and {len(failed) - 10} more (see the bot's log)")
+            lines.append(f"  … and {len(failed) - 10} more (see the importer's log)")
     if published:
         lines.append(f"❌ publish failed: {published}")
     mx.notice(room, "\n".join(lines), reply_to=event_id)
@@ -238,6 +238,8 @@ def import_files(mx, room, event_id, files, foil, board, rider, fetched=None):
 
 
 def import_gpx(mx, room, event_id, path, foil, rider, activity=""):
+    """Import one GPX from the room; False (having said why) when it
+    failed, so the file can wait for another foil or !retry."""
     foil, board = split_caption(foil)
     if board:
         board, why = resolve_gear(rider, "board", board)
@@ -247,36 +249,29 @@ def import_gpx(mx, room, event_id, path, foil, rider, activity=""):
                       reply_to=event_id)
             return False
     mx.react(room, event_id, "👀")
-    before = runs(rider)
-    ok, out = run(add_run_cmd(path, foil, board, rider, publish=False, activity=activity))
-    if not ok:
-        # kept even so (dwp #123); a !retry that works keeps it as imported
-        originals.keep_failed(path, os.path.basename(path), rider, tail(out, 3), activity,
-                              say=lambda t: mx.notice(room, t, reply_to=event_id))
-        why = foil_lookup_failed(out)
-        if why:  # the foil lookup failed: ask again, the file waits
-            why = why.split("Error: ")[-1].strip()
-            mx.notice(room, f"🤔 {why}\nWhich foil? If it's one you haven't ridden "
+    r = queued(import_queue.submit(path, rider, "room", name=os.path.basename(path), foil=foil, board=board,
+                                   activity=activity))
+    for note in r.get("notes") or []:
+        mx.notice(room, note, reply_to=event_id)
+    if not r.get("ok"):
+        if r.get("foil_question"):  # the foil lookup failed: ask again, the file waits
+            mx.notice(room, f"🤔 {r['foil_question']}\nWhich foil? If it's one you haven't ridden "
                             "before, send its full name after \"new\", e.g. "
                             "new Axis Spitfire 1180.", reply_to=event_id)
         else:
+            out = r.get("out") or r.get("why") or ""
             again = "\nSend !retry to try this file again."
-            mx.notice(room, f"❌ add-run failed:\n{tail(out)}{again}", reply_to=event_id,
-                      html=f"❌ add-run failed:<pre><code>{escape(tail(out))}</code></pre>"
+            mx.notice(room, f"❌ add-run failed:\n{out}{again}", reply_to=event_id,
+                      html=f"❌ add-run failed:<pre><code>{escape(out)}</code></pre>"
                            f"{escape(again)}")
         return False
-    parse, db = import_times(out)
+    dwids = r.get("dwids") or []
+    row = latest(rider, dwids[0]) if len(dwids) == 1 else None
     # The summary comes from the database, so it goes out before the
     # publish rather than waiting on it.
-    new = runs(rider) - before
-    dwid = new.pop() if len(new) == 1 else None
-    r = latest(rider, dwid) if dwid else None
-    # kept for good, with the run it made (dwp #123)
-    originals.keep_room_file(path, os.path.basename(path), rider, dwid, activity,
-                             say=lambda t: mx.notice(room, t, reply_to=event_id))
-    if r:
-        text, html = summary(r, rider)
-        recs = achievements(rider, r["id"])
+    if row:
+        text, html = summary(row, rider)
+        recs = achievements(rider, row["id"])
         if recs:
             text += "\n" + "\n".join(recs)
             html += "<br>" + "<br>".join(map(escape, recs))
@@ -284,9 +279,11 @@ def import_gpx(mx, room, event_id, path, foil, rider, activity=""):
     else:
         mx.notice(room, "✅ imported (couldn't tell which run it is)", reply_to=event_id)
     status = mx.notice(room, "💾 saved to the database. Publishing…", reply_to=event_id)
-    pub_time, failed = publish_timed()
-    profile(mx, f"{rider}: 1 GPX: parse {secs(parse)} · db {secs(db)} · "
-                f"publish {secs(pub_time)}")
+    t = time.monotonic()
+    pub = import_queue.wait_published(r["id"]) or {"ok": False, "error": "no word from the publish"}
+    failed = None if pub.get("ok") else pub.get("error")
+    profile(mx, f"{rider}: 1 GPX: parse {secs(r.get('parse') or 0)} · db {secs(r.get('db') or 0)} · "
+                f"publish {secs(time.monotonic() - t)}")
     done = (f"❌ publish failed: {failed}\nThe run is in the database; !publish tries again."
             if failed else "💾 saved to the database · 📤 published")
     if status:
@@ -297,9 +294,6 @@ def import_gpx(mx, room, event_id, path, foil, rider, activity=""):
 
 
 SYNC_SUMMARIES = 5  # a first sync can bring in dozens; describe only the latest
-
-
-SYNC_LOCK = threading.Lock()  # one drive-sync at a time, asked for or scheduled
 
 
 def announce(mx, room, event_id, rider, dwids):

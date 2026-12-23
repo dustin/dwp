@@ -1,8 +1,9 @@
 """GPX files shared to the phone app, imported the way a GPX sent to the
 room is (importing.py): the app sends the file with its foil and board to
 dwp-api (api/src/API/Uploads.hs), which tells the bot over MQTT (api_link.py,
-live/API.md); the bot takes it, fetches the GPX, runs add-run, publishes,
-reports back for the app, and tells the rooms with "runs" on, like a
+live/API.md); the bot takes it, fetches the GPX, hands it to the importer
+(import_queue.py, importer.py: dwp #150), which merges and imports it and
+has it published, then the bot reports back for the app, and tells the rooms with "runs" on, like a
 synced run.
 
 The app can change an upload's foil and board at any time. The bot
@@ -42,10 +43,10 @@ import urllib.request
 import xml.etree.ElementTree as ET
 
 from app_people import API, Trouble
-import originals
 import track_merge
-from common import DWP_DB_DIR, achievements, escape, latest, log, query, run, runs, sql_str, summary, tail
-from importing import SYNC_LOCK, add_run_cmd, foil_lookup_failed, publish_timed, unspecified
+from common import DWP_DB_DIR, achievements, escape, latest, log, query, run, sql_str, summary, tail
+import import_queue
+from importing import foil_lookup_failed, publish_timed, queued, unspecified
 from run_edits import gear_sql, resolve_gear
 
 INTERRUPTED = ("The import was interrupted before it finished. If the run isn't on the "
@@ -208,56 +209,37 @@ def merged(u, data):
 
 
 def import_upload(u, tmp):
-    """Import one upload; (state, report, (text, html) for the rooms or None).
+    """Import one upload through the importer (import_queue.py, dwp #150);
+    (state, report, (text, html) for the rooms or None).
 
     A failed report says whether the file is at fault ("final"), and dwp-api
     takes that as no more tries (dwp #84)."""
-    rider, foil, board = u["rider"], u["foil"], u["board"]
+    rider, board = u["rider"], u["board"]
     if board and not unspecified(board):
         board, why = resolve_gear(rider, "board", board)
         if why:
             return "failed", {"why": why, "final": True}, None
     path = os.path.join(tmp, "upload.gpx")
-    data = _gpx(u["id"])
     with open(path, "wb") as f:
-        f.write(data)
-    with SYNC_LOCK:
-        both, note, others, old = merged(u, data)
-        src = path
-        if note:
-            src = os.path.join(tmp, "merged.gpx")
-            with open(src, "wb") as f:
-                f.write(both)
-            log(f"phone upload {u['id']}: merged with {', '.join(others)}: {note}")
-            # the run being replaced keeps its gear when this copy has none
-            prev = latest(rider, old) or {}
-            if unspecified(foil) and prev.get("foil"):
-                foil = prev["foil"]
-            if (board is None or unspecified(board)) and prev.get("board"):
-                board = prev["board"]
-        before = runs(rider)
-        ok, out = run(add_run_cmd(src, foil, board, rider, publish=False))
-        new = runs(rider) - before
-    if not ok:
-        why = foil_lookup_failed(out)
-        return "failed", {"why": why.split("Error: ")[-1].strip() if why else tail(out, 3),
-                          "final": hopeless(out)}, None
-    r = latest(rider, new.pop()) if len(new) == 1 else None
-    record([(i, rider, r["id"] if r else None) for i in [u["id"]] + others])
-    originals.keep(path, "app", u["id"], originals.sidecar(rider, "app", u["name"], r))
-    if not r:
+        f.write(_gpx(u["id"]))
+    up = {"id": u["id"], "name": u["name"], "rider": rider, "foil": u["foil"], "board": board}
+    r = queued(import_queue.submit(path, rider, "app", name=u["name"], upload=up))
+    if not r.get("ok"):
+        return "failed", {"why": r.get("why") or "the import failed", "final": bool(r.get("final"))}, None
+    dwids = r.get("dwids") or []
+    row = latest(rider, dwids[0]) if len(dwids) == 1 else None
+    if not row:
         return "done", {"text": "Imported, but I couldn't tell which run it is."}, None
-    text, html = summary(r, rider)
+    text, html = summary(row, rider)
     lines = text.split("\n")
     url = lines.pop() if lines[-1].startswith("https://") else None
-    recs = achievements(rider, r["id"])
-    pub_time, failed = publish_timed()
-    if note:
+    recs = achievements(rider, row["id"])
+    pub = import_queue.wait_published(r["id"]) or {"ok": False, "error": "no word from the publish"}
+    if r.get("merged"):
         lines.append("⌚📱 One run from your watch and phone recordings.")
-    report = {"text": "\n".join(lines + recs), "url": url, "run": r["id"],
-              "published": failed is None}
-    if failed:
-        report["publishError"] = failed
+    report = {"text": "\n".join(lines + recs), "url": url, "run": row["id"], "published": bool(pub.get("ok"))}
+    if not pub.get("ok"):
+        report["publishError"] = pub.get("error")
     room_text = f"📱 {rider.title()}: {text}" + ("\n" + "\n".join(recs) if recs else "")
     room_html = f"📱 {escape(rider.title())}: {html}" + ("<br>" + "<br>".join(map(escape, recs)) if recs else "")
     return "done", report, (room_text, room_html)
@@ -385,7 +367,7 @@ def regear(changes, command):
         sql, why = _gear_sql(u) if u.get("run") else (None, "I couldn't tell which run it is.")
         if sql:
             log(f"phone upload {u['id']}: gear foil {u['foil']!r} board {u['board']!r} on run {u['run']}")
-            with SYNC_LOCK:
+            with import_queue.rider_lock(u["rider"]):
                 ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", f"use dwp; begin; {sql} commit;"],
                               cwd=DWP_DB_DIR)
             if not ok:

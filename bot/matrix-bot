@@ -125,8 +125,10 @@ room: it doesn't speak E2EE.
 
 This file is the Matrix client, the commands and the conditions. Beside
 it: common.py (db/ commands, database queries, run summaries), importing.py
-(GPX and zip imports, sync announcements), phone_uploads.py (GPX files
-shared to the phone app), run_edits.py (!foil, !board,
+(GPX and zip imports asked of the importer, sync announcements),
+import_queue.py and importer.py (the importer, its own service
+dwp-importer: dwp #150), phone_uploads.py (GPX files shared to the phone
+app), run_edits.py (!foil, !board,
 !glitch, !trim, !split, !unsplit, !delete), ask.py, forecast.py,
 run_alerts.py, sources.py and ../live/mqtt_weather.py.
 
@@ -164,7 +166,6 @@ import sources  # noqa: E402
 import ask  # noqa: E402
 import forecast  # noqa: E402
 import importing  # noqa: E402
-import originals  # noqa: E402
 import api_link  # noqa: E402
 import app_people  # noqa: E402
 import live_runs  # noqa: E402
@@ -173,7 +174,9 @@ import app_exports  # noqa: E402
 from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
 from run_edits import GEAR, TRIM_AT, app_gear, app_glitch, app_trim, delete_run, gear_for, glitch, resolve_gear, set_activity, set_downwind, set_gear, split, trim, unsplit  # noqa: E402
 from diag import diag  # noqa: E402
-from importing import SYNC_LOCK, announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
+from importing import announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
+import import_queue  # noqa: E402
+import importer  # noqa: E402
 
 STATUS_EVERY = 5 * 60  # how often the bot's status checks the conditions
 EDIT_EVERY = 15 * 60  # the least time between edits of the pinned message
@@ -504,11 +507,11 @@ def sync(mx, room, event_id, riders):
     want = [r for r in riders if r in drive] if riders else sorted(drive)
     if not want and not missing:
         mx.notice(room, "Nobody has a Drive folder to sync.", reply_to=event_id)
-    jobs = [(f"Drive ({r})", ["./drive-sync", r]) for r in want]
+    jobs = [(f"Drive ({r})", r) for r in want]
     before = {r: runs(r) for r in want}
-    for what, cmd in jobs:
-        with SYNC_LOCK:
-            ok, out = run(cmd)
+    for what, who in jobs:
+        with import_queue.rider_lock(who):  # not while the importer has one of theirs
+            ok, out = run(["./drive-sync", who])
         summary = next((ln for ln in reversed(out.splitlines()) if ln.startswith("imported ")),
                        "")
         if ok:
@@ -1421,7 +1424,7 @@ class Bot:
         try:
             for rider in sorted(drive_riders()):
                 before = runs(rider)
-                with SYNC_LOCK:
+                with import_queue.rider_lock(rider):
                     ok, out = run(["./drive-sync", rider])
                 if not ok:
                     log(f"scheduled sync for {rider} failed:\n{tail(out)}")
@@ -2065,11 +2068,24 @@ class Bot:
         return {row["slug"] for row in query("select slug from activities")}
 
     def attempt(self, room, sender, eid, path, foil, rider, activity=""):
-        """Import; if that fails, the file waits for another foil or !retry."""
-        if import_gpx(self.mx, room, eid, path, foil, rider, activity):
-            os.unlink(path)
-        else:
+        """Import (the importer does it, dwp #150; the room keeps listening
+        meanwhile); if that fails, the file waits for another foil or !retry."""
+        def job():
+            try:
+                if import_gpx(self.mx, room, eid, path, foil, rider, activity):
+                    os.unlink(path)
+                    return
+            except Exception as e:  # noqa: BLE001 - say so rather than die quietly
+                log(f"import failed: {e!r}")
+                self.mx.notice(room, f"❌ import failed: {e}", reply_to=eid)
             self.pending[room, sender] = (eid, path, time.time(), foil, rider, activity)
+        threading.Thread(target=job, name="import", daemon=True).start()
+
+    def relay_import_notices(self):
+        """What the importer had to say (a lost run brought back), in the
+        first room."""
+        for text in import_queue.take_notices():
+            self.mx.notice(self.rooms[0], text)
 
     def max_hr(self, room, eid, whose, value, own):
         """!maxhr: show whose max heart rate for the web's heart rate zones,
@@ -2170,6 +2186,11 @@ def main(argv=None):
                     help="broker with the weather/+ station feed (\"\" for none)")
     ap.add_argument("--api-mqtt", default="100.119.138.16", metavar="HOST[:PORT]",
                     help="dwp-api's broker on aws1 (tailnet), for its work (\"\" for none)")
+    ap.add_argument("--importer", choices=["service", "here"], default="service",
+                    help="who imports: the dwp-importer service (default; with it down, each import "
+                         "is done here), or a thread here")
+    ap.add_argument("--import-workers", type=int, default=2,
+                    help="with --importer here: riders imported at once")
     ap.add_argument("--no-live", dest="live", action="store_false",
                     help=f"don't write {LIVE_KEY} (live/live-wind does, on aws1)")
     ap.add_argument("--export-upload", metavar="URL",
@@ -2198,7 +2219,7 @@ def main(argv=None):
         host, _, port = args.api_mqtt.partition(":")
         bot.start_api(host, int(port or 1883))
     # runs the database lost since they imported (dwp #123): app uploads from
-    # dwp-api, room files from the archive (originals.py)
+    # dwp-api here; room files from the archive are the importer's (originals.py)
     say = lambda text: mx.notice(bot.rooms[0], text)  # noqa: E731
 
     def find_lost():
@@ -2214,8 +2235,11 @@ def main(argv=None):
             say(f"⚠️ Imports and publishing will fail: {schema_check.message(names)}")
         if args.api_mqtt and app_people.enabled():
             phone_uploads.find_lost(say)
-        originals.find_lost(importing.add_run_cmd, importing.publish_timed, SYNC_LOCK, say)
     threading.Thread(target=find_lost, name="find-lost", daemon=True).start()
+    # The importer (dwp #150): its own service (bot/dwp-importer), or here.
+    if args.importer == "here":
+        threading.Thread(target=importer.Importer(args.import_workers).run_forever, name="importer",
+                         daemon=True).start()
 
     me = mx.call("GET", "/_matrix/client/v3/account/whoami")["user_id"]
     bot.rider_of(me)  # loads riders.matrix
@@ -2291,6 +2315,10 @@ def main(argv=None):
             bot.scheduled_sync()
         except Exception as e:
             log(f"scheduled sync failed: {e!r}")
+        try:
+            bot.relay_import_notices()
+        except Exception as e:
+            log(f"importer notices failed: {e!r}")
         try:
             bot.expire_requests()
         except Exception as e:

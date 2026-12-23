@@ -2,6 +2,7 @@
 imported again from it (dwp #123).  cd bot && python3 -m unittest test_originals.py"""
 
 import json
+import tempfile
 import os
 import sys
 import threading
@@ -9,6 +10,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import import_queue
 import originals  # noqa: E402
 
 
@@ -107,38 +109,32 @@ class OriginalsTest(unittest.TestCase):
         side = json.loads(fake.files[f"{ARCHIVE}/failed/dustin/{key}.json"])
         self.assertEqual((side["source"], side["run"], side["error"]), ("failed", None, "Error: no points"))
 
-    def test_find_lost_imports_again_from_the_archive(self):
+    def test_find_lost_asks_the_importer_again(self):
         meta = {"rider": "dustin", "name": "x.gpx", "foil": "Axis 1180", "board": None, "activity": "", "run": "r9",
                 "imported": "2026-12-23T00:00:00+00:00"}
         fake = Fake({f"{ARCHIVE}/matrix/dustin/s1.gpx": b"<gpx/>", f"{ARCHIVE}/matrix/dustin/s1.json": json.dumps(meta).encode()})
-        runs_seen = iter([set(), {"n1"}])
-        calls, said, published = [], [], []
-
-        def run(cmd, cwd=None):
-            calls.append(cmd)
-            return True, ""
-
-        cmd = lambda path, foil, board, rider, publish, activity: ["add-run", foil, board]  # noqa: E731
-        with mock.patch.object(originals, "_rclone", fake), mock.patch.object(originals, "run", run), \
+        said = []
+        with tempfile.TemporaryDirectory() as spool, \
+             mock.patch.object(originals, "_rclone", fake), mock.patch.object(originals, "run", return_value=(True, "")), \
              mock.patch.object(originals, "query", side_effect=[[], [{"t": 0}], []]), \
-             mock.patch.object(originals, "runs", lambda r: next(runs_seen)):
-            originals.find_lost(cmd, lambda: published.append(1), threading.Lock(), said.append)
-        self.assertIn(["add-run", "Axis 1180", "unspecified"], calls)
-        self.assertIn("('s1', 'dustin', 'n1'::uuid", calls[-1][-1])
-        self.assertEqual(published, [1])
+             mock.patch.object(import_queue, "SPOOL", spool):
+            originals.find_lost(said.append)
+            asked = import_queue.pending(spool)
+        self.assertEqual([(r["rider"], r["source"], r["sha"], r["foil"], r["board"]) for r in asked],
+                         [("dustin", "lost", "s1", "Axis 1180", "unspecified")])
         self.assertIn("Dustin x.gpx", said[0])
 
     def test_find_lost_leaves_recorded_alone(self):
         fake = Fake({f"{ARCHIVE}/matrix/dustin/s1.json": b"{}"})
         with mock.patch.object(originals, "_rclone", fake), mock.patch.object(originals, "run", return_value=(True, "")) as rn, \
              mock.patch.object(originals, "query", side_effect=[[{"sha256": "s1"}]]):
-            originals.find_lost(None, None, threading.Lock())
+            originals.find_lost()
         self.assertEqual(len(rn.call_args_list), 1)  # the write probe only
 
     def test_find_lost_read_only_does_nothing(self):
         with mock.patch.object(originals, "run", return_value=(False, "read-only")), \
              mock.patch.object(originals, "_rclone") as rc:
-            originals.find_lost(None, None, threading.Lock())
+            originals.find_lost()
         rc.assert_not_called()
 
 
