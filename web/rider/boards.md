@@ -18,7 +18,7 @@ const gated = await riderGate();
 // it changes something. The default (SUP foil downwinds for most riders)
 // is the page as it was. Foil-only parts hide without a foil.
 import * as fmt from "./components/formatters.js";
-import {spanSpeed, foilingSpeed} from "./components/speeds.js";
+import {gearStats, foilSpeed, foilSpeedOf, bestBy, boardFoils as boardFoilsOf, boardMiles as boardMilesOf} from "./components/gear-stats.js";
 import {fetchMeta, fetchActivities, riderFile} from "./components/data.js";
 import {foilColorScale, boardList, boardColorScale} from "./components/foils.js";
 import {scopeRuns, scopeRelevance} from "./components/scope.js";
@@ -73,41 +73,8 @@ totals.longest_run_id = runCsv.find(d => d.distance_km === totals.longest_run)?.
 ```
 
 ```js
-function bestOf(rows, field) {
-  return rows.reduce((best, d) => (d[field] > (best?.[field] ?? -Infinity) ? d : best), null);
-}
-
-// Average speed while up on foil, km/h (speeds.js): one run's, or a set of
-// runs' together, all their distance on foil over all their time on it.
-const foilSpeed = d => foilingSpeed(d) ?? undefined;
-const foilSpeedOf = rows => spanSpeed(d3.sum(rows, d => d.distance_on_foil), d3.sum(rows, d => d.duration_on_foil));
-
-function bestBy(rows, f) {
-  return rows.reduce((best, d) => (f(d) > (best ? f(best) : -Infinity) ? d : best), null);
-}
-
-const boardStats = new Map(boards.map(f => {
-  const rows = runCsv.filter(d => d.board === f);
-  return [f, {
-    sessions: rows.length,
-    time: d3.sum(rows, d => d.duration_sec),
-    dist: d3.sum(rows, d => d.distance_km),
-    paddle_ups: d3.sum(rows, d => d.paddle_up_count),
-    avg_speed: d3.mean(rows, d => d.avg_speed_kmh),
-    pct_dist_on_foil: d3.mean(rows, d => d.pct_dist_on_foil),
-    foil_time: d3.sum(rows, d => d.duration_on_foil),
-    foil_dist: d3.sum(rows, d => d.distance_on_foil) / 1000,
-    foil_speed: foilSpeedOf(rows),
-    best_foil_speed: bestBy(rows, foilSpeed),
-    max_speed: bestOf(rows, "max_speed_kmh"),
-    max_speed_1k: bestOf(rows, "max_speed_1k"),
-    longest_seg: bestOf(rows, "longest_segment_distance"),
-    longest_run: bestOf(rows, "distance_km"),
-    max_dist: bestOf(rows, "max_distance"),
-    first: d3.min(rows, d => d.ts),
-    last: d3.max(rows, d => d.ts)
-  }];
-}));
+// The numbers for each board (gear-stats.js, shared with the apps).
+const boardStats = gearStats(runCsv, "board", boards);
 
 function boardBreakdown(items) {
   const sorted = items
@@ -320,14 +287,8 @@ const boardOutings = d3.rollups(runCsv,
 }</div>
 
 ```js
-const boardMiles = boards.flatMap(b => {
-  let km = 0;
-  return runCsv.filter(d => d.board === b).sort((x, y) => d3.ascending(x.ts, y.ts))
-    .map(d => ({ ts: d.ts, board: b, km: (km += d.distance_km) }));
-});
-const boardFoils = d3.rollups(runCsv.filter(d => d.board),
-  v => d3.sum(v, d => d.distance_km), d => d.board, d => d.foil || "unknown"
-).flatMap(([board, fs]) => fs.map(([foil, km]) => ({ board, foil, km })));
+const boardMiles = boardMilesOf(runCsv, boards);
+const boardFoils = boardFoilsOf(runCsv);
 ```
 
 <div class="grid grid-cols-2">

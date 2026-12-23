@@ -118,6 +118,17 @@ assert.equal(sum.years['2026'].km, 18.1);
 assert.equal(sum.years['2026'].months[11], 18.1);
 assert.equal(sum.years['2026'].months.length, 12);
 assert.deepEqual(sum.courses, []);
+// The foils and boards pages per activity (dwp #107).
+assert.equal(sum.gear.length, 1);
+const g = sum.gear[0];
+assert.equal(g.activity, 'sup_foil');
+assert.equal(g.runs, 2);
+assert.equal(g.totals.sessions, 2);
+assert.equal(g.totals.max_speed.id, ID);
+assert.equal(g.totals.max_speed.v, 34.97);
+assert.equal(g.foils.reduce((n, f) => n + f.sessions, 0) <= 2, true);
+assert(g.foils.every(f => f.name && f.months && f.first <= f.last));
+assert(Object.values(g.board_miles).every(pts => pts.every((p, i) => i === 0 || p[1] >= pts[i - 1][1])));
 
 const cs = JSON.parse(fs.readFileSync(courseSummary, 'utf8'));
 assert.equal(cs.courses.length, 1);

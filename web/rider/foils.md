@@ -19,7 +19,7 @@ const gated = await riderGate();
 // the page as it was. Paddle ups and foiling heart rate are downwind
 // figures and hide otherwise.
 import * as fmt from "./components/formatters.js";
-import {spanSpeed, foilingSpeed} from "./components/speeds.js";
+import {gearStats, foilSpeed, foilSpeedOf, avgHr, minHr, bestBy, lowestBy} from "./components/gear-stats.js";
 import {fetchMeta, fetchActivities, riderFile} from "./components/data.js";
 import {foilList, foilColorScale} from "./components/foils.js";
 import {scopeRuns, scopeRelevance} from "./components/scope.js";
@@ -83,52 +83,8 @@ totals.max_dist_id = runCsv.find(d => d.max_distance === totals.max_dist)?.id;
 ```
 
 ```js
-function bestOf(rows, field) {
-  return rows.reduce((best, d) => (d[field] > (best?.[field] ?? -Infinity) ? d : best), null);
-}
-
-// Average speed while up on foil, km/h (speeds.js): one run's, or a set of
-// runs' together, all their distance on foil over all their time on it.
-const foilSpeed = d => foilingSpeed(d) ?? undefined;
-const foilSpeedOf = rows => spanSpeed(d3.sum(rows, d => d.distance_on_foil), d3.sum(rows, d => d.duration_on_foil));
-
-function bestBy(rows, f) {
-  return rows.reduce((best, d) => (f(d) > (best ? f(best) : -Infinity) ? d : best), null);
-}
-
-// Foiling heart rate per run (db run_foiling_hr: over 15 km/h, stale
-// readings left out). Runs without heart rate have none.
-const avgHr = d => d.avg_foiling_hr > 0 ? d.avg_foiling_hr : undefined;
-const minHr = d => d.min_foiling_hr > 0 ? d.min_foiling_hr : undefined;
-
-function lowestBy(rows, f) {
-  return rows.reduce((low, d) => (f(d) != null && f(d) < (low ? f(low) : Infinity) ? d : low), null);
-}
-
-const foilStats = new Map(foils.map(f => {
-  const rows = runCsv.filter(d => d.foil === f);
-  return [f, {
-    sessions: rows.length,
-    time: d3.sum(rows, d => d.duration_sec),
-    dist: d3.sum(rows, d => d.distance_km),
-    paddle_ups: d3.sum(rows, d => d.paddle_up_count),
-    avg_speed: d3.mean(rows, d => d.avg_speed_kmh),
-    pct_dist_on_foil: d3.mean(rows, d => d.pct_dist_on_foil),
-    foil_time: d3.sum(rows, d => d.duration_on_foil),
-    foil_dist: d3.sum(rows, d => d.distance_on_foil) / 1000,
-    foil_speed: foilSpeedOf(rows),
-    best_foil_speed: bestBy(rows, foilSpeed),
-    avg_hr: d3.mean(rows, avgHr),
-    min_hr: lowestBy(rows, minHr),
-    min_avg_hr: lowestBy(rows, avgHr),
-    max_speed: bestOf(rows, "max_speed_kmh"),
-    max_speed_1k: bestOf(rows, "max_speed_1k"),
-    longest_seg: bestOf(rows, "longest_segment_distance"),
-    max_dist: bestOf(rows, "max_distance"),
-    first: d3.min(rows, d => d.ts),
-    last: d3.max(rows, d => d.ts)
-  }];
-}));
+// The numbers for each foil (gear-stats.js, shared with the apps).
+const foilStats = gearStats(runCsv, "foil", foils);
 
 function foilBreakdown(items, order = d3.descending) {
   const sorted = items

@@ -49,7 +49,16 @@
 //    achievements: [...], (achievementsJson in achievements.js)
 //    courses: [{start, end, best, median, axis: {lo, hi, step},
 //               runs: [id, fastest first], trend: [[id, sec]]}],
-//    course_bests: [id]}
+//    course_bests: [id],
+//    gear: [{activity, downwind_only, runs, totals: STATS,
+//            foils: [{name, ...STATS, months: {"YYYY-MM": runs}}], boards: [...],
+//            board_foils: [{board, foil, km}], board_miles: {board: [[ts, km]]}}]}
+// gear (dwp #107) is the foils and boards pages per activity, most runs
+// first, as each page opens (gear-stats.js); STATS is {sessions, time,
+// dist, paddle_ups, avg_speed, pct_on_foil, foil_time, foil_dist,
+// foil_speed, avg_hr, first, last} plus best-of numbers as {v, id} (the
+// run that set it) or null: best_foil_speed, min_hr, min_avg_hr,
+// max_speed, best_km (km/h), longest_seg, longest_run (km), max_dist (m).
 // Totals, years, days and achievements are downwinds only, as everywhere
 // on the site (dwp #98); totals.days and a year's days count Hawaii days
 // with a downwind. Courses (courses.js) are every timed run, most ridden
@@ -80,6 +89,8 @@ const { runRelevance } = await component('relevance.js');
 const { computeAchievements, achievementsJson } = await component('achievements.js');
 const { courses, courseAxis, rollingMedian, bestsWhenRidden } = await component('courses.js');
 const { hubSummary } = await component('hub-summary.js');
+const { statsOf, gearStats, boardFoils, boardMiles, foilSpeed, avgHr, minHr } = await component('gear-stats.js');
+const { pickDownwindOnly, scopeRuns } = await component('scope.js');
 
 const trims = job.trims ? JSON.parse(fs.readFileSync(job.trims, 'utf8')) : {};
 const dropped = job.dropped ? JSON.parse(fs.readFileSync(job.dropped, 'utf8')) : {};
@@ -233,7 +244,71 @@ function summaryJson(rider, runs) {
       trend: rollingMedian(c.byDate).map(t => [String(t.run.id), round(t.sec, 3)]),
     })),
     course_bests: [...bestsWhenRidden(runs)].map(String),
+    gear: gearJson(runs),
   };
+}
+
+// The foils and boards pages' numbers per activity (dwp #107), each as
+// the site shows it first (downwinds only where the rider has both).
+const runOf = (row, v) => (row == null || v == null ? null : { v: round(v), id: String(row.id) });
+const epoch = ts => (ts == null ? null : Math.round(tsi(ts)));
+
+function statsJson(s) {
+  return {
+    sessions: s.sessions,
+    time: round(s.time, 0),
+    dist: round(s.dist),
+    paddle_ups: s.paddle_ups,
+    avg_speed: round(s.avg_speed),
+    pct_on_foil: round(s.pct_dist_on_foil, 3),
+    foil_time: round(s.foil_time, 0),
+    foil_dist: round(s.foil_dist),
+    foil_speed: round(s.foil_speed),
+    best_foil_speed: runOf(s.best_foil_speed, s.best_foil_speed && foilSpeed(s.best_foil_speed)),
+    avg_hr: round(s.avg_hr, 0),
+    min_hr: runOf(s.min_hr, s.min_hr && minHr(s.min_hr)),
+    min_avg_hr: runOf(s.min_avg_hr, s.min_avg_hr && avgHr(s.min_avg_hr)),
+    max_speed: runOf(s.max_speed, s.max_speed?.max_speed_kmh),
+    best_km: runOf(s.max_speed_1k, s.max_speed_1k?.max_speed_1k),
+    longest_seg: runOf(s.longest_seg, s.longest_seg?.longest_segment_distance),
+    longest_run: runOf(s.longest_run, s.longest_run?.distance_km),
+    max_dist: runOf(s.max_dist, s.max_dist?.max_distance),
+    first: epoch(s.first),
+    last: epoch(s.last),
+  };
+}
+
+const hstYearMonth = d3.timeFormat('%Y-%m');
+
+function gearItems(rows, key) {
+  const names = [...new Set(rows.map(d => d[key]))].filter(Boolean);
+  const stats = gearStats(rows, key, names);
+  return names.map(name => {
+    const mine = rows.filter(d => d[key] === name);
+    return { name, ...statsJson(stats.get(name)),
+             months: Object.fromEntries(d3.rollups(mine, v => v.length, d => hstYearMonth(d.ts))) };
+  }).sort((a, b) => b.sessions - a.sessions || d3.ascending(a.name, b.name));
+}
+
+function gearJson(runs) {
+  const slugs = [...new Set(runs.filter(d => d.foil || d.board).map(d => d.activity))].filter(Boolean);
+  return slugs.map(activity => {
+    const all = scopeRuns(runs, activity, false);
+    const downwindOnly = pickDownwindOnly(all);
+    const rows = scopeRuns(runs, activity, downwindOnly);
+    const boards = [...new Set(rows.map(d => d.board))].filter(Boolean);
+    const miles = d3.group(boardMiles(rows, boards), d => d.board);
+    return {
+      activity,
+      downwind_only: downwindOnly,
+      runs: rows.length,
+      totals: statsJson(statsOf(rows)),
+      foils: gearItems(rows, 'foil'),
+      boards: gearItems(rows, 'board'),
+      board_foils: boardFoils(rows).map(d => ({ board: d.board, foil: d.foil, km: round(d.km, 1) })),
+      board_miles: Object.fromEntries([...miles].map(([b, pts]) => [b, pts.map(p => [epoch(p.ts), round(p.km, 1)])])),
+    };
+  }).filter(g => g.runs > 0).sort((a, b) => b.runs - a.runs);
 }
 
 let failed = 0;
