@@ -110,7 +110,11 @@ data class LiveTrails(
         val finished: Boolean get() = (state ?: if (ended != null) "ended" else "live") != "live"
 
         /** "→ Kanahā · 3.2 km · 25 min" while live with a destination (#62). */
-        val heading: String? get() = if (finished) null else LiveFeed.Eta.text(destination, eta)
+        val heading: String?
+            get() = if (finished) null else LiveFeed.Eta.text(
+                // "→ Ka'a (your guess) · …" when it's this phone's pick (#136).
+                if (picked) destination?.let { it.copy(name = it.name + " (your guess)") } else destination, eta,
+            )
 
         /** Where along the coast: "passing Ka'a, toward Kanaha", "1.2 km SW of Ka'a"; finished: "Landed at Kanaha", "Last seen 2 km N of Ka'a". */
         fun place(speed: Double?, beaches: List<Beach>): String? {

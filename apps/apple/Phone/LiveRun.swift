@@ -13,6 +13,8 @@ struct LiveRunView: View {
     @ObservedObject private var out = WhosOut.shared
     let rider: String
     @State private var fullMap = false
+    /// The where-are-they-going picker (#136).
+    @State private var picking = false
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
@@ -36,6 +38,29 @@ struct LiveRunView: View {
             }
         }
         .fullScreenCover(isPresented: $fullMap) { LiveRunMapScreen(rider: rider) }
+        .sheet(isPresented: $picking) { DestinationPickSheet(rider: rider) }
+    }
+
+    /// "→ Kanahā · 3.2 km · 25 min   Change"; with this phone's own pick,
+    /// what the rider set and a way back to it (#136).
+    private func destinationRow(_ t: LiveTrails.Trail) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(LiveFeed.Eta.text(t.destination, t.eta) ?? "No destination")
+                    .font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer()
+                Button(t.destination == nil ? "Set" : "Change") { picking = true }.font(.subheadline)
+            }
+            if t.picked == true {
+                HStack(spacing: 4) {
+                    Text(t.ridersDestination.map { "\(t.rider.capitalized) set \($0.name)" }
+                         ?? "\(t.rider.capitalized) set none")
+                    Text("·")
+                    Button("Use \(t.rider.capitalized)'s") { out.pick(nil, for: t.rider) }
+                }
+                .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func page(_ t: LiveTrails.Trail, _ st: LiveTrails.Stats, now: Double) -> some View {
@@ -57,10 +82,14 @@ struct LiveRunView: View {
                     .onTapGesture { fullMap = true }
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(LiveRunText.title(t)).font(.title3.bold())
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(LiveRunText.title(t)).font(.title3.bold())
+                            if t.picked == true { YourGuessTag() }
+                        }
                         Text(LiveRunText.started(t, st)).font(.footnote).foregroundStyle(.secondary)
                     }
                     if let place = t.place(speed: st.speed) { Text(place).font(.subheadline) }
+                    if !t.finished { destinationRow(t) }
                     GlanceGrid(cards: LiveRunText.cards(t, st, now: now))
                     if let m = t.message {
                         Heading("Message")
@@ -154,12 +183,23 @@ struct LiveRunMap: View {
             }
             if let p = trail.points.last {
                 let here = CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)
+                let mine = trail.picked == true
+                // With this phone's own pick (#136), the rider's own faded behind it.
+                if mine, let d = trail.ridersDestination, d != trail.destination, !trail.finished {
+                    let there = CLLocationCoordinate2D(latitude: d.lat, longitude: d.lon)
+                    MapPolyline(coordinates: [here, there])
+                        .stroke(.white.opacity(0.3), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                    Annotation(d.name, coordinate: there, anchor: .center) {
+                        Circle().fill(.green).frame(width: 10, height: 10).overlay(Circle().stroke(.white, lineWidth: 1.5))
+                            .opacity(0.45)
+                    }
+                }
                 if let d = trail.destination, !trail.finished {
                     let there = CLLocationCoordinate2D(latitude: d.lat, longitude: d.lon)
                     MapPolyline(coordinates: [here, there])
-                        .stroke(.white.opacity(0.85), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                        .stroke(mine ? Color.yellow : .white.opacity(0.85), style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
                     Annotation(d.name, coordinate: there, anchor: .center) {
-                        Circle().fill(.green).frame(width: 10, height: 10).overlay(Circle().stroke(.white, lineWidth: 1.5))
+                        Circle().fill(mine ? .yellow : .green).frame(width: 10, height: 10).overlay(Circle().stroke(.white, lineWidth: 1.5))
                     }
                 }
                 Annotation("", coordinate: here, anchor: .center) {
@@ -227,6 +267,116 @@ private struct LiveRunMapScreen: View {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+    }
+}
+
+/// YOUR GUESS beside a destination this phone picked (#136).
+struct YourGuessTag: View {
+    var body: some View {
+        Text("YOUR GUESS").font(.caption2.bold()).foregroundStyle(.black)
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 5).fill(.yellow))
+    }
+}
+
+/// Where's Walter going? This phone's own pick of a rider's destination
+/// for this run (#136): beaches the way they're heading first, the rider's
+/// own marked, or tap one on the map. Only this phone sees it.
+struct DestinationPickSheet: View {
+    @ObservedObject private var out = WhosOut.shared
+    @Environment(\.dismiss) private var dismiss
+    let rider: String
+
+    var body: some View {
+        NavigationStack {
+            if let t = out.trails.riders[rider] {
+                let name = rider.capitalized
+                let own = t.ridersDestination
+                let choices = DestinationOverrides.choices(t).filter { $0.beach.name != own?.name }
+                List {
+                    Section {
+                        Button { choose(nil) } label: {
+                            HStack {
+                                Text(own?.name ?? "None").foregroundStyle(.primary)
+                                Text(own == nil ? "\(name) hasn't set one" : "\(name)'s pick").foregroundStyle(.secondary)
+                                Spacer()
+                                if t.picked != true { Image(systemName: "checkmark") }
+                            }
+                        }
+                        ForEach(choices) { c in
+                            Button { choose(Destination(c.beach)) } label: {
+                                HStack {
+                                    Text(c.beach.name).foregroundStyle(.primary)
+                                    Spacer()
+                                    if t.picked == true, t.destination?.name == c.beach.name {
+                                        Image(systemName: "checkmark").foregroundStyle(.yellow)
+                                    }
+                                    Text(Self.away(c)).foregroundStyle(.secondary).monospacedDigit()
+                                }
+                            }
+                        }
+                        NavigationLink("Pick on the map…") { DestinationMapPick(trail: t, choices: choices) { choose($0) } }
+                    } header: {
+                        Text("Only you see this. \(name) and everyone else still see \(own?.name ?? "no destination").")
+                            .textCase(nil)
+                    } footer: {
+                        Text("Beaches ahead of them first, by distance. Lasts for this run.")
+                    }
+                }
+                .navigationTitle("Where's \(name) going?")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            } else {
+                ContentUnavailableView("\(rider.capitalized) isn't out any more", systemImage: "water.waves")
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func choose(_ d: Destination?) {
+        out.pick(d, for: rider)
+        dismiss()
+    }
+
+    /// "2.1 km", or "1.3 km back" for one behind them.
+    static func away(_ c: DestinationOverrides.Choice) -> String {
+        let (n, unit) = Geo.distance(c.meters)
+        return "\(n) \(unit)" + (c.ahead ? "" : " back")
+    }
+}
+
+/// Tap a beach on the map to pick it (#136).
+private struct DestinationMapPick: View {
+    let trail: LiveTrails.Trail
+    let choices: [DestinationOverrides.Choice]
+    let choose: (Destination) -> Void
+
+    var body: some View {
+        let color = RiderColor.of(trail.rider)
+        Map(initialPosition: .automatic) {
+            ForEach(Array(trail.lines.enumerated()), id: \.offset) { _, line in
+                MapPolyline(coordinates: line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
+                    .stroke(color, lineWidth: 3)
+            }
+            if let p = trail.points.last {
+                Annotation("", coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon), anchor: .center) {
+                    Circle().fill(color).frame(width: 14, height: 14).overlay(Circle().stroke(.white, lineWidth: 2))
+                }
+            }
+            ForEach(choices) { c in
+                Annotation(c.beach.name, coordinate: CLLocationCoordinate2D(latitude: c.beach.lat, longitude: c.beach.lon),
+                           anchor: .center) {
+                    Button { choose(Destination(c.beach)) } label: {
+                        Circle().fill(.yellow).frame(width: 18, height: 18).overlay(Circle().stroke(.white, lineWidth: 2))
+                            .padding(8).contentShape(Circle())
+                    }
+                    .accessibilityLabel("Pick \(c.beach.name)")
+                }
+            }
+        }
+        .mapStyle(.hybrid(elevation: .flat))
+        .navigationTitle("Tap a beach")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

@@ -19,7 +19,7 @@ import { html } from 'npm:htl';
 import { FileAttachment } from 'observablehq:stdlib';
 import * as hst from './hst.js';
 import { mapboxgl, mapStyle, setAccessToken, whenStyleReady } from './gl-map.js';
-import { loadOverrides, seen } from './dest-override.js';
+import { choices, loadOverrides, seen, setOverride } from './dest-override.js';
 
 export const LIVE_API = 'https://api.downwind.pro/public/live';
 const POLL_MS = 10e3;
@@ -330,6 +330,9 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   // far from land, like the run maps.
   const info = new mapboxgl.Popup({ closeButton: false, closeOnClick: false, maxWidth: '280px', offset: 12, className: 'track-info' });
   let hovered = null, rings = null;
+  // A rider whose popup was opened with a tap stays open off hover; menu:
+  // the rider whose Change destination list is showing (#136).
+  let pinned = null, menu = null, infoKey = null;
   const arcCache = new Map(); // rider -> {key, line}: worked out again only when they've moved on
   function arcFor(rider, from, dest) {
     if (!rings) islands().then(r => { if (!rings) { rings = r; arcCache.clear(); draw(); } });
@@ -343,15 +346,44 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   function showInfo() {
     const s = hovered && state.get(hovered);
     const pts = s && sorted(s);
-    if (!pts?.length) { info.remove(); hovered = null; return; }
+    if (!pts?.length) { info.remove(); hovered = pinned = menu = null; return; }
+    const rider = hovered;
     const last = pts.at(-1);
     const land = landDistance(last, rings);
-    const to = s.destination ? (s.state === 'live' ? heading(s.destination, s.eta) : `→ ${s.destination.name}`) : 'No destination set';
-    const lines = [names.get(hovered) ?? hovered, to,
+    const to = s.destination ? (s.state === 'live' ? heading(shownDest(s), s.eta) : `→ ${shownDest(s).name}`) : 'No destination set';
+    const name = names.get(rider) ?? rider;
+    const lines = [name, to,
       land == null ? 'Nearest land: …' : land === 0 ? 'On land' : `Nearest land: ${(land / 1000).toFixed(2)} km`];
-    info.setLngLat([last.lon, last.lat]).setText(lines.join('\n'));
+    const open = menu === rider;
+    const key = JSON.stringify([lines, s.picked, open, open && s.points.size]);
+    if (key !== infoKey) {
+      infoKey = key;
+      const pick = to => { picks = setOverride(rider, s.session, to); menu = null; applyPick(rider); draw(); };
+      const own = s.own.destination;
+      const body = html`<div style="white-space:pre-line">${lines.join('\n')}</div>`;
+      if (s.picked) body.append(html`<div class="muted">${name} set ${own?.name ?? 'none'} · <a href="#" onclick=${e => { e.preventDefault(); pick(null); }}>Use ${name}'s</a></div>`);
+      if (s.state === 'live' && !open) {
+        body.append(html`<div><a href="#" onclick=${e => { e.preventDefault(); e.stopPropagation(); menu = rider; pinned = rider; infoKey = null; showInfo(); }}>${s.destination ? 'Change destination…' : 'Set destination…'}</a></div>`);
+      }
+      if (open) {
+        body.append(html`<div class="muted" style="margin-top:4px">Only you see this. ${name} and everyone else still see ${own?.name ?? 'no destination'}.</div>`);
+        const list = html`<div style="max-height:180px;overflow:auto;margin-top:4px"></div>`;
+        const row = (label, note, chosen, to) => list.append(html`<div><a href="#" onclick=${e => { e.preventDefault(); pick(to); }}>${chosen ? '✓ ' : ''}${label}</a> <span class="muted">${note}</span></div>`);
+        row(own?.name ?? 'None', own ? `${name}'s pick` : `${name} hasn't set one`, !s.picked, null);
+        for (const c of choices(pts, BEACHES)) {
+          if (c.beach.name === own?.name) continue;
+          row(c.beach.name, `${meters(c.meters)}${c.ahead ? '' : ' back'}`, s.picked && s.destination?.name === c.beach.name, c.beach);
+        }
+        body.append(list);
+      }
+      body.onclick = e => e.stopPropagation();
+      info.setDOMContent(body);
+    }
+    info.setLngLat([last.lon, last.lat]);
     if (!info.isOpen()) info.addTo(map);
   }
+  // A destination as this browser shows it: "Ka'a (your guess)" for its own pick.
+  const shownDest = s => s.picked ? { ...s.destination, name: `${s.destination.name} (your guess)` } : s.destination;
   function hover(rider) {
     hovered = rider;
     if (!rings) islands().then(r => { if (!rings) { rings = r; arcCache.clear(); } if (hovered) showInfo(); });
@@ -361,8 +393,12 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   function head(rider, replay) {
     const el = html`<div class="live-head-dot" style="--c:${colorOf(rider)}"><span>${names.get(rider) ?? rider}${replay ? ' (replay)' : ''}</span></div>`;
     el.onmouseenter = () => hover(rider);
-    el.onmouseleave = () => { if (hovered === rider) { hovered = null; info.remove(); } };
-    el.onclick = e => { e.stopPropagation(); hovered === rider && info.isOpen() ? (hovered = null, info.remove()) : hover(rider); };
+    el.onmouseleave = () => { if (hovered === rider && pinned !== rider) { hovered = null; info.remove(); } };
+    el.onclick = e => {
+      e.stopPropagation();
+      if (pinned === rider && info.isOpen()) { hovered = pinned = menu = null; info.remove(); }
+      else { pinned = rider; hover(rider); }
+    };
     return new mapboxgl.Marker({ element: el, anchor: 'center' });
   }
 
@@ -384,7 +420,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
         foil: r.foil ?? null, own: { destination: r.destination ?? null, eta: r.eta ?? null }, alive: r.alive ?? null });
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
-      pick(r.rider, s);
+      applyPick(r.rider, s);
     }
     const seenE = new Set();
     for (const e of data.escorts ?? []) {
@@ -421,7 +457,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
 
   // destination and eta as this browser sees them: its own pick for the
   // session (picked), else the rider's (s.own).
-  function pick(rider, s) {
+  function applyPick(rider, s = state.get(rider)) {
     const o = picks[rider]?.session === s.session ? sorted(s) : [];
     const v = seen({ rider, ...s, ...s.own }, o, picks, Date.now() / 1000);
     Object.assign(s, { destination: v.destination, eta: v.eta, picked: v.overridden });
@@ -449,8 +485,10 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       if (dot.firstChild.textContent !== label) dot.firstChild.textContent = label;
       cards.push(card(rider, s, st, color));
       if (arcsOn && s.state === 'live' && s.destination) {
-        arcs.push({ type: 'Feature', properties: { color }, geometry: { type: 'LineString', coordinates: arcFor(rider, st.last, s.destination) } });
-        arcs.push({ type: 'Feature', properties: { color }, geometry: { type: 'Point', coordinates: [s.destination.lon, s.destination.lat] } });
+        // This browser's own pick in yellow (#136).
+        const c = s.picked ? '#ffd60a' : color;
+        arcs.push({ type: 'Feature', properties: { color: c }, geometry: { type: 'LineString', coordinates: arcFor(rider, st.last, s.destination) } });
+        arcs.push({ type: 'Feature', properties: { color: c }, geometry: { type: 'Point', coordinates: [s.destination.lon, s.destination.lat] } });
       }
     }
     const escortCards = [];
@@ -501,7 +539,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       ?? (s.spot ? ({ kihei: 'Kīhei', maliko: 'Maliko' })[s.spot] : null);
     // The foil last, so it's what gives way on a narrow card (#60).
     const sub = [at, when, s.foil].filter(Boolean).join(' · ');
-    const to = s.state === 'live' ? heading(s.destination, s.eta) : null;
+    const to = s.state === 'live' ? heading(shownDest(s), s.eta) : null;
     const el = html`<div class="live-card${s.state !== 'live' ? ' done' : ''}" style="--c:${color}">
       <div class="live-name"><i></i><b>${names.get(rider) ?? rider}</b>
         <span class="muted live-sub" title=${sub}>${sub}</span></div>
@@ -556,7 +594,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     arcsBtn.textContent = arcsOn ? 'Hide destinations' : 'Show destinations';
     draw();
   };
-  map.on('click', () => { hovered = null; info.remove(); });
+  map.on('click', () => { hovered = pinned = menu = null; info.remove(); });
 
   meBtn.onclick = () => {
     if (watchId != null) {

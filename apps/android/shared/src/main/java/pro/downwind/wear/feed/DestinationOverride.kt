@@ -67,6 +67,27 @@ object DestinationOverrides {
         return next
     }
 
+    /** A beach to pick, how far it is and whether it's the way they're going. */
+    data class Choice(val beach: Beach, val meters: Double, val ahead: Boolean)
+
+    /**
+     * What the picker lists for a rider: beaches within [within] m of where they are, those ahead (within 90° of
+     * their course over the last half minute) first, each part nearest first. Not moving: all by distance.
+     */
+    fun choices(t: LiveTrails.Trail, beaches: List<Beach>, within: Double = 30_000.0): List<Choice> {
+        val b = t.points.lastOrNull() ?: return emptyList()
+        val a = t.points.lastOrNull { b.t - it.t >= 30 } ?: t.points.first()
+        val course = if (Geo.meters(a.lat, a.lon, b.lat, b.lon) > 30) Geo.bearing(a.lat, a.lon, b.lat, b.lon) else null
+        return beaches.mapNotNull { beach ->
+            val m = Geo.meters(b.lat, b.lon, beach.lat, beach.lon)
+            if (m > within) return@mapNotNull null
+            val ahead = course?.let {
+                Math.abs((Geo.bearing(b.lat, b.lon, beach.lat, beach.lon) - it + 540) % 360 - 180) <= 90
+            } ?: true
+            Choice(beach, m, ahead)
+        }.sortedWith(compareBy<Choice> { !it.ahead }.thenBy { it.meters })
+    }
+
     private fun round(x: Double, places: Int): Double {
         val m = 10.0.pow(places)
         return (x * m).roundToLong() / m

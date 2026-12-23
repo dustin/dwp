@@ -49,6 +49,29 @@ export function etaFor(points, dest) {
   };
 }
 
+function bearing(aLat, aLon, bLat, bLon) {
+  const r = Math.PI / 180;
+  const y = Math.sin((bLon - aLon) * r) * Math.cos(bLat * r);
+  const x = Math.cos(aLat * r) * Math.sin(bLat * r) - Math.sin(aLat * r) * Math.cos(bLat * r) * Math.cos((bLon - aLon) * r);
+  return (Math.atan2(y, x) / r + 360) % 360;
+}
+
+/** What the picker lists: beaches ({name, lat, lon}) within `within` m of
+ * the rider's last point, those ahead (within 90° of their course over the
+ * last half minute) first, each part nearest first: [{beach, meters, ahead}]. */
+export function choices(points, beaches, within = 30e3) {
+  const b = points.at(-1);
+  if (!b) return [];
+  const a = points.findLast(p => b.t - p.t >= 30) ?? points[0];
+  const course = haversine(a.lat, a.lon, b.lat, b.lon) > 30 ? bearing(a.lat, a.lon, b.lat, b.lon) : null;
+  return beaches.map(beach => {
+    const meters = haversine(b.lat, b.lon, beach.lat, beach.lon);
+    const ahead = course == null
+      || Math.abs(((bearing(b.lat, b.lon, beach.lat, beach.lon) - course + 540) % 360) - 180) <= 90;
+    return { beach, meters, ahead };
+  }).filter(c => c.meters <= within).sort((x, y) => (x.ahead === y.ahead ? x.meters - y.meters : x.ahead ? -1 : 1));
+}
+
 /** The override that applies to this session now, if any. */
 export function overrideFor(overrides, rider, session, now) {
   const o = overrides?.[rider];

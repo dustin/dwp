@@ -77,6 +77,36 @@ public enum DestinationOverrides {
         return all
     }
 
+    /// A beach to pick, how far it is and whether it's the way they're going.
+    public struct Choice: Sendable, Equatable, Identifiable {
+        public var beach: Beach
+        public var meters: Double
+        public var ahead: Bool
+        public var id: String { beach.name }
+    }
+
+    /// What the picker lists for a rider: beaches within `within` of where
+    /// they are, those ahead (within 90° of their course over the last
+    /// half minute) first, each part nearest first. Not moving: all by
+    /// distance.
+    public static func choices(_ t: LiveTrails.Trail, beaches: [Beach] = Beach.all,
+                               within: Double = 30_000) -> [Choice] {
+        guard let b = t.points.last else { return [] }
+        var course: Double?
+        if let a = t.points.last(where: { b.t - $0.t >= 30 }) ?? t.points.first,
+           Geo.meters(a.lat, a.lon, b.lat, b.lon) > 30 {
+            course = Geo.bearing(a.lat, a.lon, b.lat, b.lon)
+        }
+        return beaches.compactMap { beach -> Choice? in
+            let m = Geo.meters(b.lat, b.lon, beach.lat, beach.lon)
+            guard m <= within else { return nil }
+            let ahead = course.map {
+                abs((Geo.bearing(b.lat, b.lon, beach.lat, beach.lon) - $0 + 540).truncatingRemainder(dividingBy: 360) - 180) <= 90
+            } ?? true
+            return Choice(beach: beach, meters: m, ahead: ahead)
+        }.sorted { ($0.ahead ? 0 : 1, $0.meters) < ($1.ahead ? 0 : 1, $1.meters) }
+    }
+
     static func round(_ x: Double, _ places: Double) -> Double {
         let m = pow(10, places)
         return (x * m).rounded() / m

@@ -2,10 +2,13 @@ package pro.downwind.phone
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -14,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +61,10 @@ import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
+import pro.downwind.wear.feed.Destination
+import pro.downwind.wear.feed.DestinationOverrides
+import pro.downwind.wear.feed.Geo
+import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.LiveMessage
 import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.OutText
@@ -115,6 +123,8 @@ fun LiveRunScreen(rider: String, fullMap: () -> Unit) {
         return
     }
     val speeds = remember(t.points.size, t.session) { t.speedSeries() }
+    var picking by remember { mutableStateOf(false) }
+    if (picking) DestinationPickDialog(t) { picking = false }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Box(Modifier.fillMaxWidth().height(260.dp)) {
             LiveTrackMap(t, interactive = false, onTap = fullMap, modifier = Modifier.fillMaxSize())
@@ -127,10 +137,12 @@ fun LiveRunScreen(rider: String, fullMap: () -> Unit) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(LiveRunText.title(t), fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false))
+                if (t.picked) YourGuessTag()
                 LiveBadge(t)
             }
             Text(LiveRunText.started(t, st), color = Secondary, fontSize = 13.sp)
             t.place(st.speed, OutNow.beaches)?.let { Text(it, fontSize = 15.sp) }
+            if (!t.finished) DestinationRow(t) { picking = true }
             GlanceGrid(LiveRunText.cards(t, st, now))
             t.message?.let { m ->
                 SectionHeading("Message")
@@ -182,6 +194,79 @@ fun LiveRunMapScreen(rider: String, back: () -> Unit) {
                 LiveReadout(t, st, Modifier)
             }
         }
+    }
+}
+
+private val GuessColor = Color(0xFFFFD60A)
+
+private fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
+
+/** YOUR GUESS beside a destination this phone picked (#136). */
+@Composable
+private fun YourGuessTag() {
+    Text("YOUR GUESS", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.Black,
+        modifier = Modifier.background(GuessColor, RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 1.dp))
+}
+
+/** "→ Kanahā · 3.2 km · 25 min   Change"; with this phone's own pick, what the rider set and a way back to it (#136). */
+@Composable
+private fun DestinationRow(t: LiveTrails.Trail, change: () -> Unit) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(LiveFeed.Eta.text(t.destination, t.eta) ?: "No destination", fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, modifier = Modifier.weight(1f))
+            TextButton(onClick = change) { Text(if (t.destination == null) "Set" else "Change") }
+        }
+        if (t.picked) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("${cap(t.rider)} set ${t.ridersDestination?.name ?: "none"} · ", color = Secondary, fontSize = 13.sp)
+                TextButton(onClick = { OutNow.pick(null, t.rider) }) { Text("Use ${cap(t.rider)}'s", fontSize = 13.sp) }
+            }
+        }
+    }
+}
+
+/** Where's Walter going? This phone's own pick of a rider's destination for this run (#136): beaches the way they're heading first, the rider's own marked. Only this phone sees it. */
+@Composable
+private fun DestinationPickDialog(t: LiveTrails.Trail, close: () -> Unit) {
+    val name = cap(t.rider)
+    val own = t.ridersDestination
+    val choices = remember(t.session, t.points.size / 10) {
+        DestinationOverrides.choices(t, OutNow.beaches).filter { it.beach.name != own?.name }
+    }
+    fun choose(d: Destination?) {
+        OutNow.pick(d, t.rider)
+        close()
+    }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Where's $name going?") },
+        text = {
+            Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                Text("Only you see this. $name and everyone else still see ${own?.name ?: "no destination"}.",
+                    fontSize = 14.sp, color = Secondary, modifier = Modifier.padding(bottom = 8.dp))
+                PickRow(own?.name ?: "None", if (own == null) "$name hasn't set one" else "$name's pick", !t.picked) { choose(null) }
+                for (c in choices) {
+                    val (n, unit) = Geo.distance(c.meters)
+                    PickRow(c.beach.name, "$n $unit" + if (c.ahead) "" else " back",
+                        t.picked && t.destination?.name == c.beach.name) { choose(Destination(c.beach)) }
+                }
+                Text("Beaches ahead of them first, by distance. Lasts for this run.", fontSize = 12.sp, color = Secondary,
+                    modifier = Modifier.padding(top = 8.dp))
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = close) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun PickRow(name: String, note: String, chosen: Boolean, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(name, fontSize = 16.sp, color = Color.White)
+        Spacer(Modifier.weight(1f))
+        if (chosen) Text("✓  ", color = GuessColor, fontSize = 16.sp)
+        Text(note, fontSize = 13.sp, color = Secondary)
     }
 }
 
@@ -244,18 +329,26 @@ private fun LiveTrackMap(t: LiveTrails.Trail, interactive: Boolean, modifier: Mo
     val color = hex(RiderColor.of(t.rider))
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("trail", "dest-line", "dest", "head")) style.addSource(GeoJsonSource(id, EMPTY))
+            for (id in listOf("trail", "own-line", "own", "dest-line", "dest", "head")) style.addSource(GeoJsonSource(id, EMPTY))
             style.addLayer(LineLayer("trail-casing", "trail").withProperties(
                 PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(6f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(LineLayer("trail-line", "trail").withProperties(
                 PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3.5f),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
+            // The rider's own destination, faded, when this phone picked another (#136).
+            style.addLayer(LineLayer("own-dash", "own-line").withProperties(
+                PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineOpacity(0.3f), PropertyFactory.lineWidth(2f),
+                PropertyFactory.lineDasharray(arrayOf(2.5f, 2f))))
+            style.addLayer(CircleLayer("own-dot", "own").withProperties(
+                PropertyFactory.circleColor("#2B8A3E"), PropertyFactory.circleRadius(5f), PropertyFactory.circleOpacity(0.45f),
+                PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(1.5f)))
+            // Yellow when it's this phone's pick.
             style.addLayer(LineLayer("dest-dash", "dest-line").withProperties(
-                PropertyFactory.lineColor("#FFFFFF"), PropertyFactory.lineOpacity(0.85f), PropertyFactory.lineWidth(2f),
+                PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineOpacity(0.85f), PropertyFactory.lineWidth(2f),
                 PropertyFactory.lineDasharray(arrayOf(2.5f, 2f))))
             style.addLayer(CircleLayer("dest-dot", "dest").withProperties(
-                PropertyFactory.circleColor("#2B8A3E"), PropertyFactory.circleRadius(5f),
+                PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(5f),
                 PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(1.5f)))
             style.addLayer(CircleLayer("head-dot", "head").withProperties(
                 PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(8f),
@@ -275,10 +368,18 @@ private fun LiveTrackMap(t: LiveTrails.Trail, interactive: Boolean, modifier: Mo
         (style.getSource("trail") as? GeoJsonSource)?.setGeoJson(geo(t.lines.map { line ->
             feature(lineOf(line.map { it.lat to it.lon }), mapOf("color" to color))
         }))
-        (style.getSource("dest-line") as? GeoJsonSource)?.setGeoJson(geo(listOfNotNull(dest?.let {
+        val own = t.ridersDestination?.takeIf { t.picked && !t.finished && it != dest }
+        (style.getSource("own-line") as? GeoJsonSource)?.setGeoJson(geo(listOfNotNull(own?.let {
             feature(lineOf(listOf(last.lat to last.lon, it.lat to it.lon)))
         })))
-        (style.getSource("dest") as? GeoJsonSource)?.setGeoJson(geo(listOfNotNull(dest?.let { feature(pointOf(it.lat, it.lon)) })))
+        (style.getSource("own") as? GeoJsonSource)?.setGeoJson(geo(listOfNotNull(own?.let { feature(pointOf(it.lat, it.lon)) })))
+        val destColor = mapOf("color" to if (t.picked) "#FFD60A" else "#FFFFFF")
+        (style.getSource("dest-line") as? GeoJsonSource)?.setGeoJson(geo(listOfNotNull(dest?.let {
+            feature(lineOf(listOf(last.lat to last.lon, it.lat to it.lon)), destColor)
+        })))
+        (style.getSource("dest") as? GeoJsonSource)?.setGeoJson(geo(listOfNotNull(dest?.let {
+            feature(pointOf(it.lat, it.lon), mapOf("color" to if (t.picked) "#FFD60A" else "#2B8A3E"))
+        })))
         val head = if (t.message?.urgent == true) "#E03131" else color
         (style.getSource("head") as? GeoJsonSource)?.setGeoJson(geo(listOf(
             feature(pointOf(last.lat, last.lon), mapOf("color" to head), opacity = if (t.finished) 0.6 else 1.0))))

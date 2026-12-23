@@ -102,7 +102,12 @@ public struct LiveTrails: Codable, Sendable {
         public var finished: Bool { (state ?? (ended != nil ? "ended" : "live")) != "live" }
 
         /// "→ Kanahā · 3.2 km · 25 min" while live with a destination (#62).
-        public var heading: String? { finished ? nil : LiveFeed.Eta.text(destination, eta) }
+        /// "→ Ka'a (your guess) · …" when it's this phone's pick (#136).
+        public var heading: String? {
+            guard !finished else { return nil }
+            let d = picked == true ? destination.map { Destination(name: $0.name + " (your guess)", lat: $0.lat, lon: $0.lon) } : destination
+            return LiveFeed.Eta.text(d, eta)
+        }
 
         /// Where along the coast: "passing Ka'a, toward Kanaha", "1.2 km SW
         /// of Ka'a"; finished: "Landed at Kanaha", "Last seen 2 km N of Ka'a"
