@@ -108,3 +108,22 @@ class SwellForecastTest(unittest.TestCase):
     def test_heads_up_over(self):
         s = watch_feed.swell_forecast({**self.DOC, "updated": "2026-12-25T12:00:00Z"}, datetime(2026, 12, 25, 23, 30, tzinfo=timezone.utc).timestamp())
         self.assertIsNone(s["headsUp"])
+
+    def test_unreadable_heads_up_keeps_the_rest(self):
+        broken = {**self.DOC, "headsUp": {"to": "2026-12-25T23:00:00Z", "text": "x"}}  # no from, peak
+        s = watch_feed.swell_forecast(broken, self.NOW)
+        self.assertIsNone(s["headsUp"])
+        self.assertEqual(len(s["days"]), 3)
+
+    def test_heads_up_without_period_or_direction(self):
+        import importlib.machinery
+        import importlib.util
+        import os
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "swell-forecast")
+        spec = importlib.util.spec_from_loader("swell_forecast", importlib.machinery.SourceFileLoader("swell_forecast", path))
+        sf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sf)
+        hours = [{"t": f"2026-12-23T{h:02d}:00:00Z", "hs": 12.0, "tp": None, "dp": None, "sh": None} for h in range(8)]
+        up = sf.heads_up(hours)
+        self.assertEqual(up["short"], "Big swell · Tue 12 ft")
+        self.assertIn("Peaks ~12 ft Tue", up["text"])

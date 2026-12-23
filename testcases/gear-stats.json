@@ -1,0 +1,238 @@
+{
+ "about": "The foils and boards pages' numbers for a set of runs (dwp #107): web gear-stats.js statsOf (which publish's summary.json uses) and the phone gear pages' own sums for ticked foils or boards, GearStats.of and gearStatsOf (dwp #151). A case's runs are runs_csv's rows with those ids; bests are [value, run id] or null; heart rates of 0 are none; first and last are epoch seconds. Made by statsOf; compare numbers to 1e-6.",
+ "runs_csv": "id,ts,distance_km,duration_sec,distance_on_foil,duration_on_foil,downwind,start_beach,end_beach,region,activity,foil,board,paddle_up_count,max_speed_kmh,max_speed_1k,longest_segment_distance,max_distance,avg_foiling_hr,min_foiling_hr\na,1797375600,18,3600,15000,3000,true,Maliko,Kahului Harbor,Maui North Shore,sup_foil,Axis 1180,Gator 105,2,31.5,24.2,6000,2500,141,118\nb,1797386400,6,1800,5000,1500,true,Ulua,Ulua,Kihei,sup_foil,Axis 1180,Gator 95,1,28,21,3000,800,0,0\nc,1796000000,12,2400,,,true,Hoʻokipa,Kanaha,Maui North Shore,sup_foil,F4 688,Gator 105,,35.2,,,,150,125\nd,1795000000,9,2000,8000,0,false,Kīhei,Sugar Beach,Kihei,wing,F4 688,,3,29,22.5,4000,90000,,\n",
+ "cases": [
+  {
+   "name": "every run",
+   "ids": [
+    "a",
+    "b",
+    "c",
+    "d"
+   ],
+   "expect": {
+    "sessions": 4,
+    "time": 9800,
+    "dist": 45,
+    "paddle_ups": 6,
+    "pct_on_foil": 0.8518518518518517,
+    "foil_time": 4500,
+    "foil_dist": 28,
+    "foil_speed": 22.4,
+    "avg_hr": 145.5,
+    "bests": {
+     "best_foil_speed": [
+      18,
+      "a"
+     ],
+     "min_hr": [
+      118,
+      "a"
+     ],
+     "min_avg_hr": [
+      141,
+      "a"
+     ],
+     "max_speed": [
+      35.2,
+      "c"
+     ],
+     "best_km": [
+      24.2,
+      "a"
+     ],
+     "longest_seg": [
+      6000,
+      "a"
+     ],
+     "longest_run": [
+      18,
+      "a"
+     ],
+     "max_dist": [
+      2500,
+      "a"
+     ]
+    },
+    "first": 1795000000,
+    "last": 1797386400
+   }
+  },
+  {
+   "name": "the Axis 1180",
+   "ids": [
+    "a",
+    "b"
+   ],
+   "expect": {
+    "sessions": 2,
+    "time": 5400,
+    "dist": 24,
+    "paddle_ups": 3,
+    "pct_on_foil": 0.8333333333333334,
+    "foil_time": 4500,
+    "foil_dist": 20,
+    "foil_speed": 16,
+    "avg_hr": 141,
+    "bests": {
+     "best_foil_speed": [
+      18,
+      "a"
+     ],
+     "min_hr": [
+      118,
+      "a"
+     ],
+     "min_avg_hr": [
+      141,
+      "a"
+     ],
+     "max_speed": [
+      31.5,
+      "a"
+     ],
+     "best_km": [
+      24.2,
+      "a"
+     ],
+     "longest_seg": [
+      6000,
+      "a"
+     ],
+     "longest_run": [
+      18,
+      "a"
+     ],
+     "max_dist": [
+      2500,
+      "a"
+     ]
+    },
+    "first": 1797375600,
+    "last": 1797386400
+   }
+  },
+  {
+   "name": "the F4 688 (no foil numbers on c; d is a wing run with time on foil 0, max distance past the land limit)",
+   "ids": [
+    "c",
+    "d"
+   ],
+   "expect": {
+    "sessions": 2,
+    "time": 4400,
+    "dist": 21,
+    "paddle_ups": 3,
+    "pct_on_foil": 0.8888888888888888,
+    "foil_time": 0,
+    "foil_dist": 8,
+    "foil_speed": null,
+    "avg_hr": 150,
+    "bests": {
+     "best_foil_speed": null,
+     "min_hr": [
+      125,
+      "c"
+     ],
+     "min_avg_hr": [
+      150,
+      "c"
+     ],
+     "max_speed": [
+      35.2,
+      "c"
+     ],
+     "best_km": [
+      22.5,
+      "d"
+     ],
+     "longest_seg": [
+      4000,
+      "d"
+     ],
+     "longest_run": [
+      12,
+      "c"
+     ],
+     "max_dist": null
+    },
+    "first": 1795000000,
+    "last": 1796000000
+   }
+  },
+  {
+   "name": "one run with no heart rate",
+   "ids": [
+    "b"
+   ],
+   "expect": {
+    "sessions": 1,
+    "time": 1800,
+    "dist": 6,
+    "paddle_ups": 1,
+    "pct_on_foil": 0.8333333333333334,
+    "foil_time": 1500,
+    "foil_dist": 5,
+    "foil_speed": 12,
+    "avg_hr": null,
+    "bests": {
+     "best_foil_speed": [
+      12,
+      "b"
+     ],
+     "min_hr": null,
+     "min_avg_hr": null,
+     "max_speed": [
+      28,
+      "b"
+     ],
+     "best_km": [
+      21,
+      "b"
+     ],
+     "longest_seg": [
+      3000,
+      "b"
+     ],
+     "longest_run": [
+      6,
+      "b"
+     ],
+     "max_dist": [
+      800,
+      "b"
+     ]
+    },
+    "first": 1797386400,
+    "last": 1797386400
+   }
+  },
+  {
+   "name": "none",
+   "ids": [],
+   "expect": {
+    "sessions": 0,
+    "time": 0,
+    "dist": 0,
+    "paddle_ups": 0,
+    "pct_on_foil": null,
+    "foil_time": 0,
+    "foil_dist": 0,
+    "foil_speed": null,
+    "avg_hr": null,
+    "bests": {
+     "best_foil_speed": null,
+     "min_hr": null,
+     "min_avg_hr": null,
+     "max_speed": null,
+     "best_km": null,
+     "longest_seg": null,
+     "longest_run": null,
+     "max_dist": null
+    },
+    "first": null,
+    "last": null
+   }
+  }
+ ]
+}

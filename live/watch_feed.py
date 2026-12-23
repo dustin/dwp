@@ -592,21 +592,24 @@ def swell_forecast(doc, now):
     hours = [h for h in hours if h["ts"] >= now - HOUR and h.get("hs") is not None]
     if not hours:
         return None
-    pick = lambda h: {"t": hst(h["ts"]), "hs": h["hs"], "tp": h["tp"], "dp": h["dp"]}
+    pick = lambda h: {"t": hst(h["ts"]), "hs": h["hs"], "tp": h.get("tp"), "dp": h.get("dp")}
     days = {}
     for h in hours:
         local = datetime.fromtimestamp(h["ts"], HST)
         if 6 <= local.hour <= 18 and (local.date() not in days or h["hs"] > days[local.date()]["hs"]):
             days[local.date()] = h
     up = doc.get("headsUp")
-    if up and ts(up["to"]) > now:
-        up = {"text": up["text"], "short": up["short"], "from": hst(ts(up["from"])), "to": hst(ts(up["to"])),
-              "through": bool(up.get("through")), "peak": {**up["peak"], "t": hst(ts(up["peak"]["t"]))},
-              "pulses": [{**p, "t": hst(ts(p["t"]))} for p in up.get("pulses") or []]}
-    else:
-        up = None
+    try:
+        if up and ts(up["to"]) > now:
+            up = {"text": up["text"], "short": up["short"], "from": hst(ts(up["from"])), "to": hst(ts(up["to"])),
+                  "through": bool(up.get("through")), "peak": {**up["peak"], "t": hst(ts(up["peak"]["t"]))},
+                  "pulses": [{**p, "t": hst(ts(p["t"]))} for p in up.get("pulses") or []]}
+        else:
+            up = None
+    except (KeyError, TypeError, ValueError, AttributeError):
+        up = None  # a heads-up we can't read: the chart without it, every other file as usual
     return {"updated": hst(ts(doc["updated"])), "big": doc.get("big"), "headsUp": up,
-            "days": [{"day": d.isoformat(), **{k: h[k] for k in ("hs", "tp", "dp")}} for d, h in sorted(days.items())],
+            "days": [{"day": d.isoformat(), **{k: h.get(k) for k in ("hs", "tp", "dp")}} for d, h in sorted(days.items())],
             "hours": [pick(h) for h in hours
                       if datetime.fromtimestamp(h["ts"], HST).hour % SWELL_STEP_H == 0]}
 

@@ -5,7 +5,6 @@ apps' RouteGuide."""
 import importlib.machinery
 import importlib.util
 import json
-import math
 import os
 import random
 import sys
@@ -158,6 +157,31 @@ class CliFilesTest(unittest.TestCase):
         got = self.cli.read_edges_kml(k)
         self.assertEqual(set(got), {"left", "right"})
         self.assertEqual(got["left"][0], (21.001, -156.5))
+
+    def import_sql(self, exists, *extra):
+        """The SQL ./route import sends, with the route there already or not."""
+        t = self.write("tracks.csv", "track,ts,lat,lon\na,1,21.0,-156.6\na,2,21.1,-156.0\n")
+        sent = []
+        from unittest import mock
+        with mock.patch.object(self.cli, "q", return_value=[{"1": 1}] if exists else []), \
+                mock.patch.object(self.cli.P, "duckdb", side_effect=lambda sql, **kw: sent.append(sql)):
+            self.cli.main(["import", "r", t, "--no-suggest", *extra])
+        return sent[0]
+
+    def test_reimport_keeps_the_start_and_finish(self):
+        self.assertIn("start_lat", self.import_sql(False))
+        self.assertNotIn("start_lat", self.import_sql(True))
+        self.assertIn("start_lat", self.import_sql(True, "--ends-from-tracks"))
+        self.assertIn("finish_lat", self.import_sql(True, "--finish", "21.1,-156.0"))
+
+    def test_no_edges_is_an_error_not_a_traceback(self):
+        from unittest import mock
+        rt = {"start_lat": 21.0, "start_lon": -156.6, "finish_lat": 21.0, "finish_lon": -156.6, "activities": None}
+        with mock.patch.object(self.cli, "get_route", return_value=rt), \
+                mock.patch.object(self.cli, "our_runs", return_value=[]):
+            with self.assertRaises(SystemExit) as e:
+                self.cli.suggest("r", tracks=False)
+        self.assertIn("no edges suggested", str(e.exception.code))
 
 
 if __name__ == "__main__":

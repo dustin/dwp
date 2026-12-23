@@ -139,17 +139,21 @@ def heads_up(hours):
     arriving = [p for p in pulses(hours) if p["t"] <= last["t"]]
     now = first is hours[0]
     ft = lambda v: f"{v:.0f} ft"
-    name = f"{compass(peak['dp'])} swell"
+    # The model can leave a period or direction out while it gives a height.
+    secs = lambda v: "" if v is None else f" @ {v:.0f} s"
+    deg = lambda v: "" if v is None else f" from {v:.0f}°"
+    name = "swell" if peak["dp"] is None else f"{compass(peak['dp'])} swell"
     parts = [f"Big {name} " + ("now" if now else f"from {when(first['t'])}")
              + (f", through at least {when(last['t'])} (the forecast's end)." if through else f" until {when(last['t'])}.")]
     for p in arriving:
-        parts.append(f"New {p['tp']:.0f} s pulse from {compass(p['dp'])} arrives {when(p['t'])}.")
-    parts.append(f"Peaks ~{ft(peak['hs'])} @ {peak['tp']:.0f} s from {peak['dp']:.0f}° {when(peak['t'])}.")
+        parts.append(f"New {p['tp']:.0f} s pulse" + ("" if p["dp"] is None else f" from {compass(p['dp'])}")
+                     + f" arrives {when(p['t'])}.")
+    parts.append(f"Peaks ~{ft(peak['hs'])}{secs(peak['tp'])}{deg(peak['dp'])} {when(peak['t'])}.")
     day = when(peak["t"]).split()[0]
     return {"from": first["t"], "to": last["t"], "through": through,
             "peak": {k: peak[k] for k in ("t", "hs", "tp", "dp")},
             "pulses": arriving, "text": " ".join(parts),
-            "short": f"Big {compass(peak['dp'])} swell · {day} {ft(peak['hs'])} @ {peak['tp']:.0f} s"}
+            "short": f"Big {name} · {day} {ft(peak['hs'])}{secs(peak['tp'])}"}
 
 
 def upload(doc, dry_run):

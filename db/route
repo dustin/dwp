@@ -6,7 +6,9 @@ inside (#163). See routes, route_tracks and route_edges in schema.sql.
         Load a route's external track set (#162), replacing any it had, and
         make the route if it's new: its start area and finish come from
         where the tracks start and end (the ranked ones, when there are
-        ranks), unless --start/--finish say. Then suggest its edges.
+        ranks), unless --start/--finish say. A route already made keeps
+        its start and finish (--ends-from-tracks takes them from the tracks
+        again). Then suggest its edges.
 
         TRACKS.csv: track, ts, lat, lon (ts epoch seconds or milliseconds,
         or ISO 8601). RANKS.csv: track, rank, activity (rank 1 = best in
@@ -225,7 +227,11 @@ def suggest(route, frac=0.5, runs=True, tracks=True):
         ours = our_runs(rt, frac)
         got += ours
         print(f"route: {len(ours)} of our runs count", file=sys.stderr)
-    r = G.suggest(got, (rt["start_lat"], rt["start_lon"]), (rt["finish_lat"], rt["finish_lon"]))
+    try:
+        r = G.suggest(got, (rt["start_lat"], rt["start_lon"]), (rt["finish_lat"], rt["finish_lon"]))
+    except ValueError as e:
+        sys.exit(f"route: {route}: no edges suggested: {e}. The route is saved; "
+                 f"draw its edges (./route kml / ./route edges) or set --start/--finish and ./route suggest.")
     P.duckdb(f"""begin;
 delete from route_edges where route = {P.sql_str(route)} and source = 'suggested';
 insert into route_edges values
@@ -310,6 +316,8 @@ def main(argv=None):
     p.add_argument("ranks", nargs="?")
     p.add_argument("--good", type=float, default=0.5)
     p.add_argument("--no-suggest", action="store_true")
+    p.add_argument("--ends-from-tracks", action="store_true",
+                   help="for a route already made: take its start and finish from the tracks again")
     route_opts(p)
     p = sub.add_parser("add")
     p.add_argument("route")
@@ -354,7 +362,10 @@ def main(argv=None):
         acts = set(x.strip() for x in (a.activities or "").split(",") if x.strip()) or None
         ranked = [t for t in tracks if ranks.get(t, (None,))[0] is not None] if ranks else list(tracks)
         base = {}
-        if ranked:
+        exists = q(f"select 1 from routes where route = {P.sql_str(a.route)};", "route")
+        # A route already made keeps its start and finish (perhaps set by
+        # hand) unless --start/--finish say, or --ends-from-tracks.
+        if ranked and (not exists or a.ends_from_tracks):
             sla, slo, sr = centre([tracks[t][0][1:] for t in ranked])
             fla, flo, fr = centre([tracks[t][-1][1:] for t in ranked], hi=1500.0)
             base = {"start_lat": sla, "start_lon": slo, "start_r": sr,

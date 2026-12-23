@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { loadWeb } from '../lib/node-web.mjs';
 
 const CASES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'testcases');
-const { component } = await loadWeb();
+const { d3, component } = await loadWeb();
 const { computeSegments } = await component('timeline.js');
 const { FOIL_THRESHOLD_KPH } = await component('color.js');
 const { windAt, MAX_WIND_GAP_MS, HELD_EXACT_MS } = await component('wind-at.js');
@@ -83,3 +83,35 @@ for (const l of tide.levels) {
   assert.deepEqual(spans.map(s => [+s.start / 1000, +s.end / 1000]).map(s => s.map(v => Math.round(v * 1000) / 1000)), l.spans, `spans over ${l.level}`);
 }
 console.log(`ok: ${tide.heights.length} tide heights, ${tide.levels.length} levels`);
+
+// testcases/gear-stats.json: the foils and boards pages' numbers
+// (gear-stats.js statsOf), which the phone gear pages also work out.
+{
+  const { statsOf, foilSpeed } = await component('gear-stats.js');
+  const { fetchMeta } = await component('data.js');
+  const gear = JSON.parse(fs.readFileSync(path.join(CASES, 'gear-stats.json'), 'utf8'));
+  const runs = await fetchMeta(() => ({ csv: () => Promise.resolve(d3.csvParse(gear.runs_csv, d3.autoType)) }), { all: true });
+  const num = v => (v == null || Number.isNaN(v)) ? null : v;
+  const best = (r, v) => r ? [v, String(r.id)] : null;
+  for (const c of gear.cases) {
+    const s = statsOf(runs.filter(r => c.ids.includes(String(r.id))));
+    const got = {
+      sessions: s.sessions, time: s.time, dist: s.dist, paddle_ups: s.paddle_ups, pct_on_foil: num(s.pct_dist_on_foil),
+      foil_time: s.foil_time, foil_dist: s.foil_dist, foil_speed: num(s.foil_speed), avg_hr: num(s.avg_hr),
+      first: s.first == null ? null : +s.first / 1000, last: s.last == null ? null : +s.last / 1000,
+    };
+    for (const [k, v] of Object.entries(got)) assert(close(v, c.expect[k]), `${c.name}: ${k} ${v} != ${c.expect[k]}`);
+    const bests = {
+      best_foil_speed: best(s.best_foil_speed, s.best_foil_speed && foilSpeed(s.best_foil_speed)),
+      min_hr: best(s.min_hr, s.min_hr?.min_foiling_hr), min_avg_hr: best(s.min_avg_hr, s.min_avg_hr?.avg_foiling_hr),
+      max_speed: best(s.max_speed, s.max_speed?.max_speed_kmh), best_km: best(s.max_speed_1k, s.max_speed_1k?.max_speed_1k),
+      longest_seg: best(s.longest_seg, s.longest_seg?.longest_segment_distance),
+      longest_run: best(s.longest_run, s.longest_run?.distance_km), max_dist: best(s.max_dist, s.max_dist?.max_distance),
+    };
+    for (const [k, v] of Object.entries(c.expect.bests)) {
+      const g = bests[k];
+      assert(v == null ? g == null : g != null && close(g[0], v[0]) && g[1] === v[1], `${c.name}: ${k} ${JSON.stringify(g)} != ${JSON.stringify(v)}`);
+    }
+  }
+  console.log(`ok: ${gear.cases.length} gear-stats cases`);
+}

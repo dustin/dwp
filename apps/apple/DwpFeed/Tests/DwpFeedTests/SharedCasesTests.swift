@@ -275,4 +275,43 @@ final class SharedCasesTests: XCTestCase {
             }
         }
     }
+
+    func testGearStats() throws {
+        let doc = try testcase("gear-stats.json")
+        let runs = RunList.from(csv: doc["runs_csv"] as! String)
+        func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        func same(_ got: Double?, _ want: Any?, _ what: String) {
+            if let w = num(want) {
+                XCTAssertEqual(got ?? .nan, w, accuracy: 1e-6, what)
+            } else {
+                XCTAssertNil(got, what)
+            }
+        }
+        for c in doc["cases"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let ids = c["ids"] as! [String]
+            let e = c["expect"] as! [String: Any]
+            let s = GearStats.of(runs.filter { ids.contains($0.id) })
+            XCTAssertEqual(s.sessions, (e["sessions"] as! NSNumber).intValue, name)
+            XCTAssertEqual(s.paddleUps, (e["paddle_ups"] as! NSNumber).intValue, name)
+            same(s.time, e["time"], "\(name): time")
+            same(s.dist, e["dist"], "\(name): dist")
+            same(s.pctOnFoil, e["pct_on_foil"], "\(name): pct_on_foil")
+            same(s.foilTime, e["foil_time"], "\(name): foil_time")
+            same(s.foilDist, e["foil_dist"], "\(name): foil_dist")
+            same(s.foilSpeed, e["foil_speed"], "\(name): foil_speed")
+            same(s.avgHr, e["avg_hr"], "\(name): avg_hr")
+            same(s.first, e["first"], "\(name): first")
+            same(s.last, e["last"], "\(name): last")
+            for (k, v) in e["bests"] as! [String: Any] {
+                let got = s.bests[k]
+                if let w = v as? [Any] {
+                    XCTAssertEqual(got?.runId, w[1] as? String, "\(name): \(k)")
+                    same(got?.value, w[0], "\(name): \(k)")
+                } else {
+                    XCTAssertNil(got, "\(name): \(k)")
+                }
+            }
+        }
+    }
 }

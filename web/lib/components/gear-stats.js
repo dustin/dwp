@@ -20,8 +20,12 @@ export const minHr = d => d.min_foiling_hr > 0 ? d.min_foiling_hr : undefined;
 
 /** The run with the highest field (null with none). */
 export function bestOf(rows, field) {
-  return rows.reduce((best, d) => (d[field] > (best?.[field] ?? -Infinity) ? d : best), null);
+  // A run without the number isn't the best at it (null > -Infinity is true).
+  return rows.reduce((best, d) => (d[field] != null && d[field] > (best?.[field] ?? -Infinity) ? d : best), null);
 }
+
+/** Share of a run's distance on foil, 0..1; none for a run without on-foil numbers (data.js makes those 0). */
+export const onFoilShare = d => d.distance_on_foil == null ? undefined : d.pct_dist_on_foil;
 
 /** The run with the highest f (null with none). */
 export function bestBy(rows, f) {
@@ -41,7 +45,7 @@ export function statsOf(rows) {
     dist: d3.sum(rows, d => d.distance_km),
     paddle_ups: d3.sum(rows, d => d.paddle_up_count),
     avg_speed: d3.mean(rows, d => d.avg_speed_kmh),
-    pct_dist_on_foil: d3.mean(rows, d => d.pct_dist_on_foil),
+    pct_dist_on_foil: d3.mean(rows, onFoilShare),
     foil_time: d3.sum(rows, d => d.duration_on_foil),
     foil_dist: d3.sum(rows, d => d.distance_on_foil) / 1000,
     foil_speed: foilSpeedOf(rows),

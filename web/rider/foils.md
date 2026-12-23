@@ -19,7 +19,7 @@ const gated = await riderGate();
 // the page as it was. Paddle ups and foiling heart rate are downwind
 // figures and hide otherwise.
 import * as fmt from "./components/formatters.js";
-import {gearStats, foilSpeed, foilSpeedOf, avgHr, minHr, bestBy, lowestBy} from "./components/gear-stats.js";
+import {gearStats, foilSpeed, foilSpeedOf, avgHr, minHr, bestBy, lowestBy, onFoilShare} from "./components/gear-stats.js";
 import {fetchMeta, fetchActivities, riderFile} from "./components/data.js";
 import {foilList, foilColorScale} from "./components/foils.js";
 import {scopeRuns, scopeRelevance} from "./components/scope.js";
@@ -72,7 +72,7 @@ totals.foil_dist = d3.sum(runCsv, d => d.distance_on_foil) / 1000;
 totals.foil_speed = foilSpeedOf(runCsv);
 totals.best_foil_speed = bestBy(runCsv, foilSpeed);
 totals.avg_hr = d3.mean(runCsv, avgHr);
-totals.pct_dist_on_foil = d3.mean(runCsv, d => d.pct_dist_on_foil);
+totals.pct_dist_on_foil = d3.mean(runCsv, onFoilShare);
 totals.min_hr = lowestBy(runCsv, minHr);
 totals.min_avg_hr = lowestBy(runCsv, avgHr);
 
