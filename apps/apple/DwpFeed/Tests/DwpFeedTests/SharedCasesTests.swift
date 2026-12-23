@@ -113,12 +113,12 @@ final class SharedCasesTests: XCTestCase {
             return RunFilter(query: c["query"] as? String ?? "", picks: picks)
         }
         for c in doc["cases"] as! [[String: Any]] {
-            XCTAssertEqual(filter(c).apply(runs).map(\.id), c["ids"] as? [String], c["name"] as? String)
+            XCTAssertEqual(filter(c).apply(runs).map(\.id), c["ids"] as? [String], c["name"] as? String ?? "")
         }
         for c in doc["options"] as! [[String: Any]] {
             let got = filter(c).options(RunFacet(rawValue: c["facet"] as! String)!, in: runs)
             let want = (c["expect"] as! [[Any]]).map { "\($0[0])=\(($0[1] as! NSNumber).intValue)" }
-            XCTAssertEqual(got.map { "\($0.value)=\($0.count)" }, want, c["name"] as? String)
+            XCTAssertEqual(got.map { "\($0.value)=\($0.count)" }, want, c["name"] as? String ?? "")
         }
     }
 
