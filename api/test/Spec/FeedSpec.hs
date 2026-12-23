@@ -30,7 +30,7 @@ batchOf :: Text -> Device -> [LivePoint] -> Extras -> Maybe Escort -> Bool -> [Q
 batchOf sid who points extras escort ended msgs =
   LiveBatch
     { session = sid, device = who, spot = Just "maliko", started = sec 1000
-    , points, messages = msgs, extras, escort, ended, near = Nothing, alive = Nothing, downwind = Nothing }
+    , points, messages = msgs, extras, escort, ended, near = Nothing, alive = Nothing, downwind = Nothing, filler = False }
 
 -- | A SUP outing (not a downwind): built whole, as 'batchOf' says.
 sup :: LiveBatch
@@ -38,7 +38,16 @@ sup =
   LiveBatch
     { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
     , points = [pointAt 1000 20.9, pointAt 1700 20.9], messages = [], extras = noExtras, escort = Nothing
-    , ended = False, near = Nothing, alive = Nothing, downwind = Just False }
+    , ended = False, near = Nothing, alive = Nothing, downwind = Just False, filler = False }
+
+-- | The rider's phone filling the watch's run (dwp #149): built whole, as
+-- 'batchOf' says.
+fill :: Text -> [Double] -> Bool -> LiveBatch
+fill sid ts ended =
+  LiveBatch
+    { session = sid, device = Device "phone", spot = Nothing, started = sec 1000
+    , points = [pointAt t 21.0 | t <- ts], messages = [], extras = noExtras, escort = Nothing
+    , ended, near = Nothing, alive = Nothing, downwind = Nothing, filler = True }
 
 -- | Apply batches in turn, as walter unless the batch says another
 -- device; the feed and each batch's edges.
@@ -66,6 +75,28 @@ spec = do
       fmap (const ()) (apply walter Nothing (sec 1020) (batchOf "s1" (Device "other") [] noExtras Nothing False []) f) `shouldBe` Left (Refusal "that session is taken")
       fmap (const ()) (apply walter Nothing (sec 1020) (batchOf "s1" (Device "d-s1") [] noExtras (Just (Escort escortIcon Nothing [])) False []) f)
         `shouldBe` Left (Refusal "a run can't become an escort, or an escort a run")
+
+  it "lets the rider's phone fill the watch's run where the watch has nothing" do
+    -- the watch to 1020, the phone all along; the watch quiet from 1020 to 1100
+    given (run [ (walter, sec 1020, batch "s1" [1000, 1010, 1020] False [])
+               , (walter, sec 1040, fill "s1" [1000 .. 1040] False)
+               , (walter, sec 1100, fill "s1" [1041 .. 1100] True)
+               , (walter, sec 1110, batch "s1" [1100, 1110] False []) ]) \(f, es) -> do
+      es `shouldBe` [[Started], [], [], []]
+      given (f.sessions M.! "s1") \s -> do
+        -- the phone's from 1051 (over 30 s after the watch's last) to 1100,
+        -- before the watch's own 1100 came
+        M.keys s.points `shouldBe` map sec ([1000, 1010, 1020] <> [1051 .. 1100] <> [1110])
+        s.device `shouldBe` Device "d-s1"
+        s.ended `shouldBe` Nothing -- a filler never ends the run
+      map (.session) (snapshot Nothing (PointsAfter (sec 0)) (sec 1110) f).riders `shouldBe` ["s1"]
+
+  it "lets a filler add nothing to a run that isn't there, or another rider's, or one ended" do
+    fmap (const ()) (apply walter Nothing (sec 1020) (fill "s1" [1010] False) emptyFeed) `shouldBe` Left (Refusal "no such session")
+    given (run [(walter, sec 1010, batch "s1" [1010] False [])]) \(f, _) ->
+      fmap (const ()) (apply dustin Nothing (sec 1020) (fill "s1" [1060] False) f) `shouldBe` Left (Refusal "that session is taken")
+    given (run [(walter, sec 1010, batch "s1" [1010] True []), (walter, sec 1100, fill "s1" [1050 .. 1100] False)]) \(f, _) ->
+      M.keys (f.sessions M.! "s1").points `shouldBe` [sec 1010]
 
   it "shows a run live, then quiet, then ended, and drops it after an hour" do
     given (run [(walter, sec 1020, batch "s1" [1000, 1010, 1020] False [])]) \(f, _) -> do
@@ -148,7 +179,7 @@ spec = do
     noFix =
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000, points = [], messages = []
-        , extras = noExtras, escort = Nothing, ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing }
+        , extras = noExtras, escort = Nothing, ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, filler = False }
     dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2))))
     lastOf = listToMaybe . reverse
     given x k = k x

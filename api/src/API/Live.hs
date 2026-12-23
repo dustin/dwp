@@ -152,6 +152,10 @@ data LiveBatch = LiveBatch
   , near     :: Maybe Timestamp -- ^ the riders around me, points after this
   , alive    :: Maybe Alive -- ^ recording, but no new fix
   , downwind :: Maybe Bool -- ^ whether the run is a downwind (dwp #92); unsaid: as before
+    -- | Another device of the same rider recording the same run (the phone,
+    -- beside its watch: dwp #149): its points go into the session only
+    -- where the session's own device has none for a while.
+  , filler   :: Bool
   }
   deriving stock (Eq, Show)
 
@@ -183,7 +187,8 @@ parseLive now who o = do
   near <- traverse (\v -> Timestamp <$> number 0 (unstamp (later maxAhead now)) "near" (Just v)) (field "near" o)
   alive <- traverse (aliveOf now) (field "alive" o)
   downwind <- traverse (orRefuse "downwind is true or false" . asBool) (field "downwind" o)
-  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, ended = isTrue (field "ended" o), near, alive, downwind}
+  require (not (isJust escort && isTrue (field "filler" o))) "an escort fills no one's run"
+  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, ended = isTrue (field "ended" o), near, alive, downwind, filler = isTrue (field "filler" o)}
   where
     -- Python's req.get("messages", []): a null is refused
     lookupRaw k = if has k o then Just (fromMaybe Null (field k o)) else Nothing

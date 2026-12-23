@@ -108,6 +108,11 @@ nearMeters = 10_000
 trail :: Int
 trail = 1500
 
+-- | A filler's point goes in only where the session's own device has none
+-- this close (dwp #149).
+fillGap :: NominalDiffTime
+fillGap = 30
+
 -- * The state
 
 data Message = Message {id :: Text, t :: Timestamp, text :: Text, urgent :: Bool, received :: Timestamp}
@@ -140,6 +145,7 @@ data Session = Session
   , messages    :: Map Text Message
   , alive       :: Maybe Alive -- ^ the latest word from the app with no new fix
   , downwind    :: Maybe Bool -- ^ what the app said the run is; Nothing: a downwind, as before
+  , fills       :: Set Timestamp -- ^ the times of points a filler brought (dwp #149)
   }
   deriving stock (Eq, Show)
 
@@ -190,21 +196,41 @@ data Edge = Edge {kind :: EdgeKind, session :: Text, escorting :: Bool}
 -- | Apply a checked batch as a rider at a time: the session as it now
 -- stands, and the edges it made. A replay is marked before its started
 -- edge goes out. A point is kept once per time, a message once per id.
+--
+-- A filler (dwp #149: the phone, recording the run its watch sends) adds
+-- to the same rider's run from another device: points only where the run's
+-- own device has none within 'fillGap', and messages. It never starts,
+-- ends or changes the run, so a watch that loses its connection leaves
+-- the rider seen from the phone, and the watch's track wins whenever it
+-- has one.
 apply :: Rider -> Maybe Replay -> Timestamp -> LiveBatch -> Feed -> Check (Session, [Edge], Feed)
 apply rider replay now b feed = case M.lookup b.session feed.sessions of
+  Nothing
+    | b.filler -> refuse "no such session"
   Just old
-    | old.device /= b.device -> refuse "that session is taken"
+    | old.device /= b.device && not (b.filler && old.rider == rider && isNothing old.escort && isNothing b.escort) ->
+        refuse "that session is taken"
     | isJust old.escort /= isJust b.escort -> refuse "a run can't become an escort, or an escort a run"
   old -> Right (ses, edges, feed')
     where
       n = feed.seq + 1
       base = fromMaybe (fresh rider replay b) old
-      added = [p | p <- b.points, not (M.member p.t base.points)]
+      filling = maybe False ((/= b.device) . (.device)) old
+      new' = [p | p <- b.points, not (M.member p.t base.points)]
+      -- nothing once the run's own device has ended it
+      added
+        | filling && isJust base.ended = []
+        | filling = filter (not . ownNear . (.t)) new'
+        | otherwise = new'
+      ownNear t = any (`S.notMember` base.fills) (M.keys (around t base.points))
+      around t = M.takeWhileAntitone (<= later fillGap t) . M.dropWhileAntitone (< later (negate fillGap) t)
+      ended' = b.ended && not filling
+      alive' = if filling then Nothing else b.alive
       -- in the batch's order, the first of an id
       said = [Message m.id m.t m.text m.urgent now | m <- nubOrdOn (.id) b.messages, not (M.member m.id base.messages)]
       new = M.fromList [(m.id, m) | m <- said]
       points = M.union base.points (M.fromList [(p.t, Arrived p n) | p <- added])
-      ex = b.extras
+      ex = if filling then noExtras else b.extras
       newDest = case ex.destination of
         SetTo d -> d.name
         _       -> Nothing
@@ -214,8 +240,8 @@ apply rider replay now b feed = case M.lookup b.session feed.sessions of
           { id = base.id, device = base.device, rider = base.rider, started = base.started, went = base.went
           , replay = base.replay
           , last = fst <$> M.lookupMax points
-          , spot = maybe base.spot Just b.spot
-          , ended = if b.ended && isNothing base.ended then Just now else base.ended
+          , spot = if filling then base.spot else maybe base.spot Just b.spot
+          , ended = if ended' && isNothing base.ended then Just now else base.ended
           , escort = maybe base.escort Just b.escort
           , foil = settle base.foil ex.foil
           , board = settle base.board ex.board
@@ -224,14 +250,15 @@ apply rider replay now b feed = case M.lookup b.session feed.sessions of
           , destSeq = if changed then Just (maybe 1 (+ 1) base.destSeq) else base.destSeq
           , points
           , messages = M.union base.messages new
-          , alive = newest b.alive base.alive
-          , downwind = b.downwind <|> base.downwind
+          , alive = newest alive' base.alive
+          , downwind = if filling then base.downwind else b.downwind <|> base.downwind
+          , fills = if filling then S.union base.fills (S.fromList (map (.t) added)) else base.fills
           }
       edge k = Edge k b.session (isJust ses.escort)
       edges =
         [edge Started | isNothing old]
           <> [edge (Said m) | m <- said]
-          <> [edge Ended | b.ended, maybe True (isNothing . (.ended)) old]
+          <> [edge Ended | ended', maybe True (isNothing . (.ended)) old]
           <> [edge DestinationChanged | changed]
       pend = Pending (M.fromList [(p.t, p) | p <- added]) new True
       feed' =
@@ -239,7 +266,7 @@ apply rider replay now b feed = case M.lookup b.session feed.sessions of
           { seq = n
           , sessions = M.insert b.session ses feed.sessions
           , pending = M.insertWith (<>) b.session pend feed.pending
-          , quiet = if null added && isNothing b.alive then feed.quiet else S.delete b.session feed.quiet
+          , quiet = if null added && isNothing alive' then feed.quiet else S.delete b.session feed.quiet
           }
 
 -- | A session a batch begins.
@@ -248,7 +275,7 @@ fresh rider replay b =
   Session
     { id = b.session, device = b.device, rider, spot = b.spot, started = b.started, last = Nothing, ended = Nothing
     , went = Nothing, replay, foil = Nothing, board = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
-    , escort = Nothing, points = M.empty, messages = M.empty, alive = Nothing, downwind = Nothing }
+    , escort = Nothing, points = M.empty, messages = M.empty, alive = Nothing, downwind = Nothing, fills = S.empty }
 
 -- | The conditions true of the state, found on each tick: a downwind run
 -- that has gone on long enough at a spot for its went (until it has one;
@@ -273,7 +300,7 @@ markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
         { id = s.id, device = s.device, rider = s.rider, spot = s.spot, started = s.started, last = s.last
         , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board
         , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
-        , points = s.points, messages = s.messages, alive = s.alive, downwind = s.downwind }
+        , points = s.points, messages = s.messages, alive = s.alive, downwind = s.downwind, fills = s.fills }
 
 -- | Forget sessions nobody has heard from for 'liveKeep'.
 prune :: Timestamp -> Feed -> Feed
