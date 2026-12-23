@@ -41,11 +41,16 @@ struct StartRunView: View {
                      picks: Binding(get: { gear }, set: { gear = $0; gearPicked = true }))
             Picker("Heading to", selection: Binding(get: { dest }, set: { dest = $0; destPicked = true })) {
                 Text("None").tag(String?.none)
-                // Routes starting near here (#160): the finish, guided along the route.
-                ForEach(Beach.routeChoices(near: here)) { r in
-                    Text("\(r.finish.name ?? r.name) · \(r.name)").tag(Optional("route:" + r.route))
-                }
                 ForEach(Beach.destinations(near: here), id: \.name) { Text($0.name).tag(Optional($0.name)) }
+                // Routes starting near here (#160), last under their own heading: the finish, guided along the route.
+                let routes = Beach.routeChoices(near: here)
+                if !routes.isEmpty {
+                    Section("Courses") {
+                        ForEach(routes) { r in
+                            Text("\(r.finish.name ?? r.name) · \(r.name)").tag(Optional("route:" + r.route))
+                        }
+                    }
+                }
             }
             Toggle("Live", isOn: Binding(get: { prefs.live }, set: { prefs.live = $0 }))
             if let p = recorder.problem {

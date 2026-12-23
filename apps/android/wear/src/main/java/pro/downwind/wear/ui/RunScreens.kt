@@ -178,21 +178,23 @@ fun StartScreen(onDone: () -> Unit) {
                         Chip(onClick = { dest = null; destPicked = true; choosing = null }, label = { Text("None") },
                             colors = ChipDefaults.secondaryChipColors(), modifier = Modifier.fillMaxWidth())
                     }
-                    // Routes starting near here (#160): the finish, guided along the route.
-                    items(Beach.routeChoices(here)) { r ->
-                        Chip(
-                            onClick = { dest = Destination(r); destPicked = true; choosing = null },
-                            label = { Text(r.finish.name ?: r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            secondaryLabel = { Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            colors = if (dest?.route == r.route) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
                     items(Beach.destinations(here, OutNow.beaches)) { b ->
                         Chip(
                             onClick = { dest = Destination(b); destPicked = true; choosing = null },
                             label = { Text(b.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             colors = if (b.name == dest?.name && dest?.route == null) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    // Routes starting near here (#160), last under their own heading: the finish, guided along the route.
+                    val routes = Beach.routeChoices(here)
+                    if (routes.isNotEmpty()) item { CoursesHeader() }
+                    items(routes) { r ->
+                        Chip(
+                            onClick = { dest = Destination(r); destPicked = true; choosing = null },
+                            label = { Text(r.finish.name ?: r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            secondaryLabel = { Text(r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            colors = if (dest?.route == r.route) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -775,8 +777,10 @@ private fun StopPage(rec: Recorder.State, windFrom: Int?) {
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            // Routes starting near here (#160), after the beaches so the scroll above still lands: guided to the finish.
-            if (picking) items(Beach.routeChoices(here)) { r ->
+            // Routes starting near here (#160), after the beaches under their own heading, so the scroll above still lands.
+            val routes = if (picking) Beach.routeChoices(here) else emptyList()
+            if (routes.isNotEmpty()) item { CoursesHeader() }
+            items(routes) { r ->
                 Chip(
                     onClick = { Recorder.setDestination(Destination(r)); picking = false },
                     label = { Text(r.finish.name ?: r.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -787,6 +791,13 @@ private fun StopPage(rec: Recorder.State, windFrom: Int?) {
             }
         }
     }
+}
+
+/** The divider above the routes in a destination list (#160). */
+@Composable
+private fun CoursesHeader() {
+    Text("Courses", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.Gray,
+        modifier = Modifier.fillMaxWidth().padding(top = 10.dp, start = 8.dp))
 }
 
 /** After Stop: the run in a few numbers and where it stands. */

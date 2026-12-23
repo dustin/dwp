@@ -190,13 +190,6 @@ struct DestinationList: View {
         ScrollViewReader { scroll in
             List {
                 Button { pick(nil) } label: { row("None", nil, current == nil) }
-                ForEach(routes) { r in
-                    Button { pick(Destination(r)) } label: {
-                        row("\(r.finish.name ?? r.name) · \(r.name)",
-                            here.map { Geo.meters($0.lat, $0.lon, r.finish.lat, r.finish.lon) }, current?.route == r.route,
-                            note: "Guided route")
-                    }
-                }
                 ForEach(choices, id: \.name) { b in
                     Button { pick(Destination(b)) } label: {
                         row(b.name, here.map { Geo.meters($0.lat, $0.lon, b.lat, b.lon) },
@@ -205,6 +198,18 @@ struct DestinationList: View {
                     }
                     .id(b.name)
                     .listRowBackground(b.name == suggested ? Color.accentColor.opacity(0.3) : nil)
+                }
+                // Routes starting near here (#160), last under their own heading.
+                if !routes.isEmpty {
+                    Section("Courses") {
+                        ForEach(routes) { r in
+                            Button { pick(Destination(r)) } label: {
+                                row("\(r.finish.name ?? r.name) · \(r.name)",
+                                    here.map { Geo.meters($0.lat, $0.lon, r.finish.lat, r.finish.lon) }, current?.route == r.route,
+                                    note: "Guided route")
+                            }
+                        }
+                    }
                 }
             }
             .onAppear { if let s = current?.name ?? suggested { scroll.scrollTo(s, anchor: .center) } }

@@ -34,6 +34,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Button
@@ -219,16 +220,17 @@ fun StartRunScreen(onDone: () -> Unit) {
                 text = {
                     LazyColumn {
                         item { TextButton(onClick = { dest = null; destPicked = true; picking = null }) { Text("None") } }
-                        // Routes starting near here (#160): the finish, guided along the route.
-                        items(routes) { r ->
-                            TextButton(onClick = { dest = Destination(r); destPicked = true; picking = null }) {
-                                Text("${r.finish.name ?: r.name} · ${r.name} (guided)" + if (dest?.route == r.route) " ✓" else "")
-                            }
-                        }
                         items(options.size) { i ->
                             val b = options[i]
                             TextButton(onClick = { dest = Destination(b); destPicked = true; picking = null }) {
                                 Text(b.name + if (b.name == dest?.name && dest?.route == null) " ✓" else "")
+                            }
+                        }
+                        // Routes starting near here (#160), last under their own heading.
+                        if (routes.isNotEmpty()) item { CoursesHeader() }
+                        items(routes) { r ->
+                            TextButton(onClick = { dest = Destination(r); destPicked = true; picking = null }) {
+                                Text("${r.finish.name ?: r.name} · ${r.name} (guided)" + if (dest?.route == r.route) " ✓" else "")
                             }
                         }
                     }
@@ -456,7 +458,7 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
             val list = rememberLazyListState()
             LaunchedEffect(Unit) {
                 val i = options.indexOfFirst { it.name == (h?.destination?.name ?: suggested) }
-                if (i > 2) list.scrollToItem(routes.size + i - 1) // a row above it in view (None is row 0, then the routes)
+                if (i > 2) list.scrollToItem(i) // a row above it in view (None is row 0)
             }
             AlertDialog(
                 onDismissRequest = { picking = false },
@@ -465,12 +467,6 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
                     LazyColumn(state = list) {
                         item {
                             TextButton(onClick = { Recorder.setDestination(null); picking = false }) { Text("None") }
-                        }
-                        // Routes starting near here (#160): the finish, guided along the route.
-                        items(routes) { r ->
-                            TextButton(onClick = { Recorder.setDestination(Destination(r)); picking = false }, modifier = Modifier.fillMaxWidth()) {
-                                Text("${r.finish.name ?: r.name} · ${r.name} (guided)" + if (h?.destination?.route == r.route) " ✓" else "")
-                            }
                         }
                         items(options.size) { i ->
                             val b = options[i]
@@ -484,6 +480,13 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
                                 Text(b.name + if (b.name == h?.destination?.name) " ✓" else "", modifier = Modifier.weight(1f))
                                 Text(listOfNotNull(far?.let { "${it.first} ${it.second}" }, "downwind".takeIf { marked }).joinToString(" · "),
                                     fontSize = 12.sp, color = Color.Gray)
+                            }
+                        }
+                        // Routes starting near here (#160), last under their own heading.
+                        if (routes.isNotEmpty()) item { CoursesHeader() }
+                        items(routes) { r ->
+                            TextButton(onClick = { Recorder.setDestination(Destination(r)); picking = false }, modifier = Modifier.fillMaxWidth()) {
+                                Text("${r.finish.name ?: r.name} · ${r.name} (guided)" + if (h?.destination?.route == r.route) " ✓" else "")
                             }
                         }
                     }
@@ -1075,5 +1078,14 @@ private fun CellArrow(turn: Double, color: Color, size: androidx.compose.ui.unit
         rotate(degrees = turn.toFloat()) {
             drawPath(arrowPath(center, this.size.width * 0.8f, this.size.height * 0.9f), color)
         }
+    }
+}
+
+/** The divider above the routes in a destination list (#160). */
+@Composable
+private fun CoursesHeader() {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        HorizontalDivider(color = Color.Gray.copy(alpha = 0.4f))
+        Text("Courses", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color.Gray, modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 2.dp))
     }
 }
