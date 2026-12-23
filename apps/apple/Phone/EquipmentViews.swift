@@ -66,6 +66,7 @@ struct EquipmentView: View {
     @State private var kind: GearKind = .foil
     @State private var activity: String?
     @State private var editing = false
+    @State private var opened: GearOpen?
 
     var body: some View {
         let scopes = store.summary.gear
@@ -106,7 +107,9 @@ struct EquipmentView: View {
                 if shownKind == .board { BoardsOverview(scope: scope, colors: colors) }
                 let foil = Activity.find(scope.activity, in: choices.activities).kinds.contains("foil")
                 ForEach(GearCard.cards(kind: shownKind, foil: foil, downwind: scope.downwindOnly)) { card in
-                    GearCardView(card: card, scope: scope, kind: shownKind, colors: colors)
+                    GearCardView(card: card, scope: scope, kind: shownKind, colors: colors) {
+                        opened = GearOpen(name: $0, kind: shownKind, activity: scope.activity)
+                    }
                 }
             } else {
                 Text("Your foils and boards show here once downwind.pro has published them.")
@@ -119,17 +122,28 @@ struct EquipmentView: View {
             ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true } }
         }
         .sheet(isPresented: $editing) { GearListEditor(kind: kind) }
+        .navigationDestination(item: $opened) { GearItemView(name: $0.name, kind: $0.kind, activity: $0.activity) }
         .refreshable { await store.refresh() }
     }
 }
 
+/// The foil or board a card's row opens.
+struct GearOpen: Hashable {
+    let name: String
+    let kind: GearKind
+    let activity: String
+}
+
 /// One card: the total, then a row per foil or board, best first (five,
-/// then "and N more").
+/// then "and N more"). The card is one List row, so its rows are borderless
+/// buttons: several NavigationLinks in one row all fire on a tap, opening
+/// the wrong page and stacking others behind it.
 private struct GearCardView: View {
     let card: GearCard
     let scope: GearScope
     let kind: GearKind
     let colors: [String: Color]
+    let open: (String) -> Void
     @State private var all = false
 
     var body: some View {
@@ -141,9 +155,7 @@ private struct GearCardView: View {
                 Text(GearCard.text(v, card.unit)).font(.title3.bold()).monospacedDigit()
             }
             ForEach(Array((all ? rows : Array(rows.prefix(5))).enumerated()), id: \.offset) { _, r in
-                NavigationLink {
-                    GearItemView(name: r.item.name, kind: kind, activity: scope.activity)
-                } label: {
+                Button { open(r.item.name) } label: {
                     HStack(spacing: 6) {
                         Circle().fill(colors[r.item.name] ?? .gray).frame(width: 8, height: 8)
                         Text(r.item.name).font(.caption).lineLimit(1)
@@ -157,8 +169,12 @@ private struct GearCardView: View {
                                 }
                         }
                         .frame(width: 54, height: 4)
+                        Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.tertiary)
                     }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.primary)
             }
             if rows.count > 5 {
                 Button(all ? "Fewer" : "and \(rows.count - 5) more") { all.toggle() }
@@ -239,6 +255,7 @@ struct GearItemView: View {
     let name: String
     let kind: GearKind
     let activity: String
+    @State private var openRun: String?
 
     var body: some View {
         let scope = store.summary.gear.first { $0.activity == activity }
@@ -256,8 +273,9 @@ struct GearItemView: View {
                         .filter { $0.title != "Sessions" && $0.value(s) != nil }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
                         ForEach(cards) { c in
+                            // One List row: borderless buttons, not NavigationLinks (see GearCardView).
                             if let id = c.run(s) {
-                                NavigationLink { RunPageView(id: id) } label: { cell(c, s) }.buttonStyle(.plain)
+                                Button { openRun = id } label: { cell(c, s) }.buttonStyle(.borderless).foregroundStyle(.primary)
                             } else {
                                 cell(c, s)
                             }
@@ -291,6 +309,7 @@ struct GearItemView: View {
         }
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $openRun) { RunPageView(id: $0) }
     }
 
     private func cell(_ c: GearCard, _ s: GearStats) -> some View {
