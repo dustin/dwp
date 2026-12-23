@@ -91,10 +91,9 @@ import pro.downwind.wear.feed.RunSummary
 import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.StationWind
 import pro.downwind.wear.feed.AchievementRun
-import pro.downwind.wear.feed.Achievements
+import pro.downwind.wear.feed.RiderSummary
 import pro.downwind.wear.feed.BeachLine
 import pro.downwind.wear.feed.BeachLines
-import pro.downwind.wear.feed.Courses
 import pro.downwind.wear.feed.Together
 import pro.downwind.wear.feed.Track
 import pro.downwind.wear.feed.TrackPoint
