@@ -684,3 +684,75 @@ def app_gear(msg, say):
         say(f"❌ {rider}'s {kind} change from the site failed:\n{tail(out)}\n{url}")
         return
     say(f"🌐 {rider} set a run's {kind} to {value or 'none'} from the site.\n{url}")
+
+
+GEAR_NAME_MAX = 80
+
+
+def app_gear_edit(msg, say):
+    """A rider's gear from the apps' Equipment page (dwp #107): dwp-api's
+    dwp/api/gear {gear: {rider, kind, name, to?, retired?, activities?}}.
+    The rider's own gear of that kind named name (case aside) is made if
+    there's none, then renamed to `to`, retired or not, and said to be for
+    those activities ([] is everything, as !gearfor any), each only where
+    given. One transaction, then publish; say(text) tells the admin room."""
+    g = msg.get("gear") or {}
+    rider, kind = g.get("rider"), str(g.get("kind") or "")
+    name = str(g.get("name") or "").strip()
+    to = g.get("to")
+    to = str(to).strip() if to is not None else None
+    retired, acts = g.get("retired"), g.get("activities")
+    if (not rider or not GEAR_KIND.fullmatch(kind) or not name or len(name) > GEAR_NAME_MAX
+            or (to is not None and (not to or len(to) > GEAR_NAME_MAX))
+            or (retired is not None and not isinstance(retired, bool))
+            or (acts is not None and (not isinstance(acts, list) or not all(isinstance(a, str) for a in acts)))):
+        return
+    if not query(f"select 1 from gear_kinds where kind = {sql_str(kind)}"):
+        say(f"🌐 {rider} asked to change a {kind}, which isn't a gear kind; left alone.")
+        return
+    if acts is not None:
+        known = {r["slug"] for r in query("select slug from activities")}
+        unknown = [a for a in acts if a not in known]
+        if unknown:
+            say(f"🌐 {rider}'s {kind} {name}: no activity {', '.join(unknown)}; left alone.")
+            return
+    own = query(f'select id::varchar as id, "name", coalesce(retired, false) as retired from gear '
+                f'where rider = {sql_str(rider)} and kind = {sql_str(kind)}')
+    hit = next((r for r in own if r["name"].lower() == name.lower()), None)
+    if to is not None and to.lower() != name.lower() and any(r["name"].lower() == to.lower() for r in own):
+        say(f"🌐 {rider} asked to rename their {kind} {name} to {to}, which they already have; left alone.")
+        return
+    gid = hit["id"] if hit else str(uuid.uuid4())
+    sql, did = [], []
+    if not hit:
+        sql.append(f"insert into gear (id, rider, kind, \"name\", retired) values ('{gid}', {sql_str(rider)}, "
+                   f"{sql_str(kind)}, {sql_str(to or name)}, {'true' if retired else 'false'});")
+        did.append(f"added {to or name}")
+    else:
+        if to is not None and to != hit["name"]:
+            sql.append(f"update gear set \"name\" = {sql_str(to)} where id = '{gid}';")
+            did.append(f"renamed {hit['name']} to {to}")
+        if retired is not None and retired != hit["retired"]:
+            sql.append(f"update gear set retired = {'true' if retired else 'false'} where id = '{gid}';")
+            did.append(("retired " if retired else "un-retired ") + (to or hit["name"]))
+    if acts is not None:
+        now = sorted(r["activity"] for r in query(
+            f"select activity from gear_activities where gear_id = '{gid}'")) if hit else []
+        want = sorted(dict.fromkeys(acts))
+        if want != now:
+            sql.append(f"delete from gear_activities where gear_id = '{gid}';"
+                       + "".join(f"insert into gear_activities values ('{gid}', {sql_str(a)});" for a in want))
+            did.append(f"{to or name} is for {', '.join(want) if want else 'everything'}")
+    if not sql:
+        return
+    ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
+                   f"use dwp; begin; {''.join(sql)} commit;"], cwd=DWP_DB_DIR)
+    if ok:
+        try:
+            dwp_publish.run()
+        except dwp_publish.PublishError as e:
+            ok, out = False, str(e)
+    if not ok:
+        say(f"❌ {rider}'s {kind} change from the app failed:\n{tail(out)}")
+        return
+    say(f"📱 {rider} {'; '.join(did)} ({kind}).")

@@ -19,6 +19,7 @@ import           API.Check            (Check)
 import           API.Events           (DeviceRow)
 import           API.Exports          (ExportRow)
 import           API.RunGear          (RunGearRequest)
+import           API.GearEdits        (GearRequest)
 import           API.Glitches         (GlitchRequest)
 import           API.Splits           (SplitRequest)
 import           API.Trims            (TrimRequest)
@@ -52,6 +53,7 @@ data ApiMessage
   | RunGearMsg MsgId RunGearRequest -- ^ a rider changes a run's gear from their site (dwp #97)
   | GlitchMsg MsgId GlitchRequest -- ^ a rider drops a top-speed glitch or puts it back (dwp #112)
   | SplitMsg MsgId SplitRequest -- ^ a rider splits a run in two or joins it back up (dwp #148)
+  | GearMsg MsgId GearRequest -- ^ a rider adds, renames or retires gear, or says what it's for (dwp #107)
   | Result MsgId (Maybe Value) (Check Value) -- ^ the command's id, as it sent it
 
 -- | The topic's last level.
@@ -65,6 +67,7 @@ apiKind = \case
   RunGearMsg {} -> "run-gear"
   GlitchMsg {} -> "glitch"
   SplitMsg {} -> "split"
+  GearMsg {} -> "gear"
   Result {} -> "result"
 
 changeMessage :: Change -> MsgId -> ApiMessage
@@ -82,6 +85,7 @@ instance ToJSON ApiMessage where
     RunGearMsg i g -> object ["id" .= i, "gear" .= g]
     GlitchMsg i g -> object ["id" .= i, "glitch" .= g]
     SplitMsg i s -> object ["id" .= i, "split" .= s]
+    GearMsg i g -> object ["id" .= i, "gear" .= g]
     Result i re (Left (Refusal why)) -> object ["id" .= i, "re" .= re, "ok" .= False, "why" .= why]
     Result i re (Right v) -> object ["id" .= i, "re" .= re, "ok" .= True, "value" .= v]
 

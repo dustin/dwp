@@ -506,6 +506,22 @@ spec = do
         `shouldBe` [ (Just (String "drop"), Just (Number 1766401234), Just (String "walter"))
                    , (Just (String "restore"), Nothing, Just (String "walter")) ]
 
+    it "hands a gear edit to the bot for the device's rider (dwp #107)" do
+      w <- newWorld
+      link w secretA
+      bad <- signedPost w secretA "/app/gear" [("kind", "foil"), ("name", "F4 Orca 685"), ("retired", "yes")]
+      at ["error"] (jsonBody bad) `shouldBe` Just (String "retired is true or false")
+      r <- signedPost w secretA "/app/gear" [("kind", "Foil"), ("name", " F4 Orca 685 "), ("to", "F4 Orca 685 v2"),
+                                             ("retired", Bool True), ("activities", toJSON ["sup_foil", "wing" :: Text])]
+      at ["gear", "name"] (jsonBody r) `shouldBe` Just (String "F4 Orca 685")
+      _ <- signedPost w secretA "/app/gear" [("kind", "board"), ("name", "Kalama Gator 95")]
+      gs <- filter ((== "gear") . apiKind) <$> sentMessages w
+      map (\m -> (at ["gear", "kind"] (toJSON m), at ["gear", "to"] (toJSON m), at ["gear", "retired"] (toJSON m),
+                  at ["gear", "activities"] (toJSON m), at ["gear", "rider"] (toJSON m))) gs
+        `shouldBe` [ (Just (String "foil"), Just (String "F4 Orca 685 v2"), Just (Bool True),
+                      Just (toJSON ["sup_foil", "wing" :: Text]), Just (String "walter"))
+                   , (Just (String "board"), Nothing, Nothing, Nothing, Just (String "walter")) ]
+
     it "hands a split or a join to the bot for the device's rider (dwp #148)" do
       w <- newWorld
       let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text

@@ -313,3 +313,48 @@ class AppGearTest(EditTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AppGearEditTest(EditTest):
+    def gear(self, rider="dustin"):
+        return [(r["kind"], r["name"], r["retired"]) for r in self.query(
+            f'select kind, "name", coalesce(retired, false) as retired from gear '
+            f"where rider = '{rider}' order by kind, \"name\"")]
+
+    def acts(self, name):
+        return [r["activity"] for r in self.query(
+            "select ga.activity from gear_activities ga join gear g on g.id = ga.gear_id "
+            f"where g.\"name\" = '{name}' order by ga.activity")]
+
+    def test_add_rename_retire_and_activities_from_the_app(self):
+        """dwp/api/gear (#107): only the rider's own gear; made if new."""
+        said = []
+        def ask(**g):
+            run_edits.app_gear_edit({"gear": {"rider": "dustin", "kind": "foil", **g}}, said.append)
+        ask(name="Axis Spitfire 1180", activities=["sup_foil"])
+        self.assertIn(("foil", "Axis Spitfire 1180", False), self.gear())
+        self.assertEqual(self.acts("Axis Spitfire 1180"), ["sup_foil"])
+        self.assertIn("added Axis Spitfire 1180", said[-1])
+        ask(name="axis spitfire 1180", to="Axis Spitfire 1180 v2", retired=True, activities=[])
+        self.assertIn(("foil", "Axis Spitfire 1180 v2", True), self.gear())
+        self.assertNotIn(("foil", "Axis Spitfire 1180", False), self.gear())
+        self.assertEqual(self.acts("Axis Spitfire 1180 v2"), [])
+        n = len(said)
+        ask(name="Axis Spitfire 1180 v2", retired=True)  # nothing to change: nothing done, nothing said
+        self.assertEqual(len(said), n)
+        ask(name="Axis Spitfire 1180 v2", activities=["skydiving"])
+        self.assertIn("no activity skydiving", said[-1])
+        run_edits.app_gear_edit({"gear": {"rider": "dustin", "kind": "board", "name": "Kalama Gator 105L",
+                                          "to": "Gator"}}, said.append)
+        # walter's Gator is his, so dustin may take the name
+        self.assertIn(("board", "Gator", False), self.gear())
+        self.assertEqual(self.gear("walter"), [("board", "Gator", False)])
+        run_edits.app_gear_edit({"gear": {"rider": "dustin", "kind": "board", "name": "new one", "to": "Gator"}},
+                                said.append)
+        self.assertIn("already have", said[-1])
+        run_edits.app_gear_edit({"gear": {"rider": "dustin", "kind": "hat", "name": "straw"}}, said.append)
+        self.assertIn("isn't a gear kind", said[-1])
+        n = len(said)
+        ask(name="x" * 81)
+        ask(name="Axis", retired="yes")
+        self.assertEqual(len(said), n)

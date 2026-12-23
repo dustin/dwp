@@ -11,7 +11,7 @@ module API.Handler
   , readCapped
   ) where
 
-import           API.Bus                   (ApiMessage (GlitchMsg, RunGearMsg, SplitMsg, TrimMsg),
+import           API.Bus                   (ApiMessage (GearMsg, GlitchMsg, RunGearMsg, SplitMsg, TrimMsg),
                                             Change (..), changeMessage)
 import           API.Check                 (Check, asList, asNumber, asObject,
                                             asText, field, isTrue)
@@ -23,6 +23,8 @@ import           API.Events                (EventBatch (..), linkCode,
 import qualified API.Events                as Events
 import           API.Exports               (ExportView (..))
 import qualified API.Exports               as Exports
+import           API.GearEdits             (GearRequest (..), parseGear)
+import qualified API.GearEdits             as GearEdits
 import           API.Glitches              (GlitchRequest (..), parseGlitch)
 import qualified API.Glitches              as Glitches
 import           API.Health                (parseWorkouts)
@@ -125,6 +127,7 @@ routes token =
   , (POST, "/app/link", linkPost)
   , (POST, "/app/run-gear", runGearPost)
   , (POST, "/app/glitch", glitchPost)
+  , (POST, "/app/gear", gearEditPost)
   , (POST, "/app/split", splitPost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
@@ -378,6 +381,17 @@ glitchPost = do
   t <- lift now
   lift (send (`GlitchMsg` GlitchRequest {rider, run, action, device = who, requested = timestamp t}))
   withState who ["glitch" .= object ["run" .= run, "action" .= action]]
+
+-- | Add, rename or retire a rider's gear, or say what it's for, from the
+-- phone apps (dwp #107): the bot does it.
+gearEditPost :: Api es => Action es ()
+gearEditPost = do
+  (who, o) <- signed GearEdits.maxBody withKey
+  (kind, name, change) <- checked (parseGear o)
+  rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
+  t <- lift now
+  lift (send (`GearMsg` GearRequest {rider, kind, name, change, device = who, requested = timestamp t}))
+  withState who ["gear" .= object ["kind" .= kind, "name" .= name]]
 
 -- | Split a run in two, or join a split run back up, from the rider's site
 -- (dwp #148): the bot does it.
