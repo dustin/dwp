@@ -224,10 +224,25 @@ let
 
   maintenance = pkgs.writeShellApplication {
     name = "dwp-db-maintenance";
-    runtimeInputs = [ duckdb ];
+    runtimeInputs = [ duckdb pkgs.coreutils pkgs.gnugrep ];
     text = ''
       cd "''${DWP_DB:-${cfg.client}}"
-      exec duckdb -bail --init quack-init.sql < ${./maintenance.sql}
+      # A plain CHECKPOINT refuses while another client (buoys, bot,
+      # imports) holds a write transaction. FORCE CHECKPOINT would wait,
+      # but it blocks every new transaction on the server meanwhile, so
+      # retry the plain one for a while and fail loudly if it never fits.
+      for try in $(seq 1 10); do
+        if out=$(duckdb -bail --init quack-init.sql < ${./maintenance.sql} 2>&1); then
+          echo "$out"
+          exit 0
+        fi
+        echo "$out"
+        grep -q 'other write transactions active' <<< "$out" || exit 1
+        echo "try $try: writer active, retrying in 60s"
+        sleep 60
+      done
+      echo "gave up: a writer was active for 10 minutes"
+      exit 1
     '';
   };
 in
