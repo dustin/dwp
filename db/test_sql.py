@@ -246,3 +246,23 @@ class ResolvedViewTest(DbTest):
         self.sql("insert into beaches (id, name, region) values ('" + A + "', 'Maliko', 'Maui North Shore');"
                  "insert into dwlist (id, rider, start_pos) values ('" + B + "', 'dustin', '" + A + "');")
         self.assertEqual(self.sql("select region from dwlist_resolved;"), [{"region": "Maui North Shore"}])
+
+
+class SchemaCheckTest(DbTest):
+    """schema_check names the migrations a database still needs (dwp #153)."""
+
+    def test_schema_sql_needs_none(self):
+        import schema_check
+        self.assertEqual(schema_check.missing(self.sql(schema_check.check_sql() + ";")), [])
+
+    def test_names_what_is_missing(self):
+        import schema_check
+        self.sql("drop table matrix_imports; alter table riders drop column track_source;")
+        self.assertEqual(schema_check.missing(self.sql(schema_check.check_sql() + ";")),
+                         ["migrate-matrix-imports.sql", "migrate-track-source.sql"])
+        self.assertIn("db/migrate-matrix-imports.sql", schema_check.message(["migrate-matrix-imports.sql"]))
+
+    def test_every_migration_is_checked(self):
+        import schema_check
+        files = {f for f in os.listdir(HERE) if f.startswith("migrate-") and f.endswith(".sql")}
+        self.assertEqual(files, {m for m, _, _ in schema_check.REQUIRED})

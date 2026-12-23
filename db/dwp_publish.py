@@ -1316,11 +1316,34 @@ def publish(manifest, dry_run=False, everything=False, aggregates=False):
         report_timings(time.monotonic() - STARTED)
 
 
+def missing_migrations():
+    """db/migrate-*.sql the database still needs (schema_check), [] for none."""
+    import schema_check
+    return schema_check.missing(duckdb(schema_check.check_sql() + ";", json_out=True, what="schema check") or [])
+
+
+def explain_failure(e):
+    """A PublishError e again, naming the missing migrations if that's why
+    (dwp #153). Only asked after a failure, so a publish that works pays
+    nothing for it."""
+    try:
+        names = missing_migrations()
+    except PublishError:
+        return e
+    if not names:
+        return e
+    import schema_check
+    return PublishError(schema_check.message(names))
+
+
 def _publish(manifest, dry_run, everything, aggregates):
     today = datetime.now(ZoneInfo("Pacific/Honolulu")).date()
     cutoff = None if everything else (today - timedelta(days=DAYS)).isoformat()
     PHASE[0] = "fingerprints"
-    have, total, images, fps, list_fps, app_fps, activities_rows = gather(cutoff)
+    try:
+        have, total, images, fps, list_fps, app_fps, activities_rows = gather(cutoff)
+    except PublishError as e:
+        raise explain_failure(e) from e
     seed = not total
     if seed:
         log("no manifest yet: adopting what's already in the bucket")

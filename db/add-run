@@ -164,8 +164,17 @@ def main(argv=None):
         sql = dwp_publish.import_sql(env)
         if args.echo:
             sql = sql.replace("use dwp;", ".echo on\nuse dwp;", 1)
-        run(["duckdb", "-bail", "--init", "quack-init.sql"], cwd=DWP_DB_DIR, env=env,
-            input=sql)
+        print("+ duckdb -bail --init quack-init.sql < import.sql", file=sys.stderr)
+        r = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql"], cwd=DWP_DB_DIR, env=env,
+                           input=sql, text=True)
+        if r.returncode != 0:
+            # a migration not run yet is the likeliest reason (dwp #153)
+            try:
+                names = dwp_publish.missing_migrations()
+            except dwp_publish.PublishError:
+                names = []
+            import schema_check
+            die(schema_check.message(names) if names else f"duckdb failed (exit {r.returncode})")
         t2 = time.monotonic()
     # The bot reads this line for its timings.
     print(f"add-run: committed parse={t1 - t0:.2f}s db={t2 - t1:.2f}s", file=sys.stderr)

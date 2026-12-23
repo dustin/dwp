@@ -2202,6 +2202,16 @@ def main(argv=None):
     say = lambda text: mx.notice(bot.rooms[0], text)  # noqa: E731
 
     def find_lost():
+        # a migration not run yet stops imports and publishes (dwp #153): say so once
+        try:
+            names = dwp_publish.missing_migrations()
+        except Exception as e:  # noqa: BLE001 (a read-only standby, the database away)
+            log(f"schema check failed: {e!r}")
+            names = []
+        if names:
+            import schema_check
+            log(f"schema: {schema_check.message(names)}")
+            say(f"⚠️ Imports and publishing will fail: {schema_check.message(names)}")
         if args.api_mqtt and app_people.enabled():
             phone_uploads.find_lost(say)
         originals.find_lost(importing.add_run_cmd, importing.publish_timed, SYNC_LOCK, say)
