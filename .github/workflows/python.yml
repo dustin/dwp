@@ -1,0 +1,42 @@
+name: DB and bot (Python, SQL)
+
+# db/ and bot/ tests: run-stats.sql, auto trim, course times, export,
+# publish's app JSON, the bot's commands (dwp #152). The SQL tests need the
+# duckdb CLI at the version pitrick runs (nix/duckdb.nix); they skip
+# without it, so here a skip fails the job.
+
+on:
+  push:
+    branches: [main, master]
+    paths: ['db/**', 'bot/**', 'web/lib/**', 'nix/duckdb.nix', '.github/workflows/python.yml']
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - name: DuckDB CLI (the version in nix/duckdb.nix)
+        run: |
+          v=$(grep -o 'version = "[^"]*"' nix/duckdb.nix | head -1 | cut -d'"' -f2)
+          pip install "duckdb-cli==$v"
+          duckdb --version
+      - name: db tests
+        working-directory: db
+        run: python3 -m unittest -v 2>&1 | tee ../db-tests.log; test ${PIPESTATUS[0]} -eq 0
+      - name: bot tests
+        working-directory: bot
+        run: python3 -m unittest -v 2>&1 | tee ../bot-tests.log; test ${PIPESTATUS[0]} -eq 0
+      - name: No skipped tests
+        run: |
+          if grep -h "skipped '" db-tests.log bot-tests.log; then
+            echo "::error::tests were skipped (a missing tool?)"; exit 1
+          fi
