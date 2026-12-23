@@ -279,9 +279,12 @@ public struct RunDetail: Codable, Sendable, Equatable {
     public var callouts: [Callout]
     /// The run's trim (dwp #142): nil if it was never trimmed.
     public var trim: Trim?
+    /// Readings left out of the top speed as GPS glitches (dwp #112,
+    /// #130): [epoch seconds, km/h] each; nil in an older run.json.
+    public var dropped: [[Double]]?
 
     enum CodingKeys: String, CodingKey {
-        case v, id, show, zones, splits, segments, callouts, trim
+        case v, id, show, zones, splits, segments, callouts, trim, dropped
         case fastestKm = "fastest_km"
     }
 

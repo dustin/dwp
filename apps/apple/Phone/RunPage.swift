@@ -21,6 +21,8 @@ struct RunPageView: View {
     @State private var allSplits = false
     /// When a trim change was asked for, to look for it on the CDN.
     @State private var trimSent: Date?
+    /// The top speed's sheet: drop it as a GPS glitch, or put drops back.
+    @State private var glitch = false
 
     var body: some View {
         Group {
@@ -77,7 +79,8 @@ struct RunPageView: View {
                                 .compactMap { $0 }.joined(separator: " · "))
                             .font(.footnote).foregroundStyle(.secondary)
                     }
-                    AtAGlance(run: run, show: show, recorded: recorded, best: store.bests.contains(run.id))
+                    AtAGlance(run: run, show: show, recorded: recorded, best: store.bests.contains(run.id),
+                              onMax: recorded.isEmpty ? nil : { glitch = true })
                     if recorded.count > 1 {
                         Heading("Speed")
                         SpeedChart(points: recorded, foil: show.foil, scrub: $scrub, hr: true).frame(height: 120)
@@ -112,6 +115,11 @@ struct RunPageView: View {
             if let rider, let url = URL(string: "https://\(rider).downwind.pro/run.html?id=\(run.id)") {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
+        }
+        .sheet(isPresented: $glitch) {
+            GlitchSheet(run: run, recorded: recorded, dropped: detail?.dropped ?? [],
+                        onSent: { trimSent = Date() })
+                .presentationDetents([.medium])
         }
         .fullScreenCover(isPresented: $fullMap) {
             RunMapScreen(run: run, track: track, detail: detail, foil: show.foil,
@@ -210,6 +218,8 @@ private struct AtAGlance: View {
     let recorded: [TrackPoint]
     /// A best on its course when ridden.
     var best = false
+    /// Tapping Max: the top speed's glitch sheet.
+    var onMax: (() -> Void)? = nil
 
     /// A theme a row (Dustin, 2026-12-22), each its own row whatever the
     /// others have, so they line up from run to run: the run, speed,
@@ -238,7 +248,7 @@ private struct AtAGlance: View {
         return [run1, speed, up, heart]
     }
 
-    var body: some View { GlanceGrid(rows: rows) }
+    var body: some View { GlanceGrid(rows: rows, actions: onMax.map { ["Max": $0] } ?? [:]) }
 }
 
 /// Label-over-value cards, three to a row: a run's at a glance, a live
@@ -246,8 +256,13 @@ private struct AtAGlance: View {
 struct GlanceGrid: View {
     /// At most three a row; an empty row is left out.
     let rows: [[(String, String)]]
+    /// Cards that do something when tapped, by label.
+    var actions: [String: () -> Void] = [:]
 
-    init(rows: [[(String, String)]]) { self.rows = rows.filter { !$0.isEmpty } }
+    init(rows: [[(String, String)]], actions: [String: () -> Void] = [:]) {
+        self.rows = rows.filter { !$0.isEmpty }
+        self.actions = actions
+    }
 
     /// Flowing, three to a row.
     init(cards: [(String, String)]) {
@@ -266,14 +281,30 @@ struct GlanceGrid: View {
         }
     }
 
+    @ViewBuilder
     private func card(_ c: (String, String)) -> some View {
+        if let action = actions[c.0] {
+            Button(action: action) { face(c, tappable: true) }.buttonStyle(.plain)
+        } else {
+            face(c, tappable: false)
+        }
+    }
+
+    private func face(_ c: (String, String), tappable: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(c.0).font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 2) {
+                Text(c.0).font(.caption2).foregroundStyle(.secondary)
+                if tappable {
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(.tertiary)
+                }
+            }
             Text(c.1).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+        .contentShape(Rectangle())
     }
 }
 

@@ -203,10 +203,12 @@ object RunText {
     private val hst = ZoneId.of("Pacific/Honolulu")
     private val dayF = DateTimeFormatter.ofPattern("EEE yyyy-MM-dd", Locale.US).withZone(hst)
     private val clockF = DateTimeFormatter.ofPattern("HH:mm", Locale.US).withZone(hst)
+    private val secondsF = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.US).withZone(hst)
 
     private fun instant(t: Double) = Instant.ofEpochMilli((t * 1000).toLong())
     fun day(t: Double): String = dayF.format(instant(t))
     fun clock(t: Double): String = clockF.format(instant(t))
+    fun clockSeconds(t: Double): String = secondsF.format(instant(t))
 
     /** 54:47, or 1:02:05 past an hour. */
     fun duration(s: Double): String {
@@ -404,6 +406,9 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
     val recorded = remember(track) { track.filter { !it.synthetic } }
     var scrub by remember(id) { mutableStateOf<Double?>(null) }
     var allSplits by remember(id) { mutableStateOf(false) }
+    // Tapping Max: drop the top speed as a GPS glitch (#130, RunGlitch.kt).
+    var glitch by remember(id) { mutableStateOf(false) }
+    if (glitch) GlitchSheetHost(run, recorded, detail?.dropped ?: emptyList()) { glitch = false }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Box(Modifier.fillMaxWidth().height(260.dp)) {
@@ -437,7 +442,8 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                         }) { Text("Share") }
                     }
                 }
-                AtAGlance(run, show, recorded, run.id in st.bests)
+                AtAGlance(run, show, recorded, run.id in st.bests,
+                    onMax = if (recorded.isEmpty()) null else ({ glitch = true }))
                 if (recorded.size > 1) {
                     SectionHeading("Speed")
                     SpeedStrip(recorded, scrub, { scrub = it }, Modifier.fillMaxWidth().height(110.dp), lineColor = Color(0xFF2EA043),
@@ -496,7 +502,9 @@ private fun Fact(label: String, value: String) {
 }
 
 @Composable
-private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<TrackPoint>, best: Boolean = false) {
+private fun AtAGlance(
+    run: RunSummary, show: RunDetail.Show, recorded: List<TrackPoint>, best: Boolean = false, onMax: (() -> Unit)? = null,
+) {
     // A theme a row (Dustin, 2026-12-22), each its own row whatever the others
     // have, so they line up from run to run: the run, speed, getting up and
     // heart. The wind is under Conditions; how far from land shows on the map.
@@ -528,7 +536,7 @@ private fun AtAGlance(run: RunSummary, show: RunDetail.Show, recorded: List<Trac
             }
         },
     )
-    GlanceRows(rows)
+    GlanceRows(rows, onMax?.let { mapOf("Max" to it) } ?: emptyMap())
 }
 
 /** Label-over-value cards, three to a row: a run's at a glance, a live session's numbers. */
@@ -537,13 +545,16 @@ internal fun GlanceGrid(cards: List<Pair<String, String>>) = GlanceRows(cards.ch
 
 /** Cards in the rows given, at most three a row; an empty row is left out. */
 @Composable
-internal fun GlanceRows(rows: List<List<Pair<String, String>>>) {
+internal fun GlanceRows(rows: List<List<Pair<String, String>>>, actions: Map<String, () -> Unit> = emptyMap()) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         rows.filter { it.isNotEmpty() }.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { (label, value) ->
-                    Column(Modifier.weight(1f).background(Card, RoundedCornerShape(12.dp)).padding(8.dp)) {
-                        Text(label, color = Secondary, fontSize = 11.sp)
+                    val action = actions[label]
+                    Column(Modifier.weight(1f).background(Card, RoundedCornerShape(12.dp))
+                        .then(if (action != null) Modifier.clickable(onClickLabel = label) { action() } else Modifier)
+                        .padding(8.dp)) {
+                        Text(if (action != null) "$label ›" else label, color = Secondary, fontSize = 11.sp)
                         Text(value, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
                     }
                 }

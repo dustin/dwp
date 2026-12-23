@@ -241,6 +241,8 @@ data class RunDetail(
     val callouts: List<Callout> = emptyList(),
     /** The run's trim (dwp #142): null if it was never trimmed. */
     val trim: Trim? = null,
+    /** Readings left out of the top speed as GPS glitches (dwp #112, #130): [epoch seconds, km/h] each. */
+    val dropped: List<List<Double>> = emptyList(),
 ) {
     /**
      * What a trim left off the run's ends (not in its track), and whether it

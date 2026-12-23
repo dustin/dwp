@@ -192,12 +192,20 @@ enum RunTrimAPI {
 
     /// false: not sent (no link, no network, or refused).
     static func send(run: String, _ action: Action) async -> Bool {
+        await RunEditAPI.post("trim") { Body(key: $0, run: run, action: action) }
+    }
+}
+
+/// A signed run edit to dwp-api (/app/<route>), as the linked device.
+enum RunEditAPI {
+    /// false: not sent (no link, no network, or refused).
+    static func post<B: Encodable>(_ route: String, _ body: (String) -> B) async -> Bool {
         guard let id = Identity.load(),
-              let body = try? JSONEncoder().encode(Body(key: id.publicKey, run: run, action: action)),
-              let sig = try? id.key.signature(for: body) else { return false }
-        var req = URLRequest(url: AppAPI.app("trim"))
+              let data = try? JSONEncoder().encode(body(id.publicKey)),
+              let sig = try? id.key.signature(for: data) else { return false }
+        var req = URLRequest(url: AppAPI.app(route))
         req.httpMethod = "POST"
-        req.httpBody = body
+        req.httpBody = data
         req.timeoutInterval = FeedClient.timeout
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
