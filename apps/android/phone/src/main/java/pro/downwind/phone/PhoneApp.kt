@@ -34,6 +34,7 @@ class PhoneApp : Application() {
                 app = "phone", device = "phone", activity = MainActivity::class.java, icon = R.drawable.ic_wind,
                 heartRate = false, sink = Uploads,
                 liveElsewhere = { Pairing.watchLive },
+                liveSession = { Pairing.watchLiveSession },
             ),
         )
         LiveAlerts.init(this)

@@ -548,6 +548,8 @@ data class LiveBody(
     val downwind: Boolean? = null,
     /** No new points: still recording (null: not said). */
     val alive: LiveAlive? = null,
+    /** Fills another device's session of the same run (the watch's, dwp #149); null: its own. */
+    val filler: Boolean? = null,
 )
 
 object Live {
@@ -561,6 +563,14 @@ object Live {
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
             foil = h.foil, board = h.board, destination = h.destination, near = near,
             downwind = h.downwind, alive = alive)
+
+    /**
+     * The phone's points for its watch's live session (dwp #149): the
+     * server keeps them only where the watch has had nothing for a while,
+     * and takes nothing else from them (gear, destination, the end).
+     */
+    fun fill(key: String, watchSession: String, h: RunHeader, points: List<LivePoint>) =
+        LiveBody(key, watchSession, null, iso(h.started), points, filler = true)
 
     /**
      * No fix for `after` seconds while still recording: what to tell

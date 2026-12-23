@@ -157,6 +157,8 @@ object Recorder {
         val onChange: () -> Unit = {},
         /** Another device sends this run's live track (the phone, while its watch records with Live on). */
         val liveElsewhere: () -> Boolean = { false },
+        /** That device's live session, which this one fills where it has nothing (dwp #149). */
+        val liveSession: () -> String? = { null },
         /**
          * Last touches to the recording notification before it's built: the watch makes it
          * an Ongoing Activity, so the run screen stays up instead of the watch face.

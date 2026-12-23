@@ -29,8 +29,11 @@ import pro.downwind.wear.feed.recJson
  * like run events. Anything that doesn't get through stays in the journal
  * and goes with the next batch, oldest first, so the trail fills in. The
  * last batch says `ended`. Nothing on screen waits on it. Shared by the
- * watch and the phone app; the phone holds off while its watch records
- * with Live on. Mirrors apps/apple/Shared/LiveSender.swift.
+ * watch and the phone app. While its watch records with Live on, the phone
+ * sends its points into the watch's session as a filler (dwp #149): the
+ * server keeps them only where the watch has nothing, so followers see one
+ * rider, from the phone when the watch loses its connection. Mirrors
+ * apps/apple/Shared/LiveSender.swift.
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object LiveSender {
@@ -54,6 +57,8 @@ object LiveSender {
     private var last = 0L
     private var limit = Live.MAX_POINTS
     private var session: String? = null
+    private var fillSession: String? = null
+    private var fillLast = 0L
     private var loop: Job? = null
     private val sending = Mutex()
 
@@ -121,8 +126,11 @@ object LiveSender {
         try {
             while (true) {
                 if (state.value.refused != null) return true
-                // The paired watch sends this run's live track: one track per rider.
-                if (Recorder.config.liveElsewhere() && (!ended || last == 0L)) return true
+                // The paired watch sends this run's live track: one track per rider, filled from here.
+                if (Recorder.config.liveElsewhere()) {
+                    if (!ended) return fill()
+                    if (last == 0L) return true
+                }
                 val (h, points, liveAlive) = Recorder.live(last, limit) ?: return true
                 if (h.session != session || !h.live) return true
                 val more = points.size == limit
@@ -160,6 +168,38 @@ object LiveSender {
             }
         } finally {
             sending.unlock()
+        }
+    }
+
+    /**
+     * This run's points into the watch's live session (dwp #149), after the
+     * server's `last` for it: the server drops those the watch has covered.
+     * Nothing to tell on screen: the watch is the live one. true: nothing
+     * more to send; false: try again next tick (that includes the watch's
+     * session not being there yet).
+     */
+    private suspend fun fill(): Boolean {
+        val watch = Recorder.config.liveSession() ?: return true
+        if (watch != fillSession) {
+            fillSession = watch
+            fillLast = 0
+        }
+        while (true) {
+            val (h, points, _) = Recorder.live(fillLast, limit) ?: return true
+            if (h.session != session || !h.live || points.isEmpty()) return true
+            val more = points.size == limit
+            val signer = Runs.get(ctx).signer() ?: return false
+            val body = liveJson.encodeToString(LiveBody.serializer(), Live.fill(signer.publicKey, watch, h, points)).toByteArray()
+            val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS) ?: return false
+            when (r.status) {
+                200 -> {
+                    val got = runCatching { recJson.decodeFromString(Reply.serializer(), r.body) }.getOrNull()?.last
+                    fillLast = maxOf(fillLast, got?.toLong() ?: 0L, points.last().t)
+                    if (!more) return true
+                }
+                413 -> limit = maxOf(60, limit / 2)
+                else -> return false
+            }
         }
     }
 }

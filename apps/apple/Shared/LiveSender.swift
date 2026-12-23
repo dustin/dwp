@@ -17,8 +17,11 @@ import Foundation
 /// reply carries them, so a live run needs no requests of its own for it.
 ///
 /// Shared by the watch and the phone: each app has its own `Recorder` with
-/// `record`. On the phone it holds off while the paired watch records with
-/// live on (Pairing.watchLive), so followers see one track per rider.
+/// `record`. While the paired watch records with live on (Pairing.watchLive),
+/// the phone sends its points into the watch's session as a filler (dwp
+/// #149): the server keeps them only where the watch has nothing, so
+/// followers see one rider, from the phone when the watch loses its
+/// connection.
 @MainActor
 final class LiveSender: ObservableObject {
     static let shared = LiveSender()
@@ -42,6 +45,10 @@ final class LiveSender: ObservableObject {
     private var session: String?
     private var loop: Task<Void, Never>?
     private var sending = false
+    #if os(iOS)
+    private var fillSession: String?
+    private var fillLast = 0
+    #endif
 
     /// A run started (or came back after a crash: the server's `last` says
     /// where to pick up).
@@ -156,6 +163,9 @@ final class LiveSender: ObservableObject {
         guard !sending else { return false }
         sending = true
         defer { sending = false }
+        #if os(iOS)
+        if Pairing.watchLive && !ended { return await fill() }
+        #endif
         while true {
             guard let made = batch(ended: ended) else { return false }  // no key yet: later
             guard let b = made else { return true }                      // nothing to send
@@ -205,6 +215,58 @@ final class LiveSender: ObservableObject {
             }
         }
     }
+
+    #if os(iOS)
+    /// The next filler batch for the watch's session, signed, built like
+    /// `batch` (nothing kept across the network wait).
+    private func fillBatch(watch: String) -> (body: Data, sig: String, last: Int?, more: Bool)?? {
+        guard let rec = Recorder.shared.record, rec.header.session == session, rec.header.live else { return .some(nil) }
+        let points = Live.points(rec, after: fillLast, limit: limit)
+        if points.isEmpty { return .some(nil) }
+        guard let id = Identity.load() else { return nil }
+        let body = LiveBody(key: id.publicKey, session: watch, spot: nil, started: rec.header.started,
+                            points: points, ended: false, filler: true)
+        guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
+            return nil
+        }
+        return (data, sig.base64EncodedString(), points.last?.t, points.count == limit)
+    }
+
+    /// This run's points into the watch's live session (dwp #149), after
+    /// the server's `last` for it: the server drops those the watch has
+    /// covered. Nothing to show for it: the watch is the live one. true:
+    /// nothing more to send; false: next tick (that includes the watch's
+    /// session not being there yet).
+    private func fill() async -> Bool {
+        guard let watch = Pairing.watchRecording else { return true }
+        if watch != fillSession {
+            fillSession = watch
+            fillLast = 0
+        }
+        while true {
+            guard let made = fillBatch(watch: watch) else { return false }
+            guard let b = made else { return true }
+            var req = URLRequest(url: Self.api)
+            req.httpMethod = "POST"
+            req.httpBody = b.body
+            req.timeoutInterval = Self.timeout
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue(b.sig, forHTTPHeaderField: "X-Signature")
+            guard let got = try? await URLSession.shared.data(for: req),
+                  let status = (got.1 as? HTTPURLResponse)?.statusCode else { return false }
+            switch status {
+            case 200:
+                let l = (try? JSONDecoder().decode(Reply.self, from: got.0))?.last
+                fillLast = max(fillLast, Int(l ?? 0), b.last ?? 0)
+                if !b.more { return true }
+            case 413:
+                limit = max(60, limit / 2)
+            default:
+                return false
+            }
+        }
+    }
+    #endif
 
     private struct Reply: Decodable {
         var last: Double?  // the server stores REAL

@@ -634,8 +634,11 @@ public struct LiveBody: Codable, Sendable {
     /// Whether the run is a downwind (nil: left out, a downwind). Only
     /// downwinds get an automatic went.
     public var downwind: Bool?
+    /// Fills another device's session of the same run (the phone, its
+    /// watch's: dwp #149); nil: left out, its own.
+    public var filler: Bool?
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive, downwind }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive, downwind, filler }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -652,13 +655,15 @@ public struct LiveBody: Codable, Sendable {
         try c.encodeIfPresent(near, forKey: .near)
         try c.encodeIfPresent(alive, forKey: .alive)
         try c.encodeIfPresent(downwind, forKey: .downwind)
+        try c.encodeIfPresent(filler, forKey: .filler)
     }
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
                 messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
                 destination: Destination? = nil, near: Double? = nil, alive: LiveAlive? = nil,
-                downwind: Bool? = nil) {
+                downwind: Bool? = nil, filler: Bool? = nil) {
         self.downwind = downwind
+        self.filler = filler
         self.near = near
         self.alive = alive
         self.foil = foil

@@ -61,6 +61,9 @@ object Pairing {
     /** …with Live on: it sends the live track, not the phone. */
     val watchLive: Boolean get() = watchRecordingNow && state.value.live
 
+    /** The watch's live session while it sends the live track: the phone fills it (dwp #149). */
+    val watchLiveSession: String? get() = if (watchLive) state.value.recording else null
+
     fun start(context: Context) {
         ctx = context.applicationContext
         // Catch up on what the watch said while the app wasn't running.
