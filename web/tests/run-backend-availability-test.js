@@ -35,14 +35,28 @@ async function mapWithConcurrency(items, limit, fn) {
   return results;
 }
 
-async function checkRun(id) {
-  const url = runDataURL(id);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// One HEAD request. A network error or a 5xx is the CDN having a bad
+// moment, not a missing track, so those are retried; a 404 is final.
+async function headOnce(url) {
   try {
     const response = await fetch(url, { method: 'HEAD' });
-    return { id, url, ok: response.ok, status: response.status };
+    return { ok: response.ok, status: response.status, transient: response.status >= 500 };
   } catch (error) {
-    return { id, url, ok: false, status: null, error: error.message };
+    return { ok: false, status: null, error: error.message, transient: true };
   }
+}
+
+async function checkRun(id) {
+  const url = runDataURL(id);
+  let result;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) await sleep(1000 * attempt);
+    result = await headOnce(url);
+    if (!result.transient) break;
+  }
+  return { id, url, ok: result.ok, status: result.status, error: result.error };
 }
 
 async function main() {
