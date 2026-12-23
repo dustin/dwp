@@ -2,6 +2,7 @@ package pro.downwind.wear.feed
 
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -49,7 +50,10 @@ object DownwindReplay {
     }
 
     /** The file under the CDN's root (region_slug in publish). */
-    fun path(spot: Spot): String = "replay/region=${if (spot == Spot.KIHEI) "kihei" else "maui-north-shore"}/data.csv"
+    fun path(spot: Spot): String = "replay/region=${regionSlug(spot)}/data.csv"
+
+    /** The spot's region as publish's region_slug names it. */
+    fun regionSlug(spot: Spot): String = if (spot == Spot.KIHEI) "kihei" else "maui-north-shore"
 
     /**
      * run, rider, start (first row of a run only), t (s from its start), dx, dy (1e-5 degrees
@@ -119,4 +123,55 @@ object DownwindReplay {
     fun riders(runs: List<ReplayRun>): List<String> =
         runs.groupingBy { it.rider }.eachCount().entries
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key }).map { it.key }
+}
+
+/** A heat map cell: its southwest corner, and how bright, 0 (fewest runs) to TrailHeatmap.LEVELS − 1. */
+data class HeatCell(val lon: Double, val lat: Double, val level: Int)
+
+/**
+ * The spot's trail heat map, as web/lib/components/trail-heatmap.js draws
+ * publish's heatmap/region=<slug>/data.csv: runs through each cell of one
+ * grid over the globe, cell (i, j) with its southwest corner at
+ * lon i·CELL − 180, lat j·CELL − 90. Mirrors TrailHeatmap.swift.
+ */
+object TrailHeatmap {
+    /** publish's HEATMAP_CELL, in degrees. */
+    const val CELL = 0.0002
+    const val LEVELS = 16
+
+    fun path(spot: Spot): String = "heatmap/region=${DownwindReplay.regionSlug(spot)}/data.csv"
+
+    /** i, j, runs: each cell's brightness on the site's log scale, 1 run to the most. */
+    fun cells(csv: String): List<HeatCell> {
+        val rows = Csv.parse(csv)
+        if (rows.isEmpty()) return emptyList()
+        val col = Columns(rows[0])
+        val raw = rows.drop(1).mapNotNull { row ->
+            val i = col.num(row, "i") ?: return@mapNotNull null
+            val j = col.num(row, "j") ?: return@mapNotNull null
+            val n = col.num(row, "runs") ?: return@mapNotNull null
+            Triple(i, j, n)
+        }
+        val top = ln(maxOf(2.0, raw.maxOfOrNull { it.third } ?: 2.0))
+        return raw.map { (i, j, n) ->
+            val norm = (0.12 + 0.88 * ln(maxOf(n, 1.0)) / top).coerceIn(0.12, 1.0)
+            HeatCell(i * CELL - 180, j * CELL - 90, (norm * (LEVELS - 1)).roundToInt())
+        }
+    }
+
+    private fun norm(level: Int) = level.toDouble() / (LEVELS - 1)
+
+    /** The site's color for a level (d3's turbo at 0.15 + 0.8·t), r, g, b in 0…1. */
+    fun rgb(level: Int): Triple<Double, Double, Double> {
+        val t = 0.15 + 0.8 * norm(level)
+        fun poly(vararg c: Double) = c.foldRight(0.0) { k, acc -> k + t * acc }.coerceIn(0.0, 1.0)
+        return Triple(
+            poly(0.13572138, 4.61539260, -42.66032258, 132.13108234, -152.94239396, 59.28637943),
+            poly(0.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604),
+            poly(0.10667330, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973),
+        )
+    }
+
+    /** How opaque a level is drawn, as the site: the faintest still shows. */
+    fun alpha(level: Int): Double = minOf(1.0, (90 + 255 * norm(level)) / 255)
 }

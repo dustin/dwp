@@ -2,6 +2,7 @@ package pro.downwind.wear.feed
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DownwindReplayTest {
@@ -22,5 +23,18 @@ class DownwindReplayTest {
         assertEquals(listOf("dustin", "walter"), DownwindReplay.riders(runs))
         assertEquals(0, DownwindReplay.speedStep(0.0))
         assertEquals(7, DownwindReplay.speedStep(10.0))
+    }
+
+    @Test
+    fun heatCellsFromTheHeatmapFile() {
+        val cells = TrailHeatmap.cells("i,j,runs\n117760,553200,1\n117761,553200,100\n117762,553201,10\n")
+        assertEquals(3, cells.size)
+        assertEquals(117760 * 0.0002 - 180, cells[0].lon, 1e-9)
+        assertEquals(553200 * 0.0002 - 90, cells[0].lat, 1e-9)
+        assertEquals(listOf(2, 15, 8), cells.map { it.level })
+        assertEquals("heatmap/region=maui-north-shore/data.csv", TrailHeatmap.path(Spot.MALIKO))
+        assertEquals(1.0, TrailHeatmap.alpha(15), 0.0)
+        val (r, _, b) = TrailHeatmap.rgb(15)
+        assertTrue(r > b)
     }
 }

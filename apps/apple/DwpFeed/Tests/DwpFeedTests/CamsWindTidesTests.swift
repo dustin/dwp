@@ -68,4 +68,16 @@ final class DownwindReplayTests: XCTestCase {
         XCTAssertEqual(DownwindReplay.speedStep(0), 0)
         XCTAssertEqual(DownwindReplay.speedStep(10), 7)
     }
+
+    func testHeatCellsFromTheHeatmapFile() {
+        let cells = TrailHeatmap.cells(csv: "i,j,runs\n117760,553200,1\n117761,553200,100\n117762,553201,10\n")
+        XCTAssertEqual(cells.count, 3)
+        XCTAssertEqual(cells[0].lon, 117760 * 0.0002 - 180, accuracy: 1e-9)
+        XCTAssertEqual(cells[0].lat, 553200 * 0.0002 - 90, accuracy: 1e-9)
+        XCTAssertEqual(cells.map(\.level), [2, 15, 8])
+        XCTAssertEqual(TrailHeatmap.path(.maliko), "heatmap/region=maui-north-shore/data.csv")
+        XCTAssertEqual(TrailHeatmap.alpha(15), 1)
+        let c = TrailHeatmap.rgb(15)
+        XCTAssertGreaterThan(c.r, c.b)
+    }
 }

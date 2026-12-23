@@ -44,7 +44,12 @@ public enum DownwindReplay {
 
     /// The file under the CDN's root (region_slug in publish).
     public static func path(_ spot: Spot) -> String {
-        "replay/region=\(spot == .kihei ? "kihei" : "maui-north-shore")/data.csv"
+        "replay/region=\(regionSlug(spot))/data.csv"
+    }
+
+    /// The spot's region as publish's region_slug names it.
+    public static func regionSlug(_ spot: Spot) -> String {
+        spot == .kihei ? "kihei" : "maui-north-shore"
     }
 
     /// run, rider, start (first row of a run only), t (s from its start), dx, dy (1e-5 degrees
@@ -100,4 +105,55 @@ public enum DownwindReplay {
     public static func riders(_ runs: [ReplayRun]) -> [String] {
         Dictionary(grouping: runs, by: \.rider).sorted { $0.value.count > $1.value.count || ($0.value.count == $1.value.count && $0.key < $1.key) }.map(\.key)
     }
+}
+
+/// A heat map cell: its southwest corner, and how bright, 0 (fewest runs) to TrailHeatmap.levels − 1.
+public struct HeatCell: Sendable, Equatable {
+    public var lon: Double
+    public var lat: Double
+    public var level: Int
+}
+
+/// The spot's trail heat map, as web/lib/components/trail-heatmap.js draws
+/// publish's heatmap/region=<slug>/data.csv: runs through each cell of one
+/// grid over the globe, cell (i, j) with its southwest corner at
+/// lon i·cell − 180, lat j·cell − 90. Mirrors TrailHeatmap in DownwindReplay.kt.
+public enum TrailHeatmap {
+    /// publish's HEATMAP_CELL, in degrees.
+    public static let cell = 0.0002
+    public static let levels = 16
+
+    public static func path(_ spot: Spot) -> String {
+        "heatmap/region=\(DownwindReplay.regionSlug(spot))/data.csv"
+    }
+
+    /// i, j, runs: each cell's brightness on the site's log scale, 1 run to the most.
+    public static func cells(csv: String) -> [HeatCell] {
+        let rows = CSV.parse(csv)
+        guard let head = rows.first else { return [] }
+        let col = Columns(head)
+        let raw: [(Double, Double, Double)] = rows.dropFirst().compactMap { row in
+            guard let i = col.num(row, "i"), let j = col.num(row, "j"), let n = col.num(row, "runs") else { return nil }
+            return (i, j, n)
+        }
+        let top = log(max(2, raw.map(\.2).max() ?? 2))
+        return raw.map { i, j, n in
+            let norm = min(1, max(0.12, 0.12 + 0.88 * log(max(n, 1)) / top))
+            return HeatCell(lon: i * cell - 180, lat: j * cell - 90, level: Int((norm * Double(levels - 1)).rounded()))
+        }
+    }
+
+    private static func norm(_ level: Int) -> Double { Double(level) / Double(levels - 1) }
+
+    /// The site's color for a level (d3's turbo at 0.15 + 0.8·t), r, g, b in 0…1.
+    public static func rgb(_ level: Int) -> (r: Double, g: Double, b: Double) {
+        let t = 0.15 + 0.8 * norm(level)
+        func poly(_ c: [Double]) -> Double { min(1, max(0, c.reversed().reduce(0) { $1 + t * $0 })) }
+        return (poly([0.13572138, 4.61539260, -42.66032258, 132.13108234, -152.94239396, 59.28637943]),
+                poly([0.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604]),
+                poly([0.10667330, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973]))
+    }
+
+    /// How opaque a level is drawn, as the site: the faintest still shows.
+    public static func alpha(_ level: Int) -> Double { min(1, (90 + 255 * norm(level)) / 255) }
 }

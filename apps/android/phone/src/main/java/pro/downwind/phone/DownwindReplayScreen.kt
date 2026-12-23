@@ -33,7 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -44,17 +46,20 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import pro.downwind.wear.feed.ConditionsFiles
+import pro.downwind.wear.feed.HeatCell
 import pro.downwind.wear.feed.DownwindReplay
 import pro.downwind.wear.feed.Land
 import pro.downwind.wear.feed.ReplayRun
 import pro.downwind.wear.feed.Spot
+import pro.downwind.wear.feed.TrailHeatmap
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.pow
 
-// The downwind replay (dwp #110): every hub rider's runs in a region, all
+// Where people ride: the spot's trail heat map (the site's trail-heatmap.js),
+// then the downwind replay (dwp #110): every hub rider's runs in a region, all
 // started at once and played on one clock over the islands, as the site's
 // downwind-replay.js. A median run plays in 5, 10 or 20 s; each run is a
 // head with a short fading tail; it loops; drag the bar to scrub. Mirrors
@@ -76,6 +81,7 @@ private var islands: Land? = null
 fun DownwindReplayScreen(spot: Spot) {
     val context = LocalContext.current
     var runs by remember { mutableStateOf<List<ReplayRun>>(emptyList()) }
+    var heat by remember { mutableStateOf<List<HeatCell>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var land by remember { mutableStateOf(islands) }
     var playing by remember { mutableStateOf(true) }
@@ -87,6 +93,9 @@ fun DownwindReplayScreen(spot: Spot) {
     LaunchedEffect(spot) {
         cachedThenFresh(files(context, "root", ConditionsFiles.ROOT), DownwindReplay.path(spot), { DownwindReplay.runs(it) }) { runs = it }
         loading = false
+    }
+    LaunchedEffect(spot) {
+        cachedThenFresh(files(context, "root", ConditionsFiles.ROOT), TrailHeatmap.path(spot), { TrailHeatmap.cells(it) }) { heat = it }
     }
     LaunchedEffect(Unit) {
         if (OtherRiders.riders.value.isEmpty()) OtherRiders.loadRiders(context)
@@ -117,36 +126,46 @@ fun DownwindReplayScreen(spot: Spot) {
     }
     fun riderColor(r: String) = RIDER_COLORS[maxOf(0, riders.indexOf(r)) % RIDER_COLORS.size]
 
+    val v = DownwindReplay.view(spot)
+    val aspect = ((v.east - v.west) * cos((v.south + v.north) / 2 * PI / 180) / (v.north - v.south)).toFloat()
     Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Heat map", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        if (heat.isEmpty()) {
+            Text(if (loading) "Loading…" else "No heat map yet.", color = Secondary, modifier = Modifier.padding(vertical = 40.dp))
+        } else {
+            Text("Every rider's runs: the brighter a spot, the more runs passed through it.", fontSize = 13.sp, color = Secondary)
+            Canvas(Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp))) {
+                drawBase(v, land)
+                val kx = size.width / (v.east - v.west)
+                val ky = size.height / (v.north - v.south)
+                // At least a pixel across, so the thinnest trails still show.
+                val cell = Size(maxOf((TrailHeatmap.CELL * kx).toFloat(), 1f), maxOf((TrailHeatmap.CELL * ky).toFloat(), 1f))
+                val paths = Array(TrailHeatmap.LEVELS) { Path() }
+                for (c in heat) {
+                    if (c.lon < v.west || c.lon > v.east || c.lat < v.south || c.lat > v.north) continue
+                    val o = Offset(((c.lon - v.west) * kx).toFloat(), ((v.north - c.lat - TrailHeatmap.CELL) * ky).toFloat())
+                    paths[c.level].addRect(androidx.compose.ui.geometry.Rect(o, cell))
+                }
+                paths.forEachIndexed { level, p ->
+                    val (r, g, b) = TrailHeatmap.rgb(level)
+                    drawPath(p, Color(r.toFloat(), g.toFloat(), b.toFloat(), TrailHeatmap.alpha(level).toFloat()))
+                }
+            }
+        }
+        Text("Every run at once", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp))
         if (runs.isEmpty()) {
             Text(if (loading) "Loading the runs…" else "No runs to replay yet.", color = Secondary, modifier = Modifier.padding(vertical = 80.dp))
             return@Column
         }
         Text("${runs.size} runs, all started at once. A median run (${Math.round(median / 60)} min) plays in ${secsPerRun.toInt()} s; " +
             "the longest takes ${String.format(Locale.US, "%.1f", longest / median)}× as long.", fontSize = 13.sp, color = Secondary)
-        val v = DownwindReplay.view(spot)
-        val aspect = ((v.east - v.west) * cos((v.south + v.north) / 2 * PI / 180) / (v.north - v.south)).toFloat()
         val t = simT
         Canvas(Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp))) {
             val kx = size.width / (v.east - v.west)
             val ky = size.height / (v.north - v.south)
             fun x(lon: Double) = ((lon - v.west) * kx).toFloat()
             fun y(lat: Double) = ((v.north - lat) * ky).toFloat()
-            drawRect(Color(0xFF0D1C2E))
-            land?.let { l ->
-                val p = Path()
-                for (r in l.rings) {
-                    var lo = 180.0; var hi = -180.0; var s = 90.0; var n = -90.0
-                    for (i in 0 until r.size - 1 step 2) {
-                        lo = minOf(lo, r[i]); hi = maxOf(hi, r[i]); s = minOf(s, r[i + 1]); n = maxOf(n, r[i + 1])
-                    }
-                    if (hi < v.west || lo > v.east || n < v.south || s > v.north) continue
-                    p.moveTo(x(r[0]), y(r[1]))
-                    for (i in 2 until r.size - 1 step 2) p.lineTo(x(r[i]), y(r[i + 1]))
-                    p.close()
-                }
-                drawPath(p, Color(0xFF383838))
-            }
+            drawBase(v, land)
             // One path per color and band, so a frame is a few strokes.
             val span = 1.5 * rate
             val tails = HashMap<Color, Array<Path>>()
@@ -215,6 +234,28 @@ fun DownwindReplayScreen(spot: Spot) {
             }
         }
     }
+}
+
+/** The ocean, then the islands in view. */
+private fun DrawScope.drawBase(v: DownwindReplay.View, land: Land?) {
+    val kx = size.width / (v.east - v.west)
+    val ky = size.height / (v.north - v.south)
+    fun x(lon: Double) = ((lon - v.west) * kx).toFloat()
+    fun y(lat: Double) = ((v.north - lat) * ky).toFloat()
+    drawRect(Color(0xFF0D1C2E))
+    val l = land ?: return
+    val p = Path()
+    for (r in l.rings) {
+        var lo = 180.0; var hi = -180.0; var s = 90.0; var n = -90.0
+        for (i in 0 until r.size - 1 step 2) {
+            lo = minOf(lo, r[i]); hi = maxOf(hi, r[i]); s = minOf(s, r[i + 1]); n = maxOf(n, r[i + 1])
+        }
+        if (hi < v.west || lo > v.east || n < v.south || s > v.north) continue
+        p.moveTo(x(r[0]), y(r[1]))
+        for (i in 2 until r.size - 1 step 2) p.lineTo(x(r[i]), y(r[i + 1]))
+        p.close()
+    }
+    drawPath(p, Color(0xFF383838))
 }
 
 @Composable

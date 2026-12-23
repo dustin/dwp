@@ -1,7 +1,8 @@
 import DwpFeed
 import SwiftUI
 
-// The downwind replay (dwp #110): every hub rider's runs in a region, all
+// Where people ride: the spot's trail heat map (the site's trail-heatmap.js),
+// then the downwind replay (dwp #110): every hub rider's runs in a region, all
 // started at once and played on one clock over the islands, as the site's
 // downwind-replay.js. A median run plays in 5, 10 or 20 s; each run is a
 // head with a short fading tail; it loops; drag the bar to scrub. Android:
@@ -22,6 +23,7 @@ struct DownwindReplayView: View {
 
     let spot: Spot
     @State private var runs: [ReplayRun] = []
+    @State private var heat: [HeatCell] = []
     @State private var loading = true
     @State private var land: Land?
     @State private var playing = true
@@ -39,6 +41,18 @@ struct DownwindReplayView: View {
         let counts = Dictionary(grouping: runs, by: \.rider).mapValues(\.count)
         ScrollView {
             VStack(alignment: .leading, spacing: 10) {
+                Text("Heat map").font(.headline)
+                if heat.isEmpty {
+                    Text(loading ? "Loading…" : "No heat map yet.").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                } else {
+                    Text("Every rider's runs: the brighter a spot, the more runs passed through it.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    heatMap
+                        .aspectRatio(aspect, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                Text("Every run at once").font(.headline).padding(.top, 8)
                 if runs.isEmpty {
                     Text(loading ? "Loading the runs…" : "No runs to replay yet.").foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 200)
@@ -91,6 +105,10 @@ struct DownwindReplayView: View {
             loading = false
         }
         .task {
+            let parse: @Sendable (Data) -> [HeatCell] = { TrailHeatmap.cells(csv: String(decoding: $0, as: UTF8.self)) }
+            await cachedThenFresh(replayFiles, TrailHeatmap.path(spot), parse) { heat = $0 }
+        }
+        .task {
             while land == nil && !Task.isCancelled {
                 land = Land.bundled()
                 if land == nil { try? await Task.sleep(for: .milliseconds(200)) }
@@ -140,27 +158,53 @@ struct DownwindReplayView: View {
         riderColors[(riders.firstIndex(of: rider) ?? 0) % riderColors.count]
     }
 
+    /// The ocean, then the islands in view.
+    private func drawBase(_ ctx: GraphicsContext, _ size: CGSize, _ pt: (Double, Double) -> CGPoint) {
+        let v = DownwindReplay.view(spot)
+        ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.05, green: 0.11, blue: 0.18)))
+        guard let land else { return }
+        var p = Path()
+        for r in land.rings {
+            var lo = 180.0, hi = -180.0, s = 90.0, n = -90.0
+            for i in stride(from: 0, to: r.count - 1, by: 2) {
+                lo = min(lo, r[i]); hi = max(hi, r[i]); s = min(s, r[i + 1]); n = max(n, r[i + 1])
+            }
+            guard hi >= v.west, lo <= v.east, n >= v.south, s <= v.north else { continue }
+            p.move(to: pt(r[0], r[1]))
+            for i in stride(from: 2, to: r.count - 1, by: 2) { p.addLine(to: pt(r[i], r[i + 1])) }
+            p.closeSubpath()
+        }
+        ctx.fill(p, with: .color(Color(white: 0.22)))
+    }
+
+    /// The heat map: each cell a square in its level's color, one path per level.
+    private var heatMap: some View {
+        let v = DownwindReplay.view(spot)
+        return Canvas { ctx, size in
+            let kx = size.width / (v.east - v.west), ky = size.height / (v.north - v.south)
+            func pt(_ lon: Double, _ lat: Double) -> CGPoint { CGPoint(x: (lon - v.west) * kx, y: (v.north - lat) * ky) }
+            drawBase(ctx, size, pt)
+            // At least a point across, so the thinnest trails still show.
+            let w = max(CGFloat(TrailHeatmap.cell) * kx, 1), h = max(CGFloat(TrailHeatmap.cell) * ky, 1)
+            var paths = Array(repeating: Path(), count: TrailHeatmap.levels)
+            for c in heat where c.lon >= v.west && c.lon <= v.east && c.lat >= v.south && c.lat <= v.north {
+                let o = pt(c.lon, c.lat + TrailHeatmap.cell)
+                paths[c.level].addRect(CGRect(x: o.x, y: o.y, width: w, height: h))
+            }
+            for (level, p) in paths.enumerated() {
+                let c = TrailHeatmap.rgb(level)
+                ctx.fill(p, with: .color(Color(red: c.r, green: c.g, blue: c.b).opacity(TrailHeatmap.alpha(level))))
+            }
+        }
+    }
+
     private func map(_ t: Double, median: Double, riders: [String]) -> some View {
         let v = DownwindReplay.view(spot)
         let span = 1.5 * rate(median)
         return Canvas { ctx, size in
             let kx = size.width / (v.east - v.west), ky = size.height / (v.north - v.south)
             func pt(_ lon: Double, _ lat: Double) -> CGPoint { CGPoint(x: (lon - v.west) * kx, y: (v.north - lat) * ky) }
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Color(red: 0.05, green: 0.11, blue: 0.18)))
-            if let land {
-                var p = Path()
-                for r in land.rings {
-                    var lo = 180.0, hi = -180.0, s = 90.0, n = -90.0
-                    for i in stride(from: 0, to: r.count - 1, by: 2) {
-                        lo = min(lo, r[i]); hi = max(hi, r[i]); s = min(s, r[i + 1]); n = max(n, r[i + 1])
-                    }
-                    guard hi >= v.west, lo <= v.east, n >= v.south, s <= v.north else { continue }
-                    p.move(to: pt(r[0], r[1]))
-                    for i in stride(from: 2, to: r.count - 1, by: 2) { p.addLine(to: pt(r[i], r[i + 1])) }
-                    p.closeSubpath()
-                }
-                ctx.fill(p, with: .color(Color(white: 0.22)))
-            }
+            drawBase(ctx, size, pt)
             // One path per color and band, so a frame is a few strokes.
             let bands = 5
             var tails: [Int: [Path]] = [:]
