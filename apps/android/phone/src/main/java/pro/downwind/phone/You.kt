@@ -49,6 +49,9 @@ import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.failedLine
 import pro.downwind.wear.feed.UploadState
 import pro.downwind.wear.record.RunPrefs
+import pro.downwind.wear.feed.Activity
+import pro.downwind.wear.feed.ActivityChoice
+import pro.downwind.wear.feed.RunSummary
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -329,6 +332,8 @@ fun UploadDetail(id: String) {
             }
         }
         if (u.state != UploadState.BACKUP) GearPanel(u)
+        // Once it's a run: its activity and Downwind (the GPX's until then).
+        if (u.state == UploadState.DONE) uploadRun(u)?.let { run -> ActivityPanel(run) }
         // #71: the rating sits by the equipment; went came from the run itself.
         u.summary?.start?.let { runLog.went(Instant.ofEpochMilli((it * 1000).toLong())) }?.let { went ->
             Panel { RateRun(went.run) }
@@ -366,13 +371,14 @@ private fun GearPanel(u: Upload) {
                 fontSize = 15.sp)
             Uploads.gearLine(u)?.let { Text(it, fontSize = 13.sp, color = Secondary) }
             TextButton(onClick = {
-                selectGear(u.foil, gear.foils).let { foil = it.first; newFoil = it.second }
-                u.board?.let { b -> selectGear(b, gear.boards).let { board = it.first; newBoard = it.second } } ?: run { board = "" }
+                val act = u.summary?.activity
+                selectGear(u.foil, gearNames("foil", gear, act, u.foil)).let { foil = it.first; newFoil = it.second }
+                u.board?.let { b -> selectGear(b, gearNames("board", gear, act, b)).let { board = it.first; newBoard = it.second } } ?: run { board = "" }
                 editing = true
             }) { Text("Change equipment") }
         } else {
-            GearFields(gear, foil, { foil = it }, board, { board = it }, newFoil, { newFoil = it }, newBoard, { newBoard = it },
-                keepBoard = u.board == null)
+            GearFields(gear, u.summary?.activity, foil, { foil = it }, board, { board = it }, newFoil, { newFoil = it },
+                newBoard, { newBoard = it }, keepBoard = u.board == null)
             Text(
                 if (u.state == UploadState.DONE || u.state == UploadState.IMPORTING) "The run on downwind.pro changes too." else "The run goes in with this.",
                 fontSize = 12.sp, color = Secondary,
@@ -387,6 +393,27 @@ private fun GearPanel(u: Upload) {
                 ) { Text("Save") }
             }
         }
+    }
+}
+
+/** The run an imported upload made, from its report's link (run.html?id=…), as shown. */
+@Composable
+private fun uploadRun(u: Upload): RunSummary? {
+    val st by RiderRuns.ui.collectAsState()
+    val edits by RunEdits.pending.collectAsState()
+    val id = u.report?.url?.let { Uri.parse(it).getQueryParameter("id") }?.lowercase() ?: return null
+    return st.runs.firstOrNull { it.id == id }?.let { RunEdits.shown(it, edits) }
+}
+
+@Composable
+private fun ActivityPanel(run: RunSummary) {
+    val activities by RunPrefs.activities.collectAsState()
+    var editing by remember(run.id) { mutableStateOf(false) }
+    if (editing) RunEditSheet(run, withGear = false, close = { editing = false })
+    Panel {
+        Heading("ACTIVITY")
+        Text(ActivityChoice(run.activity ?: Activity.DEFAULT, run.downwind).label(activities), fontSize = 15.sp)
+        TextButton(onClick = { editing = true }) { Text("Change activity") }
     }
 }
 
@@ -405,25 +432,39 @@ fun selectGear(name: String, known: List<String>): Pair<String, String> = when {
 }
 
 /**
- * The foil and board pickers: the rider's gear, most recently used first,
- * then a new one (typed in) or Unspecified (the run goes in without one, to
- * be set later). With keepBoard, a board choice for leaving it as it is.
+ * kind's names for an activity: the rider's gear that's for it (gear.csv's
+ * "for", !gearfor), else (no gear.csv yet) runs.csv's; keeping on top if
+ * it's a name.
+ */
+fun gearNames(kind: String, gear: Gear, activity: String?, keeping: String? = null): List<String> =
+    RunPrefs.gearList.value.options(kind, activity, keeping?.takeIf { it != NEW && it.isNotEmpty() },
+        fallback = if (kind == "foil") gear.foils else gear.boards)
+
+/**
+ * The foil and board pickers: the rider's gear that's for the run's
+ * activity, most recently used first, then a new one (typed in) or
+ * Unspecified (the run goes in without one, to be set later). With
+ * keepBoard, a board choice for leaving it as it is.
  */
 @Composable
 fun GearFields(
     gear: Gear,
+    activity: String?,
     foil: String, setFoil: (String) -> Unit,
     board: String, setBoard: (String) -> Unit,
     newFoil: String, setNewFoil: (String) -> Unit,
     newBoard: String, setNewBoard: (String) -> Unit,
     keepBoard: Boolean = false,
 ) {
-    GearPicker("Foil", gear.foils, foil, setFoil, "New foil…", unspecified = true)
+    val gearList by RunPrefs.gearList.collectAsState()
+    val foils = remember(gear, gearList, activity, foil) { gearNames("foil", gear, activity, foil) }
+    val boards = remember(gear, gearList, activity, board) { gearNames("board", gear, activity, board) }
+    GearPicker("Foil", foils, foil, setFoil, "New foil…", unspecified = true)
     if (foil == NEW) {
         OutlinedTextField(newFoil, setNewFoil, singleLine = true, label = { Text("Full name, e.g. Axis Spitfire 1180") },
             modifier = Modifier.fillMaxWidth())
     }
-    GearPicker("Board", gear.boards, board, setBoard, "New board…", noneLabel = if (keepBoard) "As it is" else null, unspecified = true)
+    GearPicker("Board", boards, board, setBoard, "New board…", noneLabel = if (keepBoard) "As it is" else null, unspecified = true)
     if (board == NEW) {
         OutlinedTextField(newBoard, setNewBoard, singleLine = true, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth())
     }
@@ -454,8 +495,9 @@ fun UploadForm(file: SharedFile, preset: Upload?, editName: () -> Unit, sent: (S
             if (p != null) return selectGear(p, known)
             return (known.firstOrNull() ?: NEW) to newText
         }
-        pick(foil, newFoil, preset?.foil, gear.foils).let { foil = it.first; newFoil = it.second }
-        pick(board, newBoard, preset?.board, gear.boards).let { board = it.first; newBoard = it.second }
+        val act = summary?.activity
+        pick(foil, newFoil, preset?.foil, gearNames("foil", gear, act, preset?.foil)).let { foil = it.first; newFoil = it.second }
+        pick(board, newBoard, preset?.board, gearNames("board", gear, act, preset?.board)).let { board = it.first; newBoard = it.second }
     }
     val pickedFoil = pickedGear(foil, newFoil)
     val pickedBoard = pickedGear(board, newBoard)
@@ -486,7 +528,8 @@ fun UploadForm(file: SharedFile, preset: Upload?, editName: () -> Unit, sent: (S
                 item {
                     Panel {
                         Heading("EQUIPMENT")
-                        GearFields(gear, foil, { foil = it }, board, { board = it }, newFoil, { newFoil = it }, newBoard, { newBoard = it })
+                        GearFields(gear, summary?.activity, foil, { foil = it }, board, { board = it }, newFoil, { newFoil = it },
+                            newBoard, { newBoard = it })
                         gear.latest?.let { Text("Defaults are from your latest run (${UploadText.day(it)}).", fontSize = 12.sp, color = Secondary) }
                     }
                 }

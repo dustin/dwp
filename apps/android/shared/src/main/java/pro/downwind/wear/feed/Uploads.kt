@@ -77,7 +77,11 @@ data class UploadReport(
 
 /** When a track starts and ends (epoch seconds) and how far it goes. */
 @Serializable
-data class GPXSummary(val start: Double? = null, val end: Double? = null, val meters: Double = 0.0, val points: Int = 0) {
+data class GPXSummary(
+    val start: Double? = null, val end: Double? = null, val meters: Double = 0.0, val points: Int = 0,
+    /** What the run was, from the apps' dwp:run block (dwp #100): null for a GPX without one. */
+    val activity: String? = null,
+) {
     val duration: Double? get() = if (start != null && end != null) end - start else null
 
     companion object {
@@ -87,7 +91,7 @@ data class GPXSummary(val start: Double? = null, val end: Double? = null, val me
             f.isNamespaceAware = false
             val h = GpxReader()
             f.newSAXParser().parse(java.io.ByteArrayInputStream(data), h)
-            if (h.sawGpx) GPXSummary(h.start, h.end, h.meters, h.points) else null
+            if (h.sawGpx) GPXSummary(h.start, h.end, h.meters, h.points, h.activity) else null
         }.getOrNull()
     }
 }
@@ -98,6 +102,8 @@ private class GpxReader : org.xml.sax.helpers.DefaultHandler() {
     var end: Double? = null
     var meters = 0.0
     var points = 0
+    var activity: String? = null
+    private var sawRun = false
     private var last: Pair<Double, Double>? = null
     private var inPoint = false
     private var inTime = false
@@ -108,6 +114,10 @@ private class GpxReader : org.xml.sax.helpers.DefaultHandler() {
     override fun startElement(uri: String?, localName: String?, qName: String, a: org.xml.sax.Attributes) {
         when (local(qName)) {
             "gpx" -> sawGpx = true
+            "run" -> if (!sawRun) {
+                sawRun = true
+                activity = a.getValue("activity")?.takeIf { it.isNotEmpty() }
+            }
             "trkpt" -> {
                 inPoint = true
                 val lat = a.getValue("lat")?.toDoubleOrNull()

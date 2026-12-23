@@ -310,6 +310,28 @@ class AppGearTest(EditTest):
         ask("dustin", "board", "gator", run="x'; drop table dws; --")
         self.assertEqual(len(said), n)
 
+    def test_activity_and_downwind_from_the_app(self):
+        """The apps' Edit run sheet sets the activity and downwind on run-gear too."""
+        self.sql(f"insert into dwlist (id, rider, activity, downwind) values ('{RUN}', 'dustin', 'sup_foil', true);")
+        said = []
+        def ask(rider, kind, name):
+            run_edits.app_gear({"gear": {"rider": rider, "run": RUN, "kind": kind, "name": name}}, said.append)
+        def row():
+            r = self.query(f"select activity, downwind from dwlist where id = '{RUN}'")[0]
+            return r["activity"], r["downwind"]
+        ask("walter", "activity", "wing")
+        self.assertEqual(row(), ("sup_foil", True))
+        ask("dustin", "activity", "Wing")
+        self.assertEqual(row(), ("wing", True))
+        ask("dustin", "activity", "hat")
+        self.assertIn("no activity 'hat'", said[-1])
+        self.assertEqual(row(), ("wing", True))
+        ask("dustin", "downwind", "false")
+        self.assertEqual(row(), ("wing", False))
+        ask("dustin", "downwind", "maybe")
+        self.assertIn("true or false", said[-1])
+        self.assertEqual(row(), ("wing", False))
+
 
 if __name__ == "__main__":
     unittest.main()

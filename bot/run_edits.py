@@ -651,10 +651,11 @@ GEAR_KIND = re.compile(r"[a-z_]{1,20}")
 
 
 def app_gear(msg, say):
-    """A run's gear changed from the rider's site (dwp #97): dwp-api's
+    """A run's gear changed from the rider's site or apps (dwp #97): dwp-api's
     dwp/api/run-gear {gear: {rider, run, kind, name}}. Only on the rider's
     own run and a known gear kind; the name is matched as !gear matches it
-    ("new <name>" for gear nobody has, "unspecified" takes it off). Then
+    ("new <name>" for gear nobody has, "unspecified" takes it off). kind
+    may also be a run field (RUN_FIELDS: activity, downwind). Then
     publish, and say(text) tells the admin room what was done."""
     g = msg.get("gear") or {}
     dwid, rider = str(g.get("run") or ""), g.get("rider")
@@ -662,19 +663,24 @@ def app_gear(msg, say):
     if not RUN_ID.fullmatch(dwid) or not rider or not GEAR_KIND.fullmatch(kind) or not name:
         return
     url = f"https://{rider}.downwind.pro/run.html?id={dwid}"
-    if not query(f"select 1 from gear_kinds where kind = {sql_str(kind)}"):
+    field = kind in RUN_FIELDS
+    if not field and not query(f"select 1 from gear_kinds where kind = {sql_str(kind)}"):
         say(f"🌐 {rider} asked to set a run's {kind}, which isn't a gear kind; left alone.\n{url}")
         return
     r = query(f"select * from dwlist where id = '{dwid}' and rider = {sql_str(rider)}")
     if not r:
         say(f"🌐 {rider} asked to change the {kind} on a run that isn't theirs; left alone.\n{url}")
         return
-    value, why = resolve_gear(rider, kind, name)
+    if field:
+        value, change, why = run_field(dwid, kind, name)
+    else:
+        value, why = resolve_gear(rider, kind, name)
+        change = None if why else gear_sql(dwid, kind, value, rider)
     if why:
         say(f"🌐 {rider}'s {kind} change from the site didn't match: {why}.\n{url}")
         return
     ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
-                   f"use dwp; begin; {gear_sql(dwid, kind, value, rider)}commit;"], cwd=DWP_DB_DIR)
+                   f"use dwp; begin; {change}commit;"], cwd=DWP_DB_DIR)
     if ok:
         try:
             dwp_publish.run()
@@ -684,6 +690,27 @@ def app_gear(msg, say):
         say(f"❌ {rider}'s {kind} change from the site failed:\n{tail(out)}\n{url}")
         return
     say(f"🌐 {rider} set a run's {kind} to {value or 'none'} from the site.\n{url}")
+
+
+# What else dwp/api/run-gear can set on a run besides its gear: the
+# activity (an activities slug, as !activity) and whether it was a
+# downwinder ("true" or "false", as !downwind). The apps' Edit run sheet
+# sends these the same way as gear, so dwp-api needs nothing new.
+RUN_FIELDS = ("activity", "downwind")
+
+
+def run_field(dwid, kind, name):
+    """(value, sql, why) for setting run field kind (RUN_FIELDS) to name."""
+    if kind == "activity":
+        slug = name.strip().lower()
+        known = [row["slug"] for row in query("select slug from activities order by slug")]
+        if slug not in known:
+            return None, None, f"no activity '{slug}'"
+        return slug, f"update dwlist set activity = {sql_str(slug)} where id = '{dwid}'; ", None
+    flag = name.strip().lower()
+    if flag not in ("true", "false"):
+        return None, None, "downwind is true or false"
+    return flag, f"update dwlist set downwind = {flag} where id = '{dwid}'; ", None
 
 
 GEAR_NAME_MAX = 80

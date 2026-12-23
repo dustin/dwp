@@ -28,6 +28,8 @@ public struct RunSummary: Codable, Sendable, Equatable, Identifiable {
     public var downwind: Bool
     public var foil: String?
     public var board: String?
+    /// The foil's tail (stabilizer), dwp #140.
+    public var tail: String? = nil
     public var hasTrack: Bool
     public var distanceOnFoil: Double?
     public var durationOnFoil: Double?
@@ -82,6 +84,7 @@ public enum RunList {
                 downwind: col.text(row, "downwind") != "false",
                 foil: col.text(row, "foil"),
                 board: col.text(row, "board"),
+                tail: col.text(row, "tail"),
                 hasTrack: col.text(row, "has_track") != "false",
                 distanceOnFoil: col.num(row, "distance_on_foil"),
                 durationOnFoil: col.num(row, "duration_on_foil"),

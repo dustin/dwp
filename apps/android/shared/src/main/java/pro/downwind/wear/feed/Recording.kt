@@ -277,7 +277,7 @@ data class RunRecord(
         val pts = fixes.filter { it.valid }
         var m = 0.0
         for (i in 1 until pts.size) m += RunStats.meters(pts[i - 1], pts[i])
-        return GPXSummary(pts.firstOrNull()?.t, pts.lastOrNull()?.t, m, pts.size)
+        return GPXSummary(pts.firstOrNull()?.t, pts.lastOrNull()?.t, m, pts.size, header.activity)
     }
 
     companion object {

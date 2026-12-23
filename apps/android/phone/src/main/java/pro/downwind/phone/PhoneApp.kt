@@ -25,6 +25,7 @@ class PhoneApp : Application() {
         Health.init(this)
         RunPrefs.init(this)
         GearEdits.init(this)
+        RunEdits.init(this)
         RunPrefs.onChange = { Pairing.sendToWatch(this) }
         LiveSender.init(this)
         Escort.init(this)

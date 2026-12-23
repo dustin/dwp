@@ -12,6 +12,8 @@ import SwiftUI
 struct RunPageView: View {
     @EnvironmentObject var account: Runs
     @ObservedObject private var store = RiderRuns.shared
+    @ObservedObject private var edits = RunEdits.shared
+    @ObservedObject private var choices = RunChoiceStore.shared
     let id: String
     @State private var track: [TrackPoint] = []
     @State private var detail: RunDetail?
@@ -23,6 +25,8 @@ struct RunPageView: View {
     @State private var trimSent: Date?
     /// The top speed's sheet: drop it as a GPS glitch, or put drops back.
     @State private var glitch = false
+    /// Edit run: activity, Downwind and gear.
+    @State private var editing = false
     /// Compare with… (dwp #108): the picker, then the runs it opens.
     @State private var picking = false
     @State private var comparing: CompareTarget?
@@ -30,7 +34,7 @@ struct RunPageView: View {
     var body: some View {
         Group {
             if let run = store.run(id) {
-                page(run)
+                page(edits.shown(run))
             } else {
                 ContentUnavailableView("Run not found", systemImage: "questionmark.circle",
                                        description: Text("It isn't in your runs on downwind.pro."))
@@ -78,9 +82,15 @@ struct RunPageView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(title(run)).font(.title3.bold())
-                        Text([RunText.day(run.start) + " " + RunText.clock(run.start), run.foil ?? run.board]
-                                .compactMap { $0 }.joined(separator: " · "))
-                            .font(.footnote).foregroundStyle(.secondary)
+                        Button { editing = true } label: {
+                            Text([RunText.day(run.start) + " " + RunText.clock(run.start),
+                                  ActivityChoice(slug: run.activity ?? Activity.defaultSlug, downwind: run.downwind)
+                                    .label(choices.activities),
+                                  run.foil ?? run.board]
+                                    .compactMap { $0 }.joined(separator: " · "))
+                                .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
+                        }
+                        .buttonStyle(.plain)
                     }
                     AtAGlance(run: run, show: show, recorded: recorded, best: store.bests.contains(run.id),
                               onMax: recorded.isEmpty ? nil : { glitch = true })
@@ -115,6 +125,12 @@ struct RunPageView: View {
         .navigationTitle(title(run))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu("Edit") {
+                    Button("Activity and equipment…") { editing = true }
+                    if !recorded.isEmpty { Button("Top speed…") { glitch = true } }
+                }
+            }
             if let rider, let url = URL(string: "https://\(rider).downwind.pro/run.html?id=\(run.id)") {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
@@ -125,6 +141,9 @@ struct RunPageView: View {
             }
         }
         .navigationDestination(item: $comparing) { t in CompareView(runs: t.runs, together: t.together) }
+        .sheet(isPresented: $editing) {
+            RunEditSheet(run: run, onSent: { trimSent = Date() })
+        }
         .sheet(isPresented: $glitch) {
             GlitchSheet(run: run, recorded: recorded, dropped: detail?.dropped ?? [],
                         onSent: { trimSent = Date() })

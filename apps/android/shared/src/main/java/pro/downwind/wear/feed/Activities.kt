@@ -111,6 +111,20 @@ data class GearList(val items: List<GearItem> = emptyList()) {
         return (used + rest).map { it.name }
     }
 
+    /**
+     * What a picker offers for kind on an activity: names(kind, activity),
+     * with keeping (the run's or upload's own) on top when it's a name that
+     * isn't among them, so a picker always shows what's there. With no gear
+     * of that kind known yet, fallback (runs.csv's names). As GearList.options
+     * in the Swift DwpFeed.
+     */
+    fun options(kind: String, activity: String?, keeping: String? = null, fallback: List<String> = emptyList()): List<String> {
+        val names = if (items.any { it.kind == kind }) names(kind, activity ?: Activity.DEFAULT) else fallback
+        val k = keeping?.trim()
+        if (k.isNullOrEmpty() || GearName.isUnspecified(k) || k.startsWith("new ") || k in names) return names
+        return listOf(k) + names
+    }
+
     companion object {
         /** From gear.csv (kind, name, retired, runs, last_ts, activities, for), in its order: most recently ridden first. */
         fun fromCsv(csv: String): GearList {

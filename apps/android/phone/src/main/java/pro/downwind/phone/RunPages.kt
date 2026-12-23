@@ -56,6 +56,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import pro.downwind.wear.record.RunPrefs
+import pro.downwind.wear.feed.ActivityChoice
+import pro.downwind.wear.feed.Activity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -403,7 +406,9 @@ fun RunPageScreen(
 ) {
     val context = LocalContext.current
     val st by RiderRuns.ui.collectAsState()
-    val run = st.runs.firstOrNull { it.id == id }
+    val runEdits by RunEdits.pending.collectAsState()
+    val activities by RunPrefs.activities.collectAsState()
+    val run = st.runs.firstOrNull { it.id == id }?.let { RunEdits.shown(it, runEdits) }
     if (run == null) {
         Text("This run isn't in your runs on downwind.pro.", color = Secondary, modifier = Modifier.padding(24.dp))
         return
@@ -418,6 +423,9 @@ fun RunPageScreen(
     // Tapping Max: drop the top speed as a GPS glitch (#130, RunGlitch.kt).
     var glitch by remember(id) { mutableStateOf(false) }
     if (glitch) GlitchSheetHost(run, recorded, detail?.dropped ?: emptyList()) { glitch = false }
+    // Edit: activity, Downwind and gear (RunEdit.kt).
+    var editing by remember(id) { mutableStateOf(false) }
+    if (editing) RunEditSheet(run, close = { editing = false }, sent = { TrimSent.at = System.currentTimeMillis() })
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Box(Modifier.fillMaxWidth().height(260.dp)) {
@@ -440,9 +448,12 @@ fun RunPageScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(top = 10.dp)) {
                         Text(RunText.title(run), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text(listOfNotNull(RunText.day(run.start) + " " + RunText.clock(run.start), run.foil ?: run.board)
-                            .joinToString(" · "), color = Secondary, fontSize = 12.sp)
+                        Text(listOfNotNull(RunText.day(run.start) + " " + RunText.clock(run.start),
+                            ActivityChoice(run.activity ?: Activity.DEFAULT, run.downwind).label(activities), run.foil ?: run.board)
+                            .joinToString(" · "), color = Secondary, fontSize = 12.sp,
+                            modifier = Modifier.clickable { editing = true })
                     }
+                    TextButton(onClick = { editing = true }) { Text("Edit") }
                     st.rider?.let { r ->
                         TextButton(onClick = {
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain")

@@ -35,6 +35,8 @@ data class RunSummary(
     val downwind: Boolean = true,
     val foil: String? = null,
     val board: String? = null,
+    /** The foil's tail (stabilizer), dwp #140. */
+    val tail: String? = null,
     val hasTrack: Boolean = true,
     val distanceOnFoil: Double? = null,
     val durationOnFoil: Double? = null,
@@ -102,6 +104,7 @@ object RunList {
                 downwind = col.text(row, "downwind") != "false",
                 foil = col.text(row, "foil"),
                 board = col.text(row, "board"),
+                tail = col.text(row, "tail"),
                 hasTrack = col.text(row, "has_track") != "false",
                 distanceOnFoil = col.num(row, "distance_on_foil"),
                 durationOnFoil = col.num(row, "duration_on_foil"),

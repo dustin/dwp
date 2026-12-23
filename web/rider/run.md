@@ -96,7 +96,7 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
     const pending = pendingGear()[runMeta.id] ?? {};
     const picker = kind => {
       const mine = (gear ?? []).filter(g => g.kind === kind && !g.retired &&
-        (!g.for || String(g.for).split(",").includes(runMeta.activity))).map(g => g.name);
+        (!g.for || String(g.for).split(",").includes(runMeta.activity ?? "sup_foil"))).map(g => g.name);
       // fetchMeta shortens foil names and calls a missing foil "unknown foil"
       const shown = runMeta[kind] === "unknown foil" ? "" : runMeta[kind] ?? "";
       const now = pending[kind] ?? mine.find(n => n.replace(/\s+\d+\.\d+ cm2/, "") === shown) ?? shown;

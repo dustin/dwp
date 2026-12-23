@@ -101,9 +101,12 @@ enum UploadText {
 /// then a new one (typed in) or Unspecified (the run goes in without one,
 /// to be set later). With `keep`, a board row for leaving it as it is.
 /// Without `showFoil` (an activity that rides no foil, like a SUP), only
-/// the board.
+/// the board. Only gear that's for the run's activity (gear.csv's "for",
+/// !gearfor) is offered, with what's picked kept on top.
 struct GearPickers: View {
     let gear: Gear
+    /// The run's activity (the GPX's), nil when it doesn't say.
+    let activity: String?
     @Binding var foil: String
     @Binding var board: String
     @Binding var newFoil: String
@@ -117,7 +120,7 @@ struct GearPickers: View {
     var body: some View {
         if showFoil {
             Picker("Foil", selection: $foil) {
-                ForEach(gear.foils, id: \.self) { Text($0).tag($0) }
+                ForEach(Self.names("foil", gear, activity, keeping: foil), id: \.self) { Text($0).tag($0) }
                 Text("New foil…").tag(Self.new)
                 Text("Unspecified").tag(GearName.unspecified)
             }
@@ -127,13 +130,21 @@ struct GearPickers: View {
         }
         Picker("Board", selection: $board) {
             if keepBoard { Text("As it is").tag("") }
-            ForEach(gear.boards, id: \.self) { Text($0).tag($0) }
+            ForEach(Self.names("board", gear, activity, keeping: board), id: \.self) { Text($0).tag($0) }
             Text("New board…").tag(Self.new)
             Text("Unspecified").tag(GearName.unspecified)
         }
         if board == Self.new {
             TextField("Full name", text: $newBoard)
         }
+    }
+
+    /// kind's names for activity: the rider's gear that's for it, else
+    /// (no gear.csv yet) runs.csv's; keeping on top if it's a name.
+    @MainActor
+    static func names(_ kind: String, _ gear: Gear, _ activity: String?, keeping: String? = nil) -> [String] {
+        RunChoiceStore.shared.gear.options(kind: kind, for: activity, keeping: keeping == new ? nil : keeping,
+                                           fallback: kind == "foil" ? gear.foils : gear.boards)
     }
 
     /// The name to send for a picker's selection and what's typed: nil
@@ -198,8 +209,8 @@ struct UploadForm: View {
                 }
             } else {
                 Section {
-                    GearPickers(gear: gear, foil: $foil, board: $board, newFoil: $newFoil, newBoard: $newBoard,
-                                showFoil: UploadText.takesFoil(summary))
+                    GearPickers(gear: gear, activity: summary?.activity, foil: $foil, board: $board,
+                                newFoil: $newFoil, newBoard: $newBoard, showFoil: UploadText.takesFoil(summary))
                 } header: {
                     Text("Equipment")
                 } footer: {
@@ -229,22 +240,23 @@ struct UploadForm: View {
 
     /// The preset (a retry) or the latest run's gear, until something's picked.
     private func pickDefaults(_ gear: Gear) {
+        let activity = GPXSummary.read(file.data)?.activity
         if foil.isEmpty || (foil == Self.new && newFoil.isEmpty && preset == nil) {
             if let p = preset?.foil {
-                let s = GearPickers.select(p, known: gear.foils)
+                let s = GearPickers.select(p, known: GearPickers.names("foil", gear, activity, keeping: p))
                 foil = s.selection
                 newFoil = s.typed
             } else {
-                foil = gear.foils.first ?? Self.new
+                foil = GearPickers.names("foil", gear, activity).first ?? Self.new
             }
         }
         if board.isEmpty || (board == Self.new && newBoard.isEmpty && preset == nil) {
             if let p = preset?.board {
-                let s = GearPickers.select(p, known: gear.boards)
+                let s = GearPickers.select(p, known: GearPickers.names("board", gear, activity, keeping: p))
                 board = s.selection
                 newBoard = s.typed
             } else {
-                board = gear.boards.first ?? Self.new
+                board = GearPickers.names("board", gear, activity).first ?? Self.new
             }
         }
     }
@@ -280,7 +292,8 @@ struct GearEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    GearPickers(gear: gear, foil: $foil, board: $board, newFoil: $newFoil, newBoard: $newBoard,
+                    GearPickers(gear: gear, activity: upload.summary?.activity, foil: $foil, board: $board,
+                                newFoil: $newFoil, newBoard: $newBoard,
                                 keepBoard: upload.board == nil, showFoil: UploadText.takesFoil(upload))
                 } footer: {
                     Text(upload.state == .done || upload.state == .importing
@@ -304,11 +317,12 @@ struct GearEditor: View {
             }
         }
         .onAppear {
-            let s = GearPickers.select(upload.foil, known: gear.foils)
+            let activity = upload.summary?.activity
+            let s = GearPickers.select(upload.foil, known: GearPickers.names("foil", gear, activity, keeping: upload.foil))
             foil = s.selection
             newFoil = s.typed
             if let b = upload.board {
-                let s = GearPickers.select(b, known: gear.boards)
+                let s = GearPickers.select(b, known: GearPickers.names("board", gear, activity, keeping: b))
                 board = s.selection
                 newBoard = s.typed
             }
@@ -348,6 +362,9 @@ struct UploadDetail: View {
     @EnvironmentObject var uploads: Uploads
     let id: String
     @State private var editGear = false
+    @State private var editActivity: RunSummary?
+    @ObservedObject private var runs = RiderRuns.shared
+    @ObservedObject private var runEdits = RunEdits.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -393,6 +410,15 @@ struct UploadDetail: View {
                             Button("Change equipment") { editGear = true }
                         }
                     }
+                    // Once it's a run: its activity and Downwind (the GPX's until then).
+                    if u.state == .done, let run = importedRun(u) {
+                        Section("Activity") {
+                            LabeledContent("Activity", value: ActivityChoice(slug: run.activity ?? Activity.defaultSlug,
+                                                                             downwind: run.downwind)
+                                .label(RunChoiceStore.shared.activities))
+                            Button("Change activity") { editActivity = run }
+                        }
+                    }
                     // #71: the rating sits by the equipment; went came from the run itself.
                     if let start = u.summary?.start, let went = Runs.shared.log.went(near: start) {
                         Section { RateRun(run: went.run) }
@@ -412,10 +438,23 @@ struct UploadDetail: View {
                 .sheet(isPresented: $editGear) {
                     GearEditor(upload: u).environmentObject(uploads)
                 }
+                .sheet(item: $editActivity) { run in
+                    RunEditSheet(run: run, withGear: false)
+                }
             } else {
                 Text("That upload is gone.")
             }
         }
+    }
+}
+
+extension UploadDetail {
+    /// The run an imported upload made, from its report's link (run.html?id=…), as shown.
+    func importedRun(_ u: Upload) -> RunSummary? {
+        guard let url = u.report?.url, let id = URLComponents(string: url)?.queryItems?
+            .first(where: { $0.name == "id" })?.value?.lowercased(),
+              let r = runs.run(id) else { return nil }
+        return runEdits.shown(r)
     }
 }
 
