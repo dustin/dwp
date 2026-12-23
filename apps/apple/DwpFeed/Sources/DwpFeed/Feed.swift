@@ -84,7 +84,7 @@ public enum FeedTime {
 
     public static let hawaii = TimeZone(identifier: "Pacific/Honolulu")!
 
-    static let hawaiiCalendar: Calendar = {
+    public static let hawaiiCalendar: Calendar = {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = hawaii
         return c

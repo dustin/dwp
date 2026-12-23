@@ -162,4 +162,45 @@ final class SharedCasesTests: XCTestCase {
             }
         }
     }
+
+    func testTideCurve() throws {
+        let doc = try testcase("tide-curve.json")
+        let spots = try XCTUnwrap(doc["spots"] as? [[String: Any]])
+        XCTAssertEqual(spots.map { $0["name"] as? String }, TideSpot.all.map(\.name))
+        for (s, mine) in zip(spots, TideSpot.all) {
+            XCTAssertEqual(s["region"] as? String, mine.region)
+            XCTAssertEqual(s["station"] as? String, mine.station)
+            XCTAssertEqual((s["enough"] as? NSNumber)?.doubleValue, mine.enough)
+        }
+        let stations = try XCTUnwrap(doc["stations"] as? [String: [String: String]])
+        XCTAssertEqual(stations.mapValues { $0["id"] }, TideSpot.stations.mapValues { $0.id })
+        XCTAssertEqual(stations.mapValues { $0["name"] }, TideSpot.stations.mapValues { $0.name })
+        let turns = try XCTUnwrap(doc["extremes"] as? [[Any]]).map {
+            TideTurn(t: ($0[0] as! NSNumber).doubleValue, ft: ($0[1] as! NSNumber).doubleValue, high: $0[2] as! Bool)
+        }
+        for h in try XCTUnwrap(doc["heights"] as? [[Any]]) {
+            let t = (h[0] as! NSNumber).doubleValue
+            let want = h[1] as? NSNumber
+            let got = TideCurve.height(turns, at: t)
+            if let want { XCTAssertEqual(try XCTUnwrap(got), want.doubleValue, accuracy: 1e-3, "height at \(t)") } else { XCTAssertNil(got, "height at \(t)") }
+        }
+        let span = try XCTUnwrap(doc["span"] as? [Double])
+        for l in try XCTUnwrap(doc["levels"] as? [[String: Any]]) {
+            let level = (l["level"] as! NSNumber).doubleValue
+            let xs = TideCurve.crossings(turns, level: level)
+            let want = l["crossings"] as! [[Any]]
+            XCTAssertEqual(xs.count, want.count, "crossings of \(level)")
+            for (x, w) in zip(xs, want) {
+                XCTAssertEqual(x.t, (w[0] as! NSNumber).doubleValue, accuracy: 1e-3)
+                XCTAssertEqual(x.rising, w[1] as? Bool)
+            }
+            let spans = TideCurve.enoughSpans(turns, level: level, from: span[0], to: span[1])
+            let wantSpans = l["spans"] as! [[Double]]
+            XCTAssertEqual(spans.count, wantSpans.count, "spans over \(level)")
+            for (s, w) in zip(spans, wantSpans) {
+                XCTAssertEqual(s.from, w[0], accuracy: 1e-3)
+                XCTAssertEqual(s.to, w[1], accuracy: 1e-3)
+            }
+        }
+    }
 }

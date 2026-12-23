@@ -65,3 +65,21 @@ assert(fs.readFileSync(path.join(ROOT, 'web/lib/data/islands.json')).equals(
   fs.readFileSync(path.join(ROOT, 'apps/apple/DwpFeed/Sources/DwpFeed/Resources/islands.json'))),
   'apps islands.json differs from the site\'s: rerun db/islands/islands-geojson.py');
 console.log(`ok: ${land.cases.length} land-distance cases`);
+
+// Tide heights between NOAA's turns (#109): tides.js; the apps' TideCurve does
+// the same, and their tides page lists tides.js's spots and stations.
+const tides = await component('tides.js');
+const tide = JSON.parse(fs.readFileSync(path.join(CASES, 'tide-curve.json'), 'utf8'));
+assert.deepEqual(tide.spots, tides.SPOTS);
+assert.deepEqual(tide.stations, tides.STATIONS);
+const turns = tide.extremes.map(([t, height, high]) => ({time: new Date(t * 1000), height, high}));
+const near = (a, b) => a == null ? b == null : b != null && Math.abs(a - b) < 1e-3;
+for (const [t, ft] of tide.heights) assert(near(tides.heightAt(turns, new Date(t * 1000)), ft), `height at ${t}`);
+for (const l of tide.levels) {
+  const xs = tides.crossings(turns, l.level);
+  assert.equal(xs.length, l.crossings.length, `crossings of ${l.level}`);
+  xs.forEach((x, i) => assert(near(+x.time / 1000, l.crossings[i][0]) && x.rising === l.crossings[i][1], `crossing ${i} of ${l.level}`));
+  const spans = tides.enoughSpans(turns, l.level, new Date(tide.span[0] * 1000), new Date(tide.span[1] * 1000));
+  assert.deepEqual(spans.map(s => [+s.start / 1000, +s.end / 1000]).map(s => s.map(v => Math.round(v * 1000) / 1000)), l.spans, `spans over ${l.level}`);
+}
+console.log(`ok: ${tide.heights.length} tide heights, ${tide.levels.length} levels`);

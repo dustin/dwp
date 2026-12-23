@@ -1,0 +1,384 @@
+import Charts
+import DwpFeed
+import SwiftUI
+
+// The conditions pages' cams, wind history and tides (dwp #109), from the
+// files the site reads, cached on the phone with short timeouts: each page
+// draws from the cache at once. Android: ConditionsPages.kt.
+
+private let camFiles = SiteFiles(base: ConditionsFiles.root,
+                                 cacheDir: SiteFiles.defaultCacheDir?.appendingPathComponent("root", isDirectory: true))
+private let windFiles = SiteFiles(base: SiteFiles.windBase, cacheDir: SiteFiles.windCacheDir)
+private let qualityFiles = SiteFiles(base: ConditionsFiles.windQuality.deletingLastPathComponent(),
+                                     cacheDir: SiteFiles.defaultCacheDir?.appendingPathComponent("quality", isDirectory: true))
+
+/// A file's cached copy at once, then the CDN's.
+private func cachedThenFresh<T: Sendable>(_ files: SiteFiles, _ path: String, _ parse: @escaping @Sendable (Data) -> T,
+                                          _ take: (T) -> Void) async {
+    if let c = await Task.detached(priority: .userInitiated, operation: { files.cached(path).map { parse($0.data) } }).value {
+        take(c)
+    }
+    if let fresh = await files.refresh(path) {
+        take(await Task.detached(priority: .userInitiated) { parse(fresh.data) }.value)
+    }
+}
+
+/// Cams · Wind history · Tides, under a spot's numbers.
+struct ConditionsLinks: View {
+    let spot: Spot
+
+    var body: some View {
+        HStack(spacing: 8) {
+            link("Cams", "camera") { CamsView(spot: spot) }
+            link("Wind", "wind") { WindHistoryView(spot: spot) }
+            link("Tides", "water.waves") { TidesView() }
+        }
+    }
+
+    private func link<D: View>(_ title: String, _ icon: String, @ViewBuilder _ dest: @escaping () -> D) -> some View {
+        NavigationLink { dest() } label: {
+            Label(title, systemImage: icon).font(.subheadline)
+                .frame(maxWidth: .infinity).padding(.vertical, 8)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Cams
+
+/// A spot's cams: chips pick one, the big picture is the latest; the strip
+/// (or a swipe) goes back through the day. The motion cams show the day's
+/// water movement under it.
+struct CamsView: View {
+    let spot: Spot
+    @State private var site: String?
+    @State private var daysBack = 0
+    @State private var shots: [CamShot] = []
+    @State private var picked: Double?
+    @State private var loading = true
+
+    var body: some View {
+        let cams = CamSite.of(spot)
+        let cam = cams.first { $0.site == site } ?? cams[0]
+        let shown = shots.filter { s in cam.kinds.contains { s.images[$0] != nil } }
+        let shot = shown.first { $0.t == picked } ?? shown.last
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                if cams.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(cams) { c in
+                                Button(c.name) { site = c.site; picked = nil }
+                                    .buttonStyle(.borderedProminent).controlSize(.small)
+                                    .tint(c.site == cam.site ? .accentColor : Color(.tertiarySystemFill))
+                                    .foregroundStyle(c.site == cam.site ? .white : .primary)
+                            }
+                        }
+                    }
+                }
+                if let shot {
+                    TabView(selection: Binding(get: { shot.t }, set: { picked = $0 })) {
+                        ForEach(shown) { s in
+                            AsyncImage(url: image(s, cam)) { img in img.resizable().scaledToFit() } placeholder: { ProgressView() }
+                                .tag(s.t)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .frame(height: 240)
+                    .background(Color.black)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    Text(caption(shot, cam)).font(.subheadline.monospacedDigit())
+                    ScrollViewReader { proxy in
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 4) {
+                                ForEach(shown) { s in
+                                    AsyncImage(url: image(s, cam)) { img in img.resizable().scaledToFill() } placeholder: { Color(.tertiarySystemFill) }
+                                        .frame(width: 64, height: 40).clipped()
+                                        .overlay(RoundedRectangle(cornerRadius: 3).stroke(s.t == shot.t ? Color.accentColor : .clear, lineWidth: 2))
+                                        .onTapGesture { picked = s.t }
+                                        .id(s.t)
+                                }
+                            }
+                        }
+                        .frame(height: 44)
+                        .onAppear { proxy.scrollTo(shot.t, anchor: .trailing) }
+                    }
+                } else {
+                    Text(loading ? "Loading…" : "No pictures \(daysBack == 0 ? "today" : "yesterday").")
+                        .foregroundStyle(.secondary)
+                }
+                if cam.left != nil {
+                    let measured = shots.filter { $0.dx != nil }
+                    if !measured.isEmpty {
+                        Heading("Water movement \(daysBack == 0 ? "today" : "yesterday")")
+                        Chart {
+                            RuleMark(y: .value("still", 0)).foregroundStyle(.secondary.opacity(0.5))
+                            ForEach(measured) { s in
+                                LineMark(x: .value("Time", Date(timeIntervalSince1970: s.t)), y: .value("px/s", s.dx ?? 0))
+                                    .interpolationMethod(.catmullRom)
+                            }
+                            if let shot {
+                                RuleMark(x: .value("Shown", Date(timeIntervalSince1970: shot.t))).foregroundStyle(.orange)
+                            }
+                        }
+                        .chartYScale(domain: .automatic(includesZero: true, reversed: true))
+                        .chartYAxisLabel("← \(cam.left ?? "")")
+                        .frame(height: 150)
+                    }
+                }
+                Button(daysBack == 0 ? "Yesterday ›" : "‹ Today") { daysBack = daysBack == 0 ? 1 : 0; picked = nil }
+                    .font(.subheadline)
+            }
+            .padding()
+        }
+        .navigationTitle("Cams")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: "\(cam.site)/\(daysBack)") { await load(cam) }
+    }
+
+    private func image(_ s: CamShot, _ cam: CamSite) -> URL? { cam.kinds.lazy.compactMap { s.images[$0] }.first }
+
+    private func caption(_ s: CamShot, _ cam: CamSite) -> String {
+        let when = RunText.clock(Date(timeIntervalSince1970: s.t))
+        let age = Int((Date().timeIntervalSince1970 - s.t) / 60)
+        var parts = [daysBack == 0 && age < 120 ? "\(when) · \(age) min ago" : when]
+        if let dx = s.dx, let left = cam.left, let right = cam.right {
+            parts.append(String(format: "water %@ %.1f px/s", dx < 0 ? "← \(left)" : "→ \(right)", abs(dx)))
+            if let w = s.whitecaps, w > 0 { parts.append("\(w) whitecap\(w == 1 ? "" : "s")") }
+        } else if let why = s.skipped {
+            parts.append("not measured (\(why))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func load(_ cam: CamSite) async {
+        loading = true
+        defer { loading = false }
+        let day = StationWind.day(Date().timeIntervalSince1970 - Double(daysBack) * 86400)
+        var motion = "", images = ""
+        let parse: @Sendable (Data) -> String = { String(decoding: $0, as: UTF8.self) }
+        if cam.left != nil {
+            await cachedThenFresh(camFiles, ConditionsFiles.camMotion(cam.site, day), parse) { motion = $0 }
+        }
+        await cachedThenFresh(camFiles, ConditionsFiles.camImages(cam.site, day), parse) { images = $0 }
+        shots = CamShot.day(motion: motion, images: images)
+    }
+}
+
+// MARK: - Wind history
+
+/// Average (blue) and gust (grey) at each of a spot's stations for the last
+/// 6 h, today or 3 days, on one time axis; the green band is the station's
+/// good-wind floor and up, the arrows the direction each hour colored by
+/// how good it is (wind-quality.json).
+struct WindHistoryView: View {
+    let spot: Spot
+    @State private var span: WindHistory.Span = .sixHours
+    @State private var readings: [String: [WindReading]] = [:]
+    @State private var quality: WindQuality?
+
+    var body: some View {
+        let w = WindHistory.window(span, now: Date().timeIntervalSince1970)
+        List {
+            Picker("Span", selection: $span) {
+                ForEach(WindHistory.Span.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            .listRowBackground(Color.clear)
+            ForEach(WindHistory.stations(spot), id: \.site) { st in
+                let rs = (readings[st.site] ?? []).filter { $0.t >= w.from && $0.t <= w.to }
+                Section {
+                    if rs.isEmpty {
+                        Text("No readings").foregroundStyle(.secondary)
+                    } else {
+                        chart(st.site, rs, w.from, w.to)
+                        arrows(st.site, WindHistory.hourly(rs, from: w.from, to: w.to), every: span == .threeDays ? 6 : span == .today ? 2 : 1)
+                    }
+                } header: {
+                    HStack {
+                        Text(st.name)
+                        Spacer()
+                        if let last = rs.last { Text(latest(last)).monospacedDigit() }
+                    }
+                }
+            }
+            Text("Green band: the good-wind range for this station. Arrows: where the wind comes from, colored by how good it is.")
+                .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
+        }
+        .navigationTitle("Wind")
+        .navigationBarTitleDisplayMode(.inline)
+        .task(id: span) { await load(w.days) }
+        .task {
+            await cachedThenFresh(qualityFiles, ConditionsFiles.windQuality.lastPathComponent, { WindQuality.from(json: $0) }) {
+                if let q = $0 { quality = q }
+            }
+        }
+    }
+
+    private func latest(_ r: WindReading) -> String {
+        [r.wavg.map { String(format: "%.0f kn", $0) }, r.wgust.map { String(format: "gust %.0f", $0) },
+         r.wdir.map { "\(Int($0.rounded()) % 360)°" }].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func chart(_ site: String, _ rs: [WindReading], _ from: Double, _ to: Double) -> some View {
+        let top = max(25, (rs.compactMap(\.wgust).max() ?? 0) + 3)
+        return Chart {
+            if let floor = quality?.stations[site]?.floor {
+                RectangleMark(xStart: .value("from", Date(timeIntervalSince1970: from)), xEnd: .value("to", Date(timeIntervalSince1970: to)),
+                              yStart: .value("floor", floor), yEnd: .value("top", top))
+                    .foregroundStyle(.green.opacity(0.12))
+            }
+            ForEach(rs.filter { $0.wgust != nil }, id: \.t) { r in
+                LineMark(x: .value("Time", Date(timeIntervalSince1970: r.t)), y: .value("kn", r.wgust ?? 0), series: .value("", "gust"))
+                    .foregroundStyle(.gray).lineStyle(StrokeStyle(lineWidth: 1))
+            }
+            ForEach(rs.filter { $0.wavg != nil }, id: \.t) { r in
+                LineMark(x: .value("Time", Date(timeIntervalSince1970: r.t)), y: .value("kn", r.wavg ?? 0), series: .value("", "avg"))
+                    .foregroundStyle(.blue).lineStyle(StrokeStyle(lineWidth: 2))
+            }
+            RuleMark(x: .value("now", Date())).foregroundStyle(.white.opacity(0.5))
+        }
+        .chartXScale(domain: Date(timeIntervalSince1970: from)...Date(timeIntervalSince1970: to))
+        .chartYScale(domain: 0...top)
+        .frame(height: 160)
+    }
+
+    private func arrows(_ site: String, _ hourly: [WindReading], every: Int) -> some View {
+        let shown = hourly.enumerated().filter { $0.offset % every == 0 }.map(\.element)
+        return HStack(spacing: 0) {
+            ForEach(shown, id: \.t) { r in
+                let cls = r.wdir.flatMap { quality?.cls(site, dir: $0) }
+                Image(systemName: "arrow.down")
+                    .rotationEffect(.degrees(r.wdir ?? 0))
+                    .foregroundStyle(cls.flatMap { quality?.colors[$0] }.map { Color(hex: $0) } ?? .secondary)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .font(.caption)
+    }
+
+    private func load(_ days: [String]) async {
+        for st in WindHistory.stations(spot) {
+            var all: [String: [WindReading]] = [:]
+            for day in days {
+                await cachedThenFresh(windFiles, StationWind.path(site: st.site, day: day), {
+                    StationWind.from(csv: String(decoding: $0, as: UTF8.self))
+                }) { all[day] = $0 }
+                readings[st.site] = days.flatMap { all[$0] ?? [] }
+            }
+        }
+    }
+}
+
+// MARK: - Tides
+
+/// NOAA's highs and lows for a station, kept a day on the phone.
+private enum TideCache {
+    static var dir: URL? { SiteFiles.defaultCacheDir?.appendingPathComponent("tides", isDirectory: true) }
+
+    /// Today and tomorrow (HST) with a day either side: the kept copy if it's from today, else NOAA's.
+    static func turns(_ station: String, from: Date, to: Date) async -> [TideTurn] {
+        let key = "\(station)-\(StationWind.day(from.timeIntervalSince1970)).json"
+        let file = dir?.appendingPathComponent(key)
+        if let file, let data = try? Data(contentsOf: file) { return TideTurn.noaa(data) }
+        guard let url = TideSpot.noaaURL(station: station, from: from, to: to) else { return [] }
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 8
+        guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 else {
+            // Offline: the newest kept copy still covers part of today.
+            return newest(station)
+        }
+        let turns = TideTurn.noaa(data)
+        if !turns.isEmpty, let file {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: file, options: .atomic)
+        }
+        return turns
+    }
+
+    static func newest(_ station: String) -> [TideTurn] {
+        guard let dir, let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
+        guard let last = names.filter({ $0.hasPrefix(station + "-") }).sorted().last,
+              let data = try? Data(contentsOf: dir.appendingPathComponent(last)) else { return [] }
+        return TideTurn.noaa(data)
+    }
+}
+
+/// Every spot by region, today and tomorrow, with a line at now and the
+/// dashed "enough water" line where the spot has one (tides.js).
+struct TidesView: View {
+    @State private var turns: [String: [TideTurn]] = [:]
+
+    var body: some View {
+        let cal = FeedTime.hawaiiCalendar
+        let start = cal.startOfDay(for: Date())
+        let end = cal.date(byAdding: .day, value: 2, to: start) ?? start
+        let now = Date().timeIntervalSince1970
+        List {
+            ForEach(regions, id: \.self) { region in
+                Section(region) {
+                    ForEach(TideSpot.all.filter { $0.region == region }) { spot in
+                        let ts = turns[spot.station] ?? []
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(spot.name).font(.headline)
+                                Spacer()
+                                Text(summary(spot, ts, now)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                            }
+                            if ts.isEmpty {
+                                Text("Tide predictions unavailable.").font(.footnote).foregroundStyle(.secondary)
+                            } else {
+                                chart(spot, ts, start.timeIntervalSince1970, end.timeIntervalSince1970, now)
+                            }
+                        }
+                    }
+                }
+            }
+            Text("NOAA predictions, ft above MLLW. Kept a day, so the page opens offline.")
+                .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
+        }
+        .navigationTitle("Tides")
+        .navigationBarTitleDisplayMode(.inline)
+        .task {
+            for station in Set(TideSpot.all.map(\.station)).sorted() {
+                turns[station] = await TideCache.turns(station, from: start, to: end)
+            }
+        }
+    }
+
+    private var regions: [String] {
+        TideSpot.all.map(\.region).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    /// "1.9 ft, rising · enough until 17:40", as the site's spot header.
+    private func summary(_ spot: TideSpot, _ ts: [TideTurn], _ now: Double) -> String {
+        guard let h = TideCurve.height(ts, at: now) else { return "" }
+        let rising = (TideCurve.height(ts, at: now + 600) ?? h) > h
+        var s = String(format: "%.1f ft, %@", h, rising ? "rising" : "falling")
+        if let enough = spot.enough, let next = TideCurve.crossings(ts, level: enough).first(where: { $0.t > now }) {
+            s += " · enough \(h >= enough ? "until" : "from") \(RunText.clock(Date(timeIntervalSince1970: next.t)))"
+        }
+        return s
+    }
+
+    private func chart(_ spot: TideSpot, _ ts: [TideTurn], _ from: Double, _ to: Double, _ now: Double) -> some View {
+        let pts = stride(from: from, through: to, by: 600).compactMap { t in TideCurve.height(ts, at: t).map { (t, $0) } }
+        let top = max(3, (pts.map(\.1).max() ?? 0) + 0.4)
+        let bottom = min(-0.3, (pts.map(\.1).min() ?? 0) - 0.3)
+        return Chart {
+            ForEach(pts, id: \.0) { p in
+                AreaMark(x: .value("Time", Date(timeIntervalSince1970: p.0)), yStart: .value("ft", bottom), yEnd: .value("ft", p.1))
+                    .foregroundStyle(.blue.opacity(0.15))
+                LineMark(x: .value("Time", Date(timeIntervalSince1970: p.0)), y: .value("ft", p.1)).foregroundStyle(.blue)
+            }
+            if let enough = spot.enough {
+                RuleMark(y: .value("enough", enough)).foregroundStyle(.green).lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 3]))
+            }
+            RuleMark(x: .value("now", Date(timeIntervalSince1970: now))).foregroundStyle(.white)
+        }
+        .chartXScale(domain: Date(timeIntervalSince1970: from)...Date(timeIntervalSince1970: to))
+        .chartYScale(domain: bottom...top)
+        .frame(height: 120)
+    }
+}

@@ -1,0 +1,278 @@
+import Foundation
+
+// The conditions pages' cams, wind history and tides on the phone (dwp
+// #109): the same files the site reads (cam_motion and cam_images per day,
+// the wind stations' days, NOAA's highs and lows), and the site's rules
+// for reading them (tides.js, wind-quality.json). Mirrors
+// apps/android/shared/.../feed/CamsWindTides.kt.
+
+/** Where the cams', wind and NOAA files are. */
+public enum ConditionsFiles {
+    /** The CDN's root: cam_motion/, cam_images/ and the images (their keys). */
+    public static let root = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/")!
+    /** wind-quality.json, the good-wind ranges, read where Node-RED reads it so there's one copy. */
+    public static let windQuality = URL(string: "https://raw.githubusercontent.com/dustin/dwp/main/web/lib/data/wind-quality.json")!
+
+    public static func camMotion(_ site: String, _ day: String) -> String { "cam_motion/site=\(site)/day=\(day)/data.csv" }
+    public static func camImages(_ site: String, _ day: String) -> String { "cam_images/site=\(site)/day=\(day)/data.csv" }
+}
+
+/** A cam on a spot's page, as the site's pages list them (kihei.md, maliko.md). */
+public struct CamSite: Sendable, Equatable, Identifiable {
+    public var site: String
+    public var name: String
+    /// Which image to show: "flow" (motion arrows) for the motion cams, a crop for the panorama.
+    public var kinds: [String]
+    /// Where dx < 0 and > 0 go; nil for pictures only.
+    public var left: String?
+    public var right: String?
+    public var id: String { site }
+
+    static let downCoast = ("toward Mākena", "toward Kīhei")
+
+    public static func of(_ spot: Spot) -> [CamSite] {
+        switch spot {
+        case .kihei: return [
+            CamSite(site: "ulua", name: "Ulua", kinds: ["flow", "frame"], left: downCoast.0, right: downCoast.1),
+            CamSite(site: "wailea", name: "Wailea", kinds: ["flow", "frame"], left: downCoast.0, right: downCoast.1),
+            CamSite(site: "poolenalena", name: "Poʻolenalena", kinds: ["flow", "frame"], left: "offshore", right: "inshore"),
+            CamSite(site: "wailea_pano", name: "Hillside", kinds: ["kihei", "wailea", "makena"]),
+        ]
+        case .maliko: return [
+            CamSite(site: "kahului_harbor", name: "Kahului Harbor", kinds: ["flow", "frame"], left: "left", right: "right"),
+        ]
+        }
+    }
+}
+
+/** One moment of a cam: its pictures (kind → URL) and, for a motion cam, the water's reading. */
+public struct CamShot: Sendable, Equatable, Identifiable {
+    public var t: Double
+    public var images: [String: URL]
+    /// px/s, < 0 toward `left`; nil when it wasn't measured.
+    public var dx: Double?
+    /// The share of the moving water going the way dx says.
+    public var share: Double?
+    public var whitecaps: Int?
+    /// Why it wasn't measured (too dark, too light), if it wasn't.
+    public var skipped: String?
+    public var id: Double { t }
+
+    /// A day's cam_motion (may be empty, for pictures only) and cam_images, oldest first.
+    public static func day(motion: String, images: String) -> [CamShot] {
+        var shots: [Double: CamShot] = [:]
+        let mrows = CSV.parse(motion)
+        if let head = mrows.first {
+            let col = Columns(head)
+            for row in mrows.dropFirst() {
+                guard let ts = col.text(row, "ts"), let t = StationWind.epoch(ts) else { continue }
+                let dx = col.num(row, "dx")
+                let share = dx.flatMap { col.num(row, $0 < 0 ? "left" : "right") }
+                shots[t] = CamShot(t: t, images: [:], dx: col.text(row, "skipped") == nil ? dx : nil, share: share,
+                                   whitecaps: col.num(row, "whitecaps").map { Int($0) }, skipped: col.text(row, "skipped"))
+            }
+        }
+        let irows = CSV.parse(images)
+        if let head = irows.first {
+            let col = Columns(head)
+            for row in irows.dropFirst() {
+                guard let ts = col.text(row, "ts"), let t = StationWind.epoch(ts), let kind = col.text(row, "kind"),
+                      let key = col.text(row, "key") else { continue }
+                shots[t, default: CamShot(t: t, images: [:])].images[kind] = ConditionsFiles.root.appendingPathComponent(key)
+            }
+        }
+        return shots.values.sorted { $0.t < $1.t }
+    }
+}
+
+/** wind-quality.json: each station's good-wind ranges (degrees, clockwise, inclusive) and floor (kn). */
+public struct WindQuality: Sendable, Equatable {
+    public struct Range: Sendable, Equatable {
+        public var from: Double
+        public var to: Double
+        public var cls: String
+    }
+
+    public struct Station: Sendable, Equatable {
+        public var floor: Double?
+        public var ranges: [Range]
+    }
+
+    public var colors: [String: String]
+    public var stations: [String: Station]
+
+    public static func from(json: Data) -> WindQuality? {
+        guard let o = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
+              let st = o["stations"] as? [String: Any] else { return nil }
+        let classes = o["classes"] as? [String: [String: Any]] ?? [:]
+        return WindQuality(
+            colors: classes.compactMapValues { $0["color"] as? String },
+            stations: st.compactMapValues { v in
+                guard let s = v as? [String: Any] else { return nil }
+                return Station(floor: (s["floor"] as? NSNumber)?.doubleValue,
+                               ranges: (s["ranges"] as? [[String: Any]] ?? []).compactMap { r in
+                                   guard let f = (r["from"] as? NSNumber)?.doubleValue, let t = (r["to"] as? NSNumber)?.doubleValue,
+                                         let c = r["class"] as? String else { return nil }
+                                   return Range(from: f, to: t, cls: c)
+                               })
+            })
+    }
+
+    /// The class of a direction at a station: the first range holding it (wrapping through north), else "nogo".
+    public func cls(_ site: String, dir: Double) -> String? {
+        guard let s = stations[site] else { return nil }
+        let d = (dir.truncatingRemainder(dividingBy: 360) + 360).truncatingRemainder(dividingBy: 360)
+        for r in s.ranges where r.from <= r.to ? (d >= r.from && d <= r.to) : (d >= r.from || d <= r.to) {
+            return r.cls
+        }
+        return "nogo"
+    }
+}
+
+/** The wind history page's stations and how far back it looks. */
+public enum WindHistory {
+    public enum Span: String, CaseIterable, Sendable {
+        case sixHours = "6 h", today = "Today", threeDays = "3 days"
+    }
+
+    /// (site, name) for a spot's page, top of the run first.
+    public static func stations(_ spot: Spot) -> [(site: String, name: String)] {
+        switch spot {
+        case .kihei: return [("kihei", "Kīhei station"), ("wailea", "Wailea")]
+        case .maliko: return [("hookipa", "Hoʻokipa")]
+        }
+    }
+
+    /// The window (epoch s) and the HST days it covers, oldest first.
+    public static func window(_ span: Span, now: Double) -> (from: Double, to: Double, days: [String]) {
+        let cal = FeedTime.hawaiiCalendar
+        let midnight = cal.startOfDay(for: Date(timeIntervalSince1970: now)).timeIntervalSince1970
+        let from: Double
+        switch span {
+        case .sixHours: from = now - 6 * 3600
+        case .today: from = midnight
+        case .threeDays: from = cal.date(byAdding: .day, value: -2, to: Date(timeIntervalSince1970: midnight))!.timeIntervalSince1970
+        }
+        var days: [String] = []
+        var d = from
+        while d <= now {
+            let k = StationWind.day(d)
+            if days.last != k { days.append(k) }
+            d += 3600
+        }
+        let last = StationWind.day(now)
+        if days.last != last { days.append(last) }
+        return (from, now, days)
+    }
+
+    /// One reading an hour (the nearest to each hour mark) for the direction arrows.
+    public static func hourly(_ rs: [WindReading], from: Double, to: Double) -> [WindReading] {
+        var out: [WindReading] = []
+        var h = (from / 3600).rounded(.up) * 3600
+        while h <= to {
+            if let r = StationWind.at(h, in: rs), r.wdir != nil { out.append(WindReading(t: h, wavg: r.wavg, wgust: r.wgust, wlull: r.wlull, wdir: r.wdir)) }
+            h += 3600
+        }
+        return out
+    }
+}
+
+/** A tides page spot and NOAA station, as tides.js has them (testcases/tide-curve.json checks they match). */
+public struct TideSpot: Sendable, Equatable, Identifiable {
+    public var name: String
+    public var region: String
+    public var station: String
+    public var enough: Double?
+    public var id: String { name }
+
+    public static let stations: [String: (id: String, name: String)] = [
+        "kahului": ("1615680", "Kahului Harbor"),
+        "kihei": ("TPT2797", "Kīhei (Maʻalaea Bay)"),
+        "lahaina": ("TPT2799", "Lahaina"),
+    ]
+
+    public static let all: [TideSpot] = [
+        TideSpot(name: "Kaipukaihina", region: "Kīhei", station: "kihei", enough: 1.5),
+        TideSpot(name: "Maʻalaea", region: "Kīhei", station: "kihei", enough: nil),
+        TideSpot(name: "Ukumehame", region: "West Side", station: "kihei", enough: 1.2),
+        TideSpot(name: "Guardrails", region: "West Side", station: "lahaina", enough: 1.0),
+        TideSpot(name: "Kaʻa", region: "North Shore", station: "kahului", enough: nil),
+    ]
+
+    /// NOAA's highs and lows for a station over HST days [from, to] plus a day either side, in GMT.
+    public static func noaaURL(station: String, from: Date, to: Date) -> URL? {
+        guard let id = stations[station]?.id else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyyMMdd"
+        var c = URLComponents(string: "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter")!
+        c.queryItems = [
+            URLQueryItem(name: "product", value: "predictions"), URLQueryItem(name: "station", value: id),
+            URLQueryItem(name: "begin_date", value: f.string(from: from.addingTimeInterval(-86400))),
+            URLQueryItem(name: "end_date", value: f.string(from: to.addingTimeInterval(86400))),
+            URLQueryItem(name: "datum", value: "MLLW"), URLQueryItem(name: "units", value: "english"),
+            URLQueryItem(name: "time_zone", value: "gmt"), URLQueryItem(name: "interval", value: "hilo"),
+            URLQueryItem(name: "format", value: "json"), URLQueryItem(name: "application", value: "dwp"),
+        ]
+        return c.url
+    }
+}
+
+/** A high or low: epoch seconds, ft above MLLW. */
+public struct TideTurn: Sendable, Equatable {
+    public var t: Double
+    public var ft: Double
+    public var high: Bool
+
+    public init(t: Double, ft: Double, high: Bool) {
+        self.t = t
+        self.ft = ft
+        self.high = high
+    }
+
+    /// NOAA's JSON ({"predictions": [{"t": "2026-12-22 03:12", "v": "1.234", "type": "H"}]}), times in GMT.
+    public static func noaa(_ data: Data) -> [TideTurn] {
+        guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let ps = o["predictions"] as? [[String: Any]] else { return [] }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd HH:mm"
+        return ps.compactMap { p in
+            guard let ts = p["t"] as? String, let d = f.date(from: ts), let v = (p["v"] as? String).flatMap(Double.init) else { return nil }
+            return TideTurn(t: d.timeIntervalSince1970, ft: v, high: p["type"] as? String == "H")
+        }
+    }
+}
+
+/** The tide between NOAA's turns, as web/lib/components/tides.js reads it. */
+public enum TideCurve {
+    /// Height at t on NOAA's half-cosine between the turns either side; nil outside them.
+    public static func height(_ turns: [TideTurn], at t: Double) -> Double? {
+        guard let i = turns.firstIndex(where: { $0.t > t }), i > 0 else { return nil }
+        let a = turns[i - 1], b = turns[i]
+        let f = (t - a.t) / (b.t - a.t)
+        return a.ft + (b.ft - a.ft) * (1 - cos(Double.pi * f)) / 2
+    }
+
+    /// When the curve crosses level, and whether it's rising then.
+    public static func crossings(_ turns: [TideTurn], level: Double) -> [(t: Double, rising: Bool)] {
+        zip(turns, turns.dropFirst()).compactMap { a, b in
+            guard (level - a.ft) * (level - b.ft) < 0 else { return nil }
+            let f = acos(1 - 2 * (level - a.ft) / (b.ft - a.ft)) / Double.pi
+            return (a.t + f * (b.t - a.t), b.ft > a.ft)
+        }
+    }
+
+    /// Spans at or above level, clipped to [from, to].
+    public static func enoughSpans(_ turns: [TideTurn], level: Double, from: Double, to: Double) -> [(from: Double, to: Double)] {
+        var spans: [(from: Double, to: Double)] = []
+        var start: Double? = (height(turns, at: from) ?? -.infinity) >= level ? from : nil
+        for x in crossings(turns, level: level) {
+            if x.rising { start = x.t } else if let s = start { spans.append((s, x.t)); start = nil }
+        }
+        if let s = start { spans.append((s, to)) }
+        return spans.filter { $0.to > from && $0.from < to }.map { (max($0.from, from), min($0.to, to)) }
+    }
+}

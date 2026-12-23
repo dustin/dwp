@@ -1,0 +1,183 @@
+{
+ "about": "Tide height between NOAA highs and lows (dwp #109): web/lib/components/tides.js heightAt (NOAA's half-cosine between the turns either side, null outside them), crossings (when the curve crosses a level, rising or not) and enoughSpans (spans at or above a level, clipped to [from, to]); the apps' TideCurve (dwp #151). spots and stations are tides.js's, which the apps' tides page lists. Extremes are [t s, ft, high]; heights [t, ft or null]; crossings [t, rising]; spans [from, to]. Made by tides.js; compare numbers to 1e-3.",
+ "stations": {
+  "kahului": {
+   "id": "1615680",
+   "name": "Kahului Harbor"
+  },
+  "kihei": {
+   "id": "TPT2797",
+   "name": "Kīhei (Maʻalaea Bay)"
+  },
+  "lahaina": {
+   "id": "TPT2799",
+   "name": "Lahaina"
+  }
+ },
+ "spots": [
+  {
+   "name": "Kaipukaihina",
+   "region": "Kīhei",
+   "station": "kihei",
+   "enough": 1.5
+  },
+  {
+   "name": "Maʻalaea",
+   "region": "Kīhei",
+   "station": "kihei",
+   "enough": null
+  },
+  {
+   "name": "Ukumehame",
+   "region": "West Side",
+   "station": "kihei",
+   "enough": 1.2
+  },
+  {
+   "name": "Guardrails",
+   "region": "West Side",
+   "station": "lahaina",
+   "enough": 1
+  },
+  {
+   "name": "Kaʻa",
+   "region": "North Shore",
+   "station": "kahului",
+   "enough": null
+  }
+ ],
+ "extremes": [
+  [
+   1797000000,
+   0.2,
+   false
+  ],
+  [
+   1797022000,
+   2.4,
+   true
+  ],
+  [
+   1797044000,
+   0.9,
+   false
+  ],
+  [
+   1797064000,
+   1.9,
+   true
+  ],
+  [
+   1797086000,
+   -0.1,
+   false
+  ]
+ ],
+ "heights": [
+  [
+   1796999000,
+   null
+  ],
+  [
+   1797000000,
+   0.2
+  ],
+  [
+   1797011000,
+   1.3
+  ],
+  [
+   1797030000,
+   1.961561
+  ],
+  [
+   1797064000,
+   1.9
+  ],
+  [
+   1797070000,
+   1.554861
+  ],
+  [
+   1797086000,
+   null
+  ],
+  [
+   1797090000,
+   null
+  ]
+ ],
+ "span": [
+  1797000000,
+  1797086400
+ ],
+ "levels": [
+  {
+   "level": 1.5,
+   "crossings": [
+    [
+     1797012280.361,
+     true
+    ],
+    [
+     1797034410.072,
+     false
+    ],
+    [
+     1797055281.884,
+     true
+    ],
+    [
+     1797070493.679,
+     false
+    ]
+   ],
+   "spans": [
+    [
+     1797012280.361,
+     1797034410.072
+    ],
+    [
+     1797055281.884,
+     1797070493.679
+    ]
+   ]
+  },
+  {
+   "level": 1,
+   "crossings": [
+    [
+     1797009065.635,
+     true
+    ],
+    [
+     1797040342.324,
+     false
+    ],
+    [
+     1797048096.655,
+     true
+    ],
+    [
+     1797074298.545,
+     false
+    ]
+   ],
+   "spans": [
+    [
+     1797009065.635,
+     1797040342.324
+    ],
+    [
+     1797048096.655,
+     1797074298.545
+    ]
+   ]
+  },
+  {
+   "level": 3,
+   "crossings": [],
+   "spans": []
+  }
+ ]
+}

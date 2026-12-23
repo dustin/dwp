@@ -11,6 +11,7 @@ here, as JSON, and every copy runs all of them:
 | land-distance.json | meters to the nearest coast of any island ring (planar, 111320 × cos lat by 110540 m per degree), 0 inside; the apps also give the bearing to that coast point | web/tests/shared-cases-test.mjs (land-distance.js landDistance; also checks the apps' islands.json is the site's), SharedCasesTests.swift and SharedCasesTest.kt (Land.nearest) |
 | run-filters.json | the Runs tab's facets, search and option counts | SharedCasesTests.swift and SharedCasesTest.kt (RunFilter) |
 | destination-override.json | private destination overrides (#136): a viewer's pick for one rider's session (kept a day) replaces the destination; ETA from the trail as dwp-api works it out (30 s window, 15 s minimum, minutes only closing over 0.3 m/s; km 2 places, km/h 1) | web/tests/shared-cases-test.mjs (dest-override.js), DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (DestinationOverrides) |
+| tide-curve.json | tide height between NOAA's highs and lows (half-cosine), when it crosses a level, spans at or above it; and the tides page's spots and stations (#109) | web/tests/shared-cases-test.mjs (tides.js), DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (TideCurve, TideSpot) |
 
 Course times (run-stats.sql only) and the rider home and course numbers
 (publish's summary.json since #155) have one copy each, so they're tested

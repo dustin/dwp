@@ -79,6 +79,10 @@ struct SpotPage: View {
                     Divider()
                     RunCard(spot: spot, counts: feed.counts,
                             suggest: feed.forecast?.window.map { FeedTime.clock($0.from) }, now: now)
+                    #if os(iOS)
+                    // Cams, wind history and tides (dwp #109): the phone's own pages.
+                    ConditionsLinks(spot: spot)
+                    #endif
                     if let water = feed.water {
                         Divider()
                         WaterSection(water: water, now: now)
