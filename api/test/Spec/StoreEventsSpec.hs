@@ -100,6 +100,15 @@ waiting name = Just (Account name Pending Nothing)
 
 spec :: Spec
 spec = do
+  it "keeps when a device last called, and with what, per path" do
+    db <- newDb
+    let later = addUTCTime 3600 now
+    write db \c -> noteCall c other "/app/live" "DwpPhone/41 CFNetwork/1568 Darwin/24.0.0" now
+    write db \c -> noteCall c other "/app/live" "DwpPhone/41 CFNetwork/1568 Darwin/24.0.0" now
+    write db \c -> noteCall c other "/app/events" "DwpPhone/42 CFNetwork/1568 Darwin/24.0.0" later
+    p <- deviceOf db other
+    (p.seen, p.agent) `shouldBe` (Just (isoSeconds (utcToZonedTime hst later)), Just "DwpPhone/42 CFNetwork/1568 Darwin/24.0.0")
+    map (\d -> (d.path, d.n)) p.calls `shouldBe` [("/app/events", 1), ("/app/live", 2)]
   it "keeps the latest plan and the rating, and acks the highest seq" do
     db <- newDb
     send db phone [ev 1 "going" run10 [at' "10:30"]] [] `shouldReturn` 1

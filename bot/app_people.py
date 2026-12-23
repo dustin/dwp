@@ -2,8 +2,10 @@
 (live/API.md): who's been saying they're going, linking a
 device to a rider, hiding one from the public counts.
 
-    !people [days]               people with events or changes in the last
-                                 days (default 7)
+    !people [days]               people with events, calls or changes in the
+                                 last days (default 7)
+    !people <rider> [days]       that rider's devices (default: all time),
+                                 with when each last called and its build
     !link <device> <rider>       this device is that rider (approves a claim)
     !unlink <device>
     !refuse <device>             turn down the name it claimed
@@ -97,6 +99,11 @@ def describe(p):
         bits.append("quiet")
     if p.get("n") is not None:
         bits.append(f"{p['n']} events" + (f", last {p['last'][5:16].replace('T', ' ')}" if p.get("last") else ""))
+    if p.get("seen"):
+        bits.append(f"seen {p['seen'][:16].replace('T', ' ')}")
+    on = short_agent(p.get("agent") or "") or " ".join(x for x in (p.get("ver"), p.get("model")) if x)
+    if on:
+        bits.append(f"on {on}")
     if p.get("runs"):
         runs = p["runs"].split(",")
         bits.append(", ".join(runs[:3]) + (f" +{len(runs) - 3}" if len(runs) > 3 else ""))
@@ -105,14 +112,43 @@ def describe(p):
     return " · ".join(bits)
 
 
+BROWSERS = (("Edg/", "Edge"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Version/", "Safari"))
+
+
+def short_agent(ua):
+    """A User-Agent cut down to what says which build: "DwpPhone/41" from
+    iOS's "DwpPhone/41 CFNetwork/1568 Darwin/24.0.0", the Android apps' own
+    "DownwindPro-phone/1.0.12341 (Android 14; Google Pixel 8)" as it is,
+    "Safari 18.2 (Macintosh)" from a browser's."""
+    ua = ua.strip()
+    if not ua:
+        return ""
+    if " CFNetwork/" in ua:
+        return ua.split(" ")[0]
+    if ua.startswith("Mozilla/"):
+        system = re.search(r"\(([^;)]*)", ua)
+        for mark, name in BROWSERS:
+            m = re.search(re.escape(mark) + r"([\d.]+)", ua)
+            if m:
+                return f"{name} {m.group(1)}" + (f" ({system.group(1)})" if system else "")
+    return ua[:80]
+
+
 def people_text(words):
-    try:
-        days = float(words[0]) if words else 7
-    except ValueError:
-        return "!people takes a number of days, like !people 30"
+    days, rider = None, None
+    for w in words:
+        try:
+            days = float(w)
+        except ValueError:
+            rider = w.lower()
+    if days is None:
+        days = 0 if rider else 7  # 0: all time
     people = _call(f"/backend/devices?days={days:g}")["devices"]
+    if rider:
+        people = [p for p in people if rider in (p.get("rider"), p.get("claim"))]
+    when = f"in the last {days:g} days" if days > 0 else "ever"
     if not people:
-        return f"Nobody in the apps in the last {days:g} days."
+        return f"No devices for {rider} {when}." if rider else f"Nobody in the apps {when}."
     return "\n".join(describe(p) for p in people)
 
 

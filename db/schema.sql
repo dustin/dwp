@@ -628,7 +628,13 @@ CREATE TABLE rider_devices(
   hidden BOOLEAN,
   note VARCHAR,
   changed TIMESTAMP WITH TIME ZONE,
-  vouched_by VARCHAR  -- the phone whose link this watch follows
+  vouched_by VARCHAR,  -- the phone whose link this watch follows
+  kind VARCHAR,        -- browser or cli; null for an app
+  model VARCHAR,       -- model, OS and app version the device gave when it asked for a name
+  os VARCHAR,
+  ver VARCHAR,
+  seen TIMESTAMP WITH TIME ZONE,  -- its latest signed call to dwp-api
+  agent VARCHAR        -- that call's User-Agent: app and build (iOS, Android), or browser
 );
 
 -- A named set of riders who hear about each other's going, start, end and

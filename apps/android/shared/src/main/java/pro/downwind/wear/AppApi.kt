@@ -43,6 +43,7 @@ object AppApi {
                 conn.readTimeout = FeedClient.TIMEOUT_MS
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("X-Signature", signer.sign(body))
+                conn.setRequestProperty("User-Agent", ApiAgent.value)
                 conn.outputStream.use { it.write(body) }
                 if (conn.responseCode != 200) return@runCatching null
                 val reply = runJson.parseToJsonElement(conn.inputStream.bufferedReader().use { it.readText() })

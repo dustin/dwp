@@ -20,6 +20,7 @@ module Store.Events
   , linkedRiders
   , publicDay
   , linkByCode
+  , noteCall
   ) where
 
 import           API.Check             (Check, refuse)
@@ -307,27 +308,45 @@ after c lastSeen limit = map stored <$> query c "SELECT * FROM events WHERE id >
   where
     stored r = StoredEvent (col "id" r) (col "device" r) (col "seq" r) (col "ts" r) (col "received" r) (col "cmd" r) (col "run" r) (col "at" r) (col "score" r)
 
--- | Everyone with events, and everyone in the devices table, latest first;
--- with a time, only those heard from or changed since.
+-- | Everyone with events, a signed call, or a row in the devices table,
+-- latest first; with a time, only those heard from or changed since.
 devices :: Conn -> Maybe Text -> IO [DeviceRow]
-devices c since = filter recent . map deviceRowOf <$> query c
-  "WITH ev AS (SELECT device, min(received) AS first, max(received) AS last, count(*) AS n,\
-  \ group_concat(DISTINCT run) AS runs FROM events GROUP BY device),\
-  \ everyone AS (SELECT device FROM ev UNION SELECT device FROM devices)\
-  \ SELECT x.device, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,\
-  \ coalesce(p.hidden, 0) AS hidden, coalesce(p.quiet, 0) AS quiet, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.claimed, p.why,\
-  \ p.changed, p.via, p.model, p.os, p.ver, p.ip, p.kind\
-  \ FROM everyone x LEFT JOIN ev USING (device) LEFT JOIN devices p USING (device)\
-  \ ORDER BY coalesce(ev.last, p.changed) DESC" []
+devices c since = do
+  cs <- M.fromListWith (flip (<>)) . map (\r -> (Device (col "device" r), [callOf r])) <$> query c
+    "SELECT device, path, agent, first, last, n FROM device_calls ORDER BY device, last DESC" []
+  filter recent . map (deviceRowOf cs) <$> query c
+    -- a bare column beside max() comes from the row with the max (SQLite)
+    "WITH ev AS (SELECT device, min(received) AS first, max(received) AS last, count(*) AS n,\
+    \ group_concat(DISTINCT run) AS runs FROM events GROUP BY device),\
+    \ calls AS (SELECT device, agent, max(last) AS seen FROM device_calls GROUP BY device),\
+    \ everyone AS (SELECT device FROM ev UNION SELECT device FROM devices UNION SELECT device FROM calls)\
+    \ SELECT x.device, ev.first, ev.last, coalesce(ev.n, 0) AS n, ev.runs,\
+    \ coalesce(p.hidden, 0) AS hidden, coalesce(p.quiet, 0) AS quiet, p.note, p.rider, p.claim, p.refused, p.vouched_by, p.claimed, p.why,\
+    \ p.changed, p.via, p.model, p.os, p.ver, p.ip, p.kind, calls.seen, calls.agent\
+    \ FROM everyone x LEFT JOIN ev USING (device) LEFT JOIN devices p USING (device) LEFT JOIN calls USING (device)\
+    \ ORDER BY max(coalesce(ev.last, ''), coalesce(calls.seen, ''), coalesce(p.changed, '')) DESC" []
   where
-    recent p = maybe True (\t -> max (fromMaybe "" p.last) (fromMaybe "" p.changed) >= t) since
+    recent p = maybe True (\t -> maximum (map (fromMaybe "") [p.last, p.changed, p.seen]) >= t) since
+    callOf r = DeviceCall
+      { path = col "path" r, agent = col "agent" r, first = col "first" r, last = col "last" r, n = col "n" r }
+
+-- | A signed call: which device, to what, with what User-Agent ("" for
+-- none). One row per device, path and agent, so a device that calls every
+-- few seconds during a run adds no rows, only to its count.
+noteCall :: Conn -> Device -> Text -> Text -> UTCTime -> IO ()
+noteCall c who path agent now = execute c
+  "INSERT INTO device_calls(device, path, agent, first, last, n) VALUES (?, ?, ?, ?, ?, 1)\
+  \ ON CONFLICT(device, path, agent) DO UPDATE SET last = excluded.last, n = n + 1"
+  [toField who, toField path, toField agent, toField at, toField at]
+  where
+    at = hstIso now
 
 -- | One device's row, as 'devices' has it.
 deviceRow :: Conn -> Device -> IO (Maybe DeviceRow)
 deviceRow c who = listToMaybe . filter (\p -> p.device == who) <$> devices c Nothing
 
-deviceRowOf :: Row -> DeviceRow
-deviceRowOf r =
+deviceRowOf :: M.Map Device [DeviceCall] -> Row -> DeviceRow
+deviceRowOf cs r =
   DeviceRow
     { device = col "device" r
     , first = col "first" r
@@ -350,6 +369,9 @@ deviceRowOf r =
     , ver = col "ver" r
     , ip = col "ip" r
     , kind = col "kind" r
+    , seen = col "seen" r
+    , agent = col "agent" r
+    , calls = M.findWithDefault [] (Device (col "device" r)) cs
     }
 
 -- | The rider a device is linked to.

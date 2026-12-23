@@ -1,6 +1,7 @@
 package pro.downwind.phone
 
 import android.app.Application
+import pro.downwind.wear.ApiAgent
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.record.LiveSender
 import pro.downwind.wear.record.OutNow
@@ -20,6 +21,7 @@ import pro.downwind.wear.record.RunPrefs
 class PhoneApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        ApiAgent.init(this, "phone")
         FeedCache.attach(cacheDir)
         Uploads.init(this)
         Health.init(this)

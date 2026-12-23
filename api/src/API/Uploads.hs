@@ -19,6 +19,7 @@ module API.Uploads
     UploadReq (..)
   , uploadId
   , parseUpload
+  , creatorApp
   , GearReq (..)
   , parseGear
   , parseRetry
@@ -101,6 +102,7 @@ data UploadReq = UploadReq
   , source :: Maybe Text
   , trial  :: Bool -- ^ old watch builds: stored failed, never imported
   , gpx    :: ByteString
+  , app    :: Maybe Text -- ^ what recorded it, from the GPX's creator ('creatorApp')
   }
 
 -- | The app makes the id (a UUID), so a resend after a lost reply finds the
@@ -122,8 +124,21 @@ parseUpload o = do
   raw <- maybe (Right "") (orRefuse "gpx is base64" . asText) (field "gpx" o)
   gpx <- either (const (refuse "gpx is base64")) Right (B64.decode (TE.encodeUtf8 raw))
   if "<gpx" `BS.isInfixOf` BS.take 4096 gpx
-    then Right UploadReq {name, foil, board, source, trial, gpx}
+    then Right UploadReq {name, foil, board, source, trial, gpx, app = creatorApp gpx}
     else refuse "that isn't a GPX file"
+
+-- | The app and build our apps write as the GPX's creator, "Downwind Pro
+-- phone/1.0.123" or "Downwind Pro watch/1.2.45": the recording device's,
+-- which isn't always the one uploading (a phone sends its watch's runs).
+-- Nothing for another program's file.
+creatorApp :: ByteString -> Maybe Text
+creatorApp gpx
+  | BS.null rest = Nothing
+  | otherwise = nonEmpty (TE.decodeLatin1 (BS.takeWhile (/= 34) (BS.take 80 (BS.drop (BS.length marker) rest))))
+  where
+    (_, rest) = BS.breakSubstring marker (BS.take 4096 gpx)
+    marker = "creator=\"Downwind Pro "
+    nonEmpty t = if T.null t then Nothing else Just t
 
 -- | A signed @POST /app/uploads/gear@: new foil and board for an upload.
 data GearReq = GearReq {id :: Text, foil :: Text, board :: Maybe Text}

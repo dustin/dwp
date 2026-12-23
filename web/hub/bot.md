@@ -179,7 +179,8 @@ own plans but nobody else counts it.
 
 | Command | What it does |
 | --- | --- |
-| `!people` | Who's been using the apps (last 7 days; `!people 30` for more) |
+| `!people` | Who's been using the apps (last 7 days; `!people 30` for more), with when each device last called and its app build |
+| `!people dustin` | All of Dustin's devices, ever (`!people dustin 30` for the last 30 days): find the stale ones to `!forget` |
 | `!link 2924ab dustin` | That device is Dustin's (approves its claim) |
 | `!unlink 2924ab` | Undo a link |
 | `!refuse 2924ab` | Turn down the name it asked for |

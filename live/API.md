@@ -100,7 +100,7 @@ passes `/backend`. Only for data too big or too bulky for MQTT messages.
 | `GET /backend/uploads/<id>/gpx` | bot import | the GPX file (kept after the import) |
 | `GET /backend/uploads/kept` | bot start | `{uploads: [...]}`: imported uploads whose GPX is still kept, oldest first, as the MQTT `upload` message has them (`run` the one it became); copies settled `sameAs` another are left out (dwp #123) |
 | `POST /backend/uploads/reimport?id=<uuid>` | bot start | `{upload}`: a done upload whose run the dwp database lost, queued again with `tries` one greater, so the bot imports it again (dwp #123). 400 unless it's done with its GPX kept |
-| `GET /backend/devices?days=N` | bot `!people` | `{devices: [...]}`, devices with events or changes in the last N days |
+| `GET /backend/devices?days=N` | bot `!people` | `{devices: [...]}`, devices with events, signed calls or changes in the last N days (0: all); each has `seen` and `agent` (its latest signed call and User-Agent) and `calls`: `[{path, agent, first, last, n}]` |
 | `POST /backend/live/replay` | `dwp-live-replay` | `{last}`; replay batches into the live feed |
 | `POST /backend/uploads/retry[?id=<uuid>]` | a person | `{uploads: [...]}`: failed uploads with no try coming, queued again for the bot — the one `id` names, or all of them. For asking after a fix of ours, once the schedule has run out or never applied (dwp #84). 400 when none is waiting |
 

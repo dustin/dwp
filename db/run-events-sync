@@ -37,7 +37,8 @@ COLS = [("id", "BIGINT"), ("device", "VARCHAR"), ("seq", "BIGINT"), ("ts", "TIME
 
 DEVICE_COLS = [("device", "VARCHAR"), ("rider", "VARCHAR"), ("claim", "VARCHAR"), ("refused", "VARCHAR"),
                ("hidden", "BOOLEAN"), ("note", "VARCHAR"), ("changed", "TIMESTAMPTZ"),
-               ("vouched_by", "VARCHAR")]
+               ("vouched_by", "VARCHAR"), ("kind", "VARCHAR"), ("model", "VARCHAR"), ("os", "VARCHAR"),
+               ("ver", "VARCHAR"), ("seen", "TIMESTAMPTZ"), ("agent", "VARCHAR")]
 
 
 def get(path, token):
@@ -48,7 +49,8 @@ def get(path, token):
 
 def save_devices(devices):
     rows = [(p["device"], p["rider"], p["claim"], p["refused"], bool(p["hidden"]), p["note"], p["changed"],
-             p.get("vouched_by"))
+             p.get("vouched_by"), p.get("kind"), p.get("model"), p.get("os"), p.get("ver"), p.get("seen"),
+             p.get("agent"))
             for p in devices if p["changed"]]  # only those with something said about them
     duckdb((temp_table("new_devices", DEVICE_COLS, rows) if rows else "") + """
         begin transaction;

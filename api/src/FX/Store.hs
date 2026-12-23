@@ -17,6 +17,7 @@ module FX.Store
   , acceptEvents
   , stateOf
   , deviceInfo
+  , noteCall
   , riderOf
   , linkByCode
   , acceptUpload
@@ -91,6 +92,8 @@ data Store :: Effect where
   StateOf :: Device -> UTCTime -> Store m DeviceState
   -- | A device as the bot sees it.
   DeviceInfo :: Device -> Store m (Maybe DeviceRow)
+  -- | A signed call: the device, its path and its User-Agent.
+  NoteCall :: Device -> Text -> Text -> UTCTime -> Store m ()
   RiderOf :: Device -> Store m (Maybe Rider)
   -- | A linked device links the browser or command line client showing a
   -- code to its rider (dwp #97): the device linked.

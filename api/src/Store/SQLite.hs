@@ -39,6 +39,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   AcceptEvents who batch from now -> writing db \c -> Events.acceptEvents c who batch from now
   StateOf who now -> reading db \c -> State.stateOf c who now
   DeviceInfo who -> reading db \c -> Events.deviceRow c who
+  NoteCall who path agent now -> writing db \c -> Events.noteCall c who path agent now
   RiderOf who -> reading db \c -> Events.riderOf c who
   LinkByCode who code now -> transaction db \c -> Events.linkByCode c who code now
   AcceptUpload who uid req now -> transaction db \c -> Uploads.acceptUpload c who uid req now

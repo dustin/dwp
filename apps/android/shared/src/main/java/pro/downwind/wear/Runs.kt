@@ -253,6 +253,7 @@ class Runs private constructor(private val context: Context) {
                 conn.readTimeout = FeedClient.TIMEOUT_MS
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.setRequestProperty("X-Signature", sig)
+                conn.setRequestProperty("User-Agent", ApiAgent.value)
                 conn.outputStream.use { it.write(body) }
                 val code = conn.responseCode
                 val stream = if (code in 200..299) conn.inputStream else conn.errorStream

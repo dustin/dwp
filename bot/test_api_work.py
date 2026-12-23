@@ -210,7 +210,31 @@ class RequestsTest(Work):
         linked = {**p, "claim": None, "rider": "walter", "vouched_by": "99887766aa"}
         r.on_device(linked, post, lambda mid, t: edits.append((mid, t)))
         self.assertEqual(edits, [("$m1", "🌐 Browser abcdef01 asked to be walter. ✅ Linked to walter.")])
-        self.assertEqual(app_people.describe(linked), "abcdef01 · browser · is walter (linked by 99887766) · 0 events")
+        self.assertEqual(app_people.describe(linked), "abcdef01 · browser · is walter (linked by 99887766) · 0 events · on Safari 18")
+
+    def test_people_seen_and_build(self):
+        """!people says when a device last called and with which build, and
+        !people <rider> lists that rider's devices from all time."""
+        self.assertEqual(app_people.short_agent("DwpPhone/41 CFNetwork/1568.200.51 Darwin/24.1.0"), "DwpPhone/41")
+        self.assertEqual(app_people.short_agent("DownwindPro-phone/1.0.12341 (Android 14; Google Pixel 8)"),
+                         "DownwindPro-phone/1.0.12341 (Android 14; Google Pixel 8)")
+        self.assertEqual(app_people.short_agent(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"),
+            "Safari 18.2 (Macintosh)")
+        self.assertEqual(app_people.short_agent(""), "")
+        old = {"device": "0123456789", "rider": "dustin", "n": 3, "last": "2026-11-01T09:00:00-10:00",
+               "seen": "2026-11-02T10:30:00-10:00", "agent": "DownwindPro-phone/1.0.900 (Android 14; sdk_gphone64_arm64)"}
+        self.assertEqual(app_people.describe(old), "01234567 · is dustin · 3 events, last 11-01 09:00 · "
+                         "seen 2026-11-02 10:30 · on DownwindPro-phone/1.0.900 (Android 14; sdk_gphone64_arm64)")
+        asked = []
+
+        def call(path, body=None):
+            asked.append(path)
+            return {"devices": [old, {"device": "fedcba9876", "rider": "walter", "n": 0}]}
+        with mock.patch.object(app_people, "_call", call):
+            self.assertEqual(app_people.people_text(["Dustin"]), app_people.describe(old))
+            self.assertEqual(app_people.people_text(["jeff", "30"]), "No devices for jeff in the last 30 days.")
+        self.assertEqual(asked, ["/backend/devices?days=0", "/backend/devices?days=30"])
 
     def test_forgotten(self):
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))

@@ -229,6 +229,15 @@ tables =
   , "  messages TEXT NOT NULL DEFAULT 'ignore', -- quick messages from a rider in the crew"
   , "  PRIMARY KEY(crew, rider)"
   , ") WITHOUT ROWID;"
+  , "CREATE TABLE IF NOT EXISTS device_calls(  -- what each device's signed calls were made with"
+  , "  device TEXT NOT NULL,"
+  , "  path TEXT NOT NULL,                      -- /app/events, /app/live, ..."
+  , "  agent TEXT NOT NULL,                     -- the User-Agent header (\"\" for none): app, build, OS"
+  , "  first TEXT NOT NULL,                     -- HST ISO, as events.received"
+  , "  last TEXT NOT NULL,"
+  , "  n INTEGER NOT NULL,                      -- calls this way"
+  , "  PRIMARY KEY(device, path, agent)"
+  , ") WITHOUT ROWID;"
   , "CREATE TABLE IF NOT EXISTS mqtt_outbox(  -- messages not yet acknowledged by the broker (mqtt_link.py)"
   , "  id INTEGER PRIMARY KEY,"
   , "  topic TEXT NOT NULL,"
@@ -241,7 +250,8 @@ tables =
 added :: [(Text, [(Text, Text)])]
 added =
   [ ("uploads", [("source", "TEXT"), ("gear_seq", "INTEGER NOT NULL DEFAULT 0"), ("gear_done", "INTEGER NOT NULL DEFAULT 0"), ("gear_error", "TEXT")
-                , ("tries", "INTEGER NOT NULL DEFAULT 1"), ("retry_at", "TEXT"), ("stuck", "INTEGER NOT NULL DEFAULT 0")])
+                , ("tries", "INTEGER NOT NULL DEFAULT 1"), ("retry_at", "TEXT"), ("stuck", "INTEGER NOT NULL DEFAULT 0")
+                , ("app", "TEXT")]) -- what recorded it: the GPX's creator, "phone/1.0.123"
   , ("live_sessions", [("replay_of", "TEXT"), ("replay_started", "REAL"), ("foil", "TEXT"), ("board", "TEXT"), ("dest", "TEXT"), ("dest_lat", "REAL"), ("dest_lon", "REAL"), ("dest_seq", "INTEGER"), ("dest_at", "REAL"), ("escort", "TEXT"), ("escort_label", "TEXT"), ("escort_for", "TEXT"), ("went", "INTEGER"), ("downwind", "INTEGER")])
   , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_going", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_started", "INTEGER NOT NULL DEFAULT 0")

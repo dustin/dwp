@@ -63,10 +63,10 @@ acceptUpload c who uid req now = do
           [ toField uid, toField who, toField r, toField at, toField q.name, toField q.foil, toField q.board
           , toField q.source, toField at, toField (jsonText (A.object ["why" A..= ("trial runs are no longer kept" :: Text)])) ]
       | otherwise = execute c
-          "INSERT OR IGNORE INTO uploads(id, device, rider, received, name, foil, board, gpx, state, source, tries)\
-          \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, 1)"
+          "INSERT OR IGNORE INTO uploads(id, device, rider, received, name, foil, board, gpx, state, source, tries, app)\
+          \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, 1, ?)"
           [ toField uid, toField who, toField r, toField at, toField q.name, toField q.foil, toField q.board
-          , toField q.gpx, toField q.source ]
+          , toField q.gpx, toField q.source, toField q.app ]
 
 -- | New foil and board from a device of the upload's rider. Queued: the
 -- bot takes the gear as it is then. Importing or done: it waits to be put

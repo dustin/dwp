@@ -21,7 +21,7 @@ import           API.Units         (Latitude (..), Longitude (..), Speed (..),
                                     Timestamp (..))
 import           API.Uploads       (UploadReq (..), UploadRow (..),
                                     UploadState (..), UploadView (..),
-                                    finalReport, parseUpload, retryGap, stuckFor,
+                                    creatorApp, finalReport, parseUpload, retryGap, stuckFor,
                                     uploadId)
 import           Data.Aeson        (Object, Value (..), encode, object, toJSON,
                                     toJSONList, (.=))
@@ -96,6 +96,11 @@ spec = do
       refusal (parseUpload (obj [("name", "r"), ("foil", "f"), ("trial", Null)])) `shouldBe` Just "trial is true or false"
       refusal (parseUpload (obj [("name", "r"), ("foil", "f"), ("gpx", "not base64!")])) `shouldBe` Just "gpx is base64"
       ((.gpx) <$> parseUpload (obj [("name", "r"), ("foil", "f"), ("gpx", "PGdweC8+")])) `shouldBe` Right "<gpx/>"
+
+    it "reads what recorded an upload from the GPX's creator" do
+      creatorApp "<gpx version=\"1.1\" creator=\"Downwind Pro phone/1.0.12341\" xmlns=\"x\">" `shouldBe` Just "phone/1.0.12341"
+      creatorApp "<gpx creator=\"StravaGPX\">" `shouldBe` Nothing
+      creatorApp "<gpx/>" `shouldBe` Nothing
 
   describe "exports" do
     it "shows a done export as expired once its link has, without the link" do
@@ -265,4 +270,5 @@ spec = do
     device = DeviceRow
       { device = Device "abcd", first = Nothing, last = Nothing, n = 0, runs = Nothing, hidden = 0, quiet = 0, note = Nothing
       , rider = Nothing, claim = Just "walter", refused = Nothing, vouchedBy = Just (Device "ef01"), claimed = Nothing
-      , why = Nothing, changed = Nothing, via = Nothing, model = Nothing, os = Nothing, ver = Nothing, ip = Nothing, kind = Nothing }
+      , why = Nothing, changed = Nothing, via = Nothing, model = Nothing, os = Nothing, ver = Nothing, ip = Nothing, kind = Nothing
+      , seen = Nothing, agent = Nothing, calls = [] }

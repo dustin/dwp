@@ -19,6 +19,7 @@ import pro.downwind.wear.ui.MainActivity
 class DwpApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        ApiAgent.init(this, "wear")
         FeedCache.attach(cacheDir)
         RunUploads.init(this)
         RunPrefs.init(this)

@@ -45,6 +45,7 @@ module API.Events
     -- * The log
   , StoredEvent (..)
   , DeviceRow (..)
+  , DeviceCall (..)
   , PeopleAction (..)
   , parseAction
   , claimTtl
@@ -326,7 +327,9 @@ instance ToJSON StoredEvent where
 
 -- | A device as the bot's @!people@ and the sync see it (a devices row with
 -- what its events say). @via@, @model@, @os@, @ver@ and @ip@ are what the
--- device said about itself when it asked for a name.
+-- device said about itself when it asked for a name. @seen@ and @agent@ are
+-- its latest signed call and the User-Agent it came with; @calls@ says what
+-- each kind of call was made with ('DeviceCall').
 data DeviceRow = DeviceRow
   { device    :: Device
   , first     :: Maybe Text
@@ -349,15 +352,33 @@ data DeviceRow = DeviceRow
   , ver       :: Maybe Text
   , ip        :: Maybe Text
   , kind      :: Maybe Text -- ^ browser or cli, for a device that isn't an app (dwp #97)
+  , seen      :: Maybe Text -- ^ its latest signed call, HST ISO
+  , agent     :: Maybe Text -- ^ that call's User-Agent: the app, its build, the OS
+  , calls     :: [DeviceCall]
   }
   deriving stock (Eq, Show)
+
+-- | One kind of signed call from a device, with one User-Agent: when it was
+-- first and last made that way, and how many times.
+data DeviceCall = DeviceCall
+  { path  :: Text
+  , agent :: Text -- ^ "" when it sent none
+  , first :: Text
+  , last  :: Text
+  , n     :: Int
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON DeviceCall where
+  toJSON d = object ["path" .= d.path, "agent" .= d.agent, "first" .= d.first, "last" .= d.last, "n" .= d.n]
 
 instance ToJSON DeviceRow where
   toJSON p = object
     [ "device" .= p.device, "first" .= p.first, "last" .= p.last, "n" .= p.n, "runs" .= p.runs
     , "hidden" .= p.hidden, "quiet" .= p.quiet, "note" .= p.note, "rider" .= p.rider, "claim" .= p.claim, "refused" .= p.refused
     , "vouched_by" .= p.vouchedBy, "claimed" .= p.claimed, "why" .= p.why, "changed" .= p.changed
-    , "via" .= p.via, "model" .= p.model, "os" .= p.os, "ver" .= p.ver, "ip" .= p.ip, "kind" .= p.kind ]
+    , "via" .= p.via, "model" .= p.model, "os" .= p.os, "ver" .= p.ver, "ip" .= p.ip, "kind" .= p.kind
+    , "seen" .= p.seen, "agent" .= p.agent, "calls" .= p.calls ]
 
 -- | What a room admin can do to a device (the bot's devices command).
 data PeopleAction = Hide | Unhide | Quiet | Unquiet | Link | Unlink | Refuse | Forget

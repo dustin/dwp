@@ -179,8 +179,15 @@ bearer token = do
 signed :: Api es => Int -> Text -> Action es (Device, Object)
 signed limit shape = do
   body <- bounded limit
-  sig <- lookup "X-Signature" . Wai.requestHeaders <$> request
-  checked (verifySigned shape body sig)
+  req <- request
+  (who, o) <- checked (verifySigned shape body (lookup "X-Signature" (Wai.requestHeaders req)))
+  -- what it was made with, so stale devices and old builds show (!people)
+  lift (noteCall who (TE.decodeLatin1 (Wai.rawPathInfo req)) (userAgent req) =<< now)
+  pure (who, o)
+
+-- | The call's User-Agent, at most 200 characters; "" for none.
+userAgent :: Wai.Request -> Text
+userAgent = T.take 200 . maybe "" TE.decodeLatin1 . lookup "User-Agent" . Wai.requestHeaders
 
 -- | The body, which must say its length, and no more than @limit@ (a 413
 -- otherwise, before any of it is read).

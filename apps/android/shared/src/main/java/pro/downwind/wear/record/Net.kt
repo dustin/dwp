@@ -2,6 +2,7 @@ package pro.downwind.wear.record
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import pro.downwind.wear.ApiAgent
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -30,6 +31,7 @@ object Net {
                 try {
                     c.connectTimeout = timeoutMs
                     c.readTimeout = timeoutMs
+                    c.setRequestProperty("User-Agent", ApiAgent.value)
                     setup(c)
                     val code = c.responseCode
                     val stream = if (code in 200..299) c.inputStream else c.errorStream
