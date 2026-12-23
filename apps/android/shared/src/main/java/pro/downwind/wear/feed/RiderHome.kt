@@ -55,6 +55,8 @@ data class RiderSummary(
     val courseBests: Set<String> = emptySet(),
     /** Foils and boards per activity, most runs first (dwp #107). */
     val gear: List<GearScope> = emptyList(),
+    /** This rider's side of the versus page (dwp #108). */
+    val versus: VersusSide? = null,
 ) {
     companion object {
         private fun JsonObject.num(k: String): Double = (this[k] as? JsonPrimitive)?.doubleOrNull ?: 0.0
@@ -99,6 +101,7 @@ data class RiderSummary(
                 } ?: emptyList(),
                 courseBests = strings(o["course_bests"]).toSet(),
                 gear = GearScope.list(o["gear"]),
+                versus = VersusSide.from(o["versus"]),
             )
         }.getOrDefault(RiderSummary())
     }

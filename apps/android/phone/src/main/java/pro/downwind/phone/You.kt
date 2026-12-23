@@ -162,7 +162,7 @@ private fun Heading(text: String) = Text(text, fontSize = 13.sp, fontWeight = Fo
 fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> Unit, openCrews: () -> Unit,
               openCourse: (String) -> Unit, linkBrowser: (String) -> Unit = {},
               openRun: (String) -> Unit = {}, openCalendar: () -> Unit = {}, openAchievements: () -> Unit = {},
-              openEquipment: () -> Unit = {}) {
+              openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
@@ -209,6 +209,11 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                         modifier = Modifier.fillMaxWidth().clickable { openEquipment() }.padding(vertical = 4.dp),
                     )
                     Text("Your foils and boards: stats, and add, rename or retire gear.", color = Secondary, fontSize = 12.sp)
+                    Text(
+                        "Versus", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { openVersus() }.padding(vertical = 4.dp),
+                    )
+                    Text("You against another rider, as on downwind.pro/versus.", color = Secondary, fontSize = 12.sp)
                 }
             }
             item { CoursesPanel(openCourse) }

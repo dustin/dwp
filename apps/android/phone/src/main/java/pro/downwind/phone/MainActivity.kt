@@ -103,6 +103,10 @@ sealed interface Screen {
     data object Equipment : Screen
     data class GearItem(val name: String, val kind: pro.downwind.wear.feed.GearKind, val activity: String) : Screen
     data class GearList(val kind: pro.downwind.wear.feed.GearKind) : Screen
+    /** Rode together or compare ("rider/id" each), Compare with… for a run, and Versus from You (dwp #108). */
+    data class Compare(val runs: List<String>, val together: Boolean) : Screen
+    data class ComparePick(val runId: String) : Screen
+    data object Versus : Screen
     /** You → Link a browser (dwp #97). */
     data class LinkBrowser(val rider: String) : Screen
     /** A rider's live session and its map full screen (dwp #104). */
@@ -266,7 +270,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                             linkBrowser = { stack.add(Screen.LinkBrowser(it)) },
                             openRun = { stack.add(Screen.Run(it)) }, openCalendar = { stack.add(Screen.Calendar) },
                             openAchievements = { stack.add(Screen.Achievements) },
-                            openEquipment = { stack.add(Screen.Equipment) },
+                            openEquipment = { stack.add(Screen.Equipment) }, openVersus = { stack.add(Screen.Versus) },
                         )
                     }
                     is Screen.Detail -> Framed("Upload", back) {
@@ -293,7 +297,15 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     }
                     is Screen.LiveRunMap -> LiveRunMapScreen(top.rider, back)
                     is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider, top.session) }
-                    is Screen.Run -> Framed("Run", back) { RunPageScreen(top.id) { stack.add(Screen.RunMap(top.id)) } }
+                    is Screen.Run -> Framed("Run", back) {
+                        RunPageScreen(top.id, { stack.add(Screen.RunMap(top.id)) },
+                            openCompare = { r, t -> stack.add(Screen.Compare(r, t)) }, pickCompare = { stack.add(Screen.ComparePick(top.id)) })
+                    }
+                    is Screen.Compare -> Framed(if (top.together) "Rode together" else "Compare", back) { CompareScreen(top.runs, top.together) }
+                    is Screen.ComparePick -> Framed("Compare with…", back) {
+                        ComparePickScreen(top.runId) { r, t -> stack.removeAt(stack.lastIndex); stack.add(Screen.Compare(r, t)) }
+                    }
+                    Screen.Versus -> Framed("Versus", back) { VersusScreen { stack.add(Screen.Run(it)) } }
                     is Screen.RunMap -> RunMapScreen(top.id, back)
                     is Screen.Course -> Framed(top.name, back) { CourseScreen(top.name) { stack.add(Screen.Run(it)) } }
                     Screen.Calendar -> Framed("Calendar", back) { CalendarScreen { stack.add(Screen.Run(it)) } }
@@ -358,7 +370,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
                     linkBrowser = { open(Screen.LinkBrowser(it)) },
                     openRun = { open(Screen.Run(it)) }, openCalendar = { open(Screen.Calendar) },
                     openAchievements = { open(Screen.Achievements) },
-                    openEquipment = { open(Screen.Equipment) },
+                    openEquipment = { open(Screen.Equipment) }, openVersus = { open(Screen.Versus) },
                 )
             }
         }

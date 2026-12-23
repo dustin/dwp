@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
@@ -391,7 +392,11 @@ private fun rememberWind(run: RunSummary): List<WindReading> {
 
 /** A run's page: the map with a drag-to-scrub readout, at a glance, speed, zones, splits, conditions, who rode along. */
 @Composable
-fun RunPageScreen(id: String, fullMap: () -> Unit) {
+fun RunPageScreen(
+    id: String, fullMap: () -> Unit,
+    /** Rode together or compare (dwp #108): "rider/id" of each run, and whether on the time of day. */
+    openCompare: (List<String>, Boolean) -> Unit = { _, _ -> }, pickCompare: () -> Unit = {},
+) {
     val context = LocalContext.current
     val st by RiderRuns.ui.collectAsState()
     val run = st.runs.firstOrNull { it.id == id }
@@ -477,11 +482,19 @@ fun RunPageScreen(id: String, fullMap: () -> Unit) {
                     wind?.let { Fact(if (run.region == "Kihei") "Wind (Kīhei)" else "Wind", it) }
                     buoy?.let { Fact("Pauwela buoy", String.format(Locale.US, "%.1f ft %.0f s %s", it.heightFt, it.periodSec, Compass.name(it.direction.roundToInt()))) }
                 }
-                st.together[run.id]?.takeIf { it.isNotEmpty() }?.let { others ->
+                val riders by OtherRiders.riders.collectAsState()
+                st.together[run.id]?.filter { o -> riders.firstOrNull { it.rider == o.rider }?.together ?: true }
+                    ?.takeIf { it.isNotEmpty() }?.let { others ->
                     SectionHeading("Rode with you")
                     others.forEach { o ->
-                        Fact(o.rider.replaceFirstChar { it.uppercase() }, o.overlapSec?.let { "together ${RunText.duration(it)}" } ?: "")
+                        Box(Modifier.fillMaxWidth().clickable { openCompare(listOf("${st.rider}/${run.id}", "${o.rider}/${o.runId}"), true) }) {
+                            Fact("${o.rider.replaceFirstChar { it.uppercase() }} ›", o.overlapSec?.let { "together ${RunText.duration(it)}" } ?: "")
+                        }
                     }
+                }
+                if (run.hasTrack) {
+                    Text("⇄ Compare with…", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp,
+                        modifier = Modifier.padding(top = 8.dp).clickable { pickCompare() }.padding(vertical = 4.dp))
                 }
             }
         }
