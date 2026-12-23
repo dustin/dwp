@@ -62,6 +62,28 @@ final class SharedCasesTests: XCTestCase {
         }
     }
 
+    func testLandDistance() throws {
+        let doc = try testcase("land-distance.json")
+        let rule = try XCTUnwrap(doc["rule"] as? [String: Double])
+        XCTAssertEqual(rule["kx_m_per_deg"], Land.kx)
+        XCTAssertEqual(rule["ky_m_per_deg"], Land.ky)
+        let tol = rule["tolerance_m"]!
+        let land = Land(rings: try XCTUnwrap(doc["rings"] as? [[[Double]]]))
+        let cases = try XCTUnwrap(doc["cases"] as? [[String: Any]])
+        XCTAssertFalse(cases.isEmpty)
+        for c in cases {
+            let name = c["name"] as! String
+            let e = c["expect"] as! [String: Any]
+            let got = try XCTUnwrap(land.nearest(lat: c["lat"] as! Double, lon: c["lon"] as! Double), name)
+            XCTAssertEqual(got.meters, (e["meters"] as! NSNumber).doubleValue, accuracy: tol, name)
+            if let b = e["bearing"] as? NSNumber {
+                XCTAssertEqual(try XCTUnwrap(got.bearing, name), b.doubleValue, accuracy: 0.1, name)
+            } else {
+                XCTAssertNil(got.bearing, name)
+            }
+        }
+    }
+
     func testBeachLand() throws {
         let doc = try testcase("beach-land.json")
         XCTAssertEqual((doc["rule"] as? [String: Double])?["shore_m"], BeachLand.shore)

@@ -39,7 +39,10 @@ enum class Field(val label: String, val short: String) {
     @SerialName("onFoil") ON_FOIL("On foil", "ON FOIL"),
     @SerialName("paddleUps") PADDLE_UPS("Paddle ups", "PADDLE UPS"),
     @SerialName("pace") PACE("Pace", "PACE"),
-    @SerialName("avgSpeed") AVG_SPEED("Avg speed", "AVG SPEED");
+    @SerialName("avgSpeed") AVG_SPEED("Avg speed", "AVG SPEED"),
+    /** The nearest coast of any island and the nearest beach, from the device's own last fix (Whereabouts, #119). */
+    @SerialName("land") LAND("Land", "LAND"),
+    @SerialName("beach") BEACH("Beach", "BEACH");
 
     val isSpeed: Boolean get() = this == SPEED || this == MAX_SPEED5 || this == BEST_SPEED || this == AVG_SPEED
     /** Takes a distance unit (pace is per one of it). */
@@ -60,6 +63,8 @@ enum class Field(val label: String, val short: String) {
     }
     /** Needs riders nearby (Nearby) while on screen. */
     val nearby: Boolean get() = this == NEAR || this == RIDER
+    /** Where the rider is relative to the shore (Land, Beach): their arrows want the compass. */
+    val place: Boolean get() = this == LAND || this == BEACH
 }
 
 @Serializable
@@ -190,6 +195,8 @@ data class RunNow(
     /** Meters on foil and paddle ups so far (FoilIslands); null when not counted. */
     val onFoilMeters: Double? = null,
     val paddleUps: Int? = null,
+    /** The nearest coast and beach from the last fix (Land, Beach); null before a fix. */
+    val whereabouts: Whereabouts? = null,
 ) {
     /** The run's average speed (m/s): distance over time, null before there's any of either. */
     val average: Double? get() = (now - started).takeIf { it >= 1 && meters > 0 }?.let { meters / it }
@@ -298,6 +305,37 @@ fun Slot.shown(n: RunNow): FieldShown {
                     note = "${r.rider.replaceFirstChar { it.uppercase() }} · ${RunText.age(r.age)}", rider = r.rider)
             }
         }
+        Field.LAND -> {
+            val w = n.whereabouts
+            val at = n.lastFixAt
+            val l = w?.land
+            val b = l?.bearing
+            when {
+                w == null || at == null -> FieldShown("--", dim = true, note = "No GPS fix")
+                l == null -> FieldShown("--", dim = true, note = "Loading…")
+                b == null -> FieldShown("0", "m", dim = n.now - at > 30, note = "On land")
+                else -> {
+                    val (v, u) = Geo.distance(l.meters)
+                    FieldShown(v, u, dim = n.now - at > 30, arrow = Radar.turn(b, n.heading), note = RunText.degrees(b))
+                }
+            }
+        }
+        Field.BEACH -> {
+            val w = n.whereabouts
+            val at = n.lastFixAt
+            val name = w?.beach
+            val m = w?.beachMeters
+            val b = w?.beachBearing
+            when {
+                w == null || at == null -> FieldShown("--", dim = true, note = "No GPS fix")
+                name == null || m == null || b == null -> FieldShown("--", dim = true, note = "No beaches")
+                else -> {
+                    val (v, u) = Geo.distance(m)
+                    FieldShown(v, u, dim = n.now - at > 30, arrow = Radar.turn(b, n.heading), note = RunText.degrees(b),
+                        label = name.uppercase())
+                }
+            }
+        }
         Field.RIDER -> {
             val who = rider?.lowercase().orEmpty()
             val r = Radar.riders(n.nearby).firstOrNull { it.rider.lowercase() == who }
@@ -330,6 +368,9 @@ private fun wind(w: WindAt?): FieldShown {
 }
 
 object RunText {
+    /** "035°": a bearing as three digits, 360 shown as 000. */
+    fun degrees(b: Double): String = String.format(Locale.US, "%03d°", b.roundToInt() % 360)
+
     /** 1:02:03, or 12:03 under an hour. */
     fun clock(s: Double): String {
         val t = maxOf(0, s.toInt())

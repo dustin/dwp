@@ -19,6 +19,9 @@ from nearest_land import wkb_parts  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, '..', 'coastline.parquet')
 OUT = os.path.join(HERE, '..', '..', 'web', 'lib', 'data', 'islands.json')
+# The same file bundled in the apps for the run screen's Land field (#119);
+# the Android apps read it from there too.
+APPS = os.path.join(HERE, '..', '..', 'apps', 'apple', 'DwpFeed', 'Sources', 'DwpFeed', 'Resources', 'islands.json')
 HAWAII = (-160.6, 18.7, -154.6, 22.4)  # W, S, E, N, as in db/update-coastline
 TOLERANCE = 0.0003  # degrees, about 30 m
 MIN_SQMI = 1  # skip islets and ponds
@@ -81,6 +84,7 @@ for line in out.splitlines():
     })
     print(f'{isle}: {len(ring)} -> {len(simple)} points')
 
-with open(OUT, 'w') as f:
-    json.dump({'type': 'FeatureCollection', 'features': features}, f, separators=(',', ':'))
-print(f'wrote {OUT} ({os.path.getsize(OUT)} bytes)')
+for dest in (OUT, APPS):
+    with open(dest, 'w') as f:
+        json.dump({'type': 'FeatureCollection', 'features': features}, f, separators=(',', ':'))
+    print(f'wrote {dest} ({os.path.getsize(dest)} bytes)')

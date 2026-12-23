@@ -101,7 +101,8 @@ private struct Cell: View {
         let color: Color = f.warn ? .yellow
             : slot.field.isSpeed ? .green
             : slot.field == .heartRate ? (zoneColors ? f.zone.map(HRZone.color) ?? .red : .red)
-            : slot.field.nearby ? f.rider.map(RiderColor.of) ?? .mint : .white
+            : slot.field.nearby ? f.rider.map(RiderColor.of) ?? .mint
+            : slot.field.place ? .cyan : .white
         GeometryReader { g in
             // Without its unit a number has more width: let it grow.
             let fs = max(14, min(units ? size : size * 1.15, (g.size.height - (boxed ? 24 : 16)) * 0.95))
@@ -150,6 +151,8 @@ extension RunNow {
         n.nearbyAt = date
         n.onFoilMeters = 10_660  // 86%
         n.paddleUps = 3
+        // Off Kanaha: the editor's preview of Land and Beach.
+        n.whereabouts = Whereabouts(lat: 20.912, lon: -156.43, land: Land.bundled(), beaches: Beach.all)
         n.nearby = [OutRow(rider: "walter", session: "a", meters: 420, bearing: 340, age: 12),
                     OutRow(rider: "apphia", session: "b", meters: 780, bearing: 250, age: 130),
                     OutRow(rider: "swift-honu", session: "c", meters: 2300, bearing: 300, age: 8)]

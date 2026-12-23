@@ -169,9 +169,10 @@ struct PhoneRunView: View {
             .padding(.vertical, 12)
         }
         .preferredColorScheme(.dark)
-        .onAppear { nearby.show(wantsNearby) }
-        .onDisappear { nearby.show(false) }
+        .onAppear { nearby.show(wantsNearby); nearby.point(wantsCompass) }
+        .onDisappear { nearby.show(false); nearby.point(false) }
         .onChange(of: wantsNearby) { _, w in nearby.show(w) }
+        .onChange(of: wantsCompass) { _, w in nearby.point(w) }
         .liveSheet(isPresented: $outNow)
         .sheet(isPresented: $messaging) {
             QuickMessagesView(messages: quick.list, windFrom: windFrom).environmentObject(live).padding()
@@ -186,6 +187,15 @@ struct PhoneRunView: View {
         guard phase == .active, !outNow, !messaging, ps.indices.contains(page) else { return false }
         let p = ps[page]
         return p.layout == .radar || p.slots.contains { $0.field.nearby }
+    }
+
+    /// The page on screen has a Land or Beach field, screen awake: their
+    /// arrows turn with the compass when standing still.
+    private var wantsCompass: Bool {
+        let ps = pages
+        guard phase == .active, !outNow, !messaging, ps.indices.contains(page) else { return false }
+        let p = ps[page]
+        return p.slots.contains { $0.field.place }
     }
 
     private var windFrom: Int? { recorder.record?.header.spot.flatMap { store.feeds[$0]?.lead?.dir } }
@@ -227,6 +237,9 @@ struct PhoneRunView: View {
                       accuracy: recorder.lastFix?.acc)
             .with(nearby: nearby, now: date)
         n.eta = Eta.of(recorder.record?.fixes ?? [], dest: h?.destination)
+        if let f = recorder.lastFix {
+            n.whereabouts = Whereabouts(lat: f.lat, lon: f.lon, land: Land.bundled(), beaches: Beach.all)
+        }
         n.onFoilMeters = st.foil.meters
         n.paddleUps = st.foil.paddleUps
         return n

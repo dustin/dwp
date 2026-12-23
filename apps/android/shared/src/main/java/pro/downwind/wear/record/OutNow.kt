@@ -28,6 +28,8 @@ import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import pro.downwind.wear.AppApi
 import pro.downwind.wear.feed.Beach
+import pro.downwind.wear.feed.Land
+import pro.downwind.wear.feed.Whereabouts
 import pro.downwind.wear.feed.Destination
 import pro.downwind.wear.feed.DestinationOverride
 import pro.downwind.wear.feed.DestinationOverrides
@@ -80,6 +82,22 @@ object OutNow {
     val beaches: List<Beach> by lazy {
         runCatching { ctx.assets.open("beaches.json").bufferedReader().use { Beach.decode(it.readText()) } }.getOrDefault(emptyList())
     }
+
+    @Volatile private var land: Land? = null
+    private var landRead = false
+
+    /** The bundled island outlines (Land field, #119) once read; the first call starts reading them off the main thread. */
+    @Synchronized
+    fun land(): Land? {
+        if (!landRead && ::ctx.isInitialized) {
+            landRead = true
+            scope.launch { land = runCatching { ctx.assets.open("islands.json").bufferedReader().use { Land.decode(it.readText()) } }.getOrNull() }
+        }
+        return land
+    }
+
+    /** The Land and Beach fields' values at a fix. */
+    fun whereabouts(lat: Double, lon: Double): Whereabouts = Whereabouts.of(lat, lon, land(), beaches)
 
     fun init(context: Context, trails: Boolean = false) {
         ctx = context.applicationContext

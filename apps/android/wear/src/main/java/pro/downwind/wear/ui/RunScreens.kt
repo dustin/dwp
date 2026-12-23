@@ -326,6 +326,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
         onFoilMeters = rec.onFoilMeters, paddleUps = rec.paddleUps,
         nearby = near.let { Nearby.rows(now, me) }, escorts = near.let { Nearby.escortRows(now) }, heading = Nearby.up(now), nearbyAt = near.at, nearbyFailing = near.failing,
+        whereabouts = rec.lastFix?.let { OutNow.whereabouts(it.lat, it.lon) },
     )
     // Only while the page on screen has the radar or a Near field, with the screen on, is anyone asked about riders nearby.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -333,7 +334,11 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     val wants = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 &&
         pages.getOrNull(pager.currentPage - 1)?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field.nearby } } == true
     LaunchedEffect(wants) { Nearby.show(wants) }
-    DisposableEffect(Unit) { onDispose { Nearby.show(false) } }
+    // A Land or Beach field on screen: the compass turns their arrows when standing still (#119).
+    val pointing = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 &&
+        pages.getOrNull(pager.currentPage - 1)?.slots?.any { it.field.place } == true
+    LaunchedEffect(pointing) { Nearby.point(pointing) }
+    DisposableEffect(Unit) { onDispose { Nearby.show(false); Nearby.point(false) } }
     val f = rec.lastFix
     val top = rec.problem ?: live.refused?.let { "Live off: $it" } ?: live.failing?.let { "Live: $it" }
         ?: if (f == null) "No GPS yet (${rec.updates} updates)" else if (now - f.t > 5) "GPS lost ${(now - f.t).toInt()}s" else null
@@ -449,6 +454,7 @@ private fun fieldColor(slot: Slot, f: FieldShown): Color = when {
     slot.field.isSpeed -> LiveColor
     slot.field == Field.HEART_RATE -> BadColor
     slot.field.nearby -> f.rider?.let(::riderColor) ?: NearColor
+    slot.field.place -> PlaceColor
     else -> Color.White
 }
 
@@ -558,6 +564,7 @@ private fun FieldArrow(turn: Double, color: Color, size: androidx.compose.ui.uni
 }
 
 private val NearColor = Color(0xFF63E6BE)
+private val PlaceColor = Color(0xFF5AC8FA)
 
 /** Hold the ring for 2 s to stop; letting go early keeps recording. */
 @Composable

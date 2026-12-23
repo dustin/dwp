@@ -51,3 +51,17 @@ for (const c of od.cases) {
   assert.deepEqual(dest.seen(c.session, points, c.overrides, od.now), c.expect, c.name);
 }
 console.log(`ok: ${od.cases.length} destination-override cases`);
+
+// Meters to land (#119): the live map's landDistance (land-distance.js); the apps' Land does
+// the same and adds the bearing. The apps bundle the site's outlines.
+const { landDistance } = await component('land-distance.js');
+const land = JSON.parse(fs.readFileSync(path.join(CASES, 'land-distance.json'), 'utf8'));
+for (const c of land.cases) {
+  const got = landDistance({lat: c.lat, lon: c.lon}, land.rings);
+  assert(Math.abs(got - c.expect.meters) <= land.rule.tolerance_m, `${c.name}: ${got} != ${c.expect.meters}`);
+}
+const ROOT = path.join(CASES, '..');
+assert(fs.readFileSync(path.join(ROOT, 'web/lib/data/islands.json')).equals(
+  fs.readFileSync(path.join(ROOT, 'apps/apple/DwpFeed/Sources/DwpFeed/Resources/islands.json'))),
+  'apps islands.json differs from the site\'s: rerun db/islands/islands-geojson.py');
+console.log(`ok: ${land.cases.length} land-distance cases`);

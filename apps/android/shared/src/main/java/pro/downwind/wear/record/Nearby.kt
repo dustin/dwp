@@ -77,12 +77,8 @@ object Nearby {
         showing = on
         loop?.cancel()
         loop = null
-        val sm = ctx?.getSystemService(SensorManager::class.java)
-        if (!on) {
-            runCatching { sm?.unregisterListener(compass) }
-            return
-        }
-        sm?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { sm.registerListener(compass, it, SensorManager.SENSOR_DELAY_UI) }
+        steer()
+        if (!on) return
         if (viaLive()) LiveSender.nudge() // ask now, not at the next tick
         loop = scope.launch {
             while (isActive) {
@@ -90,6 +86,26 @@ object Nearby {
                 delay(15_000)
             }
         }
+    }
+
+    private var pointing = false
+    private var steering = false
+
+    /** Whether a Land or Beach field is on screen with the screen on: their arrows want the compass too when standing still, but nothing asks about riders for them (#119). */
+    @Synchronized
+    fun point(on: Boolean) {
+        if (on == pointing) return
+        pointing = on
+        steer()
+    }
+
+    private fun steer() {
+        val want = showing || pointing
+        if (want == steering) return
+        steering = want
+        val sm = ctx?.getSystemService(SensorManager::class.java)
+        if (!want) runCatching { sm?.unregisterListener(compass) }
+        else sm?.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)?.let { sm.registerListener(compass, it, SensorManager.SENSOR_DELAY_UI) }
     }
 
     /** The run sends live, so its batches can carry the question. */

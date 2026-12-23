@@ -58,7 +58,7 @@ final class Nearby: NSObject, ObservableObject {
     func show(_ on: Bool) {
         guard on != showing else { return }
         showing = on
-        if on, CLLocationManager.headingAvailable() { compass.startUpdatingHeading() } else { compass.stopUpdatingHeading() }
+        steer()
         loop?.cancel()
         loop = nil
         guard on else { return }
@@ -71,6 +71,21 @@ final class Nearby: NSObject, ObservableObject {
                 try? await Task.sleep(for: Self.every)
             }
         }
+    }
+
+    private var pointing = false
+
+    /// Whether a Land or Beach field is on screen with the screen awake:
+    /// their arrows want the compass too when standing still, but nothing
+    /// asks about riders for them (#119).
+    func point(_ on: Bool) {
+        guard on != pointing else { return }
+        pointing = on
+        steer()
+    }
+
+    private func steer() {
+        if showing || pointing, CLLocationManager.headingAvailable() { compass.startUpdatingHeading() } else { compass.stopUpdatingHeading() }
     }
 
     /// The run sends live, so its batches can carry the question.

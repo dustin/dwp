@@ -104,6 +104,26 @@ class SharedCasesTest {
     }
 
     @Test
+    fun landDistance() {
+        val doc = testcase("land-distance.json")
+        val rule = doc["rule"]!!.jsonObject
+        assertEquals(Land.KX, rule["kx_m_per_deg"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(Land.KY, rule["ky_m_per_deg"]!!.jsonPrimitive.double, 0.0)
+        val tol = rule["tolerance_m"]!!.jsonPrimitive.double
+        val land = Land(doc["rings"]!!.jsonArray.map { r -> r.jsonArray.map { p -> p.jsonArray.map { it.jsonPrimitive.double } } })
+        val cases = doc["cases"]!!.jsonArray.map { it.jsonObject }
+        assert(cases.isNotEmpty())
+        for (c in cases) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val e = c["expect"]!!.jsonObject
+            val got = land.nearest(c["lat"]!!.jsonPrimitive.double, c["lon"]!!.jsonPrimitive.double)!!
+            assertEquals(name, e["meters"]!!.jsonPrimitive.double, got.meters, tol)
+            val b = e["bearing"]!!.jsonPrimitive.doubleOrNull
+            if (b == null) assertNull(name, got.bearing) else assertEquals(name, b, got.bearing!!, 0.1)
+        }
+    }
+
+    @Test
     fun runFilters() {
         val doc = testcase("run-filters.json")
         val runs = RunList.fromCsv(doc["runs_csv"]!!.jsonPrimitive.content)

@@ -95,6 +95,7 @@ import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SpotFeed
 import pro.downwind.wear.feed.shown
 import pro.downwind.wear.record.LiveSender
+import pro.downwind.wear.record.Nearby
 import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.Recorder
 import pro.downwind.wear.record.RunPrefs
@@ -291,8 +292,14 @@ private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot,
         sharing = (h?.live ?: false) && live.refused == null, liveSentAt = live.sentAt,
         lastFixAt = rec.lastFix?.t, accuracy = rec.lastFix?.acc,
         onFoilMeters = rec.onFoilMeters, paddleUps = rec.paddleUps,
+        // The run's GPS course while moving, for the Land and Beach arrows; north up when still.
+        heading = Nearby.up(now),
+        whereabouts = rec.lastFix?.let { OutNow.whereabouts(it.lat, it.lon) },
     )
 }
+
+/** Land and Beach fields (#119). */
+private val PlaceColor = Color(0xFF5AC8FA)
 
 /** While recording, full screen: status, the pages, Out now and Stop. */
 @Composable
@@ -474,6 +481,7 @@ private fun PhoneCell(slot: Slot, n: RunNow, max: TextUnit, modifier: Modifier, 
         f.warn -> OldColor
         slot.field.isSpeed -> LiveColor
         f.rider != null -> RiderColor.of(f.rider!!)
+        slot.field.place -> PlaceColor
         else -> Color.White
     }
     BoxWithConstraints(
@@ -607,6 +615,8 @@ private fun sample(): RunNow {
         meters = 12_400.0, windTop = WindAt("Kīhei", 21.0, 345, 120.0), windEnd = WindAt("Wailea", 16.0, 5, 300.0),
         eta = pro.downwind.wear.feed.Eta("Wailea", 3_200.0, 19.2, 10), sharing = true, liveSentAt = now - 4, lastFixAt = now,
         accuracy = 4.0, onFoilMeters = 10_660.0, paddleUps = 3,
+        // Off Kanaha, for the Land and Beach fields.
+        whereabouts = OutNow.whereabouts(20.912, -156.43),
     )
 }
 
@@ -873,6 +883,7 @@ private fun MiniSmall(slot: Slot, n: RunNow, modifier: Modifier, labelBelow: Boo
         f.warn -> OldColor
         slot.field.isSpeed -> LiveColor
         f.rider != null -> RiderColor.of(f.rider!!)
+        slot.field.place -> PlaceColor
         slot.field == Field.HEART_RATE -> BadColor
         else -> Color.White
     }
@@ -903,6 +914,7 @@ private fun MiniCell(slot: Slot, n: RunNow, size: TextUnit, modifier: Modifier, 
         f.warn -> OldColor
         slot.field.isSpeed -> LiveColor
         f.rider != null -> RiderColor.of(f.rider!!)
+        slot.field.place -> PlaceColor
         slot.field == Field.HEART_RATE -> BadColor
         else -> Color.White
     }

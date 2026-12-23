@@ -144,9 +144,10 @@ struct RunView: View {
                 LandAskView(beach: beach, locked: locked)
             }
         }
-        .onAppear { nearby.show(wantsNearby) }
-        .onDisappear { nearby.show(false) }
+        .onAppear { nearby.show(wantsNearby); nearby.point(wantsCompass) }
+        .onDisappear { nearby.show(false); nearby.point(false) }
         .onChange(of: wantsNearby) { _, w in nearby.show(w) }
+        .onChange(of: wantsCompass) { _, w in nearby.point(w) }
     }
 
     /// Where the wind is from (the spot's station), for the downwind pick.
@@ -167,6 +168,15 @@ struct RunView: View {
         guard phase == .active, !dimmed, ps.indices.contains(page) else { return false }
         let p = ps[page]
         return p.layout == .radar || p.slots.contains { $0.field.nearby }
+    }
+
+    /// The page on screen has a Land or Beach field, screen awake: their
+    /// arrows turn with the compass when standing still.
+    private var wantsCompass: Bool {
+        let ps = pages
+        guard phase == .active, !dimmed, ps.indices.contains(page) else { return false }
+        let p = ps[page]
+        return p.slots.contains { $0.field.place }
     }
 
     /// Always on the top line, whatever the pages hold: no fix, or a stale one.
@@ -198,6 +208,9 @@ struct RunView: View {
         n.onFoilMeters = st.foil.meters
         n.paddleUps = st.foil.paddleUps
         n.eta = Eta.of(recorder.record?.fixes ?? [], dest: h?.destination)
+        if let f = recorder.lastFix {
+            n.whereabouts = Whereabouts(lat: f.lat, lon: f.lon, land: Land.bundled(), beaches: Beach.all)
+        }
         return n
     }
 }

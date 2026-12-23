@@ -24,6 +24,10 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     /// db/run-stats.sql counts them, RunStats.foil), its average pace and
     /// average speed (distance over time, #102).
     case onFoil, paddleUps, pace, avgSpeed
+    /// The nearest coast of any island and the nearest beach in the beaches
+    /// list, from the device's own last fix (Whereabouts, #119): arrow,
+    /// distance, bearing in degrees.
+    case land, beach
 
     public var id: String { rawValue }
 
@@ -72,6 +76,8 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .paddleUps: return "Paddle ups"
         case .pace: return "Pace"
         case .avgSpeed: return "Avg speed"
+        case .land: return "Land"
+        case .beach: return "Beach"
         }
     }
 
@@ -95,6 +101,8 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .paddleUps: return "PADDLE UPS"
         case .pace: return "PACE"
         case .avgSpeed: return "AVG SPEED"
+        case .land: return "LAND"
+        case .beach: return "BEACH"
         }
     }
 
@@ -103,6 +111,8 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     public var isDistance: Bool { self == .distance || self == .pace }
     /// Needs riders nearby (Nearby) while on screen.
     public var nearby: Bool { self == .near || self == .rider }
+    /// Where the rider is relative to the shore (Land, Beach).
+    public var place: Bool { self == .land || self == .beach }
 }
 
 public enum SpeedUnit: String, Codable, CaseIterable, Identifiable, Sendable {
@@ -340,6 +350,9 @@ public struct RunNow: Sendable {
     /// Escorts nearby (#68), nearest first: on the radar, not in the Near field.
     public var escorts: [EscortRow] = []
     public var heading: Double?
+    /// The nearest coast and beach from the last fix (Land, Beach fields);
+    /// nil before a fix.
+    public var whereabouts: Whereabouts?
     /// When riders nearby last came in, and whether the last try failed.
     public var nearbyAt: Date?
     public var nearbyFailing = false
@@ -481,6 +494,21 @@ extension Slot {
                                note: "\(r.rider.capitalized) · \(Self.age(r.age))")
             f.rider = r.rider
             return f
+        case .land:
+            guard let w = n.whereabouts, let at = n.lastFixAt else { return FieldShown("--", "", dim: true, note: "No GPS fix") }
+            guard let l = w.land else { return FieldShown("--", "", dim: true, note: "Loading…") }
+            let old = n.now.timeIntervalSince(at) > 30
+            guard let b = l.bearing else { return FieldShown("0", "m", dim: old, note: "On land") }
+            let (v, u) = Geo.distance(l.meters)
+            return FieldShown(v, u, dim: old, arrow: Radar.turn(b, heading: n.heading), note: Self.degrees(b))
+        case .beach:
+            guard let w = n.whereabouts, let at = n.lastFixAt else { return FieldShown("--", "", dim: true, note: "No GPS fix") }
+            guard let name = w.beach, let m = w.beachMeters, let b = w.beachBearing else {
+                return FieldShown("--", "", dim: true, note: "No beaches")
+            }
+            let (v, u) = Geo.distance(m)
+            return FieldShown(v, u, dim: n.now.timeIntervalSince(at) > 30, arrow: Radar.turn(b, heading: n.heading),
+                              note: Self.degrees(b), label: name.uppercased())
         case .rider:
             let who = (rider ?? "").lowercased()
             guard !who.isEmpty else { return FieldShown("--", "", dim: true, note: "Pick a rider") }
@@ -517,6 +545,11 @@ extension Slot {
         let t = max(0, Int(s))
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60)
             : String(format: "%d:%02d", t / 60, t % 60)
+    }
+
+    /// "035°": a bearing as three digits, 360 shown as 000.
+    static func degrees(_ b: Double) -> String {
+        String(format: "%03d°", Int(b.rounded()) % 360)
     }
 
     static func age(_ s: TimeInterval) -> String {

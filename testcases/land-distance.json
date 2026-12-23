@@ -1,0 +1,79 @@
+{
+ "rule": {
+  "kx_m_per_deg": 111320,
+  "ky_m_per_deg": 110540,
+  "tolerance_m": 0.5
+ },
+ "about": "Meters to the nearest coast of any island ring ([lon, lat], closed) and the bearing (degrees from north) to that nearest coast point; 0 and no bearing on land. Planar around the point, as web live-map.js landDistance.",
+ "rings": [
+  [
+   [-156.46, 20.79],
+   [-156.44, 20.79],
+   [-156.44, 20.81],
+   [-156.46, 20.81],
+   [-156.46, 20.79]
+  ],
+  [
+   [-156.3, 20.7],
+   [-156.28, 20.7],
+   [-156.29, 20.72],
+   [-156.3, 20.7]
+  ]
+ ],
+ "cases": [
+  {
+   "name": "1 km east of the square",
+   "lat": 20.8,
+   "lon": -156.43,
+   "expect": {
+    "meters": 1040.6,
+    "bearing": 270
+   }
+  },
+  {
+   "name": "off the square's north-west corner",
+   "lat": 20.815,
+   "lon": -156.465,
+   "expect": {
+    "meters": 759.1,
+    "bearing": 136.7
+   }
+  },
+  {
+   "name": "south of the square",
+   "lat": 20.78,
+   "lon": -156.45,
+   "expect": {
+    "meters": 1105.4,
+    "bearing": 0
+   }
+  },
+  {
+   "name": "inside the square: on land",
+   "lat": 20.8,
+   "lon": -156.45,
+   "expect": {
+    "meters": 0,
+    "bearing": null
+   }
+  },
+  {
+   "name": "inside the triangle: on land",
+   "lat": 20.705,
+   "lon": -156.29,
+   "expect": {
+    "meters": 0,
+    "bearing": null
+   }
+  },
+  {
+   "name": "nearer the triangle",
+   "lat": 20.71,
+   "lon": -156.32,
+   "expect": {
+    "meters": 2355,
+    "bearing": 115.2
+   }
+  }
+ ]
+}
