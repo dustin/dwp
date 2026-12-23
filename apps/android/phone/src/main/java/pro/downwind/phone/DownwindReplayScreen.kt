@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -144,8 +143,9 @@ fun DownwindReplayScreen(spot: Spot) {
     val v = DownwindReplay.view(spot)
     val aspect = ((v.east - v.west) * cos((v.south + v.north) / 2 * PI / 180) / (v.north - v.south)).toFloat()
     BoxWithConstraints {
-        // Room under the replay for its controls (about 230 dp), so all of it fits on screen.
-        val mapH: Dp = maxOf(200.dp, maxHeight - 32.dp - 230.dp)
+        // The heat map all on screen; the replay with room under it for the time bar (about 100 dp).
+        val heatW: Dp = minOf(maxWidth - 32.dp, maxOf(200.dp, maxHeight - 32.dp) * aspect)
+        val mapH: Dp = maxOf(200.dp, maxHeight - 32.dp - 100.dp)
         val mapW: Dp = minOf(maxWidth - 32.dp, mapH * aspect)
         Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Heat map", fontSize = 17.sp, fontWeight = FontWeight.Bold)
@@ -153,7 +153,7 @@ fun DownwindReplayScreen(spot: Spot) {
                 Text(if (loading) "Loading…" else "No heat map yet.", color = Secondary, modifier = Modifier.padding(vertical = 40.dp))
             } else {
                 Text("Every rider's runs: the brighter a spot, the more runs passed through it.", fontSize = 13.sp, color = Secondary)
-                Canvas(Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(10.dp))) {
+                Canvas(Modifier.align(Alignment.CenterHorizontally).width(heatW).height(heatW / aspect).clip(RoundedCornerShape(10.dp))) {
                     drawBase(v, land)
                     val kx = size.width / (v.east - v.west)
                     val ky = size.height / (v.north - v.south)

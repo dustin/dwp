@@ -56,6 +56,9 @@ struct DownwindReplayView: View {
                     heatMap
                         .aspectRatio(aspect, contentMode: .fit)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
+                        // All of it on screen at once.
+                        .frame(maxHeight: max(200, visibleHeight - 16))
+                        .frame(maxWidth: .infinity)
                 }
                 Text("Every run at once").font(.headline).padding(.top, 8)
                 if runs.isEmpty {
@@ -70,8 +73,8 @@ struct DownwindReplayView: View {
                             map(t, median: median, riders: riders)
                                 .aspectRatio(aspect, contentMode: .fit)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
-                                // Room under it for the controls (about 210 pt), so all of it fits on screen.
-                                .frame(maxHeight: max(200, visible.upperBound - visible.lowerBound - 210))
+                                // Room under it for the time bar (about 90 pt), so the two fit on screen together.
+                                .frame(maxHeight: max(200, visibleHeight - 90))
                                 .frame(maxWidth: .infinity)
                                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { f in
                                     autoStart(f, median: median, longest: longest)
@@ -109,10 +112,10 @@ struct DownwindReplayView: View {
             }
             .padding()
         }
-        // Under the nav and tab bars doesn't count: inset by the safe area, if the scroll view reaches under them.
+        // The scroll view's frame is already between the nav and tab bars.
         .onGeometryChange(for: ClosedRange<CGFloat>.self) { g in
             let f = g.frame(in: .global)
-            return (f.minY + g.safeAreaInsets.top)...max(f.minY + g.safeAreaInsets.top, f.maxY - g.safeAreaInsets.bottom)
+            return f.minY...f.maxY
         } action: { visible = $0 }
         .navigationTitle("Where people ride")
         .navigationBarTitleDisplayMode(.inline)
@@ -132,6 +135,8 @@ struct DownwindReplayView: View {
             }
         }
     }
+
+    private var visibleHeight: CGFloat { visible.upperBound - visible.lowerBound }
 
     // MARK: The clock
 
