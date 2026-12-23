@@ -40,14 +40,14 @@ let
   ++ lib.optionals (cfg.ollama != null) [ "--ollama" cfg.ollama ]
   ++ lib.optionals (cfg.exportUpload != null) [ "--export-upload" cfg.exportUpload "--export-link" cfg.exportLink ]
   ++ lib.concatMap (room: [ "--room" room ]) (lib.optional (cfg.room != null) cfg.room ++ cfg.rooms);
-  # The bot's publishes ask publishd on the same broker it reads weather
-  # from (on macOS a launchd agent may only reach it by a Tailscale name).
   # The importer service (bot/dwp-importer, dwp #150): imports apart from the bot.
   importerCommand = [
     "${cfg.package}/bin/dwp-bot-env"
     "${root}/bot/dwp-importer"
     "--workers" (toString cfg.importer.workers)
   ];
+  # The bot's publishes ask publishd on the same broker it reads weather
+  # from (on macOS a launchd agent may only reach it by a Tailscale name).
   publishEnv = lib.optionalAttrs (cfg.mqtt != "") { DWP_MQTT = cfg.mqtt; }
     // lib.optionalAttrs (cfg.rcloneConfig != null) { RCLONE_CONFIG = cfg.rcloneConfig; }
     // lib.optionalAttrs (cfg.originals != null) { DWP_ORIGINALS = cfg.originals; }
