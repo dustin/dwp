@@ -56,7 +56,8 @@ CREATE TABLE riders(
   compare BOOLEAN,
   together BOOLEAN,
   matrix VARCHAR, -- their Matrix user id (@dustin:sallings.org): the bot imports their GPX files as this rider
-  max_hr INTEGER -- their max heart rate for heart rate zones (bot !maxhr); null = worked out from their runs (db/dwp_publish.py riders_sql)
+  max_hr INTEGER, -- their max heart rate for heart rate zones (bot !maxhr); null = worked out from their runs (db/dwp_publish.py riders_sql)
+  track_source VARCHAR -- 'watch' or 'phone': whose positions win when a run is recorded on both (dwp #149, bot/track_merge.py); null = watch
 );
 
 -- What riders do on the water (dwp #92/#98), published as

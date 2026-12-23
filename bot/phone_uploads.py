@@ -23,6 +23,13 @@ is recorded in the database's app_uploads; when the bot starts it imports
 again every kept upload the database has no record of and no run for
 (find_lost).
 
+A rider can record a run on a watch and a phone at once (dwp #149): each
+device sends its copy, and whichever comes second finds the first's run
+(same rider, overlapping times, as import.sql matches a re-import) and is
+merged with it (track_merge.py) before add-run, so the run is replaced by
+one made of both. Every copy's import is recorded against the run it's
+now part of.
+
 Needs DWP_API_TOKEN_FILE for the GPX fetch, like app_people.py.
 """
 
@@ -32,9 +39,11 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 from app_people import API, Trouble
 import originals
+import track_merge
 from common import DWP_DB_DIR, achievements, escape, latest, log, query, run, runs, sql_str, summary, tail
 from importing import SYNC_LOCK, add_run_cmd, foil_lookup_failed, publish_timed, unspecified
 from run_edits import gear_sql, resolve_gear
@@ -78,7 +87,8 @@ def _record_sql(rows):
     """SQL recording imports in app_uploads: rows of (upload, rider, dwid or None)."""
     vals = ", ".join(f"({sql_str(u)}, {sql_str(r)}, {sql_str(d) + '::uuid' if d else 'null'}, now())"
                      for u, r, d in rows)
-    return f"insert or ignore into app_uploads(upload, rider, dwid, imported_at) values {vals};"
+    # or replace: a copy merged into a later import is now part of that run (dwp #149)
+    return f"insert or replace into app_uploads(upload, rider, dwid, imported_at) values {vals};"
 
 
 def record(rows):
@@ -151,6 +161,52 @@ def find_lost(say=None):
                 + "; importing again: " + ", ".join(f"{u['rider'].title()} {u['name']}" for u in queued))
 
 
+def partners_sql(rider, start, end, uid):
+    """The other app uploads already in a run of rider's that overlaps
+    start..end (epoch seconds), with import.sql's 5 minutes either side."""
+    r = sql_str(rider)
+    return (f"select a.upload, a.dwid::varchar as dwid from app_uploads a where a.rider = {r} "
+            f"and a.upload <> {sql_str(uid)} and a.dwid in ("
+            f"select dwid from dws where dwid in (select id from dwlist where rider = {r}) group by dwid "
+            f"having min(ts) - interval 5 minute <= to_timestamp({end}) "
+            f"and max(ts) + interval 5 minute >= to_timestamp({start})) order by a.upload")
+
+
+def track_source(rider):
+    """Which device's positions the rider wants when there are two
+    (riders.track_source): 'watch' unless they've said 'phone'."""
+    rows = query(f"select track_source from riders where rider = {sql_str(rider)}", check=True)
+    return (rows[0].get("track_source") if rows else None) or "watch"
+
+
+def merged(u, data):
+    """(GPX to import, note, [other upload ids], old run id or None) for
+    upload u whose GPX is data: merged with the other devices' copies of
+    the same run already imported, or data alone. A copy that can't be
+    fetched fails the import (it's tried again later) rather than
+    importing this one alone over the merged run."""
+    try:
+        me = track_merge.Track(data)
+    except ET.ParseError:
+        return data, None, [], None
+    if not me.kind or not me.points:
+        return data, None, [], None
+    rows = query(partners_sql(u["rider"], me.start, me.end, u["id"]), check=True)
+    if not rows:
+        return data, None, [], None
+    tracks = [me]
+    for p in rows:
+        t = track_merge.Track(_gpx(p["upload"]), p["upload"])
+        if t.kind:
+            tracks.append(t)
+    if len(tracks) == 1:
+        return data, None, [], None
+    out, note = track_merge.merge(tracks, track_source(u["rider"]))
+    if out is None:
+        return data, None, [], None
+    return out, note, [t.name for t in tracks[1:]], rows[0]["dwid"]
+
+
 def import_upload(u, tmp):
     """Import one upload; (state, report, (text, html) for the rooms or None).
 
@@ -162,18 +218,32 @@ def import_upload(u, tmp):
         if why:
             return "failed", {"why": why, "final": True}, None
     path = os.path.join(tmp, "upload.gpx")
+    data = _gpx(u["id"])
     with open(path, "wb") as f:
-        f.write(_gpx(u["id"]))
+        f.write(data)
     with SYNC_LOCK:
+        both, note, others, old = merged(u, data)
+        src = path
+        if note:
+            src = os.path.join(tmp, "merged.gpx")
+            with open(src, "wb") as f:
+                f.write(both)
+            log(f"phone upload {u['id']}: merged with {', '.join(others)}: {note}")
+            # the run being replaced keeps its gear when this copy has none
+            prev = latest(rider, old) or {}
+            if unspecified(foil) and prev.get("foil"):
+                foil = prev["foil"]
+            if (board is None or unspecified(board)) and prev.get("board"):
+                board = prev["board"]
         before = runs(rider)
-        ok, out = run(add_run_cmd(path, foil, board, rider, publish=False))
+        ok, out = run(add_run_cmd(src, foil, board, rider, publish=False))
         new = runs(rider) - before
     if not ok:
         why = foil_lookup_failed(out)
         return "failed", {"why": why.split("Error: ")[-1].strip() if why else tail(out, 3),
                           "final": hopeless(out)}, None
     r = latest(rider, new.pop()) if len(new) == 1 else None
-    record([(u["id"], rider, r["id"] if r else None)])
+    record([(i, rider, r["id"] if r else None) for i in [u["id"]] + others])
     originals.keep(path, "app", u["id"], originals.sidecar(rider, "app", u["name"], r))
     if not r:
         return "done", {"text": "Imported, but I couldn't tell which run it is."}, None
@@ -182,6 +252,8 @@ def import_upload(u, tmp):
     url = lines.pop() if lines[-1].startswith("https://") else None
     recs = achievements(rider, r["id"])
     pub_time, failed = publish_timed()
+    if note:
+        lines.append("⌚📱 One run from your watch and phone recordings.")
     report = {"text": "\n".join(lines + recs), "url": url, "run": r["id"],
               "published": failed is None}
     if failed:

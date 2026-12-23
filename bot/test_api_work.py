@@ -53,7 +53,7 @@ class FindLostTest(unittest.TestCase):
         sql = phone_uploads._record_sql([("a'b", "dustin", "r1"), ("c", "walter", None)])
         self.assertIn("('a''b', 'dustin', 'r1'::uuid, now())", sql)
         self.assertIn("('c', 'walter', null, now())", sql)
-        self.assertTrue(sql.startswith("insert or ignore into app_uploads"))
+        self.assertTrue(sql.startswith("insert or replace into app_uploads"))
 
     def test_read_only_database_queues_nothing(self):
         with mock.patch.object(phone_uploads, "run", return_value=(False, "read-only")), \
