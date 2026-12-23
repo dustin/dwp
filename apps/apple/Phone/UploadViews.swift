@@ -453,7 +453,10 @@ struct YouView: View {
                     }
                 }
                 if linkedRider != nil {
-                    Section { NavigationLink("Equipment") { EquipmentView() } }
+                    Section {
+                        NavigationLink("Equipment") { EquipmentView() }
+                        NavigationLink("Versus") { VersusView() }
+                    }
                     CoursesSection()
                 }
                 Section("Uploads") {

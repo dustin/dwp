@@ -23,6 +23,9 @@ struct RunPageView: View {
     @State private var trimSent: Date?
     /// The top speed's sheet: drop it as a GPS glitch, or put drops back.
     @State private var glitch = false
+    /// Compare with… (dwp #108): the picker, then the runs it opens.
+    @State private var picking = false
+    @State private var comparing: CompareTarget?
 
     var body: some View {
         Group {
@@ -116,6 +119,12 @@ struct RunPageView: View {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
             }
         }
+        .sheet(isPresented: $picking) {
+            ComparePicker(run: run) { other, together in
+                comparing = CompareTarget(runs: [RiderRun(rider: store.rider ?? "", id: run.id), other], together: together)
+            }
+        }
+        .navigationDestination(item: $comparing) { t in CompareView(runs: t.runs, together: t.together) }
         .sheet(isPresented: $glitch) {
             GlitchSheet(run: run, recorded: recorded, dropped: detail?.dropped ?? [],
                         onSent: { trimSent = Date() })
@@ -147,12 +156,30 @@ struct RunPageView: View {
 
     @ViewBuilder
     private func rodeWith(_ run: RunSummary) -> some View {
-        if let others = store.together[run.id], !others.isEmpty {
+        let me = store.rider ?? ""
+        let others = (store.together[run.id] ?? []).filter { o in
+            OtherRiders.shared.rider(o.rider).map { $0.together } ?? true
+        }
+        if !others.isEmpty {
             Heading("Rode with you")
             ForEach(others, id: \.runId) { o in
-                Fact(label: o.rider.capitalized,
-                     value: o.overlapSec.map { "together \(RunText.duration($0))" } ?? "")
+                Button {
+                    comparing = CompareTarget(runs: [RiderRun(rider: me, id: run.id), RiderRun(rider: o.rider, id: o.runId)],
+                                              together: true)
+                } label: {
+                    HStack {
+                        Fact(label: o.rider.capitalized,
+                             value: o.overlapSec.map { "together \(RunText.duration($0))" } ?? "")
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }
+                }
+                .buttonStyle(.plain)
             }
+        }
+        if run.hasTrack {
+            Button { picking = true } label: { Label("Compare with…", systemImage: "arrow.left.arrow.right") }
+                .font(.subheadline)
+                .padding(.top, 4)
         }
     }
 

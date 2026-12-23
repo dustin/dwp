@@ -57,6 +57,8 @@ public struct RiderSummary: Sendable {
     public var courseBests: Set<String> = []
     /// The foils and boards pages per activity, most runs first (dwp #107).
     public var gear: [GearScope] = []
+    /// This rider's side of the versus page (dwp #108).
+    public var versus: VersusSide?
 
     public init() {}
 
@@ -105,6 +107,7 @@ public struct RiderSummary: Sendable {
         }
         s.courseBests = Set(o["course_bests"] as? [String] ?? [])
         s.gear = GearScope.list(o["gear"])
+        s.versus = VersusSide.from(o["versus"])
         return s
     }
 }
