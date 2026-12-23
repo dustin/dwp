@@ -36,19 +36,34 @@ struct StatusLine: View {
 }
 
 /// Surf alerts in force, one line each: red for a warning, orange for an
-/// advisory.
+/// advisory. Tap a line for the NWS details (what to expect), tap again to
+/// fold them away.
 struct AlertLines: View {
     let alerts: [SurfAlert]
     let now: Date
+    @State private var open: Set<String> = []
 
     var body: some View {
         if !alerts.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(alerts) { a in
-                    Text(a.line(now: now))
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(a.warning == true ? .red : .orange)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(a.line(now: now) + (a.what == nil ? "" : open.contains(a.id) ? " ▴" : " ▾"))
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(a.warning == true ? .red : .orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if open.contains(a.id), let what = a.what {
+                            Text(what)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        guard a.what != nil else { return }
+                        if open.contains(a.id) { open.remove(a.id) } else { open.insert(a.id) }
+                    }
                 }
             }
         }

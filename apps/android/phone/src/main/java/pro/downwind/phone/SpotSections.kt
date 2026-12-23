@@ -1,6 +1,7 @@
 package pro.downwind.phone
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,6 +17,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -105,9 +110,20 @@ fun StatusLine(status: FetchStatus) {
 @Composable
 fun AlertLines(alerts: List<SurfAlert>, now: Instant) {
     if (alerts.isEmpty()) return
+    // Tap a line for the NWS details (what to expect), tap again to fold them.
+    var open by remember { mutableStateOf(setOf<String>()) }
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         alerts.forEach { a ->
-            T(a.line(now), Small, if (a.warning == true) BadColor else Color(0xFFF59E0B), bold = true)
+            val key = a.key()
+            val shown = key in open
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = if (a.what == null) Modifier else Modifier.clickable { open = if (shown) open - key else open + key },
+            ) {
+                T(a.line(now) + (if (a.what == null) "" else if (shown) " ▴" else " ▾"), Small,
+                    if (a.warning == true) BadColor else Color(0xFFF59E0B), bold = true)
+                if (shown) a.what?.let { T(it, Small, Color(0xFFB0B0B0)) }
+            }
         }
     }
 }

@@ -77,6 +77,9 @@ data class SurfAlert(
      * "⚠ High Surf Advisory · north facing shores · until 18:00" (the date
      * too when it ends another day: "until 12-04 06:00").
      */
+    /** Shores too: NWS often issues one advisory per shore set with the same end. */
+    fun key(): String = listOf(event, shores.orEmpty().joinToString(","), ends.orEmpty(), headline.orEmpty()).joinToString("|")
+
     fun line(now: Instant): String {
         val parts = mutableListOf("⚠ $event")
         shores?.takeIf { it.isNotEmpty() }?.let { parts += it.joinToString(", ") }
