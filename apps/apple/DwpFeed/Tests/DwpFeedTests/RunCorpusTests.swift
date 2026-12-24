@@ -98,30 +98,7 @@ final class RunCorpusTests: XCTestCase {
                 ImportStats.Synth(tsi: num($0["tsi"])!, lat: num($0["lat"])!, lon: num($0["lon"])!, distance: num($0["distance"])!)
             }
             let g = ImportStats.stats(pts, trim: trim, dropped: dropped, synth: synth, beaches: b)
-            let got: [String: Double?] = [
-                "ts": g.ts, "distance_km": g.distanceKm, "duration_sec": g.durationSec,
-                "avg_speed_kmh": g.avgSpeedKmh, "max_speed_kmh": g.maxSpeedKmh, "max_speed_1k": g.maxSpeed1k,
-                "max_distance": g.maxDistance, "min_foiling_hr": g.minFoilingHr, "avg_foiling_hr": g.avgFoilingHr,
-                "longest_segment_distance": g.longestSegmentDistance,
-                "longest_segment_start": g.longestSegmentStart, "longest_segment_end": g.longestSegmentEnd,
-                "paddle_up_count": g.paddleUpCount.map(Double.init),
-                "distance_to_first_paddle_up": g.distanceToFirstPaddleUp,
-                "distance_on_foil": g.distanceOnFoil, "duration_on_foil": g.durationOnFoil,
-                "course_start": g.courseStart, "course_end": g.courseEnd,
-                "course_sec": g.courseSec, "course_distance": g.courseDistance,
-            ]
-            for (k, gv) in got where run.keys.contains(k) {
-                let w = num(run[k])
-                let at = "\(dwid) \(k)"
-                if let w, let gv {
-                    // the same doubles summed in another order differ in the last bits
-                    XCTAssertEqual(w, gv, accuracy: 1e-6 + abs(w) * 1e-9, at)
-                } else {
-                    XCTAssertEqual(w, gv, at)
-                }
-            }
-            XCTAssertEqual(run["start_beach"] as? String, g.startBeach.flatMap { names[$0] }, "\(dwid) start beach")
-            XCTAssertEqual(run["end_beach"] as? String, g.endBeach.flatMap { names[$0] }, "\(dwid) end beach")
+            compare(dwid, run, g, names)
             // an automatic trim is what autoTrim makes (one by hand replaces it)
             if let auto = trims.first, (auto["reason"] as? String)?.hasPrefix("auto") == true {
                 let t = ImportStats.autoTrim(pts)
@@ -131,6 +108,54 @@ final class RunCorpusTests: XCTestCase {
             checked += 1
         }
         XCTAssertGreaterThan(checked, 0, "no run in the corpus has trackpoints")
+    }
+
+    func compare(_ dwid: String, _ run: [String: Any], _ g: ImportStats.Stats, _ names: [String: String]) {
+        let got: [String: Double?] = [
+            "ts": g.ts, "distance_km": g.distanceKm, "duration_sec": g.durationSec,
+            "avg_speed_kmh": g.avgSpeedKmh, "max_speed_kmh": g.maxSpeedKmh, "max_speed_1k": g.maxSpeed1k,
+            "max_distance": g.maxDistance, "min_foiling_hr": g.minFoilingHr, "avg_foiling_hr": g.avgFoilingHr,
+            "longest_segment_distance": g.longestSegmentDistance,
+            "longest_segment_start": g.longestSegmentStart, "longest_segment_end": g.longestSegmentEnd,
+            "paddle_up_count": g.paddleUpCount.map(Double.init),
+            "distance_to_first_paddle_up": g.distanceToFirstPaddleUp,
+            "distance_on_foil": g.distanceOnFoil, "duration_on_foil": g.durationOnFoil,
+            "course_start": g.courseStart, "course_end": g.courseEnd,
+            "course_sec": g.courseSec, "course_distance": g.courseDistance,
+        ]
+        for (k, gv) in got where run.keys.contains(k) {
+            let w = num(run[k])
+            let at = "\(dwid) \(k)"
+            if let w, let gv {
+                // the same doubles summed in another order differ in the last bits
+                XCTAssertEqual(w, gv, accuracy: 1e-6 + abs(w) * 1e-9, at)
+            } else {
+                XCTAssertEqual(w, gv, at)
+            }
+        }
+        XCTAssertEqual(run["start_beach"] as? String, g.startBeach.flatMap { names[$0] }, "\(dwid) start beach")
+        XCTAssertEqual(run["end_beach"] as? String, g.endBeach.flatMap { names[$0] }, "\(dwid) end beach")
+    }
+
+    func testLocalRunFromTheGpxIsWhatTheServerComputes() throws {
+        let names = rules.beaches.mapValues(\.name)
+        var checked = 0
+        for run in try runs() {
+            let dwid = run["dwid"] as! String
+            guard let gpx = file("gpx/\(dwid).gpx.gz") else { continue }
+            // what the phone can know: dropped readings and synthesized ends come from the server
+            if !(run["dropped"] as! [Any]).isEmpty || !(run["synth"] as! [Any]).isEmpty { continue }
+            let trims = run["trims"] as! [[String: Any]]
+            let hand = trims.first.flatMap { t -> ImportStats.Trim? in
+                (t["reason"] as? String)?.hasPrefix("auto") == true ? nil : ImportStats.Trim(start: num(t["start_ts"]), end: num(t["end_ts"]))
+            }
+            let p = LocalRun.process(try gunzip(gpx), rules: rules, trim: hand)
+            compare(dwid, run, p.stats, names)
+            let sum = LocalRun.summary(id: dwid, p, rules: rules)
+            XCTAssertEqual(sum.distanceKm, num(run["distance_km"]) ?? 0, accuracy: 1e-9, dwid)
+            checked += 1
+        }
+        XCTAssertGreaterThan(checked, 0, "no run in the corpus has a GPX")
     }
 
     func testNearestLandIsWhatTheServerFound() throws {

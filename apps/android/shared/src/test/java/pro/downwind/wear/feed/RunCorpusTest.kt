@@ -88,31 +88,7 @@ class RunCorpusTest {
                 ImportStats.Synth(num(it["tsi"])!!, num(it["lat"])!!, num(it["lon"])!!, num(it["distance"])!!)
             }
             val got = ImportStats.stats(pts, trim, dropped, synth, b)
-            val want = mapOf(
-                "ts" to got.ts, "distance_km" to got.distanceKm, "duration_sec" to got.durationSec,
-                "avg_speed_kmh" to got.avgSpeedKmh, "max_speed_kmh" to got.maxSpeedKmh,
-                "max_speed_1k" to got.maxSpeed1k, "max_distance" to got.maxDistance,
-                "min_foiling_hr" to got.minFoilingHr, "avg_foiling_hr" to got.avgFoilingHr,
-                "longest_segment_distance" to got.longestSegmentDistance,
-                "longest_segment_start" to got.longestSegmentStart, "longest_segment_end" to got.longestSegmentEnd,
-                "paddle_up_count" to got.paddleUpCount?.toDouble(),
-                "distance_to_first_paddle_up" to got.distanceToFirstPaddleUp,
-                "distance_on_foil" to got.distanceOnFoil, "duration_on_foil" to got.durationOnFoil,
-                "course_start" to got.courseStart, "course_end" to got.courseEnd,
-                "course_sec" to got.courseSec, "course_distance" to got.courseDistance,
-            )
-            for ((k, g) in want) {
-                if (k !in run) continue
-                val w = num(run[k])
-                val at = "$dwid $k"
-                if (w == null || g == null) assertEquals(at, w, g)
-                // the same doubles summed in another order differ in the last bits
-                else assertEquals(at, w, g, 1e-6 + abs(w) * 1e-9)
-            }
-            assertEquals("$dwid start beach", run["start_beach"]?.let { (it as? JsonPrimitive)?.content.takeIf { _ -> it !is JsonNull } },
-                got.startBeach?.let { names[it] })
-            assertEquals("$dwid end beach", run["end_beach"]?.let { (it as? JsonPrimitive)?.content.takeIf { _ -> it !is JsonNull } },
-                got.endBeach?.let { names[it] })
+            compare(dwid, run, got, names)
             // an automatic trim is what autoTrim makes (one by hand replaces it)
             val auto = trims.firstOrNull()?.takeIf { it["reason"]!!.jsonPrimitive.content.startsWith("auto") }
             if (auto != null) {
@@ -123,6 +99,55 @@ class RunCorpusTest {
             checked++
         }
         assertTrue("no run in the corpus has trackpoints", checked > 0)
+    }
+
+    private fun compare(dwid: String, run: JsonObject, got: ImportStats.Stats, names: Map<String, String>) {
+        val want = mapOf(
+            "ts" to got.ts, "distance_km" to got.distanceKm, "duration_sec" to got.durationSec,
+            "avg_speed_kmh" to got.avgSpeedKmh, "max_speed_kmh" to got.maxSpeedKmh,
+            "max_speed_1k" to got.maxSpeed1k, "max_distance" to got.maxDistance,
+            "min_foiling_hr" to got.minFoilingHr, "avg_foiling_hr" to got.avgFoilingHr,
+            "longest_segment_distance" to got.longestSegmentDistance,
+            "longest_segment_start" to got.longestSegmentStart, "longest_segment_end" to got.longestSegmentEnd,
+            "paddle_up_count" to got.paddleUpCount?.toDouble(),
+            "distance_to_first_paddle_up" to got.distanceToFirstPaddleUp,
+            "distance_on_foil" to got.distanceOnFoil, "duration_on_foil" to got.durationOnFoil,
+            "course_start" to got.courseStart, "course_end" to got.courseEnd,
+            "course_sec" to got.courseSec, "course_distance" to got.courseDistance,
+        )
+        for ((k, g) in want) {
+            if (k !in run) continue
+            val w = num(run[k])
+            val at = "$dwid $k"
+            if (w == null || g == null) assertEquals(at, w, g)
+            // the same doubles summed in another order differ in the last bits
+            else assertEquals(at, w, g, 1e-6 + abs(w) * 1e-9)
+        }
+        assertEquals("$dwid start beach", run["start_beach"]?.let { (it as? JsonPrimitive)?.content.takeIf { _ -> it !is JsonNull } },
+            got.startBeach?.let { names[it] })
+        assertEquals("$dwid end beach", run["end_beach"]?.let { (it as? JsonPrimitive)?.content.takeIf { _ -> it !is JsonNull } },
+            got.endBeach?.let { names[it] })
+    }
+
+    @Test
+    fun localRunFromTheGpxIsWhatTheServerComputes() {
+        val names = rules.beaches.mapValues { it.value.first }
+        var checked = 0
+        for (run in runs) {
+            val dwid = run["dwid"]!!.jsonPrimitive.content
+            val gpx = resource("runs/gpx/$dwid.gpx.gz") ?: continue
+            val trims = run["trims"]!!.jsonArray.map { it.jsonObject }
+            // what the phone can know: a trim made by hand comes from the server
+            if (run["dropped"]!!.jsonArray.isNotEmpty() || run["synth"]!!.jsonArray.isNotEmpty()) continue
+            val hand = trims.firstOrNull()?.takeIf { !it["reason"]!!.jsonPrimitive.content.startsWith("auto") }
+                ?.let { ImportStats.Trim(num(it["start_ts"]), num(it["end_ts"])) }
+            val p = LocalRun.process(gunzip(gpx), rules, hand)
+            compare(dwid, run, p.stats, names)
+            val sum = LocalRun.summary(dwid, p, rules)
+            assertEquals(dwid, num(run["distance_km"]) ?: 0.0, sum.distanceKm, 1e-9)
+            checked++
+        }
+        assertTrue("no run in the corpus has a GPX", checked > 0)
     }
 
     @Test
