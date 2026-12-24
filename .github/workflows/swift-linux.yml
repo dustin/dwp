@@ -1,0 +1,26 @@
+name: DwpFeed on Linux
+# The apps' shared Swift code (apps/apple/DwpFeed, Foundation only) and its
+# tests, on every push: the iPhone app workflow runs only on demand, and
+# the run processing (#176) has to match the server on testcases/runs.
+on:
+  push:
+    branches: ['main']
+    paths: ['apps/apple/DwpFeed/**', 'testcases/**', '.github/workflows/swift-linux.yml']
+  pull_request:
+    paths: ['apps/apple/DwpFeed/**', 'testcases/**', '.github/workflows/swift-linux.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: swift:6.2-noble
+    defaults:
+      run:
+        working-directory: ./apps/apple/DwpFeed
+    steps:
+      - uses: actions/checkout@v7
+      - name: swift test
+        run: swift test 2>&1 | tee ../swift-test.log; test ${PIPESTATUS[0]} -eq 0
+        shell: bash
