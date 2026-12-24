@@ -4,13 +4,14 @@ import Foundation
 /// stats from its trackpoints, as the server computes them into dwlist.
 /// testcases/runs/runs.json is what it must match (RunCorpusTests), for
 /// every run in the corpus. Each block here is the SQL statement of the
-/// same name there (and RunStats.kt); the reasons for each rule are
+/// same name there (and ImportStats.kt); the reasons for each rule are
 /// documented in the SQL.
 ///
 /// Times are whole microseconds where the SQL uses timestamps (ts) and
 /// epoch seconds where it uses tsi, so each comparison and difference is
 /// the one the database makes.
-public enum RunStats {
+/// Not to be confused with RunStats (Recording.swift), the live numbers while recording.
+public enum ImportStats {
     /// A dws row: what gpx_filter makes of a fix, with its nearest land.
     public struct Point: Sendable {
         public var tsi: Double, lat: Double?, lon: Double?, speed: Double?, hr: Int?, distance: Double?
@@ -20,7 +21,7 @@ public enum RunStats {
             self.tsi = tsi; self.lat = lat; self.lon = lon; self.speed = speed; self.hr = hr
             self.distance = distance; self.nearLat = nearLat; self.nearLon = nearLon
         }
-        var us: Int64 { RunStats.micros(tsi) }
+        var us: Int64 { ImportStats.micros(tsi) }
     }
 
     /// run_trims: either end may be open (nil).
@@ -350,7 +351,7 @@ public enum RunStats {
     static func islands(_ real: [RP]) -> Islands {
         guard !real.isEmpty else { return Islands() }
         struct Raw { var fast: Bool?, startUs: Int64, endUs: Int64, startD: Double?, endD: Double?
-                     var sec: Double { RunStats.secs(endUs - startUs) } }
+                     var sec: Double { ImportStats.secs(endUs - startUs) } }
         func fastOf(_ p: RP) -> Bool? { p.speed.map { $0 > 11 } }
         var raw: [Raw] = []
         var i = 0

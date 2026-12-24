@@ -20,7 +20,8 @@ import kotlin.math.sqrt
  * and as epoch seconds where it uses tsi, so each comparison and difference
  * is the one the database makes.
  */
-object RunStats {
+/** Not to be confused with RunStats (Recording.kt), the live numbers while recording. */
+object ImportStats {
     /** A dws row: what gpx_filter makes of a fix, with its nearest land. */
     data class Point(
         val tsi: Double, val lat: Double?, val lon: Double?, val speed: Double?, val hr: Int?,

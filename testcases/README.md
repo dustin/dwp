@@ -20,11 +20,11 @@ here, as JSON, and every copy runs all of them:
 as the server processes them. `runs/gpx/<dwid>.gpx.gz` is a run's original
 GPX where the archive has it, and `runs/filtered/<dwid>.csv.gz` is what
 gpx_filter.py makes of it (the columns import.sql takes): what the apps'
-GPX filters must match (GpxFilter.kt). `runs/points/<dwid>.csv.gz` is a run's trackpoints
+GPX filters must match (GpxFilter.kt, GpxFilter.swift). `runs/points/<dwid>.csv.gz` is a run's trackpoints
 as dws holds them, and `runs/runs.json` is what the database computed from
 them (stats, beaches, with the run's trims, dropped readings and
 synthesized points), against `runs/beaches.json` (the beaches' edges and
-timing lines): what the apps' run stats must match (RunCorpusTest.kt). `db/corpus.py` is the
+timing lines): what the apps' run stats must match (RunCorpusTest.kt, RunCorpusTests.swift). `db/corpus.py` is the
 reference that does both (db/test_corpus.py checks it still matches
 exactly). `db/export-corpus` makes the corpus from the database; run it
 again after a rule changes and restat, then `db/corpus.py expect`.

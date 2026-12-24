@@ -18,7 +18,7 @@ import kotlin.math.abs
 /**
  * testcases/runs/ (dwp #176): real runs, as db/corpus.py processes them on
  * the server. GpxFilter must make filtered/<dwid>.csv.gz of each GPX, and
- * RunStats must make runs.json's stats of each run's stored trackpoints
+ * ImportStats must make runs.json's stats of each run's stored trackpoints
  * (points/<dwid>.csv.gz), and its automatic trim.
  */
 class RunCorpusTest {
@@ -61,28 +61,28 @@ class RunCorpusTest {
         assertTrue("no run in the corpus has a GPX", checked > 0)
     }
 
-    private val beaches: Pair<RunStats.Beaches, Map<String, String>> by lazy {
+    private val beaches: Pair<ImportStats.Beaches, Map<String, String>> by lazy {
         val doc = Json.parseToJsonElement(String(resource("runs/beaches.json")!!)).jsonObject
         fun d(o: JsonObject, k: String) = o[k]!!.jsonPrimitive.content.toDouble()
         fun s(o: JsonObject, k: String) = o[k]!!.jsonPrimitive.content
         val edges = doc["edges"]!!.jsonArray.map { it.jsonObject }.map {
-            RunStats.BeachEdge(s(it, "beach"), s(it, "part").toInt(), it["poly"]!!.jsonPrimitive.boolean,
+            ImportStats.BeachEdge(s(it, "beach"), s(it, "part").toInt(), it["poly"]!!.jsonPrimitive.boolean,
                 d(it, "ax"), d(it, "ay"), d(it, "bx"), d(it, "by"))
         }
         val lines = doc["lines"]!!.jsonArray.map { it.jsonObject }.map {
-            RunStats.CourseEdge(s(it, "beach"), s(it, "kind"), d(it, "ax"), d(it, "ay"), d(it, "bx"), d(it, "by"))
+            ImportStats.CourseEdge(s(it, "beach"), s(it, "kind"), d(it, "ax"), d(it, "ay"), d(it, "bx"), d(it, "by"))
         }
         val names = doc["beaches"]!!.jsonArray.map { it.jsonObject }.associate { s(it, "id") to s(it, "name") }
-        RunStats.Beaches(edges, lines) to names
+        ImportStats.Beaches(edges, lines) to names
     }
 
     private fun num(e: kotlinx.serialization.json.JsonElement?): Double? =
         if (e == null || e is JsonNull) null else (e as JsonPrimitive).doubleOrNull
 
-    private fun points(dwid: String): List<RunStats.Point>? = resource("runs/points/$dwid.csv.gz")?.let { b ->
+    private fun points(dwid: String): List<ImportStats.Point>? = resource("runs/points/$dwid.csv.gz")?.let { b ->
         csv(b).map { r ->
             fun d(k: String) = r[k]!!.ifEmpty { null }?.toDouble()
-            RunStats.Point(d("tsi")!!, d("lat"), d("lon"), d("speed"), r["hr"]!!.ifEmpty { null }?.toInt(),
+            ImportStats.Point(d("tsi")!!, d("lat"), d("lon"), d("speed"), r["hr"]!!.ifEmpty { null }?.toInt(),
                 d("distance"), d("nearest_land_lat"), d("nearest_land_lon"))
         }
     }
@@ -95,12 +95,12 @@ class RunCorpusTest {
             val dwid = run["dwid"]!!.jsonPrimitive.content
             val pts = points(dwid) ?: continue
             val trims = run["trims"]!!.jsonArray.map { it.jsonObject }
-            val trim = trims.firstOrNull()?.let { RunStats.Trim(num(it["start_ts"]), num(it["end_ts"])) }
+            val trim = trims.firstOrNull()?.let { ImportStats.Trim(num(it["start_ts"]), num(it["end_ts"])) }
             val dropped = run["dropped"]!!.jsonArray.map { num(it.jsonObject["ts"])!! }
             val synth = run["synth"]!!.jsonArray.map { it.jsonObject }.map {
-                RunStats.Synth(num(it["tsi"])!!, num(it["lat"])!!, num(it["lon"])!!, num(it["distance"])!!)
+                ImportStats.Synth(num(it["tsi"])!!, num(it["lat"])!!, num(it["lon"])!!, num(it["distance"])!!)
             }
-            val got = RunStats.stats(pts, trim, dropped, synth, b)
+            val got = ImportStats.stats(pts, trim, dropped, synth, b)
             val want = mapOf(
                 "ts" to got.ts, "distance_km" to got.distanceKm, "duration_sec" to got.durationSec,
                 "avg_speed_kmh" to got.avgSpeedKmh, "max_speed_kmh" to got.maxSpeedKmh,
@@ -129,7 +129,7 @@ class RunCorpusTest {
             // an automatic trim is what autoTrim makes (one by hand replaces it)
             val auto = trims.firstOrNull()?.takeIf { it["reason"]!!.jsonPrimitive.content.startsWith("auto") }
             if (auto != null) {
-                val t = RunStats.autoTrim(pts)
+                val t = ImportStats.autoTrim(pts)
                 assertEquals("$dwid auto trim start", num(auto["start_ts"]), t?.start)
                 assertEquals("$dwid auto trim end", num(auto["end_ts"]), t?.end)
             }

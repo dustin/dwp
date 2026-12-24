@@ -5,7 +5,7 @@ import XCTest
 #if os(macOS) || os(Linux)
 /// testcases/runs/ (dwp #176): real runs, as db/corpus.py processes them on
 /// the server. GpxFilter must make filtered/<dwid>.csv.gz of each GPX, and
-/// RunStats must make runs.json's stats of each run's stored trackpoints
+/// ImportStats must make runs.json's stats of each run's stored trackpoints
 /// (points/<dwid>.csv.gz), and its automatic trim. The same checks as
 /// RunCorpusTest.kt. Read from the checkout, as SharedCasesTests does.
 final class RunCorpusTests: XCTestCase {
@@ -72,28 +72,28 @@ final class RunCorpusTests: XCTestCase {
         XCTAssertGreaterThan(checked, 0, "no run in the corpus has a GPX")
     }
 
-    func beaches() throws -> (RunStats.Beaches, [String: String]) {
+    func beaches() throws -> (ImportStats.Beaches, [String: String]) {
         let doc = try json("beaches.json")
         func d(_ o: [String: Any], _ k: String) -> Double { num(o[k])! }
         let edges = (doc["edges"] as! [[String: Any]]).map {
-            RunStats.BeachEdge(beach: $0["beach"] as! String, part: ($0["part"] as! NSNumber).intValue,
+            ImportStats.BeachEdge(beach: $0["beach"] as! String, part: ($0["part"] as! NSNumber).intValue,
                                poly: ($0["poly"] as! NSNumber).boolValue,
                                ax: d($0, "ax"), ay: d($0, "ay"), bx: d($0, "bx"), by: d($0, "by"))
         }
         let lines = (doc["lines"] as! [[String: Any]]).map {
-            RunStats.CourseEdge(beach: $0["beach"] as! String, kind: $0["kind"] as! String,
+            ImportStats.CourseEdge(beach: $0["beach"] as! String, kind: $0["kind"] as! String,
                                 ax: d($0, "ax"), ay: d($0, "ay"), bx: d($0, "bx"), by: d($0, "by"))
         }
         var names: [String: String] = [:]
         for b in doc["beaches"] as! [[String: Any]] { names[b["id"] as! String] = b["name"] as? String }
-        return (RunStats.Beaches(edges: edges, lines: lines), names)
+        return (ImportStats.Beaches(edges: edges, lines: lines), names)
     }
 
-    func points(_ dwid: String) throws -> [RunStats.Point]? {
+    func points(_ dwid: String) throws -> [ImportStats.Point]? {
         guard let u = file("points/\(dwid).csv.gz") else { return nil }
         return try csv(u).map { r in
             func d(_ k: String) -> Double? { Double(r[k] ?? "") }
-            return RunStats.Point(tsi: d("tsi")!, lat: d("lat"), lon: d("lon"), speed: d("speed"),
+            return ImportStats.Point(tsi: d("tsi")!, lat: d("lat"), lon: d("lon"), speed: d("speed"),
                                   hr: Int(r["hr"] ?? ""), distance: d("distance"),
                                   nearLat: d("nearest_land_lat"), nearLon: d("nearest_land_lon"))
         }
@@ -106,12 +106,12 @@ final class RunCorpusTests: XCTestCase {
             let dwid = run["dwid"] as! String
             guard let pts = try points(dwid) else { continue }
             let trims = run["trims"] as! [[String: Any]]
-            let trim = trims.first.map { RunStats.Trim(start: num($0["start_ts"]), end: num($0["end_ts"])) }
+            let trim = trims.first.map { ImportStats.Trim(start: num($0["start_ts"]), end: num($0["end_ts"])) }
             let dropped = (run["dropped"] as! [[String: Any]]).map { num($0["ts"])! }
             let synth = (run["synth"] as! [[String: Any]]).map {
-                RunStats.Synth(tsi: num($0["tsi"])!, lat: num($0["lat"])!, lon: num($0["lon"])!, distance: num($0["distance"])!)
+                ImportStats.Synth(tsi: num($0["tsi"])!, lat: num($0["lat"])!, lon: num($0["lon"])!, distance: num($0["distance"])!)
             }
-            let g = RunStats.stats(pts, trim: trim, dropped: dropped, synth: synth, beaches: b)
+            let g = ImportStats.stats(pts, trim: trim, dropped: dropped, synth: synth, beaches: b)
             let got: [String: Double?] = [
                 "ts": g.ts, "distance_km": g.distanceKm, "duration_sec": g.durationSec,
                 "avg_speed_kmh": g.avgSpeedKmh, "max_speed_kmh": g.maxSpeedKmh, "max_speed_1k": g.maxSpeed1k,
@@ -138,7 +138,7 @@ final class RunCorpusTests: XCTestCase {
             XCTAssertEqual(run["end_beach"] as? String, g.endBeach.flatMap { names[$0] }, "\(dwid) end beach")
             // an automatic trim is what autoTrim makes (one by hand replaces it)
             if let auto = trims.first, (auto["reason"] as? String)?.hasPrefix("auto") == true {
-                let t = RunStats.autoTrim(pts)
+                let t = ImportStats.autoTrim(pts)
                 XCTAssertEqual(num(auto["start_ts"]), t?.start, "\(dwid) auto trim start")
                 XCTAssertEqual(num(auto["end_ts"]), t?.end, "\(dwid) auto trim end")
             }
