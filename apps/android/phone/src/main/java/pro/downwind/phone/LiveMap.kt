@@ -393,34 +393,38 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
     }
 }
 
+/** The courses' layers (#169), fed by the "routes" source with routesJson: under everything else on a map. */
+internal fun addRouteLayers(style: Style) {
+    style.addSource(GeoJsonSource("routes", """{"type":"FeatureCollection","features":[]}"""))
+    style.addLayer(
+        FillLayer("route-area", "routes").withFilter(Expression.eq(Expression.get("kind"), "area")).withProperties(
+            PropertyFactory.fillColor("#FACC15"), PropertyFactory.fillOpacity(0.1f),
+        ),
+    )
+    val spotColor = Expression.match(Expression.get("end"), Expression.literal("#F8FAFC"), Expression.stop("start", "#22C55E"))
+    style.addLayer(
+        FillLayer("route-spots", "routes").withFilter(Expression.eq(Expression.get("kind"), "spot")).withProperties(
+            PropertyFactory.fillColor(spotColor), PropertyFactory.fillOpacity(0.18f),
+        ),
+    )
+    style.addLayer(
+        LineLayer("route-spot-rims", "routes").withFilter(Expression.eq(Expression.get("kind"), "spot")).withProperties(
+            PropertyFactory.lineColor(spotColor), PropertyFactory.lineWidth(1.5f), PropertyFactory.lineOpacity(0.8f),
+        ),
+    )
+    style.addLayer(
+        LineLayer("route-edges", "routes").withFilter(Expression.eq(Expression.get("kind"), "edge")).withProperties(
+            PropertyFactory.lineColor("#FACC15"), PropertyFactory.lineWidth(2f), PropertyFactory.lineOpacity(0.85f),
+            PropertyFactory.lineDasharray(arrayOf(3f, 2f)), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
+        ),
+    )
+}
+
 /** The live map's MapLibre map: the trail and head layers on SatelliteMap. */
 @Composable
 private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
     SatelliteMap(modifier) { m, style ->
-        // Routes under everything else (#169).
-        style.addSource(GeoJsonSource("routes", """{"type":"FeatureCollection","features":[]}"""))
-        style.addLayer(
-            FillLayer("route-area", "routes").withFilter(Expression.eq(Expression.get("kind"), "area")).withProperties(
-                PropertyFactory.fillColor("#FACC15"), PropertyFactory.fillOpacity(0.1f),
-            ),
-        )
-        val spotColor = Expression.match(Expression.get("end"), Expression.literal("#F8FAFC"), Expression.stop("start", "#22C55E"))
-        style.addLayer(
-            FillLayer("route-spots", "routes").withFilter(Expression.eq(Expression.get("kind"), "spot")).withProperties(
-                PropertyFactory.fillColor(spotColor), PropertyFactory.fillOpacity(0.18f),
-            ),
-        )
-        style.addLayer(
-            LineLayer("route-spot-rims", "routes").withFilter(Expression.eq(Expression.get("kind"), "spot")).withProperties(
-                PropertyFactory.lineColor(spotColor), PropertyFactory.lineWidth(1.5f), PropertyFactory.lineOpacity(0.8f),
-            ),
-        )
-        style.addLayer(
-            LineLayer("route-edges", "routes").withFilter(Expression.eq(Expression.get("kind"), "edge")).withProperties(
-                PropertyFactory.lineColor("#FACC15"), PropertyFactory.lineWidth(2f), PropertyFactory.lineOpacity(0.85f),
-                PropertyFactory.lineDasharray(arrayOf(3f, 2f)), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
-            ),
-        )
+        addRouteLayers(style) // under everything else (#169)
         style.addSource(GeoJsonSource("trails", """{"type":"FeatureCollection","features":[]}"""))
         style.addSource(GeoJsonSource("heads", """{"type":"FeatureCollection","features":[]}"""))
         style.addSource(GeoJsonSource("escort-tails", """{"type":"FeatureCollection","features":[]}"""))

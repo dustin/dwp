@@ -166,6 +166,10 @@ struct LiveRunMap: View {
     let trail: LiveTrails.Trail
     var interactive = false
     @Binding var camera: MapCameraPosition
+    /// Courses (#169): the one this rider follows always, every one when the
+    /// live map shows them.
+    @AppStorage("liveRoutes") private var routesOn = false
+    @State private var routes: [Routes.Route] = Routes.last?.routes ?? []
 
     init(trail: LiveTrails.Trail, interactive: Bool = false, camera: Binding<MapCameraPosition> = .constant(.automatic)) {
         self.trail = trail
@@ -176,6 +180,7 @@ struct LiveRunMap: View {
     var body: some View {
         let color = RiderColor.of(trail.rider)
         Map(position: $camera, interactionModes: interactive ? .all : []) {
+            RouteLayer(routes: routes.filter { routesOn || $0.route == trail.route?.id })
             ForEach(Array(trail.lines.enumerated()), id: \.offset) { _, line in
                 let coords = line.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
                 MapPolyline(coordinates: coords).stroke(.black.opacity(0.35), lineWidth: 6)
@@ -210,6 +215,7 @@ struct LiveRunMap: View {
             }
         }
         .mapStyle(.hybrid(elevation: .flat))
+        .task { if let r = await Routes.load() { routes = r.routes } }
     }
 }
 

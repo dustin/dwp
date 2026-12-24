@@ -43,7 +43,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
@@ -68,6 +70,8 @@ import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.LiveMessage
 import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.OutText
+import pro.downwind.wear.feed.Routes
+import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.record.OutNow
 import java.util.Locale
@@ -327,8 +331,19 @@ private fun LiveTrackMap(t: LiveTrails.Trail, interactive: Boolean, modifier: Mo
     val context = LocalContext.current
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     val color = hex(RiderColor.of(t.rider))
+    // Courses (#169): the one this rider follows always, every one when the live map shows them.
+    val routesOn = remember { context.getSharedPreferences("liveMap", android.content.Context.MODE_PRIVATE).getBoolean("routes", false) }
+    var routes by remember { mutableStateOf(Routes.last?.routes ?: emptyList()) }
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { Routes.load(SiteFiles(context.applicationContext.cacheDir)) }?.let { routes = it.routes }
+    }
+    LaunchedEffect(map, routes, t.route?.id) {
+        val style = map?.style ?: return@LaunchedEffect
+        (style.getSource("routes") as? GeoJsonSource)?.setGeoJson(routesJson(routes.filter { routesOn || it.route == t.route?.id }))
+    }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
+            addRouteLayers(style)
             for (id in listOf("trail", "own-line", "own", "dest-line", "dest", "head")) style.addSource(GeoJsonSource(id, EMPTY))
             style.addLayer(LineLayer("trail-casing", "trail").withProperties(
                 PropertyFactory.lineColor("#000000"), PropertyFactory.lineOpacity(0.35f), PropertyFactory.lineWidth(6f),
