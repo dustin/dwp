@@ -78,6 +78,7 @@ class RunCorpusTest {
         val b = rules.edges
         val names = rules.beaches.mapValues { it.value.first }
         var checked = 0
+        val bad = mutableListOf<String>()
         for (run in runs) {
             val dwid = run["dwid"]!!.jsonPrimitive.content
             val pts = points(dwid) ?: continue
@@ -88,17 +89,19 @@ class RunCorpusTest {
                 ImportStats.Synth(num(it["tsi"])!!, num(it["lat"])!!, num(it["lon"])!!, num(it["distance"])!!)
             }
             val got = ImportStats.stats(pts, trim, dropped, synth, b)
-            compare(dwid, run, got, names)
+            // every difference in the corpus at once, not the first
+            runCatching { compare(dwid, run, got, names) }.onFailure { bad += it.message ?: "$it" }
             // an automatic trim is what autoTrim makes (one by hand replaces it)
             val auto = trims.firstOrNull()?.takeIf { it["reason"]!!.jsonPrimitive.content.startsWith("auto") }
             if (auto != null) {
                 val t = ImportStats.autoTrim(pts)
-                assertEquals("$dwid auto trim start", num(auto["start_ts"]), t?.start)
-                assertEquals("$dwid auto trim end", num(auto["end_ts"]), t?.end)
+                if (num(auto["start_ts"]) != t?.start || num(auto["end_ts"]) != t?.end)
+                    bad += "$dwid auto trim: want ${num(auto["start_ts"])}..${num(auto["end_ts"])}, got ${t?.start}..${t?.end}"
             }
             checked++
         }
         assertTrue("no run in the corpus has trackpoints", checked > 0)
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
     }
 
     private fun compare(dwid: String, run: JsonObject, got: ImportStats.Stats, names: Map<String, String>) {
@@ -115,14 +118,16 @@ class RunCorpusTest {
             "course_start" to got.courseStart, "course_end" to got.courseEnd,
             "course_sec" to got.courseSec, "course_distance" to got.courseDistance,
         )
+        val bad = mutableListOf<String>()
         for ((k, g) in want) {
             if (k !in run) continue
             val w = num(run[k])
             val at = "$dwid $k"
-            if (w == null || g == null) assertEquals(at, w, g)
             // the same doubles summed in another order differ in the last bits
-            else assertEquals(at, w, g, 1e-6 + abs(w) * 1e-9)
+            val ok = if (w == null || g == null) w == g else abs(w - g) <= 1e-6 + abs(w) * 1e-9
+            if (!ok) bad += "$at: want $w, got $g"
         }
+        assertTrue(bad.joinToString("\n"), bad.isEmpty())
         assertEquals("$dwid start beach", run["start_beach"]?.let { (it as? JsonPrimitive)?.content.takeIf { _ -> it !is JsonNull } },
             got.startBeach?.let { names[it] })
         assertEquals("$dwid end beach", run["end_beach"]?.let { (it as? JsonPrimitive)?.content.takeIf { _ -> it !is JsonNull } },

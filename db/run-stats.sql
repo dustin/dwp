@@ -203,7 +203,13 @@ FROM (
 ) x
 WHERE l.id = x.dwid;
 
--- heart rates, without stale readings (schema.sql)
+-- heart rates, without stale readings (schema.sql); from scratch, since a
+-- trim can leave a run with no foiling readings (dwp #176's corpus found
+-- one keeping a heart rate from a point its trim had cut off)
+UPDATE dwlist AS l
+SET    min_foiling_hr = NULL, avg_foiling_hr = NULL
+WHERE  list_contains(getvariable('restat_ids'), l.id);
+
 UPDATE dwlist AS l
 SET    min_foiling_hr = x.min_hr,
        avg_foiling_hr = x.avg_hr
@@ -273,13 +279,16 @@ WITH flagged AS (
   WHERE NOT synthetic
 ),
 changes AS (
+  -- points sharing a timestamp in the order they were ridden (distance),
+  -- so the answer doesn't change run to run (dwp #176's corpus)
   SELECT *,
-    CASE WHEN LAG(fast) OVER (PARTITION BY dwid ORDER BY ts) IS DISTINCT FROM fast
+    CASE WHEN LAG(fast) OVER (PARTITION BY dwid ORDER BY ts, distance) IS DISTINCT FROM fast
          THEN 1 ELSE 0 END AS is_change
   FROM flagged
 ),
 grouped AS (
-  SELECT *, SUM(is_change) OVER (PARTITION BY dwid ORDER BY ts) AS grp
+  SELECT *, SUM(is_change) OVER (PARTITION BY dwid ORDER BY ts, distance
+    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS grp
   FROM changes
 )
 SELECT

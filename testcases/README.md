@@ -37,6 +37,13 @@ RunCorpusTests.swift; `db/corpus.py` is the reference that does all of it
 `db/export-corpus` makes the corpus from the database; run it again after a
 rule changes and restat, then `db/corpus.py expect`.
 
+Until that rerun, runs.json has five runs where run-stats.sql was fixed
+after the export (2026-12-24): c44d7458's foiling heart rate (kept from a
+point its trim cut off; now null) and the on-foil numbers of 3a34409e,
+6c2326aa, b7769e0e and 2e673cb4 (two points at one time, now taken in
+distance order). Three runs whose dws `ts` was 10 hours off their `tsi`
+in the database (019965b7, 019d375d, 019df124) are left out until it's fixed.
+
 Course times (run-stats.sql only) and the rider home and course numbers
 (publish's summary.json since #155) have one copy each, so they're tested
 where they live.
