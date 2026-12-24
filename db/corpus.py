@@ -127,7 +127,7 @@ def points(run, corpus=CORPUS, stored=True):
         nl = near.get(p, (None, None))
         out.append({"tsi": datetime.fromisoformat(r["time_utc"]).timestamp(),
                     "lat": r["lat_filtered"], "lon": r["lon_filtered"], "speed": r["speed_final_kmh"],
-                    "hr": r["hr"], "distance": r["distance_cumulative_m"],
+                    "hr": r["hr"] or None, "distance": r["distance_cumulative_m"],
                     "nearest_land_lat": nl[0], "nearest_land_lon": nl[1], "avg_speed_1k": a})
     return out
 
@@ -252,7 +252,8 @@ def check(corpus=CORPUS):
         p = points(r, corpus)
         if p:
             pts[r["dwid"]] = p
-            if r.get("gpx") and stored_points(r, corpus) is not None:
+            if (os.path.exists(os.path.join(corpus, "gpx", r["dwid"] + ".gpx.gz"))
+                    and stored_points(r, corpus) is not None):
                 out[r["dwid"]] = point_differences(p, points(r, corpus, stored=False))
     got = stats(runs, beaches, pts)
     for r in runs:
