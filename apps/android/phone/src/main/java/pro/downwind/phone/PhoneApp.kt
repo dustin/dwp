@@ -26,6 +26,7 @@ class PhoneApp : Application() {
         Uploads.init(this)
         Health.init(this)
         RunPrefs.init(this)
+        EditQueue.init(this)
         GearEdits.init(this)
         RunEdits.init(this)
         RunPrefs.onChange = { Pairing.sendToWatch(this) }

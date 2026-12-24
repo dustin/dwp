@@ -252,7 +252,14 @@ data class RunDetail(
      * was the automatic one (on land) or by hand. An undone trim has nothing cut.
      */
     @Serializable
-    data class Trim(val auto: Boolean = false, val head: Cut = Cut(), val tail: Cut = Cut()) {
+    data class Trim(
+        val auto: Boolean = false,
+        val head: Cut = Cut(),
+        val tail: Cut = Cut(),
+        /** The kept part's ends, epoch seconds; null for an end not trimmed (and in an older run.json). */
+        @SerialName("start_tsi") val startTsi: Double? = null,
+        @SerialName("end_tsi") val endTsi: Double? = null,
+    ) {
         val seconds: Double get() = head.seconds + tail.seconds
         val distance: Double get() = head.distance + tail.distance
         /** Anything cut at all. */

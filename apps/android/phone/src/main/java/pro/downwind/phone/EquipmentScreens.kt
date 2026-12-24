@@ -24,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -35,7 +34,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,19 +51,13 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import pro.downwind.wear.AppApi
-import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Activity
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.GearCard
 import pro.downwind.wear.feed.GearColors
+import pro.downwind.wear.feed.Edit
 import pro.downwind.wear.feed.GearEdit
 import pro.downwind.wear.feed.GearItem
 import pro.downwind.wear.feed.GearKind
@@ -77,19 +69,17 @@ import pro.downwind.wear.feed.GearStats
 import pro.downwind.wear.feed.GearUnit
 import pro.downwind.wear.feed.gearMonthsOf
 import pro.downwind.wear.feed.gearStatsOf
-import pro.downwind.wear.record.Net
 import pro.downwind.wear.record.RunPrefs
 import java.time.YearMonth
 
 // Equipment on the You page (dwp #107): the site's foils and boards pages
 // as cards (summary.json's gear, publish's numbers), a page per foil or
-// board, and adding, renaming and retiring gear (POST /app/gear; shown at
-// once and kept on top of gear.csv until it has the change).
+// board, and adding, renaming and retiring gear (queued Edits, Edits.kt;
+// shown at once and kept on top of gear.csv until it has the change).
 // Mirrors apps/apple/Phone/EquipmentViews.swift.
 
 /** Gear changes asked for from this phone, until gear.csv shows them. */
 object GearEdits {
-    private const val TIMEOUT = 10_000
     private val LIST = ListSerializer(GearEdit.serializer())
     private val json = Json { ignoreUnknownKeys = true }
     private lateinit var ctx: Context
@@ -104,26 +94,21 @@ object GearEdits {
     }
 
     /** list with this phone's changes on top. */
-    fun shown(list: GearList): GearList = GearEdit.apply(state.value, list)
+    fun shown(list: GearList): GearList {
+        val log = EditQueue.log.value
+        return GearEdit.apply(state.value.filterNot { log.undone(it.id) }, list)
+    }
 
-    /** false: not sent (no link, no network, or refused); nothing changes then. */
-    suspend fun send(context: Context, e: GearEdit): Boolean {
-        val signer = Runs.get(context).signer() ?: return false
-        val body = buildJsonObject {
-            put("key", signer.publicKey)
-            put("kind", e.kind)
-            put("name", e.name)
-            e.to?.let { put("to", it) }
-            e.retired?.let { put("retired", it) }
-            e.activities?.let { a -> put("activities", JsonArray(a.map { JsonPrimitive(it) })) }
-        }.toString().toByteArray()
-        if (Net.post(AppApi.app("gear"), body, signer.sign(body), TIMEOUT)?.status != 200) return false
+    /** Queue the change as an Edit (Edits.kt, dwp #175) and show it at once. item: the gear as it is, null for new gear. */
+    fun send(e: GearEdit, item: GearItem?) {
+        val edit = Edit.gearItem(e.kind, item, if (item == null) e.name else e.to, e.retired, e.activities)
+        val shown = e.copy(id = edit.id)
+        EditQueue.add(listOf(edit))
         val now = System.currentTimeMillis()
-        state.value = state.value.filter { now - it.asked < GearEdit.KEEP } + e
+        state.value = state.value.filter { now - it.asked < GearEdit.KEEP } + shown
         prefs.edit().putString("edits", json.encodeToString(LIST, state.value)).apply()
         // takeGearList tells the watch.
-        RunPrefs.takeGearList(GearEdit.apply(listOf(e), RunPrefs.gearList.value))
-        return true
+        RunPrefs.takeGearList(GearEdit.apply(listOf(shown), RunPrefs.gearList.value))
     }
 }
 
@@ -479,16 +464,12 @@ private fun GearRow(g: GearItem, dim: Boolean = false, open: () -> Unit) {
 /** Add one (item null), or change one: its name, what it's for, retired. */
 @Composable
 private fun GearForm(kind: GearKind, item: GearItem?, done: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val activities by RunPrefs.activities.collectAsState()
     val acts = activities.filter { kind.slug in it.kinds }
     var name by rememberSaveable(item?.name) { mutableStateOf(item?.name ?: "") }
     // Empty: every activity.
     var only by remember(item?.name) { mutableStateOf(item?.only?.toSet() ?: emptySet()) }
     var retired by rememberSaveable(item?.name) { mutableStateOf(item?.retired ?: false) }
-    var sending by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
     val trimmed = name.trim()
     val ok = trimmed.isNotEmpty() && trimmed.length <= 80 && !GearName.isUnspecified(trimmed)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -520,31 +501,22 @@ private fun GearForm(kind: GearKind, item: GearItem?, done: () -> Unit) {
             item { Text("Retired gear leaves the pickers; its runs and stats stay.", color = Secondary, fontSize = 12.sp) }
         }
         item {
-            Text(problem ?: if (item == null) "Takes a minute or two to show on downwind.pro."
-                else "A new name changes every run that used it. Takes a minute or two to show.",
-                color = if (problem == null) Secondary else BadColor, fontSize = 12.sp)
+            Text(if (item == null) "Shows here at once, and on downwind.pro a minute or two after it's sent."
+                else "A new name changes every run that used it. Takes a minute or two to show once it's sent.",
+                color = Secondary, fontSize = 12.sp)
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedButton(onClick = done) { Text("Cancel") }
-                if (sending) CircularProgressIndicator(Modifier.size(24.dp))
-                else Button(enabled = ok, onClick = {
+                Button(enabled = ok, onClick = {
                     val e = if (item != null) GearEdit(
                         kind.slug, item.name,
                         to = trimmed.takeIf { it != item.name },
                         retired = retired.takeIf { it != item.retired },
                         activities = only.sorted().takeIf { only != item.only.toSet() },
                     ) else GearEdit(kind.slug, trimmed, activities = only.sorted().ifEmpty { null })
-                    if (e.to == null && e.retired == null && e.activities == null && item != null) {
-                        done()
-                    } else {
-                        sending = true
-                        scope.launch {
-                            val sent = GearEdits.send(context, e)
-                            sending = false
-                            if (sent) done() else problem = "Couldn't reach downwind.pro. Try again in a bit."
-                        }
-                    }
+                    if (e.to != null || e.retired != null || e.activities != null || item == null) GearEdits.send(e, item)
+                    done()
                 }) { Text("Save") }
             }
         }

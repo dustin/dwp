@@ -171,10 +171,13 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
     val log by runs.log.collectAsState()
     val uploads by Uploads.log.collectAsState()
     val watch by Pairing.watch.collectAsState()
+    val edits by EditQueue.log.collectAsState()
     val rider = linkedRider(log.account)
     LaunchedEffect(rider) {
         Uploads.kick()
         rider?.let {
+            EditQueue.kick()
+            EditQueue.refresh()
             RunPrefs.refresh(it)
             Uploads.linked()
             HealthExtras.linked()
@@ -220,6 +223,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                 }
             }
             item { CoursesPanel(openCourse) }
+            if (edits.rows.isNotEmpty()) item { Panel { EditsCard() } }
             item { Panel { DataExportCard() } }
         }
         item {

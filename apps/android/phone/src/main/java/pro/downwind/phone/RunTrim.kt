@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -29,7 +28,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,14 +39,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import pro.downwind.wear.AppApi
-import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.Edit
 import pro.downwind.wear.feed.RunDetail
 import pro.downwind.wear.feed.RunSummary
-import pro.downwind.wear.record.Net
 import java.util.Locale
 
 // The run map's controls (dwp #142), as on iPhone (apps/apple/Phone/RunTrim.swift):
@@ -203,10 +196,6 @@ fun trimReload(): Int {
 /** The scissors' sheet: what the trim cut and why, Undo trim and Auto trim. */
 @Composable
 private fun TrimSheet(run: RunSummary, trim: RunDetail.Trim, sent: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var sending by remember { mutableStateOf<String?>(null) }
-    var problem by remember { mutableStateOf<String?>(null) }
     fun line(end: String, cut: RunDetail.Trim.Cut, beach: String): String? {
         if (cut.points.isEmpty()) return null
         val how = if (trim.auto) ", on land at $beach (automatic)" else " (by hand)"
@@ -222,40 +211,27 @@ private fun TrimSheet(run: RunSummary, trim: RunDetail.Trim, sent: () -> Unit) {
         val actions = listOfNotNull(if (trim.trimmed) "undo" to "Undo trim" else null, "auto" to "Auto trim")
         actions.forEach { (action, title) ->
             Box(Modifier.fillMaxWidth().background(Color(0xFF2C2C2E), RoundedCornerShape(10.dp))
-                .clickable(enabled = sending == null) {
-                    sending = action
-                    scope.launch {
-                        val ok = RunTrimApi.send(context, run.id, action)
-                        sending = null
-                        if (ok) sent() else problem = "Couldn't reach downwind.pro. Try again in a bit."
-                    }
+                .clickable {
+                    RunTrimApi.send(run.id, trim, action)
+                    sent()
                 }
                 .padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                if (sending == action) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                else Text(title, fontWeight = FontWeight.SemiBold)
+                Text(title, fontWeight = FontWeight.SemiBold)
             }
         }
-        Text(problem ?: "Takes a minute or two to show.", color = Secondary, fontSize = 12.sp)
+        Text("Takes a minute or two to show once it's sent.", color = Secondary, fontSize = 12.sp)
         Spacer(Modifier.size(4.dp))
     }
 }
 
 /**
- * POST /app/trim: ask for the run's trim to be undone ("undo") or redone
- * ("auto"). The bot does it and republishes; the run page sees it when its
- * run.json changes.
+ * Ask for the run's trim to be undone ("undo") or redone ("auto"): a queued
+ * trim Edit (Edits.kt, dwp #175) from the ends run.json shows now. The bot
+ * does it and republishes; the run page sees it when its run.json changes.
  */
 object RunTrimApi {
-    private const val TIMEOUT = 10_000
-
-    /** false: not sent (no link, no network, or refused). */
-    suspend fun send(context: Context, run: String, action: String): Boolean {
-        val signer = Runs.get(context).signer() ?: return false
-        val body = buildJsonObject {
-            put("key", signer.publicKey)
-            put("run", run)
-            put("action", action)
-        }.toString().toByteArray()
-        return Net.post(AppApi.app("trim"), body, signer.sign(body), TIMEOUT)?.status == 200
+    fun send(run: String, trim: RunDetail.Trim, action: String) {
+        val from = trim.startTsi to trim.endTsi
+        EditQueue.add(listOf(if (action == "auto") Edit.autoTrim(run, from) else Edit.trim(run, from, null)))
     }
 }

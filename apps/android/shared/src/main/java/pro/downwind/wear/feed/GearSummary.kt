@@ -327,6 +327,8 @@ data class GearEdit(
     val activities: List<String>? = null,
     /** Epoch ms. */
     val asked: Long = System.currentTimeMillis(),
+    /** The queued Edit's id (Edits.kt): not shown once that comes to nothing. */
+    val id: String? = null,
 ) {
     companion object {
         /** How long a change is shown without gear.csv having it, ms. */

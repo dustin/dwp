@@ -7,11 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -24,40 +22,33 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import pro.downwind.wear.AppApi
-import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Activity
+import pro.downwind.wear.feed.Edit
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.RunEdit
 import pro.downwind.wear.feed.RunSummary
-import pro.downwind.wear.record.Net
+import pro.downwind.wear.feed.editName
 import pro.downwind.wear.record.RunPrefs
 
 // Edit run (the run page's Edit, and a done upload's Change activity): the
 // activity, Downwind, and the gear of each kind the activity takes, offered
-// as the gear's "for" says (gear.csv, !gearfor). Each change is a POST
-// /app/run-gear; the bot does it and republishes. Shown at once, kept on top
+// as the gear's "for" says (gear.csv, !gearfor). Each change is a queued
+// Edit (Edits.kt, dwp #175), sent when there's signal. Shown at once, kept on top
 // of runs.csv for an hour (RunEdit in shared). As apps/apple/Phone/RunEdit.swift.
 
 /** This phone's run changes, until runs.csv shows them. */
 object RunEdits {
-    private const val TIMEOUT = 10_000
     private val LIST = ListSerializer(RunEdit.serializer())
     private val json = Json { ignoreUnknownKeys = true }
     private lateinit var ctx: Context
@@ -71,25 +62,29 @@ object RunEdits {
     }
 
     /** run with this phone's changes on top. */
-    fun shown(run: RunSummary, edits: List<RunEdit> = state.value): RunSummary =
-        RunEdit.apply(RunEdit.live(edits, System.currentTimeMillis() / 1000.0), run)
+    fun shown(run: RunSummary, edits: List<RunEdit> = state.value): RunSummary {
+        val log = EditQueue.log.value
+        return RunEdit.apply(RunEdit.live(edits.filterNot { log.undone(it.id) }, System.currentTimeMillis() / 1000.0), run)
+    }
 
-    /** Send each change in order; false at the first not sent (no link, no network, or refused): the ones before it stand. */
-    suspend fun send(context: Context, run: String, changes: List<Pair<String, String>>): Boolean {
-        val signer = Runs.get(context).signer() ?: return false
-        for ((kind, value) in changes) {
-            val body = buildJsonObject {
-                put("key", signer.publicKey)
-                put("run", run)
-                put("kind", kind)
-                put("name", value)
-            }.toString().toByteArray()
-            if (Net.post(AppApi.app("run-gear"), body, signer.sign(body), TIMEOUT)?.status != 200) return false
-            val now = System.currentTimeMillis() / 1000.0
-            state.value = RunEdit.live(state.value + RunEdit(run, kind, value, now), now)
-            prefs.edit().putString("edits", json.encodeToString(LIST, state.value)).apply()
+    /**
+     * Queue each change as an Edit (Edits.kt) from what run shows now, and
+     * show it at once. The activity goes first so the bot checks gear against it.
+     */
+    fun send(run: RunSummary, changes: List<Pair<String, String>>) {
+        val now = System.currentTimeMillis() / 1000.0
+        val edits = changes.map { (kind, value) ->
+            val to = value.removePrefix("new ").takeUnless { GearName.isUnspecified(it) }
+            val e = when (kind) {
+                "activity" -> Edit.activity(run.id, run.activity ?: Activity.DEFAULT, value)
+                "downwind" -> Edit.downwind(run.id, run.downwind, value == "true")
+                else -> Edit.gear(run.id, kind, if (RunEdit.published(kind)) editName(RunEdit.current(run, kind)) else null, to)
+            }
+            e to RunEdit(run.id, kind, value, now, e.id)
         }
-        return true
+        state.value = RunEdit.live(state.value + edits.map { it.second }, now)
+        prefs.edit().putString("edits", json.encodeToString(LIST, state.value)).apply()
+        EditQueue.add(edits.map { it.first })
     }
 }
 
@@ -97,8 +92,6 @@ object RunEdits {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RunEditSheet(run: RunSummary, withGear: Boolean = true, close: () -> Unit, sent: () -> Unit = {}) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val activities by RunPrefs.activities.collectAsState()
     val gear by RunPrefs.gearList.collectAsState()
     var slug by remember(run.id) { mutableStateOf(run.activity ?: Activity.DEFAULT) }
@@ -109,8 +102,6 @@ fun RunEditSheet(run: RunSummary, withGear: Boolean = true, close: () -> Unit, s
             for (k in listOf("foil", "board", "tail")) put(k, RunEdit.current(run, k) ?: GearName.UNSPECIFIED)
         }
     }
-    var sending by remember { mutableStateOf(false) }
-    var problem by remember { mutableStateOf<String?>(null) }
     val activity = Activity.find(slug, activities)
     val list = if (activities.any { it.slug == slug }) activities else listOf(activity) + activities
 
@@ -153,20 +144,16 @@ fun RunEditSheet(run: RunSummary, withGear: Boolean = true, close: () -> Unit, s
                     }
                 }
             }
-            Text(problem ?: "Takes a minute or two to show on downwind.pro.", color = Secondary, fontSize = 12.sp)
+            Text("Shows here at once, and on downwind.pro a minute or two after it's sent.", color = Secondary, fontSize = 12.sp)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = close) { Text("Cancel") }
                 Spacer(Modifier.weight(1f))
-                Button(enabled = !sending && changes.isNotEmpty() && !incomplete, onClick = {
-                    sending = true
-                    problem = null
-                    scope.launch {
-                        val ok = RunEdits.send(context, run.id, changes)
-                        sending = false
-                        if (ok) { sent(); close() } else problem = "Couldn't reach downwind.pro. Try again in a bit."
-                    }
+                Button(enabled = changes.isNotEmpty() && !incomplete, onClick = {
+                    RunEdits.send(run, changes)
+                    sent()
+                    close()
                 }) {
-                    if (sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Save")
+                    Text("Save")
                 }
             }
         }

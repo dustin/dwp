@@ -146,6 +146,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Recorder.resumeIfNeeded() // a run whose service didn't come back
                 Uploads.kick()
+                EditQueue.kick() // edits made without signal
                 LiveAlerts.refresh() // a token can change; an earlier send may be waiting
                 LiveAlerts.loadCrews() // whose going the run cards pick out (#95)
                 var refreshed = 0L

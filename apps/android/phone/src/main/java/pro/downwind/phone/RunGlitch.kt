@@ -1,6 +1,5 @@
 package pro.downwind.phone
 
-import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -11,37 +10,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.launch
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import pro.downwind.wear.AppApi
-import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.Edit
 import pro.downwind.wear.feed.RunSummary
 import pro.downwind.wear.feed.TrackPoint
-import pro.downwind.wear.record.Net
-import kotlin.math.roundToLong
 
 // A run's top speed as a GPS glitch from the phone (dwp #130), as on iPhone
 // (apps/apple/Phone/RunGlitch.swift) and the site's Edit ▸ Top speed (#112):
 // drop the reading the top speed is, so the next fastest counts, or put
-// every dropped reading back. The bot does it and republishes; the run page
+// every dropped reading back. Queued edits (Edits.kt); the bot does them and republishes; the run page
 // looks again the way it does after a trim (TrimSent).
 
 /** The glitch sheet over the run page, from tapping Max. */
@@ -64,26 +51,14 @@ fun topReading(points: List<TrackPoint>, top: Double?): TrackPoint? {
 
 @Composable
 private fun GlitchSheet(run: RunSummary, recorded: List<TrackPoint>, dropped: List<List<Double>>, sent: () -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var sending by remember { mutableStateOf<String?>(null) }
-    var problem by remember { mutableStateOf<String?>(null) }
     val reading = remember(recorded, run.maxSpeedKmh) { topReading(recorded, run.maxSpeedKmh) }
 
     @Composable
-    fun action(key: String, title: String, send: suspend () -> Boolean) {
+    fun action(title: String, send: () -> Unit) {
         Box(Modifier.fillMaxWidth().background(Color(0xFF2C2C2E), RoundedCornerShape(10.dp))
-            .clickable(enabled = sending == null) {
-                sending = key
-                scope.launch {
-                    val ok = send()
-                    sending = null
-                    if (ok) sent() else problem = "Couldn't reach downwind.pro. Try again in a bit."
-                }
-            }
+            .clickable { send(); sent() }
             .padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-            if (sending == key) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Text(title, fontWeight = FontWeight.SemiBold)
+            Text(title, fontWeight = FontWeight.SemiBold)
         }
     }
 
@@ -93,9 +68,7 @@ private fun GlitchSheet(run: RunSummary, recorded: List<TrackPoint>, dropped: Li
             Text("Top speed ${RunText.speed(speed)}", fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text("At ${RunText.clockSeconds(reading.t)}. If that's a GPS glitch, drop it and the next fastest reading counts.",
                 color = Secondary, fontSize = 14.sp)
-            action("drop", "Drop the ${RunText.speed(speed)} reading") {
-                RunGlitchApi.drop(context, run.id, reading.t.roundToLong())
-            }
+            action("Drop the ${RunText.speed(speed)} reading") { RunGlitchApi.drop(run.id, reading.t) }
         } else {
             Text("Top speed", fontSize = 19.sp, fontWeight = FontWeight.Bold)
             Text("This run has no speeds to fix.", color = Secondary, fontSize = 14.sp)
@@ -104,32 +77,21 @@ private fun GlitchSheet(run: RunSummary, recorded: List<TrackPoint>, dropped: Li
             Text("Already dropped: " + dropped.filter { it.size >= 2 }
                 .joinToString(", ") { "${RunText.speed(it[1])} at ${RunText.clockSeconds(it[0])}" },
                 color = Secondary, fontSize = 14.sp)
-            action("restore", if (dropped.size == 1) "Put it back" else "Put them back") {
-                RunGlitchApi.restore(context, run.id)
-            }
+            action(if (dropped.size == 1) "Put it back" else "Put them back") { RunGlitchApi.restore(run.id, dropped) }
         }
-        Text(problem ?: "Takes a minute or two to show.", color = Secondary, fontSize = 12.sp)
+        Text("Takes a minute or two to show once it's sent.", color = Secondary, fontSize = 12.sp)
         Spacer(Modifier.size(4.dp))
     }
 }
 
-/** POST /app/glitch: {run, action: "drop", at} or {run, action: "restore"}. */
+/**
+ * Leave a reading out of the top speed, or put back the dropped ones: queued
+ * glitch Edits (Edits.kt, dwp #175), one per reading, so each is the same
+ * however often it's sent.
+ */
 object RunGlitchApi {
-    private const val TIMEOUT = 10_000
+    fun drop(run: String, at: Double) = EditQueue.add(listOf(Edit.glitch(run, at, true)))
 
-    /** false: not sent (no link, no network, or refused). */
-    suspend fun drop(context: Context, run: String, at: Long): Boolean = send(context, run, "drop", at)
-
-    suspend fun restore(context: Context, run: String): Boolean = send(context, run, "restore", null)
-
-    private suspend fun send(context: Context, run: String, action: String, at: Long?): Boolean {
-        val signer = Runs.get(context).signer() ?: return false
-        val body = buildJsonObject {
-            put("key", signer.publicKey)
-            put("run", run)
-            put("action", action)
-            if (at != null) put("at", at)
-        }.toString().toByteArray()
-        return Net.post(AppApi.app("glitch"), body, signer.sign(body), TIMEOUT)?.status == 200
-    }
+    fun restore(run: String, dropped: List<List<Double>>) =
+        EditQueue.add(dropped.mapNotNull { it.firstOrNull() }.map { Edit.glitch(run, it, false) })
 }
