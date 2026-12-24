@@ -587,6 +587,26 @@ CREATE TABLE run_events(
   score INTEGER    -- rate: 0-10
 );
 
+-- Every edit to a rider's runs and gear from the apps and the site (dwp
+-- #175), as dwp-api keeps it on aws1 and the bot settled it: copied by
+-- db/run-events-sync, an edit replacing its row as it changes.
+CREATE TABLE app_edits(
+  id UUID PRIMARY KEY,         -- made by the device when the rider asked
+  device VARCHAR,              -- the device that sent it
+  rider VARCHAR,
+  run VARCHAR,                 -- the run's id (dwid); empty for a gear-item edit
+  field VARCHAR,               -- activity, downwind, gear:<kind>, trim, glitch:<tsi>, split, join, gear-item:<kind>
+  from_value VARCHAR,          -- JSON: what it was when asked; empty when the device couldn't know
+  to_value VARCHAR,            -- JSON: what it's to be
+  made TIMESTAMP WITH TIME ZONE,      -- when the rider asked (the device's clock)
+  received TIMESTAMP WITH TIME ZONE,  -- when dwp-api took it
+  state VARCHAR,               -- queued, applied, same, conflict, refused, failed
+  current_value VARCHAR,       -- JSON: for a conflict, what the field was instead
+  why VARCHAR,                 -- for refused or failed
+  done TIMESTAMP WITH TIME ZONE,      -- when the bot settled it
+  changed TIMESTAMP WITH TIME ZONE    -- the latest of received and done; the sync reads from its max
+);
+
 -- App uploads (dwp-api's /app/uploads) this database has imported, one row
 -- per upload, written by the bot as each one imports (bot/phone_uploads.py).
 -- dwp-api keeps an imported upload's GPX, and the bot, when it

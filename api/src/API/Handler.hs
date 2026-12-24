@@ -463,8 +463,9 @@ syncGet :: Api es => Action es ()
 syncGet = do
   evs <- numberParam "events" 0 ints
   health <- numberParam "health" 0 ints
+  edits <- Timestamp <$> numberParam "edits" 0 "edits is a time, epoch seconds"
   limit <- max 1 . min 5000 <$> numberParam "limit" 1000 ints
-  json =<< lift (sync evs health limit =<< now)
+  json =<< lift (sync evs health edits limit =<< now)
   where
     ints = "events, health and limit are integers"
 

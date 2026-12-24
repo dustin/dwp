@@ -47,7 +47,7 @@ class ExportTest(unittest.TestCase):
         names = [n for n, _ in ex.tables_for({"dwlist", "run_recorder"})]
         self.assertIn("recorder", names)
         self.assertIn("runs", names)
-        for n in ("course_lines", "app_uploads", "room_imports"):
+        for n in ("course_lines", "app_uploads", "room_imports", "edits"):
             self.assertNotIn(n, names)
         everything = set(ex.OPTIONAL.values())
         self.assertEqual(len(ex.tables_for(everything)), len(ex.TABLES))

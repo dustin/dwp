@@ -27,6 +27,7 @@ REQUIRED = [
     ("migrate-track-source.sql", "riders", "track_source"),
     ("migrate-routes.sql", "routes", None),
     ("migrate-routes.sql", "route_edges", None),
+    ("migrate-app-edits.sql", "app_edits", None),
 ]
 
 

@@ -5,6 +5,7 @@ module Store.Edits
   , moveEdit
   , recentEdits
   , openEdits
+  , editsSince
   ) where
 
 import           API.Check
@@ -66,6 +67,14 @@ recentEdits c rider (Timestamp now) = map rowOf <$> query c
 -- | Edits the bot hasn't settled, oldest first, for the resync.
 openEdits :: Conn -> IO [EditRow]
 openEdits c = map rowOf <$> query c "SELECT * FROM edits WHERE state = 'queued' ORDER BY received, made" []
+
+-- | Edits changed (received or settled) at or after a time, oldest change
+-- first, at most limit, for the sync. At or after: the sync asks again from
+-- the last change it saw, and keeps each edit by id.
+editsSince :: Conn -> Timestamp -> Int -> IO [EditRow]
+editsSince c since limit = map rowOf <$> query c
+  "SELECT * FROM edits WHERE coalesce(done, received) >= ? ORDER BY coalesce(done, received), id LIMIT ?"
+  [toField since, toField limit]
 
 editRow :: Conn -> Text -> IO (Maybe EditRow)
 editRow c eid = fmap rowOf <$> queryOne c "SELECT * FROM edits WHERE id = ?" [toField eid]

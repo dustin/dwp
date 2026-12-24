@@ -59,7 +59,7 @@ module FX.Store
 import           API.Bus         (BotCommand, Change)
 import           API.Check       (Check)
 import           API.Counts      (Latest)
-import           API.Edits       (Accepted, EditReq)
+import           API.Edits       (Accepted, EditReq, SyncedEdit)
 import           API.Crews       (CrewRow, CrewSet, CrewView, MemberRow)
 import           API.Events      (DeviceRow, EventBatch, StoredEvent)
 import           API.Exports     (ExportRow)
@@ -80,13 +80,13 @@ import           Effectful.TH    (makeEffect)
 import           Live.Feed       (Feed, Pending, Session)
 import           Push.Notice     (Notice, PushDevice)
 
--- | GET /backend/sync: events after an id and workouts after a seq, at
--- most @limit@ of each, every device with a devices row, and every crew with
--- the memberships of it.
-data SyncPage = SyncPage {events :: [StoredEvent], workouts :: [WorkoutRow], devices :: [DeviceRow], crews :: [CrewRow], members :: [MemberRow], limit :: Int}
+-- | GET /backend/sync: events after an id, workouts after a seq and edits
+-- changed at or after a time, at most @limit@ of each, every device with a
+-- devices row, and every crew with the memberships of it.
+data SyncPage = SyncPage {events :: [StoredEvent], workouts :: [WorkoutRow], edits :: [SyncedEdit], devices :: [DeviceRow], crews :: [CrewRow], members :: [MemberRow], limit :: Int}
 
 instance ToJSON SyncPage where
-  toJSON p = object ["events" .= p.events, "workouts" .= p.workouts, "devices" .= p.devices, "crews" .= p.crews, "members" .= p.members, "limit" .= p.limit]
+  toJSON p = object ["events" .= p.events, "workouts" .= p.workouts, "edits" .= p.edits, "devices" .= p.devices, "crews" .= p.crews, "members" .= p.members, "limit" .= p.limit]
 
 data Store :: Effect where
   -- | A checked batch and the address it came from: the seq to ack.
@@ -119,7 +119,8 @@ data Store :: Effect where
   -- | What this device's rider says in one crew, and the list after it.
   SetCrewFlags :: Device -> CrewSet -> Store m (Check [CrewView])
   -- | Events after an id, workouts after a seq, at most so many of each.
-  Sync :: Int -> Int -> Int -> UTCTime -> Store m SyncPage
+  -- | Events after an id, workouts after a seq, edits changed since a time, the most of each.
+  Sync :: Int -> Int -> Timestamp -> Int -> UTCTime -> Store m SyncPage
   -- | Devices heard from or changed since a time (everyone for Nothing).
   ListPeople :: Maybe UTCTime -> UTCTime -> Store m [DeviceRow]
   UploadGpx :: Text -> Store m (Maybe ByteString)

@@ -30,6 +30,8 @@ module API.Edits
   , parseEditState
   , EditRow (..)
   , EditView (..)
+  , SyncedEdit (..)
+  , editChanged
   , Accepted (..)
   , Outcome (..)
   , parseEdits
@@ -53,7 +55,9 @@ import qualified Data.ByteString.Lazy as LBS
 import           Data.Char            (isAsciiLower, isAsciiUpper, isControl,
                                        isDigit, isHexDigit, isSpace)
 import           Data.Text            (Text)
+import           Data.Maybe           (fromMaybe)
 import qualified Data.Text            as T
+import qualified Data.Text.Encoding   as TE
 
 maxBody :: Int
 maxBody = 64 * 1024
@@ -139,6 +143,25 @@ instance ToJSON EditView where
     , "made" .= e.made, "received" .= e.received, "state" .= e.state, "current" .= e.current
     , "why" .= e.why, "done" .= e.done, "mine" .= (e.device == viewer) ]
     <> ["from" .= f | Just f <- [e.from]]
+
+-- | An edit as the sync copies it to the dwp database (db/run-events-sync):
+-- every column, with @from@, @to@ and @current@ as JSON text (@from_value@
+-- null when the device didn't say, @"null"@ when it said null).
+newtype SyncedEdit = SyncedEdit EditRow
+
+instance ToJSON SyncedEdit where
+  toJSON (SyncedEdit e) = object
+    [ "id" .= e.id, "device" .= e.device, "rider" .= e.rider, "run" .= e.run, "field" .= e.field
+    , "from_value" .= (asJsonText <$> e.from), "to_value" .= asJsonText e.to, "made" .= e.made
+    , "received" .= e.received, "state" .= e.state, "current_value" .= (asJsonText <$> e.current)
+    , "why" .= e.why, "done" .= e.done, "changed" .= editChanged e ]
+    where
+      asJsonText = TE.decodeUtf8 . LBS.toStrict . A.encode
+
+-- | When an edit last changed: settled, or else received. The sync reads
+-- edits changed at or after a time.
+editChanged :: EditRow -> Timestamp
+editChanged e = fromMaybe e.received e.done
 
 -- | A batch taken: the ids the device may forget (kept now or before),
 -- those it may not send again and why, and the new rows for the bot.

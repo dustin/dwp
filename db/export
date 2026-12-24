@@ -147,12 +147,14 @@ TABLES = [
     # Which of their files the bot imported (dwp #123): app uploads and room files.
     ("app_uploads", "select * from dwp.main.app_uploads where rider = {r} order by imported_at"),
     ("room_imports", "select * from dwp.main.matrix_imports where rider = {r} order by imported_at"),
+    # Every change they made to their runs and gear from the apps or the site (dwp #175).
+    ("edits", "select * from dwp.main.app_edits where rider = {r} order by made, id"),
 ]
 
 # The source table of each TABLES entry that a database may not have yet
 # (its migration not run): left out rather than failing the export.
 OPTIONAL = {"recorder": "run_recorder", "course_lines": "beach_lines",
-            "app_uploads": "app_uploads", "room_imports": "matrix_imports"}
+            "app_uploads": "app_uploads", "room_imports": "matrix_imports", "edits": "app_edits"}
 
 
 def server_tables():
@@ -521,6 +523,13 @@ the run it goes with (empty if none).</dd>
 <code>course-lines.geojson</code>.</dd>
 <dt>app_uploads, room_imports</dt><dd>The GPX files the apps uploaded and the files sent to the chat
 room that were imported, with the run each made (<code>dwid</code>).</dd>
+<dt>edits</dt><dd>Every change made to the runs and gear from the apps or the site: <code>field</code>
+(what it changed: activity, downwind, <code>gear:</code> a kind, trim, <code>glitch:</code> a reading's
+time, split, join, or <code>gear-item:</code> a kind for the gear itself), <code>from_value</code> and
+<code>to_value</code> (JSON: what it was when asked, empty when the device couldn't know, and what it was
+to be), when it was <code>made</code> and <code>received</code>, and how it went (<code>state</code>:
+applied, same (already so), conflict (it had changed meanwhile, to <code>current_value</code>), refused
+or failed, with <code>why</code>).</dd>
 <dt>app_devices, app_events</dt><dd>The phones and watches linked to the rider in the Downwind Pro apps,
 and their going / went / rating taps.</dd>
 <dt>activities, gear_kinds, activity_kinds</dt><dd>What can be ridden (<code>slug</code> is what

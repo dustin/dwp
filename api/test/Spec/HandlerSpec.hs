@@ -587,6 +587,14 @@ spec = do
       earlier <- length <$> sentMessages w
       bot w "hello" []
       map apiKind . drop earlier <$> sentMessages w `shouldReturn` ["edit", "result"]
+      -- and the sync copies every edit to the dwp database, as it is now
+      synced <- jsonBody <$> getAuth w "/backend/sync?edits=0"
+      let syncedRow i = [(at ["state"] e, at ["from_value"] e, at ["rider"] e) | Just (Array es) <- [at ["edits"] synced], e <- toList es, at ["id"] e == Just (String i)]
+      syncedRow "aaaaaaaa-1111-4111-8111-000000000001" `shouldBe` [(Just (String "applied"), Just (String "\"orca 685\""), Just (String "walter"))]
+      syncedRow "aaaaaaaa-1111-4111-8111-000000000002" `shouldBe` [(Just (String "conflict"), Just (String "true"), Just (String "walter"))]
+      syncedRow "aaaaaaaa-1111-4111-8111-000000000009" `shouldBe` [(Just (String "queued"), Just (String "\"sup\""), Just (String "walter"))]
+      afterAll <- jsonBody <$> getAuth w "/backend/sync?edits=4102444800"
+      at ["edits"] afterAll `shouldBe` Just (Array mempty)
 
     it "hands a run's gear change to the bot for the device's rider (dwp #97)" do
       w <- newWorld

@@ -14,15 +14,19 @@ safe to rerun and catches up after any gap; the log on aws1 is never pruned,
 so a restored database just pulls again), workouts replace their row in
 run_health, rider_devices is replaced with dwp-api's devices (linked
 riders, claims, hidden), and the crews and the memberships of them are
-replaced with dwp-api's. It never creates or changes tables: run_events,
-rider_devices, run_health, crews and crew_members must already exist
-(schema.sql). Run it with the conditions job.
+replaced with dwp-api's. Edits to runs and gear (dwp #175) changed since
+app_edits' latest replace their rows, so each is kept as the bot last
+settled it. It never creates or changes tables: run_events, rider_devices,
+run_health, crews and crew_members must already exist (schema.sql), and
+app_edits is left out, with a line saying so, until migrate-app-edits.sql
+has made it. Run it with the conditions job.
 """
 
 import json
 import os
 import sys
 import urllib.request
+from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -89,6 +93,32 @@ def save_health(workouts):
     return rows[-1][-1]
 
 
+EDIT_COLS = [("id", "UUID"), ("device", "VARCHAR"), ("rider", "VARCHAR"), ("run", "VARCHAR"),
+             ("field", "VARCHAR"), ("from_value", "VARCHAR"), ("to_value", "VARCHAR"),
+             ("made", "TIMESTAMPTZ"), ("received", "TIMESTAMPTZ"), ("state", "VARCHAR"),
+             ("current_value", "VARCHAR"), ("why", "VARCHAR"), ("done", "TIMESTAMPTZ"),
+             ("changed", "TIMESTAMPTZ")]
+
+
+def stamp(t):
+    """Epoch seconds as ISO UTC, or None."""
+    return None if t is None else datetime.fromtimestamp(t, timezone.utc).isoformat()
+
+
+def edit_row(e):
+    return (e["id"], e["device"], e["rider"], e.get("run"), e["field"], e.get("from_value"), e["to_value"],
+            stamp(e["made"]), stamp(e["received"]), e["state"], e.get("current_value"), e.get("why"),
+            stamp(e.get("done")), stamp(e["changed"]))
+
+
+def save_edits(edits):
+    """Replace each edit's row with dwp-api's; the latest change seen, epoch seconds."""
+    duckdb(temp_table("new_edits", EDIT_COLS, [edit_row(e) for e in edits]) + """
+        insert or replace into app_edits by name select * from new_edits;
+        """, what="app_edits upsert")
+    return max(e["changed"] for e in edits)
+
+
 def row(e):
     day, spot, hour = e["run"].split("/")
     return (e["id"], e["device"], e["seq"], e["ts"], e["received"], e["cmd"], e["run"],
@@ -136,23 +166,37 @@ def main():
     token = open(token_file).read().strip()
     last = duckdb("select coalesce(max(id), 0) as last from run_events;", json_out=True)[0]["last"]
     seq = duckdb("select coalesce(max(seq), 0) as last from run_health;", json_out=True)[0]["last"]
-    n_events = n_health = 0
+    has_edits = duckdb("select count(*) as n from duckdb_tables() where database_name = current_database() "
+                       "and table_name = 'app_edits';", json_out=True)[0]["n"] > 0
+    # at or after the latest change kept (a hair before, for the float's rounding): those come again, harmlessly
+    since = duckdb("select coalesce(epoch(max(changed)), 0) as t from app_edits;",
+                   json_out=True)[0]["t"] - 0.001 if has_edits else 0
+    n_events = n_health = n_edits = 0
     while True:
-        got = get(f"/backend/sync?events={last}&health={seq}&limit={PAGE}", token)
+        got = get(f"/backend/sync?events={last}&health={seq}&edits={max(since, 0)}&limit={PAGE}", token)
         if got["events"]:
             last = save_events(got["events"])
             n_events += len(got["events"])
         if got["workouts"]:
             seq = save_health(got["workouts"])
             n_health += len(got["workouts"])
-        if len(got["events"]) < got["limit"] and len(got["workouts"]) < got["limit"]:
+        edits = got.get("edits", []) if has_edits else []
+        more_edits = len(edits) >= got["limit"]
+        if edits:
+            latest = save_edits(edits)
+            n_edits += len(edits)
+            # a whole page changed at one moment can't be paged past by time
+            more_edits = more_edits and latest > since
+            since = latest
+        if len(got["events"]) < got["limit"] and len(got["workouts"]) < got["limit"] and not more_edits:
             break
     devices = save_devices(got["devices"])
     # an older dwp-api sends no crews; leaving the tables alone beats emptying them
     crews = save_crews(got["crews"], got["members"]) if "crews" in got else None
     print(f"run-events-sync: {n_events} new events, up to id {last}; {devices} devices; "
           f"{n_health} workouts' health extras"
-          + (f"; {crews} crews" if crews is not None else ""))
+          + (f"; {crews} crews" if crews is not None else "")
+          + (f"; {n_edits} edits" if has_edits else "; edits left out until migrate-app-edits.sql has run"))
 
 
 if __name__ == "__main__":

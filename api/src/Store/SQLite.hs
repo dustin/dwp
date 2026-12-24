@@ -5,6 +5,7 @@ module Store.SQLite
   , openStore
   ) where
 
+import           API.Edits                  (SyncedEdit (..))
 import           API.Events                 (DeviceRow (..))
 import           API.Time                   (hstIso)
 import           API.Units                  (timestamp)
@@ -51,12 +52,13 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   RegisterPush who reg cs now -> writing db \c -> Push.register c who reg cs (timestamp now)
   CrewViews who -> reading db \c -> Crews.crewViewsFor c who
   SetCrewFlags who cs -> transaction db \c -> Crews.setCrewFlags c who cs
-  Sync events health limit now -> writing db \c -> do
+  Sync events health edits limit now -> writing db \c -> do
     -- a claim nobody answered expires here too, so the sync sees it
     Events.expire c now
     SyncPage
       <$> Events.after c events limit
       <*> Health.workoutsAfter c health limit
+      <*> (map SyncedEdit <$> Edits.editsSince c edits limit)
       <*> (filter (isJust . (.changed)) <$> Events.devices c Nothing)
       <*> Crews.crewRows c
       <*> Crews.memberRows c
