@@ -78,7 +78,10 @@ def segments(src, n, get):
         playlist = get(src).decode()
     lines = playlist.splitlines()
     segs = [(duration(lines[i]), urllib.parse.urljoin(src, lines[i + 1]))
-            for i in range(len(lines) - 1) if lines[i].startswith("#EXTINF")][-n:]
+            for i in range(len(lines) - 1) if lines[i].startswith("#EXTINF")]
+    # Ozolio sometimes lists a segment as #EXTINF:-47718.7 (an encoder clock
+    # jump); leave such a segment out rather than fail the whole round.
+    segs = [s for s in segs if s[0] > 0][-n:]
     if not segs:
         raise OSError(f"no segments in {src}")
     return segs
@@ -86,7 +89,7 @@ def segments(src, n, get):
 
 def duration(extinf):
     """The seconds in an #EXTINF line; a clear error for a malformed one."""
-    m = re.match(r"#EXTINF:\s*(\d+(?:\.\d*)?)", extinf)
+    m = re.match(r"#EXTINF:\s*(-?\d+(?:\.\d*)?)", extinf)
     if not m:
         raise ValueError(f"bad HLS segment line {extinf!r}")
     return float(m.group(1))
