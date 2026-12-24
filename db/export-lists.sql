@@ -217,9 +217,23 @@ ORDER BY
     rh.zones AS hr_zones,
     rh.source AS health_source,
     hh.hr_hist,
-    rr.recorder
+    rr.recorder,
+    -- Every kind of the run's gear as JSON {kind: name} (dwp #187), board,
+    -- foil and tail too, for the apps' Equipment pages: a kind added to
+    -- gear_kinds shows with no new column.
+    gg.gear
   FROM dwlist_resolved dr
   LEFT JOIN run_health_match rh ON rh.dwid = dr.id
+  LEFT JOIN (
+    SELECT dwid, json_group_object(kind, "name")::VARCHAR AS gear
+    FROM (
+      SELECT rg.dwid, g.kind, g."name"
+      FROM run_gear rg JOIN gear g ON g.id = rg.gear_id
+      WHERE rg.dwid IN (SELECT id FROM dwlist WHERE rider = getvariable('rider'))
+      QUALIFY row_number() OVER (PARTITION BY rg.dwid, g.kind ORDER BY g.id) = 1
+    )
+    GROUP BY dwid
+  ) gg ON gg.dwid = dr.id
   -- What the recording app saw (run_recorder), only for runs with a GPS
   -- gap: JSON [{t, kind, detail, until, beats}], t and until epoch seconds,
   -- for the run page's gaps note.

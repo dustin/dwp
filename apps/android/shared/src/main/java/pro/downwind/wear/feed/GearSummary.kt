@@ -134,8 +134,13 @@ object GearOf {
     /** The site's foil name (data.js normalizeFoil drops the area). */
     fun foil(r: RunSummary): String? = r.foil?.replace(area, "")
 
-    /** r's foil or board, or null with none. */
-    fun name(r: RunSummary, kind: GearKind): String? = if (kind == GearKind.FOIL) foil(r) else r.board
+    /** r's gear of kind, or null with none: runs.csv's gear JSON (dwp #187), else its board and tail columns (an older export). */
+    fun name(r: RunSummary, kind: GearKind): String? = when (kind) {
+        GearKind.FOIL -> foil(r)
+        GearKind.BOARD -> r.gear?.get("board") ?: r.board
+        GearKind.TAIL -> r.gear?.get("tail") ?: r.tail
+        else -> r.gear?.get(kind.slug)
+    }
 
     /** Whether r went with name; "unknown" (or "unknown foil") is none. */
     fun uses(r: RunSummary, kind: GearKind, name: String): Boolean =
@@ -148,7 +153,7 @@ data class GearItemStats(val name: String, val stats: GearStats, val months: Map
 /** One board's km on one foil ("unknown" for none). */
 data class BoardFoil(val board: String, val foil: String, val km: Double)
 
-/** One activity's foils and boards, as its pages open. */
+/** One activity's gear of every kind, as its pages open. */
 data class GearScope(
     val activity: String,
     val downwindOnly: Boolean = false,
@@ -157,11 +162,21 @@ data class GearScope(
     /** Most runs first. */
     val foils: List<GearItemStats> = emptyList(),
     val boards: List<GearItemStats> = emptyList(),
+    /** Every kind's, kind -> most runs first (summary.json's kinds, dwp #187); empty from an older summary.json. */
+    val byKind: Map<String, List<GearItemStats>> = emptyMap(),
     val boardFoils: List<BoardFoil> = emptyList(),
     /** Each board's km so far after each run: (epoch seconds, km), oldest first. */
     val boardMiles: Map<String, List<Pair<Double, Double>>> = emptyMap(),
 ) {
-    fun items(kind: GearKind): List<GearItemStats> = if (kind == GearKind.FOIL) foils else boards
+    fun items(kind: GearKind): List<GearItemStats> =
+        byKind[kind.slug] ?: when (kind) { GearKind.FOIL -> foils; GearKind.BOARD -> boards; else -> emptyList() }
+
+    /** The kinds with gear, as the Equipment page's tabs: in the activity's order (activities.csv, gear_kinds.rank), then any it doesn't list. */
+    fun kinds(activities: List<Activity>): List<GearKind> {
+        val listed = Activity.find(activity, activities).kinds
+        val all = if (byKind.isEmpty()) listOf("foil", "board") else listed + byKind.keys.filter { it !in listed }.sorted()
+        return all.map { GearKind(it) }.filter { items(it).isNotEmpty() }
+    }
 
     /** A board's km by foil, most first. */
     fun foilsOnBoard(b: String): List<Pair<String, Double>> =
@@ -176,13 +191,14 @@ data class GearScope(
         fun list(e: JsonElement?): List<GearScope> = (e as? JsonArray)?.mapNotNull { el ->
             val o = el as? JsonObject ?: return@mapNotNull null
             val activity = (o["activity"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
-            fun items(k: String): List<GearItemStats> = (o[k] as? JsonArray)?.mapNotNull { ie ->
+            fun list(v: JsonElement?): List<GearItemStats> = (v as? JsonArray)?.mapNotNull { ie ->
                 val i = ie as? JsonObject ?: return@mapNotNull null
                 val name = (i["name"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
                 val months = (i["months"] as? JsonObject)?.entries
                     ?.mapNotNull { (m, n) -> (n as? JsonPrimitive)?.doubleOrNull?.let { m to it.toInt() } }?.toMap() ?: emptyMap()
                 GearItemStats(name, GearStats.from(i), months)
             } ?: emptyList()
+            fun items(k: String) = list(o[k])
             GearScope(
                 activity = activity,
                 downwindOnly = (o["downwind_only"] as? JsonPrimitive)?.booleanOrNull ?: false,
@@ -190,6 +206,7 @@ data class GearScope(
                 totals = GearStats.from(o["totals"] as? JsonObject),
                 foils = items("foils"),
                 boards = items("boards"),
+                byKind = (o["kinds"] as? JsonObject)?.mapValues { (_, v) -> list(v) } ?: emptyMap(),
                 boardFoils = (o["board_foils"] as? JsonArray)?.mapNotNull { de ->
                     val d = de as? JsonObject ?: return@mapNotNull null
                     val b = (d["board"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null
@@ -211,8 +228,36 @@ data class GearScope(
     }
 }
 
-enum class GearKind(val slug: String, val plural: String) {
-    FOIL("foil", "Foils"), BOARD("board", "Boards");
+/** A kind of gear, as gear_kinds has them (dwp #187): foil, tail, board, wing, ... A new kind on the server shows with no change here. */
+data class GearKind(val slug: String) {
+    /** "Foils": what activities.csv's kind_names call it, else made up. */
+    fun plural(activities: List<Activity> = emptyList()): String =
+        activities.firstNotNullOfOrNull { it.kindNames?.get(slug) }
+            ?: slug.replace("_", " ").replaceFirstChar { it.uppercase() } + "s"
+
+    companion object {
+        val FOIL = GearKind("foil")
+        val BOARD = GearKind("board")
+        val TAIL = GearKind("tail")
+
+        /** Every kind the activities take, each after every kind some activity puts before it (gear_kinds.rank), then those of also. */
+        fun all(activities: List<Activity>, also: List<String> = emptyList()): List<GearKind> {
+            val seen = mutableListOf<String>()
+            val before = mutableMapOf<String, MutableSet<String>>()
+            for (a in activities) a.kinds.forEachIndexed { i, k ->
+                if (k !in seen) seen += k
+                before.getOrPut(k) { mutableSetOf() }.addAll(a.kinds.take(i))
+            }
+            val out = mutableListOf<String>()
+            val left = seen.toMutableList()
+            while (left.isNotEmpty()) {
+                val i = left.indexOfFirst { out.containsAll(before[it] ?: emptySet()) }.coerceAtLeast(0)
+                out += left.removeAt(i)
+            }
+            out += also.filter { it !in out }.distinct().sorted()
+            return out.map { GearKind(it) }
+        }
+    }
 }
 
 /** What a card's numbers mean for showing them. */
@@ -231,7 +276,8 @@ data class GearCard(
     val lower: Boolean = false,
     /** The best-of key (summary.json), for a card that links to its run. */
     val best: String? = null,
-    val kinds: Set<GearKind> = setOf(GearKind.FOIL, GearKind.BOARD),
+    /** The kinds it's for; null: every kind. */
+    val kinds: Set<GearKind>? = null,
     private val pick: (GearStats) -> Double? = { null },
 ) {
     fun value(s: GearStats): Double? = if (best != null) s.bests[best]?.value else pick(s)
@@ -247,12 +293,11 @@ data class GearCard(
     companion object {
         val bestKeys = listOf("best_foil_speed", "min_hr", "min_avg_hr", "max_speed", "best_km", "longest_seg", "longest_run", "max_dist")
 
-        private val BOTH = setOf(GearKind.FOIL, GearKind.BOARD)
         private val FOILS = setOf(GearKind.FOIL)
 
         private fun record(
             title: String, key: String, unit: GearUnit, foil: Boolean = false, foilDownwind: Boolean = false,
-            lower: Boolean = false, kinds: Set<GearKind> = BOTH,
+            lower: Boolean = false, kinds: Set<GearKind>? = null,
         ) = GearCard(title, unit, foil, foilDownwind, lower, key, kinds)
 
         /** Every card in the pages' order; cards(...) picks the ones that apply. */
@@ -278,7 +323,7 @@ data class GearCard(
 
         /** The cards for kind's page: foil cards when its activity rides a foil, downwind foil cards when it's foiling downwinds. */
         fun cards(kind: GearKind, foil: Boolean, downwind: Boolean): List<GearCard> =
-            all.filter { kind in it.kinds && (!it.foil || foil) && (!it.foilDownwind || (foil && downwind)) }
+            all.filter { (it.kinds?.contains(kind) ?: true) && (!it.foil || foil) && (!it.foilDownwind || (foil && downwind)) }
 
         /** "1,466 km", "74 h", "2:12", "36.4 km/h", "90%", "131". */
         fun text(v: Double, unit: GearUnit): String = when (unit) {

@@ -119,8 +119,16 @@ public enum GearOf {
         r.foil.map { $0.replacingOccurrences(of: #"\s+\d+\.\d+ cm2"#, with: "", options: .regularExpression) }
     }
 
-    /// r's foil or board, or nil with none.
-    public static func name(_ r: RunSummary, _ kind: GearKind) -> String? { kind == .foil ? foil(r) : r.board }
+    /// r's gear of kind, or nil with none: runs.csv's gear JSON (dwp
+    /// #187), else its board and tail columns (an older export).
+    public static func name(_ r: RunSummary, _ kind: GearKind) -> String? {
+        switch kind {
+        case .foil: foil(r)
+        case .board: r.gear?["board"] ?? r.board
+        case .tail: r.gear?["tail"] ?? r.tail
+        default: r.gear?[kind.rawValue]
+        }
+    }
 
     /// Whether r went with name; "unknown" (or "unknown foil") is none.
     public static func uses(_ r: RunSummary, _ kind: GearKind, _ name: String) -> Bool {
@@ -136,7 +144,7 @@ public struct GearItemStats: Sendable, Equatable, Identifiable {
     public var id: String { name }
 }
 
-/** One activity's foils and boards, as its pages open. */
+/** One activity's gear of every kind, as its pages open. */
 public struct GearScope: Sendable, Equatable, Identifiable {
     public var activity: String
     public var downwindOnly: Bool
@@ -145,13 +153,26 @@ public struct GearScope: Sendable, Equatable, Identifiable {
     /// Most runs first.
     public var foils: [GearItemStats]
     public var boards: [GearItemStats]
+    /// Every kind's, kind -> most runs first (summary.json's kinds, dwp
+    /// #187); empty from an older summary.json, which has only foils and boards.
+    public var byKind: [String: [GearItemStats]] = [:]
     /// Each board's km by foil ("unknown" for none).
     public var boardFoils: [(board: String, foil: String, km: Double)]
     /// Each board's km so far after each run: (epoch seconds, km), oldest first.
     public var boardMiles: [String: [(t: Double, km: Double)]]
     public var id: String { activity }
 
-    public func items(_ kind: GearKind) -> [GearItemStats] { kind == .foil ? foils : boards }
+    public func items(_ kind: GearKind) -> [GearItemStats] {
+        byKind[kind.rawValue] ?? (kind == .foil ? foils : kind == .board ? boards : [])
+    }
+
+    /// The kinds with gear, as the Equipment page's tabs: in the activity's
+    /// order (activities.csv, gear_kinds.rank), then any it doesn't list.
+    public func kinds(_ activities: [Activity]) -> [GearKind] {
+        let listed = Activity.find(activity, in: activities).kinds
+        let all = byKind.isEmpty ? ["foil", "board"] : listed + byKind.keys.filter { !listed.contains($0) }.sorted()
+        return all.map { GearKind($0) }.filter { !items($0).isEmpty }
+    }
 
     /// A board's km by foil, most first.
     public func foils(onBoard b: String) -> [(foil: String, km: Double)] {
@@ -165,7 +186,7 @@ public struct GearScope: Sendable, Equatable, Identifiable {
 
     public static func == (a: GearScope, b: GearScope) -> Bool {
         a.activity == b.activity && a.downwindOnly == b.downwindOnly && a.runs == b.runs && a.totals == b.totals
-            && a.foils == b.foils && a.boards == b.boards
+            && a.foils == b.foils && a.boards == b.boards && a.byKind == b.byKind
             && a.boardFoils.map { "\($0.board)|\($0.foil)|\($0.km)" } == b.boardFoils.map { "\($0.board)|\($0.foil)|\($0.km)" }
             && a.boardMiles.mapValues { $0.map { "\($0.t)|\($0.km)" } } == b.boardMiles.mapValues { $0.map { "\($0.t)|\($0.km)" } }
     }
@@ -174,8 +195,9 @@ public struct GearScope: Sendable, Equatable, Identifiable {
     public static func list(_ v: Any?) -> [GearScope] {
         (v as? [[String: Any]] ?? []).compactMap { o in
             guard let activity = o["activity"] as? String else { return nil }
-            func items(_ k: String) -> [GearItemStats] {
-                (o[k] as? [[String: Any]] ?? []).compactMap { i in
+            func items(_ k: String) -> [GearItemStats] { list(o[k]) }
+            func list(_ v: Any?) -> [GearItemStats] {
+                (v as? [[String: Any]] ?? []).compactMap { i in
                     guard let name = i["name"] as? String else { return nil }
                     let months = (i["months"] as? [String: Any] ?? [:]).compactMapValues { ($0 as? NSNumber)?.intValue }
                     return GearItemStats(name: name, stats: GearStats.from(i), months: months)
@@ -196,15 +218,48 @@ public struct GearScope: Sendable, Equatable, Identifiable {
             return GearScope(activity: activity, downwindOnly: o["downwind_only"] as? Bool ?? false,
                              runs: (o["runs"] as? NSNumber)?.intValue ?? 0,
                              totals: GearStats.from(o["totals"] as? [String: Any] ?? [:]),
-                             foils: items("foils"), boards: items("boards"), boardFoils: bf, boardMiles: miles)
+                             foils: items("foils"), boards: items("boards"),
+                             byKind: (o["kinds"] as? [String: Any] ?? [:]).mapValues(list),
+                             boardFoils: bf, boardMiles: miles)
         }
     }
 }
 
-public enum GearKind: String, CaseIterable, Sendable {
-    case foil, board
+/// A kind of gear, as gear_kinds has them (dwp #187): foil, tail, board,
+/// wing, ... A new kind on the server shows with no change here.
+public struct GearKind: RawRepresentable, Hashable, Sendable, Identifiable {
+    public var rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(_ rawValue: String) { self.rawValue = rawValue }
+    public var id: String { rawValue }
 
-    public var plural: String { self == .foil ? "Foils" : "Boards" }
+    public static let foil = GearKind("foil"), board = GearKind("board"), tail = GearKind("tail")
+
+    /// "Foils": what activities.csv's kind_names call it, else made up.
+    public func plural(_ activities: [Activity] = []) -> String {
+        activities.lazy.compactMap { $0.kindNames?[rawValue] }.first
+            ?? rawValue.replacingOccurrences(of: "_", with: " ").capitalized + "s"
+    }
+
+    /// Every kind the activities take, in their order (each activity's
+    /// kinds are in gear_kinds.rank order), then those of also.
+    public static func all(_ activities: [Activity], also: [String] = []) -> [GearKind] {
+        var seen: [String] = [], before: [String: Set<String>] = [:]
+        for a in activities {
+            for (i, k) in a.kinds.enumerated() {
+                if !seen.contains(k) { seen.append(k) }
+                before[k, default: []].formUnion(a.kinds[..<i])
+            }
+        }
+        // Each kind after every kind some activity puts before it, else first seen first.
+        var out: [String] = [], left = seen
+        while !left.isEmpty {
+            let i = left.firstIndex { (before[$0] ?? []).isSubset(of: Set(out)) } ?? 0
+            out.append(left.remove(at: i))
+        }
+        out += also.filter { !out.contains($0) }.sorted()
+        return out.map { GearKind($0) }
+    }
 }
 
 /// What a card's numbers mean for showing them.
@@ -225,7 +280,8 @@ public struct GearCard: Sendable, Identifiable {
     public var lower = false
     /// The best-of key (summary.json), for a card that links to its run.
     public var best: String?
-    public var kinds: Set<GearKind> = [.foil, .board]
+    /// The kinds it's for; nil: every kind.
+    public var kinds: Set<GearKind>? = nil
     let pick: @Sendable (GearStats) -> Double?
     public var id: String { title }
 
@@ -241,7 +297,7 @@ public struct GearCard: Sendable, Identifiable {
 
     private static func record(_ title: String, _ key: String, _ unit: GearUnit, foil: Bool = false,
                              foilDownwind: Bool = false, lower: Bool = false,
-                             kinds: Set<GearKind> = [.foil, .board]) -> GearCard {
+                             kinds: Set<GearKind>? = nil) -> GearCard {
         GearCard(title: title, unit: unit, foil: foil, foilDownwind: foilDownwind, lower: lower, best: key,
                  kinds: kinds, pick: { _ in nil })
     }
@@ -270,7 +326,7 @@ public struct GearCard: Sendable, Identifiable {
     /// The cards for kind's page in a scope: foil cards when its activity
     /// rides a foil, downwind foil cards when it's foiling downwinds.
     public static func cards(kind: GearKind, foil: Bool, downwind: Bool) -> [GearCard] {
-        all.filter { $0.kinds.contains(kind) && (!$0.foil || foil) && (!$0.foilDownwind || (foil && downwind)) }
+        all.filter { ($0.kinds?.contains(kind) ?? true) && (!$0.foil || foil) && (!$0.foilDownwind || (foil && downwind)) }
     }
 
     /// A card's rows: each item with a value, best first.

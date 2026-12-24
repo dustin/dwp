@@ -103,4 +103,41 @@ class GearSummaryTest {
         assertTrue(GearOf.uses(b, GearKind.FOIL, "unknown foil"))
         assertFalse(GearOf.uses(a, GearKind.FOIL, "unknown"))
     }
+    /** dwp #187: summary.json's kinds, activities.csv's tab order and names. */
+    @Test
+    fun everyKindFromSummaryJson() {
+        val g = RiderSummary.fromJson("""
+            {"gear": [{"activity": "wing", "runs": 2, "totals": {"sessions": 2},
+              "foils": [{"name": "HA980", "sessions": 2}], "boards": [{"name": "SuperK", "sessions": 2}],
+              "kinds": {"foil": [{"name": "HA980", "sessions": 2}], "board": [{"name": "SuperK", "sessions": 2}],
+                        "wing": [{"name": "Unit 5.5", "sessions": 2}], "pump": [{"name": "P1", "sessions": 1}]}}]}
+        """.trimIndent()).gear[0]
+        val acts = Activity.fromCsv("slug,name,health,kinds,kind_names\n" +
+            "wing,Wing,sail,\"foil,tail,board,wing\",\"Foils,Tails,Boards,Wings\"\nsup,SUP,paddle,board,Boards\n")
+        assertEquals(listOf("foil", "board", "wing", "pump"), g.kinds(acts).map { it.slug })
+        assertEquals(listOf("Unit 5.5"), g.items(GearKind("wing")).map { it.name })
+        assertTrue(g.items(GearKind.TAIL).isEmpty())
+        assertEquals("Wings", GearKind("wing").plural(acts))
+        assertEquals("Pumps", GearKind("pump").plural(acts))
+        assertEquals(listOf("foil", "tail", "board", "wing", "pump"), GearKind.all(acts, listOf("pump", "board")).map { it.slug })
+        assertEquals(listOf("foil", "tail", "board", "wing"), GearKind.all(acts.reversed()).map { it.slug })
+        val tail = GearCard.cards(GearKind.TAIL, foil = true, downwind = true).map { it.title }
+        assertTrue("Avg foiling speed" in tail)
+        assertFalse("Longest run" in tail)
+        assertFalse("Avg % on foil" in tail)
+        assertEquals(listOf("foil", "board"), RiderSummary.fromJson(json).gear[0].kinds(acts).map { it.slug })
+    }
+
+    @Test
+    fun gearOfReadsTheGearColumn() {
+        val rows = RunList.fromCsv("id,ts,foil,board,tail,gear\n" +
+            "a,1797804000,Orca 685,Gator,125XS,\"{\"\"foil\"\":\"\"Orca 685\"\",\"\"wing\"\":\"\"Unit 5.5\"\"}\"\n" +
+            "b,1797800000,Orca 685,Gator,,\n")
+        val a = rows.first { it.id == "a" }
+        val b = rows.first { it.id == "b" }
+        assertEquals("Unit 5.5", GearOf.name(a, GearKind("wing")))
+        assertEquals("125XS", GearOf.name(a, GearKind.TAIL))
+        assertEquals("Gator", GearOf.name(b, GearKind.BOARD))
+        assertEquals(null, GearOf.name(b, GearKind("wing")))
+    }
 }

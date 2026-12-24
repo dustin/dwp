@@ -17,8 +17,10 @@ data class Activity(
     val name: String,
     /** The Health workout word: paddle, sail, surf or water. */
     val health: String? = null,
-    /** The gear kinds it takes, e.g. ["board", "foil", "wing"]. */
+    /** The gear kinds it takes, in the Equipment pages' tab order (gear_kinds.rank), e.g. ["foil", "tail", "board", "wing"]. */
     val kinds: List<String> = emptyList(),
+    /** What the Equipment tabs call each kind, kind -> "Foils" (activities.csv's kind_names, dwp #187); null before it had them. */
+    val kindNames: Map<String, String>? = null,
 ) {
     /** Its gear kinds in the order the start screen shows them: what's special to it first, then foil, its tail, then board. */
     val shownKinds: List<String>
@@ -30,16 +32,16 @@ data class Activity(
 
         /** db/schema.sql's seed rows, until activities.csv has been fetched. */
         val builtIn = listOf(
-            Activity("sup_foil", "SUP foil", "paddle", listOf("board", "foil", "tail")),
-            Activity("prone", "Prone paddle", "paddle", listOf("board", "foil", "tail")),
-            Activity("wing", "Wing", "sail", listOf("board", "foil", "tail", "wing")),
-            Activity("parawing", "Parawing", "sail", listOf("board", "foil", "tail", "parawing")),
-            Activity("kite", "Kite", "water", listOf("board", "foil", "tail", "kite")),
-            Activity("foildrive", "Foil drive", "paddle", listOf("board", "foil", "tail")),
+            Activity("sup_foil", "SUP foil", "paddle", listOf("foil", "tail", "board")),
+            Activity("prone", "Prone paddle", "paddle", listOf("foil", "tail", "board")),
+            Activity("wing", "Wing", "sail", listOf("foil", "tail", "board", "wing")),
+            Activity("parawing", "Parawing", "sail", listOf("foil", "tail", "board", "parawing")),
+            Activity("kite", "Kite", "water", listOf("foil", "tail", "board", "kite")),
+            Activity("foildrive", "Foil drive", "paddle", listOf("foil", "tail", "board")),
             Activity("sup", "SUP", "paddle", listOf("board")),
         )
 
-        /** From activities.csv (slug, name, health, kinds), SUP foil first. Empty or unreadable: the built-in list. */
+        /** From activities.csv (slug, name, health, kinds, kind_names), SUP foil first. Empty or unreadable: the built-in list. */
         fun fromCsv(csv: String): List<Activity> {
             val rows = Csv.parse(csv)
             val head = rows.firstOrNull() ?: return builtIn
@@ -48,11 +50,15 @@ data class Activity(
             val n = head.indexOf("name")
             val h = head.indexOf("health")
             val k = head.indexOf("kinds")
+            val kn = head.indexOf("kind_names")
             fun cell(row: List<String>, i: Int): String? = if (i in row.indices) row[i].trim().ifEmpty { null } else null
             val out = rows.drop(1).mapNotNull { row ->
                 val slug = cell(row, s) ?: return@mapNotNull null
-                Activity(slug, cell(row, n) ?: slug, cell(row, h),
-                    (cell(row, k) ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() })
+                fun list(i: Int) = (cell(row, i) ?: "").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                val kinds = list(k)
+                val names = list(kn)
+                Activity(slug, cell(row, n) ?: slug, cell(row, h), kinds,
+                    if (names.size == kinds.size && kinds.isNotEmpty()) kinds.zip(names).toMap() else null)
             }
             if (out.isEmpty()) return builtIn
             return out.filter { it.slug == DEFAULT } + out.filter { it.slug != DEFAULT }

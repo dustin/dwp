@@ -52,6 +52,10 @@ public struct RunSummary: Codable, Sendable, Equatable, Identifiable {
     /// Worked out on this phone from a run the server hasn't imported yet
     /// (LocalRun, dwp #176): id is the upload's. Optional so cached rows decode.
     public var local: Bool? = nil
+    /// Every kind of its gear, kind -> name (runs.csv's gear JSON, dwp
+    /// #187): board, foil and tail too, and wing, kite, ... ; nil in an
+    /// older export.
+    public var gear: [String: String]? = nil
 
     public var isLocal: Bool { local == true }
     public var end: Date { start.addingTimeInterval(durationSec) }
@@ -104,9 +108,17 @@ public enum RunList {
                 windGust: col.num(row, "avg_wgust"),
                 windDir: col.num(row, "avg_wdir"),
                 effort: col.num(row, "effort"),
-                activeKcal: col.num(row, "active_kcal")))
+                activeKcal: col.num(row, "active_kcal"),
+                gear: col.text(row, "gear").flatMap(gearJSON)))
         }
         return out.sorted { $0.start > $1.start }
+    }
+
+    /// runs.csv's gear column, {"foil": "F4 Orca 685", ...}.
+    static func gearJSON(_ text: String) -> [String: String]? {
+        guard let data = text.data(using: .utf8),
+              let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return o.compactMapValues { $0 as? String }
     }
 
     /// Further from land than this (m) is the wrong coastline: unknown

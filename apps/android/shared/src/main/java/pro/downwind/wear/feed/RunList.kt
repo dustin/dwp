@@ -58,6 +58,8 @@ data class RunSummary(
     val activeKcal: Double? = null,
     /** Worked out on this phone from a run the server hasn't imported yet (LocalRun, dwp #176): id is the upload's. */
     val local: Boolean = false,
+    /** Every kind of its gear, kind -> name (runs.csv's gear JSON, dwp #187); null in an older export. */
+    val gear: Map<String, String>? = null,
 ) {
     val end: Double get() = start + durationSec
     val onFoilFraction: Double? get() = distanceOnFoil?.let { if (distanceKm > 0) it / (1000 * distanceKm) else null }
@@ -123,9 +125,17 @@ object RunList {
                 windDir = col.num(row, "avg_wdir"),
                 effort = col.num(row, "effort"),
                 activeKcal = col.num(row, "active_kcal"),
+                gear = col.text(row, "gear")?.let { gearJson(it) },
             )
         }.sortedByDescending { it.start }
     }
+
+    /** runs.csv's gear column, {"foil": "F4 Orca 685", ...}. */
+    internal fun gearJson(text: String): Map<String, String>? = runCatching {
+        (kotlinx.serialization.json.Json.parseToJsonElement(text) as? kotlinx.serialization.json.JsonObject)
+            ?.mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it } }
+            ?.toMap()
+    }.getOrNull()
 
     private val monthFormat = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.US).withZone(FeedTime.hawaii)
 

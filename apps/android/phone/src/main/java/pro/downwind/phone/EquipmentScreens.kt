@@ -122,15 +122,19 @@ private fun rides(activity: String, list: List<Activity>) = "foil" in Activity.f
 
 @Composable
 private fun Segments(options: List<Pair<String, String>>, picked: String, pick: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(10.dp)).padding(2.dp)) {
+    // Past four (every gear kind, #187) they scroll rather than squeeze.
+    val many = options.size > 4
+    Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(10.dp)).padding(2.dp)
+        .then(if (many) Modifier.horizontalScroll(rememberScrollState()) else Modifier)) {
         options.forEach { (v, label) ->
             val on = v == picked
             Text(
                 label, textAlign = TextAlign.Center, fontSize = 13.sp,
                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (on) Color.White else Secondary,
-                modifier = Modifier.weight(1f).background(if (on) CardHigh else Color.Transparent, RoundedCornerShape(8.dp))
-                    .clickable { pick(v) }.padding(vertical = 6.dp),
+                modifier = (if (many) Modifier else Modifier.weight(1f))
+                    .background(if (on) CardHigh else Color.Transparent, RoundedCornerShape(8.dp))
+                    .clickable { pick(v) }.padding(vertical = 6.dp, horizontal = if (many) 12.dp else 0.dp),
             )
         }
     }
@@ -146,7 +150,8 @@ fun EquipmentScreen(openItem: (String, GearKind, String) -> Unit, edit: (GearKin
     var activity by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = scopes.firstOrNull { it.activity == activity } ?: scopes.firstOrNull()
     val colors = remember(scopes) { gearColors(scopes) }
-    val kinds = scope?.let { s -> GearKind.entries.filter { s.items(it).isNotEmpty() } } ?: emptyList()
+    // A tab per kind with gear, as activities.csv orders and names them (#187).
+    val kinds = scope?.kinds(activities) ?: emptyList()
     val kind = kinds.firstOrNull { it.slug == kindPick } ?: kinds.firstOrNull() ?: GearKind.BOARD
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
@@ -157,10 +162,10 @@ fun EquipmentScreen(openItem: (String, GearKind, String) -> Unit, edit: (GearKin
             }
         }
         if (scope == null) {
-            item { Text("Your foils and boards show here once downwind.pro has published them.", color = Secondary, fontSize = 13.sp) }
+            item { Text("Your gear shows here once downwind.pro has published it.", color = Secondary, fontSize = 13.sp) }
             return@LazyColumn
         }
-        if (kinds.size > 1) item { Segments(kinds.map { it.slug to it.plural }, kind.slug) { kindPick = it } }
+        if (kinds.size > 1) item { Segments(kinds.map { it.slug to it.plural(activities) }, kind.slug) { kindPick = it } }
         if (scopes.size > 1) {
             item {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -306,7 +311,15 @@ fun GearItemScreen(name: String, kind: GearKind, activity: String, openRun: (Str
         return
     }
     val other = if (kind == GearKind.FOIL) GearKind.BOARD else GearKind.FOIL
-    val pairs = if (kind == GearKind.FOIL) scope.boardsUnderFoil(name) else scope.foilsOnBoard(name)
+    val pairs = when (kind) {
+        GearKind.FOIL -> scope.boardsUnderFoil(name)
+        GearKind.BOARD -> scope.foilsOnBoard(name)
+        // A tail, wing, ...: the foils it went with, from the scope's runs (summary.json pairs only boards with foils).
+        else -> st.runs.filter { GearOf.uses(it, kind, name) && it.activity == activity && (!scope.downwindOnly || it.downwind) }
+            .groupBy { GearOf.foil(it) ?: "unknown foil" }
+            .map { (f, rs) -> f to rs.sumOf { it.distanceKm } }
+            .sortedByDescending { it.second }
+    }
     val names = pairs.map { it.first }
     // Names no longer on the page don't filter.
     val off = unticked.split("\n").filter { it in names }.toSet()
@@ -337,7 +350,7 @@ fun GearItemScreen(name: String, kind: GearKind, activity: String, openRun: (Str
         if (pairs.isNotEmpty()) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) { SectionHeading(if (kind == GearKind.FOIL) "On these boards" else "Foils on it") }
+                    Box(Modifier.weight(1f)) { SectionHeading(when (kind) { GearKind.FOIL -> "On these boards"; GearKind.BOARD -> "Foils on it"; else -> "Foils with it" }) }
                     if (off.isNotEmpty()) {
                         Text("Show all", color = MaterialTheme.colorScheme.primary, fontSize = 13.sp,
                             modifier = Modifier.clickable { setOff(emptySet()) }.padding(4.dp))
@@ -426,8 +439,11 @@ private fun MonthBars(months: Map<String, Int>) {
 @Composable
 fun GearListScreen(start: GearKind) {
     val gearList by RunPrefs.gearList.collectAsState()
+    val activities by RunPrefs.activities.collectAsState()
     var kindPick by rememberSaveable { mutableStateOf(start.slug) }
-    val kind = GearKind.entries.first { it.slug == kindPick }
+    // Every kind an activity takes, or the rider has (#187).
+    val kinds = GearKind.all(activities, also = gearList.items.map { it.kind })
+    val kind = GearKind(kindPick)
     // The form: null for none, "" for a new one, else that gear's name.
     var form by rememberSaveable { mutableStateOf<String?>(null) }
     val mine = gearList.items.filter { it.kind == kind.slug }
@@ -436,11 +452,11 @@ fun GearListScreen(start: GearKind) {
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        item { Segments(GearKind.entries.map { it.slug to it.plural }, kind.slug) { kindPick = it } }
+        item { Segments(kinds.map { it.slug to it.plural(activities) }, kind.slug) { kindPick = it } }
         item { SectionHeading("Riding") }
         items(mine.filter { !it.retired }, key = { "r-" + it.name }) { g -> GearRow(g) { form = g.name } }
         item {
-            Text("+ Add a ${kind.slug}", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp,
+            Text("+ Add a ${kind.slug.replace("_", " ")}", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp,
                 modifier = Modifier.fillMaxWidth().clickable { form = "" }.padding(vertical = 8.dp))
         }
         val retired = mine.filter { it.retired }

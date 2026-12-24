@@ -1083,11 +1083,7 @@ def gather(cutoff):
         "manifest_count": "select count(*) as n from publish_manifest",
         "images": "select key, file from cam_images where file is not null",
         "riders": "select rider, name, hub, versus, compare, together, max_hr from riders order by rider",
-        "activities": """select a.slug, a."name", a.health,
-                          (select string_agg(k.kind, ',' order by k.kind)
-                             from activity_kinds ak join gear_kinds k on k.kind = ak.kind
-                            where ak.activity = a.slug) as kinds
-                         from activities a order by a.slug""",
+        "activities": ACTIVITIES_SELECT,
         # Each rider's gear, for gear.csv (a retired flag changes no run,
         # nor does what it's for: gear_activities, dwp #117).
         "gear": """select g.rider, g.kind, g."name", g.retired,
@@ -1307,9 +1303,21 @@ def list_bucket():
 RIDERS_CSV = "v5: the riders table, downwind runs count, max heart rate"
 # Like RIDERS_CSV for the rider lists (export-lists.sql): a new column sends
 # every rider's lists out again.
-LISTS_FORMAT = "v8: runs.csv course times"
+LISTS_FORMAT = "v9: runs.csv gear JSON (#187)"
 # The activities table (db/schema.sql), published as runs/activities.csv.
-ACTIVITIES_CSV = "v1: slug, name, health, kinds"
+ACTIVITIES_CSV = "v2: kinds in gear_kinds rank order, kind_names (#187)"
+# Each activity's gear kinds in their tab order (gear_kinds.rank) and, in
+# the same order, what the apps' Equipment tabs call them (plural, dwp #187).
+ACTIVITIES_SELECT = """
+  select a.slug, a."name", a.health,
+         (select string_agg(k.kind, ',' order by k.rank nulls last, k.kind)
+            from activity_kinds ak join gear_kinds k on k.kind = ak.kind
+           where ak.activity = a.slug) as kinds,
+         (select string_agg(coalesce(k.plural, k."name" || 's'), ',' order by k.rank nulls last, k.kind)
+            from activity_kinds ak join gear_kinds k on k.kind = ak.kind
+           where ak.activity = a.slug) as kind_names
+    from activities a
+   order by a.slug"""
 # The phone apps' JSON (app-json.mjs): a run.json beside each track and a
 # summary.json beside each rider's runs.csv. Bump it to force every one to
 # be made again; code changes do that on their own (app_code). v2: segments by the stats' rule (#104).
@@ -1370,15 +1378,10 @@ def riders_sql(path):
 def activities_sql(path):
     """CLI script writing runs/activities.csv to path: the activities table
     with each activity's gear kinds flattened into a comma-separated
-    'kinds' column, for the site, the bot and the apps (dwp #98)."""
+    'kinds' column, for the site, the bot and the apps (dwp #98), and
+    their tab labels in 'kind_names' (dwp #187)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    return to_csv(path) + """
-  select a.slug, a."name", a.health,
-         (select string_agg(k.kind, ',' order by k.kind)
-            from activity_kinds ak join gear_kinds k on k.kind = ak.kind
-           where ak.activity = a.slug) as kinds
-    from activities a
-   order by a.slug;""" + CSV_END
+    return to_csv(path) + ACTIVITIES_SELECT + ";" + CSV_END
 
 
 def riders():

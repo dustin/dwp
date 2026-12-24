@@ -52,8 +52,9 @@
 //    course_bests: [id],
 //    gear: [{activity, downwind_only, runs, totals: STATS,
 //            foils: [{name, ...STATS, months: {"YYYY-MM": runs}}], boards: [...],
+//            kinds: {kind: [same as foils]} (every gear kind, dwp #187),
 //            board_foils: [{board, foil, km}], board_miles: {board: [[ts, km]]}}]}
-// gear (dwp #107) is the foils and boards pages per activity, most runs
+// gear (dwp #107) is the Equipment pages per activity, most runs
 // first, as each page opens (gear-stats.js); STATS is {sessions, time,
 // dist, paddle_ups, avg_speed, pct_on_foil, foil_time, foil_dist,
 // foil_speed, avg_hr, first, last} plus best-of numbers as {v, id} (the
@@ -301,8 +302,32 @@ function gearItems(rows, key) {
   }).sort((a, b) => b.sessions - a.sessions || d3.ascending(a.name, b.name));
 }
 
+// runs.csv's gear column: {kind: name} for every kind (dwp #187), or {}.
+function gearOf(d) {
+  if (d._gear === undefined) {
+    try { d._gear = d.gear ? JSON.parse(d.gear) : {}; } catch { d._gear = {}; }
+  }
+  return d._gear;
+}
+
+// Each of the activity's kinds (activities.csv's, in tab order) and any
+// other its runs took, by name as the pages show it (foil as foils has it).
+function kindsJson(rows, activity) {
+  const listed = activities.find(a => a.slug === activity)?.kinds ?? [];
+  const taken = rows.flatMap(d => Object.keys(gearOf(d)));
+  const kinds = [...new Set([...listed, ...taken])];
+  const out = {};
+  for (const kind of kinds) {
+    const key = `gear:${kind}`;
+    const keyed = rows.map(d => ({ ...d, [key]: kind === 'foil' ? d.foil : (gearOf(d)[kind] ?? (kind === 'board' ? d.board : kind === 'tail' ? d.tail : null)) }));
+    const items = gearItems(keyed, key);
+    if (items.length) out[kind] = items;
+  }
+  return out;
+}
+
 function gearJson(runs) {
-  const slugs = [...new Set(runs.filter(d => d.foil || d.board).map(d => d.activity))].filter(Boolean);
+  const slugs = [...new Set(runs.filter(d => d.foil || d.board || Object.keys(gearOf(d)).length).map(d => d.activity))].filter(Boolean);
   return slugs.map(activity => {
     const all = scopeRuns(runs, activity, false);
     const downwindOnly = pickDownwindOnly(all);
@@ -316,6 +341,7 @@ function gearJson(runs) {
       totals: statsJson(statsOf(rows)),
       foils: gearItems(rows, 'foil'),
       boards: gearItems(rows, 'board'),
+      kinds: kindsJson(rows, activity),
       board_foils: boardFoils(rows).map(d => ({ board: d.board, foil: d.foil, km: round(d.km, 1) })),
       board_miles: Object.fromEntries([...miles].map(([b, pts]) => [b, pts.map(p => [epoch(p.ts), round(p.km, 1)])])),
     };

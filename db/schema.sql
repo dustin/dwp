@@ -118,10 +118,14 @@ CREATE TABLE activities(
   health VARCHAR
 );
 
--- The kinds of gear there are (dwp #99's gear model builds on these).
+-- The kinds of gear there are (dwp #99's gear model builds on these). The
+-- apps' Equipment pages show a tab per kind, in rank order, labeled plural
+-- (dwp #187): a new kind needs only a row here and its activity_kinds.
 CREATE TABLE gear_kinds(
   kind VARCHAR PRIMARY KEY, -- e.g. 'board', 'foil', 'wing'
-  "name" VARCHAR
+  "name" VARCHAR,
+  plural VARCHAR, -- e.g. 'Foils'; null: name + 's'
+  rank INTEGER    -- tab order, low first; null: after the ranked ones
 );
 
 -- Which gear kinds each activity takes (e.g. sup_foil: board + foil).
@@ -133,13 +137,13 @@ CREATE TABLE activity_kinds(
 
 -- The first activities and gear kinds, so a database made from this file
 -- can import (import.sql checks the activity).
-INSERT OR IGNORE INTO gear_kinds (kind, "name") VALUES
-  ('board', 'Board'),
-  ('foil', 'Foil'),
-  ('tail', 'Tail'),
-  ('wing', 'Wing'),
-  ('parawing', 'Parawing'),
-  ('kite', 'Kite');
+INSERT OR IGNORE INTO gear_kinds (kind, "name", plural, rank) VALUES
+  ('board', 'Board', 'Boards', 30),
+  ('foil', 'Foil', 'Foils', 10),
+  ('tail', 'Tail', 'Tails', 20),
+  ('wing', 'Wing', 'Wings', 40),
+  ('parawing', 'Parawing', 'Parawings', 50),
+  ('kite', 'Kite', 'Kites', 60);
 
 INSERT OR IGNORE INTO activities (slug, "name", health) VALUES
   ('sup_foil', 'SUP foil', 'paddle'),

@@ -90,4 +90,50 @@ final class GearSummaryTests: XCTestCase {
         XCTAssertTrue(GearOf.uses(b, .foil, "unknown foil"))
         XCTAssertFalse(GearOf.uses(a, .foil, "unknown"))
     }
+    /// dwp #187: summary.json's kinds, activities.csv's tab order and names.
+    func testEveryKindFromSummaryJSON() throws {
+        let json = #"""
+            {"gear": [{"activity": "wing", "runs": 2, "totals": {"sessions": 2},
+              "foils": [{"name": "HA980", "sessions": 2}], "boards": [{"name": "SuperK", "sessions": 2}],
+              "kinds": {"foil": [{"name": "HA980", "sessions": 2}], "board": [{"name": "SuperK", "sessions": 2}],
+                        "wing": [{"name": "Unit 5.5", "sessions": 2}], "pump": [{"name": "P1", "sessions": 1}]}}]}
+            """#
+        let g = try XCTUnwrap(RiderSummary.from(json: Data(json.utf8)).gear.first)
+        let acts = Activity.from(csv: """
+            slug,name,health,kinds,kind_names
+            wing,Wing,sail,"foil,tail,board,wing","Foils,Tails,Boards,Wings"
+            sup,SUP,paddle,board,Boards
+
+            """)
+        XCTAssertEqual(g.kinds(acts).map(\.rawValue), ["foil", "board", "wing", "pump"])
+        XCTAssertEqual(g.items(GearKind("wing")).map(\.name), ["Unit 5.5"])
+        XCTAssertTrue(g.items(.tail).isEmpty)
+        XCTAssertEqual(GearKind("wing").plural(acts), "Wings")
+        XCTAssertEqual(GearKind("pump").plural(acts), "Pumps")
+        XCTAssertEqual(GearKind.all(acts, also: ["pump", "board"]).map(\.rawValue), ["foil", "tail", "board", "wing", "pump"])
+        // sup's board first doesn't put boards ahead of foils.
+        XCTAssertEqual(GearKind.all(acts.reversed()).map(\.rawValue), ["foil", "tail", "board", "wing"])
+        // A tail gets the cards every kind has, not the board- or foil-only ones.
+        let tail = GearCard.cards(kind: .tail, foil: true, downwind: true).map(\.title)
+        XCTAssertTrue(tail.contains("Avg foiling speed"))
+        XCTAssertFalse(tail.contains("Longest run"))
+        XCTAssertFalse(tail.contains("Avg % on foil"))
+        // An older summary.json: foils and boards only.
+        let old = try XCTUnwrap(RiderSummary.from(json: Data(self.json.utf8)).gear.first)
+        XCTAssertEqual(old.kinds(acts).map(\.rawValue), ["foil", "board"])
+    }
+
+    func testGearOfReadsTheGearColumn() {
+        let rows = RunList.from(csv: """
+            id,ts,foil,board,tail,gear
+            a,1797804000,Orca 685,Gator,125XS,"{""foil"":""Orca 685"",""board"":""Gator"",""tail"":""125XS"",""wing"":""Unit 5.5""}"
+            b,1797800000,Orca 685,Gator,,
+
+            """)
+        let a = rows.first { $0.id == "a" }!, b = rows.first { $0.id == "b" }!
+        XCTAssertEqual(GearOf.name(a, GearKind("wing")), "Unit 5.5")
+        XCTAssertEqual(GearOf.name(a, .tail), "125XS")
+        XCTAssertEqual(GearOf.name(b, .board), "Gator")
+        XCTAssertNil(GearOf.name(b, GearKind("wing")))
+    }
 }

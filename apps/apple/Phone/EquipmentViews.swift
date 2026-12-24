@@ -69,11 +69,12 @@ struct EquipmentView: View {
         let colors = gearColors(scopes)
         List {
             if let scope {
-                let kinds = GearKind.allCases.filter { !scope.items($0).isEmpty }
+                // A tab per kind with gear, as activities.csv orders and names them (#187).
+                let kinds = scope.kinds(choices.activities)
                 let shownKind = kinds.contains(kind) ? kind : (kinds.first ?? .board)
                 if kinds.count > 1 {
                     Picker("Gear", selection: $kind) {
-                        ForEach(kinds, id: \.self) { Text($0.plural).tag($0) }
+                        ForEach(kinds, id: \.self) { Text($0.plural(choices.activities)).tag($0) }
                     }
                     .pickerStyle(.segmented)
                     .listRowBackground(Color.clear)
@@ -107,7 +108,7 @@ struct EquipmentView: View {
                     }
                 }
             } else {
-                Text("Your foils and boards show here once downwind.pro has published them.")
+                Text("Your gear shows here once downwind.pro has published it.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -264,6 +265,7 @@ struct GearItemView: View {
         _unticked = AppStorage(wrappedValue: "", "gear-filter|\(kind.rawValue)|\(activity)|\(name)")
     }
 
+    /// What its page filters by: a foil's boards, anything else's foils.
     private var other: GearKind { kind == .foil ? .board : .foil }
 
     var body: some View {
@@ -272,7 +274,8 @@ struct GearItemView: View {
         List {
             if let scope, let item {
                 let pairs = kind == .foil ? scope.boards(underFoil: name).map { ($0.board, $0.km) }
-                    : scope.foils(onBoard: name).map { ($0.foil, $0.km) }
+                    : kind == .board ? scope.foils(onBoard: name).map { ($0.foil, $0.km) }
+                    : foilsWith(scope)
                 // Names no longer on the page don't filter.
                 let off = Set(unticked.split(separator: "\n").map(String.init)).intersection(pairs.map(\.0))
                 // The scope's runs, as its numbers (web scope.js scopeRuns).
@@ -319,7 +322,7 @@ struct GearItemView: View {
                         }
                     } header: {
                         HStack {
-                            Text(kind == .foil ? "On these boards" : "Foils on it")
+                            Text(kind == .foil ? "On these boards" : kind == .board ? "Foils on it" : "Foils with it")
                             Spacer()
                             if !off.isEmpty {
                                 Button("Show all") { unticked = "" }.font(.caption).textCase(nil)
@@ -329,7 +332,7 @@ struct GearItemView: View {
                         Text(off.isEmpty ? "Untick one to leave its runs out." : "\(pairs.count - off.count) of \(pairs.count)")
                     }
                 } else if let p = pairs.first {
-                    Section(kind == .foil ? "On these boards" : "Foils on it") {
+                    Section(kind == .foil ? "On these boards" : kind == .board ? "Foils on it" : "Foils with it") {
                         HStack {
                             Text(p.0)
                             Spacer()
@@ -349,6 +352,17 @@ struct GearItemView: View {
         .navigationTitle(name)
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $openRun) { RunPageView(id: $0) }
+    }
+
+    /// The foils a tail, wing, ... went with, by km, most first, from the
+    /// scope's runs (summary.json pairs only boards with foils).
+    private func foilsWith(_ scope: GearScope) -> [(String, Double)] {
+        let runs = store.runs.filter {
+            GearOf.uses($0, kind, name) && $0.activity == activity && (!scope.downwindOnly || $0.downwind)
+        }
+        return Dictionary(grouping: runs) { GearOf.foil($0) ?? "unknown foil" }
+            .map { ($0.key, $0.value.reduce(0) { $0 + $1.distanceKm }) }
+            .sorted { $0.1 > $1.1 }
     }
 
     /// Ticks or unticks one; at least one stays ticked.
@@ -408,14 +422,25 @@ struct GearListEditor: View {
     @State private var adding = false
 
     var body: some View {
-        let mine = edits.shown(choices.gear).items.filter { $0.kind == kind.rawValue }
+        let gear = edits.shown(choices.gear).items
+        let mine = gear.filter { $0.kind == kind.rawValue }
+        // Every kind an activity takes, or the rider has (#187).
+        let kinds = GearKind.all(choices.activities, also: gear.map(\.kind))
         NavigationStack {
             List {
-                Picker("Gear", selection: $kind) {
-                    ForEach(GearKind.allCases, id: \.self) { Text($0.plural).tag($0) }
+                if kinds.count > 4 {
+                    Picker("Gear", selection: $kind) {
+                        ForEach(kinds, id: \.self) { Text($0.plural(choices.activities)).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .listRowBackground(Color.clear)
+                } else {
+                    Picker("Gear", selection: $kind) {
+                        ForEach(kinds, id: \.self) { Text($0.plural(choices.activities)).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
                 }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
                 Section("Riding") {
                     ForEach(mine.filter { !$0.retired }, id: \.name) { row($0) }
                     Button("Add a \(kind.rawValue)") { adding = true }
@@ -473,7 +498,7 @@ struct GearForm: View {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         NavigationStack {
             Form {
-                Section("Name") { TextField(kind == .foil ? "e.g. Axis Spitfire 1180" : "e.g. Kalama Gator 95", text: $name) }
+                Section("Name") { TextField(Self.example[kind.rawValue].map { "e.g. \($0)" } ?? "Full name", text: $name) }
                 Section {
                     ForEach(acts) { a in
                         Toggle(a.name, isOn: Binding(get: { only.isEmpty || only.contains(a.slug) }, set: { on in
@@ -494,7 +519,8 @@ struct GearForm: View {
                         .font(.footnote).foregroundStyle(problem == nil ? Color.secondary : Color.red)
                 }
             }
-            .navigationTitle(item == nil ? "New \(kind.rawValue)" : kind.rawValue.capitalized)
+            .navigationTitle(item == nil ? "New \(kind.rawValue.replacingOccurrences(of: "_", with: " "))"
+                             : kind.rawValue.replacingOccurrences(of: "_", with: " ").capitalized)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -512,6 +538,9 @@ struct GearForm: View {
             retired = item?.retired ?? false
         }
     }
+
+    private static let example = ["foil": "Axis Spitfire 1180", "board": "Kalama Gator 95", "tail": "F4 125XS",
+                                  "wing": "Duotone Unit 5.5"]
 
     private func save(_ newName: String) {
         let e: GearEdit

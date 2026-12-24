@@ -14,16 +14,22 @@ public struct Activity: Codable, Sendable, Equatable, Hashable, Identifiable {
     public var name: String
     /// The Health workout word: paddle, sail, surf or water.
     public var health: String?
-    /// The gear kinds it takes, e.g. ["board", "foil", "wing"].
+    /// The gear kinds it takes, in the Equipment pages' tab order
+    /// (gear_kinds.rank), e.g. ["foil", "tail", "board", "wing"].
     public var kinds: [String]
+    /// What the Equipment tabs call each kind, kind -> "Foils"
+    /// (activities.csv's kind_names, dwp #187); nil before it had them.
+    public var kindNames: [String: String]?
 
     public var id: String { slug }
 
-    public init(slug: String, name: String, health: String? = nil, kinds: [String] = []) {
+    public init(slug: String, name: String, health: String? = nil, kinds: [String] = [],
+                kindNames: [String: String]? = nil) {
         self.slug = slug
         self.name = name
         self.health = health
         self.kinds = kinds
+        self.kindNames = kindNames
     }
 
     /// The everyday one: a SUP foil (and a downwinder, by default).
@@ -31,30 +37,35 @@ public struct Activity: Codable, Sendable, Equatable, Hashable, Identifiable {
 
     /// db/schema.sql's seed rows, until activities.csv has been fetched.
     public static let builtIn: [Activity] = [
-        Activity(slug: "sup_foil", name: "SUP foil", health: "paddle", kinds: ["board", "foil", "tail"]),
-        Activity(slug: "prone", name: "Prone paddle", health: "paddle", kinds: ["board", "foil", "tail"]),
-        Activity(slug: "wing", name: "Wing", health: "sail", kinds: ["board", "foil", "tail", "wing"]),
-        Activity(slug: "parawing", name: "Parawing", health: "sail", kinds: ["board", "foil", "tail", "parawing"]),
-        Activity(slug: "kite", name: "Kite", health: "water", kinds: ["board", "foil", "tail", "kite"]),
-        Activity(slug: "foildrive", name: "Foil drive", health: "paddle", kinds: ["board", "foil", "tail"]),
+        Activity(slug: "sup_foil", name: "SUP foil", health: "paddle", kinds: ["foil", "tail", "board"]),
+        Activity(slug: "prone", name: "Prone paddle", health: "paddle", kinds: ["foil", "tail", "board"]),
+        Activity(slug: "wing", name: "Wing", health: "sail", kinds: ["foil", "tail", "board", "wing"]),
+        Activity(slug: "parawing", name: "Parawing", health: "sail", kinds: ["foil", "tail", "board", "parawing"]),
+        Activity(slug: "kite", name: "Kite", health: "water", kinds: ["foil", "tail", "board", "kite"]),
+        Activity(slug: "foildrive", name: "Foil drive", health: "paddle", kinds: ["foil", "tail", "board"]),
         Activity(slug: "sup", name: "SUP", health: "paddle", kinds: ["board"]),
     ]
 
-    /// From activities.csv (slug, name, health, kinds: comma separated in
-    /// one quoted field), SUP foil first and the rest in the file's order.
+    /// From activities.csv (slug, name, health, kinds and kind_names:
+    /// comma separated in one quoted field each), SUP foil first and the
+    /// rest in the file's order.
     /// Empty or unreadable: the built-in list.
     public static func from(csv: String) -> [Activity] {
         let rows = CSV.parse(csv)
         guard let head = rows.first, let s = head.firstIndex(of: "slug") else { return builtIn }
         let n = head.firstIndex(of: "name"), h = head.firstIndex(of: "health"), k = head.firstIndex(of: "kinds")
+        let kn = head.firstIndex(of: "kind_names")
         func cell(_ row: [String], _ i: Int?) -> String? {
             i.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil }.flatMap { $0.isEmpty ? nil : $0 }
         }
         let out = rows.dropFirst().compactMap { row -> Activity? in
             guard let slug = cell(row, s) else { return nil }
-            return Activity(slug: slug, name: cell(row, n) ?? slug, health: cell(row, h),
-                            kinds: (cell(row, k) ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-                                .filter { !$0.isEmpty })
+            func list(_ i: Int?) -> [String] {
+                (cell(row, i) ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            }
+            let kinds = list(k), names = list(kn)
+            return Activity(slug: slug, name: cell(row, n) ?? slug, health: cell(row, h), kinds: kinds,
+                            kindNames: names.count == kinds.count ? Dictionary(zip(kinds, names), uniquingKeysWith: { a, _ in a }) : nil)
         }
         guard !out.isEmpty else { return builtIn }
         return out.filter { $0.slug == defaultSlug } + out.filter { $0.slug != defaultSlug }
