@@ -24,6 +24,7 @@ import re
 import subprocess
 import urllib.request
 
+from common import log
 from run_edits import gear_sql_runs
 
 # What the model sees of a run: table runs. Dates and times are Hawaii local.
@@ -272,8 +273,10 @@ def plan(url, model, question, context, parquet, tries=3):
     msgs = [{"role": "system", "content": SYSTEM.format(**{"columns": RUN_COLUMNS, "gear": "",
                                                            "kinds_set": "", "tail_note": "", **context})},
             {"role": "user", "content": question}]
+    log(f"ask ({model}): {question}")
     for attempt in range(tries):
         out = chat(url, model, msgs, PLAN_SCHEMA)
+        log(f"ask try {attempt + 1}: {out}")
         try:
             p = json.loads(out)
         except json.JSONDecodeError:
@@ -282,6 +285,7 @@ def plan(url, model, question, context, parquet, tries=3):
             nudge = clear_enough(question) if p.get("kind") == "unclear" else None
             if not nudge or attempt == tries - 1:
                 return p, None
+            log(f"ask sent back: {nudge}")
             msgs += [{"role": "assistant", "content": out}, {"role": "user", "content": nudge}]
             continue
         try:
@@ -308,6 +312,7 @@ def plan(url, model, question, context, parquet, tries=3):
                 raise AskError(trouble)
             return p, [r for st in p["steps"] for r in st["rows"]]
         except AskError as e:
+            log(f"ask sent back: {e}")
             if attempt == tries - 1:
                 raise AskError(f"{e}\n(after {tries} tries) {p.get('sql') or ''}".rstrip())
             msgs += [{"role": "assistant", "content": out},
