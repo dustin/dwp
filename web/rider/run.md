@@ -74,7 +74,7 @@ const editBox = display(html`<div></div>`);
 ```
 
 ```js
-import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, flush} from "./components/sign-in.js";
+import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, editHistory, sendAgain, flush} from "./components/sign-in.js";
 import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
 {
   const key = await deviceKey();
@@ -83,7 +83,7 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
   const runJson = runMeta.has_track ? fetchRunJson(runMeta) : Promise.resolve(null);
   let account = key ? lastAccount() : null;
   let gear = null;
-  let open = null; // gear | trim | speed | split
+  let open = null; // gear | trim | speed | split | history
   let shown = null; // the open panel, for its dispose
   let note = "";
   const back = `run.html?id=${runMeta.id}`;
@@ -99,7 +99,10 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
         (!g.for || String(g.for).split(",").includes(runMeta.activity ?? "sup_foil"))).map(g => g.name);
       // fetchMeta shortens foil names and calls a missing foil "unknown foil"
       const shown = runMeta[kind] === "unknown foil" ? "" : runMeta[kind] ?? "";
-      const now = pending[kind] ?? mine.find(n => n.replace(/\s+\d+\.\d+ cm2/, "") === shown) ?? shown;
+      const full = mine.find(n => n.replace(/\s+\d+\.\d+ cm2/, "") === shown);
+      const now = pending[kind] ?? full ?? shown;
+      // what it was, for the edit: unsure when the published name is shortened and isn't one of theirs
+      const was = pending[kind] !== undefined || (shown && !full) ? undefined : full ?? null;
       const names = [...new Set([now, ...mine].filter(n => n && n !== "unspecified"))];
       const select = html`<select>
         ${names.map(n => html`<option value=${n} selected=${n === now}>${n.replace(/^new /, "")}</option>`)}
@@ -114,7 +117,7 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
           name = `new ${typed.trim()}`;
         }
         note = saved;
-        setRunGear(runMeta.id, kind, name, refused).then(draw);
+        setRunGear(runMeta.id, kind, name, refused, was).then(draw);
         draw();
       };
       return html`<label style="margin-right: 1rem">${kind[0].toUpperCase() + kind.slice(1)} ${select}</label>`;
@@ -130,10 +133,10 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
   const touching = (a, b) => a.has_track && b.has_track && Math.abs(+b.ts / 1000 - endOf(a)) <= 90;
   const prevRun = allRuns.find(r => r.id !== runMeta.id && touching(r, runMeta)) ?? null;
   const nextRun = allRuns.find(r => r.id !== runMeta.id && touching(runMeta, r)) ?? null;
-  const ask = (what, fields) => {
+  const ask = (what, fields, was) => {
     note = saved;
     open = null;
-    editRun(runMeta.id, what, fields, refused).then(draw);
+    editRun(runMeta.id, what, fields, refused, was).then(draw);
     draw();
   };
   const panels = {
@@ -141,16 +144,16 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
     trim: {title: "Trim", make: async () => trimPanel({
       meta: runMeta, recorded: runCsv, trim: (await runJson)?.trim, pending: pendingEdits(runMeta.id).trim,
       on: {
-        save: (start, end) => ask("trim", {action: "set", start: Math.round(start), end: Math.round(end)}),
-        auto: () => ask("trim", {action: "auto"}),
-        undo: () => ask("trim", {action: "undo"}),
+        save: async (start, end) => ask("trim", {action: "set", start: Math.round(start), end: Math.round(end)}, (await runJson)?.trim),
+        auto: async () => ask("trim", {action: "auto"}, (await runJson)?.trim),
+        undo: async () => ask("trim", {action: "undo"}, (await runJson)?.trim),
         cancel: close,
       }})},
     speed: {title: "Top speed", make: async () => topSpeedPanel({
       meta: runMeta, recorded: runCsv, dropped: (await runJson)?.dropped, pending: pendingEdits(runMeta.id).glitch,
       on: {
         drop: at => ask("glitch", {action: "drop", at: Math.round(at)}),
-        restore: () => ask("glitch", {action: "restore"}),
+        restore: async () => ask("glitch", {action: "restore"}, (await runJson)?.dropped),
         cancel: close,
       }})},
     split: {title: "Split / join", make: async () => splitPanel({
@@ -162,11 +165,30 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
           note = first === runMeta.id ? saved
             : html`<span>Saved. Once it's published, the joined run is <a href="run.html?id=${first}">the first part</a>; this one goes away.</span>`;
           open = null;
-          editRun(first, "split", {action: "join"}, refused).then(draw);
+          const second = first === runMeta.id ? nextRun?.id : runMeta.id;
+          editRun(first, "split", {action: "join", with: second}, refused).then(draw);
           draw();
         },
         cancel: close,
       }})},
+    history: {title: "History", make: async () => historyPanel()},
+  };
+
+  // This run's edits from any of the rider's devices: what's waiting and how each went (dwp #175).
+  const historyPanel = () => {
+    const rows = editHistory(runMeta.id);
+    const color = s => ["conflict", "refused", "failed"].includes(s) ? "var(--theme-red, #d73a49)"
+      : ["applied", "same"].includes(s) ? "var(--theme-green, #2ea043)" : "var(--theme-foreground-muted)";
+    const day = t => new Date(t * 1000).toLocaleString("sv-SE", {timeZone: "Pacific/Honolulu"}).slice(0, 16);
+    return html`<div>
+      ${rows.length ? rows.map(r => html`<div style="margin: 0 0 8px">
+        <div>${r.what}</div>
+        <div style="font-size: 0.85rem"><span style=${{color: color(r.state)}}>${r.outcome}</span>
+          <span class="muted"> · ${day(r.made)}${r.mine ? "" : " · another device"}</span>
+          ${r.again ? html` <button class="dwp-edit-inline" onclick=${() => { note = saved; open = null; sendAgain(r.again, refused).then(draw); draw(); }}>Use mine</button>` : ""}</div>
+      </div>`) : html`<p class="muted">No edits to this run in the last 30 days.</p>`}
+      <div class="dwp-edit-buttons"><button class="dwp-edit-quiet" onclick=${close}>Close</button></div>
+    </div>`;
   };
 
   const item = (label, what, hint) => html`<a href="#" onclick=${e => {
@@ -189,6 +211,7 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
         item("Top speed…", "speed", onItsWay("glitch") || (runMeta.max_speed_kmh ? fmt.speed(runMeta.max_speed_kmh) : "")),
         item("Split / join…", "split", onItsWay("split") || (prevRun || nextRun ? "can join" : "")),
       ] : []),
+      ...(editHistory(runMeta.id).length ? [item("History…", "history")] : []),
     ] : [html`<a href=${signInHref}>${key && account?.status === "pending" ? "Finish signing in" : "Sign in"} to edit</a>`]));
     const n = ++drawn;
     shown?.dispose?.();
