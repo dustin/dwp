@@ -19,9 +19,9 @@ a time stamp, so a rerun writes the same bytes. <out>/runs.json has, per
 run, what the database holds of it now (the stats run-stats.sql computed,
 its trims, its dropped readings, its synthesized points) as what every
 implementation has to reproduce. db/corpus.py is the reference that does.
-<out>/beaches.json holds every beach's edges and timing lines as
-run-stats.sql reads them (beach_edges, course_edges), and the beaches'
-names, so the runs' start and end beaches can be found the same way.
+<out>/rules.json.gz is what publish puts in runs/run-rules.json for the
+apps: the beaches, their edges and timing lines as run-stats.sql reads
+them, and the coastline nearest land is found on (dwp_publish.run_rules).
 
 Times are epoch seconds. It only reads the database (quack-init.sql in
 DWP_DB, as every script here) and the archive (rclone, on PATH). Run it
@@ -41,7 +41,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dwp_publish import beach_edges_sql, course_edges_sql, duckdb  # noqa: E402
+from dwp_publish import beach_edge_rows, course_edge_rows, duckdb, run_rules  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -190,14 +190,14 @@ def main(argv=None):
                    "runs": kept}, f, indent=1, sort_keys=True)
         f.write("\n")
 
-    edges = duckdb(beach_edges_sql() + "\nselect beach::varchar as beach, part, poly, ax, ay, bx, \"by\" from beach_edges "
-                   "order by beach, part;", json_out=True, what="beach edges") or []
-    lines = duckdb(course_edges_sql() + "\nselect beach::varchar as beach, kind, ax, ay, bx, \"by\" from course_edges "
-                   "order by beach, kind;", json_out=True, what="course edges") or []
+    import nearest_land
     names = duckdb("select id::varchar as id, \"name\", region from beaches order by id;", json_out=True) or []
-    with open(os.path.join(args.out, "beaches.json"), "w") as f:
-        json.dump({"beaches": names, "edges": edges, "lines": lines}, f, indent=1, sort_keys=True)
-        f.write("\n")
+    rules = run_rules(names, beach_edge_rows(), course_edge_rows(), nearest_land.load_islands())
+    with open(os.path.join(args.out, "rules.json.gz"), "wb") as f:
+        f.write(gzip.compress(json.dumps(rules, separators=(",", ":")).encode(), mtime=0))
+    old = os.path.join(args.out, "beaches.json")
+    if os.path.exists(old):
+        os.remove(old)
 
     size = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(args.out) for f in fs)
     print(f"export-corpus: {len(kept)} runs, {sum(r['gpx'] for r in kept)} with their GPX, "

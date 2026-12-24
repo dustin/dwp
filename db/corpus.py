@@ -12,7 +12,7 @@ Two layers, as on the server:
                  its stored points (points/<dwid>.csv.gz), those
   stats(runs)    run-stats.sql over points(run) with the run's trims,
                  dropped readings and synthesized points, against the
-                 corpus's beaches.json, in a scratch database made from
+                 corpus's rules.json.gz, in a scratch database made from
                  schema.sql: the columns runs.json has
 
     python3 corpus.py check            compare stats() with runs.json
@@ -57,9 +57,17 @@ TOLERANCE = {"default": 1e-6, "distance_km": 1e-9}
 def load(corpus=CORPUS):
     with open(os.path.join(corpus, "runs.json")) as f:
         runs = json.load(f)["runs"]
-    with open(os.path.join(corpus, "beaches.json")) as f:
-        beaches = json.load(f)
-    return runs, beaches
+    return runs, load_rules(corpus)
+
+
+def load_rules(corpus=CORPUS):
+    """rules.json.gz (runs/run-rules.json's format, dwp_publish.run_rules)
+    as {"beaches", "edges", "lines", "coast"}, the edges as dicts."""
+    with gzip.open(os.path.join(corpus, "rules.json.gz"), "rt") as f:
+        r = json.load(f)
+    r["edges"] = [dict(zip(("beach", "part", "poly", "ax", "ay", "bx", "by"), e)) for e in r["edges"]]
+    r["lines"] = [dict(zip(("beach", "kind", "ax", "ay", "bx", "by"), e)) for e in r["lines"]]
+    return r
 
 
 def _num(v):

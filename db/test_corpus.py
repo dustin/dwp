@@ -27,6 +27,22 @@ class CorpusTest(unittest.TestCase):
             with self.subTest(dwid):
                 self.assertEqual(diffs, [])
 
+    def test_rules_coast_gives_the_stored_nearest_land(self):
+        """The coastline in rules.json.gz (what the apps get) finds each
+        stored point's nearest land, as nearest_land.py did on import."""
+        import nearest_land
+        rules = corpus.load_rules()
+        coast = nearest_land.Coast([[list(zip(r[0::2], r[1::2])) for r in rings] for rings in rules["coast"]])
+        runs, _ = corpus.load()
+        n = 0
+        for r in runs:
+            for p in corpus.stored_points(r) or []:
+                if p["lat"] is None:
+                    continue
+                self.assertEqual(coast.nearest(p["lat"], p["lon"]), (p["nearest_land_lat"], p["nearest_land_lon"]))
+                n += 1
+        self.assertGreater(n, 0)
+
     def test_filtered_is_what_gpx_filter_makes(self):
         runs, _ = corpus.load()
         for r in runs:

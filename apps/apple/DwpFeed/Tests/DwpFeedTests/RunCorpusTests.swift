@@ -72,22 +72,7 @@ final class RunCorpusTests: XCTestCase {
         XCTAssertGreaterThan(checked, 0, "no run in the corpus has a GPX")
     }
 
-    func beaches() throws -> (ImportStats.Beaches, [String: String]) {
-        let doc = try json("beaches.json")
-        func d(_ o: [String: Any], _ k: String) -> Double { num(o[k])! }
-        let edges = (doc["edges"] as! [[String: Any]]).map {
-            ImportStats.BeachEdge(beach: $0["beach"] as! String, part: ($0["part"] as! NSNumber).intValue,
-                               poly: ($0["poly"] as! NSNumber).boolValue,
-                               ax: d($0, "ax"), ay: d($0, "ay"), bx: d($0, "bx"), by: d($0, "by"))
-        }
-        let lines = (doc["lines"] as! [[String: Any]]).map {
-            ImportStats.CourseEdge(beach: $0["beach"] as! String, kind: $0["kind"] as! String,
-                                ax: d($0, "ax"), ay: d($0, "ay"), bx: d($0, "bx"), by: d($0, "by"))
-        }
-        var names: [String: String] = [:]
-        for b in doc["beaches"] as! [[String: Any]] { names[b["id"] as! String] = b["name"] as? String }
-        return (ImportStats.Beaches(edges: edges, lines: lines), names)
-    }
+    lazy var rules: RunRules = try! RunRules(json: gunzip(file("rules.json.gz")!))
 
     func points(_ dwid: String) throws -> [ImportStats.Point]? {
         guard let u = file("points/\(dwid).csv.gz") else { return nil }
@@ -100,7 +85,8 @@ final class RunCorpusTests: XCTestCase {
     }
 
     func testRunStatsAreWhatTheServerComputes() throws {
-        let (b, names) = try beaches()
+        let b = rules.edges
+        let names = rules.beaches.mapValues(\.name)
         var checked = 0
         for run in try runs() {
             let dwid = run["dwid"] as! String
@@ -145,6 +131,22 @@ final class RunCorpusTests: XCTestCase {
             checked += 1
         }
         XCTAssertGreaterThan(checked, 0, "no run in the corpus has trackpoints")
+    }
+
+    func testNearestLandIsWhatTheServerFound() throws {
+        XCTAssertEqual(rules.version, RunRules.version)
+        var checked = 0
+        for run in try runs() {
+            let dwid = run["dwid"] as! String
+            for p in try points(dwid) ?? [] {
+                guard let lat = p.lat, let lon = p.lon else { continue }
+                let got = rules.land.nearest(lat, lon)
+                XCTAssertEqual(got.lat, p.nearLat, "\(dwid) \(p.tsi)")
+                XCTAssertEqual(got.lon, p.nearLon, "\(dwid) \(p.tsi)")
+                checked += 1
+            }
+        }
+        XCTAssertGreaterThan(checked, 0, "no stored points")
     }
 }
 #endif

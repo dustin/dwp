@@ -626,6 +626,7 @@ def import_sql(env):
 BEACH_LAND = "runs/beach-land.json"
 BEACH_LINES = "runs/beach-lines.json"
 ROUTES = "runs/routes.json"
+RUN_RULES = "runs/run-rules.json"
 
 
 def beach_land_fp():
@@ -670,6 +671,13 @@ def beach_edges_sql():
     lon) like the trackpoints, one part per polygon, line or point (a point
     is an edge from itself to itself). The shapes come from the database's
     beaches table, read as WKB, so run-stats.sql needs no spatial."""
+    cols = [("beach", "UUID"), ("part", "INTEGER"), ("poly", "BOOLEAN"),
+            ("ax", "DOUBLE"), ("ay", "DOUBLE"), ("bx", "DOUBLE"), ("by", "DOUBLE")]
+    return temp_table("beach_edges", cols, beach_edge_rows())
+
+
+def beach_edge_rows():
+    """beach_edges' rows: (beach, part, poly, ax, ay, bx, by)."""
     import nearest_land
     rows = []
     for b in duckdb("select id::varchar as id, hex(geom::blob) as wkb from beaches "
@@ -681,9 +689,7 @@ def beach_edges_sql():
                 segs = list(zip(pts, pts[1:])) if len(pts) > 1 else [(pts[0], pts[0])]
                 rows += [(b["id"], part, kind == "polygon", a[0], a[1], c[0], c[1])
                          for a, c in segs]
-    cols = [("beach", "UUID"), ("part", "INTEGER"), ("poly", "BOOLEAN"),
-            ("ax", "DOUBLE"), ("ay", "DOUBLE"), ("bx", "DOUBLE"), ("by", "DOUBLE")]
-    return temp_table("beach_edges", cols, rows)
+    return rows
 
 
 def course_edges_sql():
@@ -691,6 +697,13 @@ def course_edges_sql():
     runs' courses with (#138): every edge of every beach's start and finish
     line (beach_lines), (lat, lon) like the trackpoints. Read as WKB, as
     beach_edges_sql() reads the beaches."""
+    cols = [("beach", "UUID"), ("kind", "VARCHAR"),
+            ("ax", "DOUBLE"), ("ay", "DOUBLE"), ("bx", "DOUBLE"), ("by", "DOUBLE")]
+    return temp_table("course_edges", cols, course_edge_rows())
+
+
+def course_edge_rows():
+    """course_edges' rows: (beach, kind, ax, ay, bx, by)."""
     import nearest_land
     rows = []
     for b in duckdb("select beach::varchar as beach, kind, hex(geom::blob) as wkb from beach_lines "
@@ -699,9 +712,40 @@ def course_edges_sql():
             for line in (shape if gk == "polygon" else [shape]):
                 pts = [(lat, lon) for lon, lat in line]
                 rows += [(b["beach"], b["kind"], a[0], a[1], c[0], c[1]) for a, c in zip(pts, pts[1:])]
-    cols = [("beach", "UUID"), ("kind", "VARCHAR"),
-            ("ax", "DOUBLE"), ("ay", "DOUBLE"), ("bx", "DOUBLE"), ("by", "DOUBLE")]
-    return temp_table("course_edges", cols, rows)
+    return rows
+
+
+# What a run's stats are computed with besides its own points, for the
+# apps to compute them the same way (#176): bump it when run-stats.sql,
+# auto-trim.sql, gpx_filter.py or nearest_land.py change what they make,
+# with the apps' ports (GpxFilter, ImportStats, NearestLand) in step.
+RUN_RULES_VERSION = 1
+
+
+def run_rules(beaches, edges, lines, islands):
+    """runs/run-rules.json (#176): the beaches (id, name, region), their
+    edges and timing lines as run-stats.sql reads them (beach_edge_rows,
+    course_edge_rows; x is lat, y lon), and the coastline as nearest_land.py
+    reads it (per island, its rings as flat [lat, lon, lat, lon, ...]).
+    version is RUN_RULES_VERSION: what the apps computed a run with."""
+    return {"version": RUN_RULES_VERSION,
+            "beaches": [{"id": b["id"], "name": b["name"], "region": b["region"]} for b in beaches],
+            "edges": [[str(e[0]), e[1], bool(e[2])] + list(e[3:]) for e in edges],
+            "lines": [[str(e[0]), e[1]] + list(e[2:]) for e in lines],
+            "coast": [[[v for pt in ring for v in pt] for ring in rings] for rings in islands]}
+
+
+def run_rules_rows():
+    """(fingerprint, dict) of runs/run-rules.json from the database and
+    coastline.parquet."""
+    import nearest_land
+    beaches = duckdb('select id::varchar as id, "name", region from beaches order by id;',
+                     json_out=True, what="beaches") or []
+    edges, lines = beach_edge_rows(), course_edge_rows()
+    coast = sha256(os.path.join(os.path.dirname(os.path.abspath(__file__)), nearest_land.COASTLINE))
+    fp = digest(json.dumps([beaches, [list(map(str, e)) for e in edges], [list(map(str, e)) for e in lines]]),
+                coast, f"run-rules v{RUN_RULES_VERSION}")
+    return fp, run_rules(beaches, edges, lines, nearest_land.load_islands())
 
 
 # The columns import.sql takes from gpx_filter.py's CSV.
@@ -1486,6 +1530,16 @@ def _publish(manifest, dry_run, everything, aggregates):
                 json.dump(bln, fh, separators=(",", ":"))
             lists.append((BEACH_LINES, path, bln_fp, JSON_SHORT, False))
             log("beach lines: made")
+        # What the apps compute a run's stats with (#176).
+        rr_fp, rr = run_rules_rows()
+        old_rr = have.get(RUN_RULES)
+        if everything or not old_rr or old_rr["fp"] != rr_fp or old_rr["headers"] != json.dumps(JSON_SHORT):
+            path = os.path.join(lists_dir, RUN_RULES)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                json.dump(rr, fh, separators=(",", ":"))
+            lists.append((RUN_RULES, path, rr_fp, JSON_SHORT, False))
+            log("run rules: made")
         # The routes the apps guide riders along (#160).
         rt_fp, rt = routes_rows()
         old_rt = have.get(ROUTES)
@@ -1602,7 +1656,7 @@ def orphans(manifest, delete=False, force=False, dry_run=False):
             inventory.add(k)
 
     expected = ({f"runs/rider={r}/{n}.csv" for r in riders() for n in LISTS}
-                | {"runs/riders.csv", "runs/activities.csv", BEACH_LAND, BEACH_LINES})
+                | {"runs/riders.csv", "runs/activities.csv", BEACH_LAND, BEACH_LINES, RUN_RULES})
     for t in TABLES:
         expected |= set(fingerprints(t))
     # The apps' JSON (app_fingerprints): beside each track and each runs.csv.

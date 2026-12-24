@@ -4,7 +4,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -61,20 +60,7 @@ class RunCorpusTest {
         assertTrue("no run in the corpus has a GPX", checked > 0)
     }
 
-    private val beaches: Pair<ImportStats.Beaches, Map<String, String>> by lazy {
-        val doc = Json.parseToJsonElement(String(resource("runs/beaches.json")!!)).jsonObject
-        fun d(o: JsonObject, k: String) = o[k]!!.jsonPrimitive.content.toDouble()
-        fun s(o: JsonObject, k: String) = o[k]!!.jsonPrimitive.content
-        val edges = doc["edges"]!!.jsonArray.map { it.jsonObject }.map {
-            ImportStats.BeachEdge(s(it, "beach"), s(it, "part").toInt(), it["poly"]!!.jsonPrimitive.boolean,
-                d(it, "ax"), d(it, "ay"), d(it, "bx"), d(it, "by"))
-        }
-        val lines = doc["lines"]!!.jsonArray.map { it.jsonObject }.map {
-            ImportStats.CourseEdge(s(it, "beach"), s(it, "kind"), d(it, "ax"), d(it, "ay"), d(it, "bx"), d(it, "by"))
-        }
-        val names = doc["beaches"]!!.jsonArray.map { it.jsonObject }.associate { s(it, "id") to s(it, "name") }
-        ImportStats.Beaches(edges, lines) to names
-    }
+    private val rules: RunRules by lazy { RunRules.parse(String(gunzip(resource("runs/rules.json.gz")!!))) }
 
     private fun num(e: kotlinx.serialization.json.JsonElement?): Double? =
         if (e == null || e is JsonNull) null else (e as JsonPrimitive).doubleOrNull
@@ -89,7 +75,8 @@ class RunCorpusTest {
 
     @Test
     fun runStatsAreWhatTheServerComputes() {
-        val (b, names) = beaches
+        val b = rules.edges
+        val names = rules.beaches.mapValues { it.value.first }
         var checked = 0
         for (run in runs) {
             val dwid = run["dwid"]!!.jsonPrimitive.content
@@ -136,5 +123,20 @@ class RunCorpusTest {
             checked++
         }
         assertTrue("no run in the corpus has trackpoints", checked > 0)
+    }
+
+    @Test
+    fun nearestLandIsWhatTheServerFound() {
+        assertEquals(RunRules.VERSION, rules.version)
+        var checked = 0
+        for (run in runs) {
+            val dwid = run["dwid"]!!.jsonPrimitive.content
+            for (p in points(dwid) ?: continue) {
+                if (p.lat == null || p.lon == null) continue
+                assertEquals("$dwid ${p.tsi}", p.nearLat to p.nearLon, rules.land.nearest(p.lat, p.lon))
+                checked++
+            }
+        }
+        assertTrue("no stored points", checked > 0)
     }
 }
