@@ -24,6 +24,7 @@ app_edits is left out, with a line saying so, when the database has none. Run it
 import json
 import os
 import sys
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 
@@ -158,6 +159,111 @@ def save_events(events):
     return rows[-1][0]
 
 
+# The rest of dwp-api's log (dwp #179): GET /backend/table/<name> (live/API.md,
+# api/src/Store/Dump.hs). Each: dwp-api's name, the table here, its columns
+# ([(column, type, dwp-api's field)]), and the key it pages by (here's columns,
+# in dwp-api's key order; none: the whole table comes each time). Rows replace
+# theirs by primary key and are never deleted here, so whatever dwp-api drops
+# stays. Asking after a key tells dwp-api the database has everything before
+# it, which is what lets it delete the live log and push_sent.
+def c(name, typ, field=None):
+    return (name, typ, field or name)
+
+
+def flag(v):
+    return None if v is None else bool(v)
+
+
+TABLES = [
+    ("live_sessions", "live_sessions",
+     [c("id", "VARCHAR"), c("device", "VARCHAR"), c("rider", "VARCHAR"), c("spot", "VARCHAR"),
+      c("started", "DOUBLE"), c("last", "DOUBLE"), c("ended", "DOUBLE"), c("went", "BIGINT"),
+      c("foil", "VARCHAR"), c("board", "VARCHAR"), c("dest", "VARCHAR"), c("dest_lat", "DOUBLE"),
+      c("dest_lon", "DOUBLE"), c("dest_seq", "BIGINT"), c("dest_at", "DOUBLE"), c("escort", "VARCHAR"),
+      c("escort_label", "VARCHAR"), c("escort_for", "VARCHAR"), c("downwind", "BIGINT"),
+      c("changed", "DOUBLE", "changed_at")],
+     ["changed", "id"]),
+    ("live_points", "live_points",
+     [c("session", "VARCHAR"), c("t", "DOUBLE"), c("lat", "DOUBLE"), c("lon", "DOUBLE"), c("spd", "DOUBLE"),
+      c("hr", "INTEGER"), c("got", "DOUBLE")],
+     ["got", "session", "t"]),
+    ("live_messages", "live_messages",
+     [c("session", "VARCHAR"), c("id", "VARCHAR"), c("t", "DOUBLE"), c("text", "VARCHAR"),
+      c("urgent", "BOOLEAN"), c("received", "DOUBLE")],
+     ["received", "session", "id"]),
+    ("records", "conditions_records",
+     [c("id", "BIGINT"), c("kind", "VARCHAR"), c("stamp", "VARCHAR"), c("received", "DOUBLE"), c("body", "JSON")],
+     ["received", "id"]),
+    ("push_sent", "push_sent",
+     [c("session", "VARCHAR"), c("kind", "VARCHAR"), c("sent_at", "DOUBLE", "at"), c("sent", "INTEGER")],
+     ["sent_at", "session", "kind"]),
+    ("push_devices", "push_devices",
+     [c("device", "VARCHAR"), c("platform", "VARCHAR"), c("app", "VARCHAR"), c("started", "BOOLEAN"),
+      c("ended", "BOOLEAN"), c("updated", "DOUBLE"), c("messages", "BOOLEAN"), c("help", "BOOLEAN"),
+      c("arriving", "INTEGER"), c("going", "BOOLEAN"), c("unregistered_going", "BOOLEAN"),
+      c("unregistered_started", "BOOLEAN"), c("unregistered_ended", "BOOLEAN"),
+      c("unregistered_messages", "BOOLEAN")], []),
+    ("push_asks", "push_asks",
+     [c("device", "VARCHAR"), c("rider", "VARCHAR"), c("minutes", "INTEGER"), c("day", "VARCHAR"),
+      c("fired", "VARCHAR")], []),
+    ("exports", "app_exports",
+     [c("id", "VARCHAR"), c("device", "VARCHAR"), c("rider", "VARCHAR"), c("requested", "DOUBLE"),
+      c("state", "VARCHAR"), c("taken", "DOUBLE"), c("finished", "DOUBLE"), c("platform", "VARCHAR"),
+      c("app", "VARCHAR"), c("url", "VARCHAR"), c("expires", "DOUBLE"), c("runs", "INTEGER"),
+      c("size", "BIGINT"), c("why", "VARCHAR"), c("notified", "BOOLEAN")], []),
+    ("device_calls", "device_calls",
+     [c("device", "VARCHAR"), c("path", "VARCHAR"), c("agent", "VARCHAR"),
+      c("first", "TIMESTAMPTZ"), c("last", "TIMESTAMPTZ"), c("n", "BIGINT")], []),
+    ("uploads", "app_upload_log",
+     [c("id", "VARCHAR"), c("device", "VARCHAR"), c("rider", "VARCHAR"), c("received", "TIMESTAMPTZ"),
+      c("name", "VARCHAR"), c("foil", "VARCHAR"), c("board", "VARCHAR"), c("state", "VARCHAR"),
+      c("taken", "TIMESTAMPTZ"), c("finished", "TIMESTAMPTZ"), c("report", "VARCHAR"), c("tries", "INTEGER"),
+      c("retry_at", "TIMESTAMPTZ"), c("stuck", "BOOLEAN"), c("source", "VARCHAR"), c("gear_seq", "INTEGER"),
+      c("gear_done", "INTEGER"), c("gear_error", "VARCHAR"), c("app", "VARCHAR"),
+      c("gpx_kept", "BOOLEAN")], []),
+]
+
+
+def cell(v, typ):
+    if typ == "BOOLEAN":
+        return flag(v)
+    if typ == "JSON" and v is not None and not isinstance(v, str):
+        return json.dumps(v)
+    return v
+
+
+def table_exists(name):
+    return duckdb("select count(*) as n from duckdb_tables() where database_name = current_database() "
+                  f"and table_name = '{name}';", json_out=True)[0]["n"] > 0
+
+
+def copy_table(token, api_name, table, cols, key):
+    """Copy one table a page at a time: how many rows came."""
+    types = [(name, typ) for name, typ, _ in cols]
+    fields = {name: f for name, _, f in cols}
+    after = None
+    if key:
+        got = duckdb(f"select {', '.join(key)} from {table} order by "
+                     + ", ".join(f"{k} desc" for k in key) + " limit 1;", json_out=True)
+        after = [got[0][k] for k in key] if got else None
+    n = 0
+    while True:
+        q = f"/backend/table/{api_name}?limit={PAGE}"
+        if after is not None:
+            q += "&after=" + urllib.parse.quote(json.dumps(after))
+        page = get(q, token)
+        rows = [tuple(cell(r.get(fields[name]), typ) for name, typ in types) for r in page["rows"]]
+        if rows:
+            duckdb(temp_table(f"new_{table}", types, rows)
+                   + f"\ninsert or replace into {table} by name select * from new_{table};",
+                   what=f"{table} upsert")
+            n += len(rows)
+        if not key or len(rows) < page["limit"]:
+            return n
+        last = page["rows"][-1]
+        after = [last[fields[k]] for k in key]
+
+
 def main():
     token_file = os.environ.get("DWP_API_TOKEN_FILE")
     if not (API and token_file):
@@ -192,10 +298,18 @@ def main():
     devices = save_devices(got["devices"])
     # an older dwp-api sends no crews; leaving the tables alone beats emptying them
     crews = save_crews(got["crews"], got["members"]) if "crews" in got else None
+    copied, missing = [], []
+    for api_name, table, cols, key in TABLES:
+        if not table_exists(table):
+            missing.append(table)
+            continue
+        copied.append(f"{copy_table(token, api_name, table, cols, key)} {table}")
     print(f"run-events-sync: {n_events} new events, up to id {last}; {devices} devices; "
           f"{n_health} workouts' health extras"
           + (f"; {crews} crews" if crews is not None else "")
-          + (f"; {n_edits} edits" if has_edits else "; edits left out: the database has no app_edits"))
+          + (f"; {n_edits} edits" if has_edits else "; edits left out: the database has no app_edits")
+          + "; " + ", ".join(copied)
+          + (f"; left out until migrate-sync-all.sql: {', '.join(missing)}" if missing else ""))
 
 
 if __name__ == "__main__":

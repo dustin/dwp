@@ -13,7 +13,7 @@ let
   cfg = config.services.dwp-rating;
   src = lib.fileset.toSource {
     root = ../.;
-    fileset = lib.fileset.unions [ ./rating ./rating-standin.json ./mqtt_weather.py ../web/lib/data/wind-quality.json ];
+    fileset = lib.fileset.unions [ ./rating ./rating-standin.json ./mqtt_weather.py ./api_record.py ../web/lib/data/wind-quality.json ];
   };
   env = pkgs.writeShellApplication {
     name = "dwp-rating";
@@ -64,6 +64,22 @@ in
       default = 300;
       description = "Seconds between ratings.";
     };
+    records = {
+      api = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "http://127.0.0.1:8485";
+        description = ''
+          dwp-api's /backend listener, to keep every rating round in the dwp database
+          (live/api_record.py, dwp #179). Null keeps nothing.
+        '';
+      };
+      tokenFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "dwp-api's bearer token (services.dwp-api.tokenFile).";
+      };
+    };
   };
 
   config = lib.mkIf (cfg.enable && pkgs.stdenv.hostPlatform.isLinux) {
@@ -74,6 +90,8 @@ in
       };
       Service = {
         ExecStart = lib.escapeShellArgs command;
+        Environment = lib.optionals (cfg.records.api != null) ([ "DWP_RECORDS_API=${cfg.records.api}" ]
+          ++ lib.optional (cfg.records.tokenFile != null) "DWP_RECORDS_TOKEN_FILE=${cfg.records.tokenFile}");
         Restart = "always";
         RestartSec = 30;
       };

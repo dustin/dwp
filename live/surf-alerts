@@ -28,6 +28,9 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from api_record import Keeper  # noqa: E402
+
 DEST = (os.environ.get("DWP_DEST") or "s3:db.downwind.pro").rstrip("/") + "/"
 KEY = "live/alerts.json"
 URL = "https://api.weather.gov/alerts/active?area=HI"
@@ -166,11 +169,16 @@ def main(argv=None):
     ap.add_argument("--file", help="a saved api.weather.gov response to read instead")
     args = ap.parse_args(argv)
 
-    last, written = None, 0
+    last, written, kept = None, 0, None
+    keeper = Keeper.from_env("surf-alerts")
     while True:
         try:
             now = datetime.now(timezone.utc)
             alerts = maui_alerts(fetch(args.file), now)
+            if alerts != kept and not args.dry_run:
+                # each change, for the dwp database (dwp #184): an empty list says they ended
+                keeper.keep("alerts", now.isoformat(timespec="seconds"), {"alerts": alerts})
+                kept = alerts
             if alerts != last or time.time() - written > REFRESH:
                 if alerts != last:
                     log(f"{len(alerts)} Maui surf alert(s): "

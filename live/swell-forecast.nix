@@ -12,7 +12,7 @@ let
   cfg = config.services.dwp-swell-forecast;
   src = lib.fileset.toSource {
     root = ./.;
-    fileset = ./swell-forecast;
+    fileset = lib.fileset.unions [ ./swell-forecast ./api_record.py ];
   };
   env = pkgs.writeShellApplication {
     name = "dwp-swell-forecast";
@@ -31,6 +31,22 @@ in
       default = 3 * 3600;
       description = "Seconds between polls of PacIOOS (the model runs once a day).";
     };
+    records = {
+      api = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        example = "http://127.0.0.1:8485";
+        description = ''
+          dwp-api's /backend listener, to keep each swell forecast in the dwp database
+          (live/api_record.py, dwp #179). Null keeps nothing.
+        '';
+      };
+      tokenFile = mkOption {
+        type = types.nullOr types.str;
+        default = null;
+        description = "dwp-api's bearer token (services.dwp-api.tokenFile).";
+      };
+    };
     rcloneConfig = mkOption {
       type = types.str;
       description = "An rclone config with the s3 remote (RCLONE_CONFIG).";
@@ -45,7 +61,9 @@ in
       };
       Service = {
         ExecStart = lib.escapeShellArgs [ (lib.getExe env) "--every" (toString cfg.every) ];
-        Environment = [ "RCLONE_CONFIG=${cfg.rcloneConfig}" ];
+        Environment = [ "RCLONE_CONFIG=${cfg.rcloneConfig}" ]
+          ++ lib.optionals (cfg.records.api != null) ([ "DWP_RECORDS_API=${cfg.records.api}" ]
+          ++ lib.optional (cfg.records.tokenFile != null) "DWP_RECORDS_TOKEN_FILE=${cfg.records.tokenFile}");
         Restart = "always";
         RestartSec = 60;
       };

@@ -36,6 +36,9 @@ import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from api_record import Keeper  # noqa: E402
+
 DEST = (os.environ.get("DWP_DEST") or "s3:db.downwind.pro").rstrip("/") + "/"
 KEY = "live/swell.json"
 ERDDAP = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/ww3_hawaii.csv"
@@ -185,6 +188,7 @@ def main(argv=None):
     ap.add_argument("--file", help="a saved ERDDAP .csv response to read instead")
     args = ap.parse_args(argv)
 
+    keeper = Keeper.from_env("swell-forecast")
     while True:
         try:
             now = datetime.now(timezone.utc)
@@ -193,6 +197,8 @@ def main(argv=None):
                 doc = {"updated": now.isoformat(timespec="seconds"), "model": "PacIOOS WaveWatch III Hawaiʻi",
                        "point": {"lat": LAT, "lon": LON - 360, "name": "off Pauwela"}, "big": BIG_FT,
                        "hours": hours, "headsUp": heads_up(hours)}
+                if not args.dry_run:
+                    keeper.keep("swell", doc["updated"], doc)  # every forecast, for the dwp database (dwp #184)
                 if upload(doc, args.dry_run):
                     log(f"{len(hours)} hours to {hours[-1]['t']}; "
                         + (doc["headsUp"]["short"] if doc["headsUp"] else "nothing big"))

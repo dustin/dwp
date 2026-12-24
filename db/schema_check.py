@@ -15,7 +15,8 @@ its lines out once it has run everywhere.
 
 # (migration, table or view, column or None): what the migration leaves.
 REQUIRED = [
-    # e.g. ("migrate-courses.sql", "beach_lines", None),
+    ("migrate-sync-all.sql", "live_points", None),
+    ("migrate-sync-all.sql", "conditions_records", None),
 ]
 
 
@@ -26,6 +27,8 @@ def _str(s):
 def check_sql():
     """A select of (migration, tbl, col, present) for every REQUIRED line,
     against the current database (information_schema covers views too)."""
+    if not REQUIRED:  # nothing to look for: an empty result, not "from ()"
+        return "select null as migration, null as tbl, null as col, true as present where false"
     rows = " union all ".join(
         f"select {_str(m)} as migration, {_str(t)} as tbl, {_str(c) if c else 'null'} as col"
         for m, t, c in REQUIRED)

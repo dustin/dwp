@@ -48,6 +48,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from mqtt_weather import HST, Weather, _packet, _str  # noqa: E402
+from api_record import Keeper  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WQ_URL = "https://raw.githubusercontent.com/dustin/dwp/main/web/lib/data/wind-quality.json"
@@ -600,6 +601,7 @@ def in_window(window, now):
 
 
 STANDIN_MODEL = [None]
+KEEPER = [None]  # every round, for the dwp database (dwp #182)
 
 
 def round_once(args, weather, wq, surf=None):
@@ -610,6 +612,7 @@ def round_once(args, weather, wq, surf=None):
                    weather.water_motion("wailea"), weather.cam("wailea"), now)
     if out[0] == "publish":
         payload, state = out[1], None
+        rnd = {"rating": payload}
     else:
         _, state, caps, mins, feats = out
         scores, model = ask(args.jev, args.model, state, questions(
@@ -620,10 +623,12 @@ def round_once(args, weather, wq, surf=None):
                 model = "stand-in"
                 log("stand-in: " + ", ".join(f"{k} {v:.2f}" for k, v in scores.items()))
         payload = rate(scores, caps, mins, model, now, surf.now(now) if surf else ())
+        rnd = {"features": feats, "caps": caps, "mins": mins, "scores": scores, "model": model, "rating": payload}
         if args.log and not args.dry_run:
-            keep(args.log, {"stamp": payload["stamp"], "features": feats, "caps": caps, "mins": mins,
-                            "scores": scores, "model": model, "rating": payload})
+            keep(args.log, {"stamp": payload["stamp"], **rnd})
         state += f"\n(caps {caps}, mins {mins})"
+    if KEEPER[0] and not args.dry_run:
+        KEEPER[0].keep("rating", payload.get("stamp") or stamp(now), rnd)
     if args.dry_run:
         print((state + "\n" if state else "") + json.dumps(payload, ensure_ascii=False), flush=True)
     else:
@@ -646,6 +651,7 @@ def main(argv=None):
     ap.add_argument("--log", metavar="FILE", help="append each rated round (features, jev's scores) as JSON lines")
     args = ap.parse_args(argv)
     STANDIN_MODEL[0] = load_standin()
+    KEEPER[0] = Keeper.from_env("rating")
 
     host, _, port = args.mqtt.partition(":")
     weather = Weather(host, int(port or 1883), topics=TOPICS)
