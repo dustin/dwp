@@ -29,6 +29,8 @@ module FX.Store
   , crewViews
   , setCrewFlags
   , sync
+  , dumpTable
+  , addRecords
   , listPeople
   , uploadGpx
   , retryUploads
@@ -121,6 +123,11 @@ data Store :: Effect where
   -- | Events after an id, workouts after a seq, at most so many of each.
   -- | Events after an id, workouts after a seq, edits changed since a time, the most of each.
   Sync :: Int -> Int -> Timestamp -> Int -> UTCTime -> Store m SyncPage
+  -- | A page of one of the other tables the sync copies ("Store.Dump"):
+  -- the rows after a key, at most so many, or the whole of a small table.
+  DumpTable :: Text -> [Value] -> Int -> Store m (Check [Value])
+  -- | Records from the conditions services, (kind, stamp, body): how many were new.
+  AddRecords :: [(Text, Text, Value)] -> UTCTime -> Store m Int
   -- | Devices heard from or changed since a time (everyone for Nothing).
   ListPeople :: Maybe UTCTime -> UTCTime -> Store m [DeviceRow]
   UploadGpx :: Text -> Store m (Maybe ByteString)

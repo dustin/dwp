@@ -6,7 +6,7 @@ import           API.Bus                (apiKind)
 import           API.Live               (Escort (..), liveKeep)
 import           API.Units              (Timestamp (..), later, timestamp)
 import           Control.Concurrent.STM (readTVarIO)
-import           Data.Aeson             (Value (..), object, (.=))
+import           Data.Aeson             (Value (..), encode, object, (.=))
 import           Data.IORef             (readIORef, writeIORef)
 import qualified Data.Map.Strict        as M
 import qualified Data.Set               as S
@@ -60,11 +60,42 @@ spec = do
     -- quiet past 'active', well short of the hour an ended run stays shown
     runIn w (loadFeed (later (active + 60) t)) >>= \f -> f.quiet `shouldBe` S.fromList ["s1-00000000"]
 
+  it "keeps an old session in the log until the dwp database has it" do
+    w <- newWorld
+    _ <- live w secretA "s1-00000000" [-30] []
+    observeOnce w
+    t <- clockNow w
+    writeIORef w.clock (addUTCTime (liveKeep + 60) t0)
+    _ <- runIn w (tick w.feed 0 (Timestamp 0))
+    readTVarIO w.feed.feed >>= \f -> M.keys f.sessions `shouldBe` []
+    runIn w (loadFeed t) >>= \f -> M.keys f.sessions `shouldBe` ["s1-00000000"]
+
+  it "serves the log a page at a time for the sync" do
+    w <- newWorld
+    _ <- live w secretA "s1-00000000" [-30, -20] []
+    observeOnce w
+    page <- jsonBody <$> getAuth w "/backend/table/live_points?limit=1"
+    (at ["rows", "0", "session"] page, at ["rows", "1"] page) `shouldBe` (Just (String "s1-00000000"), Nothing)
+    sessions <- jsonBody <$> getAuth w "/backend/table/live_sessions"
+    at ["rows", "0", "id"] sessions `shouldBe` Just (String "s1-00000000")
+    nope <- jsonBody <$> getAuth w "/backend/table/mqtt_outbox"
+    at ["error"] nope `shouldBe` Just (String "no table mqtt_outbox")
+
+  it "keeps the conditions services' records for the sync, once each" do
+    w <- newWorld
+    let post = rawPost w [("Authorization", "Bearer sekrit")] "/backend/records" (encode (object ["records" .= [rec]]))
+        rec = object ["kind" .= ("rating" :: Text), "stamp" .= ("2026-12-24T07:00:00-10:00" :: Text), "body" .= object ["kihei" .= (7 :: Int)]]
+    (at ["new"] . jsonBody <$> post) `shouldReturn` Just (Number 1)
+    (at ["new"] . jsonBody <$> post) `shouldReturn` Just (Number 0)
+    page <- jsonBody <$> getAuth w "/backend/table/records"
+    (at ["rows", "0", "kind"] page, at ["rows", "1"] page) `shouldBe` (Just (String "rating"), Nothing)
+
   it "forgets what's older than it keeps, in the feed and the log" do
     w <- newWorld
     _ <- live w secretA "s1-00000000" [-30] []
     observeOnce w
     t <- clockNow w
+    synced w
     writeIORef w.clock (addUTCTime (liveKeep + 60) t0)
     _ <- runIn w (tick w.feed 0 (Timestamp 0))
     readTVarIO w.feed.feed >>= \f -> M.keys f.sessions `shouldBe` []
@@ -77,3 +108,8 @@ spec = do
     epoch dt = Number (realToFrac (utcTimeToPOSIXSeconds t0) + realToFrac dt)
     toList = Array . foldr (\x v -> pure x <> v) mempty
     clockNow w = timestamp <$> readIORef w.clock
+    -- the sync asking after keys past everything: the database has it all
+    synced w = mapM_ (getAuth w)
+      [ "/backend/table/live_sessions?after=%5B4102444800%2C%22%22%5D"
+      , "/backend/table/live_points?after=%5B4102444800%2C%22%22%2C0%5D"
+      , "/backend/table/live_messages?after=%5B4102444800%2C%22%22%2C%22%22%5D" ]

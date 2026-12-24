@@ -15,6 +15,7 @@ module Store.Db
   , writing
   , reading
   , Row
+  , rowPairs
   , query
   , queryOne
   , execute
@@ -115,6 +116,10 @@ reading (Db v) act = withMVar v (act . Conn)
 -- | A result row, by column name.
 newtype Row = Row (Map Text SQLData)
   deriving stock (Show)
+
+-- | A row's columns and values, in column-name order.
+rowPairs :: Row -> [(Text, SQLData)]
+rowPairs (Row m) = M.toList m
 
 query :: Conn -> Text -> [SQLData] -> IO [Row]
 query (Conn d) sql params = withStatement d sql params \st -> do

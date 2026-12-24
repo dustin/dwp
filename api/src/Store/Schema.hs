@@ -255,6 +255,18 @@ tables =
   , "  n INTEGER NOT NULL,                      -- calls this way"
   , "  PRIMARY KEY(device, path, agent)"
   , ") WITHOUT ROWID;"
+  , "CREATE TABLE IF NOT EXISTS records(      -- what the conditions services keep for the dwp database (Store.Records)"
+  , "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+  , "  kind TEXT NOT NULL,                     -- rating, alerts, swell"
+  , "  stamp TEXT NOT NULL,                    -- the service's own stamp for it: a resend finds the first"
+  , "  received REAL NOT NULL,                 -- server clock"
+  , "  body TEXT NOT NULL,                     -- JSON, as sent"
+  , "  UNIQUE(kind, stamp)"
+  , ");"
+  , "CREATE TABLE IF NOT EXISTS synced(       -- how far the dwp database has each table (Store.Dump)"
+  , "  name TEXT PRIMARY KEY,                  -- the table"
+  , "  upto REAL NOT NULL                      -- every row stored before this (server clock) is in it"
+  , ") WITHOUT ROWID;"
   , "CREATE TABLE IF NOT EXISTS mqtt_outbox(  -- messages not yet acknowledged by the broker (mqtt_link.py)"
   , "  id INTEGER PRIMARY KEY,"
   , "  topic TEXT NOT NULL,"
@@ -269,7 +281,9 @@ added =
   [ ("uploads", [("source", "TEXT"), ("gear_seq", "INTEGER NOT NULL DEFAULT 0"), ("gear_done", "INTEGER NOT NULL DEFAULT 0"), ("gear_error", "TEXT")
                 , ("tries", "INTEGER NOT NULL DEFAULT 1"), ("retry_at", "TEXT"), ("stuck", "INTEGER NOT NULL DEFAULT 0")
                 , ("app", "TEXT")]) -- what recorded it: the GPX's creator, "phone/1.0.123"
-  , ("live_sessions", [("replay_of", "TEXT"), ("replay_started", "REAL"), ("foil", "TEXT"), ("board", "TEXT"), ("dest", "TEXT"), ("dest_lat", "REAL"), ("dest_lon", "REAL"), ("dest_seq", "INTEGER"), ("dest_at", "REAL"), ("escort", "TEXT"), ("escort_label", "TEXT"), ("escort_for", "TEXT"), ("went", "INTEGER"), ("downwind", "INTEGER")])
+  , ("live_sessions", [("replay_of", "TEXT"), ("replay_started", "REAL"), ("foil", "TEXT"), ("board", "TEXT"), ("dest", "TEXT"), ("dest_lat", "REAL"), ("dest_lon", "REAL"), ("dest_seq", "INTEGER"), ("dest_at", "REAL"), ("escort", "TEXT"), ("escort_label", "TEXT"), ("escort_for", "TEXT"), ("went", "INTEGER"), ("downwind", "INTEGER")
+                     , ("changed", "REAL")]) -- server clock: the last write, for the sync (dwp #181)
+  , ("live_points", [("got", "REAL")]) -- server clock: when it was stored, for the sync
   , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_going", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_started", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_ended", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_messages", "INTEGER NOT NULL DEFAULT 0")])

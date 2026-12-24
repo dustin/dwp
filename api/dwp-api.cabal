@@ -63,12 +63,14 @@ library
       Store.Commands
       Store.Crews
       Store.Db
+      Store.Dump
       Store.Edits
       Store.Events
       Store.Exports
       Store.Health
       Store.Live
       Store.Push
+      Store.Records
       Store.Schema
       Store.SQLite
       Store.State

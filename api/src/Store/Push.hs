@@ -39,6 +39,7 @@ import           Live.Feed            (Eta (..), Message (..), Session (..),
 import           Push.Notice
 import           Store.Crews          (memberRows)
 import           Store.Db
+import           Store.Dump           (syncedBefore)
 import           Store.Events         (group)
 import           Store.Exports        (markNotified, unnotified)
 import           Store.Live           (messageOf, sessionRow, withPoints)
@@ -378,9 +379,14 @@ markPushed c n sent now =
   execute c "INSERT OR IGNORE INTO push_sent(session, kind, at, sent) VALUES (?, ?, ?, ?)"
     [toField n.session, toField n.kind, toField now, toField sent]
 
--- | Forget what was handled a week ago.
+-- | Forget what was handled a week ago, once the dwp database has it
+-- (dwp #185). Never while its session is still in the live log, which now
+-- waits for the sync too: without the row, the run would be news again.
 prunePushed :: Conn -> Timestamp -> IO ()
-prunePushed c now = execute c "DELETE FROM push_sent WHERE at < ?" [toField (later (negate (7 * nominalDay)) now)]
+prunePushed c now = execute c
+  ("DELETE FROM push_sent WHERE at < ? AND at < " <> syncedBefore ["push_sent"]
+     <> " AND session NOT IN (SELECT id FROM live_sessions)")
+  [toField (later (negate (7 * nominalDay)) now)]
 
 -- | Finished exports nobody has told yet, marked told.
 takeFinishedExports :: Conn -> IO [ExportRow]

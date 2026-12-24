@@ -45,7 +45,10 @@ def add_run(gpx, foil, board, rider, activity=""):
 def do_import(req, gpx):
     """Import one request's GPX; its result (see import_queue)."""
     if req["source"] == "app":
-        return import_app(req, gpx)
+        result = import_app(req, gpx)
+        if not result["ok"]:
+            keep_failed_app(req, gpx, result.get("why"))
+        return result
     rider, foil, board = req["rider"], req.get("foil") or "-", req.get("board")
     activity, name = req.get("activity") or "", req.get("name") or "file.gpx"
     notes = []
@@ -79,6 +82,18 @@ def phone_hopeless(out):
     phone_uploads.hopeless)."""
     import phone_uploads
     return phone_uploads.hopeless(out)
+
+
+def keep_failed_app(req, gpx, why):
+    """An app upload whose import failed: its GPX kept in the archive anyway
+    (dwp #183, Dustin: keep users' data), under "app" by its id with no run
+    and why, until an import that works keeps it there again with its run.
+    dwp-api drops a GPX only once it imports, but its log isn't the place
+    users' data lives."""
+    u = req["upload"]
+    meta = originals.sidecar(req["rider"], "app", u.get("name"), None)
+    meta["error"] = (why or "")[-500:]
+    originals.keep(gpx, "app", u["id"], meta)
 
 
 def import_app(req, gpx):

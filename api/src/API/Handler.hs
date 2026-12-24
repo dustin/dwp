@@ -134,6 +134,8 @@ routes token =
   , (POST, "/app/edits", editsPost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
+  , (GET, "/backend/table/:name", bearer token >> tableGet)
+  , (POST, "/backend/records", bearer token >> recordsPost)
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
   , (GET, "/backend/devices", bearer token >> devicesGet)
   , (POST, "/backend/uploads/retry", bearer token >> retryPost)
@@ -468,6 +470,35 @@ syncGet = do
   json =<< lift (sync evs health edits limit =<< now)
   where
     ints = "events, health and limit are integers"
+
+-- | A page of one of the other tables the sync copies (dwp #179,
+-- "Store.Dump"): @after@ is the last key the database has, as a JSON array.
+tableGet :: Api es => Action es ()
+tableGet = do
+  name <- pathParam "name"
+  after <- queryParamMaybe "after" >>= \case
+    Nothing -> pure []
+    Just a -> maybe (refuse status400 "after is a JSON array") pure (decodeStrict (TE.encodeUtf8 a) >>= asList)
+  limit <- max 1 . min 5000 <$> numberParam "limit" 1000 "limit is an integer"
+  rows <- orRefuse (dumpTable name after limit)
+  json (object ["rows" .= rows, "limit" .= limit])
+
+-- | Records from the conditions services on aws1 (dwp #182, #184):
+-- {records: [{kind, stamp, body}]}. Acked once stored; a resend is harmless.
+recordsPost :: Api es => Action es ()
+recordsPost = do
+  body <- bounded (1024 * 1024)
+  rs <- maybe (refuse status400 shape) pure (decodeStrict body >>= asObject >>= field "records" >>= asList >>= traverse recordOf)
+  new <- lift (addRecords rs =<< now)
+  json (object ["acked" .= length rs, "new" .= new])
+  where
+    shape = "body is {records: [{kind, stamp, body}]}, kind one of rating, alerts, swell"
+    recordOf v = do
+      o <- asObject v
+      kind <- field "kind" o >>= asText
+      stamp <- field "stamp" o >>= asText
+      b <- field "body" o
+      if kind `elem` ["rating", "alerts", "swell"] then Just (kind, stamp, b) else Nothing
 
 gpxGet :: Api es => Action es ()
 gpxGet = do

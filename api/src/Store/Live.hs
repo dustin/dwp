@@ -31,6 +31,7 @@ import           Live.Feed             (Arrived (..), Feed (..), Message (..),
                                         Pending (..), Session (..), active,
                                         emptyFeed)
 import           Store.Db
+import           Store.Dump            (serverNow, syncedBefore)
 import           Store.Events          (went)
 
 -- | The feed as the log has it: every session heard from within
@@ -100,16 +101,16 @@ messageOf r = Message (col "id" r) (col "t" r) (col "text" r) (col "urgent" r) (
 writeSession :: Conn -> Session -> Pending -> IO ()
 writeSession c s p = do
   execute c
-    "INSERT OR REPLACE INTO live_sessions(id, device, rider, spot, started, last, ended, went, replay_of, replay_started,\
-    \ foil, board, dest, dest_lat, dest_lon, dest_seq, dest_at, escort, escort_label, escort_for, downwind)\
-    \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ("INSERT OR REPLACE INTO live_sessions(id, device, rider, spot, started, last, ended, went, replay_of, replay_started,\
+    \ foil, board, dest, dest_lat, dest_lon, dest_seq, dest_at, escort, escort_label, escort_for, downwind, changed)\
+    \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
     [ toField s.id, toField s.device, toField s.rider, toField s.spot, toField s.started, toField s.last, toField s.ended
     , toField s.went, toField ((.of_) <$> s.replay), toField ((.started) <$> s.replay), toField s.foil, toField s.board
     , toField (s.destination >>= (.name)), toField (latOf <$> s.destination), toField (lonOf <$> s.destination)
     , toField s.destSeq, toField s.destAt, toField ((.icon) <$> s.escort), toField (s.escort >>= (.label))
     , toField (TE.decodeUtf8 . LBS.toStrict . A.encode . (.for) <$> s.escort), toField s.downwind ]
   for_ (M.elems p.newPoints) \pt -> execute c
-    "INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr) VALUES (?, ?, ?, ?, ?, ?)"
+    ("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr, got) VALUES (?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
     [toField s.id, toField pt.t, toField (unLat pt.lat), toField (unLon pt.lon), toField (unSpeed <$> pt.spd), toField pt.hr]
   for_ (M.elems p.newMessages) \m -> execute c
     "INSERT OR IGNORE INTO live_messages(session, id, t, text, urgent, received) VALUES (?, ?, ?, ?, ?, ?)"
@@ -121,10 +122,16 @@ writeSession c s p = do
     unLon (Longitude x) = x
     unSpeed (Speed x) = x
 
--- | Forget sessions nobody has heard from for 'liveKeep'.
+-- | Forget sessions nobody has heard from for 'liveKeep', once the dwp
+-- database has all of each (dwp #181): until the sync has read past a
+-- session's last write, it stays.
 pruneLog :: Conn -> Timestamp -> IO ()
 pruneLog c now = do
-  gone <- map (col "id") <$> query c "SELECT id FROM live_sessions WHERE coalesce(last, started) < ?" [toField (later (negate liveKeep) now)]
+  gone <- map (col "id") <$> query c
+    ("SELECT id FROM live_sessions WHERE coalesce(last, started) < ?\
+     \ AND (replay_of IS NOT NULL OR coalesce(changed, last, started) < "
+       <> syncedBefore ["live_sessions", "live_points", "live_messages"] <> ")")
+    [toField (later (negate liveKeep) now)]
   for_ (gone :: [Text]) \sid -> do
     execute c "DELETE FROM live_points WHERE session = ?" [toField sid]
     execute c "DELETE FROM live_messages WHERE session = ?" [toField sid]

@@ -19,11 +19,13 @@ import qualified Store.Commands             as Commands
 import qualified Store.Edits                as Edits
 import qualified Store.Crews                as Crews
 import           Store.Db
+import qualified Store.Dump                 as Dump
 import qualified Store.Events               as Events
 import qualified Store.Exports              as Exports
 import qualified Store.Health               as Health
 import qualified Store.Live                 as Live
 import qualified Store.Push                 as Push
+import qualified Store.Records              as Records
 import           Store.Schema               (migrate)
 import qualified Store.State                as State
 import qualified Store.Uploads              as Uploads
@@ -63,6 +65,8 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
       <*> Crews.crewRows c
       <*> Crews.memberRows c
       <*> pure limit
+  DumpTable name after limit -> writing db \c -> Dump.dumpTable c name after limit
+  AddRecords rs now -> writing db \c -> Records.addRecords c rs (timestamp now)
   ListPeople since now -> writing db \c -> do
     Events.expire c now
     Events.devices c (hstIso <$> since)
