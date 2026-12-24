@@ -108,8 +108,8 @@ struct LiveMapView: View {
             .mapStyle(.hybrid(elevation: .flat))
             // An escort placing a Hazard or Head here (#164): the tap is the place.
             .onTapGesture(coordinateSpace: .local) { pt in
-                guard let k = escort.placing, let c = proxy.convert(pt, from: .local) else { return }
-                escort.hint(k, at: (c.latitude, c.longitude))
+                guard let m = escort.placing, let c = proxy.convert(pt, from: .local) else { return }
+                escort.send(m, at: (c.latitude, c.longitude))
             }
             }
             .mapControls {
@@ -206,7 +206,9 @@ struct LiveMapView: View {
                     Text("Hold a rider to watch").font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            EscortBar()
+            EscortBar(mine: escort.on ? out.trails.escorts[escort.session]?.escort : nil,
+                      with: trails.filter { t in (escort.info?.riders ?? []).contains { $0.lowercased() == t.rider.lowercased() } },
+                      here: out.trails.escorts[escort.session]?.points.last, now: now)
             ScrollView {
                 VStack(spacing: 6) {
                     if trails.isEmpty {
