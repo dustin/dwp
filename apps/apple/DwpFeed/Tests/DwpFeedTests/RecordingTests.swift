@@ -218,7 +218,9 @@ final class RecordingTests: XCTestCase {
         go(30, 1)
         XCTAssertEqual(f.paddleUps, 1)
         // 39 s + 10 s bridged + 10 s at 5 m/s, then the 4 s try.
-        let expected: Double = 39 * 5 + 10 * 2 + 10 * 5 + 4 * 5
+        // (in steps: the Linux compiler gives up type-checking it as one sum)
+        let up: Double = 39 * 5 + 10 * 2
+        let expected: Double = up + 10 * 5 + 4 * 5
         XCTAssertEqual(f.meters, expected, accuracy: 0.01)
     }
 
