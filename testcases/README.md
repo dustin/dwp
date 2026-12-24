@@ -16,6 +16,13 @@ here, as JSON, and every copy runs all of them:
 | escort-hints.json | escort hints (#164): which hints are for a rider (trusted escorts only; to them, or to all the escort is with), what fills the screen (10 s when new, a hazard within 200 m), arrows to a place or the escort until within 50 m, 10 min each | DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (HintTracker) |
 | gear-stats.json | the foils and boards pages' numbers for a set of runs: sums, means, foil speed as distance over time on foil, bests skip runs without the number, heart rates of 0 are none, a run without on-foil numbers has no % on foil | web/tests/shared-cases-test.mjs (gear-stats.js statsOf, which summary.json uses), DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (GearStats.of, gearStatsOf: the phone gear pages with some foils or boards unticked) |
 
+`runs/` (dwp #176) is real runs rather than hand-made cases: each run's
+original GPX (`runs/gpx/<dwid>.gpx.gz`) and what the dwp database computed
+of it (`runs/runs.json`: stats, trims, dropped readings, synthesized
+points), with the beaches' edges and timing lines (`runs/beaches.json`).
+The apps' own run processing has to reproduce it. `db/export-corpus`
+makes it, on pitrick; run it again after a rule changes and restat.
+
 Course times (run-stats.sql only) and the rider home and course numbers
 (publish's summary.json since #155) have one copy each, so they're tested
 where they live.
