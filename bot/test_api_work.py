@@ -3,6 +3,7 @@ link requests.  cd bot && python3 -m unittest test_api_work.py"""
 
 import json
 import os
+import time
 import sys
 import tempfile
 import unittest
@@ -235,6 +236,30 @@ class RequestsTest(Work):
             self.assertEqual(app_people.people_text(["Dustin"]), app_people.describe(old))
             self.assertEqual(app_people.people_text(["jeff", "30"]), "No devices for jeff in the last 30 days.")
         self.assertEqual(asked, ["/backend/devices?days=0", "/backend/devices?days=30"])
+
+    def test_live_commands(self):
+        asked = []
+
+        def call(path, body=None):
+            asked.append((path, body))
+            if path == "/backend/live/end":
+                return {"ended": ["s1"] if body["who"] == "flying-ray" else []}
+            if path == "/backend/live/bans":
+                return {"bans": []}
+            return {"until": time.time() + 7200, "ended": ["s1", "e1"]}
+        live = app_people.live_text
+        self.assertEqual(live("!end", ["Flying-Ray"], call),
+                         "⏹ Ended flying-ray's 1 live session. Their app keeps recording; live sharing is off for those.")
+        self.assertEqual(live("!end", ["walter", "escort"], call), "walter has no open escort live session.")
+        self.assertEqual(live("!end", ["walter", "boat"], call), "Use !end <who> [escort|run].")
+        self.assertTrue(live("!ban", ["flying-ray", "2h"], call).endswith(". Ended 2 live sessions."))
+        self.assertEqual(live("!ban", ["flying-ray"], call), "Use !ban <who> <time> (30m, 2h, 1d; plain numbers are minutes).")
+        self.assertEqual(live("!unban", ["flying-ray"], call), "✅ flying-ray can share live again.")
+        self.assertEqual(live("!bans", [], call), "Nobody is banned from live sharing.")
+        self.assertEqual(asked[1], ("/backend/live/end", {"who": "walter", "kind": "escort"}))
+        self.assertEqual(asked[2], ("/backend/live/ban", {"who": "flying-ray", "minutes": 120.0}))
+        self.assertEqual([app_people.minutes_of(t) for t in ("30m", "2h", "1.5h", "1d", "45", "0", "soon")],
+                         [30, 120, 90, 1440, 45, None, None])
 
     def test_forgotten(self):
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))

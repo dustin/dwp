@@ -130,6 +130,39 @@ spec = do
     given (run [(walter, sec 1010, batch "s1" [1010] True []), (walter, sec 1100, batchOf "s2" (Device "d-s1") [pointAt 1100 20.9] noExtras Nothing False [])]) \(f, _) ->
       map (.session) (riders f (sec 1100)) `shouldBe` ["s2"]
 
+  it "ends a session its device left open when the device starts another" do
+    given (run [ (walter, sec 1010, batchOf "s1" (Device "phone") [pointAt 1010 20.9] noExtras Nothing False [])
+               , (walter, sec 1100, batchOf "s2" (Device "phone") [pointAt 1100 20.9] noExtras Nothing False []) ]) \(f, es) -> do
+      es `shouldBe` [[Started], [Started, Ended]]
+      (f.sessions M.! "s1").ended `shouldBe` Just (sec 1100)
+      (f.sessions M.! "s2").ended `shouldBe` Nothing
+
+  it "ends a rider's other escort when they start a new one, from any device" do
+    given (run [ (dustin, sec 1010, batchOf "e1" (Device "old") [pointAt 1010 20.9] noExtras (Just boat) False [])
+               , (dustin, sec 1100, batchOf "e2" (Device "new") [pointAt 1100 20.9] noExtras (Just boat) False []) ]) \(f, es) -> do
+      es `shouldBe` [[Started], [Started, Ended]]
+      map (.session) (snapshot Nothing (PointsAfter (sec 0)) (sec 1100) f).escorts `shouldBe` ["e2"]
+
+  it "lets an admin end a rider's sessions, and refuses anything more from them" do
+    given (run [(walter, sec 1010, batch "s1" [1010] False [])]) \(f, _) -> do
+      given (endRider Nothing walter (sec 1020) f) \(sids, es, f') -> do
+        sids `shouldBe` ["s1"]
+        map (.kind) es `shouldBe` [Ended]
+        map (.state) (riders f' (sec 1020)) `shouldBe` ["ended"]
+        fmap (const ()) (apply walter Nothing (sec 1030) (batch "s1" [1030] False []) f') `shouldBe` Left (Refusal "this live session was ended")
+      -- escorts only leaves the run alone
+      given (endRider (Just True) walter (sec 1020) f) \(none, _, _) -> none `shouldBe` []
+
+  it "refuses a banned rider's batches until the ban is over" do
+    given (run [(walter, sec 1010, batch "s1" [1010] False [])]) \(f, _) -> do
+      given (ban walter (sec 1610) (sec 1010) f) \(sids, _, f') -> do
+        sids `shouldBe` ["s1"]
+        fmap (const ()) (apply walter Nothing (sec 1020) (batch "s2" [1020] False []) f') `shouldBe` Left (Refusal "live sharing is off for 10 more min")
+        fmap (const ()) (apply dustin Nothing (sec 1020) (batch "s3" [1020] False []) f') `shouldBe` Right ()
+        fmap (const ()) (apply walter Nothing (sec 1611) (batch "s2" [1611] False []) f') `shouldBe` Right ()
+        fmap (const ()) (apply walter Nothing (sec 1020) (batch "s2" [1020] False []) (unban walter f')) `shouldBe` Right ()
+        (prune (sec 1611) f').bans `shouldBe` M.empty
+
   it "thins a first load to the trail, keeping the last point" do
     given (run [(walter, sec 3000, batch "s1" [1 .. 3001] False [])]) \(f, _) -> do
       map (\r -> (length r.points, (.t) <$> lastOf r.points)) (riders f (sec 3001)) `shouldBe` [(1001, Just (sec 3001))]
@@ -215,6 +248,7 @@ spec = do
     help = QuickMessage "q3" (sec 1010) "Need help" True
     said q at = Message q.id q.t q.text q.urgent (sec at)
     riders f t = (snapshot Nothing (PointsAfter (sec 0)) t f).riders
+    boat = Escort escortIcon Nothing []
     -- past 'active' since the last point, heard from a minute before
     quietAt = later (active + 60) (sec 1020)
     noFix =

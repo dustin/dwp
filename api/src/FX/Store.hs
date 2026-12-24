@@ -48,6 +48,7 @@ module FX.Store
   , writeSession
   , pruneLog
   , addWent
+  , setBan
   , pushDue
   , nextPushDue
   , pushDevices
@@ -164,6 +165,8 @@ data Store :: Effect where
   PruneLog :: Timestamp -> Store m ()
   -- | The went a recorded run adds: its event's id, 0 if there was one.
   AddWent :: Session -> Store m Int64
+  -- | A rider's live sharing off until a time, or back on (Nothing).
+  SetBan :: Rider -> Maybe Timestamp -> Store m ()
   -- | The push notifications due now (each once).
   PushDue :: Timestamp -> Store m [Notice]
   -- | When something in the log comes due by the clock alone.

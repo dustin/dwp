@@ -259,7 +259,7 @@ USERS_EVERY = 300  # seconds between reads of riders.matrix
 RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!gear", "!gearfor", "!activity", "!downwind", "!glitch", "!diag", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr"}
 # The apps' people (bot/app_people.py), room admins only. Full names only,
 # not in COMMANDS, so short forms like !l (last) and !p (publish) still work.
-PEOPLE_COMMANDS = {"!people", *app_people.ACTIONS}
+PEOPLE_COMMANDS = {"!people", *app_people.ACTIONS, *app_people.LIVE_COMMANDS}
 HELP_PEOPLE = [
     ("!people", "who's been using the apps (last 7 days; !people 30 for more): hash, rider, claimed name, events"),
     ("!link 2924ab dustin", "that device is Dustin's (approves its claim; a rider's devices count once)"),
@@ -270,6 +270,10 @@ HELP_PEOPLE = [
     ("!quiet 2924ab", "its rider's runs and plans notify only people who get guests' (test riders); the whole rider or phone+watch"),
     ("!unquiet 2924ab", "notify as usual again"),
     ("!forget 2924ab", "start that device again: no name, claim or notifications (its events stay)"),
+    ("!end flying-ray", "end their open live sessions now (add escort or run for only those): escorts leave the map, runs show as ended, and the server takes no more from them; their app keeps recording"),
+    ("!ban flying-ray 2h", "no live sharing from that rider or guest for a while (30m, 2h, 1d); ends their open sessions too"),
+    ("!unban flying-ray", "let them share live again"),
+    ("!bans", "who's banned from live sharing, and until when"),
     ("(a reply to a 📱 request) walter", "link that device to Walter; \"new <name>\" adds a new rider (after a ✅ on my ➕ question); ✅ takes the name asked for; 👎 refuses"),
 ]
 HELP_ALERTS = [
@@ -1499,7 +1503,7 @@ class Bot:
             else:
                 words = text.split()
                 api = getattr(self, "api", None)
-                if api is None and words[0] != "!people":
+                if api is None and words[0] != "!people" and words[0] not in app_people.LIVE_COMMANDS:
                     self.mx.notice(room, "❌ I'm not connected to dwp-api (MQTT).", reply_to=eid)
                     return
                 said = app_people.command(words[0], words[1:], self.riders(), api and api.command,

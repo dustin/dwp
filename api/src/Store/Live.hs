@@ -5,6 +5,7 @@ module Store.Live
   , writeSession
   , pruneLog
   , addWent
+  , setBan
   , sessionRow
   , withPoints
   , messageOf
@@ -13,6 +14,7 @@ module Store.Live
 import           API.Live              (Destination (..), Escort (..),
                                         LivePoint (..), Replay (..), escortIcon,
                                         liveKeep)
+import           API.Types             (Rider)
 import           API.Units             (Latitude (..), Longitude (..),
                                         Speed (..), Timestamp (..), elapsed,
                                         later)
@@ -46,9 +48,11 @@ loadFeed c now = do
     \ OR EXISTS (SELECT 1 FROM live_messages m WHERE m.session = live_sessions.id AND m.urgent = 1 AND m.received >= ?)"
     [toField edge, toField edge]
   sessions <- traverse (withMessages <=< withPoints c . sessionRow) rows
+  bans <- query c "SELECT who, ends FROM live_bans WHERE ends > ?" [toField now]
   pure emptyFeed
     { sessions = M.fromList [(s.id, s) | s <- sessions]
     , quiet = S.fromList [s.id | s <- sessions, Nothing <- [s.ended], Just l <- [s.last], elapsed l now >= active]
+    , bans = M.fromList [(col "who" r, col "ends" r) | r <- bans]
     }
   where
     edge = later (negate liveKeep) now
@@ -136,6 +140,13 @@ pruneLog c now = do
     execute c "DELETE FROM live_points WHERE session = ?" [toField sid]
     execute c "DELETE FROM live_messages WHERE session = ?" [toField sid]
     execute c "DELETE FROM live_sessions WHERE id = ?" [toField sid]
+
+-- | A rider's live sharing off until a time (the bot's !ban), or back on.
+-- Bans past their time go too.
+setBan :: Conn -> Rider -> Maybe Timestamp -> IO ()
+setBan c who till = do
+  execute c ("DELETE FROM live_bans WHERE who = ? OR ends < " <> serverNow) [toField who]
+  for_ till \t -> execute c ("INSERT INTO live_bans(who, ends, at) VALUES (?, ?, " <> serverNow <> ")") [toField who, toField t]
 
 -- | The went a recorded run adds to the run events: its id, or 0 when the
 -- rider's group already went to that run.

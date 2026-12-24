@@ -189,6 +189,10 @@ own plans but nobody else counts it.
 | `!quiet 2924ab` | Its rider's runs and plans notify only people who get guests' (for test riders) |
 | `!unquiet 2924ab` | Notify as usual again |
 | `!forget 2924ab` | Start that device again: no name, claim or notifications (its events stay) |
+| `!end flying-ray` | End their open live sessions now (`!end dustin escort` or `run` for only those): escorts leave the map, runs show as ended, and no more is taken from them. Their app keeps recording |
+| `!ban flying-ray 2h` | No live sharing from that rider or guest for a while (`30m`, `2h`, `1d`); ends their open sessions too |
+| `!unban flying-ray` | Let them share live again |
+| `!bans` | Who's banned from live sharing, and until when |
 
 When an app asks for a name, the bot posts it in the main room as its own
 📱 request. React ✅ to accept the name it asked for, reply with a rider's

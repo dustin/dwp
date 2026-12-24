@@ -50,7 +50,7 @@ import           API.Signed                (verifySigned)
 import           API.Time                  (hstDay)
 import           API.Types
 import           API.Units                 (Latitude (..), Longitude (..),
-                                            Speed (..), Timestamp (..),
+                                            Speed (..), Timestamp (..), later,
                                             timestamp)
 import           API.Uploads               (UploadView (..), parseGear,
                                             parseRetry, parseUpload, uploadId)
@@ -61,6 +61,7 @@ import           Data.Aeson                (Object, ToJSON (..), Value (..),
                                             decodeStrict, object, (.=))
 import qualified Data.Aeson.Key            as K
 import qualified Data.Aeson.KeyMap         as KM
+import qualified Data.Map.Strict           as M
 import           Data.Aeson.Types          (Pair)
 import qualified Data.ByteArray            as BA
 import qualified Data.ByteString           as BS
@@ -74,7 +75,8 @@ import           Data.Time                 (UTCTime, addUTCTime)
 import           Effectful                 (Eff, IOE, liftIO, (:>))
 import           FX.Bus                    (Bus, send)
 import           FX.Clock                  (Clock, now)
-import           FX.Live                   (Live, applyBatch, nearOf, setRiders,
+import           FX.Live                   (Live, applyBatch, banLive, bansNow,
+                                            endLive, nearOf, setRiders,
                                             snapshotOf)
 import           FX.Store
 import           FX.Wake                   (Wake, wakePush)
@@ -143,6 +145,9 @@ routes token =
   , (GET, "/backend/uploads/kept", bearer token >> keptGet)
   , (POST, "/backend/uploads/reimport", bearer token >> reimportPost)
   , (POST, "/backend/live/replay", bearer token >> replayPost)
+  , (POST, "/backend/live/end", bearer token >> liveEndPost)
+  , (POST, "/backend/live/ban", bearer token >> liveBanPost)
+  , (GET, "/backend/live/bans", bearer token >> liveBansGet)
   ]
 
 -- | For the tailnet listener: /backend and nothing else.
@@ -559,6 +564,57 @@ daysBefore :: Double -> UTCTime -> Maybe UTCTime
 daysBefore days t
   | days <= 0 = Nothing
   | otherwise = Just (addUTCTime (realToFrac (negate days * 86400)) t)
+
+-- | The bot's !end: a rider's (or guest's) open live sessions end now, off
+-- the live maps, and anything more from them is refused. Body {who, kind}
+-- with kind "escort" or "run" to end only those. The sessions ended.
+liveEndPost :: Api es => Action es ()
+liveEndPost = do
+  body <- bounded 4096
+  (who, kind) <- maybe (refuse status400 shape) pure (decodeStrict body >>= asObject >>= endOf)
+  ended <- lift (endLive kind who . timestamp =<< now)
+  json (object ["ended" .= ended])
+  where
+    shape = "body is {who, kind: escort or run}"
+    endOf o = do
+      who <- field "who" o >>= asText
+      kind <- case field "kind" o >>= asText of
+        Nothing       -> Just Nothing
+        Just "escort" -> Just (Just True)
+        Just "run"    -> Just (Just False)
+        Just _        -> Nothing
+      pure (Rider (T.toLower who), kind)
+
+-- | The bot's !ban: no live sharing from a rider (or guest) for @minutes@,
+-- their open sessions ended now; 0 lifts it. Kept in the log so a restart
+-- keeps it. Body {who, minutes}: until when, and the sessions ended.
+liveBanPost :: Api es => Action es ()
+liveBanPost = do
+  body <- bounded 4096
+  (who, minutes) <- maybe (refuse status400 shape) pure (decodeStrict body >>= asObject >>= banOf)
+  t <- timestamp <$> lift now
+  ended <- lift do
+    setBan who (banUntil minutes t)
+    banLive who (banUntil minutes t) t
+  json (object ["until" .= banUntil minutes t, "ended" .= ended])
+  where
+    shape = "body is {who, minutes}"
+    banOf o = do
+      who <- field "who" o >>= asText
+      minutes <- field "minutes" o >>= asNumber
+      if minutes < 0 || minutes > 30 * 24 * 60 then Nothing else Just (Rider (T.toLower who), minutes)
+
+-- | When a ban of so many minutes from a time is over; Nothing for 0 (lifted).
+banUntil :: Double -> Timestamp -> Maybe Timestamp
+banUntil minutes t
+  | minutes > 0 = Just (later (realToFrac (minutes * 60)) t)
+  | otherwise = Nothing
+
+-- | The bans not over yet: [{who, until}].
+liveBansGet :: Api es => Action es ()
+liveBansGet = do
+  bans <- lift (bansNow . timestamp =<< now)
+  json (object ["bans" .= [object ["who" .= who, "until" .= till] | (who, till) <- M.toList bans]])
 
 -- | dwp-live-replay's batches: through the feed like an app's, so the
 -- follow page, the apps, the bot and the log all see them.

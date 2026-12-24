@@ -3,7 +3,8 @@
 module Spec.LiveLogSpec (spec) where
 
 import           API.Bus                (apiKind)
-import           API.Live               (Escort (..), liveKeep)
+import           API.Live               (Escort (..), guestName, liveKeep)
+import           API.Types              (Rider (..))
 import           API.Units              (Timestamp (..), later, timestamp)
 import           Control.Concurrent.STM (readTVarIO)
 import           Data.Aeson             (Value (..), encode, object, (.=))
@@ -100,6 +101,22 @@ spec = do
     (statusCode (simpleStatus r), LBS.take 16 (simpleBody r)) `shouldBe` (200, "SQLite format 3\0")
     (statusCode . simpleStatus <$> get w "/backend/snapshot") `shouldReturn` 401
 
+  it "ends a rider's sessions and bans them for a while, through a restart" do
+    w <- newWorld
+    _ <- live w secretA "s1-00000000" [-30] []
+    r <- rawPost w [("Authorization", "Bearer sekrit")] "/backend/live/ban" (encode (object ["who" .= who, "minutes" .= (10 :: Double)]))
+    (statusCode (simpleStatus r), at ["ended"] (jsonBody r)) `shouldBe` (200, Just (toList [String "s1-00000000"]))
+    r2 <- live w secretA "s2-00000000" [-10] []
+    (statusCode (simpleStatus r2), at ["error"] (jsonBody r2)) `shouldBe` (400, Just (String "live sharing is off for 10 more min"))
+    observeOnce w
+    t <- clockNow w
+    runIn w (loadFeed t) >>= \f -> do
+      M.keys f.bans `shouldBe` [Rider who]
+      (.ended) <$> M.lookup "s1-00000000" f.sessions `shouldBe` Just (Just t)
+    _ <- rawPost w [("Authorization", "Bearer sekrit")] "/backend/live/ban" (encode (object ["who" .= who, "minutes" .= (0 :: Double)]))
+    runIn w (loadFeed t) >>= \f -> M.keys f.bans `shouldBe` []
+    (statusCode . simpleStatus <$> live w secretA "s2-00000000" [-10] []) `shouldReturn` 200
+
   it "forgets what's older than it keeps, in the feed and the log" do
     w <- newWorld
     _ <- live w secretA "s1-00000000" [-30] []
@@ -111,6 +128,7 @@ spec = do
     readTVarIO w.feed.feed >>= \f -> M.keys f.sessions `shouldBe` []
     runIn w (loadFeed t) >>= \f -> M.keys f.sessions `shouldBe` []
   where
+    who = (\(Rider r) -> r) (guestName (deviceFor secretA))
     started = String "2026-12-01T09:40:00-10:00"
     live w s sid ts extra = signedPost w s "/app/live" ([("session", String sid), ("spot", "maliko"), ("started", started), ("points", points ts)] <> extra)
     points ts = toList [object ["t" .= epoch dt, "lat" .= (20.9 :: Double), "lon" .= (-156.2 :: Double)] | dt <- ts]

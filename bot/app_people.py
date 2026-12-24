@@ -16,6 +16,17 @@ device to a rider, hiding one from the public counts.
     !unquiet <device>
     !forget <device>             start the device again: no name, claim
                                  or notifications (its events stay)
+    !end <who> [escort|run]      end their open live sessions now: escorts
+                                 leave the map, runs show as ended, and the
+                                 server takes no more from them (their apps
+                                 keep recording)
+    !ban <who> <time>            no live sharing from them for a while
+                                 (30m, 2h, 1d; plain numbers are minutes);
+                                 ends their open sessions too
+    !unban <who>                 lift it early
+    !bans                        who's banned, and until when
+
+<who> is a rider or a guest's name as the live map shows it (flying-ray).
 
 <device> is 4 or more characters of the hash !people shows.
 
@@ -38,6 +49,7 @@ import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 API = os.environ.get("DWP_API", "https://api.downwind.pro").rstrip("/")
 ACTIONS = {"!link": "link", "!unlink": "unlink", "!refuse": "refuse", "!hide": "hide", "!unhide": "unhide", "!quiet": "quiet", "!unquiet": "unquiet", "!forget": "forget"}
@@ -47,8 +59,66 @@ USAGE = {"link": "!link <device> <rider>", "unlink": "!unlink <device>", "refuse
          "forget": "!forget <device>"}
 
 
+# Live sessions (live/API.md /backend/live/*): straight to dwp-api over
+# HTTP with the token, so they don't need MQTT.
+LIVE_COMMANDS = {"!end", "!ban", "!unban", "!bans"}
+HST = ZoneInfo("Pacific/Honolulu")
+DURATION = re.compile(r"^(\d+(?:\.\d+)?)\s*(m|min|h|hr|d)?$")
+
+
 class Trouble(Exception):
     pass
+
+
+def minutes_of(text):
+    """Minutes in "30m", "2h", "1.5h", "1d" or a plain number; None if it isn't one."""
+    m = DURATION.match(text.strip().lower())
+    if not m:
+        return None
+    n = float(m.group(1)) * {"h": 60, "hr": 60, "d": 1440}.get(m.group(2) or "m", 1)
+    return n if n > 0 else None
+
+
+def _until(epoch, now=None):
+    """HH:MM today in HST, or "Sat 2026-12-26 HH:MM" for another day."""
+    t = datetime.fromtimestamp(epoch, HST)
+    today = datetime.fromtimestamp(now if now is not None else time.time(), HST).date()
+    return f"{t:%H:%M}" if t.date() == today else f"{t:%a %Y-%m-%d %H:%M}"
+
+
+def _sessions(n):
+    return f"{n} live session" + ("" if n == 1 else "s")
+
+
+def live_text(cmd, words, call=None):
+    """!end, !ban, !unban, !bans: the reply."""
+    call = call or _call
+    if cmd == "!bans":
+        bans = call("/backend/live/bans")["bans"]
+        if not bans:
+            return "Nobody is banned from live sharing."
+        return "\n".join(f"🚫 {b['who']} until {_until(b['until'])}" for b in bans)
+    if not words:
+        return {"!end": "Use !end <who> [escort|run].", "!ban": "Use !ban <who> <time> (30m, 2h, 1d).",
+                "!unban": "Use !unban <who>."}[cmd]
+    who = words[0].lower()
+    if cmd == "!end":
+        kind = words[1].lower() if len(words) > 1 else None
+        if kind not in (None, "escort", "run") or len(words) > 2:
+            return "Use !end <who> [escort|run]."
+        ended = call("/backend/live/end", {"who": who, **({"kind": kind} if kind else {})})["ended"]
+        if not ended:
+            return f"{who} has no open " + (f"{kind} " if kind else "") + "live session."
+        return f"⏹ Ended {who}'s {_sessions(len(ended))}. Their app keeps recording; live sharing is off for those."
+    if cmd == "!unban":
+        call("/backend/live/ban", {"who": who, "minutes": 0})
+        return f"✅ {who} can share live again."
+    minutes = minutes_of(" ".join(words[1:])) if len(words) > 1 else None
+    if minutes is None:
+        return "Use !ban <who> <time> (30m, 2h, 1d; plain numbers are minutes)."
+    r = call("/backend/live/ban", {"who": who, "minutes": minutes})
+    ended = f" Ended {_sessions(len(r['ended']))}." if r.get("ended") else ""
+    return f"🚫 No live sharing from {who} until {_until(r['until'])}.{ended}"
 
 
 def _call(path, body=None):
@@ -184,6 +254,8 @@ def command(cmd, words, riders, send, reply):
     """A people command: the reply now (or None), and later replies through
     reply(text). Problems are replies too."""
     try:
+        if cmd in LIVE_COMMANDS:
+            return live_text(cmd, words)
         return people_text(words) if cmd == "!people" else change_text(cmd, words, riders, send, reply)
     except Trouble as e:
         return f"❌ {e}"

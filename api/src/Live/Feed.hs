@@ -17,6 +17,10 @@ module Live.Feed
   , Edge (..)
   , EdgeKind (..)
   , apply
+  , endRider
+  , ban
+  , unban
+  , pausedFor
   , due
   , markWent
   , prune
@@ -179,10 +183,12 @@ data Feed = Feed
   , riders   :: Map Device Rider -- ^ linked devices, from the devices table
   , pending  :: Map Text Pending
   , quiet    :: Set Text -- ^ told went quiet; cleared when they speak again
+  , stopped  :: Set Text -- ^ sessions an admin ended: anything more from them is refused (not logged)
+  , bans     :: Map Rider Timestamp -- ^ riders (or guests) whose live sharing is off until a time
   }
 
 emptyFeed :: Feed
-emptyFeed = Feed 0 M.empty M.empty M.empty S.empty
+emptyFeed = Feed 0 M.empty M.empty M.empty S.empty S.empty M.empty
 
 -- | A device's rider, or its guest name.
 riderFor :: Feed -> Device -> Rider
@@ -207,16 +213,44 @@ data Edge = Edge {kind :: EdgeKind, session :: Text, escorting :: Bool}
 -- ends or changes the run, so a watch that loses its connection leaves
 -- the rider seen from the phone, and the watch's track wins whenever it
 -- has one.
+--
+-- A device's new session ends any other it left open (the app was killed
+-- or reinstalled before it could say so), and a new escort ends its
+-- rider's other escorts too: one person, one escort. Not for the
+-- replayer, which plays several runs at once, nor for a filler.
+--
+-- A banned rider's batches are refused until the ban is over, and so are
+-- those of a session an admin ended ('endRider'). The apps keep recording
+-- either way; only live sharing stops.
 apply :: Rider -> Maybe Replay -> Timestamp -> LiveBatch -> Feed -> Check (Session, [Edge], Feed)
-apply rider replay now b feed = case M.lookup b.session feed.sessions of
+apply rider replay now b feed
+  | Just till <- M.lookup rider feed.bans, till > now = refuse (pausedFor now till)
+  | S.member b.session feed.stopped = refuse "this live session was ended"
+  | otherwise = applyOpen rider replay now b feed
+
+-- | Why a banned rider's batch is refused.
+pausedFor :: Timestamp -> Timestamp -> Text
+pausedFor now till = "live sharing is off for " <> T.pack (show mins) <> " more min"
+  where
+    mins = max 1 (ceiling (realToFrac (elapsed now till) / 60 :: Double)) :: Int
+
+applyOpen :: Rider -> Maybe Replay -> Timestamp -> LiveBatch -> Feed -> Check (Session, [Edge], Feed)
+applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
   Nothing
     | b.filler -> refuse "no such session"
   Just old
     | old.device /= b.device && not (b.filler && old.rider == rider && isNothing old.escort && isNothing b.escort) ->
         refuse "that session is taken"
     | isJust old.escort /= isJust b.escort -> refuse "a run can't become an escort, or an escort a run"
-  old -> Right (ses, edges, feed')
+  old -> Right (ses, edges <> endedEdges, feed'')
     where
+      -- the sessions this one takes over from
+      superseded
+        | isJust old || b.filler || b.device == replayer = []
+        | otherwise =
+            [ s.id | s <- M.elems feed.sessions, s.id /= b.session, isNothing s.ended
+            , s.device == b.device || (isJust b.escort && isJust s.escort && s.rider == rider) ]
+      (endedEdges, feed'') = endAll now superseded feed'
       n = feed.seq + 1
       base = fromMaybe (fresh rider replay b) old
       filling = maybe False ((/= b.device) . (.device)) old
@@ -323,13 +357,59 @@ markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
         , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, alive = s.alive, downwind = s.downwind
         , fills = s.fills, route = s.route, strayed = s.strayed }
 
--- | Forget sessions nobody has heard from for 'liveKeep'.
+-- | End the open sessions among these now, each with its ended edge,
+-- written behind like any change.
+endAll :: Timestamp -> [Text] -> Feed -> ([Edge], Feed)
+endAll now sids feed =
+  ( [Edge Ended s.id (isJust s.escort) | s <- open]
+  , feed
+      { sessions = foldr (\s -> M.insert s.id (endedAt now s)) feed.sessions open
+      , pending = foldr (\s -> M.insertWith (<>) s.id (Pending M.empty M.empty True)) feed.pending open
+      } )
+  where
+    open = [s | sid <- sids, Just s <- [M.lookup sid feed.sessions], isNothing s.ended]
+
+-- | A session ended at a time. (Built whole: a record update here would
+-- be ambiguous between the session and the rows.)
+endedAt :: Timestamp -> Session -> Session
+endedAt now s =
+  Session
+    { id = s.id, device = s.device, rider = s.rider, spot = s.spot, started = s.started, last = s.last
+    , ended = Just now, went = s.went, replay = s.replay, foil = s.foil, board = s.board
+    , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
+    , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, alive = s.alive, downwind = s.downwind
+    , fills = s.fills, route = s.route, strayed = s.strayed }
+
+-- | An admin ends a rider's open sessions now (escorts only, runs only, or
+-- both): off the live maps at once, and anything more from them refused,
+-- so the app stops sending. The app keeps recording: a run is never lost.
+-- The sessions ended.
+endRider :: Maybe Bool -> Rider -> Timestamp -> Feed -> ([Text], [Edge], Feed)
+endRider escorts who now feed = (sids, es, f {stopped = S.union f.stopped (S.fromList sids)})
+  where
+    sids = [s.id | s <- M.elems feed.sessions, s.rider == who, isNothing s.ended, maybe True (== isJust s.escort) escorts]
+    (es, f) = endAll now sids feed
+
+-- | No live sharing from a rider (or guest) until a time: their open
+-- sessions end now ('endRider') and their batches are refused till then.
+ban :: Rider -> Timestamp -> Timestamp -> Feed -> ([Text], [Edge], Feed)
+ban who till now feed = (sids, es, f {bans = M.insert who till f.bans})
+  where
+    (sids, es, f) = endRider Nothing who now feed
+
+-- | A ban lifted early.
+unban :: Rider -> Feed -> Feed
+unban who feed = feed {bans = M.delete who feed.bans}
+
+-- | Forget sessions nobody has heard from for 'liveKeep', and bans that are over.
 prune :: Timestamp -> Feed -> Feed
 prune now feed =
   feed
     { sessions = M.withoutKeys feed.sessions gone
     , pending = M.withoutKeys feed.pending gone
     , quiet = S.difference feed.quiet gone
+    , stopped = S.difference feed.stopped gone
+    , bans = M.filter (> now) feed.bans
     }
   where
     gone = M.keysSet (M.filter (\s -> fromMaybe s.started (heard s) < later (negate liveKeep) now) feed.sessions)

@@ -13,6 +13,9 @@ module FX.Live
   , nearOf
   , waitFor
   , setRiders
+  , endLive
+  , banLive
+  , bansNow
   , FeedHandle (..)
   , newFeedHandle
   , runLiveSTM
@@ -28,6 +31,7 @@ import           Control.Concurrent.STM     (TQueue, TVar, atomically, check,
                                              readTVarIO, registerDelay,
                                              writeTQueue, writeTVar)
 import           Data.Map.Strict            (Map)
+import qualified Data.Map.Strict            as M
 import           Data.Maybe                 (fromMaybe)
 import           Data.Text                  (Text)
 import           Data.Time                  (NominalDiffTime)
@@ -35,8 +39,8 @@ import           Effectful                  (Eff, Effect, IOE, liftIO, (:>))
 import           Effectful.Dispatch.Dynamic (interpret)
 import           Effectful.TH               (makeEffect)
 import           Live.Feed                  (After, Edge, Feed (..), Session,
-                                             Snapshot, apply, near, riderFor,
-                                             snapshot)
+                                             Snapshot, apply, ban, endRider,
+                                             near, riderFor, snapshot, unban)
 
 data Live :: Effect where
   -- | Apply a batch at a time, as the device's rider (or as the one given,
@@ -51,6 +55,14 @@ data Live :: Effect where
   WaitFor :: Int -> NominalDiffTime -> Live m Int
   -- | Linked devices' riders changed.
   SetRiders :: Map Device Rider -> Live m ()
+  -- | An admin ends a rider's open sessions (escorts only, runs only, or
+  -- both for Nothing): the sessions ended.
+  EndLive :: Maybe Bool -> Rider -> Timestamp -> Live m [Text]
+  -- | No live sharing from a rider until a time (Nothing: lift the ban):
+  -- the sessions it ended.
+  BanLive :: Rider -> Maybe Timestamp -> Timestamp -> Live m [Text]
+  -- | The bans not over yet.
+  BansNow :: Timestamp -> Live m (Map Rider Timestamp)
 
 makeEffect ''Live
 
@@ -78,3 +90,14 @@ runLiveSTM h = interpret \_ -> liftIO . \case
       ((readTVar h.feed >>= \f -> check (f.seq /= n)) `orElse` (readTVar timeout >>= check))
       (.seq) <$> readTVar h.feed
   SetRiders rs -> atomically (modifyTVar' h.feed \f -> f {riders = rs})
+  EndLive escorts who now -> changing (endRider escorts who now)
+  BanLive who (Just till) now -> changing (ban who till now)
+  BanLive who Nothing _ -> atomically ([] <$ modifyTVar' h.feed (unban who))
+  BansNow now -> M.filter (> now) . (.bans) <$> readTVarIO h.feed
+  where
+    -- a change to the feed, its edges queued for the observers
+    changing step = atomically do
+      (sids, es, f') <- step <$> readTVar h.feed
+      writeTVar h.feed f'
+      mapM_ (writeTQueue h.edges) es
+      pure sids
