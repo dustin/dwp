@@ -23,7 +23,7 @@ public final class NearestLand: @unchecked Sendable {
             if div - f > 0.5 { f += 1 }
             return f
         }
-        return (0.0).withSign((vx / wx).sign)
+        return Double(sign: (vx / wx).sign, exponent: 0, significand: 0)
     }
 
     static func cell(_ v: Double) -> Int { Int(floorDiv(v, cellSize)) }
