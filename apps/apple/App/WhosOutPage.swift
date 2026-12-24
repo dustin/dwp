@@ -129,6 +129,7 @@ struct EscortRowView: View {
 struct EscortView: View {
     static let prefix = "escort:"
     @ObservedObject private var out = WhosOut.shared
+    @ObservedObject private var prefs = WatchPrefs.shared
     let session: String
 
     var body: some View {
@@ -158,6 +159,15 @@ struct EscortView: View {
                         }
                         if let p = e.place { Text(p).font(.footnote).multilineTextAlignment(.center) }
                         if let w = e.escort.with { Text(w).font(.footnote.bold()).multilineTextAlignment(.center) }
+                        // Its hints (Go wider, Hazard, Head here…) show during a run (#164).
+                        let trusted = Trust.has(prefs.trusted, e.escort.name)
+                        Button {
+                            prefs.trust(e.escort.name, !trusted)
+                        } label: {
+                            Label(trusted ? "Trusted" : "Trust hints", systemImage: trusted ? "checkmark.shield.fill" : "shield")
+                        }
+                        .tint(trusted ? .blue : nil)
+                        .padding(.top, 4)
                     }
                 }
             } else {

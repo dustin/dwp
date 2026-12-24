@@ -24,6 +24,8 @@ import pro.downwind.wear.feed.RiderHue
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.Trip
+import pro.downwind.wear.feed.Trust
+import pro.downwind.wear.feed.TrustEdit
 import pro.downwind.wear.feed.recJson
 
 /**
@@ -57,6 +59,9 @@ object RunPrefs {
     private val choiceState = MutableStateFlow(ActivityChoice())
     /** The last activity picked: the next run starts as one of those. */
     val choice: StateFlow<ActivityChoice> = choiceState.asStateFlow()
+    private val trustState = MutableStateFlow<List<TrustEdit>>(emptyList())
+    /** On the watch: escorts trusted or not here, until the phone has them (TrustEdit). */
+    val trustEdits: StateFlow<List<TrustEdit>> = trustState.asStateFlow()
     private var fetched = 0L
     private var fetchedFor: String? = null
 
@@ -81,6 +86,8 @@ object RunPrefs {
         gearListState.value = prefs.getString("gear-list", null)
             ?.let { runCatching { recJson.decodeFromString(GearList.serializer(), it) }.getOrNull() }
             ?: GearList.fromGear(state.value)
+        trustState.value = prefs.getString("trust-edits", null)
+            ?.let { runCatching { recJson.decodeFromString(TRUST, it) }.getOrNull() } ?: emptyList()
         choiceState.value = prefs.getString("activity", null)
             ?.let { runCatching { recJson.decodeFromString(ActivityChoice.serializer(), it) }.getOrNull() } ?: ActivityChoice()
     }
@@ -212,6 +219,39 @@ object RunPrefs {
         // No gear.csv yet: the start screen picks from these.
         if (prefs.getString("gear-list", null) == null) gearListState.value = GearList.fromGear(g)
         onChange?.invoke()
+    }
+
+    private val TRUST = ListSerializer(TrustEdit.serializer())
+
+    /** Escorts whose hints show (#164): the phone's list with the watch's changes on top. */
+    fun trusted(): List<String> = Trust.apply(screenState.value.trustedEscorts, trustState.value)
+
+    /** On the watch: trust an escort, or stop. The watch's Pairing tells the phone. */
+    fun trust(name: String, on: Boolean) {
+        setTrustEdits(Trust.adding(trustState.value, TrustEdit(name, on)))
+    }
+
+    /** On the watch: the phone has taken the changes up to [seen]. */
+    fun trustSeen(seen: Long) {
+        if (trustState.value.any { it.seq <= seen }) setTrustEdits(trustState.value.filter { it.seq > seen })
+    }
+
+    private fun setTrustEdits(e: List<TrustEdit>) {
+        trustState.value = e
+        prefs.edit().putString("trust-edits", recJson.encodeToString(TRUST, e)).apply()
+    }
+
+    /** On the phone: the last watch trust change taken, told back to the watch. */
+    val trustTaken: Long get() = prefs.getLong("trust-seen", 0L)
+
+    /** On the phone: escorts trusted or not on the watch, each change taken once. */
+    fun takeWatchTrust(edits: List<TrustEdit>) {
+        val new = edits.filter { it.seq > trustTaken }
+        val last = new.maxOfOrNull { it.seq } ?: return
+        prefs.edit().putLong("trust-seen", last).apply()
+        val s = screenState.value
+        val list = Trust.apply(s.trustedEscorts, new)
+        if (list != s.trustedEscorts) setScreen(s.copy(trustedEscorts = list)) else onChange?.invoke()
     }
 
     fun setScreen(s: RunScreen) {

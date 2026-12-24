@@ -115,7 +115,7 @@ final class Nearby: NSObject, ObservableObject {
     /// Escorts whose hints show (#164).
     var trusted: [String] {
         #if os(watchOS)
-        WatchPrefs.shared.screen.trustedEscorts
+        WatchPrefs.shared.trusted
         #else
         RunScreenStore.shared.screen.trustedEscorts
         #endif

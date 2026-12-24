@@ -175,3 +175,25 @@ class HintTracker {
         return full ?: arrow
     }
 }
+
+/**
+ * Trusting an escort on the watch, with no phone around (Dustin 2026-12-23: "we need to be able to express trust
+ * with no phone"). The list lives on the phone (RunScreen.trustedEscorts) and comes to the watch with the run screen;
+ * the watch keeps its own changes on top until the phone says it has them (its last [seq] taken).
+ */
+@Serializable
+data class TrustEdit(val name: String, val on: Boolean, val seq: Long = System.currentTimeMillis())
+
+object Trust {
+    fun has(list: List<String>, name: String): Boolean = list.any { it.equals(name, ignoreCase = true) }
+
+    fun set(list: List<String>, name: String, on: Boolean): List<String> =
+        if (on) (if (has(list, name)) list else list + name) else list.filterNot { it.equals(name, ignoreCase = true) }
+
+    fun apply(list: List<String>, edits: List<TrustEdit>): List<String> =
+        edits.sortedBy { it.seq }.fold(list) { l, e -> set(l, e.name, e.on) }
+
+    /** Adds one, dropping any earlier one for the same escort. */
+    fun adding(edits: List<TrustEdit>, e: TrustEdit): List<TrustEdit> =
+        edits.filterNot { it.name.equals(e.name, ignoreCase = true) } + e
+}

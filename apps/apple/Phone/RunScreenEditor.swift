@@ -18,6 +18,22 @@ final class RunScreenStore: ObservableObject {
         screen = UserDefaults.standard.data(forKey: "run-screen")
             .flatMap { try? JSONDecoder().decode(RunScreen.self, from: $0) } ?? .standard
     }
+
+    /// The last watch trust change taken (TrustEdit.seq), told back to the watch.
+    var trustSeen: Double {
+        get { UserDefaults.standard.double(forKey: "trust-seen") }
+        set { UserDefaults.standard.set(newValue, forKey: "trust-seen") }
+    }
+
+    /// Escorts trusted or not on the watch: each change taken once.
+    func takeWatchTrust(_ edits: [TrustEdit]) {
+        let new = edits.filter { $0.seq > trustSeen }
+        guard let last = new.map(\.seq).max() else { return }
+        trustSeen = last
+        var s = screen
+        s.trustedEscorts = Trust.apply(s.trustedEscorts, new)
+        screen = s // sends it to the watch, with trustSeen
+    }
 }
 
 /// Pages, each a layout with a field (and units) per slot, like a watch

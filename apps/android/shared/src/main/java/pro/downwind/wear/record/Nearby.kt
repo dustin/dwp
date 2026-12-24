@@ -132,7 +132,7 @@ object Nearby {
     val ask: Double? get() = if (running && (showing || trusted().isNotEmpty())) state.value.board.after else null
 
     /** Escorts whose hints show (#164). */
-    private fun trusted(): List<String> = RunPrefs.screen.value.trustedEscorts
+    private fun trusted(): List<String> = RunPrefs.trusted()
 
     /** Who this device rides as, once linked. */
     private fun me(): String? = ctx?.let { c -> Runs.get(c).log.value.account?.takeIf { it.status == "linked" }?.name }

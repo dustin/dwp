@@ -1,5 +1,6 @@
 package pro.downwind.wear.ui
 
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,6 +45,8 @@ import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.OutRow
 import pro.downwind.wear.feed.OutText
 import pro.downwind.wear.feed.RiderHue
+import pro.downwind.wear.feed.Trust
+import pro.downwind.wear.Pairing
 import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.RunPrefs
 
@@ -127,6 +130,22 @@ internal fun EscortRowView(e: EscortRow) {
             e.escort.with?.let { Text(it, fontSize = 10.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             val where = listOfNotNull(e.bearing?.let { Geo.compass(it) }, "${OutText.age(e.age)} ago").joinToString(" · ")
             Text(where, fontSize = 10.sp, color = Secondary, maxLines = 1)
+            // Its hints (Go wider, Hazard, Head here…) show during a run (#164); set here, no phone needed.
+            val context = LocalContext.current
+            val screen by RunPrefs.screen.collectAsState()
+            val edits by RunPrefs.trustEdits.collectAsState()
+            val trusted = Trust.has(Trust.apply(screen.trustedEscorts, edits), e.escort.name)
+            Text(
+                if (trusted) "✓ Trusted" else "Trust hints", fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                color = if (trusted) Color.White else Color(0xFF0A84FF),
+                modifier = Modifier.padding(top = 3.dp)
+                    .background(if (trusted) Color(0xFF0A3D7A) else Color.Transparent, RoundedCornerShape(8.dp))
+                    .clickable {
+                        RunPrefs.trust(e.escort.name, !trusted)
+                        Pairing.tellPhone(context)
+                    }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
         e.meters?.let { m ->
             val d = Geo.distance(m)

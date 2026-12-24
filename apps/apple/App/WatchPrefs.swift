@@ -14,6 +14,21 @@ final class WatchPrefs: ObservableObject {
     @Published private(set) var screen: RunScreen
     /// The quick messages the Messages page offers (edited on the phone).
     @Published private(set) var messages: [QuickMessage]
+    /// Escorts trusted or not here, until the phone has them (TrustEdit).
+    @Published private(set) var trustEdits: [TrustEdit]
+
+    /// Escorts whose hints show (#164): the phone's list with this watch's changes on top.
+    var trusted: [String] { Trust.apply(screen.trustedEscorts, trustEdits) }
+
+    func trust(_ name: String, _ on: Bool) {
+        trustEdits = Trust.adding(trustEdits, TrustEdit(name: name, on: on))
+        saveTrust()
+        Pairing.shared.tellPhone()
+    }
+
+    private func saveTrust() {
+        if let data = try? JSONEncoder().encode(trustEdits) { d.set(data, forKey: "trust-edits") }
+    }
 
     init() {
         foils = d.stringArray(forKey: "gear-foils") ?? []
@@ -22,6 +37,7 @@ final class WatchPrefs: ObservableObject {
             ?? .standard
         messages = d.data(forKey: "quick-messages").flatMap { try? JSONDecoder().decode([QuickMessage].self, from: $0) }
             ?? QuickMessage.starting
+        trustEdits = d.data(forKey: "trust-edits").flatMap { try? JSONDecoder().decode([TrustEdit].self, from: $0) } ?? []
         // Until the phone sends a gear list: the foils and boards it sent before.
         if RunChoiceStore.shared.gear.isEmpty, !foils.isEmpty || !boards.isEmpty {
             RunChoiceStore.shared.setGear(GearList.from(gear: Gear(foils: foils, boards: boards)))
@@ -51,6 +67,11 @@ final class WatchPrefs: ObservableObject {
         if let data = ctx["screen"] as? Data, let s = try? JSONDecoder().decode(RunScreen.self, from: data) {
             screen = s
             d.set(data, forKey: "run-screen")
+        }
+        // The phone has taken the trust changes up to here: its list has them.
+        if let seen = ctx["trustSeen"] as? Double, trustEdits.contains(where: { $0.seq <= seen }) {
+            trustEdits.removeAll { $0.seq <= seen }
+            saveTrust()
         }
         if let data = ctx["trips"] as? Data, let t = try? JSONDecoder().decode([String: Trip].self, from: data) {
             DestinationMemory.setHistory(t)

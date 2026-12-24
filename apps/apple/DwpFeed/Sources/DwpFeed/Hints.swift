@@ -199,3 +199,41 @@ public struct HintTracker: Sendable {
         return full.last ?? arrows.last
     }
 }
+
+/// Trusting an escort on the watch, with no phone around (Dustin
+/// 2026-12-23: "we need to be able to express trust with no phone"). The
+/// list lives on the phone (RunScreen.trustedEscorts) and comes to the watch
+/// with the run screen; the watch keeps its own changes on top until the
+/// phone says it has them (its last `seq` taken).
+public struct TrustEdit: Codable, Sendable, Equatable {
+    public var name: String
+    public var on: Bool
+    /// When, in ms: later edits win; the phone takes each once.
+    public var seq: Double
+
+    public init(name: String, on: Bool, seq: Double = (Date().timeIntervalSince1970 * 1000).rounded()) {
+        self.name = name
+        self.on = on
+        self.seq = seq
+    }
+}
+
+public enum Trust {
+    public static func has(_ list: [String], _ name: String) -> Bool {
+        list.contains { $0.lowercased() == name.lowercased() }
+    }
+
+    public static func set(_ list: [String], _ name: String, _ on: Bool) -> [String] {
+        if on { return has(list, name) ? list : list + [name] }
+        return list.filter { $0.lowercased() != name.lowercased() }
+    }
+
+    public static func apply(_ list: [String], _ edits: [TrustEdit]) -> [String] {
+        edits.sorted { $0.seq < $1.seq }.reduce(list) { set($0, $1.name, $1.on) }
+    }
+
+    /// Adds one, dropping any earlier one for the same escort.
+    public static func adding(_ edits: [TrustEdit], _ e: TrustEdit) -> [TrustEdit] {
+        edits.filter { $0.name.lowercased() != e.name.lowercased() } + [e]
+    }
+}

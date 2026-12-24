@@ -65,6 +65,9 @@ final class Pairing: NSObject, WCSessionDelegate {
             ctx["live"] = h.live
             ctx["since"] = h.started
         }
+        // Escorts trusted on the watch, for the phone's list.
+        let edits = WatchPrefs.shared.trustEdits
+        if !edits.isEmpty, let data = try? JSONEncoder().encode(edits) { ctx["trust"] = data }
         try? s.updateApplicationContext(ctx)
     }
 
@@ -99,7 +102,9 @@ final class Pairing: NSObject, WCSessionDelegate {
         let rec = context["recording"] as? String
         let live = context["live"] as? Bool ?? false
         let since = context["since"] as? Double ?? 0
+        let trust = (context["trust"] as? Data).flatMap { try? JSONDecoder().decode([TrustEdit].self, from: $0) }
         Task { @MainActor in
+            if let trust { RunScreenStore.shared.takeWatchTrust(trust) }
             if let device { Runs.shared.vouch(device) }
             Pairing.watchRecording = rec
             Pairing.watchLiveOn = live
@@ -138,6 +143,7 @@ final class Pairing: NSObject, WCSessionDelegate {
         if let a = try? JSONEncoder().encode(choices.activities) { ctx["activities"] = a }
         if !choices.gear.isEmpty, let g = try? JSONEncoder().encode(choices.gear) { ctx["gear"] = g }
         if let screen = try? JSONEncoder().encode(RunScreenStore.shared.screen) { ctx["screen"] = screen }
+        ctx["trustSeen"] = RunScreenStore.shared.trustSeen
         if let alerts = try? JSONEncoder().encode(LiveAlerts.shared.prefs) { ctx["liveAlerts"] = alerts }
         if let msgs = try? JSONEncoder().encode(QuickMessagesStore.shared.list) { ctx["messages"] = msgs }
         ctx["riderColors"] = RiderColorsStore.shared.raw
