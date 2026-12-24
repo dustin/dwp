@@ -9,8 +9,8 @@
 #   services.dwp-api = {
 #     enable = true;
 #     backendListen = "0.0.0.0:8485";  # /backend for pitrick, over the tailnet
-#     rcloneConfig = config.my.secrets.rclone-config.extra.dwp-live.path;
-#     backupDest = "s3-dwp-live:db.downwind.pro/live/...";
+#     rcloneConfig = config.my.secrets.rclone-config.extra.dwp-api-backup.path;
+#     backupDest = "s3-dwp-api-backup:backup.west.spy.net/dwp-api";  # private: never the public bucket
 #   };
 #
 # haproxy (system config): api.downwind.pro /public/ and /app/ ->
