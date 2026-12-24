@@ -152,8 +152,15 @@ an F4 foil were on the 125S tail") is an edit setting that, even with no
 verb in it. "Before I got X" (or "until I got X") means runs dated before
 their first run with X, "since/after I got X" from that date on:
   date < (select min(date) from runs where rider = '{me}' and tail = $1)
-(with tail the column that holds X). "An F4 foil" means any of their foils
-whose name says F4 (foil ilike '%F4%').
+(with tail the column that holds X; the gear lists above give each
+piece's first and last dates). "An F4 foil" means any of their foils
+whose name says F4 (foil ilike '%F4%'). So "all my runs on Maliko with an
+F4 foil before I got the 125XS tail were on the 125S tail" is
+  {{"kind": "edit", "steps": [{{"sql": "select id from runs where rider = '{me}'
+    and (start_beach ilike '%Maliko%') and foil ilike '%F4%' and date <
+    (select min(date) from runs where rider = '{me}' and tail = $1)",
+    "params": ["F4 125XS"], "set": {{"tail": "125S"}}, "count": null}}]}}
+Don't ask about these phrasings; they're clear.
 
 Answer with exactly one of:
   {{"kind": "query", "sql": "<one SELECT over runs answering the question>", "params": [<names for $1, $2, ...>]}}
@@ -270,7 +277,11 @@ def plan(url, model, question, context, parquet, tries=3):
         except json.JSONDecodeError:
             raise AskError(f"the model didn't answer in JSON: {out[:200]}")
         if p.get("kind") not in ("query", "edit"):
-            return p, None
+            nudge = clear_enough(question) if p.get("kind") == "unclear" else None
+            if not nudge or attempt == tries - 1:
+                return p, None
+            msgs += [{"role": "assistant", "content": out}, {"role": "user", "content": nudge}]
+            continue
         try:
             if p["kind"] == "query":
                 if not p.get("sql"):
@@ -297,6 +308,19 @@ def plan(url, model, question, context, parquet, tries=3):
                 raise AskError(f"{e}\n(after {tries} tries) {p.get('sql') or ''}".rstrip())
             msgs += [{"role": "assistant", "content": out},
                      {"role": "user", "content": f"{e}\nFix it (DuckDB SQL only) and answer in the same JSON."}]
+
+
+def clear_enough(question):
+    """What to tell a model that asked back about question when SYSTEM
+    already says how to read it, else None."""
+    if re.search(r"\b(before|after|since|until|till|once) I (got|bought|switched|started)\b", question, re.I):
+        return ("Don't ask: \"before/since I got X\" means runs before (or from) the date of the "
+                "rider's first run with X, as the instructions say: date < (select min(date) from runs "
+                "where rider = ... and <the gear column holding X> = $1). Answer with an edit or a query.")
+    if re.search(r"\b(were|was) (all )?(on|with) (the|a|my)\b", question, re.I):
+        return ("Don't ask: a message saying what runs were on is an edit setting that gear on "
+                "those runs. Answer with an edit.")
+    return None
 
 
 def edit_trouble(question, steps):
@@ -563,7 +587,15 @@ def context(path, me, riders, beaches):
     distinct = lambda col: ", ".join(r["v"] for r in sandboxed(
         path, f"select distinct {col} as v from runs where {col} is not null order by 1"))
     ks = kinds(path)
-    gear = "".join(f" {name}s: {distinct(k) or 'none yet'}." for k, name in ks)
+
+    def dated(col):
+        """col's values, each with me's first and last run dates on it."""
+        return ", ".join(r["v"] + (f" ({me}'s first {r['a']}, last {r['b']})" if r["a"] else "")
+                         for r in sandboxed(path, f"select {col} as v, min(date) filter (where rider = "
+                                                  f"{sql_str(me)})::varchar as a, max(date) filter (where rider = "
+                                                  f"{sql_str(me)})::varchar as b from runs where {col} is not null "
+                                                  f"group by 1 order by a nulls last, 1"))
+    gear = "".join(f" {name}s: {dated(k) or 'none yet'}." for k, name in ks)
     return {"me": me, "riders": " and ".join(riders),
             "columns": RUN_COLUMNS + "".join(f", {k} varchar" for k, _ in ks),
             "gear": gear, "kinds_set": "".join(f", {k}" for k, _ in ks),
