@@ -238,7 +238,6 @@ CREATE TABLE dwlist(
   longest_segment_end timestamptz,
   paddle_up_count int,
   distance_to_first_paddle_up double,
-  distance_computed double, -- the distance from WS is unreliable
   -- (No region here: dwlist_resolved's region is the start beach's, dwp #157.)
   distance_on_foil double,
   duration_on_foil double,

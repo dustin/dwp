@@ -156,9 +156,9 @@ def main(argv=None):
                    "runs": kept}, f, indent=1, sort_keys=True)
         f.write("\n")
 
-    edges = duckdb(beach_edges_sql() + "\nselect beach::varchar as beach, part, poly, ax, ay, bx, by from beach_edges "
+    edges = duckdb(beach_edges_sql() + "\nselect beach::varchar as beach, part, poly, ax, ay, bx, \"by\" from beach_edges "
                    "order by beach, part;", json_out=True, what="beach edges") or []
-    lines = duckdb(course_edges_sql() + "\nselect beach::varchar as beach, kind, ax, ay, bx, by from course_edges "
+    lines = duckdb(course_edges_sql() + "\nselect beach::varchar as beach, kind, ax, ay, bx, \"by\" from course_edges "
                    "order by beach, kind;", json_out=True, what="course edges") or []
     names = duckdb("select id::varchar as id, \"name\", region from beaches order by id;", json_out=True) or []
     with open(os.path.join(args.out, "beaches.json"), "w") as f:
