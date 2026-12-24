@@ -1,5 +1,6 @@
 import { FileAttachment } from 'observablehq:stdlib';
 import * as d3 from 'npm:d3';
+import { fetchCSV } from './net.js';
 import { html } from 'npm:htl';
 
 // Trail heatmaps: how many runs passed through each cell of a grid, drawn
@@ -57,7 +58,7 @@ const islands = () => (islandsP ??= FileAttachment('../data/islands.json').json(
 
 // [[i, j, runs]] from one of publish's heatmap files; [] if there's none.
 function cellsAt(path) {
-  return d3.csv(`https://${DATAHOST}/${path}`, d => [+d.i, +d.j, +d.runs]).catch(() => []);
+  return fetchCSV(`https://${DATAHOST}/${path}`, d => [+d.i, +d.j, +d.runs]).catch(() => []);
 }
 // fastest: the speed map, each run's fastest 1 km only (heatmap/fastest/).
 const regionPath = (region, fastest) => `heatmap/${fastest ? 'fastest/' : ''}region%3D${regionSlug(region)}/data.csv`;

@@ -4,6 +4,7 @@ import * as fmt from './formatters.js';
 import * as hst from './hst.js';
 import { FOIL_THRESHOLD_KPH } from './color.js';
 import { HUB_VERSION, hubSummary, hubDates } from './hub-summary.js';
+import { fetchJSON, fetchCSV, LIVE_MS } from './net.js';
 
 // The Hawaii week (from Sunday) and month a run is in, whatever the
 // viewer's time zone.
@@ -135,7 +136,7 @@ export const rider = (() => {
 const FLAGS = ['hub', 'versus', 'compare', 'together'];
 let ridersP = null;
 export function fetchRiders() {
-  ridersP ??= d3.csv(`https://${DATAHOST}/runs/riders.csv`, d3.autoType)
+  ridersP ??= fetchCSV(`https://${DATAHOST}/runs/riders.csv`, d3.autoType)
     // Nobody when it can't be read, so pages still draw.
     .catch(() => [])
     .then(rows => rows.map(r => ({
@@ -157,7 +158,7 @@ export const ridersWith = flag => fetchRiders().then(rs => rs.filter(r => r[flag
 // times as Dates. Until publish has made it, it's made here from every hub
 // rider's runs.csv, by the same code (hub-summary.js).
 export async function fetchHub() {
-  const h = await d3.json(`https://${DATAHOST}/runs/hub.json`).catch(() => null);
+  const h = await fetchJSON(`https://${DATAHOST}/runs/hub.json`).catch(() => null);
   if (h?.v === HUB_VERSION) return hubDates(h);
   const riders = await Promise.all((await ridersWith('hub')).map(async r => ({
     rider: r.rider, name: r.name,
@@ -173,7 +174,7 @@ export async function fetchHub() {
 // 'foil'. Empty until the file is out, so pages fall back to the slug.
 let activitiesP = null;
 export function fetchActivities() {
-  activitiesP ??= d3.csv(`https://${DATAHOST}/runs/activities.csv`, d3.autoType)
+  activitiesP ??= fetchCSV(`https://${DATAHOST}/runs/activities.csv`, d3.autoType)
     // Nobody when it can't be read, so pages still draw.
     .catch(() => [])
     .then(rows => rows.map(r => ({
@@ -191,7 +192,7 @@ export function fetchActivities() {
 // can't be read, so maps still draw.
 let beachLinesP = null;
 export function fetchBeachLines() {
-  beachLinesP ??= d3.json(`https://${DATAHOST}/runs/beach-lines.json`)
+  beachLinesP ??= fetchJSON(`https://${DATAHOST}/runs/beach-lines.json`)
     .then(g => g?.features ?? [])
     .catch(() => []);
   return beachLinesP;
@@ -203,7 +204,7 @@ export function fetchBeachLines() {
 // when it can't be read, so maps still draw.
 let routesP = null;
 export function fetchRoutes() {
-  routesP ??= d3.json(`https://${DATAHOST}/runs/routes.json`)
+  routesP ??= fetchJSON(`https://${DATAHOST}/runs/routes.json`)
     .then(r => r?.routes ?? [])
     .catch(() => []);
   return routesP;
@@ -228,7 +229,7 @@ const baseFor = who => `https://${DATAHOST}/runs/rider%3D${who}/`;
 // `who` reads another rider's file (the root page's rider picker).
 export function riderFile(name, who = rider) {
   return {
-    csv: ({ typed = false } = {}) => d3.csv(baseFor(who) + name, typed ? d3.autoType : undefined),
+    csv: ({ typed = false } = {}) => fetchCSV(baseFor(who) + name, typed ? d3.autoType : undefined),
   };
 }
 
@@ -278,8 +279,7 @@ function addFoilOdometer(meta, data) {
 export async function fetchRunJson(meta) {
   if (!meta.has_track) return null;
   try {
-    const r = await fetch(runDataURL(meta).replace(/data\.csv$/, 'run.json'));
-    return r.ok ? await r.json() : null;
+    return await fetchJSON(runDataURL(meta).replace(/data\.csv$/, 'run.json'));
   } catch {
     return null;
   }
@@ -287,7 +287,7 @@ export async function fetchRunJson(meta) {
 
 export async function fetchRun(meta) {
   if (!meta.has_track) return approximateRoute(meta);
-  return d3.csv(runDataURL(meta), d3.autoType).then(data => trackPoints(meta, data));
+  return fetchCSV(runDataURL(meta), d3.autoType).then(data => trackPoints(meta, data));
 }
 
 // A run's data.csv rows (d3.autoType'd) as fetchRun returns them: in time
@@ -439,8 +439,7 @@ export async function fetchWind(meta) {
   const day = fmt.date(meta.ts);
 
   const runDataURL = `https://${DATAHOST}/wind/site%3D${site}/day%3D${day}/data.csv`;
-  return d3
-    .csv(runDataURL, row => ({
+  return fetchCSV(runDataURL, row => ({
       ...row,
       ts: new Date(row.ts),
       wavg: windNum(row.wavg),
@@ -557,13 +556,14 @@ export async function fetchCamImages(site, days) {
 // reports (see live/mqtt_weather.py): {stations: site -> readings, oldest
 // first, over the last 24 hours; rating: Node-RED's latest run rating
 // ({ts, rec, kihei, ns}, sides scored 0-4) or null}. null if it's missing
-// or unreadable.
+// or unreadable. When it can't be had within a few seconds, the last copy
+// this page did get (null if none): callers check readings' ages, and fall
+// back to the published day files when they're stale.
+let lastLiveWind = null;
 export async function fetchLiveWind() {
   try {
-    const r = await fetch(`https://${DATAHOST}/live/wind.json`, {cache: 'no-cache'});
-    if (!r.ok) return null;
-    const {stations, rating} = await r.json();
-    return {
+    const {stations, rating} = await fetchJSON(`https://${DATAHOST}/live/wind.json`, {cache: 'no-cache', timeout: LIVE_MS});
+    return lastLiveWind = {
       stations: Object.fromEntries(Object.entries(stations).map(([site, {readings}]) => [
         site,
         readings.map(([ts, wavg, wgust, wlull, wdir]) => ({ts: new Date(ts), wavg, wgust, wlull, wdir})),
@@ -571,7 +571,7 @@ export async function fetchLiveWind() {
       rating: rating ? {...rating, ts: new Date(rating.stamp)} : null,
     };
   } catch {
-    return null;
+    return lastLiveWind;
   }
 }
 
@@ -589,9 +589,7 @@ const todaysRuns = runs => {
 // few seconds: a slow or down server must never hold up the page.
 async function fetchCountRuns(spot) {
   try {
-    const r = await fetch(`https://${DATAHOST}/live/watch/${spot}.json`, {cache: 'no-cache', signal: AbortSignal.timeout(4000)});
-    if (!r.ok) return null;
-    const {counts} = await r.json();
+    const {counts} = await fetchJSON(`https://${DATAHOST}/live/watch/${spot}.json`, {cache: 'no-cache', timeout: 4000});
     return counts?.runs ?? [];
   } catch {
     return null;
@@ -696,8 +694,7 @@ export async function fetchSwell(meta) {
   const day = fmt.date(meta.ts);
 
   const runDataURL = `https://${DATAHOST}/swell_partition/site%3D${site}/day%3D${day}/data.csv`;
-  return d3
-    .csv(runDataURL, parseSwellPartitionRow)
+  return fetchCSV(runDataURL, parseSwellPartitionRow)
     .catch(err => [])
     .then(groupSwellPartitionRows)
     .then(allRows => inRange(meta, allRows))
@@ -730,7 +727,9 @@ const dayCsvCache = new Map();
 async function fetchCsvForDay(table, site, day, rowMapper) {
   const url = `https://${DATAHOST}/${table}/site%3D${site}/day%3D${day}/data.csv`;
   if (!dayCsvCache.has(url)) {
-    dayCsvCache.set(url, d3.csv(url, rowMapper).catch(err => []));
+    // A failed read is [] for now, and forgotten so the next ask (the spot
+    // pages reload wind every minute) tries again.
+    dayCsvCache.set(url, fetchCSV(url, rowMapper).catch(err => { dayCsvCache.delete(url); return []; }));
   }
   return dayCsvCache.get(url);
 }

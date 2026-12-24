@@ -22,6 +22,7 @@ import { mapboxgl, mapStyle, setAccessToken, whenStyleReady } from './gl-map.js'
 import { choices, loadOverrides, seen, setOverride } from './dest-override.js';
 import { landDistance } from './land-distance.js';
 import { fetchRoutes } from './data.js';
+import { fetchJSON } from './net.js';
 
 export const LIVE_API = 'https://api.downwind.pro/public/live';
 const POLL_MS = 10e3;
@@ -288,9 +289,9 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   const get = fetchLive ?? (async after => {
     const q = new URLSearchParams({ after: String(after) });
     if (only?.length) q.set('riders', only.join(','));
-    const r = await fetch(`${LIVE_API}?${q}`, { cache: 'no-store' });
-    if (!r.ok) throw new Error(`live: ${r.status}`);
-    return r.json();
+    // Gives up before the next poll is due; the map keeps what it has and
+    // says it's retrying.
+    return fetchJSON(`${LIVE_API}?${q}`, { cache: 'no-store', timeout: POLL_MS - 2e3 });
   });
 
   const mapEl = html`<div class="live-map"></div>`;
@@ -626,8 +627,11 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     return el;
   }
 
+  let polling = false;
   async function poll() {
     if (Date.now() - heard < STREAM_STALE_MS) return; // the stream has it
+    if (polling) return; // never two at once, however slow the last one is
+    polling = true;
     try {
       const full = polls % FULL_EVERY === 0;
       merge(await get(full ? 0 : after));
@@ -635,6 +639,8 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     } catch (e) {
       console.warn(e);
       failed = true;
+    } finally {
+      polling = false;
     }
     polls++;
     draw();

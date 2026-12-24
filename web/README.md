@@ -37,3 +37,26 @@ Pushing to `main` builds both and deploys `dist/hub` to `/var/www/dwp/` and `dis
 ## Tests
 
 `tests/dashboard-test.js` loads the rider site and follows its links (`BASE_URL`, default `http://localhost:3000`). `runtest.sh` builds, serves `dist/rider` with nginx and runs it. `tests/run-backend-availability-test.js` checks that every run in the CDN's runs.csv has a track there.
+
+`tests/net-test.mjs` checks `lib/components/net.js`'s timeouts against a local server, and `tests/hung-feeds-test.js` loads the hub's pages with every live source hung (CI runs both).
+
+## When the network fails
+
+Every read goes through `lib/components/net.js` (dwp #177), so none can hang: it gives up after a stretch with nothing arriving (5 s for live files, 15 s for published files). A slow download that keeps moving still finishes. What each read shows when it fails:
+
+| Read | Timeout | On failure |
+|------|---------|-----------|
+| `live/wind.json` | 5 s | The last copy this page got; stale or missing stations fall back to the published day files. Retried every minute. |
+| `live/watch/<spot>.json` (Runs today) | 4 s | The last good counts, or no card. Retried every minute. |
+| `live/alerts.json` | 5 s | No surf alert banner. |
+| `live/swell.json` | 5 s | No swell heads-up or forecast card. |
+| Live API poll (live map) | 8 s | Keeps the riders it has and says "Can't reach the live feed, retrying". Polls every 10 s, never two at once. The stream reconnects by itself. |
+| NOAA tide predictions | 8 s | This browser's kept copy for the same days, else no tide card. |
+| Day CSVs (wind, buoys, cams) | 15 s | No data for that day, and the next load tries again. |
+| `riders.csv`, `activities.csv`, `hub.json`, `beach-lines.json`, `routes.json`, `together.csv`, `gear.csv`, `crashes.csv`, heatmaps, replay | 15 s | Empty: pages draw without them (`hub.json` is rebuilt from the riders' runs.csv). |
+| A run's `run.json` | 15 s | No trim or dropped readings; the Edit panels start empty. |
+| `runs.csv`, a run's track `data.csv`, `run_buoy.csv` | 15 s | The cells that need it show "No answer in 15 s loading <file>. Reload to try again." Everything else on the page still draws. |
+| Page prefetch | 15 s | Nothing prefetched. |
+| Sign-in and edits (`sign-in.js`) | 6 s | Edits stay queued in this browser and are sent later. |
+
+`FileAttachment` files (islands, beaches, wind quality, forecast config) come from the site itself, with the page, so they have no timeout of their own.

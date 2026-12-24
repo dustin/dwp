@@ -2,6 +2,7 @@ import * as Plot from 'npm:@observablehq/plot';
 import * as d3 from 'npm:d3';
 import * as hst from './hst.js';
 import * as fmt from './formatters.js';
+import { fetchJSON } from './net.js';
 
 // NOAA CO-OPS stations. Kīhei and Lahaina are subordinates of Kahului,
 // so NOAA only publishes their highs and lows; the curve between is
@@ -42,11 +43,27 @@ export async function fetchExtremes(station, start, end) {
     format: 'json',
     application: 'dwp',
   });
-  const res = await fetch(`https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?${params}`);
-  if (!res.ok) throw new Error(`NOAA ${res.status}`);
-  const json = await res.json();
-  if (!json.predictions) throw new Error(json.error?.message ?? 'no predictions');
-  return json.predictions.map(p => ({
+  // Predictions never change, so the last answer for the same days, kept in
+  // this browser, stands in when NOAA is slow or down (8 s with nothing).
+  // Without one, this rejects and the caller leaves its tide card out.
+  const url = `https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?${params}`;
+  const key = `tides:${STATIONS[station].id}:${params.get('begin_date')}:${params.get('end_date')}`;
+  let predictions;
+  try {
+    const json = await fetchJSON(url, { timeout: 8000 });
+    if (!json?.predictions) throw new Error(json?.error?.message ?? 'no predictions');
+    predictions = json.predictions;
+    try {
+      // Days already past are dropped, so the kept copies don't pile up.
+      for (const k of Object.keys(localStorage))
+        if (k.startsWith('tides:') && k.split(':')[3] < params.get('begin_date')) localStorage.removeItem(k);
+      localStorage.setItem(key, JSON.stringify(predictions));
+    } catch {}
+  } catch (e) {
+    try { predictions = JSON.parse(localStorage.getItem(key)); } catch {}
+    if (!predictions) throw e;
+  }
+  return predictions.map(p => ({
     time: new Date(p.t.replace(' ', 'T') + 'Z'),
     height: +p.v,
     high: p.type === 'H',

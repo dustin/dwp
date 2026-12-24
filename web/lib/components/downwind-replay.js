@@ -1,4 +1,5 @@
 import * as d3 from 'npm:d3';
+import { fetchCSV } from './net.js';
 import { html } from 'npm:htl';
 import { FileAttachment } from 'observablehq:stdlib';
 import { HEATMAP_SPOTS, regionSlug, baseMap, overlay, addLabels } from './trail-heatmap.js';
@@ -26,7 +27,7 @@ const islands = () => (islandsP ??= FileAttachment('../data/islands.json').json(
 export async function fetchReplay(spot) {
   const s = HEATMAP_SPOTS[spot];
   const [rows, isl] = await Promise.all([
-    d3.csv(`https://${DATAHOST}/replay/region%3D${regionSlug(s.region)}/data.csv`, d3.autoType).catch(() => []),
+    fetchCSV(`https://${DATAHOST}/replay/region%3D${regionSlug(s.region)}/data.csv`, d3.autoType).catch(() => []),
     islands(),
   ]);
   const runs = [];

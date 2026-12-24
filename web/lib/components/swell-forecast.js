@@ -10,20 +10,17 @@ import * as Plot from 'npm:@observablehq/plot';
 import {html} from 'npm:htl';
 import * as hst from './hst.js';
 import * as fmt from './formatters.js';
+import {fetchJSON, LIVE_MS} from './net.js';
 
 const DATAHOST = 'd2qwe1xndvncw9.cloudfront.net';
 // Older than this, the forecast is too stale to show.
 const STALE = 2 * 86400e3;
 
-// The forecast from now on, or null when it's missing, unreadable or stale.
+// The forecast from now on, or null when it's missing, unreadable, stale or
+// doesn't come within a few seconds: no heads-up and no forecast card.
 export async function fetchSwellForecast(now = new Date()) {
   try {
-    const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), 5000);
-    const r = await fetch(`https://${DATAHOST}/live/swell.json`, {cache: 'no-cache', signal: ctl.signal});
-    clearTimeout(timer);
-    if (!r.ok) return null;
-    const doc = await r.json();
+    const doc = await fetchJSON(`https://${DATAHOST}/live/swell.json`, {cache: 'no-cache', timeout: LIVE_MS});
     const updated = new Date(doc.updated);
     if (now - updated > STALE) return null;
     const hours = doc.hours.map(h => ({...h, t: new Date(h.t)})).filter(h => h.t >= +now - 3600e3);

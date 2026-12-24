@@ -9,16 +9,16 @@ import * as d3 from 'npm:d3';
 import * as hst from './hst.js';
 import {html} from 'npm:htl';
 import * as fmt from './formatters.js';
+import {fetchJSON, LIVE_MS} from './net.js';
 
 const DATAHOST = 'd2qwe1xndvncw9.cloudfront.net';
 
 // The alerts that haven't ended, for `spot` (kihei or maliko) or all of
-// them. [] when the file is missing or unreadable.
+// them. [] when the file is missing, unreadable or doesn't come within a
+// few seconds: no banner, and the page goes on without it.
 export async function fetchSurfAlerts(spot, now = new Date()) {
   try {
-    const r = await fetch(`https://${DATAHOST}/live/alerts.json`, {cache: 'no-cache'});
-    if (!r.ok) return [];
-    const {alerts} = await r.json();
+    const {alerts} = await fetchJSON(`https://${DATAHOST}/live/alerts.json`, {cache: 'no-cache', timeout: LIVE_MS});
     return alerts
       .map(a => ({...a, ends: a.ends ? new Date(a.ends) : null, sent: a.sent ? new Date(a.sent) : null}))
       .filter(a => (!a.ends || a.ends > now) && (!spot || a.spots.includes(spot)));

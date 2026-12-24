@@ -1,3 +1,5 @@
+import { fetchText } from './net.js';
+
 // Warm the browser cache for another page while this one is idle, so
 // following a link to it skips most of its script downloads. Reads the
 // page's own <link rel=modulepreload|stylesheet> list (Framework writes one
@@ -12,7 +14,8 @@ export function prefetchPage(page, { extra = [] } = {}) {
 
   async function run() {
     const base = new URL(page, location.href);
-    const html = await (await fetch(base, { priority: 'low' })).text();
+    // Only ever a nicety: if the page doesn't come, nothing is prefetched.
+    const html = await fetchText(base, { priority: 'low' });
     const doc = new DOMParser().parseFromString(html, 'text/html');
     const have = new Set([...document.querySelectorAll('link[href], script[src]')].map(e => (e.href || e.src)));
     const urls = [...doc.querySelectorAll('link[rel=modulepreload], link[rel=stylesheet]')]

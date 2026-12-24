@@ -883,7 +883,8 @@ const hrs_avg = Array.from(
 ## Crash Density
 
 ```js
-const crashes = (await riderFile('crashes.csv').csv({typed: true})).map(d => ({
+// No crashes when the file doesn't come (dwp #177): an empty map.
+const crashes = (await riderFile('crashes.csv').csv({typed: true}).catch(() => [])).map(d => ({
     ...d,
     ts: new Date(d.ts),
     }));

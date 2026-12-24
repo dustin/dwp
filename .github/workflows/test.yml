@@ -57,6 +57,11 @@ jobs:
       - name: Test runs filter
         run: node tests/data-test.mjs
 
+      # net.js (dwp #177): every read times out when nothing arrives, but a
+      # slow download that keeps moving still loads.
+      - name: Test network timeouts
+        run: node tests/net-test.mjs
+
       # Publish's run.json and summary.json for the phone apps (dwp #103):
       # db/app-json.mjs runs the web's code, so a change here can break them.
       - name: Test the apps' run JSON
@@ -153,6 +158,11 @@ jobs:
           echo $! > .hub_pid
           sleep 3
           SITE=hub BASE_URL=http://localhost:3000 node tests/dashboard-test.js
+
+      # The hub's pages with every live source hung (dwp #177): each must
+      # still finish drawing, and the live map say it can't reach the feed.
+      - name: Test hub with live feeds hung
+        run: BASE_URL=http://localhost:3000 node tests/hung-feeds-test.js
 
       - name: Upload test artifacts on failure
         if: failure()
