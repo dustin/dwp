@@ -1,5 +1,10 @@
 package pro.downwind.wear.ui
 
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.input.rotary.onRotaryScrollEvent
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -80,7 +85,6 @@ import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Activity
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.Destination
-import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Field
 import pro.downwind.wear.feed.FieldShown
@@ -482,26 +486,51 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
 }
 
 /**
- * A trusted escort's hint filling the screen (#164): blue, the escort's color, so it never looks like a route
- * alarm. A tap puts it away. Mirrors HintView in apps/apple/Shared/RunPageView.swift.
+ * A trusted escort's message filling the screen (#164, #171), in the color the escort picked. One asking for an
+ * acknowledgement stays until a tap or a turn of the crown; others put away with a tap. Mirrors HintView in
+ * apps/apple/Shared/RunPageView.swift.
  */
 @Composable
 private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: () -> Unit) {
-    Box(Modifier.fillMaxSize().background(Color(0xFF0A295C)).clickable(onClick = dismiss), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 18.dp)) {
-            Text("${hint.icon} ${hint.from}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
-            val b = hint.bearing
-            if (b != null && hint.kind.arrow) {
-                FieldArrow(Radar.turn(b, course ?: heading), if (hint.kind == EscortHint.Kind.HAZARD) Color(0xFFFFD60A) else Color.White, 60.dp)
-            } else {
-                Text(hint.kind.emoji, fontSize = 44.sp)
+    val h = hint.hint
+    val fg = if (h.tint.darkText) Color.Black else Color.White
+    val focus = remember { FocusRequester() }
+    var turned by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(h.id) { runCatching { focus.requestFocus() } }
+    Box(
+        Modifier.fillMaxSize().background(Color(h.tint.argb)).clickable(onClick = dismiss)
+            // A turn of the crown acknowledges: easier than a tap with wet hands.
+            .onRotaryScrollEvent {
+                turned += it.verticalScrollPixels
+                if (kotlin.math.abs(turned) > 60f) {
+                    turned = 0f
+                    dismiss()
+                }
+                true
             }
-            Text(if (hint.kind == EscortHint.Kind.HAZARD) "Hazard ahead" else hint.kind.words, fontSize = 15.sp,
-                fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center)
+            .focusRequester(focus).focusable(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 18.dp)) {
+            Text("${hint.icon} ${hint.from}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = fg.copy(alpha = 0.85f), maxLines = 1)
+            val b = hint.bearing
+            if (b != null && h.arrow) {
+                FieldArrow(Radar.turn(b, course ?: heading), fg, 60.dp)
+            } else {
+                Text(h.symbol, fontSize = 44.sp)
+            }
+            Text(h.title, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = fg, textAlign = TextAlign.Center, maxLines = 3)
             val m = hint.meters
-            if (m != null && hint.kind.arrow) {
+            if (m != null && h.arrow) {
                 val (v, u) = Geo.distance(m)
-                Text(if (hint.kind == EscortHint.Kind.HAZARD) "$v $u · keep clear" else "$v $u", fontSize = 11.sp, color = Color.White)
+                Text(if (h.isHazard) "$v $u · keep clear" else "$v $u", fontSize = 11.sp, color = fg)
+            }
+            if (h.needsAck) {
+                Text(
+                    "Tap or turn the crown", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = fg,
+                    modifier = Modifier.padding(top = 4.dp).background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
             }
         }
     }

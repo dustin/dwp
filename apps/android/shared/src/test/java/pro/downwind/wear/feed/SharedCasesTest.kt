@@ -298,6 +298,34 @@ class SharedCasesTest {
                 }
             }
         }
+        assertEquals(HintTracker.AGAIN, rule["again_s"]!!.jsonPrimitive.double, 0.0)
+        assertEquals(HintTracker.NAG, rule["nag_s"]!!.jsonPrimitive.double, 0.0)
+        // messages (#171): what to cue, and acknowledgements
+        val ta = doc["tracker_ack"]!!.jsonObject
+        val ame = ta["me"]!!.jsonPrimitive.content
+        val acking = HintTracker()
+        ta["steps"]!!.jsonArray.map { it.jsonObject }.forEachIndexed { i, step ->
+            val take = step["take"]?.jsonPrimitive?.double
+            val dismiss = step["dismiss"]?.jsonPrimitive?.content
+            when {
+                take != null -> assertEquals("ack step $i", step["expect_new"]?.jsonPrimitive?.contentOrNull,
+                    acking.take(escorts, ame, trusted, take)?.id)
+                dismiss != null -> {
+                    acking.dismiss(dismiss)
+                    assertEquals("ack step $i", step["expect_acks"]!!.jsonArray.map { it.jsonPrimitive.content }, acking.acks)
+                }
+                else -> {
+                    val n = acking.due(step["due"]!!.jsonPrimitive.double, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double)
+                    val e = step["expect"]?.takeIf { it !is JsonNull }?.jsonObject
+                    if (e == null) {
+                        assertNull("ack step $i", n)
+                    } else {
+                        assertEquals("ack step $i", e["id"]!!.jsonPrimitive.content, n?.hint?.id)
+                        assertEquals("ack step $i", e["reminder"]!!.jsonPrimitive.boolean, n?.reminder)
+                    }
+                }
+            }
+        }
     }
 
     @Test

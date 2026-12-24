@@ -357,10 +357,10 @@ fun Slot.shown(n: RunNow): FieldShown {
             val hm = h?.meters
             val hb = h?.bearing
             when {
-                h != null && h.kind.arrow && hm != null && hb != null -> {
+                h != null && h.hint.arrow && hm != null && hb != null -> {
                     val (v, u) = Geo.distance(hm)
-                    FieldShown(v, u, arrow = Radar.turn(hb, r?.course ?: n.heading), note = "${h.kind.emoji} ${h.from}",
-                        label = if (h.kind == EscortHint.Kind.HAZARD) "HAZARD" else "ESCORT")
+                    FieldShown(v, u, arrow = Radar.turn(hb, r?.course ?: n.heading), note = "${h.hint.symbol} ${h.from}",
+                        label = if (h.hint.isHazard) "HAZARD" else "ESCORT")
                 }
                 r == null -> FieldShown("--", dim = true, note = "No route")
                 g == null -> FieldShown("--", dim = true, note = r.name)

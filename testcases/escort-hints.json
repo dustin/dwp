@@ -1,8 +1,8 @@
 {
- "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5.",
+ "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds, messages without text and any with a `when` (#172) passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5. Messages (#171): one without an acknowledgement fills the screen 60 s, cued when it comes and every 15 s; one asking for it fills the screen first until acknowledged, cued every 5 s, after the first cue only to say look (reminder).",
  "rule": {
   "shown_s": 600,
-  "screen_s": 10,
+  "screen_s": 60,
   "arrived_m": 50,
   "hazard_near_m": 200,
   "kinds": [
@@ -11,8 +11,11 @@
    "hazard",
    "here",
    "boat",
-   "wait"
-  ]
+   "wait",
+   "message"
+  ],
+  "again_s": 15,
+  "nag_s": 5
  },
  "escorts": [
   {
@@ -63,6 +66,45 @@
      "id": "h4",
      "t": 1030,
      "kind": "jump"
+    },
+    {
+     "id": "h7",
+     "t": 1006,
+     "kind": "message",
+     "to": [
+      "dustin"
+     ],
+     "text": "STOP",
+     "emoji": "✋",
+     "color": "red",
+     "ack": true,
+     "future": {
+      "x": 1
+     }
+    },
+    {
+     "id": "h8",
+     "t": 1007,
+     "kind": "message",
+     "to": [
+      "dustin"
+     ],
+     "text": "Past halfway",
+     "when": {
+      "enter": {
+       "lat": 21.0,
+       "lon": -156.5,
+       "r": 300
+      }
+     }
+    },
+    {
+     "id": "h9",
+     "t": 1008,
+     "kind": "message",
+     "to": [
+      "dustin"
+     ]
     }
    ]
   },
@@ -124,6 +166,7 @@
    "me": "dustin",
    "expect": [
     "h1",
+    "h7",
     "h3"
    ]
   },
@@ -172,7 +215,7 @@
     }
    },
    {
-    "t": 1030,
+    "t": 1080,
     "lat": 21.05,
     "lon": -156.5,
     "expect": {
@@ -185,7 +228,7 @@
     "dismiss": "h2"
    },
    {
-    "t": 1030,
+    "t": 1080,
     "lat": 21.05,
     "lon": -156.5,
     "expect": {
@@ -195,7 +238,7 @@
     }
    },
    {
-    "t": 1031,
+    "t": 1081,
     "lat": 21.0002,
     "lon": -156.51,
     "expect": null
@@ -205,6 +248,69 @@
     "lat": 21.0,
     "lon": -156.5,
     "expect": null
+   }
+  ]
+ },
+ "tracker_ack": {
+  "me": "dustin",
+  "steps": [
+   {
+    "take": 1012,
+    "expect_new": "h3"
+   },
+   {
+    "due": 1012,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": {
+     "id": "h7",
+     "reminder": false
+    }
+   },
+   {
+    "due": 1014,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": null
+   },
+   {
+    "due": 1017,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": {
+     "id": "h7",
+     "reminder": true
+    }
+   },
+   {
+    "dismiss": "h7",
+    "expect_acks": [
+     "h7"
+    ]
+   },
+   {
+    "due": 1018,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": {
+     "id": "h3",
+     "reminder": false
+    }
+   },
+   {
+    "due": 1030,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": null
+   },
+   {
+    "due": 1033,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": {
+     "id": "h3",
+     "reminder": false
+    }
    }
   ]
  }

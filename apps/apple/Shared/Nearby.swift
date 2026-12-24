@@ -42,15 +42,24 @@ final class Nearby: NSObject, ObservableObject {
         compass.headingFilter = 5
     }
 
-    /// A trusted escort's hint just came (#164): the recorder taps and,
-    /// on the phone, says it.
+    /// A trusted escort's message to cue now (#164, #171): when it comes,
+    /// then every 15 s while it shows, or every 5 s saying to look while it
+    /// waits for an acknowledgement (HintNow.reminder). The recorder taps and says it.
     var hinted: ((HintNow) -> Void)?
     private var hints = HintTracker()
+    private var ticking: Task<Void, Never>?
 
     /// A run started: start over.
     func begin() {
         running = true
         hints = HintTracker()
+        ticking?.cancel()
+        ticking = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                self?.tick()
+            }
+        }
         board = OutBoard()
         at = nil
         failing = false
@@ -59,6 +68,8 @@ final class Nearby: NSObject, ObservableObject {
     /// The run ended: nothing more.
     func end() {
         running = false
+        ticking?.cancel()
+        ticking = nil
         show(false)
         board = OutBoard()
         at = nil
@@ -127,10 +138,27 @@ final class Nearby: NSObject, ObservableObject {
         at = Date()
         failing = false
         guard running, let es = feed.escorts else { return }
-        if let h = hints.take(es, me: WhosOut.me, trusted: trusted, now: Date().timeIntervalSince1970),
-           let n = hint(now: Date()), n.hint.id == h.id {
+        hints.take(es, me: WhosOut.me, trusted: trusted, now: Date().timeIntervalSince1970)
+        tick()
+    }
+
+    /// Cue what's due (each second while running).
+    private func tick() {
+        guard running else { return }
+        let now = Date()
+        let f = Recorder.shared.lastFix.flatMap { now.timeIntervalSince1970 - $0.t < 30 ? $0 : nil }
+        if let n = hints.due(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon) {
             hinted?(n)
+            objectWillChange.send()
         }
+    }
+
+    /// Acknowledged messages the escort hasn't been told of yet (LiveSender sends them).
+    var acks: [String] { hints.acks }
+
+    /// A batch told the escort of these.
+    func told(_ ids: [String]) {
+        hints.told(ids)
     }
 
     /// The hint to show now from where the run is (#164).
@@ -139,7 +167,7 @@ final class Nearby: NSObject, ObservableObject {
         return hints.now(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon)
     }
 
-    /// Put the hint showing away (a tap on it).
+    /// Put the hint showing away (a tap, the crown): acknowledged when it asked to be.
     func dismissHint(_ id: String) {
         hints.dismiss(id)
         objectWillChange.send()

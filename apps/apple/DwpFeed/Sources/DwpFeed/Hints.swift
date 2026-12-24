@@ -10,7 +10,13 @@ import Foundation
 // Keep in step with apps/android shared feed/Hints.kt; cases in
 // testcases/escort-hints.json.
 
-/// One hint from an escort.
+/// One hint from an escort. Since #171 an escort writes its own messages
+/// (kind .message, with text, an emoji, a color, and whether the rider must
+/// acknowledge it); the six fixed hints are saved messages now
+/// (EscortMessage.starting), sent with their old kind too so older apps
+/// still show them. Messages grow: a field this app doesn't know is passed
+/// over, and one with a `when` (#172, shown on a condition) is held, never
+/// shown early.
 public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     /// Sent at (epoch seconds).
@@ -22,11 +28,25 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
     /// Where, for a hazard or a place to head for.
     public var lat: Double?
     public var lon: Double?
+    /// The escort's own words (#171), at most 40 characters.
+    public var text: String?
+    public var emoji: String?
+    /// A HintColor's raw value.
+    public var color: String?
+    /// The rider must acknowledge it.
+    public var ack: Bool?
+    /// "escort": its arrow points at the escort (Come to the boat).
+    public var point: String?
+    /// Who acknowledged it and when (rider → epoch seconds), in the escort's listing.
+    public var seen: [String: Double]?
+    /// Shown only once a condition holds (#172). Not sent: any `when` this
+    /// app gets holds the hint.
+    public var conditional = false
 
     public enum Kind: String, CaseIterable, Sendable {
         case wider
         case comeIn = "in"
-        case hazard, here, boat, wait
+        case hazard, here, boat, wait, message
 
         public var words: String {
             switch self {
@@ -36,6 +56,7 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
             case .here: return "Head here"
             case .boat: return "Come to the boat"
             case .wait: return "Wait / regroup"
+            case .message: return "Message"
             }
         }
 
@@ -47,6 +68,7 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
             case .here: return "📍"
             case .boat: return "🛥️"
             case .wait: return "✋"
+            case .message: return "💬"
             }
         }
 
@@ -56,17 +78,74 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
         public var arrow: Bool { self == .hazard || self == .here || self == .boat }
     }
 
-    public init(id: String = UUID().uuidString, t: Double, kind: Kind, to: [String] = [],
-                at place: (lat: Double, lon: Double)? = nil) {
+    enum CodingKeys: String, CodingKey { case id, t, kind, to, lat, lon, text, emoji, color, ack, point, seen, when }
+
+    public init(id: String = UUID().uuidString, t: Double, kind: Kind = .message, text: String? = nil,
+                emoji: String? = nil, color: String? = nil, ack: Bool = false, point: String? = nil,
+                to: [String] = [], at place: (lat: Double, lon: Double)? = nil) {
         self.id = id
         self.t = t
         self.kind = kind.rawValue
+        self.text = text
+        self.emoji = emoji
+        self.color = color
+        self.ack = ack ? true : nil
+        self.point = point
         self.to = to.isEmpty ? nil : to
         self.lat = place?.lat
         self.lon = place?.lon
     }
 
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        t = try c.decode(Double.self, forKey: .t)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind) ?? Kind.message.rawValue
+        to = try? c.decodeIfPresent([String].self, forKey: .to)
+        lat = try? c.decodeIfPresent(Double.self, forKey: .lat)
+        lon = try? c.decodeIfPresent(Double.self, forKey: .lon)
+        text = try? c.decodeIfPresent(String.self, forKey: .text)
+        emoji = try? c.decodeIfPresent(String.self, forKey: .emoji)
+        color = try? c.decodeIfPresent(String.self, forKey: .color)
+        ack = try? c.decodeIfPresent(Bool.self, forKey: .ack)
+        point = try? c.decodeIfPresent(String.self, forKey: .point)
+        seen = try? c.decodeIfPresent([String: Double].self, forKey: .seen)
+        conditional = c.contains(.when) && !((try? c.decodeNil(forKey: .when)) ?? false)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(t, forKey: .t)
+        try c.encode(kind, forKey: .kind)
+        try c.encodeIfPresent(to, forKey: .to)
+        try c.encodeIfPresent(lat, forKey: .lat)
+        try c.encodeIfPresent(lon, forKey: .lon)
+        try c.encodeIfPresent(text, forKey: .text)
+        try c.encodeIfPresent(emoji, forKey: .emoji)
+        try c.encodeIfPresent(color, forKey: .color)
+        try c.encodeIfPresent(ack, forKey: .ack)
+        try c.encodeIfPresent(point, forKey: .point)
+    }
+
     public var known: Kind? { Kind(rawValue: kind) }
+
+    /// This app can show it: a kind it knows, with its words, and no condition it can't check.
+    public var showable: Bool {
+        guard let k = known, !conditional else { return false }
+        return k != .message || !(text ?? "").isEmpty
+    }
+
+    /// "Take a breath", or a fixed hint's words.
+    public var title: String { text ?? known?.words ?? "" }
+    public var symbol: String { emoji ?? known?.emoji ?? "💬" }
+    public var tint: HintColor { color.flatMap(HintColor.init(rawValue:)) ?? (known == .hazard ? .orange : .blue) }
+    public var needsAck: Bool { ack == true }
+    public var isHazard: Bool { known == .hazard }
+    /// Points at the escort itself.
+    public var toEscort: Bool { point == "escort" || known == .boat }
+    /// Shows a live arrow and distance: to its place, or to the escort.
+    public var arrow: Bool { toEscort || (lat != nil && lon != nil) }
 
     /// Whether it's for this rider: to them, or to nobody in particular and
     /// they're among those the escort is with (or it's with nobody named).
@@ -77,32 +156,112 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+/// An escort message's color (#171): one of seven, so it reads on a watch.
+public enum HintColor: String, CaseIterable, Codable, Sendable {
+    case blue, red, orange, yellow, green, teal, purple
+
+    /// sRGB, 0–1.
+    public var rgb: (Double, Double, Double) {
+        switch self {
+        case .blue: return (0.04, 0.52, 1.0)
+        case .red: return (1.0, 0.23, 0.19)
+        case .orange: return (1.0, 0.62, 0.04)
+        case .yellow: return (1.0, 0.84, 0.04)
+        case .green: return (0.2, 0.78, 0.35)
+        case .teal: return (0.19, 0.69, 0.78)
+        case .purple: return (0.37, 0.36, 0.9)
+        }
+    }
+
+    /// Black words on it read better than white.
+    public var darkText: Bool { self == .yellow }
+}
+
+/// A message an escort keeps to send again (#171): picked from a list, or
+/// written on the spot and saved.
+public struct EscortMessage: Codable, Sendable, Equatable, Identifiable {
+    public var id: String
+    public var text: String
+    public var emoji: String
+    public var color: HintColor
+    /// The rider must acknowledge it.
+    public var ack: Bool
+    /// Sent with a place picked on the map.
+    public var place: Bool
+    /// Its arrow points at the escort.
+    public var toEscort: Bool
+    /// The fixed hint it stands for, for apps from before #171.
+    public var kind: String?
+
+    public init(id: String = UUID().uuidString, text: String, emoji: String, color: HintColor, ack: Bool = false,
+                place: Bool = false, toEscort: Bool = false, kind: EscortHint.Kind? = nil) {
+        self.id = id
+        self.text = text
+        self.emoji = emoji
+        self.color = color
+        self.ack = ack
+        self.place = place
+        self.toEscort = toEscort
+        self.kind = kind?.rawValue
+    }
+
+    /// At most this long, to fit a watch in big type (dwp-api's maxHintText).
+    public static let maxText = 40
+
+    /// What a new escort starts with: the old six, and a few more.
+    public static let starting: [EscortMessage] = [
+        EscortMessage(id: "wider", text: "Go wider", emoji: "⬆️", color: .blue, kind: .wider),
+        EscortMessage(id: "boat", text: "Come to the boat", emoji: "🛥️", color: .blue, ack: true, toEscort: true, kind: .boat),
+        EscortMessage(id: "stop", text: "STOP", emoji: "✋", color: .red, ack: true),
+        EscortMessage(id: "look", text: "Look around", emoji: "👀", color: .teal),
+        EscortMessage(id: "breath", text: "Take a breath", emoji: "🌬️", color: .green),
+        EscortMessage(id: "hazard", text: "Hazard here", emoji: "⚠️", color: .orange, place: true, kind: .hazard),
+        EscortMessage(id: "here", text: "Head here", emoji: "📍", color: .blue, place: true, kind: .here),
+        EscortMessage(id: "in", text: "Come in", emoji: "⬇️", color: .blue, kind: .comeIn),
+        EscortMessage(id: "wait", text: "Wait, regroup", emoji: "⏸️", color: .purple, kind: .wait),
+    ]
+
+    /// The composer's emoji.
+    public static let emojis = ["⬆️", "⬇️", "⬅️", "➡️", "✋", "👀", "🌬️", "🛥️", "⚠️", "🦈", "🐢", "🌊", "💨", "⏸️", "👍", "🆘"]
+
+    public func hint(t: Double, to: [String] = [], at place: (lat: Double, lon: Double)? = nil) -> EscortHint {
+        EscortHint(t: t, kind: kind.flatMap(EscortHint.Kind.init(rawValue:)) ?? .message, text: text, emoji: emoji,
+                           color: color.rawValue, ack: ack, point: toEscort ? "escort" : nil, to: to,
+                           at: self.place ? place : nil)
+    }
+}
+
 /// A hint as the watch and phone show it.
 public struct HintNow: Sendable, Equatable {
     public var hint: EscortHint
-    public var kind: EscortHint.Kind
     /// The escort's name and icon ("Ka'a boat", 🛥️).
     public var from: String
     public var icon: String
     /// To the place or the escort, from here.
     public var meters: Double?
     public var bearing: Double?
-    /// Fills the screen (new, or a hazard close by); else it only shows in
-    /// the Route field, as an arrow.
+    /// Fills the screen (new, waiting for its acknowledgement, or a hazard
+    /// close by); else it only shows in the Route field, as an arrow.
     public var full: Bool
+    /// A cue that only says to look (waiting for an acknowledgement).
+    public var reminder = false
 
-    /// "Go wider", "Hazard 250 m", "Head here 1.2 km".
+    /// What a waiting acknowledgement says every few seconds (Dustin 2026-12-23).
+    public static let lookWords = "Message from your escort, look at your watch"
+
+    /// "Go wider", "Hazard here 250 m".
     public var words: String {
-        guard kind.arrow, let m = meters else { return kind.words }
+        guard hint.arrow, let m = meters else { return hint.title }
         let (v, u) = Geo.distance(m)
-        return "\(kind.words) \(v) \(u)"
+        return "\(hint.title) \(v) \(u)"
     }
 
-    /// What the phone says: "Ka'a boat: go wider".
+    /// What the watch or phone says: "Ka'a boat: go wider".
     public var spoken: String {
-        var w = kind.words.replacingOccurrences(of: " / ", with: " and ")
-        w = w.prefix(1).lowercased() + w.dropFirst()
-        if kind.arrow, let m = meters {
+        if reminder { return Self.lookWords }
+        var w = hint.title.replacingOccurrences(of: " / ", with: " and ")
+        if w != w.uppercased() { w = w.prefix(1).lowercased() + w.dropFirst() }
+        if hint.arrow, let m = meters {
             w += ", \(Int((m / 10).rounded() * 10)) meters"
         }
         return "\(from): \(w)"
@@ -110,12 +269,16 @@ public struct HintNow: Sendable, Equatable {
 }
 
 /// The hints for this rider from the escorts nearby, from one reply to the
-/// next: which are new (a cue), and what to show at each fix.
+/// next: which to show at each moment, and when to cue (tap, say) again.
 public struct HintTracker: Sendable {
     /// As dwp-api's hintShown.
     public static let shown = 600.0
-    /// A new hint fills the screen this long.
-    public static let screen = 10.0
+    /// A message with no acknowledgement fills the screen this long…
+    public static let screen = 60.0
+    /// …cued when it comes and this often while it shows (Dustin 2026-12-23).
+    public static let again = 15.0
+    /// One waiting for its acknowledgement says to look this often.
+    public static let nag = 5.0
     /// A place within this is reached: its arrow goes.
     public static let arrived = 50.0
     /// A hazard this close fills the screen again.
@@ -123,14 +286,15 @@ public struct HintTracker: Sendable {
 
     struct Held: Sendable {
         var hint: EscortHint
-        var kind: EscortHint.Kind
         var escort: LiveFeed.Escort
         var came: Double
+        var cuedAt: Double?
     }
 
     private var held: [String: Held] = [:]
-    private var seen: Set<String> = []
     private var done: Set<String> = []
+    /// Acknowledged, until a batch has told the escort (LiveSender).
+    public private(set) var acks: [String] = []
 
     public init() {}
 
@@ -143,22 +307,18 @@ public struct HintTracker: Sendable {
         guard let me, !me.isEmpty else { return [] }
         let trust = Set(trusted.map { $0.lowercased() })
         return escorts.filter { trust.contains($0.name.lowercased()) }.flatMap { e in
-            (e.hints ?? []).filter { $0.known != nil && $0.isFor(me, with: e.riders ?? []) }.map { (e, $0) }
+            (e.hints ?? []).filter { $0.showable && $0.isFor(me, with: e.riders ?? []) }.map { (e, $0) }
         }
         .sorted { $0.1.t < $1.1.t }
     }
 
-    /// A reply's escorts at `now`: the newest hint not seen before, to cue.
+    /// A reply's escorts at `now`. Returns the newest hint not held before.
+    @discardableResult
     public mutating func take(_ escorts: [LiveFeed.Escort], me: String?, trusted: [String], now: Double) -> EscortHint? {
         var fresh: EscortHint?
         for (e, h) in Self.pairs(escorts, me: me, trusted: trusted) where now - h.t < Self.shown {
-            guard let k = h.known else { continue }
-            let came = held[h.id]?.came ?? now
-            held[h.id] = Held(hint: h, kind: k, escort: e, came: came)
-            if !seen.contains(h.id) {
-                seen.insert(h.id)
-                fresh = h
-            }
+            if held[h.id] == nil, !done.contains(h.id) { fresh = h }
+            held[h.id] = Held(hint: h, escort: e, came: held[h.id]?.came ?? now, cuedAt: held[h.id]?.cuedAt)
         }
         // An escort's newer position moves a Come to the boat arrow.
         for (id, h) in held {
@@ -170,9 +330,17 @@ public struct HintTracker: Sendable {
         return fresh
     }
 
-    /// Put away what's showing (a tap on it): it shows no more.
+    /// Put away what's showing (a tap, the crown, a button): acknowledged
+    /// when it asked to be.
     public mutating func dismiss(_ id: String) {
+        guard !done.contains(id) else { return }
         done.insert(id)
+        if held[id]?.hint.needsAck == true { acks.append(id) }
+    }
+
+    /// The escort has been told of these.
+    public mutating func told(_ ids: [String]) {
+        acks.removeAll { ids.contains($0) }
     }
 
     /// The hint to show at t from here: the newest that fills the screen,
@@ -181,22 +349,37 @@ public struct HintTracker: Sendable {
         var full: [HintNow] = []
         var arrows: [HintNow] = []
         for h in held.values.sorted(by: { $0.hint.t < $1.hint.t }) where !done.contains(h.hint.id) && t - h.hint.t < Self.shown {
-            var n = HintNow(hint: h.hint, kind: h.kind, from: h.escort.title, icon: h.escort.icon, full: t - h.came < Self.screen)
-            let to: (Double, Double)? = h.kind == .boat
+            let waiting = h.hint.needsAck
+            var n = HintNow(hint: h.hint, from: h.escort.title, icon: h.escort.icon, full: waiting || t - h.came < Self.screen)
+            let to: (Double, Double)? = h.hint.toEscort
                 ? h.escort.latest.map { ($0.lat, $0.lon) }
                 : h.hint.lat.flatMap { a in h.hint.lon.map { (a, $0) } }
             if let lat, let lon, let to {
                 n.meters = Geo.meters(lat, lon, to.0, to.1)
                 n.bearing = Geo.bearing(lat, lon, to.0, to.1)
             }
-            if h.kind == .hazard, let m = n.meters, m < Self.hazardNear { n.full = true }
-            if h.kind != .hazard, h.kind.arrow, let m = n.meters, m < Self.arrived {
+            if h.hint.isHazard, let m = n.meters, m < Self.hazardNear { n.full = true }
+            if !h.hint.isHazard, !waiting, h.hint.arrow, let m = n.meters, m < Self.arrived {
                 done.insert(h.hint.id)
                 continue
             }
-            if n.full { full.append(n) } else if h.kind.arrow, n.meters != nil { arrows.append(n) }
+            if n.full { full.append(n) } else if h.hint.arrow, n.meters != nil { arrows.append(n) }
         }
-        return full.last ?? arrows.last
+        // one waiting for its acknowledgement comes first
+        return full.last(where: { $0.hint.needsAck }) ?? full.last ?? arrows.last
+    }
+
+    /// What to cue at t, if anything: a hint when it first shows (its words),
+    /// then again every `again` seconds while it fills the screen, or every
+    /// `nag` seconds saying to look while it waits for its acknowledgement.
+    public mutating func due(t: Double, lat: Double?, lon: Double?) -> HintNow? {
+        guard var n = now(t: t, lat: lat, lon: lon), n.full, let h = held[n.hint.id] else { return nil }
+        if let c = h.cuedAt {
+            guard t - c >= (n.hint.needsAck ? Self.nag : Self.again) else { return nil }
+            n.reminder = n.hint.needsAck
+        }
+        held[n.hint.id]?.cuedAt = t
+        return n
     }
 }
 

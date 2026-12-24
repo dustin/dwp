@@ -174,6 +174,29 @@ final class SharedCasesTests: XCTestCase {
                 XCTAssertEqual(try XCTUnwrap(got.meters), (e["meters"] as! NSNumber).doubleValue, accuracy: 5, "step \(i)")
             }
         }
+        XCTAssertEqual((rule["again_s"] as! NSNumber).doubleValue, HintTracker.again)
+        XCTAssertEqual((rule["nag_s"] as! NSNumber).doubleValue, HintTracker.nag)
+        // messages (#171): what to cue, and acknowledgements
+        let ta = doc["tracker_ack"] as! [String: Any]
+        var acking = HintTracker()
+        for (i, step) in (ta["steps"] as! [[String: Any]]).enumerated() {
+            if let now = step["take"] as? NSNumber {
+                let fresh = acking.take(escorts, me: ta["me"] as? String, trusted: trusted, now: now.doubleValue)
+                XCTAssertEqual(fresh?.id, step["expect_new"] as? String, "ack step \(i)")
+            } else if let id = step["dismiss"] as? String {
+                acking.dismiss(id)
+                XCTAssertEqual(acking.acks, step["expect_acks"] as? [String], "ack step \(i)")
+            } else {
+                let n = acking.due(t: (step["due"] as! NSNumber).doubleValue, lat: (step["lat"] as! NSNumber).doubleValue,
+                                   lon: (step["lon"] as! NSNumber).doubleValue)
+                guard let e = step["expect"] as? [String: Any] else {
+                    XCTAssertNil(n, "ack step \(i)")
+                    continue
+                }
+                XCTAssertEqual(n?.hint.id, e["id"] as? String, "ack step \(i)")
+                XCTAssertEqual(n?.reminder, e["reminder"] as? Bool, "ack step \(i)")
+            }
+        }
     }
 
     func testRunFilters() throws {

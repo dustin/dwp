@@ -63,8 +63,12 @@ object Nearby {
     private var loop: Job? = null
     @Volatile private var hints = HintTracker()
 
-    /** A trusted escort's hint just came (#164): the recorder buzzes and, on the phone, says it. */
+    /**
+     * A trusted escort's message to cue now (#164, #171): when it comes, then every 15 s while it shows, or every
+     * 5 s saying to look while it waits for an acknowledgement (HintNow.reminder). The recorder buzzes and says it.
+     */
     @Volatile var hinted: ((HintNow) -> Unit)? = null
+    private var ticking: Job? = null
 
     fun init(context: Context) {
         ctx = context.applicationContext
@@ -75,11 +79,20 @@ object Nearby {
         running = true
         hints = HintTracker()
         state.value = State()
+        ticking?.cancel()
+        ticking = scope.launch {
+            while (isActive) {
+                delay(1_000)
+                tick()
+            }
+        }
     }
 
     /** The run ended: nothing more. */
     fun end() {
         running = false
+        ticking?.cancel()
+        ticking = null
         show(false)
         state.value = State()
     }
@@ -143,9 +156,27 @@ object Nearby {
         val es = feed.escorts ?: return
         if (!running) return
         val now = System.currentTimeMillis() / 1000.0
-        val fresh = hints.take(es, me(), trusted(), now) ?: return
-        state.update { it.copy(hints = it.hints + 1) }
-        hint(now)?.takeIf { it.hint.id == fresh.id }?.let { n -> hinted?.invoke(n) }
+        if (hints.take(es, me(), trusted(), now) != null) state.update { it.copy(hints = it.hints + 1) }
+        tick()
+    }
+
+    /** Cue what's due (each second while running). */
+    private fun tick() {
+        if (!running) return
+        val now = System.currentTimeMillis() / 1000.0
+        val f = Recorder.ui.value.lastFix?.takeIf { now - it.t < 30 }
+        hints.due(now, f?.lat, f?.lon)?.let { n ->
+            state.update { it.copy(hints = it.hints + 1) }
+            hinted?.invoke(n)
+        }
+    }
+
+    /** Acknowledged messages the escort hasn't been told of yet (LiveSender sends them). */
+    val acks: List<String> get() = hints.acks
+
+    /** A batch told the escort of these. */
+    fun told(ids: List<String>) {
+        hints.told(ids)
     }
 
     /** The hint to show now from where the run is (#164). */
@@ -154,7 +185,7 @@ object Nearby {
         return hints.now(now, f?.lat, f?.lon)
     }
 
-    /** Put the hint showing away (a tap on it). */
+    /** Put the hint showing away (a tap, the crown): acknowledged when it asked to be. */
     fun dismissHint(id: String) {
         hints.dismiss(id)
         state.update { it.copy(hints = it.hints + 1) }

@@ -117,7 +117,7 @@ final class Recorder: NSObject, ObservableObject {
     private func hearHints() {
         Nearby.shared.hinted = { [weak self] h in
             guard let self else { return }
-            self.log("hint", "\(h.from): \(h.kind.rawValue)")
+            if !h.reminder { self.log("hint", "\(h.from): \(h.hint.title)") }
             if !self.sawWatch { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
             // the watch says it when it records (into its headphones, Dustin 2026-12-23)
             if RunScreenStore.shared.screen.routeSpoken, !self.sawWatch { self.say(h.spoken) }

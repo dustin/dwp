@@ -539,10 +539,10 @@ extension Slot {
             return FieldShown(v, u, dim: n.now.timeIntervalSince(at) > 30, arrow: Radar.turn(b, heading: n.heading),
                               note: Self.degrees(b), label: name.uppercased())
         case .route:
-            if let h = n.hint, h.kind.arrow, let m = h.meters, let b = h.bearing {
+            if let h = n.hint, h.hint.arrow, let m = h.meters, let b = h.bearing {
                 let (v, u) = Geo.distance(m)
                 return FieldShown(v, u, arrow: Radar.turn(b, heading: n.route?.course ?? n.heading),
-                                  note: "\(h.kind.emoji) \(h.from)", label: h.kind == .hazard ? "HAZARD" : "ESCORT")
+                                  note: "\(h.hint.symbol) \(h.from)", label: h.hint.isHazard ? "HAZARD" : "ESCORT")
             }
             guard let r = n.route else { return FieldShown("--", "", dim: true, note: "No route") }
             guard let g = r.guidance else { return FieldShown("--", "", dim: true, note: r.name) }

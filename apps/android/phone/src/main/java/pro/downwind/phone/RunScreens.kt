@@ -82,7 +82,6 @@ import pro.downwind.wear.feed.Activity
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.GearPicks
 import pro.downwind.wear.feed.Geo
-import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.Guidance
 import pro.downwind.wear.feed.HintNow
 import pro.downwind.wear.feed.Radar
@@ -315,27 +314,34 @@ private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot,
     )
 }
 
-/** A trusted escort's hint filling the screen (#164): blue, the escort's color, so it never looks like a route alarm. A tap puts it away. */
+/** A trusted escort's message filling the screen (#164, #171), in the color the escort picked. A tap puts it away, or acknowledges one that asks. */
 @Composable
 private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: () -> Unit) {
+    val h = hint.hint
+    val fg = if (h.tint.darkText) Color.Black else Color.White
     Box(
-        Modifier.fillMaxSize().background(Color(0xFF0A295C), RoundedCornerShape(18.dp)).clickable(onClick = dismiss),
+        Modifier.fillMaxSize().background(Color(h.tint.argb), RoundedCornerShape(18.dp)).clickable(onClick = dismiss),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${hint.icon} ${hint.from}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+            Text("${hint.icon} ${hint.from}", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = fg.copy(alpha = 0.85f), maxLines = 1)
             val b = hint.bearing
-            if (b != null && hint.kind.arrow) {
-                CellArrow(Radar.turn(b, course ?: heading), if (hint.kind == EscortHint.Kind.HAZARD) Color(0xFFFFD60A) else Color.White, 140.dp)
+            if (b != null && h.arrow) {
+                CellArrow(Radar.turn(b, course ?: heading), fg, 140.dp)
             } else {
-                Text(hint.kind.emoji, fontSize = 88.sp)
+                Text(h.symbol, fontSize = 88.sp)
             }
-            Text(if (hint.kind == EscortHint.Kind.HAZARD) "Hazard ahead" else hint.kind.words, fontSize = 30.sp,
-                fontWeight = FontWeight.Bold, color = Color.White)
+            Text(h.title, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, color = fg, textAlign = TextAlign.Center)
             val m = hint.meters
-            if (m != null && hint.kind.arrow) {
+            if (m != null && h.arrow) {
                 val (v, u) = Geo.distance(m)
-                Text(if (hint.kind == EscortHint.Kind.HAZARD) "$v $u · keep clear" else "$v $u", fontSize = 17.sp, color = Color.White)
+                Text(if (h.isHazard) "$v $u · keep clear" else "$v $u", fontSize = 17.sp, color = fg)
+            }
+            if (h.needsAck) {
+                Text(
+                    "Tap to acknowledge", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = fg,
+                    modifier = Modifier.background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 7.dp),
+                )
             }
         }
     }

@@ -133,7 +133,7 @@ final class LiveSender: ObservableObject {
     /// The next batch, signed, built from the recorder's points and nothing
     /// kept: holding the run across a network wait would make the recorder
     /// copy every point on its next fix.
-    private func batch(ended: Bool) -> (body: Data, sig: String, last: Int?, more: Bool, said: [LiveMessage], asked: Bool)?? {
+    private func batch(ended: Bool) -> (body: Data, sig: String, last: Int?, more: Bool, said: [LiveMessage], asked: Bool, acks: [String])?? {
         guard refused == nil, let rec = Recorder.shared.record, rec.header.session == session,
               rec.header.live else { return .some(nil) }
         #if os(iOS)
@@ -144,18 +144,20 @@ final class LiveSender: ObservableObject {
         let said = Array(pending.prefix(20))  // dwp-api's cap per batch
         // No new fix for a while (GPS out): say we're still recording.
         let alive = points.isEmpty && !ended ? Live.alive(rec, now: Date().timeIntervalSince1970) : nil
-        if points.isEmpty && said.isEmpty && alive == nil && !ended { return .some(nil) }
+        let acks = Nearby.shared.acks
+        if points.isEmpty && said.isEmpty && alive == nil && acks.isEmpty && !ended { return .some(nil) }
         guard let id = Identity.load() else { return nil }
         let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
                             started: rec.header.started, points: points, ended: ended && !more, messages: said,
                             foil: rec.header.foil, board: rec.header.board, destination: rec.header.destination,
                             near: ended ? nil : Nearby.shared.ask, alive: alive,
                             downwind: rec.header.downwind,
-                            route: LiveRoute.field(picked: rec.header.destination?.route, now: Recorder.shared.route))
+                            route: LiveRoute.field(picked: rec.header.destination?.route, now: Recorder.shared.route),
+                            acks: acks)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }
-        return (data, sig.base64EncodedString(), points.last?.t, more, said, body.near != nil)
+        return (data, sig.base64EncodedString(), points.last?.t, more, said, body.near != nil, acks)
     }
 
     /// true: nothing more to send.
@@ -188,6 +190,7 @@ final class LiveSender: ObservableObject {
             switch status {
             case 200:
                 let r = try? JSONDecoder().decode(Reply.self, from: reply)
+                if !b.acks.isEmpty { Nearby.shared.told(b.acks) }
                 if b.asked {
                     if let near = r?.near { Nearby.shared.took(near) } else { Nearby.shared.missed() }
                 }

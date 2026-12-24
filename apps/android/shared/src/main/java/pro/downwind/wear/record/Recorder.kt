@@ -247,8 +247,9 @@ object Recorder {
 
     /** Escort hints (#164): a long buzz (unless the watch records too: it buzzes), and the phone says it. */
     private fun hint(h: HintNow) {
-        log("hint", "${h.from}: ${h.kind.id}")
-        if (!config.liveElsewhere()) buzz(longArrayOf(0, 300, 120, 300, 120, 300))
+        if (!h.reminder) log("hint", "${h.from}: ${h.hint.title}")
+        // waiting for an acknowledgement: a longer buzz, every few seconds
+        if (!config.liveElsewhere()) buzz(if (h.hint.needsAck) longArrayOf(0, 500, 150, 500, 150, 500) else longArrayOf(0, 300, 120, 300, 120, 300))
         if (speaking()) say(h.spoken)
     }
 

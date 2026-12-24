@@ -200,36 +200,68 @@ struct RouteGuideView: View {
     }
 }
 
-/// A trusted escort's hint filling the screen (#164): blue, the escort's
-/// color, so it never looks like a route alarm. A tap puts it away.
+/// A trusted escort's message filling the screen (#164, #171), in the
+/// color the escort picked. One asking for an acknowledgement stays until
+/// a tap (or, on the watch, a turn of the crown); others put away with a tap.
 struct HintView: View {
     let hint: HintNow
     let heading: Double?
     var course: Double? = nil
     var dismiss: () -> Void = {}
+    #if os(watchOS)
+    @State private var crown = 0.0
+    #endif
 
     var body: some View {
-        ZStack {
-            Color(red: 0.04, green: 0.16, blue: 0.36).ignoresSafeArea()
+        let h = hint.hint
+        let (r, g, b) = h.tint.rgb
+        let fg: Color = h.tint.darkText ? .black : .white
+        let card = ZStack {
+            Color(red: r, green: g, blue: b).ignoresSafeArea()
             VStack(spacing: 4) {
-                Text("\(hint.icon) \(hint.from)").font(.footnote.bold()).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-                if let b = hint.bearing, hint.kind.arrow {
-                    Arrow().fill(hint.kind == .hazard ? Color.yellow : Color.white).frame(width: 52, height: 64)
-                        .rotationEffect(.degrees(Radar.turn(b, heading: course ?? heading)))
+                Text("\(hint.icon) \(hint.from)").font(.footnote.bold()).foregroundStyle(fg.opacity(0.85)).lineLimit(1)
+                if let bearing = hint.bearing, h.arrow {
+                    Arrow().fill(fg).frame(width: 52, height: 64)
+                        .rotationEffect(.degrees(Radar.turn(bearing, heading: course ?? heading)))
                 } else {
-                    Text(hint.kind.emoji).font(.system(size: 52))
+                    Text(h.symbol).font(.system(size: 52))
                 }
-                Text(hint.kind == .hazard ? "Hazard ahead" : hint.kind.words).font(.headline).foregroundStyle(.white)
-                if let m = hint.meters, hint.kind.arrow {
+                Text(h.title).font(.system(size: 26, weight: .heavy)).foregroundStyle(fg)
+                    .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.6)
+                if let m = hint.meters, h.arrow {
                     let (v, u) = Geo.distance(m)
-                    Text(hint.kind == .hazard ? "\(v) \(u) · keep clear" : "\(v) \(u)")
-                        .font(.footnote).foregroundStyle(.white)
+                    Text(h.isHazard ? "\(v) \(u) · keep clear" : "\(v) \(u)").font(.footnote).foregroundStyle(fg)
+                }
+                if h.needsAck {
+                    #if os(watchOS)
+                    let how = "Tap or turn the crown"
+                    #else
+                    let how = "Tap to acknowledge"
+                    #endif
+                    Text(how).font(.caption.bold()).foregroundStyle(fg)
+                        .padding(.horizontal, 10).padding(.vertical, 5)
+                        .background(Capsule().fill(Color.black.opacity(0.3)))
+                        .padding(.top, 4)
                 }
             }
             .padding(.horizontal, 6)
         }
         .contentShape(Rectangle())
         .onTapGesture(perform: dismiss)
+        #if os(watchOS)
+        // A turn of the crown acknowledges: easier than a tap with wet hands.
+        card
+            .focusable()
+            .digitalCrownRotation($crown, from: -1000, through: 1000, sensitivity: .low, isContinuous: true)
+            .onChange(of: crown) { _, c in
+                if abs(c) > 3 {
+                    crown = 0
+                    dismiss()
+                }
+            }
+        #else
+        card
+        #endif
     }
 }
 
