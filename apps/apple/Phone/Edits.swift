@@ -17,6 +17,7 @@ final class EditQueue: ObservableObject {
     private let file: URL
     private var sending = false
     private var retry: Task<Void, Never>?
+    private var watching: Task<Void, Never>?
 
     init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -41,11 +42,33 @@ final class EditQueue: ObservableObject {
     /// What dwp-api says now, for the Edits list.
     func refresh() {
         Task {
-            struct Mine: Decodable { var edits: [SentEdit]? }
-            if let s = await AppAPI.state(Mine.self), let sent = s.edits {
-                log.took(acked: [], refused: [], sent: sent)
-                save()
+            await refreshNow()
+            watchSettling()
+        }
+    }
+
+    private func refreshNow() async {
+        struct Mine: Decodable { var edits: [SentEdit]? }
+        if let s = await AppAPI.state(Mine.self), let sent = s.edits {
+            log.took(acked: [], refused: [], sent: sent)
+            save()
+        }
+    }
+
+    /// Something sent and not settled yet: the bot settles it in seconds,
+    /// so ask again a few times while the app is open (then on the next
+    /// open, or the next look at You).
+    private var unsettled: Bool { log.sent.contains { $0.state == "queued" } }
+
+    private func watchSettling() {
+        guard watching == nil, unsettled else { return }
+        watching = Task { [weak self] in
+            for wait in [5, 15, 30, 60, 120] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard let queue = self, queue.unsettled else { break }
+                await queue.refreshNow()
             }
+            self?.watching = nil
         }
     }
 
@@ -84,6 +107,7 @@ final class EditQueue: ObservableObject {
             log.took(acked: r.acked, refused: (r.refused ?? []).map { ($0.id, $0.error) }, sent: r.state?.edits)
             save()
             if r.acked.isEmpty && (r.refused ?? []).isEmpty { return retryLater() }  // nothing moved: don't spin
+            watchSettling()
         }
     }
 

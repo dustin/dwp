@@ -63,6 +63,7 @@ object EditQueue {
     private val sending = Mutex()
     private val saving = Mutex()
     private var retry: Job? = null
+    private var watching: Job? = null
     private val state = MutableStateFlow(EditLog())
     val log: StateFlow<EditLog> = state.asStateFlow()
 
@@ -88,11 +89,31 @@ object EditQueue {
     /** What dwp-api says now, for the Edits list. */
     fun refresh() {
         scope.launch {
-            val signer = Runs.get(ctx).signer() ?: return@launch
-            val s = AppApi.state(signer, JsonObject.serializer()) ?: return@launch
-            if ("edits" in s) {
-                state.update { it.took(emptyList(), emptyList(), SentEdit.list(s["edits"])) }
-                save()
+            refreshNow()
+            watchSettling()
+        }
+    }
+
+    private suspend fun refreshNow() {
+        val signer = Runs.get(ctx).signer() ?: return
+        val s = AppApi.state(signer, JsonObject.serializer()) ?: return
+        if ("edits" in s) {
+            state.update { it.took(emptyList(), emptyList(), SentEdit.list(s["edits"])) }
+            save()
+        }
+    }
+
+    /** Something sent and not settled yet. */
+    private val unsettled: Boolean get() = state.value.sent.any { it.state == "queued" }
+
+    /** The bot settles an edit in seconds: ask again a few times while the app runs (then on the next open, or the next look at You). */
+    private fun watchSettling() {
+        if (watching?.isActive == true || !unsettled) return
+        watching = scope.launch {
+            for (wait in listOf(5, 15, 30, 60, 120)) {
+                delay(wait * 1000L)
+                if (!unsettled) break
+                refreshNow()
             }
         }
     }
@@ -120,6 +141,7 @@ object EditQueue {
                 state.update { it.took(acked, refused, sent) }
                 save()
                 if (acked.isEmpty() && refused.isEmpty()) return retryLater() // nothing moved: don't spin
+                watchSettling()
             }
         } finally {
             sending.unlock()
