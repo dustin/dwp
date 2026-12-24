@@ -95,7 +95,8 @@ struct RunEditSheet: View {
                         ForEach(activity.shownKinds, id: \.self) { kind in
                             Picker(kind.capitalized, selection: selection(kind)) {
                                 if !RunEdit.published(kind) { Text("As it is").tag("") }
-                                ForEach(gear.options(kind: kind, for: slug, keeping: RunEdit.current(run, kind: kind)),
+                                ForEach(gear.options(kind: kind, for: slug, keeping: RunEdit.current(run, kind: kind),
+                                                     fallback: ridden(kind)),
                                         id: \.self) { Text($0).tag($0) }
                                 Text("New \(kind)…").tag(Self.new)
                                 Text("None").tag(GearName.unspecified)
@@ -129,6 +130,15 @@ struct RunEditSheet: View {
     private var activityList: [Activity] {
         let list = choices.activities
         return list.contains { $0.slug == slug } ? list : [Activity.find(slug, in: list)] + list
+    }
+
+    /// With no gear.csv list of kind on the phone: the names the rider's
+    /// runs have, latest first, so the picker still offers them.
+    private func ridden(_ kind: String) -> [String] {
+        var seen = Set<String>()
+        return RiderRuns.shared.runs.sorted { $0.start > $1.start }
+            .compactMap { RunEdit.current($0, kind: kind) }
+            .filter { GearPicks.isName($0) && seen.insert($0).inserted }
     }
 
     private func start() {

@@ -436,7 +436,7 @@ final class GearStore: ObservableObject {
     }
 
     /// The start screen's lists (#100): the activities and the rider's gear
-    /// of every kind. Until the server publishes gear.csv, the foils and
+    /// of every kind. Until the phone has gear.csv once, the foils and
     /// boards from runs.csv stand in.
     private func loadChoices(rider: String) async {
         let store = RunChoiceStore.shared
@@ -447,7 +447,10 @@ final class GearStore: ObservableObject {
         if let text = await Self.fetch(url) {
             let list = GearList.from(csv: text)
             if self.rider == rider, !list.isEmpty { store.setGear(GearEdits.shared.shown(list)) }  // this phone's changes on top (#107)
-        } else if self.rider == rider, let g = gear {
+        } else if self.rider == rider, store.gear.isEmpty, let g = gear {
+            // Only with no list yet: a fetch that fails (no signal) mustn't
+            // swap a kept gear.csv list for runs.csv's foils and boards,
+            // which leaves the pickers without tails, wings and the rest.
             store.setGear(GearList.from(gear: g))
         }
         Pairing.shared.sendToWatch()
