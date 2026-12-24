@@ -16,12 +16,18 @@ here, as JSON, and every copy runs all of them:
 | escort-hints.json | escort hints (#164): which hints are for a rider (trusted escorts only; to them, or to all the escort is with), what fills the screen (10 s when new, a hazard within 200 m), arrows to a place or the escort until within 50 m, 10 min each | DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (HintTracker) |
 | gear-stats.json | the foils and boards pages' numbers for a set of runs: sums, means, foil speed as distance over time on foil, bests skip runs without the number, heart rates of 0 are none, a run without on-foil numbers has no % on foil | web/tests/shared-cases-test.mjs (gear-stats.js statsOf, which summary.json uses), DwpFeedTests/SharedCasesTests.swift and shared SharedCasesTest.kt (GearStats.of, gearStatsOf: the phone gear pages with some foils or boards unticked) |
 
-`runs/` (dwp #176) is real runs rather than hand-made cases: each run's
-original GPX (`runs/gpx/<dwid>.gpx.gz`) and what the dwp database computed
-of it (`runs/runs.json`: stats, trims, dropped readings, synthesized
-points), with the beaches' edges and timing lines (`runs/beaches.json`).
-The apps' own run processing has to reproduce it. `db/export-corpus`
-makes it, on pitrick; run it again after a rule changes and restat.
+`runs/` (dwp #176) is real runs rather than hand-made cases, in two layers
+as the server processes them. `runs/gpx/<dwid>.gpx.gz` is a run's original
+GPX where the archive has it, and `runs/filtered/<dwid>.csv.gz` is what
+gpx_filter.py makes of it (the columns import.sql takes): what the apps'
+GPX filters must match. `runs/points/<dwid>.csv.gz` is a run's trackpoints
+as dws holds them, and `runs/runs.json` is what the database computed from
+them (stats, beaches, with the run's trims, dropped readings and
+synthesized points), against `runs/beaches.json` (the beaches' edges and
+timing lines): what the apps' run stats must match. `db/corpus.py` is the
+reference that does both (db/test_corpus.py checks it still matches
+exactly). `db/export-corpus` makes the corpus from the database; run it
+again after a rule changes and restat, then `db/corpus.py expect`.
 
 Course times (run-stats.sql only) and the rider home and course numbers
 (publish's summary.json since #155) have one copy each, so they're tested

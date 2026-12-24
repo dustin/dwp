@@ -3,31 +3,37 @@
 
     ./export-corpus [--per 6] [--special 12] [--seed 0.176] [--out ../testcases/runs]
 
-Picks runs whose original GPX is in the archive (bot/originals.py,
-DWP_ORIGINALS, e.g. s3:backup.west.spy.net/dwp-originals): up to --per of
-every rider's every activity, chosen at random with --seed so a rerun picks
-the same ones, plus up to --special each of the runs with something the
-rules treat specially (a trim by hand, an automatic trim, a dropped top
-speed reading, synthesized points, a course time, no beach at an end).
+Picks runs with trackpoints: up to --per of every rider's every activity,
+chosen at random with --seed so a rerun picks the same ones, plus up to
+--special each of the runs with something the rules treat specially (a
+trim by hand, an automatic trim, a dropped top speed reading, synthesized
+points, a course time, no beach at an end, an upload whose GPX may be in
+the archive).
 
-For each run it writes <out>/gpx/<dwid>.gpx.gz (the file as it came,
-gzipped without a time stamp so a rerun writes the same bytes), and
-<out>/runs.json: per run, what the database holds of it now (the stats
-run-stats.sql computed, its trims, its dropped readings, its synthesized
-points) as what every implementation has to reproduce from the GPX.
+For each run it writes <out>/points/<dwid>.csv.gz (its trackpoints as dws
+holds them, untrimmed: what the stats are computed from), and, where the
+original is in the archive (bot/originals.py, DWP_ORIGINALS, e.g.
+s3:backup.west.spy.net/dwp-originals), <out>/gpx/<dwid>.gpx.gz (the file as
+it came: what the trackpoints were filtered from). Both are gzipped without
+a time stamp, so a rerun writes the same bytes. <out>/runs.json has, per
+run, what the database holds of it now (the stats run-stats.sql computed,
+its trims, its dropped readings, its synthesized points) as what every
+implementation has to reproduce. db/corpus.py is the reference that does.
 <out>/beaches.json holds every beach's edges and timing lines as
 run-stats.sql reads them (beach_edges, course_edges), and the beaches'
 names, so the runs' start and end beaches can be found the same way.
 
 Times are epoch seconds. It only reads the database (quack-init.sql in
-DWP_DB, as every script here) and the archive (rclone). Run it on pitrick
-from db's dev shell (it needs rclone), then commit what it wrote:
+DWP_DB, as every script here) and the archive (rclone, on PATH). Run it
+from db, then commit what it wrote:
 
     DWP_DB=~/.config/duckq/dwp DWP_ORIGINALS=s3:backup.west.spy.net/dwp-originals ./export-corpus
 """
 
 import argparse
+import csv
 import gzip
+import io
 import json
 import os
 import subprocess
@@ -43,7 +49,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STATS = ["ts", "distance_km", "duration_sec", "paused_sec", "avg_speed_kmh", "max_speed_kmh",
          "max_speed_1k", "max_distance", "min_foiling_hr", "avg_foiling_hr",
          "longest_segment_distance", "paddle_up_count", "distance_to_first_paddle_up",
-         "distance_computed", "distance_on_foil", "duration_on_foil", "course_sec", "course_distance"]
+         "distance_on_foil", "duration_on_foil", "course_sec", "course_distance"]
 STAMPS = ["longest_segment_start", "longest_segment_end", "course_start", "course_end"]
 
 
@@ -65,8 +71,9 @@ with src as (
          exists (select 1 from synth_points p where p.dwid = d.id) as synth,
          d.course_sec is not null as course,
          d.start_pos is null or d.end_pos is null as no_beach,
+         bool_or(s.source is not null) as uploaded,
          random() as r
-  from dwlist d join src s on s.dwid = d.id
+  from dwlist d left join src s on s.dwid = d.id
   where exists (select 1 from dws w where w.dwid = d.id)
   group by all
 ), picked as (
@@ -76,7 +83,7 @@ with src as (
   union all
   select *, '{k}' as why from runs where {k}
   qualify row_number() over (order by r) <= {special}''' for k in
-    ("auto_trim", "hand_trim", "dropped", "synth", "course", "no_beach"))}
+    ("auto_trim", "hand_trim", "dropped", "synth", "course", "no_beach", "uploaded"))}
 )
 select p.id::varchar as dwid, p.rider, p.activity, p.downwind, p.source, p.key,
        string_agg(distinct p.why, ',' order by p.why) as why,
@@ -103,6 +110,30 @@ def per_run_sql(table, cols, ids):
     return out
 
 
+POINT_COLS = ["tsi", "lat", "lon", "speed", "hr", "distance",
+              "nearest_land_lat", "nearest_land_lon", "avg_speed_1k"]
+
+
+def points(ids, out):
+    """Write the runs' stored trackpoints (dws, untrimmed) to
+    <out>/points/<dwid>.csv.gz. The doubles come back from duckdb's JSON
+    exactly, and repr() writes them back exactly."""
+    rows = duckdb(f"select dwid::varchar as dwid, {', '.join(POINT_COLS)} from dws "
+                  f"where dwid::varchar in ({', '.join(repr(i) for i in ids)}) order by dwid, tsi;",
+                  json_out=True, what="trackpoints") or []
+    by = {i: [] for i in ids}
+    for r in rows:
+        by[r["dwid"]].append(r)
+    for dwid, ps in by.items():
+        buf = io.StringIO()
+        w = csv.writer(buf, lineterminator="\n")
+        w.writerow(POINT_COLS)
+        for p in ps:
+            w.writerow(["" if p[c] is None else repr(p[c]) for c in POINT_COLS])
+        with open(os.path.join(out, "points", dwid + ".csv.gz"), "wb") as f:
+            f.write(gzip.compress(buf.getvalue().encode(), mtime=0))
+
+
 def gpx(archive, source, rider, key, dest):
     """Copy the archived GPX to dest, gzipped; False when it isn't there."""
     p = subprocess.run(["rclone", "cat", f"{archive}/{source}/{rider}/{key}.gpx"],
@@ -123,7 +154,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     archive = (os.environ.get("DWP_ORIGINALS") or "").rstrip("/")
     if not archive:
-        sys.exit("export-corpus: set DWP_ORIGINALS to the GPX archive, e.g. s3:backup.west.spy.net/dwp-originals")
+        print("export-corpus: no DWP_ORIGINALS, so no GPX, only the stored trackpoints", file=sys.stderr)
 
     # only the columns the database has (schema.sql can be ahead of it, or behind)
     have = {r["c"] for r in duckdb("select column_name as c from information_schema.columns "
@@ -136,14 +167,17 @@ def main(argv=None):
                            [c for c in STAMPS if c in have]), json_out=True, what="pick runs") or []
     os.makedirs(os.path.join(args.out, "gpx"), exist_ok=True)
     kept = []
+    os.makedirs(os.path.join(args.out, "points"), exist_ok=True)
     for r in runs:
-        if gpx(archive, r.pop("source"), r["rider"], r.pop("key"), os.path.join(args.out, "gpx", r["dwid"] + ".gpx.gz")):
-            kept.append(r)
-        else:
-            print(f"export-corpus: no archived GPX for {r['dwid']}, left out", file=sys.stderr)
+        source, key = r.pop("source"), r.pop("key")
+        dest = os.path.join(args.out, "gpx", r["dwid"] + ".gpx.gz")
+        r["gpx"] = bool(source and key and archive and gpx(archive, source, r["rider"], key, dest))
+        kept.append(r)
     ids = [r["dwid"] for r in kept]
     if not ids:
-        sys.exit("export-corpus: no runs with an archived GPX")
+        sys.exit("export-corpus: no runs picked")
+    for i in range(0, len(ids), 20):
+        points(ids[i:i + 20], args.out)
     trims = per_run_sql("run_trims", ["start_ts", "end_ts", "reason"], ids)
     dropped = per_run_sql("speed_exclusions", ["ts", "speed"], ids)
     synth = per_run_sql("synth_points", ["tsi", "lat", "lon", "distance"], ids)
@@ -165,8 +199,9 @@ def main(argv=None):
         json.dump({"beaches": names, "edges": edges, "lines": lines}, f, indent=1, sort_keys=True)
         f.write("\n")
 
-    size = sum(os.path.getsize(os.path.join(args.out, "gpx", i + ".gpx.gz")) for i in ids)
-    print(f"export-corpus: {len(kept)} runs, {size / 1e6:.1f} MB of GPX, in {os.path.abspath(args.out)}")
+    size = sum(os.path.getsize(os.path.join(dp, f)) for dp, _, fs in os.walk(args.out) for f in fs)
+    print(f"export-corpus: {len(kept)} runs, {sum(r['gpx'] for r in kept)} with their GPX, "
+          f"{size / 1e6:.1f} MB in all, in {os.path.abspath(args.out)}")
 
 
 if __name__ == "__main__":
