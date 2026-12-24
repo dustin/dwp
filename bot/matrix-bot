@@ -1961,7 +1961,8 @@ class Bot:
         head = f"✏️ Change {n} of {rider}'s runs"
         text, html, changes = [head + ":"], [f"<b>{escape(head)}:</b>"], []
         for st, ids, picked in steps:
-            fields, new = ask.check_set(st.get("set"), lambda k, v: resolve_gear(rider, k, v))
+            fields, new = ask.check_set(st.get("set"), lambda k, v: resolve_gear(rider, k, v),
+                                        [k for k, _ in ask.kinds(snap)])
             changes.append((ids, fields))
             dates = sorted(str(r["date"])[:10] for r in picked)
             sub = (", ".join(f"{k} → {v}" + (" (🆕 new)" if k in new else "") for k, v in fields.items())

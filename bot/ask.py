@@ -82,9 +82,24 @@ where a.rider in ({riders}) and b.rider in ({riders})
   and a.downwind and b.downwind
   and least(a.ts + a.duration_sec, b.ts + b.duration_sec) - greatest(a.ts, b.ts) >= 600"""
 
+# The other gear on riders' runs (tail, wing, ...): one row per run and
+# piece, for every kind but foil and board, which SNAPSHOT_SQL has already.
+GEAR_SQL = """\
+select rg.dwid::varchar as id, g.kind, g."name" as "name"
+from run_gear rg join gear g on g.id = rg.gear_id join dwlist d on d.id = rg.dwid
+where d.rider in ({riders}) and g.kind not in ('foil', 'board')"""
+
+# Every gear kind besides foil and board, so a change can set one nobody
+# has used yet (gear kinds are data, dwp #187).
+KINDS_SQL = """\
+select kind, "name" from gear_kinds where kind not in ('foil', 'board') order by rank nulls last, kind"""
+
 # Fields a change may set, and the values each may take (None: any text).
+# Each gear kind (kinds()) may be set too, like foil and board.
 EDITABLE = {"foil": None, "foil_confidence": {"high", "medium", "low"},
             "board": None, "name": None, "description": None}
+# The EDITABLE fields that are dwlist columns; the rest are gear.
+PLAIN = ("foil_confidence", "name", "description")
 
 SYSTEM = """\
 You turn a downwind foil rider's message to a chat bot into JSON. The
@@ -130,7 +145,15 @@ first) and monthname(date) for months. This is DuckDB, not MySQL. A run goes fro
 beach in the list below ("the harbor" is Kahului Harbor); a beach (and region) is null for a run away
 from any known beach. foil is null or 'unknown' when not known.
 Today is {today} (Hawaii). Beaches: {beaches}.
-Their foils: {foils}. Boards: {boards}.
+Their foils: {foils}. Boards: {boards}.{gear}
+
+A message that says what runs had or were on ("all my runs at Maliko with
+an F4 foil were on the 125S tail") is an edit setting that, even with no
+verb in it. "Before I got X" (or "until I got X") means runs dated before
+their first run with X, "since/after I got X" from that date on:
+  date < (select min(date) from runs where rider = '{me}' and tail = $1)
+(with tail the column that holds X). "An F4 foil" means any of their foils
+whose name says F4 (foil ilike '%F4%').
 
 Answer with exactly one of:
   {{"kind": "query", "sql": "<one SELECT over runs answering the question>", "params": [<names for $1, $2, ...>]}}
@@ -156,9 +179,9 @@ together where I used her 716; set her foil to X for that run" (asked by
   where a.rider = 'a' and b.rider = '{me}' and b.foil ilike '%716%'
 If that still picks more than the message means, ask (kind unclear).
 An edit may set only: foil, foil_confidence ('high', 'medium' or 'low':
-how sure the rider is of the foil), board, name, description. The foil is
-the hydrofoil (wing and mast, e.g. Axis ART 999, F-One Eagle X 900); the
-board is what they stand on (e.g. Kalama Gator 95). When the message says
+how sure the rider is of the foil), board, name, description{kinds_set}. The foil is
+the hydrofoil (front wing and mast, e.g. Axis ART 999, F-One Eagle X 900); the
+board is what they stand on (e.g. Kalama Gator 95).{tail_note} When the message says
 foil, set foil, never board. Write foil as the rider wrote it; the bot
 matches it to a known foil, or adds it as a new one when none matches
 (same for board). Use only the
@@ -237,7 +260,8 @@ def plan(url, model, question, context, parquet, tries=3):
     "unclear"). An edit's plan has steps, each with its rows. SQL that
     fails, or an edit that looks wrong (see edit_trouble), goes back to the
     model with the error, up to tries times in all."""
-    msgs = [{"role": "system", "content": SYSTEM.format(columns=RUN_COLUMNS, **context)},
+    msgs = [{"role": "system", "content": SYSTEM.format(**{"columns": RUN_COLUMNS, "gear": "",
+                                                           "kinds_set": "", "tail_note": "", **context})},
             {"role": "user", "content": question}]
     for attempt in range(tries):
         out = chat(url, model, msgs, PLAN_SCHEMA)
@@ -284,6 +308,9 @@ def edit_trouble(question, steps):
         if "board" in sets and "foil" not in sets and says("foil") and not says("board"):
             return (f"Step {i} sets board to {sets['board']!r}, but the message is about a foil: "
                     "set foil instead.")
+        if "foil" in sets and "tail" not in sets and says("tail"):
+            return (f"Step {i} sets foil to {sets['foil']!r}, but the message is about a tail: "
+                    "set tail to the tail it names, and set foil only if it names a new foil too.")
         if not st["rows"]:
             return (f"Step {i} picks no runs. Check its dates and conditions against what the "
                     "message says, or ask the rider (kind unclear) if it's not clear.")
@@ -332,7 +359,8 @@ def snapshot(db_dir, riders, path, duckdb="duckdb"):
     into the Parquet files sandboxed() reads."""
     who = ", ".join(map(sql_str, riders))
     script = "use dwp;\n.mode csv\n.headers on\n.nullvalue ''\n"
-    for q, name in ((SNAPSHOT_SQL, "runs"), (TOGETHER_SQL, "together")):
+    for q, name in ((SNAPSHOT_SQL, "runs"), (TOGETHER_SQL, "together"), (GEAR_SQL, "gear"),
+                    (KINDS_SQL, "kinds")):
         script += f'.output "{os.path.join(path, name)}.csv"\n{q.format(riders=who)};\n'
     script += ".output\n"
     r = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql"], cwd=db_dir, input=script,
@@ -341,13 +369,29 @@ def snapshot(db_dir, riders, path, duckdb="duckdb"):
         raise AskError(f"couldn't read the runs: {r.stdout.strip()[-300:]}")
     local = "".join(
         f"copy (from read_csv({sql_str(os.path.join(path, name + '.csv'))}, header = true,"
-        f" nullstr = '', types = {{'id': 'VARCHAR'{extra}}}))"
+        f" nullstr = '', types = {{{types}}}))"
         f" to {sql_str(os.path.join(path, name + '.parquet'))} (format parquet);\n"
-        for name, extra in (("runs", ""), ("together", ", 'other_id': 'VARCHAR'")))
+        for name, types in (("runs", "'id': 'VARCHAR'"), ("together", "'id': 'VARCHAR', 'other_id': 'VARCHAR'"),
+                            ("gear", "'id': 'VARCHAR', 'kind': 'VARCHAR', 'name': 'VARCHAR'"),
+                            ("kinds", "'kind': 'VARCHAR', 'name': 'VARCHAR'")))
     r = subprocess.run([duckdb, "-bail", "-init", os.devnull, "-c", local],
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if r.returncode != 0:
         raise AskError(f"couldn't save the runs: {r.stdout.strip()[-300:]}")
+
+
+def kinds(path):
+    """[(kind, name)]: the gear kinds besides foil and board (tail, wing,
+    ...) that snapshot path's runs get a column for, by gear_kinds rank."""
+    import csv
+    try:
+        with open(os.path.join(path, "kinds.csv"), newline="") as f:
+            rows = list(csv.DictReader(f))
+    except FileNotFoundError:
+        return []
+    taken = set(re.findall(r"(\w+) \w+", RUN_COLUMNS)) | {"with_riders"}
+    return [(r["kind"], r["name"] or r["kind"]) for r in rows
+            if re.fullmatch(r"[a-z][a-z0-9_]*", r["kind"] or "") and r["kind"] not in taken]
 
 
 # MySQL's FIELD(x, a, b, ...): x's 1-based place among up to 12 values (0
@@ -360,9 +404,14 @@ FIELD_MACRO = ("create macro field(x, " + ", ".join(f"v{i} := null" for i in ran
 def sandboxed(path, sql, duckdb="duckdb"):
     """Rows of sql over tables runs and together (from snapshot's path), in
     a fresh in-memory duckdb that can read no other file once they're loaded."""
+    gear = os.path.join(path, "gear.parquet")
+    cols = "".join(f", (select any_value(g.name) from gear g where g.id = r.id and g.kind = '{k}') as {k}"
+                   for k, _ in kinds(path))
     script = (f"create table together as from read_parquet({sql_str(os.path.join(path, 'together.parquet'))});\n"
-              f"create table runs as select r.*, coalesce((select list(distinct t.other_rider order by t.other_rider)"
-              f" from together t where t.rider = r.rider and t.id = r.id), []::varchar[]) as with_riders"
+              + (f"create table gear as from read_parquet({sql_str(gear)});\n" if os.path.exists(gear) else
+                 "create table gear(id varchar, kind varchar, name varchar);\n")
+              + f"create table runs as select r.*, coalesce((select list(distinct t.other_rider order by t.other_rider)"
+              f" from together t where t.rider = r.rider and t.id = r.id), []::varchar[]) as with_riders{cols}"
               f" from read_parquet({sql_str(os.path.join(path, 'runs.parquet'))}) r;\n"
               f"{FIELD_MACRO}\n"
               "set enable_external_access = false;\n"
@@ -381,23 +430,24 @@ def sandboxed(path, sql, duckdb="duckdb"):
 
 # --- changes ----------------------------------------------------------------
 
-def check_set(fields, resolve_gear):
-    """(fields with foil and board matched to known ones, the kinds whose
-    value is new), else AskError. resolve_gear(kind, name) → (name, why);
-    a foil or board nothing matches (why starts "no ") is taken as a new one
-    under the name given, which the preview says."""
+def check_set(fields, resolve_gear, gear_kinds=()):
+    """(fields with each piece of gear (foil, board and gear_kinds: tail,
+    wing, ...) matched to a known one, the kinds whose value is new), else
+    AskError. resolve_gear(kind, name) → (name, why); gear nothing matches
+    (why starts "no ") is taken as a new one under the name given, which
+    the preview says."""
     if not fields:
         raise AskError("the change sets nothing")
     out, new = {}, set()
     for k, v in fields.items():
-        if k not in EDITABLE:
+        if k not in EDITABLE and k not in gear_kinds:
             raise AskError(f"{k} can't be changed here")
         if v is None or isinstance(v, (dict, list)):
             raise AskError(f"{k} needs a value")
         v = str(v).strip()
-        if EDITABLE[k] and v not in EDITABLE[k]:
+        if EDITABLE.get(k) and v not in EDITABLE[k]:
             raise AskError(f"{k} must be one of {', '.join(sorted(EDITABLE[k]))}")
-        if k in ("foil", "board"):
+        if k not in PLAIN:
             got, why = resolve_gear(k, v)
             if why and why.startswith("no ") and v:
                 new.add(k)
@@ -411,19 +461,19 @@ def check_set(fields, resolve_gear):
 
 def apply_sql(rider, changes, request):
     """One transaction setting, for each (ids, fields) in changes,
-    fields on rider's runs ids. The gear fields (foil, board) go through
-    the gear tables (dwp #99): each is resolved to a gear row and the run
-    links to it; the rest are dwlist columns. request is unused."""
+    fields on rider's runs ids. The gear fields (foil, board, tail, ...)
+    go through the gear tables (dwp #99): each is resolved to a gear row and
+    the run links to it; PLAIN ones are dwlist columns. request is unused."""
     parts = []
     for ids, fields in changes:
-        plain = {k: v for k, v in fields.items() if k not in ("foil", "board")}
+        plain = {k: v for k, v in fields.items() if k in PLAIN}
         if plain:
             parts.append(
                 f"update dwlist set {', '.join(f'{k} = {sql_str(v)}' for k, v in plain.items())} "
                 f"where rider = {sql_str(rider)} and id::varchar in "
                 f"({', '.join(sql_str(i) for i in ids)}); ")
         for kind, value in fields.items():
-            if kind in ("foil", "board"):
+            if kind not in PLAIN:
                 for dwid in ids:
                     parts.append(gear_sql(dwid, kind, value, rider))
     return f"use dwp; begin; {''.join(parts)}commit;"
@@ -512,7 +562,13 @@ def context(path, me, riders, beaches):
     from zoneinfo import ZoneInfo
     distinct = lambda col: ", ".join(r["v"] for r in sandboxed(
         path, f"select distinct {col} as v from runs where {col} is not null order by 1"))
+    ks = kinds(path)
+    gear = "".join(f" {name}s: {distinct(k) or 'none yet'}." for k, name in ks)
     return {"me": me, "riders": " and ".join(riders),
+            "columns": RUN_COLUMNS + "".join(f", {k} varchar" for k, _ in ks),
+            "gear": gear, "kinds_set": "".join(f", {k}" for k, _ in ks),
+            "tail_note": (" tail is the foil's tail (stabilizer, e.g. F4 125XS); a message"
+                          " about a tail sets tail, never foil." if any(k == "tail" for k, _ in ks) else ""),
             "today": f"{datetime.now(ZoneInfo('Pacific/Honolulu')):%A %Y-%m-%d}",
             "beaches": ", ".join(beaches), "foils": distinct("foil"), "boards": distinct("board"),
             "regions": distinct("region"), "islands": ", ".join(n for n, *_ in ISLANDS)}
