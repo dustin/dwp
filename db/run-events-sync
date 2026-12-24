@@ -309,7 +309,7 @@ def main():
           + (f"; {crews} crews" if crews is not None else "")
           + (f"; {n_edits} edits" if has_edits else "; edits left out: the database has no app_edits")
           + "; " + ", ".join(copied)
-          + (f"; left out until migrate-sync-all.sql: {', '.join(missing)}" if missing else ""))
+          + (f"; left out, the database lacks: {', '.join(missing)}" if missing else ""))
 
 
 if __name__ == "__main__":
