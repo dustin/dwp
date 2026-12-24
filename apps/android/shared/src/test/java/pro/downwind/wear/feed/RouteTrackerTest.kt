@@ -52,7 +52,7 @@ class RouteTrackerTest {
         assertEquals(RouteTracker.Cue.Off(Guidance.Side.LEFT), t.at(5.0, 260.0))
         assertNull(t.at(8.0, 260.0))
         assertEquals(RouteTracker.Cue.Off(Guidance.Side.LEFT), t.at(15.0, 260.0))
-        assertEquals(RouteTracker.Cue.Warn(Guidance.Side.LEFT), t.at(16.0, 150.0))
+        assertNull(t.at(16.0, 150.0)) // back inside, still near: headed right, no warning
         assertNull(t.at(17.0, 95.0)) // clear of the warning by less than 20 m: still near
         assertEquals(RouteTracker.Cue.Back, t.at(18.0, 50.0))
         assertEquals(18.0, t.backAt)

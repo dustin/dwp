@@ -29,7 +29,7 @@ final class RouteTrackerTests: XCTestCase {
         XCTAssertEqual(take(&t, 5, north: 260), .off(.left))
         XCTAssertNil(take(&t, 8, north: 260))
         XCTAssertEqual(take(&t, 15, north: 260), .off(.left))  // again after 10 s
-        XCTAssertEqual(take(&t, 16, north: 150), .warn(.left)) // back inside, still near
+        XCTAssertNil(take(&t, 16, north: 150))                 // back inside, still near: headed right, no warning
         // Just clear of the warning isn't enough to say back: 20 m more.
         XCTAssertNil(take(&t, 17, north: 95))
         XCTAssertEqual(take(&t, 18, north: 50), .back)

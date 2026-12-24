@@ -361,7 +361,11 @@ public struct RouteTracker: Sendable {
     private func stateCue() -> Cue? {
         guard route != nil, let g = guidance else { return nil }
         switch g.state {
-        case .near: return .warn(g.side)
+        case .near:
+            switch said?.cue {
+            case .off?, .returning?: return nil   // coming back in
+            default: return .warn(g.side)
+            }
         case .on: return .back
         case .off: return backIn.map { .returning($0) } ?? .off(g.side)
         }
@@ -421,8 +425,8 @@ public struct RouteTracker: Sendable {
             backAt = t
             return .back
         case (.off?, .near):
+            // Coming back in: already headed the right way, so no warning.
             offCueAt = nil
-            return .warn(g.side)
         default: break
         }
         return nil

@@ -307,7 +307,10 @@ class RouteTracker {
         if (route == null) return null
         val g = guidance ?: return null
         return when (g.state) {
-            Guidance.State.NEAR -> Cue.Warn(g.side)
+            Guidance.State.NEAR -> when (said?.second) {
+                is Cue.Off, is Cue.Returning -> null // coming back in
+                else -> Cue.Warn(g.side)
+            }
             Guidance.State.ON -> Cue.Back
             Guidance.State.OFF -> backIn?.let { Cue.Returning(it) } ?: Cue.Off(g.side)
         }
@@ -373,8 +376,8 @@ class RouteTracker {
             }
             g.state == Guidance.State.NEAR && (was == Guidance.State.ON || was == null) -> Cue.Warn(g.side)
             g.state == Guidance.State.NEAR && was == Guidance.State.OFF -> {
-                offCueAt = null
-                Cue.Warn(g.side)
+                offCueAt = null // coming back in: already headed the right way, so no warning
+                null
             }
             g.state == Guidance.State.ON && (was == Guidance.State.NEAR || was == Guidance.State.OFF) -> {
                 backAt = t
