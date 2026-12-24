@@ -144,6 +144,7 @@ data Session = Session
   , points      :: Map Timestamp Arrived
   , messages    :: Map Text Message
   , hints       :: Map Text Hint -- ^ an escort's, those within 'hintShown' (not logged)
+  , acked       :: Map Text Timestamp -- ^ hints this rider acknowledged, and when, within 'hintShown' (dwp #171; not logged)
   , alive       :: Maybe Alive -- ^ the latest word from the app with no new fix
   , downwind    :: Maybe Bool -- ^ what the app said the run is; Nothing: a downwind, as before
   , fills       :: Set Timestamp -- ^ the times of points a filler brought (dwp #149)
@@ -255,6 +256,7 @@ apply rider replay now b feed = case M.lookup b.session feed.sessions of
           , messages = M.union base.messages new
           , hints = M.filter (\h -> h.t >= later (negate hintShown) now)
               (M.union base.hints (M.fromList [(h.id, h) | h <- b.hints]))
+          , acked = M.filter (>= later (negate hintShown) now) (M.union base.acked (M.fromList [(a, now) | a <- b.acks]))
           , alive = newest alive' base.alive
           , downwind = if filling then base.downwind else b.downwind <|> base.downwind
           , fills = if filling then S.union base.fills (S.fromList (map (.t) added)) else base.fills
@@ -292,7 +294,7 @@ fresh rider replay b =
   Session
     { id = b.session, device = b.device, rider, spot = b.spot, started = b.started, last = Nothing, ended = Nothing
     , went = Nothing, replay, foil = Nothing, board = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
-    , escort = Nothing, points = M.empty, messages = M.empty, hints = M.empty, alive = Nothing, downwind = Nothing
+    , escort = Nothing, points = M.empty, messages = M.empty, hints = M.empty, acked = M.empty, alive = Nothing, downwind = Nothing
     , fills = S.empty, route = Nothing, strayed = False }
 
 -- | The conditions true of the state, found on each tick: a downwind run
@@ -318,7 +320,7 @@ markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
         { id = s.id, device = s.device, rider = s.rider, spot = s.spot, started = s.started, last = s.last
         , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board
         , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
-        , points = s.points, messages = s.messages, hints = s.hints, alive = s.alive, downwind = s.downwind
+        , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, alive = s.alive, downwind = s.downwind
         , fills = s.fills, route = s.route, strayed = s.strayed }
 
 -- | Forget sessions nobody has heard from for 'liveKeep'.
@@ -502,11 +504,17 @@ escorts after latestToo now feed =
       EscortRow
         { name = s.rider, session = s.id, label = s.escort >>= (.label), icon = maybe escortIcon (.icon) s.escort
         , for = maybe [] (.for) s.escort, last = s.last, points = if null pts && latestToo then maybeToList (lastPoint s) else pts
-        , hints = sortOn (.t) [h | h <- M.elems s.hints, h.t >= later (negate hintShown) now] }
+        , hints = sortOn (.t) [withSeen h | h <- M.elems s.hints, h.t >= later (negate hintShown) now] }
       where
         from = if after == Timestamp 0 then maybe after (later (negate escortTail)) s.last else after
         pts = [a.point | a <- M.elems s.points, a.point.t > from]
     riderText (Rider r) = r
+    -- who acknowledged each hint (dwp #171), from the riders' sessions
+    seenBy = M.fromListWith M.union
+      [(hid, M.singleton (riderText s.rider) at) | s <- M.elems feed.sessions, (hid, at) <- M.toList s.acked]
+    withSeen h = Hint
+      { id = h.id, t = h.t, kind = h.kind, text = h.text, to = h.to, lat = h.lat, lon = h.lon, extra = h.extra
+      , seen = M.findWithDefault M.empty h.id seenBy }
 
 lastPoint :: Session -> Maybe LivePoint
 lastPoint s = (.point) . snd <$> M.lookupMax s.points

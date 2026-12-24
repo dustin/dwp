@@ -528,7 +528,7 @@ replayBatch o = do
     , replay
     , LiveBatch
         { session, device = replayer, spot = field "spot" o >>= asText, started = Timestamp started, points
-        , messages = [], extras = noExtras {Live.destination = maybe Unsaid SetTo dest}, escort = Nothing, hints = []
+        , messages = [], extras = noExtras {Live.destination = maybe Unsaid SetTo dest}, escort = Nothing, hints = [], acks = []
         , ended = isTrue (field "ended" o), near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False } )
   where
     pointOf v = asList v >>= \case
