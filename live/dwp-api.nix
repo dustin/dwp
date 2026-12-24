@@ -3,14 +3,13 @@
 # uploads, exports and push registrations into a SQLite log, as a systemd
 # user service on aws1 behind haproxy at api.downwind.pro. Imported by
 # live/hm-module.nix. Also points live-wind at it for the counts in
-# live/watch/*.json, and backs the log up hourly with rclone. tokenFile is
-# what /backend needs (pitrick's sync, the bot's imports and !people, replays).
+# live/watch/*.json. tokenFile is what /backend needs (pitrick's sync and
+# backup, the bot's imports and !people, replays). The log's backup is
+# pitrick's: db/api-backup fetches GET /backend/snapshot (dwp #180).
 #
 #   services.dwp-api = {
 #     enable = true;
 #     backendListen = "0.0.0.0:8485";  # /backend for pitrick, over the tailnet
-#     rcloneConfig = config.my.secrets.rclone-config.extra.dwp-api-backup.path;
-#     backupDest = "s3-dwp-api-backup:backup.west.spy.net/dwp-api";  # private: never the public bucket
 #   };
 #
 # haproxy (system config): api.downwind.pro /public/ and /app/ ->
@@ -48,17 +47,6 @@ let
       exec python3 ${src}/dwp-live-replay --db ${lib.escapeShellArg db} \
         --api ${lib.escapeShellArg "http://${cfg.listen}"} \
         ${lib.optionalString (cfg.tokenFile != null) "--token-file ${lib.escapeShellArg cfg.tokenFile}"} "$@"
-    '';
-  };
-  backup = pkgs.writeShellApplication {
-    name = "dwp-api-backup";
-    runtimeInputs = [ pkgs.sqlite pkgs.rclone pkgs.coreutils ];
-    text = ''
-      tmp=$(mktemp -d)
-      trap 'rm -rf "$tmp"' EXIT
-      sqlite3 ${lib.escapeShellArg db} ".backup '$tmp/events.sqlite'"
-      rclone copyto "$tmp/events.sqlite" ${lib.escapeShellArg cfg.backupDest}/events.sqlite
-      rclone copyto "$tmp/events.sqlite" ${lib.escapeShellArg cfg.backupDest}/daily/"$(date +%F)".sqlite
     '';
   };
 in
@@ -113,16 +101,6 @@ in
       default = null;
       description = "Firebase service account key (JSON) for live run notifications on Android. Null: Android devices can still register, nothing is sent to them.";
     };
-    rcloneConfig = mkOption {
-      type = types.nullOr types.str;
-      default = null;
-      description = "An rclone config for backupDest (RCLONE_CONFIG).";
-    };
-    backupDest = mkOption {
-      type = types.nullOr types.str;
-      default = null;
-      description = "rclone destination for the hourly backup (latest plus one per day). Keep it private.";
-    };
   };
 
   config = lib.mkIf (cfg.enable && pkgs.stdenv.hostPlatform.isLinux) {
@@ -148,22 +126,5 @@ in
 
     # live-wind asks it for the run counts (GET /public/runs).
     services.dwp-live-wind.api = lib.mkDefault "http://${cfg.listen}";
-
-    systemd.user.services.dwp-api-backup = lib.mkIf (cfg.backupDest != null) {
-      Unit.Description = "Back up the dwp-api event log";
-      Service = {
-        Type = "oneshot";
-        ExecStart = lib.getExe backup;
-        Environment = lib.optionals (cfg.rcloneConfig != null) [ "RCLONE_CONFIG=${cfg.rcloneConfig}" ];
-      };
-    };
-    systemd.user.timers.dwp-api-backup = lib.mkIf (cfg.backupDest != null) {
-      Unit.Description = "Hourly dwp-api log backup";
-      Timer = {
-        OnCalendar = "hourly";
-        Persistent = true;
-      };
-      Install.WantedBy = [ "timers.target" ];
-    };
   };
 }

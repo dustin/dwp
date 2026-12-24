@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# dwp-api's log, backed up from here (dwp #180): fetch a snapshot of the
+# whole SQLite log from aws1's /backend listener (GET /backend/snapshot,
+# made with VACUUM INTO so it's consistent) and keep it with rclone as
+# latest plus one per HST day. Run by update-buoys every half hour.
+#
+#   DWP_API             dwp-api's /backend listener (tailnet)
+#   DWP_API_TOKEN_FILE  its bearer token
+#   DWP_API_BACKUP      rclone destination, e.g. s3:backup.west.spy.net/dwp-api
+#
+# The database's sync is not a backup (2026-12-24): this keeps the log
+# itself, everything dwp-api needs to carry on. While home is down nothing
+# is fetched, and aws1 keeps its log until the next run catches up.
+set -euo pipefail
+
+: "${DWP_API:?set DWP_API}" "${DWP_API_TOKEN_FILE:?set DWP_API_TOKEN_FILE}" "${DWP_API_BACKUP:?set DWP_API_BACKUP}"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+curl -fsS --max-time 300 -H "Authorization: Bearer $(cat "$DWP_API_TOKEN_FILE")" \
+    -o "$tmp/events.sqlite" "${DWP_API%/}/backend/snapshot"
+# Never put something that isn't an SQLite file over the last good copy.
+if [ "$(head -c 15 "$tmp/events.sqlite")" != "SQLite format 3" ]; then
+    echo "api-backup: the snapshot isn't an SQLite file" >&2
+    exit 1
+fi
+dest=${DWP_API_BACKUP%/}
+rclone copyto "$tmp/events.sqlite" "$dest/events.sqlite"
+rclone copyto "$tmp/events.sqlite" "$dest/daily/$(TZ=Pacific/Honolulu date +%F).sqlite"
+echo "api-backup: $(wc -c < "$tmp/events.sqlite") bytes to $dest"

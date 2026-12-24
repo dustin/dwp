@@ -27,6 +27,7 @@ import qualified Store.Live                 as Live
 import qualified Store.Push                 as Push
 import qualified Store.Records              as Records
 import           Store.Schema               (migrate)
+import qualified Store.Snapshot             as Snap
 import qualified Store.State                as State
 import qualified Store.Uploads              as Uploads
 
@@ -67,6 +68,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
       <*> pure limit
   DumpTable name after limit -> writing db \c -> Dump.dumpTable c name after limit
   AddRecords rs now -> writing db \c -> Records.addRecords c rs (timestamp now)
+  Snapshot -> reading db Snap.snapshot
   ListPeople since now -> writing db \c -> do
     Events.expire c now
     Events.devices c (hstIso <$> since)

@@ -8,6 +8,7 @@ import           API.Units              (Timestamp (..), later, timestamp)
 import           Control.Concurrent.STM (readTVarIO)
 import           Data.Aeson             (Value (..), encode, object, (.=))
 import           Data.IORef             (readIORef, writeIORef)
+import qualified Data.ByteString.Lazy   as LBS
 import qualified Data.Map.Strict        as M
 import qualified Data.Set               as S
 import           Data.Text              (Text)
@@ -16,6 +17,8 @@ import           Data.Time.Clock.POSIX  (utcTimeToPOSIXSeconds)
 import           FX.Live                (FeedHandle (..))
 import           FX.Store               (loadFeed)
 import           Live.Effects           (tick)
+import           Network.HTTP.Types     (statusCode)
+import           Network.Wai.Test       (simpleBody, simpleStatus)
 import           Live.Feed              (Arrived (..), Feed (..), Session (..),
                                          active)
 import           Spec.World
@@ -89,6 +92,13 @@ spec = do
     (at ["new"] . jsonBody <$> post) `shouldReturn` Just (Number 0)
     page <- jsonBody <$> getAuth w "/backend/table/records"
     (at ["rows", "0", "kind"] page, at ["rows", "1"] page) `shouldBe` (Just (String "rating"), Nothing)
+
+  it "hands its backup the whole log as an SQLite file" do
+    w <- newWorld
+    _ <- live w secretA "s1-00000000" [-30] []
+    r <- getAuth w "/backend/snapshot"
+    (statusCode (simpleStatus r), LBS.take 16 (simpleBody r)) `shouldBe` (200, "SQLite format 3\0")
+    (statusCode . simpleStatus <$> get w "/backend/snapshot") `shouldReturn` 401
 
   it "forgets what's older than it keeps, in the feed and the log" do
     w <- newWorld

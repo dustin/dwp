@@ -71,6 +71,7 @@ library
       Store.Live
       Store.Push
       Store.Records
+      Store.Snapshot
       Store.Schema
       Store.SQLite
       Store.State
@@ -115,6 +116,7 @@ library
     , crypton-x509
     , crypton-x509-store
     , direct-sqlite >=2.3
+    , directory
     , effectful-core >=2.5
     , effectful-th
     , http-types

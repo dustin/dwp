@@ -136,6 +136,7 @@ routes token =
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/table/:name", bearer token >> tableGet)
   , (POST, "/backend/records", bearer token >> recordsPost)
+  , (GET, "/backend/snapshot", bearer token >> snapshotGet)
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
   , (GET, "/backend/devices", bearer token >> devicesGet)
   , (POST, "/backend/uploads/retry", bearer token >> retryPost)
@@ -499,6 +500,15 @@ recordsPost = do
       stamp <- field "stamp" o >>= asText
       b <- field "body" o
       if kind `elem` ["rating", "alerts", "swell"] then Just (kind, stamp, b) else Nothing
+
+-- | The whole log as one SQLite file, for its backup (dwp #180,
+-- "Store.Snapshot").
+snapshotGet :: Api es => Action es ()
+snapshotGet = do
+  bytes <- lift snapshot
+  status status200
+  setHeader "Content-Type" "application/vnd.sqlite3"
+  raw (LBS.fromStrict bytes)
 
 gpxGet :: Api es => Action es ()
 gpxGet = do

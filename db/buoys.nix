@@ -37,6 +37,17 @@ in
       default = null;
       description = "DWP_API_TOKEN_FILE: dwp-api's bearer token, which /backend needs. Null skips the sync.";
     };
+    apiBackup = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      example = "s3:backup.west.spy.net/dwp-api";
+      description = "DWP_API_BACKUP: rclone destination for dwp-api's log (./api-backup, latest plus one per day). Keep it private. Null skips it.";
+    };
+    rcloneConfig = mkOption {
+      type = types.nullOr types.str;
+      default = null;
+      description = "RCLONE_CONFIG: a config with apiBackup's remote (null for rclone's default).";
+    };
     onCalendar = mkOption {
       type = types.str;
       default = "*-*-* *:10,40:00";
@@ -51,7 +62,9 @@ in
         Type = "oneshot";
         ExecStart = lib.getExe' cfg.package "dwp-update-buoys";
         Environment = [ "DWP_DB=${cfg.db}" ] ++ lib.optional (cfg.api != null) "DWP_API=${cfg.api}"
-          ++ lib.optional (cfg.apiTokenFile != null) "DWP_API_TOKEN_FILE=${cfg.apiTokenFile}";
+          ++ lib.optional (cfg.apiTokenFile != null) "DWP_API_TOKEN_FILE=${cfg.apiTokenFile}"
+          ++ lib.optional (cfg.apiBackup != null) "DWP_API_BACKUP=${cfg.apiBackup}"
+          ++ lib.optional (cfg.rcloneConfig != null) "RCLONE_CONFIG=${cfg.rcloneConfig}";
         TimeoutStartSec = "25min";
       };
     };

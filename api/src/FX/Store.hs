@@ -31,6 +31,7 @@ module FX.Store
   , sync
   , dumpTable
   , addRecords
+  , snapshot
   , listPeople
   , uploadGpx
   , retryUploads
@@ -128,6 +129,8 @@ data Store :: Effect where
   DumpTable :: Text -> [Value] -> Int -> Store m (Check [Value])
   -- | Records from the conditions services, (kind, stamp, body): how many were new.
   AddRecords :: [(Text, Text, Value)] -> UTCTime -> Store m Int
+  -- | The whole log as one SQLite file, for its backup ("Store.Snapshot").
+  Snapshot :: Store m ByteString
   -- | Devices heard from or changed since a time (everyone for Nothing).
   ListPeople :: Maybe UTCTime -> UTCTime -> Store m [DeviceRow]
   UploadGpx :: Text -> Store m (Maybe ByteString)

@@ -25,7 +25,7 @@ stdenvNoCC.mkDerivation {
       ./beach_land.py ./nearest_land.py ./coastline.parquet ./route_geom.py
       ./replicate ./failover ./schema.sql
       ./export-lists.sql
-      ./update-buoys ./swell/collect ./swell/update.sql ./swell/stdmet.sql ./swell/recent-export.sql
+      ./update-buoys ./api-backup ./swell/collect ./swell/update.sql ./swell/stdmet.sql ./swell/recent-export.sql
       ./cams/cams.py
     ];
   };

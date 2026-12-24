@@ -52,6 +52,8 @@ step ./forecast-ingest
 step ./wind-ingest
 # The apps' run events from dwp-api, when this host has the sync token.
 if [ -n "${DWP_API:-}" ] && [ -n "${DWP_API_TOKEN_FILE:-}" ]; then step ./run-events-sync; fi
+# And a backup of dwp-api's whole log, where this host has somewhere to keep it.
+if [ -n "${DWP_API:-}" ] && [ -n "${DWP_API_TOKEN_FILE:-}" ] && [ -n "${DWP_API_BACKUP:-}" ]; then step ./api-backup; fi
 ./publish  # through publishd, wherever that runs
 
 if [ -n "$failed" ]; then
