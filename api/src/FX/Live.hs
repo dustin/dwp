@@ -90,14 +90,16 @@ runLiveSTM h = interpret \_ -> liftIO . \case
       ((readTVar h.feed >>= \f -> check (f.seq /= n)) `orElse` (readTVar timeout >>= check))
       (.seq) <$> readTVar h.feed
   SetRiders rs -> atomically (modifyTVar' h.feed \f -> f {riders = rs})
-  EndLive escorts who now -> changing (endRider escorts who now)
-  BanLive who (Just till) now -> changing (ban who till now)
+  EndLive onlyEscorts who now -> changeFeed h (endRider onlyEscorts who now)
+  BanLive who (Just till) now -> changeFeed h (ban who till now)
   BanLive who Nothing _ -> atomically ([] <$ modifyTVar' h.feed (unban who))
   BansNow now -> M.filter (> now) . (.bans) <$> readTVarIO h.feed
-  where
-    -- a change to the feed, its edges queued for the observers
-    changing step = atomically do
-      (sids, es, f') <- step <$> readTVar h.feed
-      writeTVar h.feed f'
-      mapM_ (writeTQueue h.edges) es
-      pure sids
+
+-- | A change to the feed in one transaction, its edges queued for the
+-- observers: the sessions it names.
+changeFeed :: FeedHandle -> (Feed -> ([Text], [Edge], Feed)) -> IO [Text]
+changeFeed h step = atomically do
+  (sids, es, f') <- step <$> readTVar h.feed
+  writeTVar h.feed f'
+  mapM_ (writeTQueue h.edges) es
+  pure sids

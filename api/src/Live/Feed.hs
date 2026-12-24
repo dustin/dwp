@@ -385,9 +385,9 @@ endedAt now s =
 -- so the app stops sending. The app keeps recording: a run is never lost.
 -- The sessions ended.
 endRider :: Maybe Bool -> Rider -> Timestamp -> Feed -> ([Text], [Edge], Feed)
-endRider escorts who now feed = (sids, es, f {stopped = S.union f.stopped (S.fromList sids)})
+endRider onlyEscorts who now feed = (sids, es, f {stopped = S.union f.stopped (S.fromList sids)})
   where
-    sids = [s.id | s <- M.elems feed.sessions, s.rider == who, isNothing s.ended, maybe True (== isJust s.escort) escorts]
+    sids = [s.id | s <- M.elems feed.sessions, s.rider == who, isNothing s.ended, maybe True (== isJust s.escort) onlyEscorts]
     (es, f) = endAll now sids feed
 
 -- | No live sharing from a rider (or guest) until a time: their open

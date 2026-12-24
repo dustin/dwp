@@ -19,6 +19,7 @@ SYNC_PAGE = {"events", "devices", "workout_health", "edits", "crews", "crew_memb
 EXCEPTIONS = {
     "mqtt_outbox": "a queue: messages held until the broker acks them",
     "synced": "the sync's own bookkeeping: how far the database has each table",
+    "live_bans": "moderation state that lasts hours at most (!ban): who can't share live until when; no rider data",
 }
 
 
