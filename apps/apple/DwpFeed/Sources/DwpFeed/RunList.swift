@@ -49,7 +49,11 @@ public struct RunSummary: Codable, Sendable, Equatable, Identifiable {
     public var windDir: Double?
     public var effort: Double?
     public var activeKcal: Double?
+    /// Worked out on this phone from a run the server hasn't imported yet
+    /// (LocalRun, dwp #176): id is the upload's. Optional so cached rows decode.
+    public var local: Bool? = nil
 
+    public var isLocal: Bool { local == true }
     public var end: Date { start.addingTimeInterval(durationSec) }
     public var onFoilFraction: Double? {
         distanceOnFoil.flatMap { distanceKm > 0 ? $0 / (1000 * distanceKm) : nil }

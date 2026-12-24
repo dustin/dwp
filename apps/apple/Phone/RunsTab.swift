@@ -89,6 +89,9 @@ final class RiderRuns: ObservableObject {
 struct RunsTab: View {
     @EnvironmentObject var account: Runs
     @ObservedObject private var store = RiderRuns.shared
+    /// The phone's own runs, before the server has them (dwp #176).
+    @ObservedObject private var local = LocalRuns.shared
+    @ObservedObject private var uploads = Uploads.shared
     let record: RecordButton
     @State private var filter = RunFilter()
     @State private var picking: RunFacet?
@@ -107,12 +110,16 @@ struct RunsTab: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { record } }
             .navigationDestination(for: String.self) { RunPageView(id: $0) }
+            .navigationDestination(for: LocalRunLink.self) { UploadDetail(id: $0.upload).environmentObject(uploads) }
         }
     }
 
+    private var all: [RunSummary] { LocalRun.merged(uploads.log, server: store.runs, computed: local.runs) }
+
     @ViewBuilder
     private func list(_ rider: String) -> some View {
-        let shown = filter.apply(store.runs)
+        let all = self.all
+        let shown = filter.apply(all)
         List {
             Section {
                 chips
@@ -128,7 +135,11 @@ struct RunsTab: View {
             ForEach(RunList.byMonth(shown)) { group in
                 Section(group.month) {
                     ForEach(group.runs) { r in
-                        NavigationLink(value: r.id) { RunRow(run: r, best: store.bests.contains(r.id)) }
+                        if r.isLocal {
+                            NavigationLink(value: LocalRunLink(upload: r.id)) { RunRow(run: r) }
+                        } else {
+                            NavigationLink(value: r.id) { RunRow(run: r, best: store.bests.contains(r.id)) }
+                        }
                     }
                 }
             }
@@ -138,20 +149,20 @@ struct RunsTab: View {
         .textInputAutocapitalization(.never)
         .refreshable { await Task { await store.refresh() }.value }
         .overlay {
-            if store.runs.isEmpty && store.fetched == nil && store.refreshing {
+            if all.isEmpty && store.fetched == nil && store.refreshing {
                 ProgressView()
-            } else if shown.isEmpty && !store.runs.isEmpty {
+            } else if shown.isEmpty && !all.isEmpty {
                 ContentUnavailableView.search
             }
         }
         .sheet(item: $picking) { f in
-            FacetPicker(facet: f, options: filter.options(f, in: store.runs), picked: filter.picks[f]) { v in
+            FacetPicker(facet: f, options: filter.options(f, in: all), picked: filter.picks[f]) { v in
                 filter.picks[f] = v
                 picking = nil
             }
             .presentationDetents([.medium, .large])
         }
-        .onAppear { store.load(rider: rider) }
+        .onAppear { store.load(rider: rider); local.start() }
     }
 
     /// Year, Region, Beach, Foil, Board: tap to pick, a picked one shows its value and clears with ✕.
@@ -179,7 +190,7 @@ struct RunsTab: View {
     private func totals(_ shown: [RunSummary]) -> some View {
         let t = RunTotals(shown)
         return HStack {
-            Text("\(t.runs) of \(store.runs.count) runs · \(String(format: "%.0f km", t.km)) · \(RunText.duration(t.seconds))")
+            Text("\(t.runs) of \(all.count) runs · \(String(format: "%.0f km", t.km)) · \(RunText.duration(t.seconds))")
                 .monospacedDigit()
             Spacer()
             Button("Clear all") { filter = RunFilter() }.buttonStyle(.borderless)
@@ -242,6 +253,9 @@ private struct FacetPicker: View {
     }
 }
 
+/// A run on this phone that downwind.pro doesn't have yet: its upload's page.
+struct LocalRunLink: Hashable { let upload: String }
+
 struct RunRow: View {
     let run: RunSummary
     var best = false
@@ -254,6 +268,9 @@ struct RunRow: View {
                 Text([RunText.day(run.start), RunText.clock(run.start), run.foil ?? run.board]
                         .compactMap { $0 }.joined(separator: " · "))
                     .font(.footnote).foregroundStyle(.secondary)
+                if run.isLocal {
+                    Text("On this phone, not on downwind.pro yet").font(.footnote).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {

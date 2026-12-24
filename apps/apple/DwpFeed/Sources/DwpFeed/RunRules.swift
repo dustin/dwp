@@ -18,6 +18,15 @@ public struct RunRules: Sendable {
     public var coast: [[[Double]]]
     public let land: NearestLand
 
+    public init(version: Int, beaches: [String: (name: String, region: String?)], edges: ImportStats.Beaches, coast: [[[Double]]]) {
+        self.version = version; self.beaches = beaches; self.edges = edges; self.coast = coast
+        land = NearestLand(coast)
+    }
+
+    /// Before the file has ever arrived: no beaches, no coastline. A run
+    /// computed with it is computed again once the file is here.
+    public static let empty = RunRules(version: 0, beaches: [:], edges: ImportStats.Beaches(edges: [], lines: []), coast: [])
+
     public init(json data: Data) throws {
         guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw CocoaError(.coderReadCorrupt)

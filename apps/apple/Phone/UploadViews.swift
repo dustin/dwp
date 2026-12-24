@@ -365,6 +365,8 @@ struct UploadDetail: View {
     @State private var editActivity: RunSummary?
     @ObservedObject private var runs = RiderRuns.shared
     @ObservedObject private var runEdits = RunEdits.shared
+    /// Its stats worked out on this phone until downwind.pro has the run (dwp #176).
+    @ObservedObject private var localRuns = LocalRuns.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -398,6 +400,9 @@ struct UploadDetail: View {
                         } else {
                             Text(UploadText.state(u))
                         }
+                    }
+                    if u.state != .done, let r = localRuns.runs[u.id] {
+                        LocalStatsSection(run: r)
                     }
                     if u.state != .backup {
                         Section("Equipment") {
@@ -433,6 +438,7 @@ struct UploadDetail: View {
                         }
                     }
                 }
+                .onAppear { localRuns.start() }
                 .navigationTitle("Upload run")
                 .navigationBarTitleDisplayMode(.inline)
                 .sheet(isPresented: $editGear) {
@@ -444,6 +450,30 @@ struct UploadDetail: View {
             } else {
                 Text("That upload is gone.")
             }
+        }
+    }
+}
+
+/// A run's stats from its GPX on this phone; wind, swell and tides come once it's on downwind.pro.
+struct LocalStatsSection: View {
+    let run: RunSummary
+
+    var body: some View {
+        Section {
+            LabeledContent("Where", value: run.startBeach == run.endBeach ? run.startBeach : "\(run.startBeach) → \(run.endBeach)")
+            LabeledContent("Distance", value: String(format: "%.2f km", run.distanceKm))
+            LabeledContent("Time", value: RunText.duration(run.durationSec))
+            if let v = run.maxSpeedKmh { LabeledContent("Top speed", value: RunText.speed(v)) }
+            if let v = run.bestKmKmh { LabeledContent("Best km", value: RunText.pace(kmh: v)) }
+            if let v = run.courseSec { LabeledContent("Course", value: RunText.duration(v)) }
+            if let v = run.distanceOnFoil { LabeledContent("On foil", value: String(format: "%.2f km", v / 1000)) }
+            if let v = run.paddleUps { LabeledContent("Paddle-ups", value: "\(v)") }
+            if let v = run.avgFoilingHr { LabeledContent("Foiling HR", value: String(format: "%.0f bpm", v)) }
+            if let v = run.maxDistanceFromLand { LabeledContent("From land", value: String(format: "%.1f km", v / 1000)) }
+        } header: {
+            Text("Stats")
+        } footer: {
+            Text("Worked out on this phone. Wind, swell and tides come once it's on downwind.pro.")
         }
     }
 }

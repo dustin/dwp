@@ -43,6 +43,8 @@ public struct SiteFiles: Sendable {
         public static let activities = "activities.csv"
         /// Every beach's start and finish lines (dwp #138).
         public static let beachLines = "beach-lines.json"
+        /// What the apps compute a run's stats with (dwp #176): beaches, timing lines, coastline.
+        public static let runRules = "run-rules.json"
         public static func list(_ rider: String, _ name: String) -> String { "rider=\(rider)/\(name)" }
         public static func runs(_ rider: String) -> String { list(rider, "runs.csv") }
         public static func together(_ rider: String) -> String { list(rider, "together.csv") }
