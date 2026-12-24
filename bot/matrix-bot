@@ -1986,6 +1986,9 @@ class Bot:
                                                   f"<pre><code>{escape(sql)}</code></pre></details>")
         if pid:  # the SQL shown is the SQL run
             self.asks[pid] = {"room": room, "rider": rider, "n": n, "sql": sql, "at": time.time()}
+        else:
+            self.mx.notice(room, f"🤔 I couldn't post that change ({n} runs, {len(sql)} characters "
+                                 "of SQL); try fewer runs at a time.", reply_to=eid)
 
     def approve_delete(self, room, ev):
         """Delete the run a !delete question asks about when its rider or a

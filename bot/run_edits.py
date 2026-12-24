@@ -72,6 +72,25 @@ def gear_sql(dwid, kind, value, rider):
     return sql
 
 
+def gear_sql_runs(dwids, kind, value, rider):
+    """gear_sql for many runs at once: three statements whatever the
+    number of runs (one per run made !ask's change previews too big for
+    Matrix). Each only touches those of dwids that are rider's runs."""
+    k, r = sql_str(kind), sql_str(rider)
+    mine = (f"(select id from dwlist where rider = {r} and id::varchar in "
+            f"({', '.join(sql_str(d) for d in dwids)}))")
+    sql = (f"delete from run_gear where dwid in {mine} and gear_id in "
+           f"(select id from gear where kind = {k}); ")
+    if value:
+        v = sql_str(value)
+        sql += (f"insert into gear select gen_random_uuid(), {r}, {k}, {v}, false "
+                f"where exists {mine} and not exists (select 1 from gear where rider = {r} "
+                f'and kind = {k} and "name" = {v}); ')
+        sql += (f"insert into run_gear select m.id, g.id from {mine} m, gear g "
+                f'where g.rider = {r} and g.kind = {k} and g."name" = {v}; ')
+    return sql
+
+
 def set_gear(mx, room, event_id, rider, kind, name, dwid=None):
     """Record gear (kind) name on run dwid, else the rider's latest run,
     then re-export. The gear lives in the gear table (dwp #99): a piece with

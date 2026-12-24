@@ -24,7 +24,7 @@ import re
 import subprocess
 import urllib.request
 
-from run_edits import gear_sql
+from run_edits import gear_sql_runs
 
 # What the model sees of a run: table runs. Dates and times are Hawaii local.
 RUN_COLUMNS = """\
@@ -498,8 +498,7 @@ def apply_sql(rider, changes, request):
                 f"({', '.join(sql_str(i) for i in ids)}); ")
         for kind, value in fields.items():
             if kind not in PLAIN:
-                for dwid in ids:
-                    parts.append(gear_sql(dwid, kind, value, rider))
+                parts.append(gear_sql_runs(ids, kind, value, rider))
     return f"use dwp; begin; {''.join(parts)}commit;"
 
 
