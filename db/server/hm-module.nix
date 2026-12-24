@@ -222,26 +222,49 @@ let
                    "--every" (toString cfg.replicate.every) ]
     ++ lib.optionals (cfg.replicate.ok != null) [ "--ok" cfg.replicate.ok ];
 
+  # How maintenance restarts the server (systemd user unit, launchd agent).
+  restartServer = if pkgs.stdenv.hostPlatform.isDarwin
+    then ''launchctl kickstart -k "gui/$(id -u)/pro.downwind.db"''
+    else "systemctl --user restart dwp-db.service";
+
   maintenance = pkgs.writeShellApplication {
     name = "dwp-db-maintenance";
     runtimeInputs = [ duckdb pkgs.coreutils pkgs.gnugrep ];
     text = ''
       cd "''${DWP_DB:-${cfg.client}}"
-      # A plain CHECKPOINT refuses while another client (buoys, bot,
-      # imports) holds a write transaction. FORCE CHECKPOINT would wait,
-      # but it blocks every new transaction on the server meanwhile, so
-      # retry the plain one for a while and fail loudly if it never fits.
-      for try in $(seq 1 10); do
+      # A plain CHECKPOINT refuses while another client holds a write
+      # transaction. FORCE CHECKPOINT would wait, but it blocks every new
+      # transaction on the server meanwhile, so retry the plain one a few
+      # times. A writer still there after 5 minutes is a stuck session
+      # (2026-12-23: a client gone mid-transaction left its Quack session
+      # holding one until the server restarted), so restart the server
+      # and try once more; fail if that doesn't fit either.
+      checkpoint() {
         if out=$(duckdb -bail --init quack-init.sql < ${./maintenance.sql} 2>&1); then
           echo "$out"
-          exit 0
+          return 0
         fi
         echo "$out"
         grep -q 'other write transactions active' <<< "$out" || exit 1
+        return 1
+      }
+      for try in $(seq 1 5); do
+        checkpoint && exit 0
         echo "try $try: writer active, retrying in 60s"
         sleep 60
       done
-      echo "gave up: a writer was active for 10 minutes"
+      checkpoint && exit 0
+      echo "dwp-db-maintenance: a write transaction was open for 5 minutes; restarting dwp-db" >&2
+      ${restartServer}
+      for _ in $(seq 24); do
+        duckdb -bail --init quack-init.sql -c 'select 1' >/dev/null 2>&1 && break
+        sleep 5
+      done
+      if checkpoint; then
+        echo "dwp-db-maintenance: checkpointed after restarting dwp-db" >&2
+        exit 0
+      fi
+      echo "dwp-db-maintenance: still a writer after restarting dwp-db" >&2
       exit 1
     '';
   };
