@@ -757,18 +757,40 @@ def app_gear_edit(msg, say):
     if not query(f"select 1 from gear_kinds where kind = {sql_str(kind)}"):
         say(f"🌐 {rider} asked to change a {kind}, which isn't a gear kind; left alone.")
         return
+    sql, did, why = gear_edit_sql(rider, kind, name, to, retired, acts)
+    if why:
+        say(f"🌐 {rider}'s {kind} {name}: {why}; left alone.")
+        return
+    if not sql:
+        return
+    ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
+                   f"use dwp; begin; {''.join(sql)} commit;"], cwd=DWP_DB_DIR)
+    if ok:
+        try:
+            dwp_publish.run()
+        except dwp_publish.PublishError as e:
+            ok, out = False, str(e)
+    if not ok:
+        say(f"❌ {rider}'s {kind} change from the app failed:\n{tail(out)}")
+        return
+    say(f"📱 {rider} {'; '.join(did)} ({kind}).")
+
+
+def gear_edit_sql(rider, kind, name, to, retired, acts):
+    """(sql statements, what they do, why not) for the rider's gear of kind
+    named name (case aside): made if there's none, renamed to `to`, retired
+    or not, and for activities acts ([] for everything), each only where not
+    None. why is set, and nothing done, when it can't be."""
     if acts is not None:
         known = {r["slug"] for r in query("select slug from activities")}
         unknown = [a for a in acts if a not in known]
         if unknown:
-            say(f"🌐 {rider}'s {kind} {name}: no activity {', '.join(unknown)}; left alone.")
-            return
+            return [], [], f"no activity {', '.join(unknown)}"
     own = query(f'select id::varchar as id, "name", coalesce(retired, false) as retired from gear '
                 f'where rider = {sql_str(rider)} and kind = {sql_str(kind)}')
     hit = next((r for r in own if r["name"].lower() == name.lower()), None)
     if to is not None and to.lower() != name.lower() and any(r["name"].lower() == to.lower() for r in own):
-        say(f"🌐 {rider} asked to rename their {kind} {name} to {to}, which they already have; left alone.")
-        return
+        return [], [], f"they already have a {kind} called {to}"
     gid = hit["id"] if hit else str(uuid.uuid4())
     sql, did = [], []
     if not hit:
@@ -790,16 +812,4 @@ def app_gear_edit(msg, say):
             sql.append(f"delete from gear_activities where gear_id = '{gid}';"
                        + "".join(f"insert into gear_activities values ('{gid}', {sql_str(a)});" for a in want))
             did.append(f"{to or name} is for {', '.join(want) if want else 'everything'}")
-    if not sql:
-        return
-    ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
-                   f"use dwp; begin; {''.join(sql)} commit;"], cwd=DWP_DB_DIR)
-    if ok:
-        try:
-            dwp_publish.run()
-        except dwp_publish.PublishError as e:
-            ok, out = False, str(e)
-    if not ok:
-        say(f"❌ {rider}'s {kind} change from the app failed:\n{tail(out)}")
-        return
-    say(f"📱 {rider} {'; '.join(did)} ({kind}).")
+    return sql, did, None

@@ -1,0 +1,152 @@
+"""Queued from/to edits (dwp #175, edits.py) against the scratch database
+test_run_edits.py makes from db/schema.sql. Needs the duckdb CLI.
+
+    cd bot && python3 -m unittest test_edits.py
+"""
+
+import os
+import shutil
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import edits  # noqa: E402
+import dwp_publish  # noqa: E402
+from test_run_edits import AUTO_TRIM, GATOR, RUN, T0, EditTest  # noqa: E402
+
+OTHER = "00000000-0000-0000-0000-000000000002"
+
+
+@unittest.skipUnless(shutil.which("duckdb"), "no duckdb CLI")
+class SettleTest(EditTest):
+    def setUp(self):
+        super().setUp()
+        # 30 points 10 s apart, 3 on land at the start; speeds with a spike at T0+150
+        pts = ",".join(
+            f"(to_timestamp({T0 + 10 * i}), {T0 + 10 * i}, {60 if i == 15 else 20}, "
+            f"{20.9 + (0 if i < 3 else 0.01)}, -156.4, 20.9, -156.4, '{RUN}')" for i in range(30))
+        self.sql(f"insert into dws (ts, tsi, speed, lat, lon, nearest_land_lat, nearest_land_lon, dwid) values {pts};"
+                 f"insert into dwlist (id, rider, activity, downwind, max_speed_kmh) "
+                 f"values ('{RUN}', 'dustin', 'sup_foil', true, 60);"
+                 f"insert into run_gear values ('{RUN}', '{GATOR}');")
+
+        def stats(dwids, auto_trim):
+            ids = ", ".join(f"('{d}'::uuid)" for d in dwids)
+            return (f"create or replace temp table restat as select * from (values {ids}) v(dwid);\n"
+                    + (AUTO_TRIM if auto_trim else ""))
+        self.patches.append(p := mock.patch.object(dwp_publish, "run_stats_sql", stats))
+        p.start()
+
+    def edit(self, field, frm, to, rider="dustin", run=RUN):
+        return edits.settle({"id": "e1", "rider": rider, "run": run, "field": field, "from": frm, "to": to})
+
+    def row(self):
+        return self.query(f"select activity, downwind, max_speed_kmh as top from dwlist where id = '{RUN}'")[0]
+
+    def test_a_value_from_to(self):
+        self.assertEqual(self.edit("activity", "sup_foil", "wing"), {"state": "applied"})
+        self.assertEqual(self.row()["activity"], "wing")
+        # the same edit again, or another device asking the same: nothing to do
+        self.assertEqual(self.edit("activity", "sup_foil", "Wing"), {"state": "same"})
+        # one made before the change landed, to something else: a conflict, left alone
+        self.assertEqual(self.edit("activity", "sup_foil", "prone"), {"state": "conflict", "current": "wing"})
+        self.assertEqual(self.row()["activity"], "wing")
+        self.assertEqual(self.edit("activity", "wing", "skydiving")["state"], "refused")
+        self.assertEqual(self.edit("downwind", True, False), {"state": "applied"})
+        self.assertFalse(self.row()["downwind"])
+        self.assertEqual(self.edit("downwind", True, "no")["state"], "conflict")
+        self.assertEqual(self.edit("downwind", False, "no")["state"], "refused")
+
+    def test_only_the_riders_own_run(self):
+        out = self.edit("activity", "sup_foil", "wing", rider="walter")
+        self.assertEqual(out["state"], "refused")
+        self.assertEqual(self.row()["activity"], "sup_foil")
+        self.assertEqual(self.edit("activity", "sup_foil", "wing", run="x'; drop table dws; --")["state"], "refused")
+        self.assertEqual(self.edit("nope", None, 1)["state"], "refused")
+
+    def test_gear_on_a_run(self):
+        self.assertEqual(self.edit("gear:board", "kalama gator 105l", None), {"state": "applied"})
+        self.assertEqual(self.edit("gear:board", None, "KALAMA GATOR 105L"), {"state": "applied"})
+        # their own Gator, as they wrote it, not a second one
+        self.assertEqual(self.query("select count(*) as n from gear where rider = 'dustin'")[0]["n"], 1)
+        self.assertEqual(self.edit("gear:foil", None, "Axis Spitfire 1180"), {"state": "applied"})
+        self.assertEqual(self.edit("gear:foil", None, "Axis Spitfire 1180"), {"state": "same"})
+        self.assertEqual(self.edit("gear:foil", None, "Orca 685"), {"state": "conflict", "current": "Axis Spitfire 1180"})
+        self.assertEqual(self.edit("gear:hat", None, "straw")["state"], "refused")
+
+    def test_trim(self):
+        none = {"start": None, "end": None}
+        self.assertEqual(self.edit("trim", None, {"start": T0 + 20, "end": None}), {"state": "applied"})
+        self.assertEqual(self.edit("trim", none, {"start": T0 + 20, "end": None}), {"state": "same"})
+        self.assertEqual(self.edit("trim", none, {"start": T0 + 40, "end": None}),
+                         {"state": "conflict", "current": {"start": T0 + 20, "end": None}})
+        self.assertEqual(self.edit("trim", {"start": T0 + 20, "end": None}, None), {"state": "applied"})
+        # undone: a row that trims nothing, so auto trim leaves it alone
+        self.assertEqual(self.query(f"select start_ts, end_ts from run_trims where dwid = '{RUN}'"),
+                         [{"start_ts": None, "end_ts": None}])
+        self.assertEqual(self.edit("trim", None, "auto"), {"state": "applied"})
+        self.assertEqual(self.query(f"select epoch(start_ts) - {T0} as s from run_trims where dwid = '{RUN}'"), [{"s": 30}])
+        self.assertEqual(self.edit("trim", {"start": T0 + 30, "end": None}, "auto"), {"state": "same"})
+        self.assertEqual(self.edit("trim", None, {"start": T0, "end": T0 + 30})["state"], "refused")
+
+    def test_glitch(self):
+        self.sql(f"insert into dwlist (id, rider) values ('{OTHER}', 'dustin');")
+        self.assertEqual(self.edit(f"glitch:{T0 + 150}", False, True), {"state": "applied"})
+        self.assertEqual(self.row()["top"], 20)
+        self.assertEqual(self.edit(f"glitch:{T0 + 150}", False, True), {"state": "same"})
+        # put back, then a late drop of it from another device: no longer what it saw
+        self.assertEqual(self.edit(f"glitch:{T0 + 150}", True, False), {"state": "applied"})
+        self.assertEqual(self.row()["top"], 60)
+        self.assertEqual(self.edit(f"glitch:{T0 + 150}", True, False), {"state": "same"})
+        self.assertEqual(self.edit(f"glitch:{T0 + 151.5}", False, True)["state"], "refused")
+
+    def test_split_and_join(self):
+        to = {"at": T0 + 150, "run": OTHER}
+        self.assertEqual(self.edit("split", None, to), {"state": "applied"})
+        n = lambda d: self.query(f"select count(*) as n from dws where dwid = '{d}'")[0]["n"]  # noqa: E731
+        self.assertEqual((n(RUN), n(OTHER)), (15, 15))
+        # sent again: already split, not split twice
+        self.assertEqual(self.edit("split", None, to), {"state": "same"})
+        self.assertEqual(self.edit("join", {"with": "00000000-0000-0000-0000-0000000000ff"}, None),
+                         {"state": "conflict", "current": {"with": OTHER}})
+        self.assertEqual(self.edit("join", {"with": OTHER}, None), {"state": "applied"})
+        self.assertEqual(n(RUN), 30)
+        self.assertEqual(self.edit("join", {"with": OTHER}, None), {"state": "same"})
+        self.assertEqual(self.edit("split", None, {"at": T0 + 10, "run": OTHER})["state"], "refused")
+
+    def test_gear_item(self):
+        def item(frm, to):
+            return edits.settle({"id": "e", "rider": "dustin", "run": None, "field": "gear-item:board", "from": frm, "to": to})
+        gator = {"name": "Kalama Gator 105L", "retired": False, "for": []}
+        self.assertEqual(item(gator, {"retired": True}), {"state": "applied"})
+        self.assertEqual(item(gator, {"retired": True}), {"state": "same"})
+        self.assertEqual(item({"name": "Kalama Gator 105L", "retired": False}, {"retired": False}),
+                         {"state": "conflict", "current": {**gator, "retired": True}})
+        self.assertEqual(item({"name": "kalama gator 105l", "for": []}, {"name": "Gator", "for": ["sup_foil"]}),
+                         {"state": "applied"})
+        self.assertEqual(self.query(f"select \"name\" from gear where id = '{GATOR}'"), [{"name": "Gator"}])
+        self.assertEqual(item(None, {"name": "Axis Spitfire 1180", "retired": False, "for": []}), {"state": "applied"})
+        self.assertEqual(item(None, {"name": "Axis Spitfire 1180", "retired": False, "for": []}), {"state": "same"})
+        self.assertEqual(item({"name": "Axis Spitfire 1180"}, {"name": "gator"})["state"], "refused")
+
+    def test_the_bot_answers_and_publishes_once(self):
+        sent, said, published = [], [], []
+        e = edits.Edits(lambda eid, out: sent.append((eid, out)), said.append, lambda: published.append(1))
+        e.QUIET = 60  # nothing published while edits keep coming
+        base = {"rider": "dustin", "run": RUN, "state": "queued"}
+        e.on({"edit": {**base, "id": "a", "field": "activity", "from": "sup_foil", "to": "wing"}})
+        e.on({"edit": {**base, "id": "b", "field": "downwind", "from": True, "to": False}})
+        e.on({"edit": {**base, "id": "c", "field": "activity", "from": "wing", "to": "nope"}})
+        e.on({"edit": {**base, "id": "a", "field": "activity", "from": "sup_foil", "to": "wing", "state": "applied"}})
+        self.assertEqual([(i, o["state"]) for i, o in sent], [("a", "applied"), ("b", "applied"), ("c", "refused")])
+        self.assertIn("refused", said[-1])
+        self.assertEqual(published, [])
+        self.assertIsNotNone(e.timer)  # one publish waiting, for all of them
+        e.timer.cancel()
+        e.publish_now()
+        self.assertEqual(published, [1])
+
+
+if __name__ == "__main__":
+    unittest.main()
