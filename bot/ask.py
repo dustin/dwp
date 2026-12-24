@@ -152,7 +152,7 @@ an F4 foil were on the 125S tail") is an edit setting that, even with no
 verb in it. "Before I got X" (or "until I got X") means runs dated before
 their first run with X, "since/after I got X" from that date on:
   date < (select min(date) from runs where rider = '{me}' and tail = $1)
-(with tail the column that holds X; the gear lists above give each
+with "params": ["<the name of X>"] (with tail the column that holds X; the gear lists above give each
 piece's first and last dates). "An F4 foil" means any of their foils
 whose name says F4 (foil ilike '%F4%'). So "all my runs on Maliko with an
 F4 foil before I got the 125XS tail were on the 125S tail" is
@@ -224,7 +224,9 @@ def bind(sql, params):
     def one(m):
         n = int(m.group(1))
         if not 1 <= n <= len(params):
-            raise AskError(f"${n} has no value in params (there are {len(params)})")
+            raise AskError(f"${n} has no value in params (there are {len(params)}): give the name it "
+                           f"stands for as item {n} of \"params\" next to that \"sql\", e.g. "
+                           f"\"params\": [\"F4 125XS\"] for $1.")
         return sql_str(params[n - 1])
     return re.sub(r"\$(\d+)\b", one, sql or "")
 
@@ -290,6 +292,8 @@ def plan(url, model, question, context, parquet, tries=3):
                 return p, sandboxed(parquet, p["sql"])
             p["steps"] = p.get("steps") or [{k: p.get(k) for k in ("sql", "params", "set", "count")}]
             for st in p["steps"]:
+                if not st.get("params") and p.get("params"):  # given once for every step
+                    st["params"] = p["params"]
                 if not st.get("sql"):
                     raise AskError("the model gave no SQL")
                 st["sql"] = bind(st["sql"], st.get("params"))
