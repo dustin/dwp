@@ -461,11 +461,10 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
                 Text("Back on route", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
             } else {
                 FieldArrow(route.turn(heading) ?: 0.0, fg, 64.dp)
-                val side = if (g.side == Guidance.Side.LEFT) "Left" else "Right"
                 Text(route.headline, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = fg)
                 val (v, u) = Geo.distance(g.edgeMeters)
                 Text(
-                    if (state == Guidance.State.OFF) "Off route, $v $u out · steer ${g.back.roundToInt() % 360}°" else "$side edge $v $u · ${route.name}",
+                    if (state == Guidance.State.OFF) "Off route, $v $u out · steer ${g.back.roundToInt() % 360}°" else "Approaching edge $v $u · ${route.name}",
                     fontSize = 11.sp, color = Color.White, textAlign = TextAlign.Center, maxLines = 2,
                 )
                 RouteBand(g.pos, Modifier.padding(top = 6.dp).width(110.dp).height(8.dp))

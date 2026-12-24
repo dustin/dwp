@@ -438,7 +438,7 @@ public struct RouteNow: Sendable, Equatable {
         case .back: return "Back on route"
         case .warn(let s):
             let m = g.map { Int(($0.edgeMeters / 10).rounded() * 10) } ?? 0
-            return "\(s == .left ? "Left" : "Right") edge, \(m) meters, veer \(s == .left ? "right" : "left")"
+            return "Approaching edge, \(m) meters, veer \(s == .left ? "right" : "left")"
         case .off(let s):
             return "Off route, turn \(s == .left ? "right" : "left")"
         }

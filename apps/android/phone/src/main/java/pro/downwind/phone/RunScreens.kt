@@ -378,11 +378,10 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
                 Text("Back on route", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Color.White)
             } else {
                 CellArrow(route.turn(heading) ?: 0.0, fg, 140.dp)
-                val side = if (g.side == Guidance.Side.LEFT) "Left" else "Right"
                 Text(route.headline, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = fg)
                 val (v, u) = Geo.distance(g.edgeMeters)
                 Text(
-                    if (state == Guidance.State.OFF) "Off route, $v $u out · steer ${kotlin.math.round(g.back).toInt() % 360}°" else "$side edge $v $u · ${route.name}",
+                    if (state == Guidance.State.OFF) "Off route, $v $u out · steer ${kotlin.math.round(g.back).toInt() % 360}°" else "Approaching edge $v $u · ${route.name}",
                     fontSize = 17.sp, color = Color.White,
                 )
                 RouteBand(g.pos, Modifier.fillMaxWidth(0.7f).height(12.dp))

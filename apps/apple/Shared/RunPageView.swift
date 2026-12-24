@@ -189,7 +189,7 @@ struct RouteGuideView: View {
                     Text(route.headline).font(.title3.bold()).foregroundStyle(fg)
                     let (v, u) = Geo.distance(g.edgeMeters)
                     Text(state == .off ? "Off route, \(v) \(u) out · steer \(Int(g.back.rounded()) % 360)°"
-                         : "\(g.side == .left ? "Left" : "Right") edge \(v) \(u) · \(route.name)")
+                         : "Approaching edge \(v) \(u) · \(route.name)")
                         .font(.footnote).multilineTextAlignment(.center)
                     RouteBand(pos: g.pos).frame(height: 8).padding(.horizontal, 10).padding(.top, 4)
                 }

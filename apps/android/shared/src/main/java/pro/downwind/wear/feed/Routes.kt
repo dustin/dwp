@@ -391,7 +391,7 @@ data class RouteNow(
             RouteTracker.Cue.Back -> "Back on route"
             is RouteTracker.Cue.Warn -> {
                 val m = g?.let { (it.edgeMeters / 10).roundToInt() * 10 } ?: 0
-                "${if (cue.side == Guidance.Side.LEFT) "Left" else "Right"} edge, $m meters, veer ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
+                "Approaching edge, $m meters, veer ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
             }
             is RouteTracker.Cue.Off -> "Off route, turn ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
         }
