@@ -209,7 +209,7 @@ tables =
   , "  rider TEXT NOT NULL,"
   , "  run TEXT,                                -- the run's id; null for the rider's gear"
   , "  field TEXT NOT NULL,                     -- activity, downwind, gear:<kind>, trim, glitch:<tsi>, split, join, gear-item:<kind>"
-  , "  from_value TEXT NOT NULL,                -- JSON: what the device saw"
+  , "  from_value TEXT,                         -- JSON: what the device saw; null when it can't know"
   , "  to_value TEXT NOT NULL,                  -- JSON: what it's to be"
   , "  made REAL NOT NULL,                      -- unix seconds, the device's clock: when the rider asked"
   , "  received REAL NOT NULL,                  -- unix seconds, server clock"

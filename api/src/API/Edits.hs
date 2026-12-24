@@ -74,12 +74,14 @@ recentCount :: Int
 recentCount = 50
 
 -- | One edit as a device sends it. @from@ and @to@ are any JSON (null is
--- a value: no gear, no trim).
+-- a value: no gear, no trim). No @from@ at all is a device that can't know
+-- what the field is (a run's wing, which the published files don't carry):
+-- the edit applies whatever it is.
 data EditReq = EditReq
   { id    :: Text -- ^ the device's, lower case
   , run   :: Maybe Text -- ^ the run's id (dwid), lower case; none for gear
   , field :: Text
-  , from  :: Value
+  , from  :: Maybe Value -- ^ Nothing: not said
   , to    :: Value
   , made  :: Timestamp -- ^ when the rider asked, the device's clock
   }
@@ -111,7 +113,7 @@ data EditRow = EditRow
   , rider    :: Rider
   , run      :: Maybe Text
   , field    :: Text
-  , from     :: Value
+  , from     :: Maybe Value -- ^ Nothing: not said
   , to       :: Value
   , made     :: Timestamp
   , received :: Timestamp
@@ -123,18 +125,20 @@ data EditRow = EditRow
   deriving stock (Eq, Show)
 
 instance ToJSON EditRow where
-  toJSON e = object
+  toJSON e = object $
     [ "id" .= e.id, "device" .= e.device, "rider" .= e.rider, "run" .= e.run, "field" .= e.field
-    , "from" .= e.from, "to" .= e.to, "made" .= e.made, "received" .= e.received, "state" .= e.state ]
+    , "to" .= e.to, "made" .= e.made, "received" .= e.received, "state" .= e.state ]
+    <> ["from" .= f | Just f <- [e.from]]
 
 -- | What a device sees of an edit: @mine@ if it sent it.
 data EditView = EditView Device EditRow
 
 instance ToJSON EditView where
-  toJSON (EditView viewer e) = object
-    [ "id" .= e.id, "run" .= e.run, "field" .= e.field, "from" .= e.from, "to" .= e.to
+  toJSON (EditView viewer e) = object $
+    [ "id" .= e.id, "run" .= e.run, "field" .= e.field, "to" .= e.to
     , "made" .= e.made, "received" .= e.received, "state" .= e.state, "current" .= e.current
     , "why" .= e.why, "done" .= e.done, "mine" .= (e.device == viewer) ]
+    <> ["from" .= f | Just f <- [e.from]]
 
 -- | A batch taken: the ids the device may forget (kept now or before),
 -- those it may not send again and why, and the new rows for the bot.
@@ -162,8 +166,8 @@ editOf v = do
     Just x -> maybe (Left "run is a run's id") (Right . Just) (asText x >>= keep runShaped)
   f <- maybe (Left "field is a field's name") Right (field "field" e >>= asText >>= keep fieldShaped)
   t <- maybe (Left "to is the value it's changed to (null for none)") Right (KM.lookup "to" e)
-  fr <- pure (KM.findWithDefault Null "from" e)
-  _ <- if small fr && small t then Right () else Left ("from and to are at most " <> tshow maxValue <> " bytes")
+  fr <- pure (KM.lookup "from" e)
+  _ <- if all small fr && small t then Right () else Left ("from and to are at most " <> tshow maxValue <> " bytes")
   m <- maybe (Left "made is when it was asked for (epoch seconds)") Right (field "made" e >>= asNumber)
   Right EditReq {id = T.toLower i, run = T.toLower <$> r, field = f, from = fr, to = t, made = Timestamp m}
   where

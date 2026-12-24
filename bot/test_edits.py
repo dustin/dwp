@@ -74,6 +74,9 @@ class SettleTest(EditTest):
         self.assertEqual(self.edit("gear:foil", None, "Axis Spitfire 1180"), {"state": "same"})
         self.assertEqual(self.edit("gear:foil", None, "Orca 685"), {"state": "conflict", "current": "Axis Spitfire 1180"})
         self.assertEqual(self.edit("gear:hat", None, "straw")["state"], "refused")
+        # a wing, which the published files don't carry: no from, so whatever it was
+        out = edits.settle({"id": "e", "rider": "dustin", "run": RUN, "field": "gear:foil", "to": "Orca 685"})
+        self.assertEqual(out, {"state": "applied"})
 
     def test_trim(self):
         none = {"start": None, "end": None}

@@ -39,7 +39,7 @@ acceptEdits c who reqs now = riderOf c who >>= \case
           "INSERT INTO edits(id, device, rider, run, field, from_value, to_value, made, received, state)\
           \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')"
           [ toField e.id, toField who, toField rider, toField e.run, toField e.field
-          , toField (jsonText e.from), toField (jsonText e.to), toField e.made, toField now ]
+          , toField (jsonText <$> e.from), toField (jsonText e.to), toField e.made, toField now ]
         row <- fromMaybe (dbError "edit missing after a write") <$> editRow c e.id
         pure (Accepted (e.id : a.acked) a.refused (row : a.new))
 
@@ -84,7 +84,7 @@ rowOf r =
     , rider = col "rider" r
     , run = col "run" r
     , field = col "field" r
-    , from = valueOf (col "from_value" r)
+    , from = valueOf <$> col "from_value" r
     , to = valueOf (col "to_value" r)
     , made = col "made" r
     , received = col "received" r

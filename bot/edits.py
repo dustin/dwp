@@ -96,11 +96,12 @@ def matches(current, value, to):
 
 
 def compare_apply(e, current, apply):
-    """The rule: already to, same; from, apply; else conflict."""
+    """The rule: already to, same; from, apply; else conflict. An edit with
+    no from at all (a device that can't know the field) applies whatever it is."""
     frm, to = e.get("from"), e.get("to")
     if matches(current, to, to):
         return {"state": "same"}
-    if not matches(current, frm, to):
+    if "from" in e and not matches(current, frm, to):
         return {"state": "conflict", "current": current}
     apply(to)
     return {"state": "applied"}
@@ -212,7 +213,7 @@ def trim_edit(e, dwid, rider):
     frm = {"start": None, "end": None} if frm is None else frm
     cur = trim_now(dwid)
     if to == "auto":
-        if not matches(cur, frm, cur):
+        if "from" in e and not matches(cur, frm, cur):
             return {"state": "conflict", "current": cur}
         change(f"delete from run_trims where dwid = '{dwid}'; ", [dwid], auto_trim=True)
         return {"state": "same" if same(trim_now(dwid), cur) else "applied"}
@@ -235,7 +236,7 @@ def trim_edit(e, dwid, rider):
         change(f"delete from run_trims where dwid = '{dwid}'; "
                f"insert into run_trims values ('{dwid}', {ts(s)}, {ts(t)}, {sql_str(why)}, now()); ", [dwid])
 
-    return compare_apply({"from": frm, "to": {"start": s, "end": t}}, cur, apply)
+    return compare_apply({**({"from": frm} if "from" in e else {}), "to": {"start": s, "end": t}}, cur, apply)
 
 
 def split_edit(e, dwid):

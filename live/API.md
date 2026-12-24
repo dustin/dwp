@@ -82,7 +82,7 @@ state: {
 | `POST /app/glitch` *linked* | `{key, run (the run's id), action: drop \| restore}`; `drop` also takes `at`, the top-speed reading's time in epoch seconds (dwp #112) | `{glitch: {run, action}}`; the bot does it, and the run's run.json shows it | outbox |
 | `POST /app/gear` *linked* | `{key, kind, name, to?, retired?, activities?}`: the rider's gear of that kind by that name (made if they have none), renamed to `to`, retired or not, and for those activities (`[]`: everything) (dwp #107) | `{gear: {kind, name}}`; the bot does it, and the rider's gear.csv shows it | outbox |
 | `POST /app/split` *linked* | `{key, run (the run's id), action: split \| join}`; `split` also takes `at`, where to split in epoch seconds; `join` takes the first part (dwp #148) | `{split: {run, action}}`; the bot does it, and the rider's runs.csv shows it | outbox |
-| `POST /app/edits` *linked* | `{key, edits: [{id (UUID, the device's), run?, field, from, to, made}]}`, 1 to 50 (dwp #175; see **Edits** below) | `{acked: [ids kept, now or before], refused: [{id, error}]}`: an acked edit may leave the outbox, a refused one isn't sent again | disk |
+| `POST /app/edits` *linked* | `{key, edits: [{id (UUID, the device's), run?, field, from?, to, made}]}`, 1 to 50 (dwp #175; see **Edits** below) | `{acked: [ids kept, now or before], refused: [{id, error}]}`: an acked edit may leave the outbox, a refused one isn't sent again | disk |
 | `POST /app/run-gear` *linked* | `{key, run (the run's id), kind (a gear kind), name}`; `name` as `!gear` takes it: a piece of a name, `new <name>`, or `unspecified` (dwp #97) | `{gear: {run, kind, name}}`; the bot does it, and the run's runs.csv shows it | outbox |
 | `POST /app/health-extras` *linked* | `{key, workouts: [{id, start, end, source, extras}]}` (see `api/src/API/Health.hs`; extras may carry activity, events [{t, type}] and hr_gaps [[from, to]] to explain recording gaps) | `{stored}` | disk |
 
@@ -102,7 +102,9 @@ asked (`from`) and what it's to be (`to`), and the bot settles it:
 - `failed`: it should have worked and didn't, with `why`.
 
 An object value is compared key by key, only the keys `to` has. Text values
-are compared without regard to case. The fields:
+are compared without regard to case. An edit with no `from` at all is from a
+device that can't know the field (a run's wing, which runs.csv doesn't carry):
+it applies whatever the field is, unless it's already `to`. The fields:
 
 | Field | Run? | Value |
 |-------|------|-------|
