@@ -7,7 +7,7 @@ module Store.Commands
 
 import           API.Bus        (BotCommand (..), Change (..))
 import           API.Check
-import           API.Edits      (parseOutcome)
+import           API.Edits      (Outcome (..), parseOutcome)
 import           API.Events     (DeviceRow (..), parseAction)
 import           API.Units      (timestamp)
 import           Data.Aeson     (Value, object, (.=))
