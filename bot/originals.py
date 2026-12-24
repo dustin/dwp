@@ -21,7 +21,7 @@ is recorded in the database's matrix_imports, and when the importer
 starts it imports again every archived room file with no record and no run
 (find_lost). A run deleted, split or replaced since keeps its record, so it
 isn't brought back. A file archived before the table's first record (the
-bot ran before migrate-matrix-imports.sql, so it couldn't record) is only
+bot ran before matrix_imports existed, so it couldn't record) is only
 recorded: whether its run went on purpose can't be told.
 
 Only the standard library and rclone (RCLONE_CONFIG has the archive's remote).
@@ -173,7 +173,7 @@ def find_lost(say=None):
                        "use dwp; delete from matrix_imports where false;"], cwd=DWP_DB_DIR)
         if not ok:
             log("originals: not looking for lost room runs: the database isn't writable, or has no "
-                f"matrix_imports (db/migrate-matrix-imports.sql): {tail(out, 3)}")
+                f"matrix_imports (schema.sql): {tail(out, 3)}")
             return
         files = sorted(archived("matrix"))
         if not files:

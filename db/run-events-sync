@@ -18,8 +18,7 @@ replaced with dwp-api's. Edits to runs and gear (dwp #175) changed since
 app_edits' latest replace their rows, so each is kept as the bot last
 settled it. It never creates or changes tables: run_events, rider_devices,
 run_health, crews and crew_members must already exist (schema.sql), and
-app_edits is left out, with a line saying so, until migrate-app-edits.sql
-has made it. Run it with the conditions job.
+app_edits is left out, with a line saying so, when the database has none. Run it with the conditions job.
 """
 
 import json
@@ -196,7 +195,7 @@ def main():
     print(f"run-events-sync: {n_events} new events, up to id {last}; {devices} devices; "
           f"{n_health} workouts' health extras"
           + (f"; {crews} crews" if crews is not None else "")
-          + (f"; {n_edits} edits" if has_edits else "; edits left out until migrate-app-edits.sql has run"))
+          + (f"; {n_edits} edits" if has_edits else "; edits left out: the database has no app_edits"))
 
 
 if __name__ == "__main__":

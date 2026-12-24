@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -273,10 +274,14 @@ class SchemaCheckTest(DbTest):
 
     def test_names_what_is_missing(self):
         import schema_check
-        self.sql("drop table matrix_imports; alter table riders drop column track_source;")
-        self.assertEqual(schema_check.missing(self.sql(schema_check.check_sql() + ";")),
-                         ["migrate-matrix-imports.sql", "migrate-track-source.sql"])
-        self.assertIn("db/migrate-matrix-imports.sql", schema_check.message(["migrate-matrix-imports.sql"]))
+        required = [("migrate-a.sql", "matrix_imports", None),
+                    ("migrate-b.sql", "riders", "track_source"),
+                    ("migrate-c.sql", "riders", "rider")]
+        with mock.patch.object(schema_check, "REQUIRED", required):
+            self.sql("drop table matrix_imports; alter table riders drop column track_source;")
+            self.assertEqual(schema_check.missing(self.sql(schema_check.check_sql() + ";")),
+                             ["migrate-a.sql", "migrate-b.sql"])
+        self.assertIn("db/migrate-a.sql", schema_check.message(["migrate-a.sql"]))
 
     def test_every_migration_is_checked(self):
         import schema_check

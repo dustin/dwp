@@ -9,25 +9,13 @@ catalog: no bookkeeping table to keep in step.
     missing(rows)  -> ["migrate-courses.sql", ...] from check_sql()'s rows
     message(names) -> the line to show
 
-Add a line to REQUIRED with each new migration.
+Add a line to REQUIRED with each new migration, and take the migration and
+its lines out once it has run everywhere.
 """
 
 # (migration, table or view, column or None): what the migration leaves.
 REQUIRED = [
-    ("migrate-activity.sql", "activity_kinds", None),
-    ("migrate-activity.sql", "dwlist", "downwind"),
-    ("migrate-gear.sql", "run_gear", None),
-    ("migrate-gear-activities.sql", "gear_activities", None),
-    ("migrate-tail.sql", "dwlist_resolved", "tail"),
-    ("migrate-app-uploads.sql", "app_uploads", None),
-    ("migrate-courses.sql", "beach_lines", None),
-    ("migrate-courses.sql", "dwlist", "course_sec"),
-    ("migrate-courses.sql", "dwlist_resolved", "course_sec"),
-    ("migrate-matrix-imports.sql", "matrix_imports", None),
-    ("migrate-track-source.sql", "riders", "track_source"),
-    ("migrate-routes.sql", "routes", None),
-    ("migrate-routes.sql", "route_edges", None),
-    ("migrate-app-edits.sql", "app_edits", None),
+    # e.g. ("migrate-courses.sql", "beach_lines", None),
 ]
 
 

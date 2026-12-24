@@ -132,8 +132,7 @@ CREATE TABLE activity_kinds(
 );
 
 -- The first activities and gear kinds, so a database made from this file
--- can import (import.sql checks the activity). db/migrate-activity.sql
--- has the same rows for a database from before them: keep the two in step.
+-- can import (import.sql checks the activity).
 INSERT OR IGNORE INTO gear_kinds (kind, "name") VALUES
   ('board', 'Board'),
   ('foil', 'Foil'),

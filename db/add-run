@@ -61,7 +61,7 @@ def die(msg):
 
 def activity_slugs():
     """The activities table's slugs, or () when the database has no
-    activities table yet (before db/migrate-activity.sql)."""
+    activities table."""
     try:
         r = subprocess.run(["duckdb", "--init", "quack-init.sql", "-json"],
                            cwd=DWP_DB_DIR, input="use dwp;\nselect slug from activities;",

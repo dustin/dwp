@@ -189,7 +189,7 @@ def plan_lines(lns, marks, kept):
     if not has_table:
         if rows:
             raise PublishError("the KML has timing lines but the database has no beach_lines "
-                               "table (run migrate-courses.sql)")
+                               "table (schema.sql has it)")
         return False, rows, []
     old = {(r["beach"], r["kind"]): r for r in duckdb(
         """load spatial;
