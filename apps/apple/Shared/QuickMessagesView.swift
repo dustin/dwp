@@ -206,7 +206,7 @@ struct DestinationList: View {
                             Button { pick(Destination(r)) } label: {
                                 row("\(r.finish.name ?? r.name) · \(r.name)",
                                     here.map { Geo.meters($0.lat, $0.lon, r.finish.lat, r.finish.lon) }, current?.route == r.route,
-                                    note: "Guided route")
+                                    note: "Guided course")
                             }
                         }
                     }

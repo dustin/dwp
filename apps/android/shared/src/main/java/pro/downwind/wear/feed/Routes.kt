@@ -220,7 +220,7 @@ class RouteTracker {
     companion object {
         /** Fixes rougher than this say nothing. */
         const val MAX_ACCURACY = 25.0
-        /** Off route: cue again this often. */
+        /** Off course: cue again this often. */
         const val REPEAT_OFF = 10.0
         /** Back to On only this far clear of the warning distance. */
         const val CLEAR = 20.0
@@ -234,7 +234,7 @@ class RouteTracker {
         private set
     var guidance: Guidance? = null
         private set
-    /** When the run last came back on route: the screen shows Back on route for a few seconds after. */
+    /** When the run last came back on route: the screen shows Back on course for a few seconds after. */
     var backAt: Double? = null
         private set
     private var offCueAt: Double? = null
@@ -322,7 +322,7 @@ class RouteTracker {
 data class RouteNow(
     val name: String,
     val guidance: Guidance?,
-    /** When the run last came back on route (Back on route shows a few seconds). */
+    /** When the run last came back on route (Back on course shows a few seconds). */
     val backAt: Double? = null,
     /** The run's course over ground (degrees true) when moving: arrows turn by it, else by the compass. */
     val course: Double? = null,
@@ -347,7 +347,7 @@ data class RouteNow(
         get() {
             val g = guidance
             val s = steer
-            if (g == null || g.state == Guidance.State.ON || s == null) return "Back on route"
+            if (g == null || g.state == Guidance.State.ON || s == null) return "Back on course"
             return (if (g.state == Guidance.State.OFF) "Turn " else "Veer ") + s.id
         }
 
@@ -366,7 +366,7 @@ data class RouteNow(
             val g = guidance ?: return name
             val (v, u) = Geo.distance(g.edgeMeters)
             return when (g.state) {
-                Guidance.State.ON -> "On route"
+                Guidance.State.ON -> "On course"
                 Guidance.State.NEAR -> "$headline · $v $u"
                 Guidance.State.OFF -> "$headline · $v $u out"
             }
@@ -388,12 +388,12 @@ data class RouteNow(
         fun spoken(cue: RouteTracker.Cue, g: Guidance?): String = when (cue) {
             is RouteTracker.Cue.Picked -> "Guiding on ${cue.name}"
             is RouteTracker.Cue.Finished -> "${cue.name} finished"
-            RouteTracker.Cue.Back -> "Back on route"
+            RouteTracker.Cue.Back -> "Back on course"
             is RouteTracker.Cue.Warn -> {
                 val m = g?.let { (it.edgeMeters / 10).roundToInt() * 10 } ?: 0
                 "Approaching edge, $m meters, veer ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
             }
-            is RouteTracker.Cue.Off -> "Off route, turn ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
+            is RouteTracker.Cue.Off -> "Off course, turn ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
         }
     }
 }

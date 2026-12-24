@@ -182,13 +182,13 @@ struct RouteGuideView: View {
             VStack(spacing: 4) {
                 if state == .on {
                     Image(systemName: "checkmark").font(.system(size: 64, weight: .heavy)).foregroundStyle(fg)
-                    Text("Back on route").font(.headline)
+                    Text("Back on course").font(.headline)
                 } else if let g {
                     Arrow().fill(fg).frame(width: 56, height: 68)
                         .rotationEffect(.degrees(route.turn(heading: heading) ?? 0))
                     Text(route.headline).font(.title3.bold()).foregroundStyle(fg)
                     let (v, u) = Geo.distance(g.edgeMeters)
-                    Text(state == .off ? "Off route, \(v) \(u) out · steer \(Int(g.back.rounded()) % 360)°"
+                    Text(state == .off ? "Off course, \(v) \(u) out · steer \(Int(g.back.rounded()) % 360)°"
                          : "Approaching edge \(v) \(u) · \(route.name)")
                         .font(.footnote).multilineTextAlignment(.center)
                     RouteBand(pos: g.pos).frame(height: 8).padding(.horizontal, 10).padding(.top, 4)

@@ -264,7 +264,7 @@ public struct RouteTracker: Sendable {
 
     /// Fixes rougher than this say nothing.
     public static let maxAccuracy = 25.0
-    /// Off route: cue again this often.
+    /// Off course: cue again this often.
     public static let repeatOff = 10.0
     /// Back to On only this far clear of the warning distance, so riding
     /// along it doesn't buzz every few seconds.
@@ -361,7 +361,7 @@ public struct RouteTracker: Sendable {
 public struct RouteNow: Sendable, Equatable {
     public var name: String
     public var guidance: Guidance?
-    /// When the run last came back on route (Back on route shows a few seconds).
+    /// When the run last came back on route (Back on course shows a few seconds).
     public var backAt: Double?
     /// The run's course over ground (degrees true) when moving: arrows turn
     /// by it, else by the compass.
@@ -393,11 +393,11 @@ public struct RouteNow: Sendable, Equatable {
 
     /// What the guidance screen says in big letters: "Veer right", "Turn right".
     public var headline: String {
-        guard let g = guidance, g.state != .on, let s = steer else { return "Back on route" }
+        guard let g = guidance, g.state != .on, let s = steer else { return "Back on course" }
         return (g.state == .off ? "Turn " : "Veer ") + s.rawValue
     }
 
-    /// How long Back on route stays on screen.
+    /// How long Back on course stays on screen.
     public static let backShows = 3.0
 
     /// What the full-screen guidance shows at t: near, off, or just back.
@@ -412,7 +412,7 @@ public struct RouteNow: Sendable, Equatable {
         guard let g = guidance else { return name }
         let (v, u) = Geo.distance(g.edgeMeters)
         switch g.state {
-        case .on: return "On route"
+        case .on: return "On course"
         case .near: return "\(headline) · \(v) \(u)"
         case .off: return "\(headline) · \(v) \(u) out"
         }
@@ -435,12 +435,12 @@ public struct RouteNow: Sendable, Equatable {
         switch cue {
         case .picked(let n): return "Guiding on \(n)"
         case .finished(let n): return "\(n) finished"
-        case .back: return "Back on route"
+        case .back: return "Back on course"
         case .warn(let s):
             let m = g.map { Int(($0.edgeMeters / 10).rounded() * 10) } ?? 0
             return "Approaching edge, \(m) meters, veer \(s == .left ? "right" : "left")"
         case .off(let s):
-            return "Off route, turn \(s == .left ? "right" : "left")"
+            return "Off course, turn \(s == .left ? "right" : "left")"
         }
     }
 }

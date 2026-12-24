@@ -71,7 +71,7 @@ struct RunScreenEditor: View {
                 Toggle("Show units (km/h, bpm…)", isOn: $store.screen.showUnits)
                 Toggle("Color heart rate by zone", isOn: $store.screen.hrZoneColors)
                 Toggle("Ask to stop once ashore", isOn: $store.screen.askOnLand)
-                Toggle("Guide me on routes", isOn: $store.screen.guideRoute)
+                Toggle("Guide me on courses", isOn: $store.screen.guideRoute)
                 if store.screen.guideRoute || !store.screen.trustedEscorts.isEmpty {
                     Toggle("Say route cues and escort hints aloud (the watch says them when it records)", isOn: $store.screen.routeSpoken)
                 }
