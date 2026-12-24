@@ -125,6 +125,8 @@ struct RunView: View {
     /// The route guidance page's tag (#163): between Stop (-1) and the first page (0).
     static let guidePage = -3
     @State private var page = 0
+    /// The page on screen when the route guidance took over, to go back to.
+    @State private var beforeGuide: Int?
     @State private var locked = true
 
     var body: some View {
@@ -162,9 +164,15 @@ struct RunView: View {
                 .tabViewStyle(.page)
             }
             .onChange(of: guide?.1) { was, state in
-                // to it when it comes up or gets worse (near to off), off it once it's gone
-                if let state, state != .on, state != was { page = Self.guidePage }
-                if state == nil, page == Self.guidePage { page = 0 }
+                // to it when it comes up or gets worse; back to the page they were on once it's gone
+                if let state, state != .on, state != was {
+                    if page != Self.guidePage { beforeGuide = page }
+                    page = Self.guidePage
+                }
+                if state == nil {
+                    if page == Self.guidePage { page = beforeGuide ?? 0 }
+                    beforeGuide = nil
+                }
             }
             .onChange(of: tl.date) { _, _ in
                 // Water Lock blocks touches, so pages only change once it's off.

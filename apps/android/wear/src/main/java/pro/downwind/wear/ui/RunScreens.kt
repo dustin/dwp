@@ -343,11 +343,19 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     val gs = if (guideState != null) 1 else 0
     val pager = rememberPagerState(initialPage = 1) { pages.size + 1 + gs }
     var guideShown by remember { mutableStateOf<Guidance.State?>(null) }
+    // The page on screen (counted without the guidance page) when it took over, to go back to once it's gone.
+    var beforeGuide by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(guideState) {
         val was = guideShown
         guideShown = guideState
-        if (guideState != null && guideState != Guidance.State.ON && guideState != was) pager.scrollToPage(1)
-        else if (guideState == null && was != null && pager.currentPage > 1) pager.scrollToPage(pager.currentPage - 1)
+        if (guideState != null && guideState != Guidance.State.ON && guideState != was) {
+            if (was == null) beforeGuide = pager.currentPage
+            pager.scrollToPage(1)
+        } else if (guideState == null && was != null) {
+            if (pager.currentPage == 1) pager.scrollToPage(beforeGuide ?: 1)
+            else if (pager.currentPage > 1) pager.scrollToPage(pager.currentPage - 1)
+            beforeGuide = null
+        }
     }
     val lead = h?.spot?.let { feeds[it]?.lead }
     val (windTop, windEnd) = WindEnds.winds(h?.spot, h?.spot?.let { feeds[it] }, rec.firstFix?.let { it.lat to it.lon },

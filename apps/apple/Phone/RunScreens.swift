@@ -109,6 +109,8 @@ struct PhoneRunView: View {
     @State private var outNow = false
     @State private var messaging = false
     @State private var page = 0
+    /// The page on screen when the route guidance took over, to go back to.
+    @State private var beforeGuide: Int?
     /// The route guidance page's tag (#163), before the first page (0).
     static let guidePage = -3
     @ObservedObject private var nearby = Nearby.shared
@@ -162,8 +164,15 @@ struct PhoneRunView: View {
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
                 .onChange(of: guide?.1) { was, state in
-                    if let state, state != .on, state != was { page = Self.guidePage }
-                    if state == nil, page == Self.guidePage { page = 0 }
+                    // to it when it comes up or gets worse; back to the page they were on once it's gone
+                    if let state, state != .on, state != was {
+                        if page != Self.guidePage { beforeGuide = page }
+                        page = Self.guidePage
+                    }
+                    if state == nil {
+                        if page == Self.guidePage { page = beforeGuide ?? 0 }
+                        beforeGuide = nil
+                    }
                 }
                 .overlay {
                     // A trusted escort's hint (#164), over the pages only, so Stop and the rest stay in reach.

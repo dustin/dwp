@@ -413,11 +413,19 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
     val gs = if (guideState != null) 1 else 0
     val pager = rememberPagerState { pages.size + gs }
     var guideShown by remember { mutableStateOf<Guidance.State?>(null) }
+    // The page on screen (counted without the guidance page) when it took over, to go back to once it's gone.
+    var beforeGuide by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(guideState) {
         val was = guideShown
         guideShown = guideState
-        if (guideState != null && guideState != Guidance.State.ON && guideState != was) pager.scrollToPage(0)
-        else if (guideState == null && was != null && pager.currentPage > 0) pager.scrollToPage(pager.currentPage - 1)
+        if (guideState != null && guideState != Guidance.State.ON && guideState != was) {
+            if (was == null) beforeGuide = pager.currentPage
+            pager.scrollToPage(0)
+        } else if (guideState == null && was != null) {
+            if (pager.currentPage == 0) pager.scrollToPage(beforeGuide ?: 0)
+            else pager.scrollToPage(pager.currentPage - 1)
+            beforeGuide = null
+        }
     }
     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
