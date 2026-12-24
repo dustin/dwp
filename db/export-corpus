@@ -47,8 +47,9 @@ STATS = ["ts", "distance_km", "duration_sec", "paused_sec", "avg_speed_kmh", "ma
 STAMPS = ["longest_segment_start", "longest_segment_end", "course_start", "course_end"]
 
 
-def pick_sql(per, special, seed):
-    """The runs to take: (dwid, rider, activity, downwind, source, key, why)."""
+def pick_sql(per, special, seed, stats=STATS, stamps=STAMPS):
+    """The runs to take: (dwid, rider, activity, downwind, source, key, why),
+    with the stats and stamps columns of theirs."""
     return f"""
 select setseed({seed});
 with src as (
@@ -79,8 +80,8 @@ with src as (
 )
 select p.id::varchar as dwid, p.rider, p.activity, p.downwind, p.source, p.key,
        string_agg(distinct p.why, ',' order by p.why) as why,
-       {", ".join(f"any_value(d.{c}) as {c}" for c in STATS)},
-       {", ".join(f"any_value(epoch(d.{c})) as {c}" for c in STAMPS)},
+       {"".join(f"any_value(d.{c}) as {c}, " for c in stats)}
+       {"".join(f"any_value(epoch(d.{c})) as {c}, " for c in stamps)}
        any_value(bs."name") as start_beach, any_value(be."name") as end_beach
 from picked p join dwlist d on d.id = p.id
 left join beaches bs on bs.id = d.start_pos
@@ -124,7 +125,15 @@ def main(argv=None):
     if not archive:
         sys.exit("export-corpus: set DWP_ORIGINALS to the GPX archive, e.g. s3:backup.west.spy.net/dwp-originals")
 
-    runs = duckdb(pick_sql(args.per, args.special, args.seed), json_out=True, what="pick runs") or []
+    # only the columns the database has (schema.sql can be ahead of it, or behind)
+    have = {r["c"] for r in duckdb("select column_name as c from information_schema.columns "
+                                    "where table_catalog = current_database() and table_name = 'dwlist';",
+                                    json_out=True, what="dwlist columns") or []}
+    missing = [c for c in STATS + STAMPS if c not in have]
+    if missing:
+        print(f"export-corpus: dwlist has no {', '.join(missing)}, left out", file=sys.stderr)
+    runs = duckdb(pick_sql(args.per, args.special, args.seed, [c for c in STATS if c in have],
+                           [c for c in STAMPS if c in have]), json_out=True, what="pick runs") or []
     os.makedirs(os.path.join(args.out, "gpx"), exist_ok=True)
     kept = []
     for r in runs:
