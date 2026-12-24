@@ -56,6 +56,8 @@ data class RunSummary(
     val windDir: Double? = null,
     val effort: Double? = null,
     val activeKcal: Double? = null,
+    /** Worked out on this phone from a run the server hasn't imported yet (LocalRun, dwp #176): id is the upload's. */
+    val local: Boolean = false,
 ) {
     val end: Double get() = start + durationSec
     val onFoilFraction: Double? get() = distanceOnFoil?.let { if (distanceKm > 0) it / (1000 * distanceKm) else null }

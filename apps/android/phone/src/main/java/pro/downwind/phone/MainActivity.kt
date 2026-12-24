@@ -374,7 +374,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
             when (tab) {
                 Tab.CONDITIONS -> Home(ui, open)
                 Tab.LIVE -> LiveMapScreen(openRun = { open(Screen.LiveRun(it)) }) { r, s -> open(Screen.Rider(r, s)) }
-                Tab.RUNS -> RunsTab(linkedRider(log.account)) { open(Screen.Run(it)) }
+                Tab.RUNS -> RunsTab(linkedRider(log.account), openUpload = { open(Screen.Detail(it)) }) { open(Screen.Run(it)) }
                 Tab.YOU -> YouScreen(
                     open = { open(Screen.Detail(it)) }, editScreen = { open(Screen.Editor) },
                     editColors = { open(Screen.RiderColors) }, openCrews = { open(Screen.Crews) },

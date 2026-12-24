@@ -29,6 +29,10 @@ class RunRules(
     companion object {
         const val VERSION = 1
 
+        /** Before the file has ever arrived: no beaches, no coastline. A run
+         *  computed with it is computed again once the file is here. */
+        val EMPTY = RunRules(0, emptyMap(), ImportStats.Beaches(emptyList(), emptyList()), emptyList())
+
         fun parse(text: String): RunRules {
             val o = Json.parseToJsonElement(text).jsonObject
             fun JsonArray.d(i: Int) = this[i].jsonPrimitive.double

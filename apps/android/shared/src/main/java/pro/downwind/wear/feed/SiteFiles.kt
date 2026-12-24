@@ -29,6 +29,8 @@ class SiteFiles(private val cacheDir: File?, private val base: String = BASE) {
         const val ACTIVITIES = "activities.csv"
         /** Every beach's start and finish lines (dwp #138). */
         const val BEACH_LINES = "beach-lines.json"
+        /** What the apps compute a run's stats with (dwp #176): beaches, timing lines, coastline. */
+        const val RUN_RULES = "run-rules.json"
         fun list(rider: String, name: String) = "rider=$rider/$name"
         fun runs(rider: String) = list(rider, "runs.csv")
         fun together(rider: String) = list(rider, "together.csv")

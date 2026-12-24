@@ -95,6 +95,7 @@ import pro.downwind.wear.feed.RunDetail
 import pro.downwind.wear.feed.RunFacet
 import pro.downwind.wear.feed.RunFilter
 import pro.downwind.wear.feed.RunList
+import pro.downwind.wear.feed.LocalRun
 import pro.downwind.wear.feed.RunSummary
 import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.StationWind
@@ -257,9 +258,14 @@ object RunText {
 /** The Runs tab: newest first, by month, with search and filter chips (dwp #105). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RunsTab(rider: String?, open: (String) -> Unit) {
+fun RunsTab(rider: String?, openUpload: (String) -> Unit = {}, open: (String) -> Unit) {
     val context = LocalContext.current
     val st by RiderRuns.ui.collectAsState()
+    // The phone's own runs, before the server has them (dwp #176).
+    LaunchedEffect(Unit) { LocalRuns.start(context) }
+    val local by LocalRuns.ui.collectAsState()
+    val uploads by Uploads.log.collectAsState()
+    val all = remember(st.runs, local, uploads) { LocalRun.merged(uploads, st.runs, local) }
     val scope = rememberCoroutineScope()
     if (rider == null) {
         Text("Link this phone to your rider name in You to see your runs here.", color = Secondary,
@@ -269,7 +275,7 @@ fun RunsTab(rider: String?, open: (String) -> Unit) {
     LaunchedEffect(rider) { RiderRuns.load(context, rider) }
     var filter by runsFilter
     var picking by remember { mutableStateOf<RunFacet?>(null) }
-    val shown = remember(st.runs, filter) { filter.apply(st.runs) }
+    val shown = remember(all, filter) { filter.apply(all) }
     val months = remember(shown) { RunList.byMonth(shown) }
     PullToRefreshBox(
         isRefreshing = st.refreshing && st.fetched != null,
@@ -311,12 +317,12 @@ fun RunsTab(rider: String?, open: (String) -> Unit) {
                     Text(month.uppercase(), color = Secondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                 }
-                items(runs, key = { it.id }) { r -> RunRow(r, r.id in st.bests) { open(r.id) } }
+                items(runs, key = { it.id }) { r -> RunRow(r, r.id in st.bests) { if (r.local) openUpload(r.id) else open(r.id) } }
             }
         }
     }
     picking?.let { f ->
-        RunFacetSheet(f, remember(st.runs, filter, f) { filter.options(f, st.runs) }, filter.picks[f], { picking = null }) { v ->
+        RunFacetSheet(f, remember(all, filter, f) { filter.options(f, all) }, filter.picks[f], { picking = null }) { v ->
             filter = filter.copy(picks = if (v == null) filter.picks - f else filter.picks + (f to v))
             picking = null
         }
@@ -334,6 +340,7 @@ internal fun RunRow(r: RunSummary, best: Boolean = false, open: () -> Unit) {
             Text(RunText.title(r), fontWeight = FontWeight.SemiBold)
             Text(listOfNotNull(RunText.day(r.start), RunText.clock(r.start), r.foil ?: r.board).joinToString(" · "),
                 color = Secondary, fontSize = 12.sp)
+            if (r.local) Text("On this phone, not on downwind.pro yet", color = Secondary, fontSize = 12.sp)
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(String.format(Locale.US, "%.1f km", r.distanceKm), fontWeight = FontWeight.SemiBold)

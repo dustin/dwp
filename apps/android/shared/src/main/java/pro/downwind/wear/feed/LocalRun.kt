@@ -14,7 +14,8 @@ object LocalRun {
     /** The GPX's trackpoints as the importer stores them (dws). */
     fun points(gpx: ByteArray, rules: RunRules): List<ImportStats.Point> =
         GpxFilter.filter(gpx).map { f ->
-            val (nlat, nlon) = rules.land.nearest(f.lat, f.lon)
+            // no coastline yet (RunRules.EMPTY): no nearest land, so no trim and no distance from land
+            val (nlat, nlon) = if (rules.coast.isEmpty()) null to null else rules.land.nearest(f.lat, f.lon)
             // import.sql keeps no heart rate of 0 (nullif)
             ImportStats.Point(f.tsi, f.lat, f.lon, f.speedKmh, f.hr?.takeIf { it != 0 }, f.distanceM, nlat, nlon)
         }
@@ -46,6 +47,38 @@ object LocalRun {
             paddleUps = s.paddleUpCount, firstPaddleUp = s.distanceToFirstPaddleUp,
             maxDistanceFromLand = s.maxDistance, avgFoilingHr = s.avgFoilingHr, minFoilingHr = s.minFoilingHr,
             longestSegment = s.longestSegmentDistance, courseSec = s.courseSec, courseStart = s.courseStart,
+            local = true,
         )
     }
+
+    /** The run an upload became on the server, from its report (run id, or the link's ?id=). */
+    fun serverRun(u: Upload): String? =
+        (u.report?.run ?: u.report?.url?.substringAfter("id=", "")?.substringBefore('&')?.takeIf { it.isNotEmpty() })
+            ?.lowercase()
+
+    /** Whether an upload is a run to list from the phone: the server may yet import it. */
+    fun listed(u: Upload): Boolean = u.state != UploadState.TRIAL && u.state != UploadState.BACKUP && u.trial != true
+
+    /**
+     * The runs list with the phone's own runs in it: each listed upload's
+     * computed summary until the server's runs.csv has the run it became,
+     * newest first. computed is by upload id.
+     */
+    fun merged(log: UploadLog, server: List<RunSummary>, computed: Map<String, RunSummary>): List<RunSummary> {
+        val have = server.map { it.id.lowercase() }.toSet()
+        val mine = log.uploads.filter { listed(it) && serverRun(it)?.let { r -> r in have } != true }
+            .mapNotNull { computed[it.id] }
+        return if (mine.isEmpty()) server else (mine + server).sortedByDescending { it.start }
+    }
+
+    /** A summary with the upload's gear as it is now (changed on the upload's page). */
+    fun summaryGear(s: RunSummary, u: Upload): RunSummary = s.copy(
+        foil = u.foil.takeUnless { GearName.isUnspecified(it) }?.let(GearName::shown),
+        board = u.board?.takeUnless { GearName.isUnspecified(it) }?.let(GearName::shown))
+
+    /** As a summary for the list: the upload's gear and activity on it. */
+    fun summary(u: Upload, p: Processed, rules: RunRules): RunSummary =
+        summary(u.id, p, rules, activity = u.summary?.activity,
+            foil = u.foil.takeUnless { GearName.isUnspecified(it) }?.let(GearName::shown),
+            board = u.board?.takeUnless { GearName.isUnspecified(it) }?.let(GearName::shown))
 }

@@ -335,6 +335,10 @@ fun UploadDetail(id: String) {
                 else -> Text(Uploads.line(u), fontSize = 15.sp)
             }
         }
+        // Its stats, worked out on this phone until downwind.pro has the run (dwp #176).
+        if (u.state != UploadState.DONE) LaunchedEffect(Unit) { LocalRuns.start(context) }
+        val local by LocalRuns.ui.collectAsState()
+        if (u.state != UploadState.DONE) local[u.id]?.let { LocalStatsPanel(it) }
         if (u.state != UploadState.BACKUP) GearPanel(u)
         // Once it's a run: its activity and Downwind (the GPX's until then).
         if (u.state == UploadState.DONE) uploadRun(u)?.let { run -> ActivityPanel(run) }
@@ -351,6 +355,33 @@ fun UploadDetail(id: String) {
         if (u.state == UploadState.FAILED && !u.retrying && !u.retryAsked) {
             Button(onClick = { Uploads.retry(u.id) }) { Text("Try again") }
         }
+    }
+}
+
+/** A run's stats from its GPX on this phone; wind, swell and tides come once it's on downwind.pro. */
+@Composable
+private fun LocalStatsPanel(r: RunSummary) {
+    Panel {
+        Heading("STATS")
+        Text(RunText.title(r), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        val rows = listOfNotNull(
+            "Distance" to String.format(Locale.US, "%.2f km", r.distanceKm),
+            "Time" to RunText.duration(r.durationSec),
+            r.maxSpeedKmh?.let { "Top speed" to RunText.speed(it) },
+            r.bestKmKmh?.let { "Best km" to RunText.pace(it) },
+            r.courseSec?.let { "Course" to RunText.duration(it) },
+            r.distanceOnFoil?.let { "On foil" to String.format(Locale.US, "%.2f km", it / 1000) },
+            r.paddleUps?.let { "Paddle-ups" to it.toString() },
+            r.avgFoilingHr?.let { "Foiling HR" to String.format(Locale.US, "%.0f bpm", it) },
+            r.maxDistanceFromLand?.let { "From land" to String.format(Locale.US, "%.1f km", it / 1000) },
+        )
+        rows.forEach { (k, v) ->
+            Row(Modifier.fillMaxWidth()) {
+                Text(k, fontSize = 14.sp, color = Secondary, modifier = Modifier.weight(1f))
+                Text(v, fontSize = 14.sp)
+            }
+        }
+        Text("Worked out on this phone. Wind, swell and tides come once it's on downwind.pro.", fontSize = 12.sp, color = Secondary)
     }
 }
 
