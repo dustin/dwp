@@ -39,6 +39,21 @@ final class RouteTrackerTests: XCTestCase {
         XCTAssertNil(take(&t, 20, north: 0, lon: -156.5))
     }
 
+    /// Off course but closing on it well: keep going, not turn (Dustin
+    /// 2026-12-23); moving away again: turn.
+    func testKeepGoingWhileClosing() {
+        var t = RouteTracker()
+        XCTAssertEqual(take(&t, 1, north: 0, lon: -156.5), .picked("Test"))
+        XCTAssertEqual(take(&t, 5, north: 400), .off(.left))
+        guard case .returning(let eta)? = take(&t, 6, north: 398) else { return XCTFail("not returning") }
+        XCTAssertEqual(eta, 99, accuracy: 2)  // 198 m out at 2 m/s
+        XCTAssertEqual(t.backIn ?? 0, 99, accuracy: 2)
+        XCTAssertNil(take(&t, 7, north: 396))
+        XCTAssertEqual(take(&t, 8, north: 400), .off(.left))      // heading away: turn
+        XCTAssertNil(t.backIn)
+        XCTAssertEqual(RouteNow.spoken(.returning(99), nil), "Keep going, back on course in 2 minutes")
+    }
+
     func testRoughFixesSayNothing() {
         var t = RouteTracker()
         XCTAssertNil(t.take(t: 0, lat: 21, lon: -156.5, accuracy: 40, speed: 5, course: 90, routes: routes))

@@ -22,6 +22,20 @@ class RouteTrackerTest {
     private fun RouteTracker.at(s: Double, north: Double, lon: Double = -156.47, course: Double = 90.0) =
         take(s, 21.0 + north / m, lon, 5.0, 5.0, course, routes)
 
+    /** Off course but closing on it well: keep going, not turn (Dustin 2026-12-23); moving away again: turn. */
+    @Test
+    fun keepGoingWhileClosing() {
+        val t = RouteTracker()
+        assertEquals(RouteTracker.Cue.Picked("Test"), t.at(1.0, 0.0, lon = -156.5))
+        assertEquals(RouteTracker.Cue.Off(Guidance.Side.LEFT), t.at(5.0, 400.0))
+        val c = t.at(6.0, 398.0) as RouteTracker.Cue.Returning // 198 m out at 2 m/s
+        assertEquals(99.0, c.seconds, 2.0)
+        assertNull(t.at(7.0, 396.0))
+        assertEquals(RouteTracker.Cue.Off(Guidance.Side.LEFT), t.at(8.0, 400.0)) // heading away: turn
+        assertNull(t.backIn)
+        assertEquals("Keep going, back on course in 2 minutes", RouteNow.spoken(RouteTracker.Cue.Returning(99.0), null))
+    }
+
     @Test
     fun picksUpThenWarnsOffBack() {
         val t = RouteTracker()

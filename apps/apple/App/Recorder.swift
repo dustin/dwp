@@ -441,7 +441,7 @@ final class Recorder: NSObject, ObservableObject {
         let cue = routeTracker.take(t: f.t, lat: f.lat, lon: f.lon, accuracy: f.acc, speed: f.spd,
                                     course: f.crs, routes: nil) ?? picked
         route = routeTracker.route.map {
-            RouteNow(name: $0.name, guidance: routeTracker.guidance, backAt: routeTracker.backAt, course: f.crs ?? routeTracker.course)
+            RouteNow(name: $0.name, guidance: routeTracker.guidance, backAt: routeTracker.backAt, course: f.crs ?? routeTracker.course, backIn: routeTracker.backIn)
         }
         guard let cue else { return }
         let device = WKInterfaceDevice.current()
@@ -457,6 +457,8 @@ final class Recorder: NSObject, ObservableObject {
         case .off(let side):
             log("route", "off route, \(side.rawValue)")
             device.play(.failure)
+        case .returning:
+            device.play(.directionUp)
         case .back:
             device.play(.success)
         }

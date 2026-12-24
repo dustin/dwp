@@ -256,6 +256,10 @@ public struct RouteTracker: Sendable {
         case warn(Guidance.Side)
         /// Went past an edge, and again every `repeatOff` while still off.
         case off(Guidance.Side)
+        /// Off, but closing on the course well enough to be back in about
+        /// this many seconds: keep going, no need to turn (Dustin 2026-12-23).
+        /// Again every `repeatReturning` while it holds.
+        case returning(Double)
         /// Back between the edges, clear of the warning.
         case back
         /// Reached the finish.
@@ -273,6 +277,15 @@ public struct RouteTracker: Sendable {
     public static let leave = 5000.0
     /// Slower than this (m/s) the course says nothing about where they're going.
     public static let moving = 1.5
+    /// Off course and closing on it at least this fast (m/s), and at least
+    /// this share of their speed (about 15° toward it), counts as making
+    /// progress: a shallower line is too slow and they're told to turn.
+    public static let closingMin = 0.3
+    public static let closingShare = 0.25
+    /// Making progress, but more than this many seconds out: turn.
+    public static let returningMax = 600.0
+    /// Making progress: say so again this often.
+    public static let repeatReturning = 60.0
 
     public private(set) var route: Routes.Route?
     public private(set) var guidance: Guidance?
@@ -280,6 +293,13 @@ public struct RouteTracker: Sendable {
     /// route for a few seconds after.
     public private(set) var backAt: Double?
     private var offCueAt: Double?
+    /// Off course: how fast (m/s, smoothed) the run closes on the edge it
+    /// crossed, from the last fix's distance past it.
+    private var closing: Double?
+    private var lastOff: (t: Double, past: Double, side: Guidance.Side)?
+    private var returning = false
+    /// Off course but making progress: about how many seconds until back on.
+    public private(set) var backIn: Double?
     private var done: Set<String> = []
     /// The last fix taken, for a speed and course when a fix has none
     /// (simulated locations; some devices now and then).
@@ -337,10 +357,18 @@ public struct RouteTracker: Sendable {
             g.state = .near
         }
         guidance = g
+        track(g, t: t, speed: speed)
         switch (was, g.state) {
         case (_, .off):
-            if was != .off || t - (offCueAt ?? 0) >= Self.repeatOff {
+            if let eta = backIn {
+                if !returning || t - (offCueAt ?? 0) >= Self.repeatReturning {
+                    offCueAt = t
+                    returning = true
+                    return .returning(eta)
+                }
+            } else if was != .off || returning || t - (offCueAt ?? 0) >= Self.repeatOff {
                 offCueAt = t
+                returning = false
                 return .off(g.side)
             }
         case (.on?, .near), (nil, .near):
@@ -355,6 +383,30 @@ public struct RouteTracker: Sendable {
         }
         return nil
     }
+
+    /// Off course: how fast the run closes on the edge, and whether that's
+    /// progress enough to keep going (backIn) rather than turn.
+    private mutating func track(_ g: Guidance, t: Double, speed: Double?) {
+        guard g.state == .off else {
+            closing = nil
+            lastOff = nil
+            backIn = nil
+            returning = false
+            return
+        }
+        if let l = lastOff, l.side == g.side, t > l.t, t - l.t <= 30 {
+            let rate = (l.past - g.edgeMeters) / (t - l.t)
+            closing = closing.map { 0.6 * $0 + 0.4 * rate } ?? rate
+        } else {
+            closing = nil
+        }
+        lastOff = (t, g.edgeMeters, g.side)
+        if let c = closing, c >= max(Self.closingMin, Self.closingShare * (speed ?? 0)), g.edgeMeters / c <= Self.returningMax {
+            backIn = g.edgeMeters / c
+        } else {
+            backIn = nil
+        }
+    }
 }
 
 /// The route as a run field and the guidance screens show it.
@@ -363,11 +415,14 @@ public struct RouteNow: Sendable, Equatable {
     public var guidance: Guidance?
     /// When the run last came back on route (Back on course shows a few seconds).
     public var backAt: Double?
+    /// Off course but making progress: about how many seconds until back on.
+    public var backIn: Double?
     /// The run's course over ground (degrees true) when moving: arrows turn
     /// by it, else by the compass.
     public var course: Double?
 
-    public init(name: String, guidance: Guidance?, backAt: Double? = nil, course: Double? = nil) {
+    public init(name: String, guidance: Guidance?, backAt: Double? = nil, course: Double? = nil, backIn: Double? = nil) {
+        self.backIn = backIn
         self.name = name
         self.guidance = guidance
         self.backAt = backAt
@@ -379,6 +434,7 @@ public struct RouteNow: Sendable, Equatable {
     /// a bearing drawn north-up reads as a turn, the wrong one half the time.
     public func turn(heading: Double?) -> Double? {
         guard let g = guidance else { return nil }
+        if g.state == .off, backIn != nil { return 0 }  // keep going: straight ahead
         guard let by = course ?? heading else {
             let lean: Double = g.state == .off ? 90 : 45
             return steer == .right ? lean : 360 - lean
@@ -394,6 +450,7 @@ public struct RouteNow: Sendable, Equatable {
     /// What the guidance screen says in big letters: "Veer right", "Turn right".
     public var headline: String {
         guard let g = guidance, g.state != .on, let s = steer else { return "Back on course" }
+        if g.state == .off, backIn != nil { return "Keep going" }
         return (g.state == .off ? "Turn " : "Veer ") + s.rawValue
     }
 
@@ -414,7 +471,7 @@ public struct RouteNow: Sendable, Equatable {
         switch g.state {
         case .on: return "On course"
         case .near: return "\(headline) · \(v) \(u)"
-        case .off: return "\(headline) · \(v) \(u) out"
+        case .off: return backIn.map { "Keep going · back in \(Self.minutes($0))" } ?? "\(headline) · \(v) \(u) out"
         }
     }
 
@@ -424,6 +481,13 @@ public struct RouteNow: Sendable, Equatable {
         ("Pailolo", "Pie-lo-lo"), ("Kaunakakai", "Cow-na-ka-kai"), ("Honolua", "Ho-no-loo-ah"),
         ("Kīhei", "Kee-hay"), ("Kihei", "Kee-hay"), ("Maliko", "Mah-lee-ko"), ("Hoʻokipa", "Ho-oh-kee-pa"),
     ]
+
+    /// "2 min" ("2 minutes" said aloud), "under a minute".
+    public static func minutes(_ seconds: Double, long: Bool = false) -> String {
+        if seconds < 60 { return long ? "under a minute" : "<1 min" }
+        let m = Int((seconds / 60).rounded())
+        return long ? "\(m) minute\(m == 1 ? "" : "s")" : "\(m) min"
+    }
 
     /// Words to hand a voice: the names in `sayAs` respelled.
     public static func forVoice(_ words: String) -> String {
@@ -436,6 +500,7 @@ public struct RouteNow: Sendable, Equatable {
         case .picked(let n): return "Guiding on \(n)"
         case .finished(let n): return "\(n) finished"
         case .back: return "Back on course"
+        case .returning(let eta): return "Keep going, back on course in \(minutes(eta, long: true))"
         case .warn(let s):
             let m = g.map { Int(($0.edgeMeters / 10).rounded() * 10) } ?? 0
             return "Approaching edge, \(m) meters, veer \(s == .left ? "right" : "left")"

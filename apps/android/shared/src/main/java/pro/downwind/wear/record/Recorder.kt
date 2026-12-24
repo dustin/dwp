@@ -285,7 +285,7 @@ object Recorder {
             }
         }
         val cue = routeTracker.take(f.t, f.lat, f.lon, f.acc, f.spd, f.crs, null) ?: picked
-        val now = routeTracker.route?.let { RouteNow(it.name, routeTracker.guidance, routeTracker.backAt, f.crs ?: routeTracker.course) }
+        val now = routeTracker.route?.let { RouteNow(it.name, routeTracker.guidance, routeTracker.backAt, f.crs ?: routeTracker.course, routeTracker.backIn) }
         state.update { it.copy(route = now) }
         cue ?: return
         when (cue) {
@@ -299,6 +299,7 @@ object Recorder {
                 when (cue) {
                     is RouteTracker.Cue.Off -> longArrayOf(0, 500, 150, 500)
                     is RouteTracker.Cue.Warn -> longArrayOf(0, 120, 120, 120)
+                    is RouteTracker.Cue.Returning -> longArrayOf(0, 60, 80, 60)
                     else -> longArrayOf(0, 80)
                 },
             )

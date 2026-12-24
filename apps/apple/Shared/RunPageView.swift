@@ -188,7 +188,8 @@ struct RouteGuideView: View {
                         .rotationEffect(.degrees(route.turn(heading: heading) ?? 0))
                     Text(route.headline).font(.title3.bold()).foregroundStyle(fg)
                     let (v, u) = Geo.distance(g.edgeMeters)
-                    Text(state == .off ? "Off course, \(v) \(u) out · steer \(Int(g.back.rounded()) % 360)°"
+                    Text(state == .off ? route.backIn.map { "Back on course in \(RouteNow.minutes($0)) · \(v) \(u) out" }
+                         ?? "Off course, \(v) \(u) out · steer \(Int(g.back.rounded()) % 360)°"
                          : "Approaching edge \(v) \(u) · \(route.name)")
                         .font(.footnote).multilineTextAlignment(.center)
                     RouteBand(pos: g.pos).frame(height: 8).padding(.horizontal, 10).padding(.top, 4)

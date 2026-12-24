@@ -381,7 +381,7 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
                 Text(route.headline, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = fg)
                 val (v, u) = Geo.distance(g.edgeMeters)
                 Text(
-                    if (state == Guidance.State.OFF) "Off course, $v $u out · steer ${kotlin.math.round(g.back).toInt() % 360}°" else "Approaching edge $v $u · ${route.name}",
+                    if (state == Guidance.State.OFF) route.backIn?.let { "Back on course in ${RouteNow.minutes(it)} · $v $u out" } ?: "Off course, $v $u out · steer ${kotlin.math.round(g.back).toInt() % 360}°" else "Approaching edge $v $u · ${route.name}",
                     fontSize = 17.sp, color = Color.White,
                 )
                 RouteBand(g.pos, Modifier.fillMaxWidth(0.7f).height(12.dp))

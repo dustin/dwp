@@ -211,6 +211,8 @@ class RouteTracker {
         data class Warn(val side: Guidance.Side) : Cue
         /** Went past an edge, and again every REPEAT_OFF while still off. */
         data class Off(val side: Guidance.Side) : Cue
+        /** Off, but closing on the course well enough to be back in about this many seconds: keep going (Dustin 2026-12-23). Again every REPEAT_RETURNING while it holds. */
+        data class Returning(val seconds: Double) : Cue
         /** Back between the edges, clear of the warning. */
         data object Back : Cue
         /** Reached the finish. */
@@ -228,6 +230,13 @@ class RouteTracker {
         const val LEAVE = 5000.0
         /** Slower than this (m/s) the course says nothing about where they're going. */
         const val MOVING = 1.5
+        /** Off course and closing on it at least this fast (m/s), and this share of their speed (about 15° toward it), counts as progress; shallower: turn. */
+        const val CLOSING_MIN = 0.3
+        const val CLOSING_SHARE = 0.25
+        /** Making progress, but more than this many seconds out: turn. */
+        const val RETURNING_MAX = 600.0
+        /** Making progress: say so again this often. */
+        const val REPEAT_RETURNING = 60.0
     }
 
     var route: Routes.Route? = null
@@ -238,6 +247,13 @@ class RouteTracker {
     var backAt: Double? = null
         private set
     private var offCueAt: Double? = null
+    /** Off course: how fast (m/s, smoothed) the run closes on the edge it crossed. */
+    private var closing: Double? = null
+    private var lastOff: Triple<Double, Double, Guidance.Side>? = null
+    private var returning = false
+    /** Off course but making progress: about how many seconds until back on. */
+    var backIn: Double? = null
+        private set
     /** The last fix taken, for a speed and course when a fix has none (simulated locations; some devices now and then). */
     private var prev: Triple<Double, Double, Double>? = null
     private val done = mutableSetOf<String>()
@@ -295,10 +311,22 @@ class RouteTracker {
             g = g.copy(state = Guidance.State.NEAR)
         }
         guidance = g
+        track(g, t, speed)
+        val eta = backIn
         return when {
-            g.state == Guidance.State.OFF -> {
-                if (was != Guidance.State.OFF || t - (offCueAt ?: 0.0) >= REPEAT_OFF) {
+            g.state == Guidance.State.OFF && eta != null -> {
+                if (!returning || t - (offCueAt ?: 0.0) >= REPEAT_RETURNING) {
                     offCueAt = t
+                    returning = true
+                    Cue.Returning(eta)
+                } else {
+                    null
+                }
+            }
+            g.state == Guidance.State.OFF -> {
+                if (was != Guidance.State.OFF || returning || t - (offCueAt ?: 0.0) >= REPEAT_OFF) {
+                    offCueAt = t
+                    returning = false
                     Cue.Off(g.side)
                 } else {
                     null
@@ -316,6 +344,31 @@ class RouteTracker {
             else -> null
         }
     }
+
+    /** Off course: how fast the run closes on the edge, and whether that's progress enough to keep going (backIn) rather than turn. */
+    private fun track(g: Guidance, t: Double, speed: Double?) {
+        if (g.state != Guidance.State.OFF) {
+            closing = null
+            lastOff = null
+            backIn = null
+            returning = false
+            return
+        }
+        val l = lastOff
+        closing = if (l != null && l.third == g.side && t > l.first && t - l.first <= 30) {
+            val rate = (l.second - g.edgeMeters) / (t - l.first)
+            closing?.let { 0.6 * it + 0.4 * rate } ?: rate
+        } else {
+            null
+        }
+        lastOff = Triple(t, g.edgeMeters, g.side)
+        val c = closing
+        backIn = if (c != null && c >= maxOf(CLOSING_MIN, CLOSING_SHARE * (speed ?: 0.0)) && g.edgeMeters / c <= RETURNING_MAX) {
+            g.edgeMeters / c
+        } else {
+            null
+        }
+    }
 }
 
 /** The route as a run field and the guidance screens show it. */
@@ -326,10 +379,13 @@ data class RouteNow(
     val backAt: Double? = null,
     /** The run's course over ground (degrees true) when moving: arrows turn by it, else by the compass. */
     val course: Double? = null,
+    /** Off course but making progress: about how many seconds until back on. */
+    val backIn: Double? = null,
 ) {
     /** Degrees to turn an arrow pointing the way back (0: straight ahead). */
     fun turn(heading: Double?): Double? {
         val g = guidance ?: return null
+        if (g.state == Guidance.State.OFF && backIn != null) return 0.0 // keep going: straight ahead
         // With no course or heading to turn it by, it leans the way to steer: a bearing drawn north-up reads as a turn, the wrong one half the time.
         val by = course ?: heading ?: run {
             val lean = if (g.state == Guidance.State.OFF) 90.0 else 45.0
@@ -348,6 +404,7 @@ data class RouteNow(
             val g = guidance
             val s = steer
             if (g == null || g.state == Guidance.State.ON || s == null) return "Back on course"
+            if (g.state == Guidance.State.OFF && backIn != null) return "Keep going"
             return (if (g.state == Guidance.State.OFF) "Turn " else "Veer ") + s.id
         }
 
@@ -368,7 +425,7 @@ data class RouteNow(
             return when (g.state) {
                 Guidance.State.ON -> "On course"
                 Guidance.State.NEAR -> "$headline · $v $u"
-                Guidance.State.OFF -> "$headline · $v $u out"
+                Guidance.State.OFF -> backIn?.let { "Keep going · back in ${minutes(it)}" } ?: "$headline · $v $u out"
             }
         }
 
@@ -381,6 +438,13 @@ data class RouteNow(
             "Kīhei" to "Kee-hay", "Kihei" to "Kee-hay", "Maliko" to "Mah-lee-ko", "Hoʻokipa" to "Ho-oh-kee-pa",
         )
 
+        /** "2 min" ("2 minutes" said aloud), "under a minute". */
+        fun minutes(seconds: Double, long: Boolean = false): String {
+            if (seconds < 60) return if (long) "under a minute" else "<1 min"
+            val m = (seconds / 60).roundToInt()
+            return if (long) "$m minute${if (m == 1) "" else "s"}" else "$m min"
+        }
+
         /** Words to hand a voice: the names in SAY_AS respelled. */
         fun forVoice(words: String): String = SAY_AS.fold(words) { w, (from, to) -> w.replace(from, to, ignoreCase = true) }
 
@@ -389,6 +453,7 @@ data class RouteNow(
             is RouteTracker.Cue.Picked -> "Guiding on ${cue.name}"
             is RouteTracker.Cue.Finished -> "${cue.name} finished"
             RouteTracker.Cue.Back -> "Back on course"
+            is RouteTracker.Cue.Returning -> "Keep going, back on course in ${minutes(cue.seconds, long = true)}"
             is RouteTracker.Cue.Warn -> {
                 val m = g?.let { (it.edgeMeters / 10).roundToInt() * 10 } ?: 0
                 "Approaching edge, $m meters, veer ${if (cue.side == Guidance.Side.LEFT) "right" else "left"}"
