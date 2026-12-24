@@ -270,6 +270,10 @@ public struct RouteTracker: Sendable {
     public static let maxAccuracy = 25.0
     /// Off course: cue again this often.
     public static let repeatOff = 10.0
+    /// No two cues closer than this (Dustin: "It should not alert more than
+    /// once every ten seconds"). A cue held back is said once the gap is up,
+    /// as fits the state then.
+    public var quiet = 10.0
     /// Back to On only this far clear of the warning distance, so riding
     /// along it doesn't buzz every few seconds.
     public static let clear = 20.0
@@ -300,6 +304,8 @@ public struct RouteTracker: Sendable {
     /// route for a few seconds after.
     public private(set) var backAt: Double?
     private var offCueAt: Double?
+    private var said: (t: Double, cue: Cue)?
+    private var owed = false
     /// Off course: the distance past the edge crossed over the last
     /// `closingOver` seconds, for how fast the run closes on it. Over a
     /// window, not fix to fix: simulated and real fixes come unevenly.
@@ -332,6 +338,37 @@ public struct RouteTracker: Sendable {
     /// Takes a fix; what to tell the rider, if anything.
     public mutating func take(t: Double, lat: Double, lon: Double, accuracy: Double?, speed: Double?,
                               course: Double?, routes: Routes?) -> Cue? {
+        let cue = decide(t: t, lat: lat, lon: lon, accuracy: accuracy, speed: speed, course: course, routes: routes)
+        switch cue {
+        case .picked?, .finished?:
+            said = (t, cue!)
+            owed = false
+            return cue
+        default: break
+        }
+        if let s = said, t - s.t < quiet {
+            if cue != nil { owed = true }
+            return nil
+        }
+        var out = cue
+        if out == nil, owed, let now = stateCue(), now != said?.cue { out = now }
+        owed = false
+        if let out { said = (t, out) }
+        return out
+    }
+
+    /// The cue that fits where the rider is now, for one held back.
+    private func stateCue() -> Cue? {
+        guard route != nil, let g = guidance else { return nil }
+        switch g.state {
+        case .near: return .warn(g.side)
+        case .on: return .back
+        case .off: return backIn.map { .returning($0) } ?? .off(g.side)
+        }
+    }
+
+    private mutating func decide(t: Double, lat: Double, lon: Double, accuracy: Double?, speed: Double?,
+                                 course: Double?, routes: Routes?) -> Cue? {
         if let a = accuracy, a > Self.maxAccuracy { return nil }
         var speed = speed, course = course
         if let p = prev, t > p.t, t - p.t <= 30, speed == nil || course == nil {

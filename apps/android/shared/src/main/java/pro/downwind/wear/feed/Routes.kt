@@ -224,6 +224,8 @@ class RouteTracker {
         const val MAX_ACCURACY = 25.0
         /** Off course: cue again this often. */
         const val REPEAT_OFF = 10.0
+        /** No two cues closer than this (Dustin: "It should not alert more than once every ten seconds"). A cue held back is said once the gap is up, as fits the state then. */
+        const val QUIET = 10.0
         /** Back to On only this far clear of the warning distance. */
         const val CLEAR = 20.0
         /** Beyond this from the corridor the run has left the route: it's dropped. */
@@ -277,8 +279,41 @@ class RouteTracker {
         offCueAt = null
     }
 
+    var quiet = QUIET
+    private var said: Pair<Double, Cue>? = null
+    private var owed = false
+
     /** Takes a fix; what to tell the rider, if anything. */
     fun take(t: Double, lat: Double, lon: Double, accuracy: Double?, speed0: Double?, course0: Double?, routes: Routes?): Cue? {
+        val cue = decide(t, lat, lon, accuracy, speed0, course0, routes)
+        if (cue is Cue.Picked || cue is Cue.Finished) {
+            said = t to cue
+            owed = false
+            return cue
+        }
+        val s = said
+        if (s != null && t - s.first < quiet) {
+            if (cue != null) owed = true
+            return null
+        }
+        val out = cue ?: if (owed) stateCue()?.takeIf { it != s?.second } else null
+        owed = false
+        if (out != null) said = t to out
+        return out
+    }
+
+    /** The cue that fits where the rider is now, for one held back. */
+    private fun stateCue(): Cue? {
+        if (route == null) return null
+        val g = guidance ?: return null
+        return when (g.state) {
+            Guidance.State.NEAR -> Cue.Warn(g.side)
+            Guidance.State.ON -> Cue.Back
+            Guidance.State.OFF -> backIn?.let { Cue.Returning(it) } ?: Cue.Off(g.side)
+        }
+    }
+
+    private fun decide(t: Double, lat: Double, lon: Double, accuracy: Double?, speed0: Double?, course0: Double?, routes: Routes?): Cue? {
         if (accuracy != null && accuracy > MAX_ACCURACY) return null
         var speed = speed0
         var course = course0

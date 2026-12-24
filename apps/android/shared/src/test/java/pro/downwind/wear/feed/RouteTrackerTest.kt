@@ -27,6 +27,7 @@ class RouteTrackerTest {
     @Test
     fun keepGoingWhileClosing() {
         val t = RouteTracker()
+        t.quiet = 0.0
         assertEquals(RouteTracker.Cue.Picked("Test"), t.at(1.0, 0.0, lon = -156.5))
         assertEquals(RouteTracker.Cue.Off(Guidance.Side.LEFT), t.at(5.0, 400.0))
         assertNull(t.at(7.0, 396.0)) // closing, but not 4 s of it yet
@@ -42,6 +43,7 @@ class RouteTrackerTest {
     @Test
     fun picksUpThenWarnsOffBack() {
         val t = RouteTracker()
+        t.quiet = 0.0
         assertNull(t.at(0.0, 0.0, lon = -156.5, course = 270.0))
         assertEquals(RouteTracker.Cue.Picked("Test"), t.at(1.0, 0.0, lon = -156.5))
         assertNull(t.at(2.0, 0.0))
@@ -57,6 +59,20 @@ class RouteTrackerTest {
         assertEquals(RouteTracker.Cue.Finished("Test"), t.at(19.0, 0.0, lon = -156.4501))
         assertNull(t.route)
         assertNull(t.at(20.0, 0.0, lon = -156.5)) // done with it this run
+    }
+
+    /** No two cues within 10 s (Dustin 2026-12-23); what was held back is said after, as fits then. */
+    @Test
+    fun tenSecondsBetweenCues() {
+        val t = RouteTracker()
+        assertEquals(RouteTracker.Cue.Picked("Test"), t.at(1.0, 0.0, lon = -156.5))
+        assertNull(t.at(3.0, 150.0))
+        assertNull(t.at(5.0, 260.0))
+        assertEquals(RouteTracker.Cue.Off(Guidance.Side.LEFT), t.at(11.0, 260.0))
+        assertNull(t.at(12.0, 150.0))
+        assertNull(t.at(13.0, 50.0))
+        assertEquals(RouteTracker.Cue.Back, t.at(21.0, 50.0))
+        assertNull(t.at(40.0, 50.0))
     }
 
     @Test

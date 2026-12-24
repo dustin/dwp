@@ -20,6 +20,7 @@ final class RouteTrackerTests: XCTestCase {
 
     func testPicksUpThenWarnsOffBack() {
         var t = RouteTracker()
+        t.quiet = 0
         XCTAssertNil(t.take(t: 0, lat: 21, lon: -156.5, accuracy: 5, speed: 5, course: 270, routes: routes))
         XCTAssertEqual(take(&t, 1, north: 0, lon: -156.5), .picked("Test"))
         XCTAssertNil(take(&t, 2, north: 0))
@@ -43,6 +44,7 @@ final class RouteTrackerTests: XCTestCase {
     /// 2026-12-23); moving away again: turn.
     func testKeepGoingWhileClosing() {
         var t = RouteTracker()
+        t.quiet = 0
         XCTAssertEqual(take(&t, 1, north: 0, lon: -156.5), .picked("Test"))
         XCTAssertEqual(take(&t, 5, north: 400), .off(.left))
         XCTAssertNil(take(&t, 7, north: 396))                       // closing, but not 4 s of it yet
@@ -53,6 +55,20 @@ final class RouteTrackerTests: XCTestCase {
         XCTAssertEqual(take(&t, 16, north: 404), .off(.left))       // heading away: turn
         XCTAssertNil(t.backIn)
         XCTAssertEqual(RouteNow.spoken(.returning(99), nil), "Keep going, back on course in 2 minutes")
+    }
+
+    /// No two cues within 10 s (Dustin 2026-12-23); what was held back is
+    /// said after, as fits then.
+    func testTenSecondsBetweenCues() {
+        var t = RouteTracker()
+        XCTAssertEqual(take(&t, 1, north: 0, lon: -156.5), .picked("Test"))
+        XCTAssertNil(take(&t, 3, north: 150))
+        XCTAssertNil(take(&t, 5, north: 260))
+        XCTAssertEqual(take(&t, 11, north: 260), .off(.left))
+        XCTAssertNil(take(&t, 12, north: 150))
+        XCTAssertNil(take(&t, 13, north: 50))
+        XCTAssertEqual(take(&t, 21, north: 50), .back)
+        XCTAssertNil(take(&t, 40, north: 50))
     }
 
     func testRoughFixesSayNothing() {
