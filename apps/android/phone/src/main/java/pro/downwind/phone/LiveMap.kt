@@ -232,7 +232,7 @@ internal fun routesJson(routes: List<Routes.Route>): String = buildJsonObject {
 }.toString()
 
 /** Escorts' tails as GeoJSON lines and their heads as points with an icon name. */
-private fun escortJson(escorts: List<EscortTrail>): Pair<String, String> {
+private fun escortJson(escorts: List<EscortTrail>, mine: String? = null, me: Pair<Double, Double>? = null): Pair<String, String> {
     val lines = buildJsonObject {
         put("type", "FeatureCollection")
         putJsonArray("features") {
@@ -268,14 +268,16 @@ private fun escortJson(escorts: List<EscortTrail>): Pair<String, String> {
                         },
                     )
                 }
-                val p = e.points.lastOrNull() ?: continue
+                // Your own escort sits where this phone is, in place of the blue dot.
+                val p = (if (e.escort.session == mine) me else null)
+                    ?: e.points.lastOrNull()?.let { it.lat to it.lon } ?: continue
                 add(
                     buildJsonObject {
                         put("type", "Feature")
                         putJsonObject("properties") { put("icon", "escort-" + e.escort.icon) }
                         putJsonObject("geometry") {
                             put("type", "Point")
-                            putJsonArray("coordinates") { add(JsonPrimitive(p.lon)); add(JsonPrimitive(p.lat)) }
+                            putJsonArray("coordinates") { add(JsonPrimitive(p.second)); add(JsonPrimitive(p.first)) }
                         }
                     },
                 )
@@ -334,6 +336,10 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
     val trails = out.trails.shown
     val escorts = out.trails.escortsShown
     val me = OutNow.position()
+    val escortUi by Escort.ui.collectAsState()
+    // Escorting: you show as your escort icon, not the blue dot as well.
+    val mine = if (escortUi.on) Escort.session else null
+    val mineShown = mine != null && escorts.any { it.escort.session == mine }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     var fitted by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("liveMap", android.content.Context.MODE_PRIVATE) }
@@ -353,9 +359,9 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
                 val style = m?.style ?: return@LaunchedEffect
                 (style.getSource("routes") as? GeoJsonSource)?.setGeoJson(routesJson(if (routesOn) routes else emptyList()))
             }
-            LaunchedEffect(m, trails, escorts, me, now.toLong() / 5) {
+            LaunchedEffect(m, trails, escorts, me, mine, now.toLong() / 5) {
                 val style = m?.style ?: return@LaunchedEffect
-                val (lines, points) = geojson(trails, now, me)
+                val (lines, points) = geojson(trails, now, if (mineShown) null else me)
                 (style.getSource("trails") as? GeoJsonSource)?.setGeoJson(lines)
                 (style.getSource("heads") as? GeoJsonSource)?.setGeoJson(points)
                 // Each escort's icon as a map image, made the first time it shows.
@@ -363,7 +369,7 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
                 (escorts.map { it.escort.icon } + escorts.flatMap { e -> e.escort.hints.filter { it.lat != null }.map { it.symbol } }).distinct().forEach { i ->
                     if (style.getImage("escort-$i") == null) style.addImage("escort-$i", emojiBitmap(i, px))
                 }
-                val (tails, heads) = escortJson(escorts)
+                val (tails, heads) = escortJson(escorts, mine, me)
                 (style.getSource("escort-tails") as? GeoJsonSource)?.setGeoJson(tails)
                 (style.getSource("escorts") as? GeoJsonSource)?.setGeoJson(heads)
                 val on = focus?.let { f -> trails.firstOrNull { it.rider.equals(f, ignoreCase = true) } }?.points?.lastOrNull()
@@ -563,9 +569,11 @@ private fun Panel(
                 val st = t.stats(now) ?: return@items
                 RiderCard(t, st, me, heading, openRun, openRider, goTo)
             }
-            if (escorts.isNotEmpty()) {
+            // Not yourself: your own escort is the bar above.
+            val others = escorts.filterNot { it.escort.session == Escort.session }
+            if (others.isNotEmpty()) {
                 item { Text("ESCORTS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.padding(top = 4.dp)) }
-                items(escorts, key = { "escort/" + it.escort.session }) { e -> EscortCard(e, now, me, goTo) }
+                items(others, key = { "escort/" + it.escort.session }) { e -> EscortCard(e, now, me, goTo) }
             }
         }
     }

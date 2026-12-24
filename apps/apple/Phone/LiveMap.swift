@@ -95,7 +95,8 @@ struct LiveMapView: View {
                             }
                         }
                     }
-                    if let p = e.points.last {
+                    // Your own escort is the user location below, with your icon.
+                    if let p = e.points.last, !(escort.on && e.id == escort.session) {
                         Annotation([e.escort.title, e.escort.with].compactMap { $0 }.joined(separator: " · "),
                                    coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon),
                                    anchor: .center) {
@@ -103,7 +104,14 @@ struct LiveMapView: View {
                         }
                     }
                 }
-                UserAnnotation()
+                // Escorting: you show as your icon, not the blue dot plus your escort marker.
+                if let mine = escort.info {
+                    UserAnnotation(anchor: .center) {
+                        Text(mine.icon).font(.system(size: 22)).shadow(color: .black, radius: 2)
+                    }
+                } else {
+                    UserAnnotation()
+                }
             }
             .mapStyle(.hybrid(elevation: .flat))
             // An escort placing a Hazard or Head here (#164): the tap is the place.
@@ -219,7 +227,8 @@ struct LiveMapView: View {
                     ForEach(trails) { t in
                         if let st = t.stats(now: now) { card(t, st, watched: watching.contains(t.rider)) }
                     }
-                    let escorts = out.trails.escortsShown
+                    // Not yourself: your own escort is the bar above.
+                    let escorts = out.trails.escortsShown.filter { !(escort.on && $0.id == escort.session) }
                     if !escorts.isEmpty {
                         Text("ESCORTS").font(.caption2.bold()).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
