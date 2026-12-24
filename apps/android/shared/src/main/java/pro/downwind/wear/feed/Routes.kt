@@ -237,6 +237,11 @@ class RouteTracker {
         const val RETURNING_MAX = 600.0
         /** Making progress: say so again this often. */
         const val REPEAT_RETURNING = 60.0
+        /** How fast it closes is measured over this many seconds (at least CLOSING_SPAN of them). */
+        const val CLOSING_OVER = 10.0
+        const val CLOSING_SPAN = 4.0
+        /** Once making progress, it holds until closing drops below this share of the bar, so a wobble doesn't flip Keep going and Turn. */
+        const val CLOSING_HOLD = 0.5
     }
 
     var route: Routes.Route? = null
@@ -247,9 +252,8 @@ class RouteTracker {
     var backAt: Double? = null
         private set
     private var offCueAt: Double? = null
-    /** Off course: how fast (m/s, smoothed) the run closes on the edge it crossed. */
-    private var closing: Double? = null
-    private var lastOff: Triple<Double, Double, Guidance.Side>? = null
+    /** Off course: the distance past the edge crossed over the last CLOSING_OVER seconds, for how fast the run closes on it (a window, not fix to fix: fixes come unevenly). */
+    private val pastLog = ArrayDeque<Triple<Double, Double, Guidance.Side>>()
     private var returning = false
     /** Off course but making progress: about how many seconds until back on. */
     var backIn: Double? = null
@@ -348,26 +352,23 @@ class RouteTracker {
     /** Off course: how fast the run closes on the edge, and whether that's progress enough to keep going (backIn) rather than turn. */
     private fun track(g: Guidance, t: Double, speed: Double?) {
         if (g.state != Guidance.State.OFF) {
-            closing = null
-            lastOff = null
+            pastLog.clear()
             backIn = null
             returning = false
             return
         }
-        val l = lastOff
-        closing = if (l != null && l.third == g.side && t > l.first && t - l.first <= 30) {
-            val rate = (l.second - g.edgeMeters) / (t - l.first)
-            closing?.let { 0.6 * it + 0.4 * rate } ?: rate
-        } else {
-            null
+        pastLog.lastOrNull()?.let { if (it.third != g.side || t <= it.first || t - it.first > 30) pastLog.clear() }
+        pastLog.addLast(Triple(t, g.edgeMeters, g.side))
+        while (t - pastLog.first().first > CLOSING_OVER) pastLog.removeFirst()
+        val first = pastLog.first()
+        if (t - first.first < CLOSING_SPAN) {
+            if (!returning) backIn = null
+            return
         }
-        lastOff = Triple(t, g.edgeMeters, g.side)
-        val c = closing
-        backIn = if (c != null && c >= maxOf(CLOSING_MIN, CLOSING_SHARE * (speed ?: 0.0)) && g.edgeMeters / c <= RETURNING_MAX) {
-            g.edgeMeters / c
-        } else {
-            null
-        }
+        val c = (first.second - g.edgeMeters) / (t - first.first)
+        val bar = maxOf(CLOSING_MIN, CLOSING_SHARE * (speed ?: 0.0)) * (if (returning) CLOSING_HOLD else 1.0)
+        val limit = RETURNING_MAX * (if (returning) 1.5 else 1.0)
+        backIn = if (c >= bar && g.edgeMeters / c <= limit) g.edgeMeters / c else null
     }
 }
 

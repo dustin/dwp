@@ -45,11 +45,12 @@ final class RouteTrackerTests: XCTestCase {
         var t = RouteTracker()
         XCTAssertEqual(take(&t, 1, north: 0, lon: -156.5), .picked("Test"))
         XCTAssertEqual(take(&t, 5, north: 400), .off(.left))
-        guard case .returning(let eta)? = take(&t, 6, north: 398) else { return XCTFail("not returning") }
-        XCTAssertEqual(eta, 99, accuracy: 2)  // 198 m out at 2 m/s
-        XCTAssertEqual(t.backIn ?? 0, 99, accuracy: 2)
-        XCTAssertNil(take(&t, 7, north: 396))
-        XCTAssertEqual(take(&t, 8, north: 400), .off(.left))      // heading away: turn
+        XCTAssertNil(take(&t, 7, north: 396))                       // closing, but not 4 s of it yet
+        guard case .returning(let eta)? = take(&t, 9, north: 392) else { return XCTFail("not returning") }
+        XCTAssertEqual(eta, 96, accuracy: 2)                         // 192 m out at 2 m/s
+        XCTAssertNil(take(&t, 10, north: 392))                       // a wobble: still keep going
+        XCTAssertNotNil(t.backIn)
+        XCTAssertEqual(take(&t, 16, north: 404), .off(.left))       // heading away: turn
         XCTAssertNil(t.backIn)
         XCTAssertEqual(RouteNow.spoken(.returning(99), nil), "Keep going, back on course in 2 minutes")
     }

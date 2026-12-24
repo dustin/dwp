@@ -286,6 +286,13 @@ public struct RouteTracker: Sendable {
     public static let returningMax = 600.0
     /// Making progress: say so again this often.
     public static let repeatReturning = 60.0
+    /// How fast it closes is measured over this many seconds (at least
+    /// `closingSpan` of them).
+    public static let closingOver = 10.0
+    public static let closingSpan = 4.0
+    /// Once making progress, it holds until closing drops below this share
+    /// of the bar, so a wobble doesn't flip Keep going and Turn back and forth.
+    public static let closingHold = 0.5
 
     public private(set) var route: Routes.Route?
     public private(set) var guidance: Guidance?
@@ -293,10 +300,10 @@ public struct RouteTracker: Sendable {
     /// route for a few seconds after.
     public private(set) var backAt: Double?
     private var offCueAt: Double?
-    /// Off course: how fast (m/s, smoothed) the run closes on the edge it
-    /// crossed, from the last fix's distance past it.
-    private var closing: Double?
-    private var lastOff: (t: Double, past: Double, side: Guidance.Side)?
+    /// Off course: the distance past the edge crossed over the last
+    /// `closingOver` seconds, for how fast the run closes on it. Over a
+    /// window, not fix to fix: simulated and real fixes come unevenly.
+    private var pastLog: [(t: Double, past: Double, side: Guidance.Side)] = []
     private var returning = false
     /// Off course but making progress: about how many seconds until back on.
     public private(set) var backIn: Double?
@@ -388,20 +395,22 @@ public struct RouteTracker: Sendable {
     /// progress enough to keep going (backIn) rather than turn.
     private mutating func track(_ g: Guidance, t: Double, speed: Double?) {
         guard g.state == .off else {
-            closing = nil
-            lastOff = nil
+            pastLog = []
             backIn = nil
             returning = false
             return
         }
-        if let l = lastOff, l.side == g.side, t > l.t, t - l.t <= 30 {
-            let rate = (l.past - g.edgeMeters) / (t - l.t)
-            closing = closing.map { 0.6 * $0 + 0.4 * rate } ?? rate
-        } else {
-            closing = nil
+        if pastLog.last.map({ $0.side != g.side || t <= $0.t || t - $0.t > 30 }) == true { pastLog = [] }
+        pastLog.append((t, g.edgeMeters, g.side))
+        pastLog.removeAll { t - $0.t > Self.closingOver }
+        guard let first = pastLog.first, t - first.t >= Self.closingSpan else {
+            if !returning { backIn = nil }
+            return
         }
-        lastOff = (t, g.edgeMeters, g.side)
-        if let c = closing, c >= max(Self.closingMin, Self.closingShare * (speed ?? 0)), g.edgeMeters / c <= Self.returningMax {
+        let c = (first.past - g.edgeMeters) / (t - first.t)
+        let bar = max(Self.closingMin, Self.closingShare * (speed ?? 0)) * (returning ? Self.closingHold : 1)
+        let limit = Self.returningMax * (returning ? 1.5 : 1)
+        if c >= bar, g.edgeMeters / c <= limit {
             backIn = g.edgeMeters / c
         } else {
             backIn = nil

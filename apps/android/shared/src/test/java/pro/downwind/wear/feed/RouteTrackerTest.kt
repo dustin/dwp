@@ -1,6 +1,7 @@
 package pro.downwind.wear.feed
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -28,10 +29,12 @@ class RouteTrackerTest {
         val t = RouteTracker()
         assertEquals(RouteTracker.Cue.Picked("Test"), t.at(1.0, 0.0, lon = -156.5))
         assertEquals(RouteTracker.Cue.Off(Guidance.Side.LEFT), t.at(5.0, 400.0))
-        val c = t.at(6.0, 398.0) as RouteTracker.Cue.Returning // 198 m out at 2 m/s
-        assertEquals(99.0, c.seconds, 2.0)
-        assertNull(t.at(7.0, 396.0))
-        assertEquals(RouteTracker.Cue.Off(Guidance.Side.LEFT), t.at(8.0, 400.0)) // heading away: turn
+        assertNull(t.at(7.0, 396.0)) // closing, but not 4 s of it yet
+        val c = t.at(9.0, 392.0) as RouteTracker.Cue.Returning // 192 m out at 2 m/s
+        assertEquals(96.0, c.seconds, 2.0)
+        assertNull(t.at(10.0, 392.0)) // a wobble: still keep going
+        assertNotNull(t.backIn)
+        assertEquals(RouteTracker.Cue.Off(Guidance.Side.LEFT), t.at(16.0, 404.0)) // heading away: turn
         assertNull(t.backIn)
         assertEquals("Keep going, back on course in 2 minutes", RouteNow.spoken(RouteTracker.Cue.Returning(99.0), null))
     }
