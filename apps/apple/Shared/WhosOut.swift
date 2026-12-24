@@ -26,14 +26,16 @@ final class WhosOut: NSObject, ObservableObject {
     private var polls = 0
     /// Every 2 min the whole trails again, to fill in batches that arrived late.
     static let fullEvery = 12
-    /// How many riders are out now (live, not ended), for the live map's
-    /// toolbar button; nil until known, or once a count can't be had for
-    /// 5 min. Only published when it changes.
+    /// How many riders are out now (live, not ended, with a point to show,
+    /// as the map lists them), for the live map's toolbar button; nil until
+    /// known, or once a count can't be had for 5 min. Only published when
+    /// it changes.
     @Published private(set) var liveCount: Int?
     private var countedAt: Date?
 
     private func counted(_ feed: LiveFeed) {
-        let n = feed.riders.filter { !$0.finished && $0.replay == nil }.count
+        // A session with no fix yet (only "alive") isn't on the map: not counted.
+        let n = feed.riders.filter { !$0.finished && $0.replay == nil && $0.last != nil }.count
         if n != liveCount { liveCount = n }
         countedAt = Date()
     }
