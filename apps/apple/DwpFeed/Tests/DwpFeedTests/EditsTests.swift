@@ -1,0 +1,70 @@
+import XCTest
+@testable import DwpFeed
+
+// Queued from/to edits (dwp #175).
+// Mirrors apps/android/shared/src/test/java/pro/downwind/wear/feed/EditsTest.kt.
+final class EditsTests: XCTestCase {
+    private func json(_ e: Edit) throws -> [String: Any] {
+        try JSONSerialization.jsonObject(with: JSONEncoder().encode(e)) as! [String: Any]
+    }
+
+    func testFromIsLeftOutOnlyWhenTheDeviceCantKnow() throws {
+        let wing = Edit.gear(run: "r", kind: "wing", from: nil, to: "Duotone Unit 5")
+        XCTAssertNil(try json(wing)["from"])
+        let none = Edit.gear(run: "r", kind: "foil", from: .name(nil), to: "Orca 685")
+        XCTAssertTrue(try json(none)["from"] is NSNull)
+        // and back again, from a saved outbox
+        let back = try JSONDecoder().decode([Edit].self, from: JSONEncoder().encode([wing, none]))
+        XCTAssertEqual(back, [wing, none])
+        XCTAssertNil(back[0].from)
+        XCTAssertEqual(back[1].from, .null)
+    }
+
+    func testFields() {
+        XCTAssertEqual(Edit.glitch(run: "r", at: 1766401234.4, dropped: true).field, "glitch:1766401234")
+        XCTAssertEqual(Edit.autoTrim(run: "r", from: (start: 10, end: nil)).to, .string("auto"))
+        XCTAssertEqual(Edit.trim(run: "r", from: (start: 10, end: nil), to: nil).from,
+                       .object(["start": .number(10), "end": .null]))
+        let gator = GearItem(kind: "board", name: "Gator", retired: false, only: ["sup_foil"])
+        let retire = Edit.gearItem(kind: "board", from: gator, name: nil, retired: true, only: nil)
+        XCTAssertEqual(retire.field, "gear-item:board")
+        XCTAssertEqual(retire.from, .object(["name": .string("Gator"), "retired": .bool(false)]))
+        XCTAssertEqual(retire.to, .object(["retired": .bool(true)]))
+        let new = Edit.gearItem(kind: "foil", from: nil, name: "Orca 685", retired: nil, only: nil)
+        XCTAssertEqual(new.from, .null)
+        XCTAssertEqual(new.to, .object(["name": .string("Orca 685"), "retired": .bool(false), "for": .array([])]))
+    }
+
+    func testOutboxAndState() throws {
+        var log = EditLog()
+        let a = Edit.activity(run: "r", from: "sup_foil", to: "wing")
+        let b = Edit.downwind(run: "r", from: true, to: false)
+        log.add([a, b])
+        XCTAssertEqual(log.rows.map(\.state), ["waiting", "waiting"])
+        let state = """
+        [{"id": "\(a.id)", "run": "r", "field": "activity", "from": "sup_foil", "to": "wing", "made": 1, "received": 2,
+          "state": "conflict", "current": "prone", "why": null, "done": 3, "mine": true}]
+        """
+        let sent = try JSONDecoder().decode([SentEdit].self, from: Data(state.utf8))
+        log.took(acked: [a.id], refused: [(id: b.id, why: "that id is taken")], sent: sent)
+        XCTAssertTrue(log.outbox.isEmpty)
+        XCTAssertTrue(log.undone(a.id))
+        XCTAssertTrue(log.undone(b.id))
+        XCTAssertFalse(log.undone(nil))
+        let row = log.rows[0]
+        XCTAssertEqual(row.what, "Activity: sup_foil → wing")
+        XCTAssertEqual(row.outcome, "Not changed: it's prone now")
+        XCTAssertEqual(row.again?.from, .string("prone"))
+        XCTAssertEqual(row.again?.to, .string("wing"))
+        XCTAssertNotEqual(row.again?.id, a.id)
+    }
+
+    func testTrimEndsFromRunJson() throws {
+        let t = try JSONDecoder().decode(RunDetail.Trim.self, from: Data("""
+        {"auto": true, "start_tsi": 1766401234, "end_tsi": null,
+         "head": {"seconds": 0, "distance": 0, "points": []}, "tail": {"seconds": 0, "distance": 0, "points": []}}
+        """.utf8))
+        XCTAssertEqual(t.startTsi, 1766401234)
+        XCTAssertNil(t.endTsi)
+    }
+}

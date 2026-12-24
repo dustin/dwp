@@ -1,11 +1,13 @@
+import Combine
 import DwpFeed
 import SwiftUI
 
 // Edit run (the run page's Edit menu, and a done upload's Change activity):
 // the activity, Downwind, and the gear of each kind the activity takes,
-// offered as the gear's "for" says (gear.csv, !gearfor). Each change is a
-// POST /app/run-gear; the bot does it and republishes. Shown at once, kept
-// on top of runs.csv for an hour (RunEdit in DwpFeed).
+// offered as the gear's "for" says (gear.csv, !gearfor). Each change is an
+// edit from what the run shows to what was picked, queued at once (dwp
+// #175, Edits.swift) and shown on top of runs.csv for an hour, unless it
+// comes to nothing (RunEdit in DwpFeed).
 // Android: apps/android/phone/.../RunEdit.kt.
 
 /// This phone's run changes, until runs.csv shows them.
@@ -14,34 +16,46 @@ final class RunEdits: ObservableObject {
     static let shared = RunEdits()
     private let key = "run-edits"
     @Published private(set) var pending: [RunEdit]
+    private var watching: AnyCancellable?
 
     init() {
         pending = UserDefaults.standard.data(forKey: key)
             .flatMap { try? JSONDecoder().decode([RunEdit].self, from: $0) } ?? []
+        // an edit that came to nothing stops showing as soon as the queue hears
+        watching = EditQueue.shared.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
     }
 
-    /// run with this phone's changes on top.
+    /// run with this phone's changes on top (not those that came to nothing).
     func shown(_ run: RunSummary) -> RunSummary {
-        RunEdit.apply(RunEdit.live(pending, now: Date().timeIntervalSince1970), to: run)
+        let log = EditQueue.shared.log
+        let live = RunEdit.live(pending, now: Date().timeIntervalSince1970).filter { !log.undone($0.id) }
+        return RunEdit.apply(live, to: run)
     }
 
-    /// Send each change in order; false at the first not sent (no link, no
-    /// network, or refused): the ones before it stand.
-    func send(run: String, _ changes: [(kind: String, value: String)]) async -> Bool {
-        struct Body: Encodable {
-            var key: String
-            var run: String
-            var kind: String
-            var name: String
-        }
+    /// Queue each change, from what run shows (the activity first, so the
+    /// bot checks gear against it). Nothing waits on the network.
+    func send(run: RunSummary, _ changes: [(kind: String, value: String)]) {
+        var edits: [Edit] = []
+        let now = Date().timeIntervalSince1970
         for c in changes {
-            let ok = await RunEditAPI.post("run-gear") { Body(key: $0, run: run, kind: c.kind, name: c.value) }
-            guard ok else { return false }
-            let now = Date().timeIntervalSince1970
-            pending = RunEdit.live(pending + [RunEdit(run: run, kind: c.kind, value: c.value, asked: now)], now: now)
-            if let data = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(data, forKey: key) }
+            let e: Edit
+            switch c.kind {
+            case "activity":
+                e = .activity(run: run.id, from: run.activity ?? Activity.defaultSlug, to: c.value)
+            case "downwind":
+                e = .downwind(run: run.id, from: run.downwind, to: c.value == "true")
+            default:
+                let to: String? = GearName.isUnspecified(c.value) ? nil
+                    : c.value.hasPrefix("new ") ? String(c.value.dropFirst(4)).trimmingCharacters(in: .whitespaces) : c.value
+                let from: EditValue? = RunEdit.published(c.kind) ? .name(RunEdit.current(run, kind: c.kind)) : nil
+                e = .gear(run: run.id, kind: c.kind, from: from, to: to)
+            }
+            edits.append(e)
+            pending.append(RunEdit(run: run.id, kind: c.kind, value: c.value, asked: now, id: e.id))
         }
-        return true
+        pending = RunEdit.live(pending, now: now)
+        if let data = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(data, forKey: key) }
+        EditQueue.shared.add(edits)
     }
 }
 
@@ -93,7 +107,7 @@ struct RunEditSheet: View {
                     }
                 }
                 Section {
-                    Text(problem ?? "Takes a minute or two to show on downwind.pro.")
+                    Text(problem ?? "Shows here at once, and on downwind.pro in a minute or two. With no signal it goes when there is.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
@@ -164,18 +178,8 @@ struct RunEditSheet: View {
     }
 
     private func save() {
-        let list = changes(Activity.find(slug, in: choices.activities))
-        sending = true
-        problem = nil
-        Task {
-            let ok = await RunEdits.shared.send(run: run.id, list)
-            sending = false
-            if ok {
-                onSent()
-                dismiss()
-            } else {
-                problem = "Couldn't reach downwind.pro. Try again in a bit."
-            }
-        }
+        RunEdits.shared.send(run: run, changes(Activity.find(slug, in: choices.activities)))
+        onSent()
+        dismiss()
     }
 }

@@ -50,6 +50,7 @@ struct DwpPhoneApp: App {
                     if p == .active {
                         Task { await runs.flush() }
                         uploads.kick()
+                        EditQueue.shared.kick()  // edits made with no signal (#175)
                         LiveAlerts.shared.refresh()  // a new push token, or a send still waiting
                         // Fresh gear for the watch's start screen (Pairing.sendToWatch).
                         if let a = runs.log.account, a.status == "linked", let rider = a.name {

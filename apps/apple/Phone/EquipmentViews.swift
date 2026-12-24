@@ -4,8 +4,8 @@ import SwiftUI
 
 // Equipment on the You tab (dwp #107): the site's foils and boards pages
 // as cards (summary.json's gear, publish's numbers), a page per foil or
-// board, and adding, renaming and retiring gear (POST /app/gear; shown at
-// once and kept on top of gear.csv until it has the change).
+// board, and adding, renaming and retiring gear (queued edits, dwp #175;
+// shown at once and kept on top of gear.csv until it has the change).
 // Android: apps/android/phone/.../EquipmentScreens.kt.
 
 /// Gear changes asked for from this phone, until gear.csv shows them.
@@ -20,29 +20,24 @@ final class GearEdits: ObservableObject {
             .flatMap { try? JSONDecoder().decode([GearEdit].self, from: $0) } ?? []
     }
 
-    /// list with this phone's changes on top.
-    func shown(_ list: GearList) -> GearList { GearEdit.apply(pending, to: list) }
+    /// list with this phone's changes on top (not those that came to nothing).
+    func shown(_ list: GearList) -> GearList {
+        let log = EditQueue.shared.log
+        return GearEdit.apply(pending.filter { !log.undone($0.id) }, to: list)
+    }
 
-    /// false: not sent (no link, no network, or refused); nothing changes then.
-    func send(_ e: GearEdit) async -> Bool {
-        struct Body: Encodable {
-            var key: String
-            var kind: String
-            var name: String
-            var to: String?
-            var retired: Bool?
-            var activities: [String]?
-        }
-        let ok = await RunEditAPI.post("gear") {
-            Body(key: $0, kind: e.kind, name: e.name, to: e.to, retired: e.retired, activities: e.activities)
-        }
-        guard ok else { return false }
+    /// Queue it, from item as the phone shows it (nil: new gear); shown at once.
+    func send(_ e: GearEdit, item: GearItem?) {
+        var e = e
+        let edit = Edit.gearItem(kind: e.kind, from: item, name: item == nil ? e.name : e.to,
+                                 retired: e.retired, only: e.activities)
+        e.id = edit.id
+        EditQueue.shared.add([edit])
         pending = pending.filter { Date().timeIntervalSince($0.asked) < GearEdit.keep } + [e]
         if let data = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(data, forKey: key) }
         let choices = RunChoiceStore.shared
         choices.setGear(GearEdit.apply([e], to: choices.gear))
         Pairing.shared.sendToWatch()
-        return true
     }
 }
 
@@ -528,11 +523,7 @@ struct GearForm: View {
         } else {
             e = GearEdit(kind: kind.rawValue, name: newName, activities: only.isEmpty ? nil : only.sorted())
         }
-        sending = true
-        Task {
-            let ok = await GearEdits.shared.send(e)
-            sending = false
-            if ok { dismiss() } else { problem = "Couldn't reach downwind.pro. Try again in a bit." }
-        }
+        GearEdits.shared.send(e, item: item)
+        dismiss()
     }
 }

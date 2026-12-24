@@ -155,16 +155,10 @@ struct TrimSheet: View {
     private func action(_ a: RunTrimAPI.Action, _ title: String) -> some View {
         Button {
             sending = a
-            Task {
-                let ok = await RunTrimAPI.send(run: run.id, a)
-                sending = nil
-                if ok {
-                    onSent()
-                    dismiss()
-                } else {
-                    result = "Couldn't reach downwind.pro. Try again in a bit."
-                }
-            }
+            RunTrimAPI.send(run: run.id, trim: trim, a)
+            sending = nil
+            onSent()
+            dismiss()
         } label: {
             HStack {
                 Spacer()
@@ -179,38 +173,15 @@ struct TrimSheet: View {
     }
 }
 
-/// POST /app/trim: ask for the run's trim to be undone or redone. The bot
-/// does it and republishes; the run page sees it when run.json changes.
+/// Undo the run's trim, or trim it again on land: a queued edit from the
+/// trim run.json shows (dwp #175). The bot does it and republishes; the run
+/// page sees it when run.json changes.
 enum RunTrimAPI {
-    enum Action: String, Encodable { case undo, auto }
+    enum Action: String { case undo, auto }
 
-    private struct Body: Encodable {
-        var key: String
-        var run: String
-        var action: Action
-    }
-
-    /// false: not sent (no link, no network, or refused).
-    static func send(run: String, _ action: Action) async -> Bool {
-        await RunEditAPI.post("trim") { Body(key: $0, run: run, action: action) }
-    }
-}
-
-/// A signed run edit to dwp-api (/app/<route>), as the linked device.
-enum RunEditAPI {
-    /// false: not sent (no link, no network, or refused).
-    static func post<B: Encodable>(_ route: String, _ body: (String) -> B) async -> Bool {
-        guard let id = Identity.load(),
-              let data = try? JSONEncoder().encode(body(id.publicKey)),
-              let sig = try? id.key.signature(for: data) else { return false }
-        var req = URLRequest(url: AppAPI.app(route))
-        req.httpMethod = "POST"
-        req.httpBody = data
-        req.timeoutInterval = FeedClient.timeout
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
-        guard let (_, resp) = try? await URLSession.shared.data(for: req) else { return false }
-        return (resp as? HTTPURLResponse)?.statusCode == 200
+    static func send(run: String, trim: RunDetail.Trim, _ action: Action) {
+        let from = (start: trim.startTsi, end: trim.endTsi)
+        EditQueue.shared.add([action == .auto ? .autoTrim(run: run, from: from) : .trim(run: run, from: from, to: nil)])
     }
 }
 

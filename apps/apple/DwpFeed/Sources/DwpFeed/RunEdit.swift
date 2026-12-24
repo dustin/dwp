@@ -1,11 +1,11 @@
 import Foundation
 
 // Changing a finished run's activity, downwind and gear from the phone
-// (the run page's and a done upload's Edit run sheet). Each change goes to
-// POST /app/run-gear as {run, kind, name}; kind is a gear kind, or
-// "activity" (a slug) or "downwind" ("true"/"false"), which the bot sets on
-// the run (bot/run_edits.py RUN_FIELDS). The phone shows a change at once
-// and keeps it on top of runs.csv for an hour, as the site does.
+// (the run page's and a done upload's Edit run sheet). Each change is a
+// queued edit (dwp #175, Edits.swift): kind is a gear kind, or "activity"
+// (a slug) or "downwind" ("true"/"false"). The phone shows a change at once
+// and keeps it on top of runs.csv for an hour, as the site does, unless
+// the edit comes to nothing.
 // Android: apps/android/shared/.../feed/RunEdit.kt.
 
 /// One change asked for on a run.
@@ -16,12 +16,15 @@ public struct RunEdit: Codable, Sendable, Equatable {
     public var value: String
     /// When it was asked for, epoch seconds.
     public var asked: Double
+    /// The queued edit it is (dwp #175), to drop it if that comes to nothing.
+    public var id: String?
 
-    public init(run: String, kind: String, value: String, asked: Double) {
+    public init(run: String, kind: String, value: String, asked: Double, id: String? = nil) {
         self.run = run
         self.kind = kind
         self.value = value
         self.asked = asked
+        self.id = id
     }
 
     /// How long a change shows before runs.csv is trusted again.

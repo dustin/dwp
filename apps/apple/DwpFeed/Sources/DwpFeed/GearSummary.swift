@@ -336,15 +336,18 @@ public struct GearEdit: Codable, Sendable, Equatable {
     public var retired: Bool?
     public var activities: [String]?
     public var asked: Date
+    /// The queued edit it is (dwp #175), to drop it if that comes to nothing.
+    public var id: String?
 
     public init(kind: String, name: String, to: String? = nil, retired: Bool? = nil, activities: [String]? = nil,
-                asked: Date = Date()) {
+                asked: Date = Date(), id: String? = nil) {
         self.kind = kind
         self.name = name
         self.to = to
         self.retired = retired
         self.activities = activities
         self.asked = asked
+        self.id = id
     }
 
     /// How long a change is shown without gear.csv having it.

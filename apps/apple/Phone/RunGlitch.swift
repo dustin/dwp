@@ -5,6 +5,7 @@ import SwiftUI
 // site's Edit ▸ Top speed does (#112): drop the reading the top speed is,
 // so the next fastest counts, or put every dropped reading back. The bot
 // does it and republishes; the run page sees it when run.json changes.
+// Queued (dwp #175): it goes when there is signal.
 
 /// Tapping Max on the run page.
 struct GlitchSheet: View {
@@ -54,16 +55,10 @@ struct GlitchSheet: View {
     private func action(_ a: RunGlitchAPI.Action, _ title: String) -> some View {
         Button {
             sending = a
-            Task {
-                let ok = await RunGlitchAPI.send(run: run.id, a)
-                sending = nil
-                if ok {
-                    onSent()
-                    dismiss()
-                } else {
-                    result = "Couldn't reach downwind.pro. Try again in a bit."
-                }
-            }
+            RunGlitchAPI.send(run: run.id, a, dropped: dropped)
+            sending = nil
+            onSent()
+            dismiss()
         } label: {
             HStack {
                 Spacer()
@@ -78,27 +73,22 @@ struct GlitchSheet: View {
     }
 }
 
-/// POST /app/glitch: {run, action: drop, at} or {run, action: restore}.
+/// Drop a reading, or put the dropped ones back: queued edits, one per
+/// reading (dwp #175), so a late drop from another device can't undo a
+/// put-back.
 enum RunGlitchAPI {
     enum Action: Equatable {
         case drop(at: Int)
         case restore
     }
 
-    private struct Body: Encodable {
-        var key: String
-        var run: String
-        var action: String
-        var at: Int?
-    }
-
-    /// false: not sent (no link, no network, or refused).
-    static func send(run: String, _ action: Action) async -> Bool {
-        await RunEditAPI.post("glitch") { key in
-            switch action {
-            case .drop(let at): return Body(key: key, run: run, action: "drop", at: at)
-            case .restore: return Body(key: key, run: run, action: "restore")
-            }
+    /// dropped: [epoch seconds, km/h] already left out, as run.json has them.
+    static func send(run: String, _ action: Action, dropped: [[Double]]) {
+        switch action {
+        case .drop(let at):
+            EditQueue.shared.add([.glitch(run: run, at: Double(at), dropped: true)])
+        case .restore:
+            EditQueue.shared.add(dropped.compactMap { $0.first.map { Edit.glitch(run: run, at: $0, dropped: false) } })
         }
     }
 }

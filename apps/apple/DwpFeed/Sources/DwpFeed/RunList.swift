@@ -298,6 +298,16 @@ public struct RunDetail: Codable, Sendable, Equatable {
         public var auto: Bool
         public var head: Cut
         public var tail: Cut
+        /// The kept part's ends, epoch seconds; nil for an end not trimmed
+        /// (and in an older run.json).
+        public var startTsi: Double?
+        public var endTsi: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case auto, head, tail
+            case startTsi = "start_tsi"
+            case endTsi = "end_tsi"
+        }
 
         public var seconds: Double { head.seconds + tail.seconds }
         public var distance: Double { head.distance + tail.distance }

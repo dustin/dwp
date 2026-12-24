@@ -522,6 +522,7 @@ struct YouView: View {
                 }
                 if let rider = linkedRider {
                     HealthSections()
+                    EditsSection()
                     Section("Your data") { DataExportView() }
                 }
             }
@@ -537,6 +538,8 @@ struct YouView: View {
             if let rider = linkedRider {
                 gearStore.load(rider: rider)
                 RiderRuns.shared.load(rider: rider)
+                EditQueue.shared.kick()
+                EditQueue.shared.refresh()
             }
         }
     }
