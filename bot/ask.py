@@ -245,7 +245,7 @@ PLAN_SCHEMA = {
         "steps": {"type": "array", "items": {"type": "object", "properties": {
             "sql": {"type": "string"}, "set": {"type": "object"},
             "params": {"type": "array", "items": {"type": "string"}},
-            "count": {"type": ["integer", "null"]}}, "required": ["sql", "set"]}},
+            "count": {"type": ["integer", "null"]}}, "required": ["sql", "params", "set", "count"]}},
         "say": {"type": "string"},
     },
     "required": ["kind"],
