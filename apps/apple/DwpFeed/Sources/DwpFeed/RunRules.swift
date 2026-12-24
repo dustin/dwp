@@ -28,26 +28,49 @@ public struct RunRules: Sendable {
     public static let empty = RunRules(version: 0, beaches: [:], edges: ImportStats.Beaches(edges: [], lines: []), coast: [])
 
     public init(json data: Data) throws {
-        guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw CocoaError(.coderReadCorrupt)
-        }
-        func d(_ v: Any) -> Double { (v as! NSNumber).doubleValue }
-        version = (o["version"] as? NSNumber)?.intValue ?? 0
+        // JSONDecoder, not JSONSerialization: on Linux the latter read some
+        // coastline numbers an ulp off, and nearest land has to be exact.
+        let f = try JSONDecoder().decode(File.self, from: data)
         var bs: [String: (name: String, region: String?)] = [:]
-        for b in o["beaches"] as? [[String: Any]] ?? [] {
-            if let id = b["id"] as? String, let name = b["name"] as? String { bs[id] = (name, b["region"] as? String) }
+        for b in f.beaches ?? [] { bs[b.id] = (b.name, b.region) }
+        self.init(version: f.version ?? 0, beaches: bs,
+                  edges: ImportStats.Beaches(edges: (f.edges ?? []).map(\.edge), lines: (f.lines ?? []).map(\.line)),
+                  coast: f.coast ?? [])
+    }
+
+    private struct File: Decodable {
+        var version: Int?
+        var beaches: [Beach]?
+        var edges: [EdgeRow]?
+        var lines: [LineRow]?
+        var coast: [[[Double]]]?
+    }
+
+    private struct Beach: Decodable {
+        var id: String
+        var name: String
+        var region: String?
+    }
+
+    /// [beach, part, poly, ax, ay, bx, by]
+    private struct EdgeRow: Decodable {
+        var edge: ImportStats.BeachEdge
+        init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            edge = ImportStats.BeachEdge(beach: try c.decode(String.self), part: try c.decode(Int.self),
+                                         poly: try c.decode(Bool.self), ax: try c.decode(Double.self),
+                                         ay: try c.decode(Double.self), bx: try c.decode(Double.self), by: try c.decode(Double.self))
         }
-        beaches = bs
-        let e = (o["edges"] as? [[Any]] ?? []).map {
-            ImportStats.BeachEdge(beach: $0[0] as! String, part: ($0[1] as! NSNumber).intValue,
-                                  poly: ($0[2] as! NSNumber).boolValue, ax: d($0[3]), ay: d($0[4]), bx: d($0[5]), by: d($0[6]))
+    }
+
+    /// [beach, kind, ax, ay, bx, by]
+    private struct LineRow: Decodable {
+        var line: ImportStats.CourseEdge
+        init(from decoder: Decoder) throws {
+            var c = try decoder.unkeyedContainer()
+            line = ImportStats.CourseEdge(beach: try c.decode(String.self), kind: try c.decode(String.self),
+                                          ax: try c.decode(Double.self), ay: try c.decode(Double.self),
+                                          bx: try c.decode(Double.self), by: try c.decode(Double.self))
         }
-        let l = (o["lines"] as? [[Any]] ?? []).map {
-            ImportStats.CourseEdge(beach: $0[0] as! String, kind: $0[1] as! String,
-                                   ax: d($0[2]), ay: d($0[3]), bx: d($0[4]), by: d($0[5]))
-        }
-        edges = ImportStats.Beaches(edges: e, lines: l)
-        coast = (o["coast"] as? [[[Any]]] ?? []).map { $0.map { $0.map(d) } }
-        land = NearestLand(coast)
     }
 }
