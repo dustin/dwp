@@ -16,6 +16,7 @@ module API.Bus
   ) where
 
 import           API.Check            (Check)
+import           API.Edits            (EditRow)
 import           API.Events           (DeviceRow)
 import           API.Exports          (ExportRow)
 import           API.RunGear          (RunGearRequest)
@@ -43,6 +44,7 @@ data Change
   = DeviceChanged DeviceRow
   | UploadChanged UploadRow
   | ExportChanged ExportRow
+  | EditChanged EditRow -- ^ a rider's edit, new or settled (dwp #175)
   deriving stock (Eq, Show)
 
 -- | dwp-api → bot.
@@ -62,6 +64,7 @@ apiKind = \case
   Changed _ (DeviceChanged _) -> "device"
   Changed _ (UploadChanged _) -> "upload"
   Changed _ (ExportChanged _) -> "export"
+  Changed _ (EditChanged _) -> "edit"
   LiveMsg {} -> "live"
   TrimMsg {} -> "trim"
   RunGearMsg {} -> "run-gear"
@@ -78,6 +81,7 @@ instance ToJSON ApiMessage where
     Changed i (DeviceChanged p) -> object ["id" .= i, "device" .= p]
     Changed i (UploadChanged u) -> object ["id" .= i, "upload" .= u]
     Changed i (ExportChanged e) -> object ["id" .= i, "export" .= e]
+    Changed i (EditChanged e) -> object ["id" .= i, "edit" .= e]
     LiveMsg i f -> case toJSON f of
       Object o -> Object (KM.insert "id" (toJSON i) o)
       v        -> v

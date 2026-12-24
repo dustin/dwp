@@ -13,6 +13,8 @@ module API.Handler
 
 import           API.Bus                   (ApiMessage (GearMsg, GlitchMsg, RunGearMsg, SplitMsg, TrimMsg),
                                             Change (..), changeMessage)
+import           API.Edits                 (Accepted (..), parseEdits)
+import qualified API.Edits                 as Edits
 import           API.Check                 (Check, asList, asNumber, asObject,
                                             asText, field, isTrue)
 import           API.Counts                (spotCounts)
@@ -129,6 +131,7 @@ routes token =
   , (POST, "/app/glitch", glitchPost)
   , (POST, "/app/gear", gearEditPost)
   , (POST, "/app/split", splitPost)
+  , (POST, "/app/edits", editsPost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/uploads/:id/gpx", bearer token >> gpxGet)
@@ -410,6 +413,19 @@ splitPost = do
   t <- lift now
   lift (send (`SplitMsg` SplitRequest {rider, run, action, device = who, requested = timestamp t}))
   withState who ["split" .= object ["run" .= run, "action" .= action]]
+
+-- | Run and gear edits, queued on the device and sent until they're
+-- acknowledged (dwp #175): a new one goes to the bot, which applies it if
+-- the field is still what it changes from. How each went comes back in the
+-- state's edits.
+editsPost :: Api es => Action es ()
+editsPost = do
+  (who, o) <- signed Edits.maxBody "body must be {key, edits}"
+  reqs <- checked (parseEdits o)
+  t <- lift now
+  got <- orRefuse (acceptEdits who reqs t)
+  lift (mapM_ (tell . EditChanged) got.new)
+  withState who ["acked" .= got.acked, "refused" .= [object ["id" .= i, "error" .= why] | (i, why) <- got.refused]]
 
 healthPost :: Api es => Action es ()
 healthPost = do

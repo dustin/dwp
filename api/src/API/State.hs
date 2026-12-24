@@ -1,11 +1,12 @@
 -- | A device's whole view of itself, on every signed
 -- /app reply, so the apps never ask for it separately:
--- @{account, mine, uploads, export}@.
+-- @{account, mine, uploads, export, edits}@.
 module API.State
   ( DeviceState (..)
   , recentUploads
   ) where
 
+import           API.Edits   (EditView)
 import           API.Events  (Account, Mine)
 import           API.Exports (ExportView)
 import           API.Uploads (UploadRow, UploadView (..))
@@ -13,12 +14,14 @@ import           Data.Aeson  (ToJSON (..), object, (.=))
 
 -- | @account@ is @{}@ for a device that never claimed a name; @uploads@ are
 -- the device's own and, linked, its rider's latest; @export@ the rider's
--- latest data export.
+-- latest data export; @edits@ the rider's latest edits and how each went
+-- (dwp #175).
 data DeviceState = DeviceState
   { account :: Maybe Account
   , mine    :: [Mine]
   , uploads :: [UploadRow]
   , export  :: Maybe ExportView
+  , edits   :: [EditView]
   }
 
 instance ToJSON DeviceState where
@@ -26,7 +29,8 @@ instance ToJSON DeviceState where
     [ "account" .= maybe (object []) toJSON s.account
     , "mine" .= s.mine
     , "uploads" .= map UploadView s.uploads
-    , "export" .= s.export ]
+    , "export" .= s.export
+    , "edits" .= s.edits ]
 
 -- | How many uploads the state carries.
 recentUploads :: Int

@@ -17,7 +17,8 @@ import qualified Data.ByteString.Base64 as B64
 import qualified Data.ByteString.Lazy   as LBS
 import           Data.IORef             (atomicModifyIORef', newIORef,
                                          readIORef, writeIORef)
-import           Data.Foldable          (for_)
+import           Data.Foldable          (for_, toList)
+import           Data.List              (sortOn)
 import           Data.Maybe             (fromMaybe, listToMaybe)
 import           Data.Scientific        (Scientific)
 import           Data.Text              (Text)
@@ -536,6 +537,56 @@ spec = do
       map (\m -> (at ["split", "action"] (toJSON m), at ["split", "at"] (toJSON m), at ["split", "run"] (toJSON m))) ss
         `shouldBe` [ (Just (String "split"), Just (Number 1766401234), Just (String (T.toLower run)))
                    , (Just (String "join"), Nothing, Just (String (T.toLower run))) ]
+
+    it "keeps an edit once however often it's sent, and shows how the bot settled it (dwp #175)" do
+      w <- newWorld
+      let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text
+          edit i f from to = object ["id" .= (i :: Text), "run" .= run, "field" .= (f :: Text), "from" .= from, "to" .= to, "made" .= (1766401234 :: Int)]
+          e1 = edit "AAAAAAAA-1111-4111-8111-000000000001" "gear:foil" (String "orca 685") (String "spitfire 1180")
+          e2 = edit "aaaaaaaa-1111-4111-8111-000000000002" "downwind" (Bool True) (Bool False)
+          editsOf r = [(at ["id"] e, at ["state"] e, at ["mine"] e) | Just (Array es) <- [at ["state", "edits"] (jsonBody r)], e <- toList es]
+      r0 <- signedPost w secretA "/app/edits" [("edits", toJSONList [e1])]
+      at ["error"] (jsonBody r0) `shouldBe` Just (String "this device isn't linked to a rider yet")
+      link w secretA
+      link w secretB
+      bad <- signedPost w secretA "/app/edits" [("edits", toJSONList [e1, object ["id" .= ("x" :: Text)]])]
+      at ["error"] (jsonBody bad) `shouldBe` Just (String "edits[1]: id is a UUID")
+      empty <- signedPost w secretA "/app/edits" [("edits", toJSONList [])]
+      at ["error"] (jsonBody empty) `shouldBe` Just (String "edits is a list of 1 to 50 edits")
+      r1 <- signedPost w secretA "/app/edits" [("edits", toJSONList [e1, e2])]
+      at ["acked"] (jsonBody r1) `shouldBe` Just (toJSON ["aaaaaaaa-1111-4111-8111-000000000001", "aaaaaaaa-1111-4111-8111-000000000002" :: Text])
+      -- again, as an outbox that didn't hear the answer would: acked, and not news
+      r2 <- signedPost w secretA "/app/edits" [("edits", toJSONList [e1])]
+      at ["acked"] (jsonBody r2) `shouldBe` Just (toJSON ["aaaaaaaa-1111-4111-8111-000000000001" :: Text])
+      sent <- filter ((== "edit") . apiKind) <$> sentMessages w
+      map (\m -> (at ["edit", "field"] (toJSON m), at ["edit", "to"] (toJSON m), at ["edit", "rider"] (toJSON m), at ["edit", "state"] (toJSON m))) sent
+        `shouldBe` [ (Just (String "gear:foil"), Just (String "spitfire 1180"), Just (String "walter"), Just (String "queued"))
+                   , (Just (String "downwind"), Just (Bool False), Just (String "walter"), Just (String "queued")) ]
+      bot w "edit" ["edit" .= ("aaaaaaaa-1111-4111-8111-000000000001" :: Text), "state" .= ("applied" :: Text)]
+      bot w "edit" ["edit" .= ("aaaaaaaa-1111-4111-8111-000000000001" :: Text), "state" .= ("applied" :: Text)]
+      bot w "edit" ["edit" .= ("aaaaaaaa-1111-4111-8111-000000000001" :: Text), "state" .= ("same" :: Text)]
+      bot w "edit" ["edit" .= ("aaaaaaaa-1111-4111-8111-000000000002" :: Text), "state" .= ("conflict" :: Text), "current" .= Null]
+      bot w "edit" ["edit" .= ("aaaaaaaa-1111-4111-8111-000000000003" :: Text), "state" .= ("applied" :: Text)]
+      bot w "edit" ["edit" .= ("aaaaaaaa-1111-4111-8111-000000000002" :: Text), "state" .= ("queued" :: Text)]
+      drop 2 <$> results w `shouldReturn`
+        [ Right (object ["edit" .= ("aaaaaaaa-1111-4111-8111-000000000001" :: Text)])
+        , Right (object ["edit" .= ("aaaaaaaa-1111-4111-8111-000000000001" :: Text)])
+        , Left "it's applied, so it can't be same"
+        , Right (object ["edit" .= ("aaaaaaaa-1111-4111-8111-000000000002" :: Text)])
+        , Left "no such edit"
+        , Left "state is one of applied, same, conflict, refused, failed" ]
+      -- the rider's other device sees them too, as someone else's
+      r3 <- signedPost w secretB "/app/events" [("events", toJSONList [])]
+      sortOn (\(i, _, _) -> i) (editsOf r3) `shouldBe`
+        [ (Just (String "aaaaaaaa-1111-4111-8111-000000000001"), Just (String "applied"), Just (Bool False))
+        , (Just (String "aaaaaaaa-1111-4111-8111-000000000002"), Just (String "conflict"), Just (Bool False)) ]
+      r4 <- signedPost w secretA "/app/events" [("events", toJSONList [])]
+      map (\(_, _, m) -> m) (editsOf r4) `shouldBe` [Just (Bool True), Just (Bool True)]
+      -- a hello hears again only what's unsettled: nothing now
+      _ <- signedPost w secretA "/app/edits" [("edits", toJSONList [edit "aaaaaaaa-1111-4111-8111-000000000009" "activity" (String "sup") (String "wing")])]
+      earlier <- length <$> sentMessages w
+      bot w "hello" []
+      map apiKind . drop earlier <$> sentMessages w `shouldReturn` ["edit", "result"]
 
     it "hands a run's gear change to the bot for the device's rider (dwp #97)" do
       w <- newWorld

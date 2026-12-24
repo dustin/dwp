@@ -7,6 +7,7 @@ module Store.Commands
 
 import           API.Bus        (BotCommand (..), Change (..))
 import           API.Check
+import           API.Edits      (parseOutcome)
 import           API.Events     (DeviceRow (..), parseAction)
 import           API.Units      (timestamp)
 import           Data.Aeson     (Value, object, (.=))
@@ -15,6 +16,7 @@ import           Data.Maybe     (fromMaybe)
 import           Data.Text      (Text)
 import           Data.Time      (UTCTime)
 import           Store.Db
+import           Store.Edits    (moveEdit, openEdits)
 import           Store.Events   (change, deviceRow, devices)
 import           Store.Exports  (moveExport, openExports)
 import           Store.Uploads  (gearDone, moveUpload, openUploads)
@@ -22,7 +24,8 @@ import           Store.Uploads  (gearDone, moveUpload, openUploads)
 -- | One command, as one transaction: a refusal changes nothing.
 --
 -- @devices {device, action, rider?, note?}@, @upload {upload, state,
--- report?}@ or @{upload, gear, why?}@, @export {export, state, ...}@, and
+-- report?}@ or @{upload, gear, why?}@, @export {export, state, ...}@,
+-- @edit {edit, state, current?, why?}@ (dwp #175), and
 -- @hello@: the bot (re)connected, so everything still open is sent again.
 applyCommand :: Conn -> BotCommand -> UTCTime -> IO (Check (Value, [Change]))
 applyCommand c cmd now = case cmd.kind of
@@ -39,6 +42,9 @@ applyCommand c cmd now = case cmd.kind of
       then gearDone c (text "upload") (field "gear" o) (field "why" o)
       else moveUpload c (text "upload") (field "state" o) (field "report" o) now
   "export" -> fmap (done "export" (text "export") . ExportChanged) <$> moveExport c (text "export") o (timestamp now)
+  "edit" -> case parseOutcome o of
+    Left why -> pure (Left why)
+    Right out -> fmap (done "edit" out.edit . EditChanged) <$> moveEdit c out (timestamp now)
   "hello" -> Right . (object [],) <$> resync c
   k -> pure (refuse ("no such command " <> k))
   where
@@ -54,10 +60,12 @@ applyCommand c cmd now = case cmd.kind of
     done k i ch = (object [K.fromText k .= i], [ch])
 
 -- | Everything still open, for the bot to hear again: open claims, uploads
--- not yet imported or with gear pending, exports not yet finished.
+-- not yet imported or with gear pending, exports not yet finished, edits
+-- not yet settled.
 resync :: Conn -> IO [Change]
 resync c = do
   claims <- filter (\p -> p.claim /= Nothing) <$> devices c Nothing
   uploads <- openUploads c
   exports <- openExports c
-  pure (map DeviceChanged claims <> map UploadChanged uploads <> map ExportChanged exports)
+  edits <- openEdits c
+  pure (map DeviceChanged claims <> map UploadChanged uploads <> map ExportChanged exports <> map EditChanged edits)

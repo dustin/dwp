@@ -23,6 +23,7 @@ module FX.Store
   , acceptUpload
   , setGear
   , requestExport
+  , acceptEdits
   , storeWorkouts
   , registerPush
   , crewViews
@@ -58,6 +59,7 @@ module FX.Store
 import           API.Bus         (BotCommand, Change)
 import           API.Check       (Check)
 import           API.Counts      (Latest)
+import           API.Edits       (Accepted, EditReq)
 import           API.Crews       (CrewRow, CrewSet, CrewView, MemberRow)
 import           API.Events      (DeviceRow, EventBatch, StoredEvent)
 import           API.Exports     (ExportRow)
@@ -104,6 +106,9 @@ data Store :: Effect where
   -- | The push target for the "ready" alert, as checked (none without a token).
   RequestExport :: Device -> Check (Maybe Target) -> UTCTime -> Store m (Check ExportRow)
   -- | The workouts as checked: the ids stored.
+  -- | A batch of edits as checked (dwp #175): which to forget, which not
+  -- to send again, and which are new.
+  AcceptEdits :: Device -> [EditReq] -> UTCTime -> Store m (Check Accepted)
   StoreWorkouts :: Device -> Check [WorkoutReq] -> UTCTime -> Store m (Check [Text])
   -- | A registration and changes to the device's group's arriving asks:
   -- what the group asks now.

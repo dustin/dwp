@@ -15,6 +15,7 @@ import           Effectful                  (Eff, IOE, liftIO, (:>))
 import           Effectful.Dispatch.Dynamic (interpret)
 import           FX.Store
 import qualified Store.Commands             as Commands
+import qualified Store.Edits                as Edits
 import qualified Store.Crews                as Crews
 import           Store.Db
 import qualified Store.Events               as Events
@@ -45,6 +46,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   AcceptUpload who uid req now -> transaction db \c -> Uploads.acceptUpload c who uid req now
   SetGear who g -> transaction db \c -> Uploads.setGear c who g
   RequestExport who push now -> transaction db \c -> Exports.requestExport c who push (timestamp now)
+  AcceptEdits who es now -> transaction db \c -> Edits.acceptEdits c who es (timestamp now)
   StoreWorkouts who ws now -> transaction db \c -> Health.storeWorkouts c who ws now
   RegisterPush who reg cs now -> writing db \c -> Push.register c who reg cs (timestamp now)
   CrewViews who -> reading db \c -> Crews.crewViewsFor c who

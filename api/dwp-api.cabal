@@ -21,6 +21,7 @@ library
       API.Cors
       API.Counts
       API.Crews
+      API.Edits
       API.Events
       API.Exports
       API.Handler
@@ -62,6 +63,7 @@ library
       Store.Commands
       Store.Crews
       Store.Db
+      Store.Edits
       Store.Events
       Store.Exports
       Store.Health

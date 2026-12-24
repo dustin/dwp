@@ -61,7 +61,8 @@ state: {
   account: {name, status: pending|linked|refused|expired, why},
   mine:    [{run, kind, cmd, ...}],        // group's latest per run and kind, today + yesterday
   uploads: [{id, state, report, gearPending, retryAt, stuck, tries}],  // this rider's last 10
-  export:  {id, state, url, expires, runs, size, why} | null
+  export:  {id, state, url, expires, runs, size, why} | null,
+  edits:   [{id, run, field, from, to, made, received, state, current, why, done, mine}]  // rider's, last 30 days, at most 50, newest first
 }
 ```
 
@@ -81,8 +82,43 @@ state: {
 | `POST /app/glitch` *linked* | `{key, run (the run's id), action: drop \| restore}`; `drop` also takes `at`, the top-speed reading's time in epoch seconds (dwp #112) | `{glitch: {run, action}}`; the bot does it, and the run's run.json shows it | outbox |
 | `POST /app/gear` *linked* | `{key, kind, name, to?, retired?, activities?}`: the rider's gear of that kind by that name (made if they have none), renamed to `to`, retired or not, and for those activities (`[]`: everything) (dwp #107) | `{gear: {kind, name}}`; the bot does it, and the rider's gear.csv shows it | outbox |
 | `POST /app/split` *linked* | `{key, run (the run's id), action: split \| join}`; `split` also takes `at`, where to split in epoch seconds; `join` takes the first part (dwp #148) | `{split: {run, action}}`; the bot does it, and the rider's runs.csv shows it | outbox |
+| `POST /app/edits` *linked* | `{key, edits: [{id (UUID, the device's), run?, field, from, to, made}]}`, 1 to 50 (dwp #175; see **Edits** below) | `{acked: [ids kept, now or before], refused: [{id, error}]}`: an acked edit may leave the outbox, a refused one isn't sent again | disk |
 | `POST /app/run-gear` *linked* | `{key, run (the run's id), kind (a gear kind), name}`; `name` as `!gear` takes it: a piece of a name, `new <name>`, or `unspecified` (dwp #97) | `{gear: {run, kind, name}}`; the bot does it, and the run's runs.csv shows it | outbox |
 | `POST /app/health-extras` *linked* | `{key, workouts: [{id, start, end, source, extras}]}` (see `api/src/API/Health.hs`; extras may carry activity, events [{t, type}] and hr_gaps [[from, to]] to explain recording gaps) | `{stored}` | disk |
+
+### Edits
+
+Every change to a run or to the rider's gear can go through `POST /app/edits`
+(dwp #175), which replaces `/app/trim`, `/app/glitch`, `/app/split`,
+`/app/run-gear` and `/app/gear` for new builds (those stay for old ones). The
+device keeps each edit in an outbox and sends it until it's acked; the id it
+made makes a resend harmless. Each edit says what the field was when the rider
+asked (`from`) and what it's to be (`to`), and the bot settles it:
+
+- `applied`: the field was `from` and is now `to`;
+- `same`: it was already `to` (two devices asking for the same thing don't conflict);
+- `conflict`: it was something else, which `current` says; nothing changed;
+- `refused`: it can't be done (not the rider's run, no such activity), with `why`;
+- `failed`: it should have worked and didn't, with `why`.
+
+An object value is compared key by key, only the keys `to` has. Text values
+are compared without regard to case. The fields:
+
+| Field | Run? | Value |
+|-------|------|-------|
+| `activity` | yes | the activity's slug |
+| `downwind` | yes | `true` or `false` |
+| `gear:<kind>` | yes | the name of the rider's gear of that kind on the run (made if they have none by that name), or `null` for none |
+| `trim` | yes | `{start, end}`: the kept part's first and last times in epoch seconds, `null` for an end not trimmed; `to` may be `"auto"`, trimmed again where it starts or ends on land |
+| `glitch:<tsi>` | yes | `true` when the reading at that time (epoch seconds, as run.json's `dropped`) is left out of the top speed |
+| `split` | yes | `null`, or `{at, run}`: split at `at` (epoch seconds), the second part getting the id `run`, which the device makes |
+| `join` | yes | `{with}`: the run that starts where this one ends, joined back on; `null` once joined |
+| `gear-item:<kind>` | no | `{name, retired, for}` of one of the rider's gear (`for`: activity slugs, `[]` for everything); `from` `null` makes it, and `from`'s `name` says which it is |
+
+The bot hears each new edit (`edit`), and its `edit` command settles it. A
+device's state carries its rider's recent edits, so the apps show what's
+waiting and how each went, and show a queued or applied edit on top of the
+published files until they show it.
 
 Run keys are `YYYY-MM-DD/<spot>/HH` (HST day, spot, start hour). The server
 infers `went` itself from live sessions; `went` and `didnt-go` from a device
@@ -118,7 +154,7 @@ receiver treats a repeated id as done.
 State messages: each carries the whole item as it now stands, so a repeat
 or a late one settles the same way, and the bot never asks. At startup,
 and on the bot's `hello`, dwp-api sends everything still open again (open claims,
-uploads not done, with gear pending or stuck, exports not finished). Shapes are in
+uploads not done, with gear pending or stuck, exports not finished, edits not settled). Shapes are in
 `api/src/API/Bus.hs`.
 
 | Kind | Body | Bot does |
@@ -130,6 +166,7 @@ uploads not done, with gear pending or stuck, exports not finished). Shapes are 
 | `glitch` | `{id, glitch: {rider, run, action, at?, device, requested}}` | if the run is the rider's: `drop` leaves the reading at `at` out of the top speed (as `!glitch`), `restore` puts every dropped reading back (as `!glitch undo`); then republishes. Not resent, like `trim` |
 | `gear` | `{id, gear: {rider, kind, name, to?, retired?, activities?, device, requested}}` | makes the rider's gear of that kind and name if there is none, then renames it (`to`), sets `retired` and what it's for (`activities`, as `!gearfor`) where given; then republishes. Not resent, like `trim` |
 | `split` | `{id, split: {rider, run, action, at?, device, requested}}` | if the run is the rider's: `split` cuts it in two at `at`, at least a minute inside its kept part (as `!split`), `join` puts back the run that starts within a minute of its end (as `!unsplit`); then republishes. Not resent, like `trim` |
+| `edit` | `{id, edit: {id, device, rider, run, field, from, to, made, received, state}}` | queued: reads the field, applies the edit if it's `from` (see **Edits**), republishes, and answers `edit` with how it went; anything but queued is the edit settled, and is ignored. Resent until settled |
 | `run-gear` | `{id, gear: {rider, run, kind, name, device, requested}}` | if the run is the rider's and `kind` a gear kind: matches `name` as `!gear` does and puts it on the run (`unspecified` takes it off); then republishes. Not resent, like `trim` |
 | `live` | `{id, event: started|ended|quiet|message, session, rider, spot, started, last, ended, km, replay, message?}` | posts to rooms with live on |
 | `result` | `{id, re, ok, why?, value?}` | answers the admin who sent command `re` |
@@ -144,6 +181,7 @@ item's new state message.
 | `devices` | `{id, device (4+ chars of the hash), action: link|unlink|hide|unhide|quiet|unquiet|refuse|forget, rider?, note?}`; `quiet`: the device's group (its rider's devices, or its phone and that phone's watches) notifies only devices with `guests` on, as an unlinked device does |
 | `upload` | `{id, upload, state: importing|done|failed, report?}` or `{id, upload, gear: seq, why?}`; a `failed` report may say `"final": true` when the file itself is at fault |
 | `export` | `{id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}` |
+| `edit` | `{id, edit, state: applied|same|conflict|refused|failed, current?, why?}`; only a queued edit moves, and the same word again is answered as done |
 | `hello` | `{id}`: sent by the bot on every connect; dwp-api sends everything still open again, as at its startup. The broker's session only holds what came after the bot's first subscribe, so this covers a bot that was never (or no longer) subscribed. |
 
 A phone upload whose import failed is tried again by dwp-api every 60s while
