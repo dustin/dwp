@@ -535,13 +535,19 @@ struct YouView: View {
         .onAppear {
             show(start)
             uploads.kick()
-            if let rider = linkedRider {
-                gearStore.load(rider: rider)
-                RiderRuns.shared.load(rider: rider)
-                EditQueue.shared.kick()
-                EditQueue.shared.refresh()
-            }
+            loadRider(linkedRider)
         }
+        // Linking while this tab is open: load the rider's runs, summary and
+        // gear now, or Equipment etc. stay empty until the Runs tab loads them.
+        .onChange(of: linkedRider) { _, r in loadRider(r) }
+    }
+
+    private func loadRider(_ rider: String?) {
+        guard let rider else { return }
+        gearStore.load(rider: rider)
+        RiderRuns.shared.load(rider: rider)
+        EditQueue.shared.kick()
+        EditQueue.shared.refresh()
     }
 
     private func show(_ id: String?) {
