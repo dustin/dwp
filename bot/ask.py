@@ -614,7 +614,7 @@ def main():
     import tempfile
     ap = argparse.ArgumentParser(description=main.__doc__)
     ap.add_argument("--ollama", default="http://localhost:11434")
-    ap.add_argument("--model", default="qwen3-coder-next:latest")
+    ap.add_argument("--model", default="qwen4:latest")
     ap.add_argument("riders")
     ap.add_argument("question", nargs="+")
     a = ap.parse_args()

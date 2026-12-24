@@ -2189,7 +2189,7 @@ def main(argv=None):
     ap.add_argument("--state-dir", default="~/.local/state/dwp-matrix-bot")
     ap.add_argument("--ollama", default="http://localhost:11434",
                     help="Ollama's URL, for !ask")
-    ap.add_argument("--ask-model", default="qwen3-coder-next:latest",
+    ap.add_argument("--ask-model", default="qwen4:latest",
                     help="the Ollama model !ask uses")
     ap.add_argument("--mqtt", default="mqtt", metavar="HOST[:PORT]",
                     help="broker with the weather/+ station feed (\"\" for none)")
