@@ -172,9 +172,9 @@ spec = do
 
   it "keeps an escort's own words, what else comes with them, and who acknowledged them" do
     fmap (map (\h -> (h.kind, h.text, KM.lookup "color" h.extra)) . (.hints))
-      (parseLive (sec 1000) (Device "d-e1") (body True [said [("text", "Take a breath"), ("color", "green")]]))
+      (parseLive (sec 1000) (Device "d-e1") (body True [written [("text", "Take a breath"), ("color", "green")]]))
       `shouldBe` Right [("message", Just "Take a breath", Just "green")]
-    fmap (const ()) (parseLive (sec 1000) (Device "d-e1") (body True [said [("color", "green")]]))
+    fmap (const ()) (parseLive (sec 1000) (Device "d-e1") (body True [written [("color", "green")]]))
       `shouldBe` Left (Refusal "a message has its text")
     given (run [(Rider "boat", sec 1000, hinted [wider 1000]), (walter, sec 1010, acking ["h1"])]) \(f, _) ->
       map (map (.seen) . (.hints)) (snapshot Nothing (PointsAfter (sec 0)) (sec 1020) f).escorts
@@ -246,8 +246,8 @@ spec = do
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
         , points = [pointAt 1010 20.9], messages = [], extras = noExtras, escort = Nothing
         , hints = [], acks = as, ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False }
-    said :: [(Text, Text)] -> Value
-    said kvs = object (["id" .= ("h1-00000000" :: Text), "t" .= (1000 :: Double)] <> [Key.fromText k .= v | (k, v) <- kvs])
+    written :: [(Text, Text)] -> Value
+    written kvs = object (["id" .= ("h1-00000000" :: Text), "t" .= (1000 :: Double)] <> [Key.fromText k .= v | (k, v) <- kvs])
     body :: Bool -> [Value] -> Object
     body escorting hs =
       KM.fromList
