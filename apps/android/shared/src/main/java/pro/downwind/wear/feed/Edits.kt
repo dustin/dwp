@@ -160,6 +160,11 @@ data class EditLog(
         return EditLog(outbox.filter { it.id !in gone }, this.refused + refused, sent ?: this.sent)
     }
 
+    /** Whether an edit hasn't been settled yet: not sent, or the server still has it queued
+     *  (one to a run the server hasn't imported, dwp #176, waits there till it has). */
+    fun open(id: String?): Boolean = id != null &&
+        (outbox.any { it.id == id } || sent.firstOrNull { it.edit.id == id }?.state == "queued")
+
     /** Whether an edit came to nothing, so what it changes shouldn't be shown. */
     fun undone(id: String?): Boolean = id != null && (id in refused || sent.firstOrNull { it.edit.id == id }?.undone == true)
 

@@ -335,13 +335,17 @@ fun UploadDetail(id: String) {
                 else -> Text(Uploads.line(u), fontSize = 15.sp)
             }
         }
-        // Its stats, worked out on this phone until downwind.pro has the run (dwp #176).
-        if (u.state != UploadState.DONE) LaunchedEffect(Unit) { LocalRuns.start(context) }
+        // Its stats, worked out on this phone until downwind.pro has the run (dwp #176),
+        // with this phone's edits on top: an edit made now waits on the server for the import.
+        LaunchedEffect(Unit) { LocalRuns.start(context) }
         val local by LocalRuns.ui.collectAsState()
-        if (u.state != UploadState.DONE) local[u.id]?.let { LocalStatsPanel(it) }
+        val runEdits by RunEdits.pending.collectAsState()
+        val serverRun = if (u.state == UploadState.DONE) uploadRun(u) else null
+        val mine = if (serverRun == null) local[u.id]?.let { RunEdits.shown(it, runEdits) } else null
+        mine?.let { LocalStatsPanel(it) }
         if (u.state != UploadState.BACKUP) GearPanel(u)
-        // Once it's a run: its activity and Downwind (the GPX's until then).
-        if (u.state == UploadState.DONE) uploadRun(u)?.let { run -> ActivityPanel(run) }
+        // Its activity and Downwind: the run's once it's on downwind.pro, this phone's until then.
+        (serverRun ?: mine)?.let { run -> ActivityPanel(run) }
         // #71: the rating sits by the equipment; went came from the run itself.
         u.summary?.start?.let { runLog.went(Instant.ofEpochMilli((it * 1000).toLong())) }?.let { went ->
             Panel { RateRun(went.run) }

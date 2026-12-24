@@ -28,7 +28,7 @@ final class RunEdits: ObservableObject {
     /// run with this phone's changes on top (not those that came to nothing).
     func shown(_ run: RunSummary) -> RunSummary {
         let log = EditQueue.shared.log
-        let live = RunEdit.live(pending, now: Date().timeIntervalSince1970).filter { !log.undone($0.id) }
+        let live = RunEdit.live(pending, now: Date().timeIntervalSince1970, open: log.open).filter { !log.undone($0.id) }
         return RunEdit.apply(live, to: run)
     }
 
@@ -53,7 +53,8 @@ final class RunEdits: ObservableObject {
             edits.append(e)
             pending.append(RunEdit(run: run.id, kind: c.kind, value: c.value, asked: now, id: e.id))
         }
-        pending = RunEdit.live(pending, now: now)
+        let log = EditQueue.shared.log, ids = Set(edits.map(\.id))
+        pending = RunEdit.live(pending, now: now) { id in id.map(ids.contains) == true || log.open(id) }
         if let data = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(data, forKey: key) }
         EditQueue.shared.add(edits)
     }

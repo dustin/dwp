@@ -401,7 +401,8 @@ struct UploadDetail: View {
                             Text(UploadText.state(u))
                         }
                     }
-                    if u.state != .done, let r = localRuns.runs[u.id] {
+                    // Its stats until downwind.pro has the run, with this phone's edits on top (dwp #176).
+                    if let r = localRun(u) {
                         LocalStatsSection(run: r)
                     }
                     if u.state != .backup {
@@ -415,8 +416,9 @@ struct UploadDetail: View {
                             Button("Change equipment") { editGear = true }
                         }
                     }
-                    // Once it's a run: its activity and Downwind (the GPX's until then).
-                    if u.state == .done, let run = importedRun(u) {
+                    // Its activity and Downwind: the run's once it's on downwind.pro, this
+                    // phone's until then (an edit then waits on the server for the import).
+                    if let run = (u.state == .done ? importedRun(u) : nil) ?? localRun(u) {
                         Section("Activity") {
                             LabeledContent("Activity", value: ActivityChoice(slug: run.activity ?? Activity.defaultSlug,
                                                                              downwind: run.downwind)
@@ -479,6 +481,12 @@ struct LocalStatsSection: View {
 }
 
 extension UploadDetail {
+    /// Its run as this phone worked it out, until downwind.pro has it.
+    func localRun(_ u: Upload) -> RunSummary? {
+        if u.state == .done, importedRun(u) != nil { return nil }
+        return localRuns.runs[u.id].map { runEdits.shown($0) }
+    }
+
     /// The run an imported upload made, from its report's link (run.html?id=…), as shown.
     func importedRun(_ u: Upload) -> RunSummary? {
         guard let url = u.report?.url, let id = URLComponents(string: url)?.queryItems?

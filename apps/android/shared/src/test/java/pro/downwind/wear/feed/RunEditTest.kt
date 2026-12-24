@@ -41,6 +41,9 @@ class RunEditTest {
         assertNull(shown.foil)
         // an hour on, runs.csv is trusted again
         assertEquals(run, RunEdit.apply(RunEdit.live(edits, 10.0 + RunEdit.KEEP), run))
+        // made offline, not settled yet: still shown however long it takes (dwp #176)
+        val open = RunEdit.apply(RunEdit.live(edits.map { it.copy(id = "q") }, 10.0 + RunEdit.KEEP) { it == "q" }, run)
+        assertEquals("wing", open.activity)
         // the latest change per kind wins
         assertEquals(listOf(RunEdit("r", "activity", "sup", 20.0)),
             RunEdit.live(listOf(RunEdit("r", "activity", "wing", 10.0), RunEdit("r", "activity", "sup", 20.0)), 30.0))

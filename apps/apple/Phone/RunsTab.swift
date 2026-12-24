@@ -114,7 +114,10 @@ struct RunsTab: View {
         }
     }
 
-    private var all: [RunSummary] { LocalRun.merged(uploads.log, server: store.runs, computed: local.runs) }
+    @ObservedObject private var runEdits = RunEdits.shared
+    private var all: [RunSummary] {
+        LocalRun.merged(uploads.log, server: store.runs, computed: local.runs.mapValues { runEdits.shown($0) })
+    }
 
     @ViewBuilder
     private func list(_ rider: String) -> some View {

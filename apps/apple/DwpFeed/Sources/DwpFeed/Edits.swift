@@ -218,6 +218,13 @@ public struct EditLog: Codable, Sendable, Equatable {
         if let sent { self.sent = sent }
     }
 
+    /// Whether an edit hasn't been settled yet: not sent, or the server still has it queued
+    /// (one to a run the server hasn't imported, dwp #176, waits there till it has).
+    public func open(_ id: String?) -> Bool {
+        guard let id else { return false }
+        return outbox.contains { $0.id == id } || sent.first { $0.id == id }?.state == "queued"
+    }
+
     /// Whether an edit came to nothing, so what it changes shouldn't be shown.
     public func undone(_ id: String?) -> Bool {
         guard let id else { return false }

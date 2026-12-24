@@ -265,7 +265,10 @@ fun RunsTab(rider: String?, openUpload: (String) -> Unit = {}, open: (String) ->
     LaunchedEffect(Unit) { LocalRuns.start(context) }
     val local by LocalRuns.ui.collectAsState()
     val uploads by Uploads.log.collectAsState()
-    val all = remember(st.runs, local, uploads) { LocalRun.merged(uploads, st.runs, local) }
+    val runEdits by RunEdits.pending.collectAsState()
+    val all = remember(st.runs, local, uploads, runEdits) {
+        LocalRun.merged(uploads, st.runs, local.mapValues { (_, r) -> RunEdits.shown(r, runEdits) })
+    }
     val scope = rememberCoroutineScope()
     if (rider == null) {
         Text("Link this phone to your rider name in You to see your runs here.", color = Secondary,

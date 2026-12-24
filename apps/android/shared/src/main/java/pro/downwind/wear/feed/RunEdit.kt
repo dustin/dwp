@@ -25,9 +25,10 @@ data class RunEdit(
         /** How long a change shows before runs.csv is trusted again. */
         const val KEEP = 3600.0
 
-        /** The edits still shown at now, the latest per run and kind. */
-        fun live(edits: List<RunEdit>, now: Double): List<RunEdit> =
-            edits.filter { now - it.asked < KEEP }.associateBy { it.run + "\u0000" + it.kind }.values.sortedBy { it.asked }
+        /** The edits still shown at now, the latest per run and kind: for KEEP, and while
+         *  open (not settled yet: an edit made offline shows until it's been applied). */
+        fun live(edits: List<RunEdit>, now: Double, open: (String?) -> Boolean = { false }): List<RunEdit> =
+            edits.filter { now - it.asked < KEEP || open(it.id) }.associateBy { it.run + "\u0000" + it.kind }.values.sortedBy { it.asked }
 
         /** run with its changes on top. Gear kinds the summary doesn't carry (a wing, say) don't show on it. */
         fun apply(edits: List<RunEdit>, run: RunSummary): RunSummary = edits.filter { it.run == run.id }.fold(run) { r, e ->

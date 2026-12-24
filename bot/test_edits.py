@@ -150,6 +150,42 @@ class SettleTest(EditTest):
         e.publish_now()
         self.assertEqual(published, [1])
 
+    def test_an_edit_to_a_phones_run_waits_for_its_import(self):
+        upload = "00000000-0000-0000-0000-0000000000aa"
+        sent, said = [], []
+        e = edits.Edits(lambda eid, out: sent.append((eid, out)), said.append, lambda: None)
+        e.RETRY = 3600
+        base = {"rider": "dustin", "run": upload, "state": "queued", "received": edits.time.time()}
+        e.on({"edit": {**base, "id": "w", "field": "activity", "from": "sup_foil", "to": "wing"}})
+        self.assertEqual(sent, [])
+        self.assertIn("w", e.waiting)
+        self.assertIsNotNone(e.retry_timer)
+        e.retry_timer.cancel()
+        e.retry_now()  # still not imported: waits on
+        self.assertEqual(sent, [])
+        e.retry_timer.cancel()
+        # imported as RUN: settles on it
+        self.sql(f"insert into app_uploads values ('{upload}', 'dustin', '{RUN}', now());")
+        e.retry_now()
+        self.assertEqual(sent, [("w", {"state": "applied"})])
+        self.assertEqual(e.waiting, {})
+        self.assertEqual(self.row()["activity"], "wing")
+        if e.timer:
+            e.timer.cancel()
+
+    def test_a_phones_run_that_isnt_coming(self):
+        upload = "00000000-0000-0000-0000-0000000000bb"
+        never = "00000000-0000-0000-0000-0000000000cc"
+        self.sql(f"insert into app_uploads values ('{upload}', 'walter', '{RUN}', now());")
+        # another rider's upload
+        self.assertEqual(self.edit("activity", "sup_foil", "wing", run=upload)["state"], "refused")
+        # nothing came of it in a month
+        old = edits.settle({"id": "o", "rider": "dustin", "run": never,
+                            "field": "activity", "from": "sup_foil", "to": "wing", "received": 0})
+        self.assertEqual(old["state"], "refused")
+        with self.assertRaises(edits.Waiting):
+            self.edit("activity", "sup_foil", "wing", run=never)
+
 
 if __name__ == "__main__":
     unittest.main()

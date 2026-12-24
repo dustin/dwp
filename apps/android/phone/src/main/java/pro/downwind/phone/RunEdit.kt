@@ -64,7 +64,7 @@ object RunEdits {
     /** run with this phone's changes on top. */
     fun shown(run: RunSummary, edits: List<RunEdit> = state.value): RunSummary {
         val log = EditQueue.log.value
-        return RunEdit.apply(RunEdit.live(edits.filterNot { log.undone(it.id) }, System.currentTimeMillis() / 1000.0), run)
+        return RunEdit.apply(RunEdit.live(edits.filterNot { log.undone(it.id) }, System.currentTimeMillis() / 1000.0, log::open), run)
     }
 
     /**
@@ -82,7 +82,8 @@ object RunEdits {
             }
             e to RunEdit(run.id, kind, value, now, e.id)
         }
-        state.value = RunEdit.live(state.value + edits.map { it.second }, now)
+        val log = EditQueue.log.value
+        state.value = RunEdit.live(state.value + edits.map { it.second }, now) { it in edits.map { e -> e.first.id } || log.open(it) }
         prefs.edit().putString("edits", json.encodeToString(LIST, state.value)).apply()
         EditQueue.add(edits.map { it.first })
     }

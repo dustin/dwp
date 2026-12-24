@@ -31,9 +31,10 @@ public struct RunEdit: Codable, Sendable, Equatable {
     public static let keep: Double = 3600
 
     /// The edits still shown at now, the latest per run and kind.
-    public static func live(_ edits: [RunEdit], now: Double) -> [RunEdit] {
+    /// Kept while open too (not settled yet: an edit made offline shows until it's applied, dwp #176).
+    public static func live(_ edits: [RunEdit], now: Double, open: (String?) -> Bool = { _ in false }) -> [RunEdit] {
         var out: [String: RunEdit] = [:]
-        for e in edits where now - e.asked < keep { out[e.run + "\u{0}" + e.kind] = e }
+        for e in edits where now - e.asked < keep || open(e.id) { out[e.run + "\u{0}" + e.kind] = e }
         return out.values.sorted { $0.asked < $1.asked }
     }
 

@@ -117,6 +117,12 @@ it applies whatever the field is, unless it's already `to`. The fields:
 | `join` | yes | `{with}`: the run that starts where this one ends, joined back on; `null` once joined |
 | `gear-item:<kind>` | no | `{name, retired, for}` of one of the rider's gear (`for`: activity slugs, `[]` for everything); `from` `null` makes it, and `from`'s `name` says which it is |
 
+A run the phone has but the server hasn't imported yet (dwp #176) is edited
+by its upload's id as `run`: the bot holds the edit, unanswered and queued,
+until that upload has made its run (`app_uploads`), then settles it on that
+run. One whose upload is another rider's, made no run, or hasn't come in 30
+days is refused.
+
 The bot hears each new edit (`edit`), and its `edit` command settles it. A
 device's state carries its rider's recent edits, so the apps show what's
 waiting and how each went, and show a queued or applied edit on top of the

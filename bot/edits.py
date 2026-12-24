@@ -17,6 +17,7 @@ Only the Python standard library, like db/.
 """
 
 import threading
+import time
 
 import run_edits
 from run_edits import RUN_ID, GEAR_KIND, GEAR_NAME_MAX, kept_span, raw_span, split_change, split_off, unsplit_change
@@ -32,6 +33,41 @@ class Failed(Exception):
     """The change should have worked and didn't."""
 
 
+class Waiting(Exception):
+    """The edit is to a run that isn't here yet: a phone's run, by its
+    upload's id, before the import (dwp #176). It stays queued, unanswered,
+    and is settled once the upload has made its run."""
+
+
+WAIT_DAYS = 30  # an edit to a run that never comes is refused after this
+
+
+def run_of(rider, run, received=None):
+    """The run an edit is to (dwp #176): run itself, or the run the upload
+    with that id became. Waiting until the upload has imported; refused
+    if it's another rider's run, the upload didn't make one, or nothing
+    has come of it in WAIT_DAYS."""
+    if not isinstance(run, str) or not RUN_ID.fullmatch(run):
+        raise Refused("run is a run's id")
+    owner = run_edits.query(f"select rider from dwlist where id = '{run}'")
+    if owner:
+        if owner[0]["rider"] != rider:
+            raise Refused("that run isn't theirs, or is gone")
+        return run
+    up = run_edits.query(f"select rider, dwid::varchar as dwid from app_uploads where upload = '{run}'")
+    if up:
+        dwid = up[0]["dwid"]
+        if up[0]["rider"] != rider or not dwid or not run_edits.query(f"select 1 from dwlist where id = '{dwid}' and rider = {sql_str(rider)}"):
+            raise Refused("that run isn't theirs, or is gone")
+        return dwid
+    log = run_edits.query(f"select state, stuck from app_upload_log where id = '{run}' and rider = {sql_str(rider)}")
+    if log and log[0]["state"] == "failed" and log[0]["stuck"]:
+        raise Refused("its upload didn't import")
+    if isinstance(received, (int, float)) and time.time() - received > WAIT_DAYS * 86400:
+        raise Refused("that run isn't theirs, or is gone")
+    raise Waiting()
+
+
 def settle(e):
     """How edit e (dwp-api's row) goes, done: {state, current?, why?}."""
     field, rider, dwid = str(e.get("field") or ""), e.get("rider"), e.get("run")
@@ -44,10 +80,7 @@ def settle(e):
                 raise Refused("gear-item is the rider's gear, not a run's")
             kind = gear_kind(of)
             return compare_apply(e, gear_item(rider, kind, ident(e)), lambda to: set_gear_item(rider, kind, ident(e), to))
-        if not isinstance(dwid, str) or not RUN_ID.fullmatch(dwid):
-            raise Refused("run is a run's id")
-        if not run_edits.query(f"select 1 from dwlist where id = '{dwid}' and rider = {sql_str(rider)}"):
-            raise Refused("that run isn't theirs, or is gone")
+        dwid = run_of(rider, dwid, e.get("received"))
         if name == "activity" and not of:
             return compare_apply(e, run_value(dwid, "activity"), lambda to: set_activity(dwid, to))
         if name == "downwind" and not of:
@@ -311,29 +344,61 @@ def set_gear_item(rider, kind, name, to):
 class Edits:
     """Settles each queued edit, answers dwp-api, and publishes once a burst
     of edits is over. report(eid, outcome) sends the edit command;
-    say(text) tells the admin room about what isn't plain sailing."""
+    say(text) tells the admin room about what isn't plain sailing. An edit
+    to a phone's run not imported yet waits here, tried again every
+    RETRY seconds (dwp-api sends it again when the bot starts)."""
 
     QUIET = 3  # seconds without an edit before publishing
+    RETRY = 60  # seconds between tries of waiting edits
 
     def __init__(self, report, say, publish=None):
         self.report, self.say = report, say
         self.publish = publish or dwp_publish.run
         self.lock = threading.Lock()
         self.timer = None
+        self.settling = threading.Lock()  # one at a time, from a message or a retry
+        self.waiting = {}  # edit id: the edit, in the order they came
+        self.retry_timer = None
 
     def on(self, msg):
         e = msg.get("edit") or {}
         if e.get("state") != "queued" or not e.get("id"):
+            self.waiting.pop(e.get("id"), None)
             return  # settled: dwp-api telling us what we said
-        try:
-            out = settle(e)
-        except Exception as err:  # a bug: say so, rather than leave it queued for ever
-            out = {"state": "failed", "why": f"{err!r}"[:500]}
+        self.try_edit(e)
+
+    def try_edit(self, e):
+        with self.settling:
+            try:
+                out = settle(e)
+            except Waiting:
+                self.waiting[e["id"]] = e
+                self.retry_soon()
+                return
+            except Exception as err:  # a bug: say so, rather than leave it queued for ever
+                out = {"state": "failed", "why": f"{err!r}"[:500]}
+            self.waiting.pop(e["id"], None)
         self.report(e["id"], out)
         if out["state"] == "applied":
             self.publish_soon()
         elif out["state"] in ("refused", "failed"):
             self.say(f"✏️ {e.get('rider')}'s {e.get('field')} edit {out['state']}: {out.get('why')}")
+
+    def retry_soon(self):
+        with self.lock:
+            if self.retry_timer:
+                return
+            self.retry_timer = threading.Timer(self.RETRY, self.retry_now)
+            self.retry_timer.daemon = True
+            self.retry_timer.start()
+
+    def retry_now(self):
+        """Each waiting edit again, in the order they came: one to a run
+        just imported settles, the rest wait on."""
+        with self.lock:
+            self.retry_timer = None
+        for e in list(self.waiting.values()):
+            self.try_edit(e)
 
     def publish_soon(self):
         with self.lock:

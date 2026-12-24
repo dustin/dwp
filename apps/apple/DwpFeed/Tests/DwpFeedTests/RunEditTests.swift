@@ -36,6 +36,9 @@ final class RunEditTests: XCTestCase {
         XCTAssertEqual(shown.board, "Slingshot Wing Craft")
         XCTAssertNil(shown.foil)
         XCTAssertEqual(RunEdit.apply(RunEdit.live(edits, now: 10 + RunEdit.keep), to: run), run)
+        // made offline, not settled yet: still shown however long it takes (dwp #176)
+        let open = edits.map { RunEdit(run: $0.run, kind: $0.kind, value: $0.value, asked: $0.asked, id: "q") }
+        XCTAssertEqual(RunEdit.apply(RunEdit.live(open, now: 10 + RunEdit.keep) { $0 == "q" }, to: run).activity, "wing")
         XCTAssertEqual(RunEdit.live([RunEdit(run: "r", kind: "activity", value: "wing", asked: 10),
                                      RunEdit(run: "r", kind: "activity", value: "sup", asked: 20)], now: 30),
                        [RunEdit(run: "r", kind: "activity", value: "sup", asked: 20)])
