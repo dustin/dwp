@@ -179,7 +179,7 @@ struct TrimSheet: View {
 enum RunTrimAPI {
     enum Action: String { case undo, auto }
 
-    static func send(run: String, trim: RunDetail.Trim, _ action: Action) {
+    @MainActor static func send(run: String, trim: RunDetail.Trim, _ action: Action) {
         let from = (start: trim.startTsi, end: trim.endTsi)
         EditQueue.shared.add([action == .auto ? .autoTrim(run: run, from: from) : .trim(run: run, from: from, to: nil)])
     }

@@ -83,7 +83,7 @@ enum RunGlitchAPI {
     }
 
     /// dropped: [epoch seconds, km/h] already left out, as run.json has them.
-    static func send(run: String, _ action: Action, dropped: [[Double]]) {
+    @MainActor static func send(run: String, _ action: Action, dropped: [[Double]]) {
         switch action {
         case .drop(let at):
             EditQueue.shared.add([.glitch(run: run, at: Double(at), dropped: true)])
