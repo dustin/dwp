@@ -70,7 +70,6 @@ import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import pro.downwind.wear.feed.Compass
-import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.EscortTrail
 import pro.downwind.wear.feed.escortsShown
 import pro.downwind.wear.feed.Geo
@@ -255,14 +254,13 @@ private fun escortJson(escorts: List<EscortTrail>): Pair<String, String> {
             for (e in escorts) {
                 // Its placed hints (#164): a hazard, a place to head for.
                 for (h in e.escort.hints) {
-                    val k = h.known ?: continue
+                    if (!h.showable) continue
                     val lat = h.lat ?: continue
                     val lon = h.lon ?: continue
-                    if (!k.placed) continue
                     add(
                         buildJsonObject {
                             put("type", "Feature")
-                            putJsonObject("properties") { put("icon", "escort-" + k.emoji) }
+                            putJsonObject("properties") { put("icon", "escort-" + h.symbol) }
                             putJsonObject("geometry") {
                                 put("type", "Point")
                                 putJsonArray("coordinates") { add(JsonPrimitive(lon)); add(JsonPrimitive(lat)) }
@@ -362,7 +360,7 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
                 (style.getSource("heads") as? GeoJsonSource)?.setGeoJson(points)
                 // Each escort's icon as a map image, made the first time it shows.
                 val px = (28 * context.resources.displayMetrics.density).toInt()
-                (escorts.map { it.escort.icon } + EscortHint.Kind.entries.filter { it.placed }.map { it.emoji }).distinct().forEach { i ->
+                (escorts.map { it.escort.icon } + escorts.flatMap { e -> e.escort.hints.filter { it.lat != null }.map { it.symbol } }).distinct().forEach { i ->
                     if (style.getImage("escort-$i") == null) style.addImage("escort-$i", emojiBitmap(i, px))
                 }
                 val (tails, heads) = escortJson(escorts)
@@ -455,8 +453,8 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
         )
         // An escort placing a Hazard or Head here (#164): the tap is the place.
         m.addOnMapClickListener { ll ->
-            val k = Escort.ui.value.placing ?: return@addOnMapClickListener false
-            Escort.hint(k, ll.latitude to ll.longitude)
+            val m = Escort.ui.value.placing ?: return@addOnMapClickListener false
+            Escort.send(m, ll.latitude to ll.longitude)
             true
         }
         style.addLayer(
@@ -550,7 +548,8 @@ private fun Panel(
                 modifier = Modifier.clickable(onClick = toggleRoutes).padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
-        EscortBar(trails)
+        val mine = escorts.firstOrNull { it.escort.session == Escort.session }
+        EscortBar(trails, mine?.escort, mine?.points?.lastOrNull(), now)
         LazyColumn(Modifier.heightIn(max = 300.dp).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (trails.isEmpty()) {
                 item {

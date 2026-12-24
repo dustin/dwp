@@ -1,5 +1,21 @@
 package pro.downwind.phone
 
+import pro.downwind.wear.feed.OutRider
+import pro.downwind.wear.feed.Geo
+import pro.downwind.wear.feed.HintColor
+import pro.downwind.wear.feed.EscortMessage
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -47,7 +63,7 @@ import pro.downwind.wear.record.Recorder
 
 /** The live map's line about escort mode (#68): a button to start it, or what it's sharing and a Stop. */
 @Composable
-fun EscortBar(trails: List<LiveTrails.Trail>) {
+fun EscortBar(trails: List<LiveTrails.Trail>, mine: pro.downwind.wear.feed.Escort? = null, here: OutRider.Pt? = null, now: Double = System.currentTimeMillis() / 1000.0) {
     val e by Escort.ui.collectAsState()
     val rec by Recorder.ui.collectAsState()
     var setup by remember { mutableStateOf(false) }
@@ -67,7 +83,9 @@ fun EscortBar(trails: List<LiveTrails.Trail>) {
             TextButton(onClick = { setup = true }) { Text("Edit") }
             Button(onClick = { Escort.stop() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5322D))) { Text("Stop") }
         }
-        HintBar(info.riders, e)
+        val with = trails.filter { t -> info.riders.any { it.equals(t.rider, ignoreCase = true) } }
+        if (with.isNotEmpty()) RiderStrip(with, here, now)
+        MessageBar(info.riders, e, mine)
     } else if (rec.phase != Recorder.Phase.RUNNING && rec.phase != Recorder.Phase.SAVING) {
         Text("$ESCORT_ICON Be an escort", fontSize = 13.sp, color = Color(0xFF0A84FF),
             modifier = Modifier.padding(top = 6.dp).clickable { setup = true })
@@ -78,51 +96,221 @@ fun EscortBar(trails: List<LiveTrails.Trail>) {
     }
 }
 
-/** An escort's one-tap hints (#164, mockup row 3): who it's for, then a chip each. Hazard and Head here ask for a tap on the map first. */
+/** The riders an escort is with: how far and which way from it, and how fast; off course in orange (#170). */
 @Composable
-private fun HintBar(riders: List<String>, e: Escort.State) {
-    var picking by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            val all = if (riders.size > 1) "all ${riders.size}" else "everyone"
-            Box {
-                Text("To ${e.hintTo?.replaceFirstChar { it.uppercase() } ?: all} ▾", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF0A84FF), modifier = Modifier.clickable { picking = true }.padding(vertical = 4.dp))
-                DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
-                    DropdownMenuItem(text = { Text(all.replaceFirstChar { it.uppercase() }) }, onClick = { Escort.hintTo(null); picking = false })
-                    riders.forEach { r ->
-                        DropdownMenuItem(text = { Text(r.replaceFirstChar { it.uppercase() }) }, onClick = { Escort.hintTo(r); picking = false })
-                    }
-                }
+private fun RiderStrip(with: List<LiveTrails.Trail>, here: OutRider.Pt?, now: Double) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        with.forEach { t ->
+            val line = run {
+                val off = if (t.offCourse) t.route?.offWords?.substringBefore(" · ") else null
+                off ?: t.stats(now)?.let { s ->
+                    listOfNotNull(
+                        here?.let { h ->
+                            val (v, u) = Geo.distance(Geo.meters(h.lat, h.lon, s.last.lat, s.last.lon))
+                            "$v $u ${Geo.compass(Geo.bearing(h.lat, h.lon, s.last.lat, s.last.lon))}"
+                        },
+                        s.speed?.let { "${Math.round(it * 3.6)} km/h" },
+                    ).joinToString(" · ")
+                } ?: "—"
             }
-            Spacer(Modifier.weight(1f))
-            val placing = e.placing
-            val last = e.lastHint?.known
-            val status = when {
-                placing != null -> "Tap the map to place ${placing.words.lowercase()}"
-                last == null -> "Riders who trust you see these"
-                e.hintSentAt == null -> "${last.words}: sending…"
-                else -> "${last.words} sent ${OutText.age(System.currentTimeMillis() / 1000.0 - (e.hintSentAt ?: 0.0))} ago"
-            }
-            Text(status, fontSize = 11.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        EscortHint.Kind.entries.chunked(3).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { k ->
-                    val armed = e.placing == k
-                    Text(
-                        "${k.emoji} ${k.words}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                        color = if (armed) Color.Black else Color.White,
-                        modifier = Modifier.weight(1f)
-                            .background(if (armed) Color(0xFFFFD60A) else Color(0xFF0A3D7A), RoundedCornerShape(8.dp))
-                            .clickable { if (k.placed) Escort.place(if (armed) null else k) else Escort.hint(k) }
-                            .padding(vertical = 9.dp),
-                    )
-                }
+            Column(
+                Modifier.background(Color.Black.copy(alpha = 0.35f), RoundedCornerShape(9.dp))
+                    .then(if (t.offCourse) Modifier.border(2.dp, Color(0xFFFF9F0A), RoundedCornerShape(9.dp)) else Modifier)
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+            ) {
+                Text(t.rider.replaceFirstChar { it.uppercase() }, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(line, fontSize = 11.sp, color = if (t.offCourse) Color(0xFFFF9F0A) else Secondary, maxLines = 1)
             }
         }
     }
+}
+
+/** Who the next message is for. */
+@Composable
+private fun ToMenu(riders: List<String>, e: Escort.State) {
+    var picking by remember { mutableStateOf(false) }
+    val all = if (riders.size > 1) "everyone (${riders.size})" else "everyone"
+    Box {
+        Text("To ${e.hintTo?.replaceFirstChar { it.uppercase() } ?: all} ▾", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF0A84FF), modifier = Modifier.clickable { picking = true }.padding(vertical = 4.dp))
+        DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
+            DropdownMenuItem(text = { Text(all.replaceFirstChar { it.uppercase() }) }, onClick = { Escort.hintTo(null); picking = false })
+            riders.forEach { r ->
+                DropdownMenuItem(text = { Text(r.replaceFirstChar { it.uppercase() }) }, onClick = { Escort.hintTo(r); picking = false })
+            }
+        }
+    }
+}
+
+/** One saved message: a tap sends it (or, with a place, waits for the map); a long press edits it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageChip(m: EscortMessage, armed: Boolean, modifier: Modifier = Modifier, edit: (() -> Unit)? = null, after: () -> Unit = {}) {
+    val fg = if (m.tint.darkText) Color.Black else Color.White
+    Row(
+        modifier.background(Color(m.tint.argb), RoundedCornerShape(10.dp))
+            .then(if (armed) Modifier.border(3.dp, Color.White, RoundedCornerShape(10.dp)) else Modifier)
+            .combinedClickable(onClick = { Escort.send(m); after() }, onLongClick = edit)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(m.emoji, fontSize = 15.sp)
+        Text(m.text, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        if (m.ack) Text("ACK", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = fg.copy(alpha = 0.85f))
+        if (m.place) Text("📍", fontSize = 10.sp)
+    }
+}
+
+/** Who has acknowledged a message: "✓ Dustin 4 s · Walter not yet". */
+@Composable
+private fun SeenLine(h: EscortHint, seen: Map<String, Double>, targets: List<String>) {
+    if (!h.needsAck) return
+    val text = buildAnnotatedString {
+        targets.forEachIndexed { i, r ->
+            if (i > 0) append(" · ")
+            val at = seen.entries.firstOrNull { it.key.equals(r, ignoreCase = true) }?.value
+            val name = r.replaceFirstChar { it.uppercase() }
+            if (at != null) withStyle(SpanStyle(color = Color(0xFF30D158))) { append("✓ $name ${OutText.age(maxOf(0.0, at - h.t))}") }
+            else withStyle(SpanStyle(color = Color(0xFFFFD60A))) { append("$name not yet") }
+        }
+    }
+    Text(text, fontSize = 11.sp)
+}
+
+/** The escort's docked message bar (#171): who it's for, the four most sent, All messages, and how the last one went. */
+@Composable
+private fun MessageBar(riders: List<String>, e: Escort.State, mine: pro.downwind.wear.feed.Escort?) {
+    val saved by Escort.messages.collectAsState()
+    var all by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ToMenu(riders, e)
+            Spacer(Modifier.weight(1f))
+            e.placing?.let { Text("Tap the map to place ${it.text.lowercase()}", fontSize = 11.sp, color = Color(0xFFFFD60A), maxLines = 1) }
+        }
+        saved.let { Escort.top(4) }.chunked(2).forEach { row ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                row.forEach { m -> MessageChip(m, e.placing?.id == m.id, Modifier.weight(1f)) }
+                if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        Text("All messages ⌃", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().background(Color(0xFF3A3A3C), RoundedCornerShape(10.dp)).clickable { all = true }.padding(vertical = 8.dp))
+        e.sent.firstOrNull()?.let { h ->
+            val sentAt = e.through[h.id]
+            Text("Last: ${h.symbol} ${h.title} · " + (sentAt?.let { "sent ${OutText.age(System.currentTimeMillis() / 1000.0 - it)} ago" } ?: "sending…"),
+                fontSize = 11.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            SeenLine(h, mine?.hints?.firstOrNull { it.id == h.id }?.seen ?: emptyMap(), Escort.targets(h))
+        }
+    }
+    if (all) MessagesDialog(riders, e, mine) { all = false }
+}
+
+private val HM = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault())
+
+/** All the saved messages (send; long press to edit or delete), a new one, and the ones sent with who acknowledged them. */
+@Composable
+private fun MessagesDialog(riders: List<String>, e: Escort.State, mine: pro.downwind.wear.feed.Escort?, close: () -> Unit) {
+    val saved by Escort.messages.collectAsState()
+    var editing by remember { mutableStateOf<EscortMessage?>(null) }
+    var composing by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Messages") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                item { ToMenu(riders, e) }
+                items(saved, key = { it.id }) { m -> MessageChip(m, e.placing?.id == m.id, Modifier.fillMaxWidth(), edit = { editing = m }, after = close) }
+                item {
+                    Text("＋ New message", fontSize = 14.sp, color = Color(0xFF0A84FF), modifier = Modifier.clickable { composing = true }.padding(vertical = 6.dp))
+                    Text("A tap sends; hold one to edit or delete it. Riders who trust you see these.", fontSize = 11.sp, color = Secondary)
+                }
+                if (e.sent.isNotEmpty()) {
+                    item { Text("SENT", fontSize = 11.sp, color = Secondary, modifier = Modifier.padding(top = 8.dp)) }
+                    items(e.sent, key = { "sent-" + it.id }) { h ->
+                        Column {
+                            val to = h.to?.joinToString(", ") { r -> r.replaceFirstChar { it.uppercase() } } ?: "everyone"
+                            Text("${h.symbol} ${h.title} → $to · ${HM.format(java.time.Instant.ofEpochSecond(h.t.toLong()))}", fontSize = 13.sp)
+                            SeenLine(h, mine?.hints?.firstOrNull { it.id == h.id }?.seen ?: emptyMap(), Escort.targets(h))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text("Done") } },
+    )
+    editing?.let { m -> ComposerDialog(m, editing = true) { editing = null } }
+    if (composing) ComposerDialog(null, editing = false) { sent -> composing = false; if (sent) close() }
+}
+
+/** Writing a message (#171): text, one emoji, one of seven colors, and whether it needs an acknowledgement, has a place, and is kept. */
+@Composable
+private fun ComposerDialog(start: EscortMessage?, editing: Boolean, done: (sent: Boolean) -> Unit) {
+    val e by Escort.ui.collectAsState()
+    var text by remember { mutableStateOf(start?.text ?: "") }
+    var emoji by remember { mutableStateOf(start?.emoji ?: "💬") }
+    var color by remember { mutableStateOf(start?.tint ?: HintColor.BLUE) }
+    var ack by remember { mutableStateOf(start?.ack ?: false) }
+    var place by remember { mutableStateOf(start?.place ?: false) }
+    var keep by remember { mutableStateOf(true) }
+    fun made(): EscortMessage {
+        val base = start ?: EscortMessage(text = "", emoji = emoji)
+        var m = base.copy(text = text.trim(), emoji = emoji, color = color.id, ack = ack, place = place)
+        // edited into something else: no longer the old fixed hint
+        val fixed = EscortMessage.starting.firstOrNull { it.kind != null && it.kind == m.kind }
+        if (fixed != null && (fixed.text != m.text || fixed.place != m.place)) m = m.copy(kind = null)
+        return m
+    }
+    AlertDialog(
+        onDismissRequest = { done(false) },
+        title = { Text(if (editing) "Edit message" else "New message") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(text, { text = it.take(EscortMessage.MAX_TEXT) }, singleLine = true, placeholder = { Text("Stop, look around") },
+                    supportingText = { Text("Up to ${EscortMessage.MAX_TEXT} characters, so it fits the watch in big type.") })
+                EscortMessage.emojis.chunked(8).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        row.forEach { x ->
+                            Text(x, fontSize = 20.sp, modifier = Modifier
+                                .background(if (x == emoji) Color(0xFF3A3A3C) else Color.Transparent, RoundedCornerShape(7.dp))
+                                .clickable { emoji = x }.padding(3.dp))
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HintColor.entries.forEach { c ->
+                        Box(Modifier.size(28.dp).background(Color(c.argb), CircleShape)
+                            .then(if (c == color) Modifier.border(3.dp, Color.White, CircleShape) else Modifier)
+                            .clickable { color = c })
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(ack, { ack = it }); Text("Needs acknowledgement") }
+                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(place, { place = it }); Text("Pick a place on the map") }
+                if (!editing) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(keep, { keep = it }); Text("Save for next time") }
+            }
+        },
+        confirmButton = {
+            if (editing) {
+                TextButton(enabled = text.isNotBlank(), onClick = { Escort.saveMessage(made()); done(false) }) { Text("Save") }
+            } else {
+                TextButton(enabled = text.isNotBlank() && e.on, onClick = {
+                    val m = made()
+                    if (keep) Escort.saveMessage(m)
+                    Escort.send(m)
+                    done(true)
+                }) { Text(e.hintTo?.let { "Send to ${it.replaceFirstChar { c -> c.uppercase() }}" } ?: "Send to everyone") }
+            }
+        },
+        dismissButton = {
+            if (editing && start != null) {
+                TextButton(onClick = { Escort.setMessages(Escort.messages.value.filterNot { it.id == start.id }); done(false) }) {
+                    Text("Delete", color = Color(0xFFE5322D))
+                }
+            } else {
+                TextButton(onClick = { done(false) }) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 /** Starting escort mode, or changing it: its name and icon, and which riders out now they're with (none is fine). */

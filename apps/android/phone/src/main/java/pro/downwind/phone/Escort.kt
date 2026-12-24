@@ -1,5 +1,7 @@
 package pro.downwind.phone
 
+import kotlinx.serialization.builtins.ListSerializer
+import pro.downwind.wear.feed.EscortMessage
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Notification
@@ -52,9 +54,9 @@ import java.util.UUID
  * screen off. Stops by itself after MAX_S, or when a run starts. Mirrors
  * apps/apple/Phone/Escort.swift.
  *
- * Hints (#164): one tap sends guidance to one rider or all it's with
- * (EscortHint), right away; Hazard and Head here are placed with a tap on
- * the map first. Riders who trust this escort see them.
+ * Messages (#164, #171): one tap sends a saved message (EscortMessage) to one rider or all it's with, right away;
+ * one with a place is placed with a tap on the map first. The escort writes its own and keeps them here;
+ * riders who trust it see them, and who acknowledged comes back in the live feed (EscortHint.seen).
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object Escort {
@@ -71,13 +73,14 @@ object Escort {
         /** The server refused it: stopped. */
         val refused: String? = null,
         val problem: String? = null,
-        /** Hazard or Head here, waiting for a tap on the map to place it. */
-        val placing: EscortHint.Kind? = null,
-        /** Who the next hint is for: null, all it's with. */
+        /** A message with a place, waiting for a tap on the map to place it. */
+        val placing: EscortMessage? = null,
+        /** Who the next message is for: null, all it's with. */
         val hintTo: String? = null,
-        /** The last hint sent, and when it got through. */
-        val lastHint: EscortHint? = null,
-        val hintSentAt: Double? = null,
+        /** The messages sent this time out, newest first (#171). */
+        val sent: List<EscortHint> = emptyList(),
+        /** When each got through. */
+        val through: Map<String, Double> = emptyMap(),
     ) {
         val on: Boolean get() = info != null
     }
@@ -87,7 +90,14 @@ object Escort {
     private val state = MutableStateFlow(State())
     val ui: StateFlow<State> = state.asStateFlow()
 
-    private var session = ""
+    /** This escort's live session (its row in the live feed has who acknowledged what). */
+    var session = ""
+        private set
+    private val messageState = MutableStateFlow<List<EscortMessage>>(emptyList())
+    /** The escort's saved messages (#171), kept on this phone. */
+    val messages: StateFlow<List<EscortMessage>> = messageState.asStateFlow()
+    private val prefs by lazy { ctx.getSharedPreferences("escort", Context.MODE_PRIVATE) }
+    private val MESSAGES = ListSerializer(EscortMessage.serializer())
     private val pending = ArrayList<LivePoint>()
     private val pendingHints = ArrayList<EscortHint>()
     private var lastT = 0.0
@@ -97,7 +107,29 @@ object Escort {
 
     fun init(context: Context) {
         ctx = context.applicationContext
+        messageState.value = prefs.getString("messages", null)
+            ?.let { runCatching { recJson.decodeFromString(MESSAGES, it) }.getOrNull() } ?: EscortMessage.starting
     }
+
+    fun setMessages(list: List<EscortMessage>) {
+        messageState.value = list
+        prefs.edit().putString("messages", recJson.encodeToString(MESSAGES, list)).apply()
+    }
+
+    fun saveMessage(m: EscortMessage) {
+        val l = messageState.value
+        setMessages(if (l.any { it.id == m.id }) l.map { if (it.id == m.id) m else it } else l + m)
+    }
+
+    /** The docked bar's: the most sent, then the list's order. */
+    fun top(n: Int): List<EscortMessage> {
+        val l = messageState.value
+        return l.withIndex().sortedWith(compareByDescending<IndexedValue<EscortMessage>> { prefs.getInt("uses-" + it.value.id, 0) }.thenBy { it.index })
+            .take(n).map { it.value }
+    }
+
+    /** Who a message went to: those named, else everyone it's with. */
+    fun targets(h: EscortHint): List<String> = h.to?.takeIf { it.isNotEmpty() } ?: state.value.info?.riders ?: emptyList()
 
     private fun granted(p: String) = ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
@@ -132,23 +164,24 @@ object Escort {
         if (state.value.on) state.update { it.copy(info = info) }
     }
 
-    /** Hazard or Head here waits for a tap on the map; null puts it back. */
-    fun place(kind: EscortHint.Kind?) {
-        state.update { it.copy(placing = kind) }
-    }
 
     /** Who the next hints are for (null: all it's with). */
     fun hintTo(rider: String?) {
         state.update { it.copy(hintTo = rider) }
     }
 
-    /** Send a hint now (with a place for Hazard and Head here). */
-    fun hint(kind: EscortHint.Kind, at: Pair<Double, Double>? = null) {
+    /** Send a message now; one with a place waits for a tap on the map (again: put back). */
+    fun send(m: EscortMessage, at: Pair<Double, Double>? = null) {
         val s = state.value
         if (!s.on) return
-        val h = EscortHint.make(Math.round(now()).toDouble(), kind, listOfNotNull(s.hintTo), at)
+        if (m.place && at == null) {
+            state.update { it.copy(placing = if (it.placing?.id == m.id) null else m) }
+            return
+        }
+        val h = m.hint(Math.round(now()).toDouble(), listOfNotNull(s.hintTo), at)
         synchronized(pendingHints) { pendingHints += h }
-        state.update { it.copy(placing = null, lastHint = h, hintSentAt = null) }
+        prefs.edit().putInt("uses-" + m.id, prefs.getInt("uses-" + m.id, 0) + 1).apply()
+        state.update { it.copy(placing = null, sent = (listOf(h) + it.sent).take(30)) }
         scope.launch { send(ended = false) }
     }
 
@@ -222,7 +255,7 @@ object Escort {
                     val through = hints.map { it.id }.toSet()
                     synchronized(pendingHints) { pendingHints.removeAll { it.id in through } }
                     state.update { st ->
-                        st.copy(failing = null, sentAt = now(), hintSentAt = if (st.lastHint?.id in through) now() else st.hintSentAt)
+                        st.copy(failing = null, sentAt = now(), through = st.through + through.associateWith { now() })
                     }
                 }
                 r.status in listOf(400, 401, 403) -> {
