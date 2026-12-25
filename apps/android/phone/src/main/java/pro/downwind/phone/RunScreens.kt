@@ -334,11 +334,7 @@ private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: 
                 Text(h.symbol, fontSize = 88.sp)
             }
             Text(h.title, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, color = fg, textAlign = TextAlign.Center)
-            val m = hint.meters
-            if (m != null && h.arrow) {
-                val (v, u) = Geo.distance(m)
-                Text(if (h.isHazard) "$v $u · keep clear" else "$v $u", fontSize = 17.sp, color = fg)
-            }
+            hint.distance?.let { Text(it, fontSize = 17.sp, color = fg) }
             // says how either way (Dustin 2026-12-24: one couldn't be put away)
             Text(
                 if (h.needsAck) "Tap to acknowledge" else "Tap to close", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = fg,

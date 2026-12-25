@@ -280,9 +280,8 @@ struct HintView: View {
                 }
                 Text(h.title).font(.system(size: 26, weight: .heavy)).foregroundStyle(fg)
                     .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.6)
-                if let m = hint.meters, h.arrow {
-                    let (v, u) = Geo.distance(m)
-                    Text(h.isHazard ? "\(v) \(u) · keep clear" : "\(v) \(u)").font(.footnote).foregroundStyle(fg)
+                if let d = hint.distance {
+                    Text(d).font(.footnote).foregroundStyle(fg)
                 }
                 #if os(watchOS)
                 let how = h.needsAck ? "Tap or turn the crown" : "Tap or turn the crown to close"

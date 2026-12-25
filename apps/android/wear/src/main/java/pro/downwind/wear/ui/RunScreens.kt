@@ -730,11 +730,7 @@ private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: 
                 Text(h.symbol, fontSize = 44.sp)
             }
             Text(h.title, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = fg, textAlign = TextAlign.Center, maxLines = 3)
-            val m = hint.meters
-            if (m != null && h.arrow) {
-                val (v, u) = Geo.distance(m)
-                Text(if (h.isHazard) "$v $u · keep clear" else "$v $u", fontSize = 11.sp, color = fg)
-            }
+            hint.distance?.let { Text(it, fontSize = 11.sp, color = fg) }
             // says how either way (Dustin 2026-12-24: one couldn't be put away)
             Text(
                 if (h.needsAck) "Tap or turn the crown" else "Tap or turn the crown to close", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = fg,

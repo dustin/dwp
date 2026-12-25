@@ -1,5 +1,5 @@
 {
- "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds, messages without text and any with a `when` (#172) passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5. Messages (#171): one without an acknowledgement fills the screen 60 s, cued when it comes and every 15 s; one asking for it fills the screen first until acknowledged, cued every 5 s, after the first cue only to say look (reminder). Repeats (#171 fixes): the same message (words, emoji, kind, place, riders) from the same escort within repeat_window_s of one taken is the same message: never a new takeover, put away and acknowledged with it, acknowledged at once if that one was already put away. Every hint taken is reported back once (got) until a batch tells the escort. Receipts: per rider, those it was for then anyone else whose device took it or acknowledged it (names any case, first spelling kept), state acknowledged, got, else sent once through the server or sending; after = seconds after it was sent. expect_arrived: what that take brought that's new and not a repeat (the run pins each). Places (Dustin 2026-12-24): a hint with a place (or Come to the boat) is gone to or avoided (aim go/avoid; none: a hazard is avoided, any other place gone to). Putting it away ends its takeover, not its place: it stays an arrow (Route field) and on the guidance page until a place to go is reached (arrived_m) or shown_s passes; a newer place to go from the same escort ends the older. place_guide: what the guidance page shows (guide) at t from where the rider is going (course, null when not moving): a place to avoid is in the way when the line ahead passes within clearance_m of it in the next look_ahead_m (not moving: within hazard_near_m), inside within inside_m; steer away from its side (off >= 0, dead ahead, veers left). A place to go: straight within straight_deg, a turn past turn_deg held to turn_hold_deg. cue (said with the guide, else null): ahead when it comes in the way and every ahead_again_s, inside when inside and every inside_again_s, clear once out of the way after either, turn when it turns and every go_again_s, reached on arrival; no two within quiet_s except inside and reached (one held back is dropped and said later if it still holds). Reached or clear shows end_shows_s once nothing else does. Spoken words to the letter. Inside a place to avoid with it behind (off past 90 degrees, dwp #208): no steer, keep going; inside is said on coming in, not again. A fix rougher than max_accuracy_m (accuracy, as for route guidance; dwp #205) changes nothing: guide shows what it last showed and says nothing, and now never counts a place reached.",
+ "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds, messages without text and any with a `when` (#172) passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5. Messages (#171): one without an acknowledgement fills the screen 60 s, cued when it comes and every 15 s; one asking for it fills the screen first until acknowledged, cued every 5 s, after the first cue only to say look (reminder). Repeats (#171 fixes): the same message (words, emoji, kind, place, riders) from the same escort within repeat_window_s of one taken is the same message: never a new takeover, put away and acknowledged with it, acknowledged at once if that one was already put away. Every hint taken is reported back once (got) until a batch tells the escort. Receipts: per rider, those it was for then anyone else whose device took it or acknowledged it (names any case, first spelling kept), state acknowledged, got, else sent once through the server or sending; after = seconds after it was sent. expect_arrived: what that take brought that's new and not a repeat (the run pins each). Places (Dustin 2026-12-24): a hint with a place (or Come to the boat) is gone to or avoided (aim go/avoid; none: a hazard is avoided, any other place gone to). Putting it away ends its takeover, not its place: it stays an arrow (Route field) and on the guidance page until a place to go is reached (arrived_m) or shown_s passes; a newer place to go from the same escort ends the older. place_guide: what the guidance page shows (guide) at t from where the rider is going (course, null when not moving): a place to avoid is in the way when the line ahead passes within clearance_m of it in the next look_ahead_m (not moving: within hazard_near_m), inside within inside_m; steer away from its side (off >= 0, dead ahead, veers left). A place to go: straight within straight_deg, a turn past turn_deg held to turn_hold_deg. cue (said with the guide, else null): ahead when it comes in the way and every ahead_again_s, inside when inside and every inside_again_s, clear once out of the way after either, turn when it turns and every go_again_s, reached on arrival; no two within quiet_s except inside and reached (one held back is dropped and said later if it still holds). Reached or clear shows end_shows_s once nothing else does. Spoken words to the letter. Inside a place to avoid with it behind (off past 90 degrees, dwp #208): no steer, keep going; inside is said on coming in, not again. A fix rougher than max_accuracy_m (accuracy, as for route guidance; dwp #205) changes nothing: guide shows what it last showed and says nothing, and now never counts a place reached. position_age (dwp #206): going to the escort (Come to the boat), how old its position is, once stale_s old (whole minutes): [age_s, shown, spoken], null while fresh; shown after the distance, spoken after the meters.",
  "rule": {
   "shown_s": 600,
   "screen_s": 60,
@@ -28,7 +28,8 @@
   "inside_again_s": 10,
   "quiet_s": 10,
   "end_shows_s": 3,
-  "max_accuracy_m": 25
+  "max_accuracy_m": 25,
+  "stale_s": 60
  },
  "escorts": [
   {
@@ -887,5 +888,27 @@
     }
    }
   ]
- }
+ },
+ "position_age": [
+  [
+   30,
+   null,
+   null
+  ],
+  [
+   60,
+   "1 min old",
+   "position 1 minute old"
+  ],
+  [
+   179,
+   "2 min old",
+   "position 2 minutes old"
+  ],
+  [
+   600,
+   "10 min old",
+   "position 10 minutes old"
+  ]
+ ]
 }

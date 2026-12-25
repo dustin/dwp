@@ -236,6 +236,12 @@ final class SharedCasesTests: XCTestCase {
         XCTAssertEqual((rule["quiet_s"] as! NSNumber).doubleValue, HintTracker.quiet)
         XCTAssertEqual((rule["end_shows_s"] as! NSNumber).doubleValue, HintTracker.endShows)
         XCTAssertEqual((rule["max_accuracy_m"] as! NSNumber).doubleValue, RouteTracker.maxAccuracy)
+        XCTAssertEqual((rule["stale_s"] as! NSNumber).doubleValue, HintTracker.stale)
+        for c in doc["position_age"] as! [[Any]] {
+            let a = (c[0] as! NSNumber).doubleValue
+            XCTAssertEqual(HintTracker.old(a, spoken: false), c[1] as? String, "position age \(a)")
+            XCTAssertEqual(HintTracker.old(a, spoken: true), c[2] as? String, "position age \(a)")
+        }
         let pg = doc["place_guide"] as! [String: Any]
         let pes = try JSONDecoder().decode([LiveFeed.Escort].self, from: JSONSerialization.data(withJSONObject: [pg["escort"]!]))
         var places = HintTracker()

@@ -371,6 +371,9 @@ public struct PlaceGuide: Sendable, Equatable {
     public var turning = false
     /// Set when the rider is to be told now.
     public var cue: Cue?
+    /// Seconds since the escort's position was sent, going to the escort
+    /// (Come to the boat); nil for a fixed place.
+    public var age: Double?
 
     public init(hint: EscortHint, from: String, icon: String, state: State, meters: Double, bearing: Double,
                 course: Double? = nil, off: Double? = nil, steer: Guidance.Side? = nil, turning: Bool = false, cue: Cue? = nil) {
@@ -415,7 +418,7 @@ public struct PlaceGuide: Sendable, Equatable {
     public var words: String {
         let (v, u) = Geo.distance(meters)
         switch state {
-        case .go: return "\(hint.title) · \(v) \(u)"
+        case .go: return "\(hint.title) · \(v) \(u)" + (HintTracker.old(age, spoken: false).map { " · \($0)" } ?? "")
         case .ahead: return "\(name) ahead · \(v) \(u)"
         case .inside: return "\(name) · \(v) \(u) · keep clear"
         case .reached: return hint.title
@@ -450,6 +453,7 @@ public struct PlaceGuide: Sendable, Equatable {
         case .inside: return "\(name), " + (steer.map { "turn \($0.rawValue)" } ?? (leaving ? "keep going" : "keep clear"))
         case .clear: return headline
         case .turn: return "\(hint.title), turn \(steer?.rawValue ?? "around"), \(m) meters"
+            + (HintTracker.old(age, spoken: true).map { ", \($0)" } ?? "")
         case .reached: return "\(hint.title), you're there"
         }
     }
@@ -498,6 +502,16 @@ public struct HintNow: Sendable, Equatable {
     public var full: Bool
     /// A cue that only says to look (waiting for an acknowledgement).
     public var reminder = false
+    /// Seconds since the escort's position was sent, pointing at the escort
+    /// (Come to the boat); nil for a fixed place.
+    public var age: Double?
+
+    /// The distance line under it: "250 m", "250 m · keep clear", "800 m · 3 min old".
+    public var distance: String? {
+        guard hint.arrow, let m = meters else { return nil }
+        let (v, u) = Geo.distance(m)
+        return "\(v) \(u)" + (hint.isHazard ? " · keep clear" : "") + (HintTracker.old(age, spoken: false).map { " · \($0)" } ?? "")
+    }
 
     /// What a waiting acknowledgement says every few seconds (Dustin 2026-12-23).
     public static let lookWords = "Message from your escort, look at your watch"
@@ -516,6 +530,7 @@ public struct HintNow: Sendable, Equatable {
         if w != w.uppercased() { w = w.prefix(1).lowercased() + w.dropFirst() }
         if hint.arrow, let m = meters {
             w += ", \(Int((m / 10).rounded() * 10)) meters"
+            if let o = HintTracker.old(age, spoken: true) { w += ", \(o)" }
         }
         return "\(from): \(w)"
     }
@@ -556,6 +571,21 @@ public struct HintTracker: Sendable {
     public static let quiet = 10.0
     /// You're there / Clear of it shows this long.
     public static let endShows = 3.0
+    /// The escort's position is said to be old past this (dwp #206).
+    public static let stale = 60.0
+
+    /// How old the escort's position is, once stale: "3 min old", spoken
+    /// "position 3 minutes old"; nil while fresh.
+    public static func old(_ age: Double?, spoken: Bool) -> String? {
+        guard let a = age, a >= stale else { return nil }
+        let n = max(1, Int(a / 60))
+        return spoken ? "position \(n) minute\(n == 1 ? "" : "s") old" : "\(n) min old"
+    }
+
+    /// How long ago the escort sent the position a hint points at, if it points at the escort.
+    private func age(_ h: Held, _ t: Double) -> Double? {
+        h.hint.toEscort ? h.escort.latest.map { max(0, t - $0.t) } : nil
+    }
 
     struct Held: Sendable {
         var hint: EscortHint
@@ -674,6 +704,7 @@ public struct HintTracker: Sendable {
             if let lat, let lon, let to = target(h) {
                 n.meters = Geo.meters(lat, lon, to.0, to.1)
                 n.bearing = Geo.bearing(lat, lon, to.0, to.1)
+                n.age = age(h, t)
             }
             if h.hint.placeAim == .go, !waiting, !rough, let m = n.meters, m < Self.arrived {
                 placeDone.insert(h.hint.id)
@@ -729,6 +760,7 @@ public struct HintTracker: Sendable {
                 }
                 var g = PlaceGuide(hint: h.hint, from: h.escort.title, icon: h.escort.icon, state: .go,
                                    meters: m, bearing: b, course: course, off: off)
+                g.age = age(h, t)
                 let was = toldPlace[h.hint.id]
                 switch aim {
                 case .go:

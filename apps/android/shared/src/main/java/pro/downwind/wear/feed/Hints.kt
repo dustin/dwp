@@ -270,6 +270,8 @@ data class PlaceGuide(
     val turning: Boolean = false,
     /** Set when the rider is to be told now. */
     val cue: Cue? = null,
+    /** Seconds since the escort's position was sent, going to the escort (Come to the boat); null for a fixed place. */
+    val age: Double? = null,
 ) {
     enum class State(val id: String) { GO("go"), AHEAD("ahead"), INSIDE("inside"), REACHED("reached"), CLEAR("clear") }
     enum class Cue(val id: String) { AHEAD("ahead"), INSIDE("inside"), CLEAR("clear"), TURN("turn"), REACHED("reached") }
@@ -298,7 +300,7 @@ data class PlaceGuide(
         get() {
             val (v, u) = Geo.distance(meters)
             return when (state) {
-                State.GO -> "${hint.title} · $v $u"
+                State.GO -> "${hint.title} · $v $u" + (HintTracker.old(age, false)?.let { " · $it" } ?: "")
                 State.AHEAD -> "$name ahead · $v $u"
                 State.INSIDE -> "$name · $v $u · keep clear"
                 State.REACHED -> hint.title
@@ -327,7 +329,7 @@ data class PlaceGuide(
                 Cue.AHEAD -> "$name ahead, $m meters" + (steer?.let { ", veer ${it.id}" } ?: ", keep clear")
                 Cue.INSIDE -> "$name, " + (steer?.let { "turn ${it.id}" } ?: if (leaving) "keep going" else "keep clear")
                 Cue.CLEAR -> headline
-                Cue.TURN -> "${hint.title}, turn ${steer?.id ?: "around"}, $m meters"
+                Cue.TURN -> "${hint.title}, turn ${steer?.id ?: "around"}, $m meters" + (HintTracker.old(age, true)?.let { ", $it" } ?: "")
                 Cue.REACHED -> "${hint.title}, you're there"
             }
         }
@@ -373,7 +375,18 @@ data class HintNow(
     val full: Boolean,
     /** A cue that only says to look (waiting for an acknowledgement). */
     val reminder: Boolean = false,
+    /** Seconds since the escort's position was sent, pointing at the escort (Come to the boat); null for a fixed place. */
+    val age: Double? = null,
 ) {
+    /** The distance line under it: "250 m", "250 m · keep clear", "800 m · 3 min old". */
+    val distance: String?
+        get() {
+            val m = meters
+            if (!hint.arrow || m == null) return null
+            val (v, u) = Geo.distance(m)
+            return "$v $u" + (if (hint.isHazard) " · keep clear" else "") + (HintTracker.old(age, false)?.let { " · $it" } ?: "")
+        }
+
     /** "Go wider", "Hazard here 250 m". */
     val words: String
         get() {
@@ -390,7 +403,10 @@ data class HintNow(
             var w = hint.title.replace(" / ", " and ")
             if (w != w.uppercase()) w = w.take(1).lowercase() + w.drop(1)
             val m = meters
-            if (hint.arrow && m != null) w += ", ${(m / 10).roundToInt() * 10} meters"
+            if (hint.arrow && m != null) {
+                w += ", ${(m / 10).roundToInt() * 10} meters"
+                HintTracker.old(age, true)?.let { w += ", $it" }
+            }
             return "$from: $w"
         }
 
@@ -431,6 +447,15 @@ class HintTracker {
         const val QUIET = 10.0
         /** You're there / Clear of it shows this long. */
         const val END_SHOWS = 3.0
+        /** The escort's position is said to be old past this (dwp #206). */
+        const val STALE = 60.0
+
+        /** How old the escort's position is, once stale: "3 min old", spoken "position 3 minutes old"; null while fresh. */
+        fun old(age: Double?, spoken: Boolean): String? {
+            if (age == null || age < STALE) return null
+            val n = maxOf(1, (age / 60).toInt())
+            return if (spoken) "position $n minute${if (n == 1) "" else "s"} old" else "$n min old"
+        }
 
         /** The trusted escorts' hints for `me`, from a reply's escorts. */
         fun forMe(escorts: List<Escort>, me: String?, trusted: List<String>): List<EscortHint> =
@@ -544,7 +569,7 @@ class HintTracker {
             var n = HintNow(h.hint, h.escort.title, h.escort.icon, full = !put && (waiting || t - h.came < SCREEN))
             val to = target(h)
             if (lat != null && lon != null && to != null) {
-                n = n.copy(meters = Geo.meters(lat, lon, to.first, to.second), bearing = Geo.bearing(lat, lon, to.first, to.second))
+                n = n.copy(meters = Geo.meters(lat, lon, to.first, to.second), bearing = Geo.bearing(lat, lon, to.first, to.second), age = age(h, t))
             }
             val m = n.meters
             if (h.hint.placeAim == EscortHint.Aim.GO && !waiting && !rough && m != null && m < ARRIVED) {
@@ -557,6 +582,9 @@ class HintTracker {
         // one waiting for its acknowledgement comes first
         return full.lastOrNull { it.hint.needsAck } ?: full.lastOrNull() ?: arrow
     }
+
+    /** How long ago the escort sent the position a hint points at, if it points at the escort. */
+    private fun age(h: Held, t: Double): Double? = if (h.hint.toEscort) h.escort.latest?.let { maxOf(0.0, t - it.t) } else null
 
     /** Where a hint points: its place, or the escort's latest position. */
     private fun target(h: Held): Pair<Double, Double>? =
@@ -597,7 +625,7 @@ class HintTracker {
                     if (d > 180) d -= 360 else if (d < -180) d += 360
                     d
                 }
-                var g = PlaceGuide(h.hint, h.escort.title, h.escort.icon, PlaceGuide.State.GO, m, b, course, off)
+                var g = PlaceGuide(h.hint, h.escort.title, h.escort.icon, PlaceGuide.State.GO, m, b, course, off, age = age(h, t))
                 val was = toldPlace[h.hint.id]
                 when (aim) {
                     EscortHint.Aim.GO -> {

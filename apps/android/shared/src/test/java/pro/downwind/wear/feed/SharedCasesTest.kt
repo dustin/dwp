@@ -369,6 +369,12 @@ class SharedCasesTest {
         assertEquals(r("quiet_s"), HintTracker.QUIET, 0.0)
         assertEquals(r("end_shows_s"), HintTracker.END_SHOWS, 0.0)
         assertEquals(r("max_accuracy_m"), RouteTracker.MAX_ACCURACY, 0.0)
+        assertEquals(r("stale_s"), HintTracker.STALE, 0.0)
+        doc["position_age"]!!.jsonArray.forEach { c ->
+            val a = c.jsonArray[0].jsonPrimitive.double
+            assertEquals("position age $a", c.jsonArray[1].jsonPrimitive.contentOrNull, HintTracker.old(a, false))
+            assertEquals("position age $a", c.jsonArray[2].jsonPrimitive.contentOrNull, HintTracker.old(a, true))
+        }
         val pg = doc["place_guide"]!!.jsonObject
         val pes = listOf(runJson.decodeFromJsonElement(Escort.serializer(), pg["escort"]!!))
         val places = HintTracker()
