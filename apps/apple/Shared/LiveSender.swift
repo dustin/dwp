@@ -179,6 +179,7 @@ final class LiveSender: ObservableObject {
             req.timeoutInterval = Self.timeout
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(b.sig, forHTTPHeaderField: "X-Signature")
+            req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
             let got: (Data, URLResponse)
             do { got = try await URLSession.shared.data(for: req) } catch {
                 failing = "no connection"
@@ -257,6 +258,7 @@ final class LiveSender: ObservableObject {
             req.timeoutInterval = Self.timeout
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(b.sig, forHTTPHeaderField: "X-Signature")
+            req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
             guard let got = try? await URLSession.shared.data(for: req),
                   let status = (got.1 as? HTTPURLResponse)?.statusCode else { return false }
             switch status {

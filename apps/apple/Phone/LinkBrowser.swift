@@ -94,6 +94,7 @@ enum LinkBrowserAPI {
         req.timeoutInterval = FeedClient.timeout
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let status = (resp as? HTTPURLResponse)?.statusCode else { return .unreachable }
         if status == 200 { return .linked }

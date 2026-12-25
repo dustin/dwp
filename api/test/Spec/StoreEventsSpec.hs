@@ -160,6 +160,21 @@ spec = do
     claimAs db phone "dustin2" `shouldReturn` Just (Account "dustin2" Refused (Just "not approved"))
     claimAs db phone "dustin" `shouldReturn` linked "dustin"
 
+  it "reads the app's version from a call's User-Agent" do
+    agentVer Nothing "DownwindPro-wear/1.0.2162 (Android 15; Google Pixel Watch 3)" `shouldBe` Just "1.0.2162"
+    agentVer (Just "1.0.41") "DwpPhone/57 CFNetwork/1568.200.51 Darwin/24.1.0" `shouldBe` Just "1.0.57"
+    agentVer Nothing "DwpWatch/57 CFNetwork/1568 Darwin/24.1.0" `shouldBe` Just "1.0.57"
+    agentVer (Just "1.0.1001") "Dalvik/2.1.0 (Linux; U; Android 15; Pixel Watch 3 Build/BW1A)" `shouldBe` Nothing
+    agentVer Nothing "Mozilla/5.0 (Macintosh) Version/18.2 Safari/605.1.15" `shouldBe` Nothing
+
+  it "keeps a device's ver to what it calls with now" do
+    db <- newDb
+    _ <- send db phone [] [("claim", String "walter"), ("ver", "1.0.1001")]
+    write db \c -> noteCall c phone "/app/events" "DownwindPro-phone/1.0.1941 (Android 17; Google Pixel 7)" now
+    ((.ver) <$> deviceOf db phone) `shouldReturn` Just "1.0.1941"
+    write db \c -> noteCall c phone "/app/events" "Dalvik/2.1.0 (Linux; U; Android 17)" now
+    ((.ver) <$> deviceOf db phone) `shouldReturn` Just "1.0.1941"
+
   it "keeps what a claim said about itself, and where it came from" do
     db <- newDb
     _ <- send db phone [] [("claim", String "walter"), ("via", "a friend"), ("model", "Pixel Watch 3"),

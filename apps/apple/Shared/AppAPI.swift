@@ -32,6 +32,7 @@ enum AppAPI {
         req.timeoutInterval = FeedClient.timeout
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return (try? JSONDecoder().decode(Stated<S>.self, from: data))?.state

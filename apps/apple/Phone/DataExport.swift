@@ -79,6 +79,7 @@ final class DataExport: ObservableObject {
         r.timeoutInterval = FeedClient.timeout
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        r.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: r),
               let code = (resp as? HTTPURLResponse)?.statusCode else {
             problem = "Can't reach downwind.pro right now."

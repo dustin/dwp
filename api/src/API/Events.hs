@@ -38,6 +38,7 @@ module API.Events
   , codeLength
     -- * Names
   , nameProblem
+  , agentVer
     -- * What a device is told
   , AccountStatus (..)
   , Account (..)
@@ -56,7 +57,7 @@ import           API.Time   (IsoProblem (..), isoSeconds, parseIso)
 import           API.Types  (Device (..), Rider (..))
 import           Data.Aeson (Object, ToJSON (..), Value, object, (.=))
 import           Data.Char  (isAsciiLower, isDigit)
-import           Data.Maybe (catMaybes)
+import           Data.Maybe (catMaybes, fromMaybe)
 import           Data.Text  (Text)
 import qualified Data.Text  as T
 import           Data.Time  (NominalDiffTime, UTCTime, addUTCTime, nominalDay,
@@ -259,6 +260,27 @@ linkCode o = orRefuse ("code is the " <> tshow codeLength <> " letters and digit
 -- | Why a name can't be claimed or linked, or Nothing: 2-20 lowercase
 -- letters, digits or -, starting with a letter, and not one of the names
 -- that are (or may become) downwind.pro hosts.
+-- | The app version a call's User-Agent says, in the form the apps give it
+-- when they ask for a name ("1.0.1941"): from our apps' own
+-- "DownwindPro-phone/1.0.1941 (...)", or from iOS's default
+-- "DwpPhone/41 CFNetwork/... Darwin/...", which carries only the build and
+-- so keeps the version before it (@old@'s, "1.0" with none). Nothing from
+-- any other agent (a browser, an old Android build's "Dalvik/2.1.0").
+agentVer :: Maybe Text -> Text -> Maybe Text
+agentVer old agent
+  | Just rest <- T.stripPrefix "DownwindPro-" lead
+  , ver <- T.drop 1 (T.dropWhile (/= '/') rest)
+  , not (T.null ver) = Just ver
+  | " CFNetwork/" `T.isInfixOf` agent
+  , build <- snd (T.breakOnEnd "/" lead)
+  , not (T.null build) && T.all isDigit build = Just (short <> "." <> build)
+  | otherwise = Nothing
+  where
+    lead = T.takeWhile (/= ' ') agent
+    short = case T.dropWhileEnd (== '.') (T.dropWhileEnd (/= '.') (fromMaybe "" old)) of
+      "" -> "1.0"
+      s -> s
+
 nameProblem :: Text -> Maybe Text
 nameProblem name
   | not shaped = Just "2-20 letters, digits or -, starting with a letter"

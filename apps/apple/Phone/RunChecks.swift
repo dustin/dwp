@@ -81,6 +81,7 @@ final class RunChecks {
         req.timeoutInterval = FeedClient.timeout
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
         guard let (_, resp) = try? await URLSession.shared.data(for: req),
               let status = (resp as? HTTPURLResponse)?.statusCode else { return }  // no answer: kept
         // 200 kept; 400 refused, which it would be however often it's sent

@@ -393,6 +393,7 @@ final class HealthExtras: ObservableObject {
         req.timeoutInterval = FeedClient.timeout
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let status = (resp as? HTTPURLResponse)?.statusCode else { return false }
         if status == 400, let why = try? JSONDecoder().decode(Problem.self, from: data), why.error.contains("linked") {

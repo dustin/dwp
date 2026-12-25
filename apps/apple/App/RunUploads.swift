@@ -137,6 +137,7 @@ final class RunUploads: NSObject, ObservableObject {
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
         let task = bg.uploadTask(with: req, fromFile: bodyFile)
         task.taskDescription = u.id
         task.resume()

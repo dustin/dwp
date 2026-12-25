@@ -136,6 +136,7 @@ final class Runs: ObservableObject {
             req.timeoutInterval = FeedClient.timeout
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+            req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
             guard let got = try? await URLSession.shared.data(for: req),
                   let status = (got.1 as? HTTPURLResponse)?.statusCode else { return retryIfWaiting() }
             let data = got.0
@@ -209,6 +210,18 @@ enum DeviceAbout {
         #endif
         return "\(kind) \(v.majorVersion).\(v.minorVersion)"
     }
+
+    /// The User-Agent on every dwp-api call: "DownwindPro-phone/1.0.57 (iOS 18.1; iPhone18,1)",
+    /// so the bot's !people shows which build each device runs now. iOS's own
+    /// default carries only the build number.
+    static let agent: String = {
+        #if os(watchOS)
+        let app = "watch"
+        #else
+        let app = "phone"
+        #endif
+        return "DownwindPro-\(app)/\(ver) (\(os); \(model ?? "?"))"
+    }()
 
     /// The app's version, as the store shows it, with its build number.
     static var ver: String {

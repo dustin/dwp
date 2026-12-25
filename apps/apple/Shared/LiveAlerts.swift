@@ -521,6 +521,7 @@ final class LiveAlerts: ObservableObject {
         r.timeoutInterval = FeedClient.timeout
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        r.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: r) else {
             return CrewOut(why: "can't reach \(url.host ?? "api.downwind.pro")")
         }
@@ -589,6 +590,7 @@ final class LiveAlerts: ObservableObject {
         r.timeoutInterval = FeedClient.timeout
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         r.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
+        r.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
         guard let (data, resp) = try? await URLSession.shared.data(for: r),
               let code = (resp as? HTTPURLResponse)?.statusCode else {
             status = "can't reach the server, retrying"

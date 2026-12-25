@@ -332,12 +332,18 @@ devices c since = do
 
 -- | A signed call: which device, to what, with what User-Agent ("" for
 -- none). One row per device, path and agent, so a device that calls every
--- few seconds during a run adds no rows, only to its count.
+-- few seconds during a run adds no rows, only to its count. A known
+-- device's ver follows what the agent says ('agentVer').
 noteCall :: Conn -> Device -> Text -> Text -> UTCTime -> IO ()
-noteCall c who path agent now = execute c
-  "INSERT INTO device_calls(device, path, agent, first, last, n) VALUES (?, ?, ?, ?, ?, 1)\
-  \ ON CONFLICT(device, path, agent) DO UPDATE SET last = excluded.last, n = n + 1"
-  [toField who, toField path, toField agent, toField at, toField at]
+noteCall c who path agent now = do
+  execute c
+    "INSERT INTO device_calls(device, path, agent, first, last, n) VALUES (?, ?, ?, ?, ?, 1)\
+    \ ON CONFLICT(device, path, agent) DO UPDATE SET last = excluded.last, n = n + 1"
+    [toField who, toField path, toField agent, toField at, toField at]
+  -- the version it runs now, not only the one it had when it asked for a name
+  old <- (>>= col "ver") <$> queryOne c "SELECT ver FROM devices WHERE device = ?" [toField who]
+  for_ (agentVer old agent) \v ->
+    when (Just v /= old) $ execute c "UPDATE devices SET ver = ? WHERE device = ?" [toField v, toField who]
   where
     at = hstIso now
 
