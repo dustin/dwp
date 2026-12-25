@@ -87,8 +87,12 @@ final class LiveSender: ObservableObject {
         if session != rec.header.session { begin() }
         let text = QuickMessage.clean(q.text)
         guard !text.isEmpty else { return false }
-        pending.append(LiveMessage(t: Date().timeIntervalSince1970.rounded(), text: text, urgent: q.urgent))
+        let t = Date().timeIntervalSince1970.rounded()
+        pending.append(LiveMessage(t: t, text: text, urgent: q.urgent))
         savePending()
+        // pinned on the run where it was sent, like a received escort message (Dustin 2026-12-24);
+        // one taken back with Undo never gets here
+        Recorder.shared.pinMessage("\(q.urgent ? "🆘" : "📤") Sent: \(text)", at: t)
         refused = nil  // a message is worth another try
         Task { await send(ended: false) }
         return true
