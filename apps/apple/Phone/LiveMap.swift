@@ -73,10 +73,16 @@ struct LiveMapView: View {
                                    anchor: .center) {
                             ZStack {
                                 if urgent { HelpPulse() }
-                                Circle().fill(urgent ? .red : color).frame(width: 14, height: 14)
+                                // their map emoji inside a bigger dot; "!" asking for help
+                                let mark = urgent ? "!" : t.emoji
+                                let size: CGFloat = mark == nil ? 14 : 24
+                                Circle().fill(urgent ? .red : color).frame(width: size, height: size)
                                     .overlay(Circle().stroke(.white, lineWidth: 2))
+                                if let mark {
+                                    Text(mark).font(.system(size: 14, weight: .black)).foregroundStyle(.white)
+                                }
                                 // off the route they picked (#170)
-                                if t.offCourse { Circle().stroke(.orange, lineWidth: 3).frame(width: 24, height: 24) }
+                                if t.offCourse { Circle().stroke(.orange, lineWidth: 3).frame(width: size + 10, height: size + 10) }
                             }
                             .opacity(!urgent && (t.finished || now - p.t > LiveTrails.quiet) ? 0.55 : 1)
                         }
@@ -297,7 +303,7 @@ struct LiveMapView: View {
             RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(t.rider.capitalized).font(.headline)
+                    Text((t.emoji.map { $0 + " " } ?? "") + t.rider.capitalized).font(.headline)
                     if watched {
                         Image(systemName: "eye.fill").font(.caption).foregroundStyle(color)
                             .accessibilityLabel("Watching")

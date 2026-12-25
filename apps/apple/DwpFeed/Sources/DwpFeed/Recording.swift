@@ -712,6 +712,8 @@ public struct LiveBody: Codable, Sendable {
     public var foil: String?
     public var board: String?
     public var destination: Destination?
+    /// The rider's map emoji (MapEmoji): always sent, null when none.
+    public var emoji: String?
     /// Asks for riders nearby in the reply (Nearby): the newest point time
     /// from earlier replies, 0 the first time. nil: left out, not asked.
     public var near: Double?
@@ -731,7 +733,7 @@ public struct LiveBody: Codable, Sendable {
     /// Escort messages this device took to show (#171 receipts), until the server has them (nil: left out).
     public var got: [String]?
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive, downwind, filler, route, acks, got }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, emoji, near, alive, downwind, filler, route, acks, got }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -745,6 +747,7 @@ public struct LiveBody: Codable, Sendable {
         try c.encode(foil, forKey: .foil)
         try c.encode(board, forKey: .board)
         try c.encode(destination, forKey: .destination)
+        if filler != true { try c.encode(emoji, forKey: .emoji) }
         try c.encodeIfPresent(near, forKey: .near)
         try c.encodeIfPresent(alive, forKey: .alive)
         try c.encodeIfPresent(downwind, forKey: .downwind)
@@ -756,8 +759,9 @@ public struct LiveBody: Codable, Sendable {
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
                 messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
-                destination: Destination? = nil, near: Double? = nil, alive: LiveAlive? = nil,
+                destination: Destination? = nil, emoji: String? = nil, near: Double? = nil, alive: LiveAlive? = nil,
                 downwind: Bool? = nil, filler: Bool? = nil, route: LiveRoute?? = nil, acks: [String] = [], got: [String] = []) {
+        self.emoji = emoji
         self.route = route
         self.acks = acks.isEmpty ? nil : acks
         self.got = got.isEmpty ? nil : got

@@ -518,6 +518,7 @@ struct YouView: View {
                 Section {
                     NavigationLink("Run screen") { RunScreenEditor() }
                     NavigationLink("Rider colors") { RiderColorsEditor() }
+                    NavigationLink("Map emoji") { MapEmojiEditor(rider: linkedRider) }
                     NavigationLink("Messages") { QuickMessagesEditor() }
                     NavigationLink("Notifications") { NotificationsView() }
                 }

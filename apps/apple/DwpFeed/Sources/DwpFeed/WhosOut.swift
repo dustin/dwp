@@ -32,6 +32,8 @@ public struct LiveFeed: Codable, Sendable {
         public var state: String?
         public var foil: String?
         public var board: String?
+        /// Their map emoji (MapEmoji), shown inside their dot on the live map.
+        public var emoji: String?
         public var destination: Destination?
         public var eta: Eta?
         /// Where they are against the route they picked, while live (#170).

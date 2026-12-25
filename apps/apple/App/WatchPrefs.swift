@@ -86,6 +86,7 @@ final class WatchPrefs: ObservableObject {
         }
         if let data = ctx["liveAlerts"] as? Data { LiveAlerts.shared.mirror(data) }
         if let colors = ctx["riderColors"] as? [String: String] { d.set(colors, forKey: RiderHue.key) }
+        if let emoji = ctx["mapEmoji"] as? String { d.set(emoji.isEmpty ? nil : emoji, forKey: MapEmoji.key) }
         if let data = ctx["messages"] as? Data, let m = try? JSONDecoder().decode([QuickMessage].self, from: data) {
             messages = m
             d.set(data, forKey: "quick-messages")

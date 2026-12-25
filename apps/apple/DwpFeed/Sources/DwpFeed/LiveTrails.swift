@@ -36,6 +36,8 @@ public struct LiveTrails: Codable, Sendable {
         /// "live", "ended" or "quiet" (#59).
         public var state: String?
         public var foil: String?
+        /// Their map emoji (MapEmoji).
+        public var emoji: String?
         /// Where they're going as this phone sees it: the rider's own, or
         /// this phone's private pick (`picked`, #136, DestinationOverride.swift).
         public var destination: Destination?
@@ -190,6 +192,7 @@ public struct LiveTrails: Codable, Sendable {
             t.message = s.message
             t.state = s.state ?? (s.ended != nil ? "ended" : "live")
             t.foil = s.foil
+            t.emoji = s.emoji
             t.destination = s.destination
             t.eta = s.eta
             t.ridersDestination = s.destination

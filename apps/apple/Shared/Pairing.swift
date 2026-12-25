@@ -147,6 +147,7 @@ final class Pairing: NSObject, WCSessionDelegate {
         if let alerts = try? JSONEncoder().encode(LiveAlerts.shared.prefs) { ctx["liveAlerts"] = alerts }
         if let msgs = try? JSONEncoder().encode(QuickMessagesStore.shared.list) { ctx["messages"] = msgs }
         ctx["riderColors"] = RiderColorsStore.shared.raw
+        ctx["mapEmoji"] = UserDefaults.standard.string(forKey: MapEmoji.key) ?? ""
         try? s.updateApplicationContext(ctx)
     }
     #endif
