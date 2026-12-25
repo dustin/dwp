@@ -118,7 +118,10 @@ writeSession c s p = do
     ("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr, got) VALUES (?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
     [toField s.id, toField pt.t, toField (unLat pt.lat), toField (unLon pt.lon), toField (unSpeed <$> pt.spd), toField pt.hr]
   for_ (M.elems p.newMessages) \m -> execute c
-    "INSERT OR IGNORE INTO live_messages(session, id, t, text, urgent, received) VALUES (?, ?, ?, ?, ?, ?)"
+    -- stored: when it's written, which is what the sync pages by. received
+    -- is when the batch came, and the log is written behind, a session at
+    -- a time: paging by it could step past a message not yet written.
+    ("INSERT OR IGNORE INTO live_messages(session, id, t, text, urgent, received, stored) VALUES (?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
     [toField s.id, toField m.id, toField m.t, toField m.text, toField m.urgent, toField m.received]
   where
     latOf d = unLat d.lat

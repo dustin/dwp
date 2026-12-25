@@ -801,6 +801,7 @@ CREATE TABLE live_messages(
   text VARCHAR,
   urgent BOOLEAN,          -- alerts everyone, stays on the map
   received DOUBLE,
+  stored DOUBLE,           -- when dwp-api wrote it (server clock): what the sync pages by
   PRIMARY KEY (session, id)
 );
 
