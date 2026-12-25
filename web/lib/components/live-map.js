@@ -609,10 +609,13 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       const who = names.get(rider) ?? rider;
       const text = `${who} · ${clock(new Date(p.t * 1000))}\n${p.name ?? 'Pin'}`;
       const el = html`<div class="live-pin" style="--c:${colorOf(rider)}">📍</div>`;
-      // A tap shows it (no hover on a phone), and doesn't reach the map's own click.
-      el.onclick = e => e.stopPropagation();
       const popup = new mapboxgl.Popup({ closeButton: false, offset: 20, className: 'track-info' }).setText(text);
-      pinMarkers.set(key, new mapboxgl.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]).setPopup(popup).addTo(map));
+      const marker = new mapboxgl.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]).setPopup(popup).addTo(map);
+      // A tap shows it (no hover on a phone). Stopping the click keeps the
+      // map's own click off it, but that's also what opens a marker's popup,
+      // so open it here.
+      el.onclick = e => { e.stopPropagation(); marker.togglePopup(); };
+      pinMarkers.set(key, marker);
     }
     for (const [key, m] of pinMarkers) if (!want.has(key)) { m.remove(); pinMarkers.delete(key); }
   }
