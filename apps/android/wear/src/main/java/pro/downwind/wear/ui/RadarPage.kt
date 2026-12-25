@@ -164,3 +164,31 @@ private fun RadarDial(n: RunNow, modifier: Modifier) {
 
 private fun Color.toArgbInt(): Int =
     android.graphics.Color.argb((alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt())
+
+/**
+ * The radar alone, for the run's stack of pages (#202): the crown moves
+ * between pages now, so who's out has its own page under it.
+ */
+@Composable
+fun RadarOnly(n: RunNow) {
+    Box(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 20.dp)) {
+        RadarDial(n, Modifier.fillMaxSize())
+    }
+}
+
+/** Under the radar: who's out nearby, then the escorts, as many as fit, nearest first. */
+@Composable
+fun WhosOutRunPage(n: RunNow) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 26.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("Who's out", fontSize = 10.sp, color = Color(0xFF9AA3AD))
+        if (n.nearby.isEmpty() && n.escorts.isEmpty()) {
+            Text("Nobody else out nearby", fontSize = 12.sp, color = Color(0xFF9AA3AD))
+        }
+        n.nearby.take(4).forEach { r -> OutRowView(r, n.heading) {} }
+        if (n.nearby.size > 4) Text("+${n.nearby.size - 4} more", fontSize = 10.sp, color = Color(0xFF9AA3AD))
+        n.escorts.take(2).forEach { e -> EscortRowView(e) }
+    }
+}

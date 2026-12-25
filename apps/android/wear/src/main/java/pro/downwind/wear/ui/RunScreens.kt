@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -97,6 +98,7 @@ import pro.downwind.wear.feed.HintNow
 import pro.downwind.wear.feed.PlaceGuide
 import pro.downwind.wear.feed.GuideScreen
 import pro.downwind.wear.feed.PageLayout
+import pro.downwind.wear.feed.QuickMessage
 import pro.downwind.wear.feed.Radar
 import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.Routes
@@ -323,9 +325,11 @@ private fun GearChip(label: String, value: String, onClick: () -> Unit) {
 }
 
 /**
- * While recording: Stop on the left, then the pages. The top line is only
- * for something wrong (no GPS, live failing). For splashes, Wear OS's touch
- * lock (water lock on some watches) is in the quick settings.
+ * While recording: Stop on the left, then the stack of pages the crown
+ * moves through (#202, MessagePages.kt): Need help, the quick messages,
+ * guidance, the run pages, Who's out. The top line is for something wrong
+ * (no GPS, live failing), else the last message's state on run pages. The
+ * app locks its own screen during the run (hold 2 s to unlock).
  */
 @Composable
 fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null) {
@@ -343,28 +347,76 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     val h = rec.header
     // The pages for the activity picked at the start (#102).
     val pages = screen.pagesFor(h?.activity, h?.downwind, activities)
-    // Near or off the route, or just back (#163), or an escort's place (#160): a page between Stop and the first, turned to when it comes up.
+    // Near or off the route, or just back (#163), or an escort's place (#160): a page above the run pages, turned to when it comes up.
     val guide = GuideScreen.pick(rec.route, near.place, now)
     val jump = guide?.jump
-    val gs = if (guide != null) 1 else 0
-    val pager = rememberPagerState(initialPage = 1) { pages.size + 1 + gs }
-    var guideShown by remember { mutableStateOf(false) }
+    val messages = QuickMessage.STARTING.filter { QuickMessage.clean(it.text).isNotEmpty() } // the phone's editor: #64
+    val stack = remember(messages, guide != null, pages) { StackPage.list(messages, guide != null, pages) }
+    // Stop on the left, the stack on the right (Stop needs the screen unlocked).
+    val pager = rememberPagerState(initialPage = 1) { 2 }
+    var at by remember { mutableStateOf<StackPage>(StackPage.Run(0)) }
+    if (at !in stack) at = StackPage.Run(0).takeIf { it in stack } ?: stack.first()
+    var moved by remember { mutableDoubleStateOf(nowS()) }
+    var landed by remember { mutableStateOf<Double?>(null) } // when Need help came on screen
+    var turn by remember { mutableFloatStateOf(0f) } // crown pixels toward the next page
+    var spin by remember { mutableFloatStateOf(0f) } // crown pixels past the top, on Need help
+    var beforeGuide by remember { mutableStateOf<StackPage?>(null) }
     var jumped by remember { mutableStateOf<String?>(null) }
-    // The page on screen (counted without the guidance page) when it took over, to go back to once it's gone.
-    var beforeGuide by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(jump, gs) {
-        val was = guideShown
-        guideShown = guide != null
-        if (jump != null && jump != jumped) {
-            if (!was) beforeGuide = pager.currentPage
+    var locked by remember { mutableStateOf(true) }
+    var touched by remember { mutableDoubleStateOf(nowS()) }
+    var lockHint by remember { mutableDoubleStateOf(0.0) }
+    val stem = remember { StemButton.present() }
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { RunMessages.init(context) }
+    val queued by RunMessages.queued.collectAsState()
+    val armed by RunMessages.armedAt.collectAsState()
+
+    fun go(p: StackPage) {
+        at = p
+        moved = nowS()
+        turn = 0f
+        spin = 0f
+        landed = if (p is StackPage.Help) nowS() else null
+    }
+    LaunchedEffect(jump) {
+        if (jump != null && jump != jumped && StackPage.Guide in stack) {
+            if (at != StackPage.Guide) beforeGuide = at
             pager.scrollToPage(1)
-        } else if (guide == null && was) {
-            if (pager.currentPage == 1) pager.scrollToPage(beforeGuide ?: 1)
-            else if (pager.currentPage > 1) pager.scrollToPage(pager.currentPage - 1)
-            beforeGuide = null
+            go(StackPage.Guide)
         }
         jumped = jump
     }
+    LaunchedEffect(guide == null) {
+        if (guide == null) {
+            if (at == StackPage.Guide) go(beforeGuide?.takeIf { it in stack } ?: StackPage.Run(0))
+            beforeGuide = null
+        }
+    }
+    // Tell the stem button what's on screen.
+    LaunchedEffect(at, pager.currentPage) {
+        RunMessages.showing = if (pager.currentPage != 1) RunMessages.Showing.Other else when (val p = at) {
+            is StackPage.Help -> RunMessages.Showing.Help(p.q)
+            is StackPage.Msg -> RunMessages.Showing.Message(p.q)
+            else -> RunMessages.Showing.Other
+        }
+    }
+    DisposableEffect(Unit) { onDispose { RunMessages.showing = RunMessages.Showing.Other } }
+    LaunchedEffect(now) {
+        // a message page left alone goes back to the run pages
+        if ((at is StackPage.Help || at is StackPage.Msg) && now - moved > IDLE_S && queued == null && armed == null) go(StackPage.Run(0))
+        // the screen locks itself again after a while untouched
+        if (!locked && now - touched > RELOCK_S) locked = true
+    }
+    // Let go of the crown early on Need help and the ring drains.
+    LaunchedEffect(spin) {
+        if (spin > 0f) {
+            delay(800)
+            spin = 0f
+        }
+    }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(pager.currentPage) { if (pager.currentPage == 1) runCatching { focus.requestFocus() } }
+
     val lead = h?.spot?.let { feeds[it]?.lead }
     val (windTop, windEnd) = WindEnds.winds(h?.spot, h?.spot?.let { feeds[it] }, rec.firstFix?.let { it.lat to it.lon },
         h?.destination?.let { it.lat to it.lon }, now)
@@ -382,47 +434,101 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         route = rec.route,
         hint = near.let { Nearby.hint(now) },
     )
-    // Only while the page on screen has the radar or a Near field, with the screen on, is anyone asked about riders nearby.
+    // Only while the page on screen has the radar or a Near field, or is Who's out, with the screen on, is anyone asked about riders nearby.
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val life by lifecycle.currentStateFlow.collectAsState()
-    val wants = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 + gs &&
-        pages.getOrNull(pager.currentPage - 1 - gs)?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field.nearby } } == true
+    val runPage = (at as? StackPage.Run)?.let { pages.getOrNull(it.i) }?.takeIf { pager.currentPage == 1 }
+    val wants = life.isAtLeast(Lifecycle.State.RESUMED) && (
+        (pager.currentPage == 1 && at == StackPage.WhosOut) ||
+            runPage?.let { p -> p.layout == PageLayout.RADAR || p.slots.any { it.field.nearby } } == true)
     LaunchedEffect(wants) { Nearby.show(wants) }
     // A Land or Beach field on screen: the compass turns their arrows when standing still (#119).
-    val pointing = life.isAtLeast(Lifecycle.State.RESUMED) && pager.currentPage >= 1 + gs &&
-        pages.getOrNull(pager.currentPage - 1 - gs)?.slots?.any { it.field.place } == true
+    val pointing = life.isAtLeast(Lifecycle.State.RESUMED) && runPage?.slots?.any { it.field.place } == true
     LaunchedEffect(pointing) { Nearby.point(pointing) }
     DisposableEffect(Unit) { onDispose { Nearby.show(false); Nearby.point(false) } }
     val f = rec.lastFix
     val top = rec.problem ?: live.refused?.let { "Live off: $it" } ?: live.failing?.let { "Live: $it" }
         ?: if (f == null) "No GPS yet (${rec.updates} updates)" else if (now - f.t > 5) "GPS lost ${(now - f.t).toInt()}s" else null
+    val said = if (top == null && at is StackPage.Run) RunMessages.status(null, live, now) else null
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        Modifier.fillMaxSize().background(Color.Black)
+            // any touch while unlocked keeps it unlocked a while longer
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        touched = nowS()
+                    }
+                }
+            },
+    ) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { i ->
             if (i == 0) StopPage(rec, lead?.dir)
-            else if (gs == 1 && i == 1 && guide != null) when (guide) {
-                is GuideScreen.Route -> RouteGuideView(guide.route, guide.state, Nearby.up(now))
-                is GuideScreen.Place -> PlaceGuideView(guide.place, Nearby.up(now))
-            }
-            else pages.getOrNull(i - 1 - gs)?.let { p ->
-                if (p.layout == PageLayout.RADAR) RadarPage(n, active = pager.currentPage == i) else PageView(p, n, screen.showUnits)
+            else Box(
+                Modifier.fillMaxSize()
+                    .onRotaryScrollEvent { e ->
+                        val px = e.verticalScrollPixels
+                        val idx = stack.indexOf(at)
+                        val help = at is StackPage.Help && idx == 0
+                        if (help && px < 0 && turn <= 0f) {
+                            // keep turning up past Need help: only once it's been on screen a moment
+                            val ready = landed?.let { nowS() - it >= PAUSE_S } == true
+                            if (ready) {
+                                spin += -px
+                                if (spin >= SPIN_PX) {
+                                    spin = 0f
+                                    (at as? StackPage.Help)?.let { RunMessages.sendNow(it.q) }
+                                }
+                            }
+                        } else {
+                            turn += px
+                            val step = when {
+                                turn >= PAGE_PX -> 1
+                                turn <= -PAGE_PX -> -1
+                                else -> 0
+                            }
+                            if (step != 0) {
+                                val j = (idx + step).coerceIn(0, stack.size - 1)
+                                if (j != idx) {
+                                    go(stack[j])
+                                    RunMessages.buzz(longArrayOf(0, 15))
+                                } else turn = 0f
+                            }
+                        }
+                        true
+                    }
+                    .focusRequester(focus).focusable(),
+            ) {
+                when (val p = at) {
+                    is StackPage.Help -> HelpPage(p.q, locked, stem, (spin / SPIN_PX).coerceIn(0f, 1f), landed?.let { now - it >= PAUSE_S } == true, now)
+                    is StackPage.Msg -> MessagePage(p.q, p.n, stack.count { it is StackPage.Msg }, locked, stem, now)
+                    StackPage.Guide -> when (guide) {
+                        is GuideScreen.Route -> RouteGuideView(guide.route, guide.state, Nearby.up(now))
+                        is GuideScreen.Place -> PlaceGuideView(guide.place, Nearby.up(now))
+                        null -> {}
+                    }
+                    is StackPage.Run -> pages.getOrNull(p.i)?.let { pg ->
+                        if (pg.layout == PageLayout.RADAR) RadarOnly(n) else PageView(pg, n, screen.showUnits)
+                    }
+                    StackPage.WhosOut -> WhosOutRunPage(n)
+                }
+                // where the crown is in the stack: a dot per page, Need help in red
+                Column(Modifier.align(Alignment.CenterEnd).padding(end = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    stack.forEach { s ->
+                        val on = s == at
+                        val c = if (s is StackPage.Help) Color(0xFFFF5B5B) else Color.White
+                        Box(Modifier.size(width = 4.dp, height = if (on) 9.dp else 4.dp).background(if (on) c else c.copy(alpha = 0.35f), CircleShape))
+                    }
+                }
             }
         }
-        top?.let {
+        (top ?: said?.first)?.let {
             Text(
-                it, fontSize = 10.sp, color = OldColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                it, fontSize = 10.sp, color = if (top != null) OldColor else said?.second ?: OldColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp, start = 36.dp, end = 36.dp),
             )
-        }
-        Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            (0 until pager.pageCount).forEach { i ->
-                Box(
-                    Modifier.size(5.dp).background(
-                        if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f), CircleShape,
-                    ),
-                )
-            }
         }
         val ask = rec.landAsk
         val route = rec.route
@@ -432,7 +538,75 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         } else if (hint != null && hint.full) {
             HintView(hint, Nearby.up(now), route?.course) { Nearby.dismissHint(hint.hint.id) }
         }
+        // The app's own lock while recording (Wear OS touch locks differ by watch, and may stop the crown too):
+        // taps do nothing, the crown still moves the pages; hold 2 s anywhere to unlock.
+        if (locked) {
+            Box(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    detectTapGestures(onPress = {
+                        lockHint = nowS()
+                        kotlinx.coroutines.coroutineScope {
+                            val job = launch {
+                                delay(UNLOCK_MS)
+                                locked = false
+                                touched = nowS()
+                                RunMessages.buzz(longArrayOf(0, 40))
+                            }
+                            tryAwaitRelease()
+                            job.cancel()
+                        }
+                    })
+                },
+            ) {
+                if (now - lockHint < 3) {
+                    Text(
+                        "🔒 Hold 2 s to unlock", fontSize = 11.sp, color = Color.White,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)
+                            .background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(8.dp)).padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                }
+            }
+        }
     }
+}
+
+/** One page of the run's stack (#202), top to bottom. */
+sealed interface StackPage {
+    data class Help(val q: QuickMessage) : StackPage
+    data class Msg(val q: QuickMessage, val n: Int) : StackPage
+    data object Guide : StackPage
+    data class Run(val i: Int) : StackPage
+    data object WhosOut : StackPage
+
+    companion object {
+        /** Need help, the messages (the first nearest the run pages), guidance, the run pages, Who's out under the radar. */
+        fun list(messages: List<QuickMessage>, guide: Boolean, pages: List<RunPage>): List<StackPage> = buildList {
+            messages.filter { it.urgent }.forEach { add(Help(it)) }
+            messages.filter { !it.urgent }.mapIndexed { i, q -> Msg(q, i + 1) }.asReversed().forEach { add(it) }
+            if (guide) add(Guide)
+            pages.forEachIndexed { i, p ->
+                add(Run(i))
+                if (p.layout == PageLayout.RADAR && WhosOut !in this) add(WhosOut)
+            }
+            if (isEmpty()) add(Run(0))
+        }
+    }
+}
+
+/** Crown pixels per page, and past the top to send Need help (about 1½ turns): tune on a watch. */
+private const val PAGE_PX = 60f
+private const val SPIN_PX = 900f
+private const val PAUSE_S = 1.0
+private const val IDLE_S = 10.0
+private const val RELOCK_S = 30.0
+private const val UNLOCK_MS = 2_000L
+
+/** A spare stem button the app can use (Galaxy Watch Ultra's Quick button and the like). */
+object StemButton {
+    fun present(): Boolean = android.view.KeyCharacterMap.deviceHasKey(android.view.KeyEvent.KEYCODE_STEM_1)
+
+    fun isStem(code: Int) = code == android.view.KeyEvent.KEYCODE_STEM_1 ||
+        code == android.view.KeyEvent.KEYCODE_STEM_2 || code == android.view.KeyEvent.KEYCODE_STEM_3
 }
 
 /** The note under a value, or for the Route field, where the run is across the corridor. */

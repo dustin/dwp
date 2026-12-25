@@ -553,6 +553,8 @@ data class LiveBody(
     val started: String,
     val points: List<LivePoint>,
     val ended: Boolean? = null,
+    /** Quick messages not yet acknowledged (#202), oldest first; null: none. */
+    val messages: List<LiveMessage>? = null,
     /** The run's gear and destination (#60, #62), null when none. */
     val foil: String? = null,
     val board: String? = null,
@@ -585,9 +587,9 @@ object Live {
 
     fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean, near: Double? = null,
              alive: LiveAlive? = null, route: RouteNow? = null, acks: List<String> = emptyList(), got: List<String> = emptyList(),
-             emoji: String? = null) =
+             emoji: String? = null, messages: List<LiveMessage> = emptyList()) =
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
-            foil = h.foil, board = h.board, destination = h.destination, emoji = MapEmoji.clean(emoji), near = near,
+            messages = messages.ifEmpty { null }, foil = h.foil, board = h.board, destination = h.destination, emoji = MapEmoji.clean(emoji), near = near,
             downwind = h.downwind, alive = alive, route = route(h.destination?.route, route), acks = acks.ifEmpty { null }, got = got.ifEmpty { null })
 
     /**
@@ -725,4 +727,33 @@ class FoilIslands {
 
     /** Paddle ups so far, the one under way once it's long enough. */
     val paddleUps: Int get() = doneUps + if (start != null && fastSec >= PADDLE_UP) 1 else 0
+}
+
+/**
+ * One entry of the rider's list of quick messages (#63, #202): the watch
+ * sends one from a run with the next live batch. Mirrors QuickMessage in
+ * apps/apple/DwpFeed/Sources/DwpFeed/Recording.swift.
+ */
+@Serializable
+data class QuickMessage(val id: String, val text: String, val urgent: Boolean = false) {
+    companion object {
+        /** dwp-api's limit on a message's text. */
+        const val MAX_LENGTH = 40
+
+        /** The list a new install starts with (the phone's editor comes with #64). */
+        val STARTING = listOf(
+            QuickMessage("a-while", "Going to be a while"),
+            QuickMessage("ok", "I'm OK"),
+            QuickMessage("heading-in", "Heading in"),
+            QuickMessage("pick-me-up", "Pick me up"),
+            QuickMessage("help", "Need help", urgent = true),
+        )
+
+        /** Text the server takes: trimmed, one line, at most MAX_LENGTH code points. */
+        fun clean(text: String): String {
+            val one = text.filter { !it.isISOControl() }.trim()
+            val n = one.codePointCount(0, one.length)
+            return if (n <= MAX_LENGTH) one else one.substring(0, one.offsetByCodePoints(0, MAX_LENGTH)).trim()
+        }
+    }
 }

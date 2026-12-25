@@ -148,6 +148,12 @@ class MainActivity : ComponentActivity() {
     }
 
     // A complication or tile tap while the app is already open.
+    /** A spare stem button during a run (#202): sends the message on screen, or arms then sends Need help. */
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        if (StemButton.isStem(keyCode) && event.repeatCount == 0 && Recorder.ui.value.running && RunMessages.press()) return true
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         store.open(intent)

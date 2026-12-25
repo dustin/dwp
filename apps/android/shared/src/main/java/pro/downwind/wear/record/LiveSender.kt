@@ -15,11 +15,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import java.util.UUID
 import pro.downwind.wear.AppApi
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Live
 import pro.downwind.wear.feed.LiveBody
 import pro.downwind.wear.feed.LiveFeed
+import pro.downwind.wear.feed.LiveMessage
+import pro.downwind.wear.feed.QuickMessage
 import pro.downwind.wear.feed.liveJson
 import pro.downwind.wear.feed.recJson
 
@@ -47,6 +51,10 @@ object LiveSender {
         val refused: String? = null,
         /** Why the last try didn't get through (it keeps trying). */
         val failing: String? = null,
+        /** Quick messages not yet acknowledged, oldest first (#202). */
+        val pending: List<LiveMessage> = emptyList(),
+        /** The last quick message the server took this run. */
+        val lastSaid: LiveMessage? = null,
     )
 
     private lateinit var ctx: Context
@@ -74,7 +82,7 @@ object LiveSender {
             session = id
             last = 0
             limit = Live.MAX_POINTS
-            state.value = State()
+            state.value = State(pending = loadPending(id))
             Nearby.begin()
         }
         loop?.cancel()
@@ -114,8 +122,40 @@ object LiveSender {
         }
     }
 
+    /**
+     * Send a quick message from the run now, and with every batch until the
+     * server has it (#202). Turns Live on: followers can't read a message
+     * from a run they can't see. false: no run recording.
+     */
+    fun say(q: QuickMessage): Boolean {
+        val h = Recorder.ui.value.header ?: return false
+        if (!h.live) Recorder.setLive(true)
+        if (session != h.session) begin(h.session)
+        val text = QuickMessage.clean(q.text)
+        if (text.isEmpty()) return false
+        val m = LiveMessage(UUID.randomUUID().toString(), Math.round(System.currentTimeMillis() / 1000.0).toDouble(), text, q.urgent)
+        state.update { it.copy(pending = it.pending + m, refused = null) } // a message is worth another try
+        savePending()
+        scope.launch { send(ended = false) }
+        return true
+    }
+
+    private val MESSAGES = ListSerializer(LiveMessage.serializer())
+    private val prefs by lazy { ctx.getSharedPreferences("live-messages", Context.MODE_PRIVATE) }
+
+    /** Kept until acknowledged, across a restart of the app, for this run only. */
+    private fun savePending() {
+        val id = session ?: return
+        prefs.edit().putString("session", id).putString("pending", recJson.encodeToString(MESSAGES, state.value.pending)).apply()
+    }
+
+    private fun loadPending(id: String): List<LiveMessage> {
+        if (prefs.getString("session", null) != id) return emptyList()
+        return prefs.getString("pending", null)?.let { runCatching { recJson.decodeFromString(MESSAGES, it) }.getOrNull() } ?: emptyList()
+    }
+
     @Serializable
-    private data class Reply(val last: Double? = null, val near: LiveFeed? = null)
+    private data class Reply(val last: Double? = null, val near: LiveFeed? = null, val messages: List<String>? = null)
 
     @Serializable
     private data class Problem(val error: String? = null)
@@ -138,10 +178,11 @@ object LiveSender {
                 val alive = if (ended) null else liveAlive
                 val acks = Nearby.acks.take(20) // dwp-api's cap per batch
                 val got = Nearby.got.take(20)
-                if (points.isEmpty() && alive == null && acks.isEmpty() && got.isEmpty() && !ended) return true
+                val said = state.value.pending.take(20) // dwp-api's cap per batch
+                if (points.isEmpty() && said.isEmpty() && alive == null && acks.isEmpty() && got.isEmpty() && !ended) return true
                 val signer = Runs.get(ctx).signer() ?: return false // no key yet: later
                 val near = if (ended) null else Nearby.ask
-                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive, Recorder.ui.value.route, acks, got, RunPrefs.mapEmoji.value))
+                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive, Recorder.ui.value.route, acks, got, RunPrefs.mapEmoji.value, said))
                     .toByteArray()
                 val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS)
                 if (r == null) {
@@ -154,6 +195,14 @@ object LiveSender {
                     200 -> {
                         val reply = runCatching { recJson.decodeFromString(Reply.serializer(), r.body) }.getOrNull()
                         if (acks.isNotEmpty() || got.isNotEmpty()) Nearby.told(acks + got)
+                        // the ids it has; an older server without the list took them all
+                        val took = reply?.messages?.toSet() ?: said.map { it.id }.toSet()
+                        if (took.isNotEmpty()) {
+                            state.update { st ->
+                                st.copy(lastSaid = said.lastOrNull { it.id in took } ?: st.lastSaid, pending = st.pending.filter { it.id !in took })
+                            }
+                            savePending()
+                        }
                         val got = reply?.last
                         last = maxOf(last, got?.toLong() ?: points.lastOrNull()?.t ?: last)
                         if (near != null) reply?.near?.let { Nearby.took(it) } ?: Nearby.missed()
