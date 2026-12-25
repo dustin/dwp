@@ -37,6 +37,9 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
     public var ack: Bool?
     /// "escort": its arrow points at the escort (Come to the boat).
     public var point: String?
+    /// For one with a place: "go" (steer there) or "avoid" (steer clear), an
+    /// Aim's raw value. None: a hazard is avoided, any other place gone to.
+    public var aim: String?
     /// Who acknowledged it and when (rider → epoch seconds), in the escort's listing.
     public var seen: [String: Double]?
     /// Whose device took it to show and when (rider → epoch seconds), in the escort's listing (#171 receipts).
@@ -80,11 +83,11 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
         public var arrow: Bool { self == .hazard || self == .here || self == .boat }
     }
 
-    enum CodingKeys: String, CodingKey { case id, t, kind, to, lat, lon, text, emoji, color, ack, point, seen, got, when }
+    enum CodingKeys: String, CodingKey { case id, t, kind, to, lat, lon, text, emoji, color, ack, point, aim, seen, got, when }
 
     public init(id: String = UUID().uuidString, t: Double, kind: Kind = .message, text: String? = nil,
                 emoji: String? = nil, color: String? = nil, ack: Bool = false, point: String? = nil,
-                to: [String] = [], at place: (lat: Double, lon: Double)? = nil) {
+                to: [String] = [], at place: (lat: Double, lon: Double)? = nil, aim: Aim? = nil) {
         self.id = id
         self.t = t
         self.kind = kind.rawValue
@@ -96,6 +99,7 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
         self.to = to.isEmpty ? nil : to
         self.lat = place?.lat
         self.lon = place?.lon
+        self.aim = place == nil ? nil : aim?.rawValue
     }
 
     public init(from decoder: Decoder) throws {
@@ -111,6 +115,7 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
         color = try? c.decodeIfPresent(String.self, forKey: .color)
         ack = try? c.decodeIfPresent(Bool.self, forKey: .ack)
         point = try? c.decodeIfPresent(String.self, forKey: .point)
+        aim = try? c.decodeIfPresent(String.self, forKey: .aim)
         seen = try? c.decodeIfPresent([String: Double].self, forKey: .seen)
         got = try? c.decodeIfPresent([String: Double].self, forKey: .got)
         conditional = c.contains(.when) && !((try? c.decodeNil(forKey: .when)) ?? false)
@@ -129,6 +134,7 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
         try c.encodeIfPresent(color, forKey: .color)
         try c.encodeIfPresent(ack, forKey: .ack)
         try c.encodeIfPresent(point, forKey: .point)
+        try c.encodeIfPresent(aim, forKey: .aim)
     }
 
     public var known: Kind? { Kind(rawValue: kind) }
@@ -150,6 +156,16 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
     /// Shows a live arrow and distance: to its place, or to the escort.
     public var arrow: Bool { toEscort || (lat != nil && lon != nil) }
 
+    /// What a rider does about a place (Dustin 2026-12-24): steer to it, or clear of it.
+    public enum Aim: String, CaseIterable, Sendable { case go, avoid }
+
+    /// Go to its place (or the escort), or avoid it; nil when it has no place.
+    public var placeAim: Aim? {
+        if toEscort { return .go }
+        guard lat != nil, lon != nil else { return nil }
+        return aim.flatMap(Aim.init(rawValue:)) ?? (isHazard ? .avoid : .go)
+    }
+
     /// Sending the same message again this soon is a repeat: the escort's
     /// phone doesn't send it, and a rider's watch shows it as the one before.
     public static let repeatWindow = 30.0
@@ -158,7 +174,7 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
     /// words, emoji, kind, place and riders.
     public func repeats(_ other: EscortHint) -> Bool {
         abs(t - other.t) <= Self.repeatWindow && kind == other.kind && title == other.title && symbol == other.symbol
-            && lat == other.lat && lon == other.lon
+            && lat == other.lat && lon == other.lon && placeAim == other.placeAim
             && Set((to ?? []).map { $0.lowercased() }) == Set((other.to ?? []).map { $0.lowercased() })
     }
 
@@ -246,9 +262,11 @@ public struct EscortMessage: Codable, Sendable, Equatable, Identifiable {
     public var toEscort: Bool
     /// The fixed hint it stands for, for apps from before #171.
     public var kind: String?
+    /// With a place: go there or keep clear (EscortHint.Aim); nil as its kind says.
+    public var aim: String?
 
     public init(id: String = UUID().uuidString, text: String, emoji: String, color: HintColor, ack: Bool = false,
-                place: Bool = false, toEscort: Bool = false, kind: EscortHint.Kind? = nil) {
+                place: Bool = false, toEscort: Bool = false, kind: EscortHint.Kind? = nil, aim: EscortHint.Aim? = nil) {
         self.id = id
         self.text = text
         self.emoji = emoji
@@ -257,6 +275,13 @@ public struct EscortMessage: Codable, Sendable, Equatable, Identifiable {
         self.place = place
         self.toEscort = toEscort
         self.kind = kind?.rawValue
+        self.aim = aim?.rawValue
+    }
+
+    /// What its place asks of the rider: as set, else a hazard is avoided and any other place gone to.
+    public var placeAim: EscortHint.Aim? {
+        guard place else { return nil }
+        return aim.flatMap(EscortHint.Aim.init(rawValue:)) ?? (kind == EscortHint.Kind.hazard.rawValue ? .avoid : .go)
     }
 
     /// At most this long, to fit a watch in big type (dwp-api's maxHintText).
@@ -269,8 +294,8 @@ public struct EscortMessage: Codable, Sendable, Equatable, Identifiable {
         EscortMessage(id: "stop", text: "STOP", emoji: "✋", color: .red, ack: true),
         EscortMessage(id: "look", text: "Look around", emoji: "👀", color: .teal),
         EscortMessage(id: "breath", text: "Take a breath", emoji: "🌬️", color: .green),
-        EscortMessage(id: "hazard", text: "Hazard here", emoji: "⚠️", color: .orange, place: true, kind: .hazard),
-        EscortMessage(id: "here", text: "Head here", emoji: "📍", color: .blue, place: true, kind: .here),
+        EscortMessage(id: "hazard", text: "Hazard here", emoji: "⚠️", color: .orange, place: true, kind: .hazard, aim: .avoid),
+        EscortMessage(id: "here", text: "Head here", emoji: "📍", color: .blue, place: true, kind: .here, aim: .go),
         EscortMessage(id: "in", text: "Come in", emoji: "⬇️", color: .blue, kind: .comeIn),
         EscortMessage(id: "wait", text: "Wait, regroup", emoji: "⏸️", color: .purple, kind: .wait),
     ]
@@ -281,7 +306,163 @@ public struct EscortMessage: Codable, Sendable, Equatable, Identifiable {
     public func hint(t: Double, to: [String] = [], at place: (lat: Double, lon: Double)? = nil) -> EscortHint {
         EscortHint(t: t, kind: kind.flatMap(EscortHint.Kind.init(rawValue:)) ?? .message, text: text, emoji: emoji,
                            color: color.rawValue, ack: ack, point: toEscort ? "escort" : nil, to: to,
-                           at: self.place ? place : nil)
+                           at: self.place ? place : nil, aim: placeAim)
+    }
+}
+
+/// An escort's place on the course guidance page (Dustin 2026-12-24): steer
+/// to a place to go, clear of a place to avoid, with cues as the course's.
+/// HintTracker.guide picks it.
+public struct PlaceGuide: Sendable, Equatable {
+    public enum State: String, Sendable {
+        /// Heading for a place to go (or the escort).
+        case go
+        /// A place to avoid in the way ahead.
+        case ahead
+        /// Within HintTracker.inside of a place to avoid.
+        case inside
+        /// Just reached the place to go.
+        case reached
+        /// Just got clear of a place to avoid.
+        case clear
+    }
+
+    public enum Cue: String, Sendable {
+        /// A place to avoid is in the way: veer.
+        case ahead
+        /// Inside a place to avoid: turn.
+        case inside
+        /// Clear of it.
+        case clear
+        /// Heading well off a place to go: turn.
+        case turn
+        /// Reached it.
+        case reached
+    }
+
+    public var hint: EscortHint
+    /// The escort's name and icon.
+    public var from: String
+    public var icon: String
+    public var state: State
+    public var meters: Double
+    public var bearing: Double
+    /// The run's course over ground (degrees true) when moving.
+    public var course: Double?
+    /// Degrees from the course to the place, −180…180, + to the right; nil when not moving.
+    public var off: Double?
+    /// The way to steer; nil: straight on, or no course to steer by.
+    public var steer: Guidance.Side?
+    /// Heading well off a place to go (past HintTracker.turnDeg, held to turnHold).
+    public var turning = false
+    /// Set when the rider is to be told now.
+    public var cue: Cue?
+
+    public init(hint: EscortHint, from: String, icon: String, state: State, meters: Double, bearing: Double,
+                course: Double? = nil, off: Double? = nil, steer: Guidance.Side? = nil, turning: Bool = false, cue: Cue? = nil) {
+        self.hint = hint
+        self.from = from
+        self.icon = icon
+        self.state = state
+        self.meters = meters
+        self.bearing = bearing
+        self.course = course
+        self.off = off
+        self.steer = steer
+        self.turning = turning
+        self.cue = cue
+    }
+
+    /// What it's called: "Hazard" for the fixed hazard, else its words ("Reef", "Head here").
+    public var name: String { hint.isHazard && (hint.text == nil || hint.text == "Hazard here") ? "Hazard" : hint.title }
+
+    /// Its name inside a sentence: "hazard", "reef"; all capitals kept ("STOP").
+    var midName: String { name == name.uppercased() ? name : name.prefix(1).lowercased() + name.dropFirst() }
+
+    /// The big words: "Veer left", "Turn right", "Straight on", "Keep clear".
+    public var headline: String {
+        switch state {
+        case .reached: return "You're there"
+        case .clear: return "Clear of \(midName)"
+        case .go:
+            guard off != nil else { return hint.title }
+            guard let s = steer else { return "Straight on" }
+            return (turning ? "Turn " : "Veer ") + s.rawValue
+        case .ahead: return steer.map { "Veer \($0.rawValue)" } ?? "Keep clear"
+        case .inside: return steer.map { "Turn \($0.rawValue)" } ?? "Keep clear"
+        }
+    }
+
+    /// The line under it: "Head here · 600 m", "Hazard ahead · 300 m".
+    public var words: String {
+        let (v, u) = Geo.distance(meters)
+        switch state {
+        case .go: return "\(hint.title) · \(v) \(u)"
+        case .ahead: return "\(name) ahead · \(v) \(u)"
+        case .inside: return "\(name) · \(v) \(u) · keep clear"
+        case .reached: return hint.title
+        case .clear: return "\(name) · \(v) \(u) behind"
+        }
+    }
+
+    /// Degrees to turn the page's arrow (0: straight ahead): at a place to
+    /// go; the way to steer from one to avoid. Nil: nothing to turn it by.
+    public func turn(heading: Double?) -> Double? {
+        switch state {
+        case .reached, .clear: return nil
+        case .go:
+            guard let by = course ?? heading else { return nil }
+            return Radar.turn(bearing, heading: by)
+        case .ahead, .inside:
+            if let s = steer {
+                let a: Double = state == .inside ? 90 : 45
+                return s == .right ? a : 360 - a
+            }
+            guard let heading else { return nil }
+            return Radar.turn(bearing + 180, heading: heading)
+        }
+    }
+
+    /// What the watch or phone says for its cue: "Hazard ahead, 300 meters,
+    /// veer left", "Head here, turn right, 600 meters".
+    public var spoken: String {
+        let m = Int((meters / 10).rounded() * 10)
+        switch cue ?? .ahead {
+        case .ahead: return "\(name) ahead, \(m) meters" + (steer.map { ", veer \($0.rawValue)" } ?? ", keep clear")
+        case .inside: return "\(name), " + (steer.map { "turn \($0.rawValue)" } ?? "keep clear")
+        case .clear: return headline
+        case .turn: return "\(hint.title), turn \(steer?.rawValue ?? "around"), \(m) meters"
+        case .reached: return "\(hint.title), you're there"
+        }
+    }
+}
+
+/// What the guidance page shows: the course, or an escort's place.
+public enum GuideScreen: Sendable, Equatable {
+    case route(RouteNow, Guidance.State)
+    case place(PlaceGuide)
+
+    /// A place to avoid in the way comes first, then the course near or off
+    /// an edge, then a place to go, then Back on course; nil: no page.
+    public static func pick(route: RouteNow?, place: PlaceGuide?, at t: Double) -> GuideScreen? {
+        let r = route.flatMap { r in r.screen(at: t).map { (r, $0) } }
+        if let p = place, p.state == .ahead || p.state == .inside { return .place(p) }
+        if let r, r.1 != .on { return .route(r.0, r.1) }
+        if let p = place { return .place(p) }
+        return r.map { GuideScreen.route($0.0, $0.1) }
+    }
+
+    /// The page is turned to when this changes to something new: the course
+    /// near or off, a place to avoid in the way or inside it, a new place to go.
+    public var jump: String? {
+        switch self {
+        case .route(_, let s): return s == .on ? nil : "route-\(s.rawValue)"
+        case .place(let p):
+            switch p.state {
+            case .ahead, .inside, .go: return "place-\(p.state.rawValue)-\(p.hint.id)"
+            case .reached, .clear: return nil
+            }
+        }
     }
 }
 
@@ -335,8 +516,28 @@ public struct HintTracker: Sendable {
     public static let nag = 5.0
     /// A place within this is reached: its arrow goes.
     public static let arrived = 50.0
-    /// A hazard this close fills the screen again.
+    /// Not moving (no course to go by), a place to avoid this close is in the way.
     public static let hazardNear = 200.0
+    /// Places on the guidance page (Dustin 2026-12-24): a place to avoid is in
+    /// the way when the run's line passes within `clearance` of it in the next
+    /// `lookAhead` meters, and the rider is inside it within `inside`.
+    public static let lookAhead = 500.0
+    public static let clearance = 100.0
+    public static let inside = 50.0
+    /// Heading for a place: within this many degrees is straight on, past
+    /// `turnDeg` a turn (cued, again every `goAgain` while it holds; it holds
+    /// until back within `turnHold`).
+    public static let straight = 20.0
+    public static let turnDeg = 60.0
+    public static let turnHold = 30.0
+    public static let goAgain = 30.0
+    /// A place to avoid in the way is cued again this often, once inside it this often.
+    public static let aheadAgain = 30.0
+    public static let insideAgain = 10.0
+    /// No two place cues closer than this (as the course's); one held back is said after, if it still holds.
+    public static let quiet = 10.0
+    /// You're there / Clear of it shows this long.
+    public static let endShows = 3.0
 
     struct Held: Sendable {
         var hint: EscortHint
@@ -346,7 +547,17 @@ public struct HintTracker: Sendable {
     }
 
     private var held: [String: Held] = [:]
+    /// Put away: its takeover is over (a place stays on the guidance page until `placeDone`).
     private var done: Set<String> = []
+    /// Places reached, or a newer place to go from the same escort took over.
+    private var placeDone: Set<String> = []
+    /// Per place, what the rider was last told (a cue said), and when.
+    private var toldPlace: [String: (state: PlaceGuide.State, turning: Bool, at: Double)] = [:]
+    private var lastPlaceCue: Double?
+    /// Just reached a place or got clear of one: shown `endShows`.
+    private var ended: (guide: PlaceGuide, at: Double)?
+    /// What the last `guide` says to tell the rider now (its `cue`), if anything.
+    public private(set) var say: PlaceGuide?
     /// A repeat (EscortHint.repeats) → the message it repeats.
     private var repeatOf: [String: String] = [:]
     /// Acknowledged, until a batch has told the escort (LiveSender).
@@ -403,6 +614,7 @@ public struct HintTracker: Sendable {
         }
         held = held.filter { now - $0.value.hint.t < Self.shown }
         repeatOf = repeatOf.filter { held[$0.key] != nil }
+        toldPlace = toldPlace.filter { held[$0.key] != nil }
         return fresh
     }
 
@@ -425,29 +637,145 @@ public struct HintTracker: Sendable {
     }
 
     /// The hint to show at t from here: the newest that fills the screen,
-    /// else the newest arrow not yet reached. Reaching a place ends its arrow.
+    /// else the newest place not yet reached (an arrow in the Route field).
+    /// Putting a hint away ends its takeover, not its place (Dustin
+    /// 2026-12-24): a place goes once reached, or after `shown`.
     public mutating func now(t: Double, lat: Double?, lon: Double?) -> HintNow? {
         var full: [HintNow] = []
         var arrows: [HintNow] = []
-        for h in held.values.sorted(by: { $0.hint.t < $1.hint.t }) where !done.contains(h.hint.id) && t - h.hint.t < Self.shown {
-            let waiting = h.hint.needsAck
-            var n = HintNow(hint: h.hint, from: h.escort.title, icon: h.escort.icon, full: waiting || t - h.came < Self.screen)
-            let to: (Double, Double)? = h.hint.toEscort
-                ? h.escort.latest.map { ($0.lat, $0.lon) }
-                : h.hint.lat.flatMap { a in h.hint.lon.map { (a, $0) } }
-            if let lat, let lon, let to {
+        for h in held.values.sorted(by: { $0.hint.t < $1.hint.t }) where t - h.hint.t < Self.shown {
+            let place = h.hint.placeAim != nil && !placeDone.contains(h.hint.id)
+            guard !done.contains(h.hint.id) || place else { continue }
+            let waiting = h.hint.needsAck && !done.contains(h.hint.id)
+            var n = HintNow(hint: h.hint, from: h.escort.title, icon: h.escort.icon,
+                            full: !done.contains(h.hint.id) && (waiting || t - h.came < Self.screen))
+            if let lat, let lon, let to = target(h) {
                 n.meters = Geo.meters(lat, lon, to.0, to.1)
                 n.bearing = Geo.bearing(lat, lon, to.0, to.1)
             }
-            if h.hint.isHazard, let m = n.meters, m < Self.hazardNear { n.full = true }
-            if !h.hint.isHazard, !waiting, h.hint.arrow, let m = n.meters, m < Self.arrived {
+            if h.hint.placeAim == .go, !waiting, let m = n.meters, m < Self.arrived {
+                placeDone.insert(h.hint.id)
                 done.insert(h.hint.id)
                 continue
             }
-            if n.full { full.append(n) } else if h.hint.arrow, n.meters != nil { arrows.append(n) }
+            if n.full { full.append(n) } else if place, n.meters != nil { arrows.append(n) }
         }
         // one waiting for its acknowledgement comes first
         return full.last(where: { $0.hint.needsAck }) ?? full.last ?? arrows.last
+    }
+
+    /// Where a hint points: its place, or the escort's latest position.
+    private func target(_ h: Held) -> (Double, Double)? {
+        h.hint.toEscort ? h.escort.latest.map { ($0.lat, $0.lon) } : h.hint.lat.flatMap { a in h.hint.lon.map { (a, $0) } }
+    }
+
+    /// The escorts' places on the guidance page at t (#160, Dustin
+    /// 2026-12-24: "The position isn't useful if we can't use the course
+    /// guidance system to help with it"): a place to avoid in the way (or
+    /// inside it) first, else the newest place to go; else, for a few
+    /// seconds, one just reached or got clear of. `course` is the run's
+    /// course over ground when moving. Its `cue` is set when the rider is to
+    /// be told now (a tap and the words).
+    public mutating func guide(t: Double, lat: Double?, lon: Double?, course: Double?) -> PlaceGuide? {
+        let live = held.values.filter {
+            $0.hint.placeAim != nil && !placeDone.contains($0.hint.id) && t - $0.hint.t < Self.shown
+        }.sorted { $0.hint.t < $1.hint.t }
+        // a newer place to go from the same escort takes over
+        for h in live where h.hint.placeAim == .go {
+            if live.contains(where: { $0.hint.t > h.hint.t && $0.hint.placeAim == .go && $0.escort.session == h.escort.session }) {
+                placeDone.insert(h.hint.id)
+            }
+        }
+        var avoid: [PlaceGuide] = []
+        var go: PlaceGuide?
+        var endCue: PlaceGuide?
+        if let lat, let lon {
+            for h in live where !placeDone.contains(h.hint.id) {
+                guard let to = target(h), let aim = h.hint.placeAim else { continue }
+                let m = Geo.meters(lat, lon, to.0, to.1)
+                let b = Geo.bearing(lat, lon, to.0, to.1)
+                let off = course.map { c -> Double in
+                    var d = (b - c).truncatingRemainder(dividingBy: 360)
+                    if d > 180 { d -= 360 } else if d < -180 { d += 360 }
+                    return d
+                }
+                var g = PlaceGuide(hint: h.hint, from: h.escort.title, icon: h.escort.icon, state: .go,
+                                   meters: m, bearing: b, course: course, off: off)
+                let was = toldPlace[h.hint.id]
+                switch aim {
+                case .go:
+                    if m < Self.arrived {
+                        placeDone.insert(h.hint.id)
+                        done.insert(h.hint.id)
+                        g.state = .reached
+                        g.steer = nil
+                        g.cue = .reached
+                        endCue = g
+                        continue
+                    }
+                    let turning = off.map { abs($0) > Self.turnDeg || (was?.turning == true && abs($0) > Self.turnHold) } ?? false
+                    g.steer = off.flatMap { d -> Guidance.Side? in abs(d) <= Self.straight ? nil : (d > 0 ? .right : .left) }
+                    g.turning = turning
+                    if turning, was?.turning != true || t - (was?.at ?? 0) >= Self.goAgain {
+                        g.cue = .turn
+                    } else if !turning, was?.turning == true {
+                        toldPlace[h.hint.id] = (state: PlaceGuide.State.go, turning: false, at: was!.at)
+                    }
+                    go = g
+                case .avoid:
+                    let inWay: Bool
+                    if m <= Self.inside {
+                        g.state = .inside
+                        inWay = true
+                    } else if let off {
+                        let along = m * cos(off * .pi / 180), across = m * sin(off * .pi / 180)
+                        inWay = along > 0 && along <= Self.lookAhead && abs(across) < Self.clearance
+                        g.state = .ahead
+                    } else {
+                        inWay = m <= Self.hazardNear
+                        g.state = .ahead
+                    }
+                    g.steer = off.map { d -> Guidance.Side in d >= 0 ? .left : .right }
+                    guard inWay else {
+                        if let w = was, w.state == .ahead || w.state == .inside {
+                            toldPlace[h.hint.id] = nil
+                            g.state = .clear
+                            g.cue = .clear
+                            endCue = g
+                        }
+                        continue
+                    }
+                    if g.state == .inside {
+                        if was?.state != .inside || t - was!.at >= Self.insideAgain { g.cue = .inside }
+                    } else if was == nil || was!.state == .clear || t - was!.at >= Self.aheadAgain {
+                        g.cue = .ahead
+                    }
+                    avoid.append(g)
+                }
+            }
+        }
+        if let e = endCue { ended = (e, t) }
+        let pick = avoid.max { a, b in
+            (a.state == .inside ? 1 : 0, -a.meters) < (b.state == .inside ? 1 : 0, -b.meters)
+        } ?? go
+        var out = pick
+        if out == nil, let e = ended, t - e.at < Self.endShows { out = e.guide }
+        // what to say now: the page's own cue, else a place just reached or got clear of
+        var cue = pick?.cue != nil ? pick : endCue
+        if let c = cue?.cue, let q = lastPlaceCue, t - q < Self.quiet, c != .reached, c != .inside {
+            cue = nil  // held back: said once the gap is up, if it still holds
+        }
+        if let s = cue, let c = s.cue {
+            lastPlaceCue = t
+            if c == .reached || c == .clear {
+                toldPlace[s.hint.id] = nil
+            } else {
+                toldPlace[s.hint.id] = (state: s.state, turning: s.turning, at: t)
+            }
+        }
+        say = cue
+        out?.cue = nil
+        return out
     }
 
     /// What to cue at t, if anything: a hint when it first shows (its words),

@@ -5,7 +5,10 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.SerialName
 import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 // Escort hints (dwp #164, mockup "Hints from trusted escorts", Dustin
 // 2026-12-23): an escort's phone sends one-tap guidance in its live batches
@@ -50,7 +53,26 @@ data class EscortHint(
     val got: Map<String, Double>? = null,
     /** A condition to show it on (#172): any this app gets holds the hint. */
     @SerialName("when") val condition: JsonElement? = null,
+    /** For one with a place: "go" (steer there) or "avoid" (steer clear), an [Aim]'s id. None: a hazard is avoided, any other place gone to. */
+    val aim: String? = null,
 ) {
+    /** What a rider does about a place (Dustin 2026-12-24): steer to it, or clear of it. */
+    enum class Aim(val id: String) {
+        GO("go"), AVOID("avoid");
+
+        companion object {
+            fun of(id: String?): Aim? = entries.firstOrNull { it.id == id }
+        }
+    }
+
+    /** Go to its place (or the escort), or avoid it; null when it has no place. */
+    val placeAim: Aim?
+        get() {
+            if (toEscort) return Aim.GO
+            if (lat == null || lon == null) return null
+            return Aim.of(aim) ?: if (isHazard) Aim.AVOID else Aim.GO
+        }
+
     enum class Kind(val id: String, val words: String, val emoji: String) {
         WIDER("wider", "Go wider", "⬆️"),
         COME_IN("in", "Come in", "⬇️"),
@@ -95,7 +117,7 @@ data class EscortHint(
     /** The same message as [other], sent again within [REPEAT_WINDOW]: same words, emoji, kind, place and riders. */
     fun repeats(other: EscortHint): Boolean =
         kotlin.math.abs(t - other.t) <= REPEAT_WINDOW && kind == other.kind && title == other.title && symbol == other.symbol &&
-            lat == other.lat && lon == other.lon &&
+            lat == other.lat && lon == other.lon && placeAim == other.placeAim &&
             (to ?: emptyList()).map { it.lowercase() }.toSet() == (other.to ?: emptyList()).map { it.lowercase() }.toSet()
 
     /** How it's doing with each rider it went to, for the escort (#171 receipts): those it was for, then anyone else whose device took it. */
@@ -180,14 +202,21 @@ data class EscortMessage(
     val toEscort: Boolean = false,
     /** The fixed hint it stands for, for apps from before #171. */
     val kind: String? = null,
+    /** With a place: go there or keep clear ([EscortHint.Aim]); null as its kind says. */
+    val aim: String? = null,
 ) {
     val tint: HintColor get() = HintColor.of(color) ?: HintColor.BLUE
+
+    /** What its place asks of the rider: as set, else a hazard is avoided and any other place gone to. */
+    val placeAim: EscortHint.Aim?
+        get() = if (!place) null else EscortHint.Aim.of(aim) ?: if (kind == EscortHint.Kind.HAZARD.id) EscortHint.Aim.AVOID else EscortHint.Aim.GO
 
     fun hint(t: Double, to: List<String> = emptyList(), at: Pair<Double, Double>? = null): EscortHint {
         val p = if (place) at else null
         return EscortHint(
             UUID.randomUUID().toString(), t, kind ?: EscortHint.Kind.MESSAGE.id, to.ifEmpty { null }, p?.first, p?.second,
             text = text, emoji = emoji, color = color, ack = if (ack) true else null, point = if (toEscort) "escort" else null,
+            aim = if (p != null) placeAim?.id else null,
         )
     }
 
@@ -202,14 +231,123 @@ data class EscortMessage(
             EscortMessage("stop", "STOP", "✋", "red", ack = true),
             EscortMessage("look", "Look around", "👀", "teal"),
             EscortMessage("breath", "Take a breath", "🌬️", "green"),
-            EscortMessage("hazard", "Hazard here", "⚠️", "orange", place = true, kind = "hazard"),
-            EscortMessage("here", "Head here", "📍", "blue", place = true, kind = "here"),
+            EscortMessage("hazard", "Hazard here", "⚠️", "orange", place = true, kind = "hazard", aim = "avoid"),
+            EscortMessage("here", "Head here", "📍", "blue", place = true, kind = "here", aim = "go"),
             EscortMessage("in", "Come in", "⬇️", "blue", kind = "in"),
             EscortMessage("wait", "Wait, regroup", "⏸️", "purple", kind = "wait"),
         )
 
         /** The composer's emoji. */
         val emojis = listOf("⬆️", "⬇️", "⬅️", "➡️", "✋", "👀", "🌬️", "🛥️", "⚠️", "🦈", "🐢", "🌊", "💨", "⏸️", "👍", "🆘")
+    }
+}
+
+/**
+ * An escort's place on the course guidance page (Dustin 2026-12-24): steer to a place to go, clear of a place to
+ * avoid, with cues as the course's. [HintTracker.guide] picks it. Mirrors PlaceGuide in Hints.swift.
+ */
+data class PlaceGuide(
+    val hint: EscortHint,
+    /** The escort's name and icon. */
+    val from: String,
+    val icon: String,
+    val state: State,
+    val meters: Double,
+    val bearing: Double,
+    /** The run's course over ground (degrees true) when moving. */
+    val course: Double? = null,
+    /** Degrees from the course to the place, −180…180, + to the right; null when not moving. */
+    val off: Double? = null,
+    /** The way to steer; null: straight on, or no course to steer by. */
+    val steer: Guidance.Side? = null,
+    /** Heading well off a place to go (past TURN_DEG, held to TURN_HOLD). */
+    val turning: Boolean = false,
+    /** Set when the rider is to be told now. */
+    val cue: Cue? = null,
+) {
+    enum class State(val id: String) { GO("go"), AHEAD("ahead"), INSIDE("inside"), REACHED("reached"), CLEAR("clear") }
+    enum class Cue(val id: String) { AHEAD("ahead"), INSIDE("inside"), CLEAR("clear"), TURN("turn"), REACHED("reached") }
+
+    /** What it's called: "Hazard" for the fixed hazard, else its words ("Reef", "Head here"). */
+    val name: String get() = if (hint.isHazard && (hint.text == null || hint.text == "Hazard here")) "Hazard" else hint.title
+
+    /** Its name inside a sentence: "hazard", "reef"; all capitals kept ("STOP"). */
+    private val midName: String get() = if (name == name.uppercase()) name else name.take(1).lowercase() + name.drop(1)
+
+    /** The big words: "Veer left", "Turn right", "Straight on", "Keep clear". */
+    val headline: String
+        get() = when (state) {
+            State.REACHED -> "You're there"
+            State.CLEAR -> "Clear of $midName"
+            State.GO -> if (off == null) hint.title else steer?.let { (if (turning) "Turn " else "Veer ") + it.id } ?: "Straight on"
+            State.AHEAD -> steer?.let { "Veer ${it.id}" } ?: "Keep clear"
+            State.INSIDE -> steer?.let { "Turn ${it.id}" } ?: "Keep clear"
+        }
+
+    /** The line under it: "Head here · 600 m", "Hazard ahead · 300 m". */
+    val words: String
+        get() {
+            val (v, u) = Geo.distance(meters)
+            return when (state) {
+                State.GO -> "${hint.title} · $v $u"
+                State.AHEAD -> "$name ahead · $v $u"
+                State.INSIDE -> "$name · $v $u · keep clear"
+                State.REACHED -> hint.title
+                State.CLEAR -> "$name · $v $u behind"
+            }
+        }
+
+    /** Degrees to turn the page's arrow (0: straight ahead): at a place to go; the way to steer from one to avoid. Null: nothing to turn it by. */
+    fun turn(heading: Double?): Double? = when (state) {
+        State.REACHED, State.CLEAR -> null
+        State.GO -> (course ?: heading)?.let { Radar.turn(bearing, it) }
+        State.AHEAD, State.INSIDE -> {
+            val s = steer
+            if (s != null) {
+                val a = if (state == State.INSIDE) 90.0 else 45.0
+                if (s == Guidance.Side.RIGHT) a else 360 - a
+            } else heading?.let { Radar.turn(bearing + 180, it) }
+        }
+    }
+
+    /** What the watch or phone says for its cue: "Hazard ahead, 300 meters, veer left", "Head here, turn right, 600 meters". */
+    val spoken: String
+        get() {
+            val m = (meters / 10).roundToInt() * 10
+            return when (cue ?: Cue.AHEAD) {
+                Cue.AHEAD -> "$name ahead, $m meters" + (steer?.let { ", veer ${it.id}" } ?: ", keep clear")
+                Cue.INSIDE -> "$name, " + (steer?.let { "turn ${it.id}" } ?: "keep clear")
+                Cue.CLEAR -> headline
+                Cue.TURN -> "${hint.title}, turn ${steer?.id ?: "around"}, $m meters"
+                Cue.REACHED -> "${hint.title}, you're there"
+            }
+        }
+}
+
+/** What the guidance page shows: the course, or an escort's place. Mirrors GuideScreen in Hints.swift. */
+sealed class GuideScreen {
+    data class Route(val route: RouteNow, val state: Guidance.State) : GuideScreen()
+    data class Place(val place: PlaceGuide) : GuideScreen()
+
+    /** The page is turned to when this changes to something new: the course near or off, a place to avoid in the way or inside it, a new place to go. */
+    val jump: String?
+        get() = when (this) {
+            is Route -> if (state == Guidance.State.ON) null else "route-${state.id}"
+            is Place -> when (place.state) {
+                PlaceGuide.State.AHEAD, PlaceGuide.State.INSIDE, PlaceGuide.State.GO -> "place-${place.state.id}-${place.hint.id}"
+                else -> null
+            }
+        }
+
+    companion object {
+        /** A place to avoid in the way comes first, then the course near or off an edge, then a place to go, then Back on course; null: no page. */
+        fun pick(route: RouteNow?, place: PlaceGuide?, t: Double): GuideScreen? {
+            val rs = route?.screen(t)
+            if (place != null && (place.state == PlaceGuide.State.AHEAD || place.state == PlaceGuide.State.INSIDE)) return Place(place)
+            if (route != null && rs != null && rs != Guidance.State.ON) return Route(route, rs)
+            if (place != null) return Place(place)
+            return if (route != null && rs != null) Route(route, rs) else null
+        }
     }
 }
 
@@ -266,8 +404,24 @@ class HintTracker {
         const val NAG = 5.0
         /** A place within this is reached: its arrow goes. */
         const val ARRIVED = 50.0
-        /** A hazard this close fills the screen again. */
+        /** Not moving (no course to go by), a place to avoid this close is in the way. */
         const val HAZARD_NEAR = 200.0
+        /** Places on the guidance page (Dustin 2026-12-24): a place to avoid is in the way when the run's line passes within CLEARANCE of it in the next LOOK_AHEAD meters, and the rider is inside it within INSIDE. */
+        const val LOOK_AHEAD = 500.0
+        const val CLEARANCE = 100.0
+        const val INSIDE = 50.0
+        /** Heading for a place: within this many degrees is straight on, past TURN_DEG a turn (cued, again every GO_AGAIN while it holds; it holds until back within TURN_HOLD). */
+        const val STRAIGHT = 20.0
+        const val TURN_DEG = 60.0
+        const val TURN_HOLD = 30.0
+        const val GO_AGAIN = 30.0
+        /** A place to avoid in the way is cued again this often, once inside it this often. */
+        const val AHEAD_AGAIN = 30.0
+        const val INSIDE_AGAIN = 10.0
+        /** No two place cues closer than this (as the course's); one held back is said after, if it still holds. */
+        const val QUIET = 10.0
+        /** You're there / Clear of it shows this long. */
+        const val END_SHOWS = 3.0
 
         /** The trusted escorts' hints for `me`, from a reply's escorts. */
         fun forMe(escorts: List<Escort>, me: String?, trusted: List<String>): List<EscortHint> =
@@ -285,7 +439,20 @@ class HintTracker {
     private class Held(var hint: EscortHint, var escort: Escort, val came: Double, var cuedAt: Double? = null)
 
     private val held = HashMap<String, Held>()
+    /** Put away: its takeover is over (a place stays on the guidance page until [placeDone]). */
     private val done = HashSet<String>()
+    /** Places reached, or a newer place to go from the same escort took over. */
+    private val placeDone = HashSet<String>()
+    private class Told(val state: PlaceGuide.State, val turning: Boolean, val at: Double)
+    /** Per place, what the rider was last told (a cue said), and when. */
+    private val toldPlace = HashMap<String, Told>()
+    private var lastPlaceCue: Double? = null
+    /** Just reached a place or got clear of one: shown END_SHOWS. */
+    private var ended: Pair<PlaceGuide, Double>? = null
+
+    /** What the last [guide] says to tell the rider now (its cue), if anything. */
+    @Volatile var say: PlaceGuide? = null
+        private set
     /** A repeat ([EscortHint.repeats]) → the message it repeats. */
     private val repeatOf = HashMap<String, String>()
     private val ackList = ArrayList<String>()
@@ -322,6 +489,7 @@ class HintTracker {
             escorts.firstOrNull { it.session == h.escort.session && it.latest != null }?.let { h.escort = it }
         }
         held.values.removeAll { now - it.hint.t >= SHOWN }
+        toldPlace.keys.retainAll(held.keys)
         repeatOf.keys.retainAll(held.keys)
         return fresh
     }
@@ -344,30 +512,144 @@ class HintTracker {
         gotList.removeAll(ids.toSet())
     }
 
-    /** The hint to show at t from here: the newest that fills the screen, else the newest arrow not yet reached. Reaching a place ends its arrow. */
+    /**
+     * The hint to show at t from here: the newest that fills the screen, else the newest place not yet reached (an
+     * arrow in the Route field). Putting a hint away ends its takeover, not its place (Dustin 2026-12-24): a place goes
+     * once reached, or after SHOWN.
+     */
     @Synchronized
     fun now(t: Double, lat: Double?, lon: Double?): HintNow? {
         val full = ArrayList<HintNow>()
         var arrow: HintNow? = null
         for (h in held.values.sortedBy { it.hint.t }) {
-            if (h.hint.id in done || t - h.hint.t >= SHOWN) continue
-            val waiting = h.hint.needsAck
-            val to: Pair<Double, Double>? = if (h.hint.toEscort) h.escort.latest?.let { it.lat to it.lon }
-            else h.hint.lat?.let { a -> h.hint.lon?.let { a to it } }
-            var n = HintNow(h.hint, h.escort.title, h.escort.icon, full = waiting || t - h.came < SCREEN)
+            if (t - h.hint.t >= SHOWN) continue
+            val place = h.hint.placeAim != null && h.hint.id !in placeDone
+            val put = h.hint.id in done
+            if (put && !place) continue
+            val waiting = h.hint.needsAck && !put
+            var n = HintNow(h.hint, h.escort.title, h.escort.icon, full = !put && (waiting || t - h.came < SCREEN))
+            val to = target(h)
             if (lat != null && lon != null && to != null) {
                 n = n.copy(meters = Geo.meters(lat, lon, to.first, to.second), bearing = Geo.bearing(lat, lon, to.first, to.second))
             }
             val m = n.meters
-            if (h.hint.isHazard && m != null && m < HAZARD_NEAR) n = n.copy(full = true)
-            if (!h.hint.isHazard && !waiting && h.hint.arrow && m != null && m < ARRIVED) {
+            if (h.hint.placeAim == EscortHint.Aim.GO && !waiting && m != null && m < ARRIVED) {
+                placeDone += h.hint.id
                 done += h.hint.id
                 continue
             }
-            if (n.full) full += n else if (h.hint.arrow && m != null) arrow = n
+            if (n.full) full += n else if (place && m != null) arrow = n
         }
         // one waiting for its acknowledgement comes first
         return full.lastOrNull { it.hint.needsAck } ?: full.lastOrNull() ?: arrow
+    }
+
+    /** Where a hint points: its place, or the escort's latest position. */
+    private fun target(h: Held): Pair<Double, Double>? =
+        if (h.hint.toEscort) h.escort.latest?.let { it.lat to it.lon } else h.hint.lat?.let { a -> h.hint.lon?.let { a to it } }
+
+    /**
+     * The escorts' places on the guidance page at t (#160, Dustin 2026-12-24: "The position isn't useful if we can't
+     * use the course guidance system to help with it"): a place to avoid in the way (or inside it) first, else the
+     * newest place to go; else, for a few seconds, one just reached or got clear of. [course] is the run's course over
+     * ground when moving. [say] is set when the rider is to be told now (a tap and the words). Mirrors Hints.swift.
+     */
+    @Synchronized
+    fun guide(t: Double, lat: Double?, lon: Double?, course: Double?): PlaceGuide? {
+        val live = held.values.filter { it.hint.placeAim != null && it.hint.id !in placeDone && t - it.hint.t < SHOWN }.sortedBy { it.hint.t }
+        // a newer place to go from the same escort takes over
+        for (h in live) {
+            if (h.hint.placeAim == EscortHint.Aim.GO &&
+                live.any { it.hint.t > h.hint.t && it.hint.placeAim == EscortHint.Aim.GO && it.escort.session == h.escort.session }
+            ) placeDone += h.hint.id
+        }
+        val avoid = ArrayList<PlaceGuide>()
+        var go: PlaceGuide? = null
+        var endCue: PlaceGuide? = null
+        if (lat != null && lon != null) {
+            for (h in live) {
+                if (h.hint.id in placeDone) continue
+                val to = target(h) ?: continue
+                val aim = h.hint.placeAim ?: continue
+                val m = Geo.meters(lat, lon, to.first, to.second)
+                val b = Geo.bearing(lat, lon, to.first, to.second)
+                val off = course?.let { c ->
+                    var d = (b - c) % 360
+                    if (d > 180) d -= 360 else if (d < -180) d += 360
+                    d
+                }
+                var g = PlaceGuide(h.hint, h.escort.title, h.escort.icon, PlaceGuide.State.GO, m, b, course, off)
+                val was = toldPlace[h.hint.id]
+                when (aim) {
+                    EscortHint.Aim.GO -> {
+                        if (m < ARRIVED) {
+                            placeDone += h.hint.id
+                            done += h.hint.id
+                            endCue = g.copy(state = PlaceGuide.State.REACHED, steer = null, cue = PlaceGuide.Cue.REACHED)
+                            continue
+                        }
+                        val turning = off?.let { abs(it) > TURN_DEG || (was?.turning == true && abs(it) > TURN_HOLD) } ?: false
+                        val steer = off?.let { if (abs(it) <= STRAIGHT) null else if (it > 0) Guidance.Side.RIGHT else Guidance.Side.LEFT }
+                        g = g.copy(steer = steer, turning = turning)
+                        if (turning && (was?.turning != true || t - (was?.at ?: 0.0) >= GO_AGAIN)) {
+                            g = g.copy(cue = PlaceGuide.Cue.TURN)
+                        } else if (!turning && was != null && was.turning) {
+                            toldPlace[h.hint.id] = Told(PlaceGuide.State.GO, false, was.at)
+                        }
+                        go = g
+                    }
+                    EscortHint.Aim.AVOID -> {
+                        val inWay: Boolean
+                        if (m <= INSIDE) {
+                            g = g.copy(state = PlaceGuide.State.INSIDE)
+                            inWay = true
+                        } else if (off != null) {
+                            val along = m * cos(Math.toRadians(off))
+                            val across = m * sin(Math.toRadians(off))
+                            inWay = along > 0 && along <= LOOK_AHEAD && abs(across) < CLEARANCE
+                            g = g.copy(state = PlaceGuide.State.AHEAD)
+                        } else {
+                            inWay = m <= HAZARD_NEAR
+                            g = g.copy(state = PlaceGuide.State.AHEAD)
+                        }
+                        g = g.copy(steer = off?.let { if (it >= 0) Guidance.Side.LEFT else Guidance.Side.RIGHT })
+                        if (!inWay) {
+                            if (was != null && (was.state == PlaceGuide.State.AHEAD || was.state == PlaceGuide.State.INSIDE)) {
+                                toldPlace.remove(h.hint.id)
+                                endCue = g.copy(state = PlaceGuide.State.CLEAR, cue = PlaceGuide.Cue.CLEAR)
+                            }
+                            continue
+                        }
+                        if (g.state == PlaceGuide.State.INSIDE) {
+                            if (was == null || was.state != PlaceGuide.State.INSIDE || t - was.at >= INSIDE_AGAIN) g = g.copy(cue = PlaceGuide.Cue.INSIDE)
+                        } else if (was == null || was.state == PlaceGuide.State.CLEAR || t - was.at >= AHEAD_AGAIN) {
+                            g = g.copy(cue = PlaceGuide.Cue.AHEAD)
+                        }
+                        avoid += g
+                    }
+                }
+            }
+        }
+        endCue?.let { ended = it to t }
+        val pick = avoid.maxWithOrNull(compareBy<PlaceGuide>({ if (it.state == PlaceGuide.State.INSIDE) 1 else 0 }, { -it.meters })) ?: go
+        var out = pick
+        val e = ended
+        if (out == null && e != null && t - e.second < END_SHOWS) out = e.first
+        // what to say now: the page's own cue, else a place just reached or got clear of
+        var cue = if (pick?.cue != null) pick else endCue
+        val c0 = cue?.cue
+        val q = lastPlaceCue
+        if (c0 != null && q != null && t - q < QUIET && c0 != PlaceGuide.Cue.REACHED && c0 != PlaceGuide.Cue.INSIDE) {
+            cue = null // held back: said once the gap is up, if it still holds
+        }
+        val c = cue?.cue
+        if (cue != null && c != null) {
+            lastPlaceCue = t
+            if (c == PlaceGuide.Cue.REACHED || c == PlaceGuide.Cue.CLEAR) toldPlace.remove(cue.hint.id)
+            else toldPlace[cue.hint.id] = Told(cue.state, cue.turning, t)
+        }
+        say = cue
+        return out?.copy(cue = null)
     }
 
     /** What to cue at t, if anything: a hint when it first shows (its words), then again every AGAIN seconds while it fills the screen, or every NAG seconds saying to look while it waits for its acknowledgement. */

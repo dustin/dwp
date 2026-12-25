@@ -205,7 +205,7 @@ private fun MessageChip(m: EscortMessage, armed: Boolean, modifier: Modifier = M
         Text(m.emoji, fontSize = 15.sp)
         Text(m.text, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (m.ack) Text("ACK", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = fg.copy(alpha = 0.85f))
-        if (m.place) Text("📍", fontSize = 10.sp)
+        m.placeAim?.let { Text(if (it == EscortHint.Aim.AVOID) "⚠️" else "📍", fontSize = 10.sp) }
         // sent lately: how it's doing, so nobody taps it again to be sure
         if (last != null) {
             val (mark, color) = receiptBadge(last, Escort.receipts(last, mine), last.id in e.through)
@@ -300,14 +300,15 @@ private fun ComposerDialog(start: EscortMessage?, editing: Boolean, done: (sent:
     var emoji by remember { mutableStateOf(start?.emoji ?: "💬") }
     var color by remember { mutableStateOf(start?.tint ?: HintColor.BLUE) }
     var ack by remember { mutableStateOf(start?.ack ?: false) }
-    var place by remember { mutableStateOf(start?.place ?: false) }
+    // A place picked on the map, and whether the rider goes there or keeps clear (Dustin 2026-12-24).
+    var place by remember { mutableStateOf(start?.placeAim) }
     var keep by remember { mutableStateOf(true) }
     fun made(): EscortMessage {
         val base = start ?: EscortMessage(text = "", emoji = emoji)
-        var m = base.copy(text = text.trim(), emoji = emoji, color = color.id, ack = ack, place = place)
+        var m = base.copy(text = text.trim(), emoji = emoji, color = color.id, ack = ack, place = place != null, aim = place?.id)
         // edited into something else: no longer the old fixed hint
         val fixed = EscortMessage.starting.firstOrNull { it.kind != null && it.kind == m.kind }
-        if (fixed != null && (fixed.text != m.text || fixed.place != m.place)) m = m.copy(kind = null)
+        if (fixed != null && (fixed.text != m.text || fixed.placeAim != m.placeAim)) m = m.copy(kind = null)
         return m
     }
     AlertDialog(
@@ -334,7 +335,12 @@ private fun ComposerDialog(start: EscortMessage?, editing: Boolean, done: (sent:
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(ack, { ack = it }); Text("Needs acknowledgement") }
-                Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(place, { place = it }); Text("Pick a place on the map") }
+                Text("Place on the map", fontSize = 13.sp, color = Secondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(null to "None", EscortHint.Aim.GO to "Go here", EscortHint.Aim.AVOID to "Keep clear").forEach { (a, label) ->
+                        androidx.compose.material3.FilterChip(selected = place == a, onClick = { place = a }, label = { Text(label) })
+                    }
+                }
                 if (!editing) Row(verticalAlignment = Alignment.CenterVertically) { Checkbox(keep, { keep = it }); Text("Save for next time") }
             }
         },

@@ -133,7 +133,7 @@ struct RunView: View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
             let n = now(tl.date)
             let screen = prefs.screen
-            let guide = recorder.route.flatMap { r in r.screen(at: tl.date.timeIntervalSince1970).map { (r, $0) } }
+            let guide = GuideScreen.pick(route: recorder.route, place: nearby.place, at: tl.date.timeIntervalSince1970)
             VStack(spacing: 2) {
                 // watchOS already shows the time and the Water Lock drop up top;
                 // this line is only for something wrong, or a pin just dropped.
@@ -149,10 +149,10 @@ struct RunView: View {
                     QuickMessagesView(messages: prefs.messages, locked: locked, destination: false,
                                       windFrom: windFrom).tag(-2)
                     StopPage(locked: locked, windFrom: windFrom).tag(-1)
-                    // Near or off the route, or just back (#163): a page between Stop and the
-                    // first, turned to when it comes up, so the rest stay a swipe away.
+                    // Near or off the route, or just back (#163), or an escort's place (#160): a page
+                    // between Stop and the first, turned to when it comes up, so the rest stay a swipe away.
                     if let g = guide {
-                        RouteGuideView(route: g.0, state: g.1, heading: nearby.heading).tag(Self.guidePage)
+                        GuideView(screen: g, heading: nearby.heading).tag(Self.guidePage)
                     }
                     ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
                         if p.layout == .radar {
@@ -165,13 +165,16 @@ struct RunView: View {
                 }
                 .tabViewStyle(.page)
             }
-            .onChange(of: guide?.1) { was, state in
-                // to it when it comes up or gets worse; back to the page they were on once it's gone
-                if let state, state != .on, state != was {
+            .onChange(of: guide?.jump) { was, jump in
+                // to it when it comes up or gets worse
+                if let jump, jump != was {
                     if page != Self.guidePage { beforeGuide = page }
                     page = Self.guidePage
                 }
-                if state == nil {
+            }
+            .onChange(of: guide == nil) { _, gone in
+                // back to the page they were on once it's gone
+                if gone {
                     if page == Self.guidePage { page = beforeGuide ?? 0 }
                     beforeGuide = nil
                 }

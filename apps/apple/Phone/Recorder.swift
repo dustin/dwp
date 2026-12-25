@@ -122,6 +122,21 @@ final class Recorder: NSObject, ObservableObject {
             // the watch says it when it records (into its headphones, Dustin 2026-12-23)
             if RunScreenStore.shared.screen.routeSpoken, !self.sawWatch { self.say(h.spoken) }
         }
+        // An escort's place on the guidance page (#160): as the course's cues; the watch does it when it records.
+        Nearby.shared.placed = { [weak self] p in
+            guard let self else { return }
+            self.log("place", p.spoken)
+            guard !self.sawWatch else { return }
+            UINotificationFeedbackGenerator().notificationOccurred(p.cue == .inside ? .error : p.cue == .ahead || p.cue == .turn ? .warning : .success)
+            if RunScreenStore.shared.screen.routeSpoken { self.say(p.spoken) }
+        }
+    }
+
+    /// The run's course over ground while moving, for escort places (#160).
+    var course: Double? {
+        guard let f = lastFix, Date().timeIntervalSince1970 - f.t < 10 else { return nil }
+        if let s = f.spd, s < RouteTracker.moving { return nil }
+        return f.crs ?? routeTracker.course
     }
 
     private func fetchBeachLand() {

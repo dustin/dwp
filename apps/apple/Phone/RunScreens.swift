@@ -150,12 +150,12 @@ struct PhoneRunView: View {
                     .padding(12)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color(.systemGray6)))
                 }
-                let guide = recorder.route.flatMap { r in r.screen(at: tl.date.timeIntervalSince1970).map { (r, $0) } }
+                let guide = GuideScreen.pick(route: recorder.route, place: nearby.place, at: tl.date.timeIntervalSince1970)
                 TabView(selection: $page) {
                     // Near or off the route, or just back (#163): a page before the first,
                     // turned to when it comes up, so the rest stay a swipe away.
                     if let g = guide {
-                        RouteGuideView(route: g.0, state: g.1, heading: nearby.heading)
+                        GuideView(screen: g, heading: nearby.heading)
                             .clipShape(RoundedRectangle(cornerRadius: 18)).padding(.bottom, 36).tag(Self.guidePage)
                     }
                     ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
@@ -163,13 +163,16 @@ struct PhoneRunView: View {
                     }
                 }
                 .tabViewStyle(.page(indexDisplayMode: .always))
-                .onChange(of: guide?.1) { was, state in
-                    // to it when it comes up or gets worse; back to the page they were on once it's gone
-                    if let state, state != .on, state != was {
+                .onChange(of: guide?.jump) { was, jump in
+                    // to it when it comes up or gets worse
+                    if let jump, jump != was {
                         if page != Self.guidePage { beforeGuide = page }
                         page = Self.guidePage
                     }
-                    if state == nil {
+                }
+                .onChange(of: guide == nil) { _, gone in
+                    // back to the page they were on once it's gone
+                    if gone {
                         if page == Self.guidePage { page = beforeGuide ?? 0 }
                         beforeGuide = nil
                     }

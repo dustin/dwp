@@ -1,5 +1,5 @@
 {
- "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds, messages without text and any with a `when` (#172) passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5. Messages (#171): one without an acknowledgement fills the screen 60 s, cued when it comes and every 15 s; one asking for it fills the screen first until acknowledged, cued every 5 s, after the first cue only to say look (reminder). Repeats (#171 fixes): the same message (words, emoji, kind, place, riders) from the same escort within repeat_window_s of one taken is the same message: never a new takeover, put away and acknowledged with it, acknowledged at once if that one was already put away. Every hint taken is reported back once (got) until a batch tells the escort. Receipts: per rider, those it was for then anyone else whose device took it or acknowledged it (names any case, first spelling kept), state acknowledged, got, else sent once through the server or sending; after = seconds after it was sent. expect_arrived: what that take brought that's new and not a repeat (the run pins each).",
+ "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds, messages without text and any with a `when` (#172) passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5. Messages (#171): one without an acknowledgement fills the screen 60 s, cued when it comes and every 15 s; one asking for it fills the screen first until acknowledged, cued every 5 s, after the first cue only to say look (reminder). Repeats (#171 fixes): the same message (words, emoji, kind, place, riders) from the same escort within repeat_window_s of one taken is the same message: never a new takeover, put away and acknowledged with it, acknowledged at once if that one was already put away. Every hint taken is reported back once (got) until a batch tells the escort. Receipts: per rider, those it was for then anyone else whose device took it or acknowledged it (names any case, first spelling kept), state acknowledged, got, else sent once through the server or sending; after = seconds after it was sent. expect_arrived: what that take brought that's new and not a repeat (the run pins each). Places (Dustin 2026-12-24): a hint with a place (or Come to the boat) is gone to or avoided (aim go/avoid; none: a hazard is avoided, any other place gone to). Putting it away ends its takeover, not its place: it stays an arrow (Route field) and on the guidance page until a place to go is reached (arrived_m) or shown_s passes; a newer place to go from the same escort ends the older. place_guide: what the guidance page shows (guide) at t from where the rider is going (course, null when not moving): a place to avoid is in the way when the line ahead passes within clearance_m of it in the next look_ahead_m (not moving: within hazard_near_m), inside within inside_m; steer away from its side (off >= 0, dead ahead, veers left). A place to go: straight within straight_deg, a turn past turn_deg held to turn_hold_deg. cue (said with the guide, else null): ahead when it comes in the way and every ahead_again_s, inside when inside and every inside_again_s, clear once out of the way after either, turn when it turns and every go_again_s, reached on arrival; no two within quiet_s except inside and reached (one held back is dropped and said later if it still holds). Reached or clear shows end_shows_s once nothing else does. Spoken words to the letter.",
  "rule": {
   "shown_s": 600,
   "screen_s": 60,
@@ -16,7 +16,18 @@
   ],
   "again_s": 15,
   "nag_s": 5,
-  "repeat_window_s": 30
+  "repeat_window_s": 30,
+  "look_ahead_m": 500,
+  "clearance_m": 100,
+  "inside_m": 50,
+  "straight_deg": 20,
+  "turn_deg": 60,
+  "turn_hold_deg": 30,
+  "go_again_s": 30,
+  "ahead_again_s": 30,
+  "inside_again_s": 10,
+  "quiet_s": 10,
+  "end_shows_s": 3
  },
  "escorts": [
   {
@@ -233,16 +244,20 @@
     "lat": 21.05,
     "lon": -156.5,
     "expect": {
-     "id": "h6",
+     "id": "h2",
      "full": false,
-     "meters": 5655.8
+     "meters": 5560.7
     }
    },
    {
     "t": 1081,
     "lat": 21.0002,
     "lon": -156.51,
-    "expect": null
+    "expect": {
+     "id": "h2",
+     "full": false,
+     "meters": 1142.1
+    }
    },
    {
     "t": 1700,
@@ -567,5 +582,258 @@
     ]
    ]
   }
- ]
+ ],
+ "place_guide": {
+  "me": "dustin",
+  "escort": {
+   "name": "ka-a-boat",
+   "session": "P1",
+   "label": "Ka'a boat",
+   "icon": "🛥️",
+   "for": [
+    "dustin"
+   ],
+   "last": 1000,
+   "points": [
+    [
+     1000,
+     21.01,
+     -156.51,
+     2
+    ]
+   ],
+   "hints": [
+    {
+     "id": "p1",
+     "t": 1000,
+     "kind": "hazard",
+     "to": [
+      "dustin"
+     ],
+     "lat": 21.004,
+     "lon": -156.5,
+     "aim": "avoid"
+    },
+    {
+     "id": "p2",
+     "t": 1001,
+     "kind": "message",
+     "to": [
+      "dustin"
+     ],
+     "text": "Meet here",
+     "emoji": "📍",
+     "lat": 21.0,
+     "lon": -156.49,
+     "aim": "go"
+    }
+   ]
+  },
+  "steps": [
+   {
+    "take": 1002,
+    "expect_new": "p2"
+   },
+   {
+    "dismiss": "p1"
+   },
+   {
+    "dismiss": "p2"
+   },
+   {
+    "guide": 1003,
+    "lat": 21.0,
+    "lon": -156.5,
+    "course": 0,
+    "expect": {
+     "id": "p1",
+     "state": "ahead",
+     "steer": "left",
+     "headline": "Veer left"
+    },
+    "say": {
+     "id": "p1",
+     "cue": "ahead",
+     "spoken": "Hazard ahead, 440 meters, veer left"
+    }
+   },
+   {
+    "guide": 1005,
+    "lat": 21.0,
+    "lon": -156.5,
+    "course": 0,
+    "expect": {
+     "id": "p1",
+     "state": "ahead",
+     "steer": "left",
+     "headline": "Veer left"
+    },
+    "say": null
+   },
+   {
+    "guide": 1006,
+    "lat": 21.0,
+    "lon": -156.5,
+    "course": 90,
+    "expect": {
+     "id": "p2",
+     "state": "go",
+     "steer": null,
+     "headline": "Straight on"
+    },
+    "say": null
+   },
+   {
+    "guide": 1020,
+    "lat": 21.0,
+    "lon": -156.5,
+    "course": 270,
+    "expect": {
+     "id": "p2",
+     "state": "go",
+     "steer": "left",
+     "headline": "Turn left"
+    },
+    "say": {
+     "id": "p2",
+     "cue": "turn",
+     "spoken": "Meet here, turn left, 1040 meters"
+    }
+   },
+   {
+    "guide": 1030,
+    "lat": 21.0,
+    "lon": -156.5,
+    "course": 270,
+    "expect": {
+     "id": "p2",
+     "state": "go",
+     "steer": "left",
+     "headline": "Turn left"
+    },
+    "say": null
+   },
+   {
+    "guide": 1031,
+    "lat": 21.0,
+    "lon": -156.5,
+    "course": 80,
+    "expect": {
+     "id": "p2",
+     "state": "go",
+     "steer": null,
+     "headline": "Straight on"
+    },
+    "say": null
+   },
+   {
+    "guide": 1032,
+    "lat": 21.0,
+    "lon": -156.5,
+    "course": null,
+    "expect": {
+     "id": "p2",
+     "state": "go",
+     "steer": null,
+     "headline": "Meet here"
+    },
+    "say": null
+   },
+   {
+    "guide": 1040,
+    "lat": 21.0039,
+    "lon": -156.5,
+    "course": 0,
+    "expect": {
+     "id": "p1",
+     "state": "inside",
+     "steer": "left",
+     "headline": "Turn left"
+    },
+    "say": {
+     "id": "p1",
+     "cue": "inside",
+     "spoken": "Hazard, turn left"
+    }
+   },
+   {
+    "guide": 1045,
+    "lat": 21.0039,
+    "lon": -156.5,
+    "course": 0,
+    "expect": {
+     "id": "p1",
+     "state": "inside",
+     "steer": "left",
+     "headline": "Turn left"
+    },
+    "say": null
+   },
+   {
+    "guide": 1052,
+    "lat": 21.0,
+    "lon": -156.495,
+    "course": 90,
+    "expect": {
+     "id": "p2",
+     "state": "go",
+     "steer": null,
+     "headline": "Straight on"
+    },
+    "say": {
+     "id": "p1",
+     "cue": "clear",
+     "spoken": "Clear of hazard"
+    }
+   },
+   {
+    "guide": 1060,
+    "lat": 21.0,
+    "lon": -156.4903,
+    "course": 90,
+    "expect": {
+     "id": "p2",
+     "state": "reached",
+     "steer": null,
+     "headline": "You're there"
+    },
+    "say": {
+     "id": "p2",
+     "cue": "reached",
+     "spoken": "Meet here, you're there"
+    }
+   },
+   {
+    "guide": 1062,
+    "lat": 21.0,
+    "lon": -156.4903,
+    "course": 90,
+    "expect": {
+     "id": "p2",
+     "state": "reached",
+     "steer": null,
+     "headline": "You're there"
+    },
+    "say": null
+   },
+   {
+    "guide": 1064,
+    "lat": 21.0,
+    "lon": -156.4903,
+    "course": 90,
+    "expect": null,
+    "say": null
+   },
+   {
+    "t": 1064,
+    "lat": 21.0,
+    "lon": -156.4903,
+    "expect": {
+     "id": "p1",
+     "full": false,
+     "meters": 1100.8
+    }
+   }
+  ]
+ }
 }

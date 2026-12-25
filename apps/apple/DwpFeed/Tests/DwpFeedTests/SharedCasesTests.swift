@@ -223,6 +223,56 @@ final class SharedCasesTests: XCTestCase {
             if let a = step["expect_acks"] as? [String] { XCTAssertEqual(rep.acks, a, "repeat step \(i) acks") }
             if let g = step["expect_got"] as? [String] { XCTAssertEqual(rep.got, g, "repeat step \(i) got") }
         }
+        // places on the guidance page (Dustin 2026-12-24)
+        XCTAssertEqual((rule["look_ahead_m"] as! NSNumber).doubleValue, HintTracker.lookAhead)
+        XCTAssertEqual((rule["clearance_m"] as! NSNumber).doubleValue, HintTracker.clearance)
+        XCTAssertEqual((rule["inside_m"] as! NSNumber).doubleValue, HintTracker.inside)
+        XCTAssertEqual((rule["straight_deg"] as! NSNumber).doubleValue, HintTracker.straight)
+        XCTAssertEqual((rule["turn_deg"] as! NSNumber).doubleValue, HintTracker.turnDeg)
+        XCTAssertEqual((rule["turn_hold_deg"] as! NSNumber).doubleValue, HintTracker.turnHold)
+        XCTAssertEqual((rule["go_again_s"] as! NSNumber).doubleValue, HintTracker.goAgain)
+        XCTAssertEqual((rule["ahead_again_s"] as! NSNumber).doubleValue, HintTracker.aheadAgain)
+        XCTAssertEqual((rule["inside_again_s"] as! NSNumber).doubleValue, HintTracker.insideAgain)
+        XCTAssertEqual((rule["quiet_s"] as! NSNumber).doubleValue, HintTracker.quiet)
+        XCTAssertEqual((rule["end_shows_s"] as! NSNumber).doubleValue, HintTracker.endShows)
+        let pg = doc["place_guide"] as! [String: Any]
+        let pes = try JSONDecoder().decode([LiveFeed.Escort].self, from: JSONSerialization.data(withJSONObject: [pg["escort"]!]))
+        var places = HintTracker()
+        for (i, step) in (pg["steps"] as! [[String: Any]]).enumerated() {
+            if let now = step["take"] as? NSNumber {
+                XCTAssertEqual(places.take(pes, me: pg["me"] as? String, trusted: trusted, now: now.doubleValue)?.id,
+                               step["expect_new"] as? String, "place step \(i)")
+            } else if let id = step["dismiss"] as? String {
+                places.dismiss(id)
+            } else if let t = step["guide"] as? NSNumber {
+                let g = places.guide(t: t.doubleValue, lat: (step["lat"] as! NSNumber).doubleValue,
+                                     lon: (step["lon"] as! NSNumber).doubleValue, course: (step["course"] as? NSNumber)?.doubleValue)
+                if let e = step["expect"] as? [String: Any] {
+                    let g = try XCTUnwrap(g, "place step \(i)")
+                    XCTAssertEqual(g.hint.id, e["id"] as? String, "place step \(i)")
+                    XCTAssertEqual(g.state.rawValue, e["state"] as? String, "place step \(i)")
+                    XCTAssertEqual(g.steer?.rawValue, e["steer"] as? String, "place step \(i)")
+                    XCTAssertEqual(g.headline, e["headline"] as? String, "place step \(i)")
+                } else {
+                    XCTAssertNil(g, "place step \(i)")
+                }
+                if let s = step["say"] as? [String: Any] {
+                    let said = try XCTUnwrap(places.say, "place step \(i) say")
+                    XCTAssertEqual(said.hint.id, s["id"] as? String, "place step \(i) say")
+                    XCTAssertEqual(said.cue?.rawValue, s["cue"] as? String, "place step \(i) say")
+                    XCTAssertEqual(said.spoken, s["spoken"] as? String, "place step \(i) say")
+                } else {
+                    XCTAssertNil(places.say, "place step \(i) say")
+                }
+            } else {
+                let n = places.now(t: (step["t"] as! NSNumber).doubleValue, lat: (step["lat"] as! NSNumber).doubleValue,
+                                   lon: (step["lon"] as! NSNumber).doubleValue)
+                let e = step["expect"] as! [String: Any]
+                XCTAssertEqual(n?.hint.id, e["id"] as? String, "place step \(i)")
+                XCTAssertEqual(n?.full, e["full"] as? Bool, "place step \(i)")
+                XCTAssertEqual(try XCTUnwrap(n?.meters), (e["meters"] as! NSNumber).doubleValue, accuracy: 5, "place step \(i)")
+            }
+        }
         for (i, c) in (doc["receipts"] as! [[String: Any]]).enumerated() {
             let h = try JSONDecoder().decode(EscortHint.self, from: JSONSerialization.data(withJSONObject: c["hint"]!))
             let got = h.receipts(targets: c["targets"] as! [String], through: c["through"] as! Bool)

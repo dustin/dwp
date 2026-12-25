@@ -200,6 +200,54 @@ struct RouteGuideView: View {
     }
 }
 
+/// The guidance page (#163): the course, or an escort's place (#160).
+struct GuideView: View {
+    let screen: GuideScreen
+    let heading: Double?
+
+    var body: some View {
+        switch screen {
+        case .route(let r, let s): RouteGuideView(route: r, state: s, heading: heading)
+        case .place(let p): PlaceGuideView(place: p, heading: heading)
+        }
+    }
+}
+
+/// An escort's place on the guidance page (Dustin 2026-12-24): blue with
+/// an arrow at a place to go; yellow (in the way) or red (inside it) with
+/// the way to steer from a place to avoid; green just after.
+struct PlaceGuideView: View {
+    let place: PlaceGuide
+    let heading: Double?
+
+    var body: some View {
+        let (bg, fg): (Color, Color) = switch place.state {
+        case .go: (Color(red: 0.02, green: 0.13, blue: 0.3), Color(red: 0.35, green: 0.7, blue: 1))
+        case .ahead: (Color(red: 0.23, green: 0.16, blue: 0), .yellow)
+        case .inside: (Color(red: 0.36, green: 0.04, blue: 0.03), .white)
+        case .reached, .clear: (Color(red: 0.04, green: 0.23, blue: 0.09), .green)
+        }
+        ZStack {
+            bg.ignoresSafeArea()
+            VStack(spacing: 4) {
+                Text("\(place.icon) \(place.from)").font(.footnote.bold()).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                if place.state == .reached || place.state == .clear {
+                    Image(systemName: "checkmark").font(.system(size: 56, weight: .heavy)).foregroundStyle(fg)
+                } else if let a = place.turn(heading: heading) {
+                    Arrow().fill(fg).frame(width: 56, height: 68).rotationEffect(.degrees(a))
+                } else {
+                    Text(place.hint.symbol).font(.system(size: 52))
+                }
+                Text(place.headline).font(.title3.bold()).foregroundStyle(fg)
+                    .multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
+                Text(place.words).font(.footnote).multilineTextAlignment(.center).lineLimit(2)
+            }
+            .padding(.horizontal, 6)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
 /// A trusted escort's message filling the screen (#164, #171), in the
 /// color the escort picked. One asking for an acknowledgement stays until
 /// a tap (or, on the watch, a turn of the crown); others go after a minute,

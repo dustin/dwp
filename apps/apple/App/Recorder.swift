@@ -151,6 +151,24 @@ final class Recorder: NSObject, ObservableObject {
             WKInterfaceDevice.current().play(h.hint.needsAck ? .retry : .notification)
             WatchSpeech.shared.say(h.spoken)
         }
+        // An escort's place on the guidance page (#160): tapped and said as the course's cues are.
+        Nearby.shared.placed = { [weak self] p in
+            self?.log("place", p.spoken)
+            let device = WKInterfaceDevice.current()
+            switch p.cue {
+            case .inside?: device.play(.failure)
+            case .ahead?, .turn?: device.play(.retry)
+            default: device.play(.success)
+            }
+            WatchSpeech.shared.say(p.spoken)
+        }
+    }
+
+    /// The run's course over ground while moving, for escort places (#160).
+    var course: Double? {
+        guard let f = lastFix, Date().timeIntervalSince1970 - f.t < 10 else { return nil }
+        if let s = f.spd, s < RouteTracker.moving { return nil }
+        return f.crs ?? routeTracker.course
     }
 
     private func fetchBeachLand() {

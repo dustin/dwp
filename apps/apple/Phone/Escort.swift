@@ -581,7 +581,7 @@ struct MessageChip: View {
                 Text(m.text).lineLimit(1).minimumScaleFactor(0.7)
                 Spacer(minLength: 0)
                 if m.ack { Text("ACK").font(.system(size: 9, weight: .heavy)).opacity(0.85) }
-                if m.place { Image(systemName: "mappin").font(.system(size: 10)) }
+                if let a = m.placeAim { Image(systemName: a == .avoid ? "exclamationmark.triangle" : "mappin").font(.system(size: 10)) }
                 // sent lately: how it's doing, so nobody taps it again to be sure
                 if let h = last {
                     let badge = ReceiptBadge.of(h, escort.receipts(h, mine: mine), through: escort.through[h.id] != nil)
@@ -672,7 +672,8 @@ struct ComposerView: View {
     @State private var emoji = "💬"
     @State private var color = HintColor.blue
     @State private var ack = false
-    @State private var place = false
+    /// A place picked on the map, and whether the rider goes there or keeps clear (Dustin 2026-12-24).
+    @State private var place: EscortHint.Aim?
     @State private var keep = true
 
     var body: some View {
@@ -704,7 +705,11 @@ struct ComposerView: View {
             }
             Section("Options") {
                 Toggle("Needs acknowledgement", isOn: $ack)
-                Toggle("Pick a place on the map", isOn: $place)
+                Picker("Place on the map", selection: $place) {
+                    Text("None").tag(EscortHint.Aim?.none)
+                    Text("Go here").tag(EscortHint.Aim?.some(.go))
+                    Text("Keep clear").tag(EscortHint.Aim?.some(.avoid))
+                }
                 if !editing { Toggle("Save for next time", isOn: $keep) }
             }
             Section {
@@ -734,7 +739,7 @@ struct ComposerView: View {
             emoji = s.emoji
             color = s.color
             ack = s.ack
-            place = s.place
+            place = s.placeAim
         }
     }
 
@@ -744,9 +749,11 @@ struct ComposerView: View {
         m.emoji = emoji
         m.color = color
         m.ack = ack
-        m.place = place
+        m.place = place != nil
+        m.aim = place?.rawValue
         // edited into something else: no longer the old fixed hint
-        if let k = m.kind, let fixed = EscortMessage.starting.first(where: { $0.kind == k }), fixed.text != m.text || fixed.place != m.place {
+        if let k = m.kind, let fixed = EscortMessage.starting.first(where: { $0.kind == k }),
+           fixed.text != m.text || fixed.placeAim != m.placeAim {
             m.kind = nil
         }
         return m

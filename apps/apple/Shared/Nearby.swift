@@ -46,6 +46,10 @@ final class Nearby: NSObject, ObservableObject {
     /// then every 15 s while it shows, or every 5 s saying to look while it
     /// waits for an acknowledgement (HintNow.reminder). The recorder taps and says it.
     var hinted: ((HintNow) -> Void)?
+    /// An escort's place to cue now on the guidance page (#160, PlaceGuide.cue): the recorder taps and says it.
+    var placed: ((PlaceGuide) -> Void)?
+    /// The escorts' places on the guidance page, as of the last second (HintTracker.guide).
+    private(set) var place: PlaceGuide?
     private var hints = HintTracker()
     private var ticking: Task<Void, Never>?
 
@@ -53,6 +57,7 @@ final class Nearby: NSObject, ObservableObject {
     func begin() {
         running = true
         hints = HintTracker()
+        place = nil
         ticking?.cancel()
         ticking = Task { [weak self] in
             while !Task.isCancelled {
@@ -70,6 +75,7 @@ final class Nearby: NSObject, ObservableObject {
         running = false
         ticking?.cancel()
         ticking = nil
+        place = nil
         show(false)
         board = OutBoard()
         at = nil
@@ -157,6 +163,12 @@ final class Nearby: NSObject, ObservableObject {
             hinted?(n)
             objectWillChange.send()
         }
+        let p = hints.guide(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon, course: Recorder.shared.course)
+        if p != place {
+            place = p
+            objectWillChange.send()
+        }
+        if let s = hints.say { placed?(s) }
     }
 
     /// Acknowledged messages the escort hasn't been told of yet (LiveSender sends them).

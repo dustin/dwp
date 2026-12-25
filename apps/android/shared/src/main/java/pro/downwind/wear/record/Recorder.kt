@@ -50,6 +50,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import pro.downwind.wear.feed.Beach
 import pro.downwind.wear.feed.BeachLand
 import pro.downwind.wear.feed.HintNow
+import pro.downwind.wear.feed.PlaceGuide
 import pro.downwind.wear.feed.LandAsk
 import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.RouteTracker
@@ -243,6 +244,30 @@ object Recorder {
         scope.launch { finishOrphans() }
         fetchBeachLand()
         Nearby.hinted = ::hint
+        Nearby.placed = ::place
+    }
+
+    /** An escort's place on the guidance page (#160): buzzed and said as the course's cues are. */
+    private fun place(p: PlaceGuide) {
+        log("place", p.spoken)
+        if (!config.liveElsewhere()) {
+            buzz(
+                when (p.cue) {
+                    PlaceGuide.Cue.INSIDE -> longArrayOf(0, 500, 150, 500)
+                    PlaceGuide.Cue.AHEAD, PlaceGuide.Cue.TURN -> longArrayOf(0, 120, 120, 120)
+                    else -> longArrayOf(0, 80)
+                },
+            )
+        }
+        if (speaking()) say(p.spoken)
+    }
+
+    /** The run's course over ground while moving (last fix under 10 s old), for escort places (#160). */
+    fun course(now: Double): Double? {
+        val f = state.value.lastFix?.takeIf { now - it.t < 10 } ?: return null
+        val s = f.spd
+        if (s != null && s < RouteTracker.MOVING) return null
+        return f.crs ?: routeTracker.course
     }
 
     /** Escort hints (#164): a long buzz (unless the watch records too: it buzzes), and the phone says it. */

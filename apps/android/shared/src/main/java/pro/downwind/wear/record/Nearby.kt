@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.EscortRow
 import pro.downwind.wear.feed.HintNow
+import pro.downwind.wear.feed.PlaceGuide
 import pro.downwind.wear.feed.HintTracker
 import pro.downwind.wear.feed.LiveFeed
 import pro.downwind.wear.feed.OutBoard
@@ -52,6 +53,8 @@ object Nearby {
         val failing: Boolean = false,
         /** Bumped when a hint comes or is put away, so the run screen looks again. */
         val hints: Int = 0,
+        /** The escorts' places on the guidance page (#160, HintTracker.guide), as of the last second. */
+        val place: PlaceGuide? = null,
     )
 
     private var ctx: Context? = null
@@ -68,6 +71,8 @@ object Nearby {
      * 5 s saying to look while it waits for an acknowledgement (HintNow.reminder). The recorder buzzes and says it.
      */
     @Volatile var hinted: ((HintNow) -> Unit)? = null
+    /** An escort's place to cue now on the guidance page (#160, PlaceGuide.cue): the recorder buzzes and says it. */
+    @Volatile var placed: ((PlaceGuide) -> Unit)? = null
     private var ticking: Job? = null
 
     fun init(context: Context) {
@@ -169,6 +174,9 @@ object Nearby {
             state.update { it.copy(hints = it.hints + 1) }
             hinted?.invoke(n)
         }
+        val p = hints.guide(now, f?.lat, f?.lon, Recorder.course(now))
+        if (p != state.value.place) state.update { it.copy(place = p) }
+        hints.say?.let { placed?.invoke(it) }
     }
 
     /** Acknowledged messages the escort hasn't been told of yet (LiveSender sends them). */

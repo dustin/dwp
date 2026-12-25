@@ -355,6 +355,59 @@ class SharedCasesTest {
             ids(step["expect_acks"])?.let { assertEquals("repeat step $i acks", it, rep.acks) }
             ids(step["expect_got"])?.let { assertEquals("repeat step $i got", it, rep.got) }
         }
+        // places on the guidance page (Dustin 2026-12-24)
+        fun r(k: String) = rule[k]!!.jsonPrimitive.double
+        assertEquals(r("look_ahead_m"), HintTracker.LOOK_AHEAD, 0.0)
+        assertEquals(r("clearance_m"), HintTracker.CLEARANCE, 0.0)
+        assertEquals(r("inside_m"), HintTracker.INSIDE, 0.0)
+        assertEquals(r("straight_deg"), HintTracker.STRAIGHT, 0.0)
+        assertEquals(r("turn_deg"), HintTracker.TURN_DEG, 0.0)
+        assertEquals(r("turn_hold_deg"), HintTracker.TURN_HOLD, 0.0)
+        assertEquals(r("go_again_s"), HintTracker.GO_AGAIN, 0.0)
+        assertEquals(r("ahead_again_s"), HintTracker.AHEAD_AGAIN, 0.0)
+        assertEquals(r("inside_again_s"), HintTracker.INSIDE_AGAIN, 0.0)
+        assertEquals(r("quiet_s"), HintTracker.QUIET, 0.0)
+        assertEquals(r("end_shows_s"), HintTracker.END_SHOWS, 0.0)
+        val pg = doc["place_guide"]!!.jsonObject
+        val pes = listOf(runJson.decodeFromJsonElement(Escort.serializer(), pg["escort"]!!))
+        val places = HintTracker()
+        pg["steps"]!!.jsonArray.map { it.jsonObject }.forEachIndexed { i, step ->
+            val take = step["take"]?.jsonPrimitive?.double
+            val dismiss = step["dismiss"]?.jsonPrimitive?.content
+            val guide = step["guide"]?.jsonPrimitive?.double
+            when {
+                take != null -> assertEquals("place step $i", step["expect_new"]?.jsonPrimitive?.contentOrNull,
+                    places.take(pes, pg["me"]!!.jsonPrimitive.content, trusted, take)?.id)
+                dismiss != null -> places.dismiss(dismiss)
+                guide != null -> {
+                    val g = places.guide(guide, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double,
+                        step["course"]?.jsonPrimitive?.doubleOrNull)
+                    val e = step["expect"] as? kotlinx.serialization.json.JsonObject
+                    if (e == null) assertNull("place step $i", g) else {
+                        assertNotNull("place step $i", g)
+                        assertEquals("place step $i", e["id"]!!.jsonPrimitive.content, g!!.hint.id)
+                        assertEquals("place step $i", e["state"]!!.jsonPrimitive.content, g.state.id)
+                        assertEquals("place step $i", e["steer"]?.jsonPrimitive?.contentOrNull, g.steer?.id)
+                        assertEquals("place step $i", e["headline"]!!.jsonPrimitive.content, g.headline)
+                    }
+                    val s = step["say"] as? kotlinx.serialization.json.JsonObject
+                    val said = places.say
+                    if (s == null) assertNull("place step $i say", said) else {
+                        assertNotNull("place step $i say", said)
+                        assertEquals("place step $i say", s["id"]!!.jsonPrimitive.content, said!!.hint.id)
+                        assertEquals("place step $i say", s["cue"]!!.jsonPrimitive.content, said.cue?.id)
+                        assertEquals("place step $i say", s["spoken"]!!.jsonPrimitive.content, said.spoken)
+                    }
+                }
+                else -> {
+                    val n = places.now(step["t"]!!.jsonPrimitive.double, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double)
+                    val e = step["expect"]!!.jsonObject
+                    assertEquals("place step $i", e["id"]!!.jsonPrimitive.content, n?.hint?.id)
+                    assertEquals("place step $i", e["full"]!!.jsonPrimitive.boolean, n?.full)
+                    assertEquals("place step $i", e["meters"]!!.jsonPrimitive.double, n!!.meters!!, 5.0)
+                }
+            }
+        }
         doc["receipts"]!!.jsonArray.map { it.jsonObject }.forEachIndexed { i, c ->
             val h = runJson.decodeFromJsonElement(EscortHint.serializer(), c["hint"]!!)
             val want = c["expect"]!!.jsonArray.map { r ->

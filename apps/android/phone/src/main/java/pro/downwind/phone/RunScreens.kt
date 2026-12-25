@@ -84,6 +84,8 @@ import pro.downwind.wear.feed.GearPicks
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.Guidance
 import pro.downwind.wear.feed.HintNow
+import pro.downwind.wear.feed.PlaceGuide
+import pro.downwind.wear.feed.GuideScreen
 import pro.downwind.wear.feed.Radar
 import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.OutText
@@ -395,6 +397,34 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
     }
 }
 
+/**
+ * An escort's place on the guidance page (Dustin 2026-12-24): blue with an arrow at a place to go; yellow (in the way)
+ * or red (inside it) with the way to steer from a place to avoid; green just after.
+ */
+@Composable
+private fun PlaceGuideView(place: PlaceGuide, heading: Double?) {
+    val (bg, fg) = when (place.state) {
+        PlaceGuide.State.GO -> Color(0xFF05214D) to Color(0xFF59B3FF)
+        PlaceGuide.State.AHEAD -> Color(0xFF3A2A00) to Color(0xFFFFD60A)
+        PlaceGuide.State.INSIDE -> Color(0xFF5C0B08) to Color.White
+        PlaceGuide.State.REACHED, PlaceGuide.State.CLEAR -> Color(0xFF0B3A17) to RouteGreen
+    }
+    Box(Modifier.fillMaxSize().background(bg, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${place.icon} ${place.from}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+            val a = place.turn(heading)
+            when {
+                place.state == PlaceGuide.State.REACHED || place.state == PlaceGuide.State.CLEAR ->
+                    Text("✓", fontSize = 96.sp, fontWeight = FontWeight.Black, color = fg)
+                a != null -> CellArrow(a, fg, 140.dp)
+                else -> Text(place.hint.symbol, fontSize = 80.sp)
+            }
+            Text(place.headline, fontSize = 34.sp, fontWeight = FontWeight.Bold, color = fg, textAlign = TextAlign.Center)
+            Text(place.words, fontSize = 17.sp, color = Color.White, textAlign = TextAlign.Center)
+        }
+    }
+}
+
 /** While recording, full screen: status, the pages, Out now and Stop. */
 @Composable
 fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> Unit) {
@@ -412,25 +442,28 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
     val activities by RunPrefs.activities.collectAsState()
     // The pages for the activity picked at the start (#102).
     val pages = screen.pagesFor(h?.activity, h?.downwind, activities)
-    // Near or off the route, or just back (#163): a page before the first, turned to when it comes up.
-    val guideRoute = rec.route
-    val guideState = guideRoute?.screen(now)
-    val gs = if (guideState != null) 1 else 0
+    // Near or off the route, or just back (#163), or an escort's place (#160): a page before the first, turned to when it comes up.
+    val near by Nearby.ui.collectAsState()
+    val guide = GuideScreen.pick(rec.route, near.place, now)
+    val jump = guide?.jump
+    val gs = if (guide != null) 1 else 0
     val pager = rememberPagerState { pages.size + gs }
-    var guideShown by remember { mutableStateOf<Guidance.State?>(null) }
+    var guideShown by remember { mutableStateOf(false) }
+    var jumped by remember { mutableStateOf<String?>(null) }
     // The page on screen (counted without the guidance page) when it took over, to go back to once it's gone.
     var beforeGuide by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(guideState) {
+    LaunchedEffect(jump, gs) {
         val was = guideShown
-        guideShown = guideState
-        if (guideState != null && guideState != Guidance.State.ON && guideState != was) {
-            if (was == null) beforeGuide = pager.currentPage
+        guideShown = guide != null
+        if (jump != null && jump != jumped) {
+            if (!was) beforeGuide = pager.currentPage
             pager.scrollToPage(0)
-        } else if (guideState == null && was != null) {
+        } else if (guide == null && was) {
             if (pager.currentPage == 0) pager.scrollToPage(beforeGuide ?: 0)
             else pager.scrollToPage(pager.currentPage - 1)
             beforeGuide = null
         }
+        jumped = jump
     }
     Column(Modifier.fillMaxSize().background(Color.Black).padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -448,7 +481,10 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
         warning?.let { Text(it, color = OldColor, fontSize = 13.sp) }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(), pageSpacing = 12.dp) { i ->
-                if (gs == 1 && i == 0 && guideRoute != null && guideState != null) RouteGuideView(guideRoute, guideState, n.heading)
+                if (gs == 1 && i == 0 && guide != null) when (guide) {
+                    is GuideScreen.Route -> RouteGuideView(guide.route, guide.state, n.heading)
+                    is GuideScreen.Place -> PlaceGuideView(guide.place, n.heading)
+                }
                 else pages.getOrNull(i - gs)?.let { PhonePage(it, n, screen.showUnits) }
             }
             // A trusted escort's hint (#164): over the pages only, so Stop stays in reach.

@@ -94,6 +94,8 @@ import pro.downwind.wear.feed.GearPicks
 import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.Guidance
 import pro.downwind.wear.feed.HintNow
+import pro.downwind.wear.feed.PlaceGuide
+import pro.downwind.wear.feed.GuideScreen
 import pro.downwind.wear.feed.PageLayout
 import pro.downwind.wear.feed.Radar
 import pro.downwind.wear.feed.RouteNow
@@ -341,25 +343,27 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     val h = rec.header
     // The pages for the activity picked at the start (#102).
     val pages = screen.pagesFor(h?.activity, h?.downwind, activities)
-    // Near or off the route, or just back (#163): a page between Stop and the first, turned to when it comes up.
-    val guideRoute = rec.route
-    val guideState = guideRoute?.screen(now)
-    val gs = if (guideState != null) 1 else 0
+    // Near or off the route, or just back (#163), or an escort's place (#160): a page between Stop and the first, turned to when it comes up.
+    val guide = GuideScreen.pick(rec.route, near.place, now)
+    val jump = guide?.jump
+    val gs = if (guide != null) 1 else 0
     val pager = rememberPagerState(initialPage = 1) { pages.size + 1 + gs }
-    var guideShown by remember { mutableStateOf<Guidance.State?>(null) }
+    var guideShown by remember { mutableStateOf(false) }
+    var jumped by remember { mutableStateOf<String?>(null) }
     // The page on screen (counted without the guidance page) when it took over, to go back to once it's gone.
     var beforeGuide by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(guideState) {
+    LaunchedEffect(jump, gs) {
         val was = guideShown
-        guideShown = guideState
-        if (guideState != null && guideState != Guidance.State.ON && guideState != was) {
-            if (was == null) beforeGuide = pager.currentPage
+        guideShown = guide != null
+        if (jump != null && jump != jumped) {
+            if (!was) beforeGuide = pager.currentPage
             pager.scrollToPage(1)
-        } else if (guideState == null && was != null) {
+        } else if (guide == null && was) {
             if (pager.currentPage == 1) pager.scrollToPage(beforeGuide ?: 1)
             else if (pager.currentPage > 1) pager.scrollToPage(pager.currentPage - 1)
             beforeGuide = null
         }
+        jumped = jump
     }
     val lead = h?.spot?.let { feeds[it]?.lead }
     val (windTop, windEnd) = WindEnds.winds(h?.spot, h?.spot?.let { feeds[it] }, rec.firstFix?.let { it.lat to it.lon },
@@ -396,7 +400,10 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         HorizontalPager(state = pager, modifier = Modifier.fillMaxSize()) { i ->
             if (i == 0) StopPage(rec, lead?.dir)
-            else if (gs == 1 && i == 1 && guideRoute != null && guideState != null) RouteGuideView(guideRoute, guideState, Nearby.up(now))
+            else if (gs == 1 && i == 1 && guide != null) when (guide) {
+                is GuideScreen.Route -> RouteGuideView(guide.route, guide.state, Nearby.up(now))
+                is GuideScreen.Place -> PlaceGuideView(guide.place, Nearby.up(now))
+            }
             else pages.getOrNull(i - 1 - gs)?.let { p ->
                 if (p.layout == PageLayout.RADAR) RadarPage(n, active = pager.currentPage == i) else PageView(p, n, screen.showUnits)
             }
@@ -481,6 +488,35 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
                 )
                 RouteBand(g.pos, Modifier.padding(top = 6.dp).width(110.dp).height(8.dp))
             }
+        }
+    }
+}
+
+/**
+ * An escort's place on the guidance page (Dustin 2026-12-24): blue with an arrow at a place to go; yellow (in the way)
+ * or red (inside it) with the way to steer from a place to avoid; green just after. Mirrors PlaceGuideView in
+ * apps/apple/Shared/RunPageView.swift.
+ */
+@Composable
+private fun PlaceGuideView(place: PlaceGuide, heading: Double?) {
+    val (bg, fg) = when (place.state) {
+        PlaceGuide.State.GO -> Color(0xFF05214D) to Color(0xFF59B3FF)
+        PlaceGuide.State.AHEAD -> Color(0xFF3A2A00) to Color(0xFFFFD60A)
+        PlaceGuide.State.INSIDE -> Color(0xFF5C0B08) to Color.White
+        PlaceGuide.State.REACHED, PlaceGuide.State.CLEAR -> Color(0xFF0B3A17) to RouteGreen
+    }
+    Box(Modifier.fillMaxSize().background(bg), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 18.dp)) {
+            Text("${place.icon} ${place.from}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+            val a = place.turn(heading)
+            when {
+                place.state == PlaceGuide.State.REACHED || place.state == PlaceGuide.State.CLEAR ->
+                    Text("✓", fontSize = 52.sp, fontWeight = FontWeight.Black, color = fg)
+                a != null -> FieldArrow(a, fg, 64.dp)
+                else -> Text(place.hint.symbol, fontSize = 44.sp)
+            }
+            Text(place.headline, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = fg, textAlign = TextAlign.Center, maxLines = 2)
+            Text(place.words, fontSize = 11.sp, color = Color.White, textAlign = TextAlign.Center, maxLines = 2)
         }
     }
 }
