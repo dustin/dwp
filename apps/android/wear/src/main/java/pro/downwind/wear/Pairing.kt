@@ -128,6 +128,7 @@ object Pairing {
         m.getString("riderColors")?.let { j ->
             runCatching { recJson.decodeFromString(MapSerializer(String.serializer(), String.serializer()), j) }.getOrNull()
         }?.let { RunPrefs.setRiderColors(it) }
+        m.getString("mapEmoji")?.let { RunPrefs.setMapEmoji(it.ifEmpty { null }) }
     }
 }
 

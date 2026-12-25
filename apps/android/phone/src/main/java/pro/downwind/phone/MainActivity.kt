@@ -90,6 +90,7 @@ sealed interface Screen {
     data class Rider(val rider: String, val session: String? = null) : Screen
     data object Editor : Screen
     data object RiderColors : Screen
+    data object MapEmoji : Screen
     /** The crews this phone's rider is in, then the two that cover everyone. */
     data object Crews : Screen
     /** A run's page and its map full screen (dwp #104). */
@@ -281,6 +282,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                             openRun = { stack.add(Screen.Run(it)) }, openCalendar = { stack.add(Screen.Calendar) },
                             openAchievements = { stack.add(Screen.Achievements) },
                             openEquipment = { stack.add(Screen.Equipment) }, openVersus = { stack.add(Screen.Versus) },
+                            editEmoji = { stack.add(Screen.MapEmoji) },
                         )
                     }
                     is Screen.Detail -> Framed("Upload", back) {
@@ -333,6 +335,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
                     is Screen.LinkBrowser -> Framed("Link a browser", back) { LinkBrowserScreen(top.rider) }
                     Screen.RiderColors -> Framed("Rider colors", back) { RiderColorsScreen() }
+                    Screen.MapEmoji -> Framed("Map emoji", back) { MapEmojiScreen() }
                     Screen.Crews -> Framed("Notifications", back) { CrewsScreen(open = { stack.add(Screen.Crew(it)) }) }
                     is Screen.Crew -> {
                         val crews by LiveAlerts.crews.collectAsState()
@@ -386,6 +389,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
                     openRun = { open(Screen.Run(it)) }, openCalendar = { open(Screen.Calendar) },
                     openAchievements = { open(Screen.Achievements) },
                     openEquipment = { open(Screen.Equipment) }, openVersus = { open(Screen.Versus) },
+                    editEmoji = { open(Screen.MapEmoji) },
                 )
             }
         }

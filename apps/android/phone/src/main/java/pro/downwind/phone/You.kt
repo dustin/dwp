@@ -165,7 +165,7 @@ private fun Heading(text: String) = Text(text, fontSize = 13.sp, fontWeight = Fo
 fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> Unit, openCrews: () -> Unit,
               openCourses: () -> Unit, linkBrowser: (String) -> Unit = {},
               openRun: (String) -> Unit = {}, openCalendar: () -> Unit = {}, openAchievements: () -> Unit = {},
-              openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}) {
+              openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}, editEmoji: () -> Unit = {}) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
@@ -245,6 +245,10 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                 Text(
                     "Rider colors", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
                     modifier = Modifier.fillMaxWidth().clickable { editColors() }.padding(vertical = 4.dp),
+                )
+                Text(
+                    "Map emoji", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { editEmoji() }.padding(vertical = 4.dp),
                 )
             }
         }

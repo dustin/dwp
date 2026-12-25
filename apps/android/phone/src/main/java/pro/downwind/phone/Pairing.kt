@@ -140,6 +140,7 @@ object Pairing {
                 if (!RunPrefs.gearList.value.isEmpty()) req.dataMap.putString("gearList", RunPrefs.gearListJson())
                 req.dataMap.putString("screen", recJson.encodeToString(RunScreen.serializer(), RunPrefs.screen.value))
                 req.dataMap.putString("riderColors", RunPrefs.riderColorsJson())
+                req.dataMap.putString("mapEmoji", RunPrefs.mapEmoji.value ?: "")
                 req.dataMap.putLong("trustSeen", RunPrefs.trustTaken)
                 // Whose escorts Trust my crews covers (the watch has no crew list of its own).
                 req.dataMap.putStringArray("crewRiders", RunPrefs.crewRiders.value.sorted().toTypedArray())

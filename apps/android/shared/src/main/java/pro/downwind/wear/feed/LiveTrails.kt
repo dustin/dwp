@@ -40,6 +40,8 @@ data class LiveTrails(
         /** "live", "ended" or "quiet" (#59). */
         val state: String? = null,
         val foil: String? = null,
+        /** Their map emoji (MapEmoji). */
+        val emoji: String? = null,
         /** Where they're going as this phone sees it: the rider's own, or this phone's private pick ([picked], #136, DestinationOverride.kt). */
         val destination: Destination? = null,
         val eta: LiveFeed.Eta? = null,
@@ -205,7 +207,7 @@ data class LiveTrails(
                 isReplay = s.replay != null,
                 replayOf = s.replay?.let { it.started ?: 0.0 },
                 state = s.state ?: if (s.ended != null) "ended" else "live",
-                foil = s.foil, destination = s.destination, eta = s.eta, message = s.message,
+                foil = s.foil, emoji = s.emoji, destination = s.destination, eta = s.eta, message = s.message,
                 ridersDestination = s.destination, ridersEta = s.eta, picked = false, route = s.route,
                 points = byT.values.sortedBy { it.t },
             )

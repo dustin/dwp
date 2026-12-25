@@ -557,6 +557,8 @@ data class LiveBody(
     val foil: String? = null,
     val board: String? = null,
     val destination: Destination? = null,
+    /** The rider's map emoji (MapEmoji), null when none. */
+    val emoji: String? = null,
     /** Asks for riders nearby in the reply (Nearby): the newest point time from earlier replies; null: not asked. */
     val near: Double? = null,
     /** Whether the run is a downwind (null: yes). Only downwinds get an automatic went. */
@@ -582,9 +584,10 @@ object Live {
     private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX").withZone(FeedTime.hawaii)
 
     fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean, near: Double? = null,
-             alive: LiveAlive? = null, route: RouteNow? = null, acks: List<String> = emptyList(), got: List<String> = emptyList()) =
+             alive: LiveAlive? = null, route: RouteNow? = null, acks: List<String> = emptyList(), got: List<String> = emptyList(),
+             emoji: String? = null) =
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
-            foil = h.foil, board = h.board, destination = h.destination, near = near,
+            foil = h.foil, board = h.board, destination = h.destination, emoji = MapEmoji.clean(emoji), near = near,
             downwind = h.downwind, alive = alive, route = route(h.destination?.route, route), acks = acks.ifEmpty { null }, got = got.ifEmpty { null })
 
     /**

@@ -20,6 +20,7 @@ import pro.downwind.wear.feed.GearList
 import pro.downwind.wear.feed.GearMemory
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.GearPicks
+import pro.downwind.wear.feed.MapEmoji
 import pro.downwind.wear.feed.RiderHue
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Spot
@@ -50,6 +51,9 @@ object RunPrefs {
     private val colorState = MutableStateFlow<Map<String, String>>(emptyMap())
     /** Rider colors picked on the phone: rider (lowercased) → RiderHue key. */
     val riderColors: StateFlow<Map<String, String>> = colorState.asStateFlow()
+    private val emojiState = MutableStateFlow<String?>(null)
+    /** This rider's map emoji (MapEmoji), picked on the phone; null: their initial. */
+    val mapEmoji: StateFlow<String?> = emojiState.asStateFlow()
     private val activitiesState = MutableStateFlow(Activity.builtIn)
     /** The activities the start screen offers (#100): runs/activities.csv, built in until fetched. */
     val activities: StateFlow<List<Activity>> = activitiesState.asStateFlow()
@@ -83,6 +87,7 @@ object RunPrefs {
             ?: RunScreen.standard
         colorState.value = prefs.getString("rider-colors", null)
             ?.let { runCatching { recJson.decodeFromString(COLORS, it) }.getOrNull() } ?: emptyMap()
+        emojiState.value = MapEmoji.clean(prefs.getString("map-emoji", null))
         activitiesState.value = prefs.getString("activities", null)
             ?.let { runCatching { recJson.decodeFromString(ACTIVITIES, it) }.getOrNull() }?.ifEmpty { null } ?: Activity.builtIn
         // Until there's a gear list: the foils and boards, as SUP foil gear.
@@ -163,6 +168,15 @@ object RunPrefs {
     }
 
     fun riderColorsJson(): String = recJson.encodeToString(COLORS, colorState.value)
+
+    /** The map emoji (from the phone's picker, or the phone on the watch); null clears it. */
+    fun setMapEmoji(e: String?) {
+        val v = MapEmoji.clean(e)
+        if (v == emojiState.value) return
+        emojiState.value = v
+        prefs.edit().putString("map-emoji", v).apply()
+        onChange?.invoke()
+    }
 
     private fun list(key: String): List<String> =
         prefs.getString(key, null)?.let { runCatching { recJson.decodeFromString(ListSerializer(String.serializer()), it) }.getOrNull() }

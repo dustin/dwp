@@ -158,10 +158,13 @@ private fun geojson(trails: List<LiveTrails.Trail>, now: Double, me: Pair<Double
                 add(
                     buildJsonObject {
                         put("type", "Feature")
+                        val urgent = t.message?.urgent == true
                         putJsonObject("properties") {
-                            put("color", hex(RiderColor.of(t.rider)))
-                            put("opacity", if (t.finished || now - p.t > LiveTrails.QUIET) 0.55 else 1.0)
+                            put("color", if (urgent) "#FF3B30" else hex(RiderColor.of(t.rider)))
+                            put("opacity", if (!urgent && (t.finished || now - p.t > LiveTrails.QUIET)) 0.55 else 1.0)
                             put("off", t.offCourse) // off the route they picked (#170)
+                            // their map emoji inside a bigger dot; "!" asking for help
+                            markOf(t)?.let { put("mark", "mark-$it") }
                         }
                         putJsonObject("geometry") {
                             put("type", "Point")
@@ -288,7 +291,23 @@ private fun escortJson(escorts: List<EscortTrail>, mine: String? = null, me: Pai
     return lines.toString() to heads.toString()
 }
 
+/** What shows inside a rider's dot: "!" asking for help, else their map emoji. */
+internal fun markOf(t: LiveTrails.Trail): String? = if (t.message?.urgent == true) "!" else t.emoji
+
 /** An emoji as a map icon (the style has no glyphs for text). */
+/** A rider's mark for inside their dot: no shadow, and "!" in bold white. */
+internal fun markBitmap(mark: String, px: Int): android.graphics.Bitmap {
+    val b = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = px * 0.85f
+        textAlign = android.graphics.Paint.Align.CENTER
+        color = android.graphics.Color.WHITE
+        typeface = android.graphics.Typeface.DEFAULT_BOLD
+    }
+    android.graphics.Canvas(b).drawText(mark, px / 2f, px / 2f - (paint.descent() + paint.ascent()) / 2, paint)
+    return b
+}
+
 internal fun emojiBitmap(emoji: String, px: Int): android.graphics.Bitmap {
     val b = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -375,6 +394,11 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
                 val px = (28 * context.resources.displayMetrics.density).toInt()
                 (escorts.map { it.escort.icon } + escorts.flatMap { e -> e.escort.hints.filter { it.lat != null }.map { it.symbol } }).distinct().forEach { i ->
                     if (style.getImage("escort-$i") == null) style.addImage("escort-$i", emojiBitmap(i, px))
+                }
+                // Riders' map emoji (and "!"), smaller, to sit inside their dots.
+                val small = (15 * context.resources.displayMetrics.density).toInt()
+                trails.mapNotNull(::markOf).distinct().forEach { i ->
+                    if (style.getImage("mark-$i") == null) style.addImage("mark-$i", markBitmap(i, small))
                 }
                 val (tails, heads) = escortJson(escorts, mine, me)
                 (style.getSource("escort-tails") as? GeoJsonSource)?.setGeoJson(tails)
@@ -472,15 +496,23 @@ private fun MapLibreView(modifier: Modifier, ready: (MapLibreMap) -> Unit) {
         }
         style.addLayer(
             CircleLayer("heads-off", "heads").withProperties(
-                PropertyFactory.circleRadius(12f), PropertyFactory.circleOpacity(0f),
+                PropertyFactory.circleRadius(Expression.switchCase(Expression.has("mark"), Expression.literal(17f), Expression.literal(12f))),
+                PropertyFactory.circleOpacity(0f),
                 PropertyFactory.circleStrokeColor("#FF9500"), PropertyFactory.circleStrokeWidth(3f),
             ).withFilter(Expression.eq(Expression.get("off"), true)),
         )
         style.addLayer(
             CircleLayer("heads-dot", "heads").withProperties(
-                PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(7f),
+                PropertyFactory.circleColor(Expression.get("color")),
+                PropertyFactory.circleRadius(Expression.switchCase(Expression.has("mark"), Expression.literal(12f), Expression.literal(7f))),
                 PropertyFactory.circleOpacity(Expression.get("opacity")),
                 PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2f),
+            ),
+        )
+        style.addLayer(
+            SymbolLayer("heads-mark", "heads").withFilter(Expression.has("mark")).withProperties(
+                PropertyFactory.iconImage(Expression.get("mark")), PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true), PropertyFactory.iconOpacity(Expression.get("opacity")),
             ),
         )
         ready(m)
@@ -633,7 +665,7 @@ private fun RiderCard(
         Box(Modifier.width(4.dp).size(width = 4.dp, height = 64.dp).background(color, RoundedCornerShape(2.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(t.rider.replaceFirstChar { it.uppercase() }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text((t.emoji?.let { "$it " } ?: "") + t.rider.replaceFirstChar { it.uppercase() }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 // The foil last, so it's what gives way when the line is full (#60).
                 Text(
                     listOfNotNull(t.spot?.let { s -> Spot.entries.firstOrNull { it.file == s }?.label }, whenLine(t, st), t.foil).joinToString(" · "),

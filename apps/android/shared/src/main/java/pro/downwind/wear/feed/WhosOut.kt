@@ -39,6 +39,8 @@ data class LiveFeed(
         val state: String? = null,
         val foil: String? = null,
         val board: String? = null,
+        /** Their map emoji (MapEmoji), shown inside their dot on the live map. */
+        val emoji: String? = null,
         val destination: Destination? = null,
         val eta: Eta? = null,
         /** The rider's latest quick message from the run, or null. */
