@@ -220,11 +220,6 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                         modifier = Modifier.fillMaxWidth().clickable { openVersus() }.padding(vertical = 4.dp),
                     )
                     Text("You against another rider, as on downwind.pro/versus.", color = Secondary, fontSize = 12.sp)
-                    Text(
-                        "Courses", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
-                        modifier = Modifier.fillMaxWidth().clickable { openCourses() }.padding(vertical = 4.dp),
-                    )
-                    Text("Your times from start line to finish line, best and median.", color = Secondary, fontSize = 12.sp)
                 }
             }
             if (edits.rows.isNotEmpty()) item { Panel { EditsCard() } }
@@ -273,6 +268,16 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                 Text((listOf(UploadText.gear(u)) + listOfNotNull(UploadText.device(u))).joinToString(" · "), fontSize = 13.sp, color = Secondary)
                 Text(Uploads.line(u), fontSize = 13.sp)
                 Uploads.gearLine(u)?.let { Text(it, fontSize = 13.sp) }
+            }
+        }
+        // Courses last: there are getting to be lots, and they're rarely what you came for.
+        if (rider != null) item {
+            Panel {
+                Text(
+                    "Courses", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
+                    modifier = Modifier.fillMaxWidth().clickable { openCourses() }.padding(vertical = 4.dp),
+                )
+                Text("Your times from start line to finish line, best and median.", color = Secondary, fontSize = 12.sp)
             }
         }
     }

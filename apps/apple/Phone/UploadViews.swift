@@ -500,7 +500,8 @@ extension UploadDetail {
 /// home (totals, calendar, distance, achievements, dwp #106), who this
 /// device is, the screens you set up (each its own page, notifications among
 /// them), your runs, then the uploads newest first with what's waiting and
-/// how each went. Health and Your data come last: set once, rarely visited.
+/// how each went. Health and Your data come last: set once, rarely visited;
+/// then Courses, at the very bottom.
 struct YouView: View {
     @EnvironmentObject var runs: Runs
     @EnvironmentObject var uploads: Uploads
@@ -534,7 +535,6 @@ struct YouView: View {
                     Section {
                         NavigationLink("Equipment") { EquipmentView() }
                         NavigationLink("Versus") { VersusView() }
-                        NavigationLink("Courses") { CoursesView() }
                     }
                 }
                 Section("Uploads") {
@@ -563,6 +563,8 @@ struct YouView: View {
                     HealthSections()
                     EditsSection()
                     Section("Your data") { DataExportView() }
+                    // Courses last: there are getting to be lots, and they're rarely what you came for.
+                    Section { NavigationLink("Courses") { CoursesView() } }
                 }
             }
             .navigationTitle("You")
