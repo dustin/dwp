@@ -357,7 +357,8 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     var at by remember { mutableStateOf<StackPage>(StackPage.Run(0)) }
     if (at !in stack) at = StackPage.Run(0).takeIf { it in stack } ?: stack.first()
     var moved by remember { mutableDoubleStateOf(nowS()) }
-    var landed by remember { mutableStateOf<Double?>(null) } // when Need help came on screen
+    var lastTurn by remember { mutableDoubleStateOf(nowS()) } // the crown's last movement
+    var spinning by remember { mutableStateOf(false) } // turning up past Need help after holding still
     var turn by remember { mutableFloatStateOf(0f) } // crown pixels toward the next page
     var spin by remember { mutableFloatStateOf(0f) } // crown pixels past the top, on Need help
     var beforeGuide by remember { mutableStateOf<StackPage?>(null) }
@@ -376,7 +377,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         moved = nowS()
         turn = 0f
         spin = 0f
-        landed = if (p is StackPage.Help) nowS() else null
+        spinning = false
     }
     LaunchedEffect(jump) {
         if (jump != null && jump != jumped && StackPage.Guide in stack) {
@@ -403,15 +404,18 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     DisposableEffect(Unit) { onDispose { RunMessages.showing = RunMessages.Showing.Other } }
     LaunchedEffect(now) {
         // a message page left alone goes back to the run pages
-        if ((at is StackPage.Help || at is StackPage.Msg) && now - moved > IDLE_S && queued == null && armed == null) go(StackPage.Run(0))
+        if ((at is StackPage.Help || at is StackPage.Msg) && now - moved > (if (at is StackPage.Help) IDLE_S * 2 else IDLE_S) &&
+            !spinning && queued == null && armed == null) go(StackPage.Run(0))
         // the screen locks itself again after a while untouched
         if (!locked && now - touched > RELOCK_S) locked = true
     }
-    // Let go of the crown early on Need help and the ring drains.
-    LaunchedEffect(spin) {
-        if (spin > 0f) {
-            delay(800)
+    // Stop turning for RESET_MS on Need help and it resets.
+    LaunchedEffect(spin, spinning) {
+        if (spinning) {
+            delay(RESET_MS)
+            spinning = false
             spin = 0f
+            RunMessages.buzz(longArrayOf(0, 20, 60, 20))
         }
     }
     val focus = remember { FocusRequester() }
@@ -471,16 +475,32 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
                         val px = e.verticalScrollPixels
                         val idx = stack.indexOf(at)
                         val help = at is StackPage.Help && idx == 0
-                        if (help && px < 0 && turn <= 0f) {
-                            // keep turning up past Need help: only once it's been on screen a moment
-                            val ready = landed?.let { nowS() - it >= PAUSE_S } == true
-                            if (ready) {
+                        val t = nowS()
+                        val stillFor = t - lastTurn
+                        lastTurn = t
+                        if (spinning) {
+                            // Need help's ring: turning back cancels, stopping resets (the effect above)
+                            if (px > 0) {
+                                spinning = false
+                                spin = 0f
+                                RunMessages.buzz(longArrayOf(0, 20, 60, 20))
+                            } else {
+                                val before = (spin / SPIN_PX * 5).toInt()
                                 spin += -px
                                 if (spin >= SPIN_PX) {
+                                    spinning = false
                                     spin = 0f
-                                    landed = null // once per gesture: pause on the page again first
                                     (at as? StackPage.Help)?.let { RunMessages.sendNow(it.q) }
+                                } else if ((spin / SPIN_PX * 5).toInt() > before) {
+                                    RunMessages.buzz(longArrayOf(0, 25)) // a tick at each fifth
                                 }
+                            }
+                        } else if (help && px < 0 && turn <= 0f) {
+                            // past the top: only after holding the crown still on Need help, never mid-scroll (Dustin 2026-12-25)
+                            if (stillFor >= STILL_S) {
+                                spinning = true
+                                spin = -px
+                                RunMessages.buzz(longArrayOf(0, 80, 80, 80))
                             }
                         } else {
                             turn += px
@@ -502,7 +522,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
                     .focusRequester(focus).focusable(),
             ) {
                 when (val p = at) {
-                    is StackPage.Help -> HelpPage(p.q, locked, stem, (spin / SPIN_PX).coerceIn(0f, 1f), landed?.let { now - it >= PAUSE_S } == true, now)
+                    is StackPage.Help -> HelpPage(p.q, locked, stem, if (spinning) (spin / SPIN_PX).coerceIn(0.001f, 1f) else 0f, now - lastTurn >= STILL_S, now)
                     is StackPage.Msg -> MessagePage(p.q, p.n, stack.count { it is StackPage.Msg }, locked, stem, now)
                     StackPage.Guide -> when (guide) {
                         is GuideScreen.Route -> RouteGuideView(guide.route, guide.state, Nearby.up(now))
@@ -596,8 +616,10 @@ sealed interface StackPage {
 
 /** Crown pixels per page, and past the top to send Need help (about 1½ turns): tune on a watch. */
 private const val PAGE_PX = 60f
-private const val SPIN_PX = 900f
-private const val PAUSE_S = 1.0
+private const val SPIN_PX = 1200f
+/** Need help by crown: held still this long first; stopping RESET_MS resets. */
+private const val STILL_S = 3.0
+private const val RESET_MS = 2_000L
 private const val IDLE_S = 10.0
 private const val RELOCK_S = 30.0
 private const val UNLOCK_MS = 2_000L

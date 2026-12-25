@@ -56,8 +56,9 @@ import java.util.Calendar
 //   screen with 5 s Undo (press again to undo); on Need help the first
 //   press arms it and a second within 4 s sends.
 // - Unlocked: a big Send button (Need help: hold 3 s).
-// - Need help on any watch: pause on it ~1 s, then keep turning up; the
-//   ring fills and it sends. A fast spin that overshoots can't.
+// - Need help on any watch: hold the crown still on it 3 s, then turn up
+//   steadily; the screen turns red and says it's sending while the ring
+//   fills. Turning back or stopping 2 s resets (Dustin 2026-12-25).
 
 /** What the stem button does now, and the message waiting out its Undo. */
 @SuppressLint("StaticFieldLeak") // the application context only
@@ -228,18 +229,30 @@ fun HelpPage(q: QuickMessage, locked: Boolean, stem: Boolean, spin: Float, ready
                 Ring(1.0, HelpRed, "Again")
                 Text("Press the button again", fontSize = 10.sp, color = ButtonHint)
             }
-            spin > 0f -> {
-                Ring(spin.toDouble(), HelpRed, "")
-                Text("Keep turning up to send", fontSize = 10.sp, color = Hint)
-            }
             // sent: take it back for everyone at once (ends the alert on maps, tells who got it)
             !locked && (live.lastSaid?.urgent == true || live.pending.lastOrNull()?.urgent == true) ->
                 Pill("Cancel Need help", Color(0xFF555555)) { RunMessages.sendNow(RunMessages.CANCEL_HELP) }
             !locked -> HoldToSend(q)
             else -> {
                 if (stem) Text("Button twice to send", fontSize = 10.sp, color = ButtonHint)
-                Text(if (ready) "Keep turning up to send" else "Pause here, then keep turning up", fontSize = 10.sp, color = Hint, textAlign = TextAlign.Center)
+                Text(
+                    if (ready) "Ready: turn the crown up steadily to send" else "Hold the crown still 3 s, then turn it up",
+                    fontSize = 10.sp, color = if (ready) Color(0xFFFFD60A) else Hint, textAlign = TextAlign.Center,
+                )
             }
+        }
+    }
+    // Turning up past Need help (Dustin 2026-12-25): unmistakable that it's about to alert everyone.
+    if (spin > 0f) {
+        Column(
+            Modifier.fillMaxSize().background(Color.Red.copy(alpha = 0.55f + 0.45f * spin)).padding(horizontal = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+        ) {
+            Text("SENDING NEED HELP", fontSize = 15.sp, fontWeight = FontWeight.Black, color = Color.White, textAlign = TextAlign.Center)
+            Ring(spin.toDouble(), Color.White, "${(spin * 100).toInt()}%")
+            Text("Keep turning up to alert everyone", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center)
+            Text("Stop or turn back to cancel", fontSize = 10.sp, color = Color.White.copy(alpha = 0.85f), textAlign = TextAlign.Center)
         }
     }
 }

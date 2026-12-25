@@ -150,15 +150,18 @@ struct RunView: View {
     @FocusState private var focused: Bool
     /// When the crown last moved, for going back to the run pages.
     @State private var moved = Date()
-    /// When Need help came on screen: turning up past it counts once it's been there `pause`.
-    @State private var landed: Date?
+    /// Turning up past Need help, after holding the crown still: the ring is filling.
+    @State private var spinning = false
     /// The slot on screen when the route guidance took over, to go back to.
     @State private var beforeGuide: Slot?
     @State private var locked = true
 
     /// Crown units past the top to send Need help (about 1½ turns; tune on a watch).
-    static let spin = 6.0
-    static let pause = 1.0
+    static let spin = 8.0
+    /// Need help's crown send (Dustin 2026-12-25: scrolling around must never send it): the crown
+    /// held still this long on Need help, then turned up steadily; turning back or stopping for `resetAfter` resets.
+    static let still = 3.0
+    static let resetAfter = 2.0
     /// Left on a message page this long, the stack goes back to the run pages.
     static let idle = 10.0
 
@@ -213,7 +216,7 @@ struct RunView: View {
                 // a message page left alone goes back to the run pages
                 switch at {
                 case .help, .message:
-                    if d.timeIntervalSince(moved) > Self.idle, messages.queued == nil, messages.armedAt == nil {
+                    if d.timeIntervalSince(moved) > (Self.isHelp(at) ? Self.idle * 2 : Self.idle), !spinning, messages.queued == nil, messages.armedAt == nil {
                         place(firstRun(slots), in: slots)
                     }
                 default: break
@@ -311,47 +314,73 @@ struct RunView: View {
         at = slots[i]
         crown = Double(i)
         moved = Date()
-        landed = Self.isHelp(at) ? Date() : nil
+        spinning = false
     }
 
-    /// How far the Need help ring has filled.
-    private var spinFill: Double { crown < -0.5 ? min(1, (-crown - 0.5) / Self.spin) : 0 }
+    /// How far the Need help ring has filled (shown as soon as it's started).
+    private var spinFill: Double { spinning ? max(0.001, min(1, -crown / Self.spin)) : 0 }
 
+    /// The crown has been still long enough on Need help that turning up starts the ring.
     private func helpReady(_ date: Date) -> Bool {
-        landed.map { date.timeIntervalSince($0) >= Self.pause } ?? false
+        Self.isHelp(at) && date.timeIntervalSince(moved) >= Self.still
     }
 
     @State private var drain: Task<Void, Never>?
 
+    private func resetSpin() {
+        drain?.cancel()
+        let was = spinning
+        spinning = false
+        if crown != 0 { withAnimation(.easeOut(duration: 0.3)) { crown = 0 } }
+        if was { WKInterfaceDevice.current().play(.directionDown) }
+    }
+
     private func turned(from was: Double, to c: Double, slots: [Slot]) {
-        moved = Date()
-        if c < -0.5 {
-            // keep turning up past Need help: only once it's been on screen a moment,
-            // so a fast spin to the top can't send it
-            guard Self.isHelp(at), helpReady(Date()) else {
-                crown = 0
+        let now = Date()
+        let stillFor = now.timeIntervalSince(moved)
+        moved = now
+        if spinning {
+            // turning back cancels; so does stopping (the drain below)
+            if c > was {
+                resetSpin()
                 return
             }
-            if spinFill >= 1 {
+            let before = Int(min(1, -was / Self.spin) * 5)
+            if -c >= Self.spin {
+                spinning = false
                 crown = 0
-                // once per gesture: pause on the page again before another can count
-                landed = nil
                 if case .help(let q) = at { messages.sendNow(q) }
                 return
             }
-            // let go early and the ring drains
+            // a tick at each fifth, so the wrist feels it building
+            if Int(-c / Self.spin * 5) > before { WKInterfaceDevice.current().play(.directionUp) }
             drain?.cancel()
             drain = Task { @MainActor in
-                try? await Task.sleep(for: .seconds(0.8))
+                try? await Task.sleep(for: .seconds(Self.resetAfter))
                 guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.3)) { crown = 0 }
+                resetSpin()
+            }
+            return
+        }
+        if c < 0 {
+            // past the top: only on Need help, only after holding still, never mid-scroll
+            guard Self.isHelp(at), stillFor >= Self.still, c < was else {
+                crown = 0
+                return
+            }
+            spinning = true
+            WKInterfaceDevice.current().play(.retry)
+            drain?.cancel()
+            drain = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(Self.resetAfter))
+                guard !Task.isCancelled else { return }
+                resetSpin()
             }
             return
         }
         let i = min(slots.count - 1, max(0, Int(c.rounded())))
         guard slots.indices.contains(i), slots[i] != at else { return }
         withAnimation(.easeOut(duration: 0.15)) { at = slots[i] }
-        landed = Self.isHelp(at) ? Date() : nil
         WKInterfaceDevice.current().play(.click)
     }
 

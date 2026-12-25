@@ -12,8 +12,9 @@ import WatchKit
 //   second press within 4 s sends. Anywhere else it drops a pin.
 // - Double tap (Series 9 and later, watchOS 11): the Send button's gesture.
 // - Unlocked: a big Send button (Need help: hold 3 s).
-// - Need help on any watch: pause on it ~1 s, then keep turning the crown
-//   up; the ring fills and it sends. A fast spin that overshoots can't.
+// - Need help on any watch: hold the crown still on it 3 s, then turn it
+//   up steadily; the screen turns red, says it's sending, and the ring fills.
+//   Turning back or stopping 2 s resets (Dustin 2026-12-25).
 
 /// What the Action button does right now, and the message waiting out its
 /// Undo. RunView says which page is showing; PinIntent asks this on each
@@ -191,9 +192,9 @@ struct HelpPage: View {
     @ObservedObject private var messages = RunMessages.shared
     let message: QuickMessage
     let locked: Bool
-    /// How far the "keep turning up" ring has filled, 0...1.
+    /// How far the "keep turning up" ring has filled, 0...1 (above 0 once it's started).
     let spin: Double
-    /// Paused here long enough that turning up now counts.
+    /// The crown held still long enough that turning up now starts it.
     let ready: Bool
     let now: Date
 
@@ -210,9 +211,6 @@ struct HelpPage: View {
             if let a = messages.armedAt, now.timeIntervalSince(a) <= RunMessages.confirmWithin {
                 ring(1, label: "Again", color: .red)
                 Text("◀ Press Action again").font(.caption2).foregroundStyle(.orange)
-            } else if spin > 0 {
-                ring(spin, label: "", color: .red)
-                Text("Keep turning up to send").font(.caption2).foregroundStyle(.cyan)
             } else if !locked, live.lastSaid?.urgent == true || live.pending.last?.urgent == true {
                 // sent: take it back for everyone at once (ends the alert on maps, tells who got it)
                 Button { messages.sendNow(RunMessages.cancelHelp) } label: {
@@ -224,13 +222,29 @@ struct HelpPage: View {
             } else {
                 Text(WatchKind.hasActionButton ? "◀ Action twice to send" : "")
                     .font(.caption2).foregroundStyle(.orange)
-                Text(ready ? "Keep turning up to send" : "Pause here, then keep turning up")
-                    .font(.caption2).foregroundStyle(.cyan)
+                Text(ready ? "Ready: turn the crown up steadily to send" : "Hold the crown still 3 s, then turn it up")
+                    .font(.caption2).foregroundStyle(ready ? .yellow : .cyan)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .padding(.horizontal, 6)
         .background(Color(red: 0.23, green: 0.04, blue: 0.04).ignoresSafeArea())
+        .overlay { if spin > 0 { sending } }
+    }
+
+    /// Turning up past Need help (Dustin 2026-12-25): unmistakable that it's about to alert everyone.
+    private var sending: some View {
+        ZStack {
+            Color.red.opacity(0.55 + 0.45 * spin).ignoresSafeArea()
+            VStack(spacing: 4) {
+                Text("SENDING NEED HELP").font(.headline.weight(.heavy)).foregroundStyle(.white)
+                ring(spin, label: "\(Int(spin * 100))%", color: .white)
+                Text("Keep turning up to alert everyone").font(.caption2.bold()).foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                Text("Stop or turn back to cancel").font(.caption2).foregroundStyle(.white.opacity(0.85))
+            }
+            .padding(.horizontal, 6)
+        }
     }
 
     private func ring(_ fill: Double, label: String, color: Color) -> some View {
