@@ -30,6 +30,7 @@ module Live.Feed
   , After (..)
   , Snapshot (..)
   , RiderRow (..)
+  , RunPin (..)
   , EscortRow (..)
   , Eta (..)
   , snapshot
@@ -156,6 +157,7 @@ data Session = Session
   , fills       :: Set Timestamp -- ^ the times of points a filler brought (dwp #149)
   , route       :: Maybe RouteNow -- ^ the latest guidance on the picked route (dwp #170; not logged)
   , strayed     :: Bool -- ^ gone off the route, and not back on it since (not logged)
+  , pins        :: Map Timestamp (Maybe Text) -- ^ the run's pins and their names (dwp #194; not logged: the app sends them all with each batch)
   }
   deriving stock (Eq, Show)
 
@@ -315,6 +317,7 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
           , fills = if filling then S.union base.fills (S.fromList (map (.t) added)) else base.fills
           , route = route'
           , strayed = stray
+          , pins = if filling then base.pins else M.union (M.fromList [(p.t, p.name) | p <- b.pins]) base.pins
           }
       route' = if filling then base.route else settle base.route b.route
       -- off once, until back on the route (near an edge isn't back), or no route
@@ -357,7 +360,7 @@ fresh rider replay b =
     { id = b.session, device = b.device, rider, spot = b.spot, started = b.started, last = Nothing, ended = Nothing
     , went = Nothing, replay, foil = Nothing, board = Nothing, emoji = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
     , escort = Nothing, points = M.empty, messages = M.empty, hints = M.empty, acked = M.empty, taken = M.empty, alive = Nothing, downwind = Nothing
-    , fills = S.empty, route = Nothing, strayed = False }
+    , fills = S.empty, route = Nothing, strayed = False, pins = M.empty }
 
 -- | The conditions true of the state, found on each tick: a downwind run
 -- that has gone on long enough at a spot for its went (until it has one;
@@ -383,7 +386,7 @@ markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
         , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board, emoji = s.emoji
         , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
         , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind
-        , fills = s.fills, route = s.route, strayed = s.strayed }
+        , fills = s.fills, route = s.route, strayed = s.strayed, pins = s.pins }
 
 -- | End the open sessions among these now, each with its ended edge,
 -- written behind like any change.
@@ -406,7 +409,7 @@ endedAt now s =
     , ended = Just now, went = s.went, replay = s.replay, foil = s.foil, board = s.board, emoji = s.emoji
     , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
     , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind
-    , fills = s.fills, route = s.route, strayed = s.strayed }
+    , fills = s.fills, route = s.route, strayed = s.strayed, pins = s.pins }
 
 -- | An admin ends a rider's open sessions now (escorts only, runs only, or
 -- both): off the live maps at once, and anything more from them refused,
@@ -488,16 +491,24 @@ data RiderRow = RiderRow
   , eta         :: Maybe Eta
   , alive       :: Maybe Alive -- ^ heard from since the last point: recording, GPS out
   , route       :: Maybe RouteNow -- ^ the picked route's guidance, while live (dwp #170)
+  , pins        :: [RunPin] -- ^ all of them, in every read (dwp #194)
   , points      :: [LivePoint]
   }
   deriving stock (Eq, Show)
+
+-- | A pin on the follow page: where the run was at its time.
+data RunPin = RunPin {t :: Timestamp, name :: Maybe Text, lat :: Latitude, lon :: Longitude}
+  deriving stock (Eq, Show)
+
+instance ToJSON RunPin where
+  toJSON p = object ["t" .= p.t, "name" .= p.name, "lat" .= p.lat, "lon" .= p.lon]
 
 instance ToJSON RiderRow where
   toJSON r = object
     [ "rider" .= r.rider, "session" .= r.session, "spot" .= r.spot, "started" .= r.started, "last" .= r.last
     , "ended" .= r.ended, "state" .= r.state, "replay" .= r.replay, "message" .= fmap messageJson r.message
     , "foil" .= r.foil, "board" .= r.board, "emoji" .= r.emoji, "destination" .= r.destination, "eta" .= r.eta, "alive" .= r.alive
-    , "route" .= r.route, "points" .= r.points ]
+    , "route" .= r.route, "pins" .= r.pins, "points" .= r.points ]
 
 messageJson :: Message -> Value
 messageJson m = object ["id" .= m.id, "t" .= m.t, "text" .= m.text, "urgent" .= m.urgent]
@@ -556,6 +567,7 @@ row after now s =
     , eta = if st == "live" then dest >>= etaOf s else Nothing
     , alive = if st == "live" then mfilter (\a -> Just a.t > s.last) s.alive else Nothing
     , route = if st == "live" then s.route else Nothing
+    , pins = runPins s
     , points = if full then thin pts else pts }
   where
     st = stateOf now s
@@ -563,6 +575,11 @@ row after now s =
     (pts, full) = case after of
       PointsAfter t -> ([a.point | a <- M.elems s.points, a.point.t > t], t == Timestamp 0)
       BatchesAfter n -> ([a.point | a <- M.elems s.points, n == 0 || a.batch > n], n == 0)
+
+-- | A session's pins, each where the run was at its time ('pointNear');
+-- one from before any point waits for one.
+runPins :: Session -> [RunPin]
+runPins s = [RunPin {t, name, lat = p.lat, lon = p.lon} | (t, name) <- M.toList s.pins, Just p <- [pointNear s t]]
 
 stateOf :: Timestamp -> Session -> Text
 stateOf now s
@@ -660,7 +677,7 @@ near sid after now feed = case (M.lookup sid feed.sessions, M.lookup sid feed.se
       RiderRow
         { rider = r.rider, session = r.session, spot = r.spot, started = r.started, last = r.last, ended = r.ended
         , state = r.state, replay = r.replay, message = r.message, foil = r.foil, board = r.board, emoji = r.emoji
-        , destination = r.destination, eta = r.eta, alive = r.alive, route = r.route, points = [p] }
+        , destination = r.destination, eta = r.eta, alive = r.alive, route = r.route, pins = r.pins, points = [p] }
     within a b = meters (a.lat, a.lon) (b.lat, b.lon) <= nearMeters
     lastOf = listToMaybe . reverse
 

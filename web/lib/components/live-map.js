@@ -317,8 +317,14 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   try { routesOn = localStorage.getItem('live-routes') === '1'; } catch {}
   let routes = [];
   const routesBtn = html`<button class="live-me">${routesOn ? 'Hide routes' : 'Show routes'}</button>`;
+  // Pins riders dropped (the watch's Action button) and escort messages
+  // their apps pinned (#194): on unless hidden; remembered in this browser.
+  let pinsOn = true;
+  try { pinsOn = localStorage.getItem('live-pins') !== '0'; } catch {}
+  const pinsBtn = html`<button class="live-me">${pinsOn ? 'Hide pins' : 'Show pins'}</button>`;
+  const pinMarkers = new Map(); // `${session}|${t}` -> marker
   const root = html`<div class="live-app">${mapEl}<div class="live-panel">
-    <div class="live-head"><b>Live</b>${status}${routesBtn}${arcsBtn}${meBtn}</div>${list}</div></div>`;
+    <div class="live-head"><b>Live</b>${status}${pinsBtn}${routesBtn}${arcsBtn}${meBtn}</div>${list}</div></div>`;
 
   const map = new mapboxgl.Map({
     container: mapEl,
@@ -472,7 +478,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null,
         message: r.message ?? null, state: r.state ?? (r.ended != null ? 'ended' : 'live'),
         foil: r.foil ?? null, emoji: r.emoji ?? null, own: { destination: r.destination ?? null, eta: r.eta ?? null }, alive: r.alive ?? null,
-        route: r.route ?? null });
+        route: r.route ?? null, pins: r.pins ?? [] });
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
       applyPick(r.rider, s);
@@ -565,6 +571,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       if (span.textContent !== label) span.textContent = label;
       escortCards.push(escortCard(s, last));
     }
+    drawPins();
     if (styled) map.getSource('trails')?.setData({ type: 'FeatureCollection', features });
     if (styled) map.getSource('arcs')?.setData({ type: 'FeatureCollection', features: arcs });
     if (styled && routesDrawn !== (routesOn ? routes : null)) {
@@ -589,6 +596,25 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       map.fitBounds(b, { padding: pad, maxZoom: 14, duration: 0 });
       fitted = true;
     }
+  }
+
+  // A 📍 where each pin was dropped, titled with who, when and what (an
+  // escort's message); kept while its rider is on the page.
+  function drawPins() {
+    const want = new Set();
+    if (pinsOn) for (const [rider, s] of state) for (const p of s.pins ?? []) {
+      const key = `${s.session}|${p.t}`;
+      want.add(key);
+      if (pinMarkers.has(key)) continue;
+      const who = names.get(rider) ?? rider;
+      const text = `${who} · ${clock(new Date(p.t * 1000))}\n${p.name ?? 'Pin'}`;
+      const el = html`<div class="live-pin" style="--c:${colorOf(rider)}">📍</div>`;
+      // A tap shows it (no hover on a phone), and doesn't reach the map's own click.
+      el.onclick = e => e.stopPropagation();
+      const popup = new mapboxgl.Popup({ closeButton: false, offset: 20, className: 'track-info' }).setText(text);
+      pinMarkers.set(key, new mapboxgl.Marker({ element: el, anchor: 'bottom' }).setLngLat([p.lon, p.lat]).setPopup(popup).addTo(map));
+    }
+    for (const [key, m] of pinMarkers) if (!want.has(key)) { m.remove(); pinMarkers.delete(key); }
   }
 
   function card(rider, s, st, color) {
@@ -662,6 +688,12 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     arcsOn = !arcsOn;
     try { localStorage.setItem('live-arcs', arcsOn ? '1' : '0'); } catch {}
     arcsBtn.textContent = arcsOn ? 'Hide destinations' : 'Show destinations';
+    draw();
+  };
+  pinsBtn.onclick = () => {
+    pinsOn = !pinsOn;
+    try { localStorage.setItem('live-pins', pinsOn ? '1' : '0'); } catch {}
+    pinsBtn.textContent = pinsOn ? 'Hide pins' : 'Show pins';
     draw();
   };
   const loadRoutes = () => fetchRoutes().then(r => { routes = r; draw(); });

@@ -56,6 +56,7 @@ pager: false
   .live-escort { font-size: 20px; line-height: 1; filter: drop-shadow(0 0 2px #000); }
   .live-escort span { position: absolute; left: 24px; top: 2px; white-space: nowrap; font: 600 12px/1.2 var(--sans-serif);
     color: #e2e8f0; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+  .live-pin { font-size: 18px; line-height: 1; cursor: pointer; filter: drop-shadow(0 0 2px #000) drop-shadow(0 0 1px var(--c)); }
   .live-section { margin: 10px 0 2px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; }
   .live-card.escort { cursor: pointer; }
   .live-replay { margin-top: 4px; font-size: 12px; font-weight: 600; color: #fbbf24; }

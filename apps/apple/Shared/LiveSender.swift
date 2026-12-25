@@ -158,7 +158,7 @@ final class LiveSender: ObservableObject {
                             emoji: MapEmoji.current(), near: ended ? nil : Nearby.shared.ask, alive: alive,
                             downwind: rec.header.downwind,
                             route: LiveRoute.field(picked: rec.header.destination?.route, now: Recorder.shared.route),
-                            acks: acks, got: got)
+                            acks: acks, got: got, pins: rec.pins)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }

@@ -121,6 +121,17 @@ final class WhosOutTests: XCTestCase {
         XCTAssertNil(try sent(LiveRoute.field(picked: "pailolo", now: nil))["route"])        // no guidance yet: left out
     }
 
+    func testPinsInTheBatch() throws {
+        func sent(_ pins: [Pin]) throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(
+                LiveBody(key: "k", session: "s", spot: nil, started: 0, points: [], ended: false, pins: pins))) as! [String: Any]
+        }
+        XCTAssertNil(try sent([])["pins"])  // none: left out
+        let pins = try sent([Pin(t: 5), Pin(t: 9, name: "📤 Sent: Heading in")])["pins"] as? [[String: Any]]
+        XCTAssertEqual(pins?.map { $0["t"] as? Double }, [5, 9])
+        XCTAssertEqual(pins?.last?["name"] as? String, "📤 Sent: Heading in")
+    }
+
     func testFinishedRunsAndEta() throws {
         let feed = """
         {"now": 5000, "riders": [

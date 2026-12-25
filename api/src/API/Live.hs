@@ -25,6 +25,7 @@ module API.Live
   , hintKinds
   , Alive (..)
   , RouteNow (..)
+  , LivePin (..)
   , Setting (..)
   , settle
   , Extras (..)
@@ -76,7 +77,7 @@ import           Data.Time.Format.ISO8601  (iso8601ParseM)
 import           Data.Time.LocalTime       (localTimeToUTC)
 import           Numeric                   (readHex)
 
-maxBody, maxPoints, maxMessages, maxText, maxName, maxIcon, maxFor :: Int
+maxBody, maxPoints, maxMessages, maxText, maxName, maxIcon, maxFor, maxPins :: Int
 maxBody = 256 * 1024
 maxPoints = 900
 maxMessages = 20
@@ -84,6 +85,7 @@ maxText = 40
 maxName = 100
 maxIcon = 16
 maxFor = 20
+maxPins = 200
 
 -- | Points are dropped after this; a batch's points must be newer.
 liveKeep :: NominalDiffTime
@@ -208,6 +210,11 @@ data RouteNow = RouteNow {id :: Text, name :: Text, state :: Text, side :: Maybe
 instance ToJSON RouteNow where
   toJSON r = object ["id" .= r.id, "name" .= r.name, "state" .= r.state, "side" .= r.side, "edge_m" .= r.edge]
 
+-- | A pin the rider dropped (the watch's Action button), or an escort's
+-- message the app pinned where the run was then (its @name@) (dwp #194).
+data LivePin = LivePin {t :: Timestamp, name :: Maybe Text}
+  deriving stock (Eq, Show)
+
 -- | What a batch says about a setting: nothing (the key isn't there),
 -- clear it (null), or set it.
 data Setting a = Unsaid | Cleared | SetTo a
@@ -240,6 +247,7 @@ data LiveBatch = LiveBatch
   , hints    :: [Hint] -- ^ an escort's guidance for its riders (dwp #164)
   , acks     :: [Text] -- ^ the hints the rider acknowledged (dwp #171)
   , got      :: [Text] -- ^ the hints the rider's device took to show (dwp #171 receipts)
+  , pins     :: [LivePin] -- ^ every pin of the run so far, sent again with each batch (dwp #194)
   , ended    :: Bool
   , near     :: Maybe Timestamp -- ^ the riders around me, points after this
   , alive    :: Maybe Alive -- ^ recording, but no new fix
@@ -288,13 +296,15 @@ parseLive now who o = do
   -- a rider's track never stops over them
   acks <- orRefuse "acks is a list of hint ids" (maybe (Just []) hintIds (field "acks" o))
   got <- orRefuse "got is a list of hint ids" (maybe (Just []) hintIds (field "got" o))
+  -- likewise a pin that can't be taken is left out, never the batch
+  pins <- orRefuse "pins is a list of {t, name}" (maybe (Just []) (fmap (take maxPins . mapMaybe (either (const Nothing) Just . pin now)) . asList) (field "pins" o))
   near <- traverse (\v -> Timestamp <$> number 0 (unstamp (later maxAhead now)) "near" (Just v)) (field "near" o)
   alive <- traverse (aliveOf now) (field "alive" o)
   downwind <- traverse (orRefuse "downwind is true or false" . asBool) (field "downwind" o)
   route <- routeOf o
   require (not (isJust escort && route /= Unsaid)) "an escort follows no route"
   require (not (isJust escort && isTrue (field "filler" o))) "an escort fills no one's run"
-  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, acks = nubOrd acks, got = nubOrd got, ended = isTrue (field "ended" o), near, alive, downwind, route, filler = isTrue (field "filler" o)}
+  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, acks = nubOrd acks, got = nubOrd got, pins, ended = isTrue (field "ended" o), near, alive, downwind, route, filler = isTrue (field "filler" o)}
   where
     -- Python's req.get("messages", []): a null is refused
     lookupRaw k = if has k o then Just (fromMaybe Null (field k o)) else Nothing
@@ -351,6 +361,19 @@ message now v = do
   pure QuickMessage {id = mid, t = Timestamp t, text = T.strip text, urgent = isTrue (field "urgent" m)}
   where
     control c = ord c < 32 || (ord c >= 0x7f && ord c < 0xa0)
+
+-- | A pin: its time (as a point's may be) and any name, on one line, cut
+-- to 'maxName'.
+pin :: Timestamp -> Value -> Check LivePin
+pin now v = do
+  p <- orRefuse "a pin is an object" (asObject v)
+  t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "pin t" (field "t" p)
+  name <- orRefuse "a pin's name is text" (traverse asText (field "name" p))
+  pure LivePin {t = Timestamp t, name = name >>= fit}
+  where
+    fit x = case T.take maxName (T.strip (T.map (\c -> if ord c < 32 then ' ' else c) x)) of
+      "" -> Nothing
+      f -> Just (T.stripEnd f)
 
 hint :: Timestamp -> Value -> Check Hint
 hint now v = do

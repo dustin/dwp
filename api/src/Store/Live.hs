@@ -96,6 +96,7 @@ sessionRow r =
     , fills = S.empty -- not logged: after a restart a filler's points count as the run's own
     , route = Nothing -- not logged: the app says it again with its next batch
     , strayed = False
+    , pins = M.empty -- not logged: the app sends them all with each batch
     }
   where
     -- an old row's icon column says "escort"

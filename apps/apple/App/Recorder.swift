@@ -342,6 +342,7 @@ final class Recorder: NSObject, ObservableObject {
         note { try journal?.pin(p) }
         lastPin = p.t
         WKInterfaceDevice.current().play(.click)
+        LiveSender.shared.nudge()  // followers see it on the live map now (dwp #194)
     }
 
     /// An escort's message received during the run, pinned where the run was

@@ -732,8 +732,11 @@ public struct LiveBody: Codable, Sendable {
     public var acks: [String]?
     /// Escort messages this device took to show (#171 receipts), until the server has them (nil: left out).
     public var got: [String]?
+    /// Every pin of the run so far, sent again with each batch so the live
+    /// map shows them (dwp #194); the server keeps no log of them (nil: none).
+    public var pins: [Pin]?
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, emoji, near, alive, downwind, filler, route, acks, got }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, emoji, near, alive, downwind, filler, route, acks, got, pins }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -755,13 +758,16 @@ public struct LiveBody: Codable, Sendable {
         if let r = route { try c.encode(r, forKey: .route) }
         try c.encodeIfPresent(acks, forKey: .acks)
         try c.encodeIfPresent(got, forKey: .got)
+        try c.encodeIfPresent(pins, forKey: .pins)
     }
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
                 messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
                 destination: Destination? = nil, emoji: String? = nil, near: Double? = nil, alive: LiveAlive? = nil,
-                downwind: Bool? = nil, filler: Bool? = nil, route: LiveRoute?? = nil, acks: [String] = [], got: [String] = []) {
+                downwind: Bool? = nil, filler: Bool? = nil, route: LiveRoute?? = nil, acks: [String] = [], got: [String] = [],
+                pins: [Pin] = []) {
         self.emoji = emoji
+        self.pins = pins.isEmpty ? nil : pins
         self.route = route
         self.acks = acks.isEmpty ? nil : acks
         self.got = got.isEmpty ? nil : got
