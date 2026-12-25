@@ -64,16 +64,12 @@ import pro.downwind.wear.feed.LiveTrails
 import pro.downwind.wear.feed.OutText
 import pro.downwind.wear.record.Recorder
 
-/** The live map's line about escort mode (#68): a button to start it, or what it's sharing and a Stop. */
+/** The live map's line about escort mode (#68): a button to start it, or what it's sharing and a Stop. Messages are a dialog (the panel's Messages); how the last one did is [SendBanner]. */
 @Composable
-fun EscortBar(trails: List<LiveTrails.Trail>, mine: pro.downwind.wear.feed.Escort? = null, here: OutRider.Pt? = null, now: Double = System.currentTimeMillis() / 1000.0) {
+fun EscortBar(trails: List<LiveTrails.Trail>) {
     val e by Escort.ui.collectAsState()
     val rec by Recorder.ui.collectAsState()
     var setup by remember { mutableStateOf(false) }
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("liveMap", Context.MODE_PRIVATE) }
-    // The rider strip and the message bar, or only the last message's line, so the map has room (Dustin 2026-12-24).
-    var tools by remember { mutableStateOf(prefs.getBoolean("escortTools", true)) }
     val info = e.info
     if (info != null) {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -90,12 +86,7 @@ fun EscortBar(trails: List<LiveTrails.Trail>, mine: pro.downwind.wear.feed.Escor
             TextButton(onClick = { setup = true }) { Text("Edit") }
             Button(onClick = { Escort.stop() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5322D))) { Text("Stop") }
         }
-        StackToggle("💬", "Messages", tools) {
-            tools = !tools
-            prefs.edit().putBoolean("escortTools", tools).apply()
-        }
-        if (tools) MessageBar(info.riders, e, mine)
-        else e.sent.firstOrNull()?.let { h -> LastSent(h, e, mine) }
+        e.placing?.let { Text("Tap the map to place ${it.text.lowercase()}", fontSize = 12.sp, color = Color(0xFFFFD60A)) }
     } else if (rec.phase != Recorder.Phase.RUNNING && rec.phase != Recorder.Phase.SAVING) {
         Text("$ESCORT_ICON Be an escort", fontSize = 13.sp, color = Color(0xFF0A84FF),
             modifier = Modifier.padding(top = 6.dp).clickable { setup = true })
@@ -106,20 +97,44 @@ fun EscortBar(trails: List<LiveTrails.Trail>, mine: pro.downwind.wear.feed.Escor
     }
 }
 
-/** A full-width bar that opens what's right below it (the escort's messages, the riders), so the panel is a stack (Dustin 2026-12-24). */
+/**
+ * How the escort's last message is doing, over the map (Dustin 2026-12-24: very obvious that it's being sent,
+ * delivered, acknowledged, and on screen for at least a few seconds). It stays until every rider has it (or
+ * acknowledged it, when it asks for that) and [LINGER] seconds more, or a minute at most (two for an acknowledgement).
+ * Mirrors SendBanner in apps/apple/Phone/Escort.swift.
+ */
 @Composable
-fun StackToggle(icon: String, title: String, open: Boolean, detail: String? = null, toggle: () -> Unit) {
+fun SendBanner(mine: pro.downwind.wear.feed.Escort?, now: Double) {
+    val e by Escort.ui.collectAsState()
+    val h = e.sent.firstOrNull() ?: return
+    val rs = Escort.receipts(h, mine)
+    val through = h.id in e.through
+    if (!bannerShowing(h, rs, through, System.currentTimeMillis() / 1000.0) && e.echo != h.id) return
+    val (mark, color) = receiptBadge(h, rs, through)
     Row(
-        Modifier.fillMaxWidth().padding(top = 6.dp).background(Color(0xFF2C2C2E), RoundedCornerShape(10.dp)).clickable(onClick = toggle)
-            .padding(horizontal = 12.dp, vertical = 11.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.fillMaxWidth().background(Color(0xE61C1C1E), RoundedCornerShape(12.dp))
+            .border(2.dp, if (e.echo == h.id) Color(0xFFFFD60A) else Color(h.tint.argb), RoundedCornerShape(12.dp)).padding(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top,
     ) {
-        Text(icon, fontSize = 15.sp)
-        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        if (detail != null) Text(detail, fontSize = 12.sp, color = Secondary, maxLines = 1)
-        Spacer(Modifier.weight(1f))
-        Text(if (open) "▴" else "▾", fontSize = 16.sp)
+        Text(h.symbol, fontSize = 20.sp)
+        Column(Modifier.weight(1f)) {
+            val to = h.to?.joinToString(", ") { r -> r.replaceFirstChar { it.uppercase() } } ?: "everyone"
+            Text("${h.title} → $to", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            ReceiptLine(h, rs, through)
+        }
+        Text(mark, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = color)
     }
+}
+
+private const val LINGER = 8.0
+
+private fun bannerShowing(h: EscortHint, rs: List<HintReceipt>, through: Boolean, now: Double): Boolean {
+    val giveUp = if (h.needsAck) 120.0 else 60.0
+    val target = if (h.needsAck) HintReceipt.State.ACKNOWLEDGED else HintReceipt.State.GOT
+    val done = through && rs.isNotEmpty() && rs.all { it.state == target || it.state == HintReceipt.State.ACKNOWLEDGED }
+    val last = rs.mapNotNull { it.after }.maxOrNull()
+    if (done && last != null) return now < h.t + last + LINGER
+    return now - h.t < giveUp
 }
 
 /** The riders an escort is with: how far and which way from it, and how fast; off course in orange (#170). */
@@ -239,46 +254,12 @@ private fun receiptBadge(h: EscortHint, rs: List<HintReceipt>, through: Boolean)
     return "✓" to Color.White
 }
 
-/** The last message sent: when, and how it's doing with each rider. */
-@Composable
-private fun LastSent(h: EscortHint, e: Escort.State, mine: pro.downwind.wear.feed.Escort?) {
-    val sentAt = e.through[h.id]
-    Column(Modifier.fillMaxWidth().background(if (e.echo == h.id) Color(0x59FFD60A) else Color.Transparent, RoundedCornerShape(6.dp)).padding(4.dp)) {
-        Text("Last: ${h.symbol} ${h.title} · " + (sentAt?.let { "sent ${OutText.age(System.currentTimeMillis() / 1000.0 - it)} ago" } ?: "sending…"),
-            fontSize = 11.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        ReceiptLine(h, Escort.receipts(h, mine), sentAt != null)
-    }
-}
-
-/** The escort's docked message bar (#171): who it's for, the four most sent, All messages, and how the last one went. */
-@Composable
-private fun MessageBar(riders: List<String>, e: Escort.State, mine: pro.downwind.wear.feed.Escort?) {
-    val saved by Escort.messages.collectAsState()
-    var all by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ToMenu(riders, e)
-            Spacer(Modifier.weight(1f))
-            e.placing?.let { Text("Tap the map to place ${it.text.lowercase()}", fontSize = 11.sp, color = Color(0xFFFFD60A), maxLines = 1) }
-        }
-        saved.let { Escort.top(4) }.chunked(2).forEach { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { m -> MessageChip(m, e.placing?.id == m.id, Modifier.weight(1f), mine) }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-        Text("All messages ⌃", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().background(Color(0xFF3A3A3C), RoundedCornerShape(10.dp)).clickable { all = true }.padding(vertical = 8.dp))
-        e.sent.firstOrNull()?.let { h -> LastSent(h, e, mine) }
-    }
-    if (all) MessagesDialog(riders, e, mine) { all = false }
-}
 
 private val HM = java.time.format.DateTimeFormatter.ofPattern("HH:mm").withZone(java.time.ZoneId.systemDefault())
 
 /** All the saved messages (send; long press to edit or delete), a new one, and the ones sent with who acknowledged them. */
 @Composable
-private fun MessagesDialog(riders: List<String>, e: Escort.State, mine: pro.downwind.wear.feed.Escort?, close: () -> Unit) {
+fun MessagesDialog(riders: List<String>, e: Escort.State, mine: pro.downwind.wear.feed.Escort?, close: () -> Unit) {
     val saved by Escort.messages.collectAsState()
     var editing by remember { mutableStateOf<EscortMessage?>(null) }
     var composing by remember { mutableStateOf(false) }

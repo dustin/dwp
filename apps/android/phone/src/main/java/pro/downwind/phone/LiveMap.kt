@@ -355,6 +355,12 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             MapLibreView(Modifier.fillMaxSize()) { m -> map = m }
+            // How the escort's last message is doing, over the map for a while (#171).
+            if (Escort.ui.collectAsState().value.on) {
+                Box(Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    SendBanner(escorts.firstOrNull { it.escort.session == Escort.session }?.escort, now)
+                }
+            }
             val m = map
             LaunchedEffect(m, routesOn, routes) {
                 val style = m?.style ?: return@LaunchedEffect
@@ -539,12 +545,12 @@ private fun Panel(
     toggleRoutes: () -> Unit,
     goTo: (Double, Double) -> Unit,
 ) {
-    // The rider cards can go, so the map has room (Dustin 2026-12-24); kept apart for when escorting, which has its own strip.
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("liveMap", android.content.Context.MODE_PRIVATE) }
-    val escorting = Escort.ui.collectAsState().value.on
-    val key = if (escorting) "escortList" else "list"
-    var listShown by remember(key) { mutableStateOf(prefs.getBoolean(key, !escorting)) }
+    // The riders and the escort's messages open as dialogs, one at a time, so the panel stays two lines (Dustin 2026-12-24).
+    val e by Escort.ui.collectAsState()
+    val escorting = e.on
+    var ridersOpen by remember { mutableStateOf(false) }
+    var messagesOpen by remember { mutableStateOf(false) }
+    val mine = escorts.firstOrNull { it.escort.session == Escort.session }
     Column(Modifier.fillMaxWidth().background(Color(0xFF111113)).padding(horizontal = 12.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Live", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -561,37 +567,49 @@ private fun Panel(
                 modifier = Modifier.clickable(onClick = toggleRoutes).padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
-        val mine = escorts.firstOrNull { it.escort.session == Escort.session }
-        EscortBar(trails, mine?.escort, mine?.points?.lastOrNull(), now)
-        StackToggle("👥", "Riders", listShown, if (trails.isEmpty()) "none live" else "${trails.size} live") {
-            listShown = !listShown
-            prefs.edit().putBoolean(key, listShown).apply()
-        }
-        if (listShown) LazyColumn(Modifier.heightIn(max = 300.dp).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        EscortBar(trails)
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (escorting) {
-                val info = Escort.ui.value.info
-                val with = trails.filter { t -> info?.riders.orEmpty().any { it.equals(t.rider, ignoreCase = true) } }
-                if (with.isNotEmpty()) item { RiderStrip(with, mine?.points?.lastOrNull(), now) }
+                androidx.compose.material3.Button(onClick = { messagesOpen = true }, modifier = Modifier.weight(1f)) { Text("💬 Messages") }
             }
-            if (trails.isEmpty()) {
-                item {
-                    Text(
-                        if (polledAt == null) "Updating…" else "Nobody's live right now. This fills in when someone starts a run with the Downwind Pro app.",
-                        fontSize = 13.sp, color = Secondary,
-                    )
-                }
-            }
-            items(trails, key = { "${it.rider}/${it.session}" }) { t -> // a replay can sit beside the same rider's real run
-                val st = t.stats(now) ?: return@items
-                RiderCard(t, st, me, heading, openRun, openRider, goTo)
-            }
-            // Not yourself: your own escort is the bar above.
-            val others = escorts.filterNot { it.escort.session == Escort.session }
-            if (others.isNotEmpty()) {
-                item { Text("ESCORTS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.padding(top = 4.dp)) }
-                items(others, key = { "escort/" + it.escort.session }) { e -> EscortCard(e, now, me, goTo) }
+            androidx.compose.material3.OutlinedButton(onClick = { ridersOpen = true }, modifier = Modifier.weight(1f)) {
+                Text(if (trails.isEmpty()) "👥 Riders" else "👥 Riders (${trails.size})")
             }
         }
+    }
+    if (messagesOpen) MessagesDialog(e.info?.riders ?: emptyList(), e, mine?.escort) { messagesOpen = false }
+    if (ridersOpen) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { ridersOpen = false },
+            title = { Text("Riders") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (escorting) {
+                        val with = trails.filter { t -> e.info?.riders.orEmpty().any { it.equals(t.rider, ignoreCase = true) } }
+                        if (with.isNotEmpty()) item { RiderStrip(with, mine?.points?.lastOrNull(), now) }
+                    }
+                    if (trails.isEmpty()) {
+                        item {
+                            Text(
+                                if (polledAt == null) "Updating…" else "Nobody's live right now. This fills in when someone starts a run with the Downwind Pro app.",
+                                fontSize = 13.sp, color = Secondary,
+                            )
+                        }
+                    }
+                    items(trails, key = { "${it.rider}/${it.session}" }) { t -> // a replay can sit beside the same rider's real run
+                        val st = t.stats(now) ?: return@items
+                        RiderCard(t, st, me, heading, openRun, openRider) { lat, lon -> ridersOpen = false; goTo(lat, lon) }
+                    }
+                    // Not yourself: your own escort is the panel's line.
+                    val others = escorts.filterNot { it.escort.session == Escort.session }
+                    if (others.isNotEmpty()) {
+                        item { Text("ESCORTS", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Secondary, modifier = Modifier.padding(top = 4.dp)) }
+                        items(others, key = { "escort/" + it.escort.session }) { x -> EscortCard(x, now, me) { lat, lon -> ridersOpen = false; goTo(lat, lon) } }
+                    }
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { ridersOpen = false }) { Text("Done") } },
+        )
     }
 }
 

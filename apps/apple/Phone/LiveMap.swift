@@ -128,6 +128,13 @@ struct LiveMapView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 panel(trails, watched: watched.count, now: now)
             }
+            // How the escort's last message is doing, over the map for a while (#171).
+            .overlay(alignment: .top) {
+                if escort.on {
+                    SendBanner(mine: out.trails.escorts[escort.session]?.escort, now: tl.date.timeIntervalSince1970) { messagesOpen = true }
+                        .padding(.horizontal, 12).padding(.top, 6)
+                }
+            }
         }
         .navigationTitle("Live")
         .navigationBarTitleDisplayMode(.inline)
@@ -194,13 +201,10 @@ struct LiveMapView: View {
         }
     }
 
-    @AppStorage("liveList") private var liveList = true
-    @AppStorage("escortLiveList") private var escortList = false
-
-    private var listShown: Bool { escort.on ? escortList : liveList }
-    private var listBinding: Binding<Bool> {
-        Binding(get: { listShown }, set: { v in if escort.on { escortList = v } else { liveList = v } })
-    }
+    /// The riders and the escort's messages open as sheets over the map,
+    /// one at a time, so the panel stays two lines (Dustin 2026-12-24).
+    @State private var ridersOpen = false
+    @State private var messagesOpen = false
 
     private func panel(_ trails: [LiveTrails.Trail], watched: Int, now: Double) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -218,48 +222,71 @@ struct LiveMapView: View {
                         frame()
                     }
                     .font(.caption)
-                } else if !trails.isEmpty && listShown {
-                    Text("Hold a rider to watch").font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            EscortBar(mine: escort.on ? out.trails.escorts[escort.session]?.escort : nil,
-                      with: trails.filter { t in (escort.info?.riders ?? []).contains { $0.lowercased() == t.rider.lowercased() } },
-                      here: out.trails.escorts[escort.session]?.points.last, now: now)
-            // The riders (and other escorts) under their own bar, so the map has
-            // room (Dustin 2026-12-24); kept apart for when escorting.
-            StackToggle(title: "Riders", systemImage: "person.2.fill", open: listBinding,
-                        detail: trails.isEmpty ? "none live" : "\(trails.count) live")
-            if listShown { ScrollView {
-                VStack(spacing: 6) {
-                    if escort.on {
-                        let with = trails.filter { t in (escort.info?.riders ?? []).contains { $0.lowercased() == t.rider.lowercased() } }
-                        if !with.isEmpty { RiderStrip(with: with, here: out.trails.escorts[escort.session]?.points.last, now: now) }
+            EscortBar()
+            HStack(spacing: 8) {
+                if escort.on {
+                    Button { messagesOpen = true } label: {
+                        Label("Messages", systemImage: "bubble.left.and.bubble.right.fill")
+                            .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 30)
                     }
-                    if trails.isEmpty {
-                        Text(out.polledAt == nil ? "Updating…"
-                             : "Nobody's live right now. This fills in when someone starts a run with the Downwind Pro app.")
-                            .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(trails) { t in
-                        if let st = t.stats(now: now) { card(t, st, watched: watching.contains(t.rider)) }
-                    }
-                    // Not yourself: your own escort is the bar above.
-                    let escorts = out.trails.escortsShown.filter { !(escort.on && $0.id == escort.session) }
-                    if !escorts.isEmpty {
-                        Text("ESCORTS").font(.caption2.bold()).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
-                        ForEach(escorts) { e in escortCard(e, now: now) }
-                    }
+                    .buttonStyle(.borderedProminent)
                 }
-            }
-            .frame(maxHeight: 260)
-            .fixedSize(horizontal: false, vertical: true)
+                Button { ridersOpen = true } label: {
+                    Label(trails.isEmpty ? "Riders" : "Riders (\(trails.count))", systemImage: "person.2.fill")
+                        .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 30)
+                }
+                .buttonStyle(.bordered)
             }
         }
         .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 8)
+        .padding(.vertical, 8)
         .background(.ultraThinMaterial)
+        .sheet(isPresented: $ridersOpen) {
+            NavigationStack { ridersList(trails, now: now) }
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        }
+        .sheet(isPresented: $messagesOpen) {
+            NavigationStack { MessagesView(riders: escort.info?.riders ?? [], mine: out.trails.escorts[escort.session]?.escort) }
+                .presentationDetents([.medium, .large])
+                .presentationBackgroundInteraction(.enabled(upThrough: .medium))
+        }
+    }
+
+    /// Who's out (and the other escorts), in a sheet: Riders on the panel.
+    private func ridersList(_ trails: [LiveTrails.Trail], now: Double) -> some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                if escort.on {
+                    let with = trails.filter { t in (escort.info?.riders ?? []).contains { $0.lowercased() == t.rider.lowercased() } }
+                    if !with.isEmpty { RiderStrip(with: with, here: out.trails.escorts[escort.session]?.points.last, now: now) }
+                }
+                if trails.isEmpty {
+                    Text(out.polledAt == nil ? "Updating…"
+                         : "Nobody's live right now. This fills in when someone starts a run with the Downwind Pro app.")
+                        .font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text("Hold a rider to watch").font(.caption2).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                ForEach(trails) { t in
+                    if let st = t.stats(now: now) { card(t, st, watched: watching.contains(t.rider)) }
+                }
+                // Not yourself: your own escort is the panel's line.
+                let escorts = out.trails.escortsShown.filter { !(escort.on && $0.id == escort.session) }
+                if !escorts.isEmpty {
+                    Text("ESCORTS").font(.caption2.bold()).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                    ForEach(escorts) { e in escortCard(e, now: now) }
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        .navigationTitle("Riders")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { ridersOpen = false } } }
     }
 
     private func card(_ t: LiveTrails.Trail, _ st: LiveTrails.Stats, watched: Bool) -> some View {

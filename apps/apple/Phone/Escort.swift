@@ -411,21 +411,12 @@ enum ReceiptBadge {
 }
 
 /// The live map's line about escort mode: a button to start it, or what
-/// it's sharing and a Stop.
+/// it's sharing and a Stop. Its messages are a sheet (MessagesView, the
+/// panel's Messages button) and how the last one did is SendBanner.
 struct EscortBar: View {
-    /// This escort's own row in the live feed: who acknowledged its messages.
-    var mine: LiveFeed.Escort? = nil
-    /// The riders it's with, and where it is (its own latest point), for the strip.
-    var with: [LiveTrails.Trail] = []
-    var here: OutRider.Pt? = nil
-    var now: Double = Date().timeIntervalSince1970
     @ObservedObject private var escort = EscortSender.shared
     @ObservedObject private var recorder = Recorder.shared
     @State private var setup = false
-    /// The message bar open under its own bar, or only the last message's
-    /// line, so the map has room (Dustin 2026-12-24: a stack of big bars,
-    /// each opening right below itself).
-    @AppStorage("escortTools") private var tools = true
 
     var body: some View {
         Group {
@@ -443,11 +434,8 @@ struct EscortBar: View {
                     Button("Stop", role: .destructive) { Task { await escort.stop() } }
                         .buttonStyle(.borderedProminent).tint(.red).font(.caption.bold())
                 }
-                StackToggle(title: "Messages", systemImage: "bubble.left.and.bubble.right.fill", open: $tools)
-                if tools {
-                    MessageBar(riders: info.riders, mine: mine)
-                } else if let h = escort.sent.first {
-                    LastSent(hint: h, mine: mine)
+                if let m = escort.placing {
+                    Text("Tap the map to place \(m.text.lowercased())").font(.caption).foregroundStyle(.yellow)
                 }
             } else if recorder.phase != .running && recorder.phase != .saving {
                 Button { setup = true } label: {
@@ -471,79 +459,54 @@ struct EscortBar: View {
     }
 }
 
-/// A full-width bar that opens what's right below it (the escort's
-/// messages, the riders), so the panel is a stack (Dustin 2026-12-24).
-struct StackToggle: View {
-    let title: String
-    let systemImage: String
-    @Binding var open: Bool
-    var detail: String? = nil
-
-    var body: some View {
-        Button { withAnimation(.snappy) { open.toggle() } } label: {
-            HStack(spacing: 8) {
-                Image(systemName: systemImage)
-                Text(title).font(.subheadline.bold())
-                if let d = detail { Text(d).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-                Spacer()
-                Image(systemName: "chevron.down").rotationEffect(.degrees(open ? 180 : 0))
-            }
-            .frame(maxWidth: .infinity, minHeight: 40)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.bordered)
-        .accessibilityLabel(open ? "Hide \(title.lowercased())" : "Show \(title.lowercased())")
-    }
-}
-
-/// The escort's docked message bar (#171, mockup "what it sees
-/// meanwhile"): who it's for, the four most sent, All messages, and how the
-/// last one went.
-struct MessageBar: View {
-    let riders: [String]
+/// How the escort's last message is doing, over the map (Dustin
+/// 2026-12-24: very obvious that it's being sent, delivered, acknowledged,
+/// and on screen for at least a few seconds): sending, ✓ sent, ✓✓ each
+/// rider has it, acknowledged. It stays until every rider has it (or
+/// acknowledged it, when it asks for that) and `linger` seconds more, or
+/// `giveUp` seconds at most; a tap opens the messages.
+struct SendBanner: View {
     var mine: LiveFeed.Escort?
+    let now: Double
+    var open: () -> Void = {}
     @ObservedObject private var escort = EscortSender.shared
-    @ObservedObject private var saved = EscortMessages.shared
-    @State private var all = false
+    static let linger = 8.0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                ToMenu(riders: riders)
-                Spacer()
-                if let m = escort.placing {
-                    Text("Tap the map to place \(m.text.lowercased())").font(.caption2).foregroundStyle(.yellow).lineLimit(1)
+        if let h = escort.sent.first {
+            let rs = escort.receipts(h, mine: mine)
+            let through = escort.through[h.id] != nil
+            if Self.showing(h, rs, through: through, now: now) || escort.echo == h.id {
+                let badge = ReceiptBadge.of(h, rs, through: through)
+                Button(action: open) {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(h.symbol).font(.title3)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(h.title) → \(h.to.map { $0.map(\.capitalized).joined(separator: ", ") } ?? "everyone")")
+                                .font(.subheadline.bold()).foregroundStyle(.primary).lineLimit(1)
+                            ReceiptLine(hint: h, receipts: rs, through: through)
+                        }
+                        Spacer(minLength: 0)
+                        Text(badge.0).font(.headline.weight(.heavy)).foregroundStyle(badge.1)
+                    }
+                    .padding(10)
+                    .background(RoundedRectangle(cornerRadius: 12).fill(.ultraThinMaterial))
+                    .overlay(RoundedRectangle(cornerRadius: 12).stroke(escort.echo == h.id ? Color.yellow : h.tint.color, lineWidth: 2))
                 }
+                .buttonStyle(.plain)
+                .transition(.move(edge: .top).combined(with: .opacity))
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
-                ForEach(saved.top(4)) { m in MessageChip(m: m, mine: mine) }
-            }
-            Button { all = true } label: {
-                Label("All messages", systemImage: "chevron.up").font(.caption.bold()).frame(maxWidth: .infinity, minHeight: 30)
-            }
-            .buttonStyle(.bordered)
-            if let h = escort.sent.first { LastSent(hint: h, mine: mine) }
         }
-        .sheet(isPresented: $all) { NavigationStack { MessagesView(riders: riders, mine: mine) } }
     }
-}
 
-/// The last message sent: when, and how it's doing with each rider.
-struct LastSent: View {
-    let hint: EscortHint
-    var mine: LiveFeed.Escort?
-    @ObservedObject private var escort = EscortSender.shared
-
-    var body: some View {
-        let h = hint
-        VStack(alignment: .leading, spacing: 1) {
-            Text("Last: \(h.symbol) \(h.title) · " + (escort.through[h.id].map { "sent \(OutText.age(Date().timeIntervalSince($0))) ago" } ?? "sending…"))
-                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            ReceiptLine(hint: h, receipts: escort.receipts(h, mine: mine), through: escort.through[h.id] != nil)
-        }
-        .padding(4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.yellow.opacity(escort.echo == h.id ? 0.35 : 0)))
-        .animation(.easeOut, value: escort.echo)
+    /// Showing at `now`: until it's done with every rider plus `linger`,
+    /// at most a minute (two for one asking for an acknowledgement).
+    static func showing(_ h: EscortHint, _ rs: [HintReceipt], through: Bool, now: Double) -> Bool {
+        let giveUp = h.needsAck ? 120.0 : 60.0
+        let target: HintReceipt.State = h.needsAck ? .acknowledged : .got
+        let done = through && !rs.isEmpty && rs.allSatisfy { $0.state == target || $0.state == .acknowledged }
+        if done, let last = rs.compactMap(\.after).max() { return now < h.t + last + linger }
+        return now - h.t < giveUp
     }
 }
 
