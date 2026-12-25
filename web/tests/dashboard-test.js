@@ -318,7 +318,11 @@ async function runTests() {
   await browser.close();
 
   if (errors.length > 0) {
-    console.error('\n❌ Tests failed with errors');
+    // Everything, including what the index page (still open) said after its
+    // own check, e.g. the Live now banner once someone is live.
+    console.error('\n❌ Tests failed with errors:');
+    errors.forEach(err => console.error('  -', err));
+    annotate(`${BASE_URL} (all pages)`, errors);
     process.exit(1);
   }
 
