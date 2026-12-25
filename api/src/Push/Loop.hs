@@ -5,7 +5,6 @@
 module Push.Loop
   ( Sender
   , pushTick
-  , holdTick
   , tellExports
   , pushLoop
   ) where
@@ -17,6 +16,7 @@ import           API.Units           (Timestamp, elapsed, timestamp)
 import           Control.Concurrent  (threadDelay)
 import           Control.Monad       (forever, when)
 import           Data.Foldable       (for_)
+import           Data.IORef          (atomicModifyIORef', newIORef)
 import qualified Data.Text           as T
 import           Effectful           (Eff, IOE, liftIO, (:>))
 import           Effectful.Exception (trySync)
@@ -57,14 +57,6 @@ pushTick send t = do
         _                     -> pure ()
       pure r
 
--- | Push is off (the kill switch): mark everything due handled, sending
--- nothing, so turning it back on doesn't send a backlog. How many.
-holdTick :: (Store :> es, IOE :> es) => Timestamp -> Eff es Int
-holdTick t = do
-  due <- pushDue t
-  for_ due \n -> markPushed n 0 t
-  pure (length due)
-
 -- | Tell each finished export's device, once: how many heard.
 tellExports :: (Store :> es, IOE :> es) => Sender es -> Eff es Int
 tellExports send = do
@@ -76,27 +68,32 @@ tellExports send = do
 -- | Forever: a tick, then sleep until poked or the next thing is due (at
 -- least two seconds apart, so a burst of pokes is one tick). A failed
 -- tick is logged and the next one goes on; a cancel (shutdown) stops it.
--- While @off@ says so (the kill switch), nothing is sent and what comes
--- due is marked handled ('holdTick').
+-- While @off@ says so (the kill switch), nothing is sent: what comes due
+-- waits, and goes once it's back on if it isn't old news by then ('late').
 pushLoop :: (Store :> es, Clock :> es, LogFX :> es, IOE :> es) => Sender es -> Waker -> IO Bool -> Eff es ()
-pushLoop send waker off = forever do
-  began <- liftIO getMonotonicTime
-  held <- liftIO off
-  if held
-    then trySync (timestamp <$> now >>= holdTick) >>= \case
-      Right k -> when (k > 0) $ logErrorL ["push is off: held ", tshow k, " notifications"]
-      Left e -> logErrorL ["push hold failed: ", tshow e]
-    else trySync (timestamp <$> now >>= pushTick send) >>= \case
-      Right done -> for_ done \(n, k) -> when (k > 0) $ logInfoL ["push ", n.kind, " ", T.take 8 n.session, " to ", tshow k, " devices"]
-      Left e -> logErrorL ["push tick failed: ", tshow e]
-  trySync (tellExports send) >>= \case
-    Right k -> when (k > 0) $ logInfoL ["push export done"]
-    Left e -> logErrorL ["export push failed: ", tshow e]
-  t <- timestamp <$> now
-  wait <- trySync (nextPushDue t) >>= \case
-    Right next -> pure (max 0 . elapsed t <$> next)
-    Left e -> Just tickEvery <$ logErrorL ["push next due failed: ", tshow e]
-  liftIO do
-    _ <- waitWoken waker wait
-    done <- getMonotonicTime
-    threadDelay (round (max 0 (began + 2 - done) * 1_000_000))
+pushLoop send waker off = do
+  wasOff <- liftIO (newIORef False)
+  forever do
+    began <- liftIO getMonotonicTime
+    held <- liftIO off
+    before <- liftIO (atomicModifyIORef' wasOff (held,))
+    when (held /= before) $
+      logErrorL [if held then "push is off: nothing is sent until push-off is removed" else "push is back on"]
+    wait <- if held then pure (Just tickEvery) else tick
+    liftIO do
+      _ <- waitWoken waker wait
+      done <- getMonotonicTime
+      threadDelay (round (max 0 (began + 2 - done) * 1_000_000))
+  where
+    -- send what's due; how long until the next thing is
+    tick = do
+      trySync (timestamp <$> now >>= pushTick send) >>= \case
+        Right done -> for_ done \(n, k) -> when (k > 0) $ logInfoL ["push ", n.kind, " ", T.take 8 n.session, " to ", tshow k, " devices"]
+        Left e -> logErrorL ["push tick failed: ", tshow e]
+      trySync (tellExports send) >>= \case
+        Right k -> when (k > 0) $ logInfoL ["push export done"]
+        Left e -> logErrorL ["export push failed: ", tshow e]
+      t <- timestamp <$> now
+      trySync (nextPushDue t) >>= \case
+        Right next -> pure (max 0 . elapsed t <$> next)
+        Left e -> Just tickEvery <$ logErrorL ["push next due failed: ", tshow e]
