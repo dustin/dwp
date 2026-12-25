@@ -35,6 +35,7 @@ import kotlin.math.sqrt
 //   {"k":"spot","spot":"kihei"}                            the spot, once known
 //   {"k":"dest","dest":{name, lat, lon}}                   where they're headed (no dest: none)
 //   {"k":"ev","ev":{t, e, d}}                              something the recorder saw (RecorderEvent)
+//   {"k":"pin","pin":{t, name}}                            the rider marked this moment (Pin)
 //   {"k":"end","t":1733170000.0}                           Stop (or auto stop)
 //
 // A crash can leave half a line at the end; reading skips any line it can't
@@ -110,6 +111,18 @@ data class RecorderEvent(
     val d: String? = null,
 )
 
+/**
+ * A moment the rider marked during the run: the stem button (dwp #193,
+ * like the Apple Watch's Action button), or a quick message sent (named
+ * "📤 Sent: …"). Mirrors DwpFeed's Pin.
+ */
+@Serializable
+data class Pin(
+    val t: Double,
+    /** What it was, when not a press. */
+    val name: String? = null,
+)
+
 /** What's known at Start. */
 @Serializable
 data class RunHeader(
@@ -150,6 +163,7 @@ private data class JournalLine(
     val t: Double? = null,
     val dest: Destination? = null,
     val ev: RecorderEvent? = null,
+    val pin: Pin? = null,
 )
 
 /** A run as read back from its journal. */
@@ -161,6 +175,8 @@ data class RunRecord(
     val ended: Double? = null,
     /** What the recorder saw along the way (RecorderEvent). */
     val events: List<RecorderEvent> = emptyList(),
+    /** Moments the rider marked (Pin), in order. */
+    val pins: List<Pin> = emptyList(),
 ) {
     val lastTime: Double
         get() = maxOf(fixes.lastOrNull()?.t ?: header.started, beats.lastOrNull()?.t ?: header.started)
@@ -204,6 +220,7 @@ data class RunRecord(
         s.append("xmlns:gpxtpx=\"http://www.garmin.com/xmlschemas/TrackPointExtension/v1\" ")
         s.append("xmlns:dwp=\"https://downwind.pro/xmlschemas/recorder/v1\">\n")
         s.append("<metadata><time>${time(header.started)}</time>${extensionsXml()}</metadata>\n")
+        s.append(pinsXml())
         s.append("<trk><name>${escape(name)}</name><type>${escape(header.activity ?: "sup")}</type><trkseg>\n")
         for (f in fixes) {
             if (!f.valid) continue
@@ -218,6 +235,22 @@ data class RunRecord(
         }
         s.append("</trkseg></trk>\n</gpx>\n")
         return s.toString().toByteArray()
+    }
+
+    /**
+     * Each pin as a GPX waypoint (type "pin") at the valid fix nearest its
+     * time, so any GPX tool shows it; db/recorder.py pins() reads them into
+     * run_pins. A pin with no fix at all has nowhere to go.
+     */
+    fun pinsXml(): String {
+        val valid = fixes.filter { it.valid }
+        val s = StringBuilder()
+        for (p in pins) {
+            val f = valid.minByOrNull { abs(it.t - p.t) } ?: continue
+            s.append("<wpt lat=\"${coord(f.lat)}\" lon=\"${coord(f.lon)}\"><time>${time(p.t)}</time>")
+            s.append("<name>${escape(p.name ?: "Marked " + local(p.t, pinFormat))}</name><type>pin</type></wpt>\n")
+        }
+        return s.toString()
     }
 
     /**
@@ -298,6 +331,7 @@ data class RunRecord(
     companion object {
         private val nameFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(FeedTime.hawaii)
         private val fileFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HHmm").withZone(FeedTime.hawaii)
+        private val pinFormat = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(FeedTime.hawaii)
         private val timeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
         fun read(bytes: ByteArray): RunRecord? {
@@ -305,6 +339,7 @@ data class RunRecord(
             val fixes = ArrayList<Fix>()
             val beats = ArrayList<Beat>()
             val events = ArrayList<RecorderEvent>()
+            val pins = ArrayList<Pin>()
             var spot: Spot? = null
             var dest: Destination? = null
             var destSet = false
@@ -317,6 +352,7 @@ data class RunRecord(
                     "f" -> l.f?.let { fixes += it }
                     "h" -> l.h?.let { beats += it }
                     "ev" -> l.ev?.let { events += it }
+                    "pin" -> l.pin?.let { pins += it }
                     "spot" -> spot = l.spot
                     "dest" -> { dest = l.dest; destSet = true }
                     "end" -> ended = l.t
@@ -326,7 +362,7 @@ data class RunRecord(
             var header = if (spot != null) r.header.copy(spot = spot) else r.header
             if (destSet) header = header.copy(destination = dest)
             return r.copy(header = header,
-                fixes = fixes, beats = beats, ended = ended, events = events)
+                fixes = fixes, beats = beats, ended = ended, events = events, pins = pins)
         }
 
         fun nearest(beats: List<Beat>, t: Double, within: Double): Beat? {
@@ -403,6 +439,12 @@ class Journal private constructor(val file: File, private val out: FileOutputStr
     /** Events go to storage at once: the next thing may be the app dying. */
     fun event(e: RecorderEvent) {
         write(JournalLine("ev", ev = e))
+        sync(force = true)
+    }
+
+    /** A pin goes to storage at once, like an event: it was pressed for. */
+    fun pin(p: Pin) {
+        write(JournalLine("pin", pin = p))
         sync(force = true)
     }
 
@@ -577,6 +619,8 @@ data class LiveBody(
     val acks: List<String>? = null,
     /** Escort messages this device took to show (#171 receipts), until the server has them; null: left out. */
     val got: List<String>? = null,
+    /** Every pin of the run so far (dwp #194), sent again with each batch; null: none. */
+    val pins: List<Pin>? = null,
     /** A test run (the emulator): its messages reach only the rider's own devices; null: a real run. */
     val test: Boolean? = null,
 )
@@ -585,14 +629,18 @@ object Live {
     /** dwp-api's cap per batch. */
     const val MAX_POINTS = 900
 
+    /** dwp-api's cap on pins per batch. */
+    const val MAX_PINS = 200
+
     private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX").withZone(FeedTime.hawaii)
 
     fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean, near: Double? = null,
              alive: LiveAlive? = null, route: RouteNow? = null, acks: List<String> = emptyList(), got: List<String> = emptyList(),
-             emoji: String? = null, messages: List<LiveMessage> = emptyList()) =
+             emoji: String? = null, messages: List<LiveMessage> = emptyList(), pins: List<Pin> = emptyList()) =
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
             messages = messages.ifEmpty { null }, foil = h.foil, board = h.board, destination = h.destination, emoji = MapEmoji.clean(emoji), near = near,
-            downwind = h.downwind, alive = alive, route = route(h.destination?.route, route), acks = acks.ifEmpty { null }, got = got.ifEmpty { null })
+            downwind = h.downwind, alive = alive, route = route(h.destination?.route, route), acks = acks.ifEmpty { null }, got = got.ifEmpty { null },
+            pins = pins.takeLast(MAX_PINS).ifEmpty { null })
 
     /**
      * What a batch says of the picked route (dwp #170), so the live map and

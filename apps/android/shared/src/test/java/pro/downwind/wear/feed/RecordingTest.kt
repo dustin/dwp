@@ -103,6 +103,45 @@ class RecordingTest {
     }
 
     @Test
+    fun pinsGoToTheJournalAndTheGpx() {
+        val f = File.createTempFile("run", ".jsonl")
+        try {
+            val j = Journal.create(f, header())
+            for (x in fixes(5)) j.append(x)
+            j.pin(Pin(t0 + 3.4))
+            j.pin(Pin(t0 + 60, "📤 Sent: Heading in")) // after the last fix: the last fix; a message sent
+            j.close()
+            val rec = RunRecord.read(f.readBytes())!!
+            assertEquals(listOf(Pin(t0 + 3.4), Pin(t0 + 60, "📤 Sent: Heading in")), rec.pins)
+            assertEquals(2, rec.trimmed().pins.size)
+            val text = String(rec.gpx())
+            val f3 = fixes(5)[3]
+            val f4 = fixes(5)[4]
+            assertTrue(text.contains("<wpt lat=\"${RunRecord.coord(f3.lat)}\" lon=\"${RunRecord.coord(f3.lon)}\">" +
+                "<time>2025-12-02T18:26:43.400Z</time><name>Marked 08:26:43</name>"))
+            assertTrue(text.contains("<wpt lat=\"${RunRecord.coord(f4.lat)}\" lon=\"${RunRecord.coord(f4.lon)}\">"))
+            assertEquals(2, Regex("<type>pin</type></wpt>").findAll(text).count())
+            assertTrue(text.contains("<name>📤 Sent: Heading in</name>"))
+            // Waypoints come before the track (GPX 1.1 order), and aren't points.
+            assertTrue(text.indexOf("<wpt") < text.indexOf("<trk>"))
+            assertEquals(5, Regex("<trkpt ").findAll(text).count())
+            // No fixes: nowhere to put a pin.
+            assertFalse(String(RunRecord(header(), pins = listOf(Pin(t0))).gpx()).contains("<wpt"))
+        } finally {
+            f.delete()
+        }
+    }
+
+    @Test
+    fun pinsInTheBatch() {
+        fun sent(pins: List<Pin>) = liveJson.encodeToString(LiveBody.serializer(), Live.body("K", header(), emptyList(), ended = false, pins = pins))
+        assertTrue(sent(emptyList()).contains("\"pins\":null"))
+        val body = sent(listOf(Pin(5.0), Pin(9.0, "📤 Sent: Heading in")))
+        assertTrue(body.contains("\"pins\":[{\"t\":5.0,\"name\":null},{\"t\":9.0,\"name\":\"📤 Sent: Heading in\"}]"))
+        assertEquals(Live.MAX_PINS, Live.body("K", header(), emptyList(), ended = false, pins = (1..250).map { Pin(it.toDouble()) }).pins!!.size)
+    }
+
+    @Test
     fun livePointsAfterTheServersLast() {
         val fx = fixes(20) + Fix(t0 + 19.5, Double.NaN, 0.0) // never sent
         val beats = listOf(Beat(t0, 300.0), Beat(t0 + 8, 130.0))

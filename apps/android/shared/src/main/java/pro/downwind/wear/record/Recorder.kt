@@ -66,6 +66,7 @@ import pro.downwind.wear.feed.Journal
 import pro.downwind.wear.feed.Live
 import pro.downwind.wear.feed.LiveAlive
 import pro.downwind.wear.feed.LivePoint
+import pro.downwind.wear.feed.Pin
 import pro.downwind.wear.feed.RecorderEvent
 import pro.downwind.wear.feed.RunHeader
 import pro.downwind.wear.feed.RunRecord
@@ -144,6 +145,9 @@ object Recorder {
         val landAsk: String? = null,
         /** The route the run picked up and where it is on it (#163): the Route field and the guidance screens. */
         val route: RouteNow? = null,
+        /** Pins dropped so far with the stem button (#193), and when the last was: the run screen says so for 3 s. */
+        val pins: Int = 0,
+        val lastPin: Double? = null,
     ) {
         val running: Boolean get() = phase == Phase.RUNNING || phase == Phase.SAVING
     }
@@ -203,6 +207,7 @@ object Recorder {
         private set
     private val beats = ArrayList<Beat>()
     private val events = ArrayList<RecorderEvent>()
+    private val pins = ArrayList<Pin>()
     /** When the 10 s tick last ran: a late one means the process was held up. */
     private var lastTick = 0.0
     private var stats = RunStats(0.0)
@@ -452,7 +457,7 @@ object Recorder {
                 return@launch
             }
             current = h.session
-            begin(h, emptyList(), emptyList(), emptyList())
+            begin(h, emptyList(), emptyList(), emptyList(), emptyList())
             log("start", deviceInfo())
             buzz(longArrayOf(0, 120, 80, 120))
             config.onChange()
@@ -461,7 +466,7 @@ object Recorder {
     }
 
     /** Fresh state for a run (new, or back from a crash with what the journal has). */
-    private fun begin(h: RunHeader, fx: List<Fix>, bt: List<Beat>, ev: List<RecorderEvent>) {
+    private fun begin(h: RunHeader, fx: List<Fix>, bt: List<Beat>, ev: List<RecorderEvent>, pn: List<Pin>) {
         header = h
         fixes.clear()
         fixes.addAll(fx)
@@ -469,6 +474,8 @@ object Recorder {
         beats.addAll(bt)
         events.clear()
         events.addAll(ev)
+        pins.clear()
+        pins.addAll(pn)
         stats = RunStats(h.started)
         for (f in fixes) stats.add(f)
         maxTold = fixes.lastOrNull()?.let { stats.max5(it.t) } ?: 0.0 // no taps for what was told before a restart
@@ -478,7 +485,8 @@ object Recorder {
         routeTracker = RouteTracker()
         pickedRoute = null
         fetchBeachLand()
-        state.value = State(phase = Phase.RUNNING, header = h, beats = beats.size, beatSum = beats.sumOf { it.bpm })
+        state.value = State(phase = Phase.RUNNING, header = h, beats = beats.size, beatSum = beats.sumOf { it.bpm },
+            pins = pins.count { it.name == null })
         publish(problem = null)
         wakeLock()
         listen()
@@ -511,7 +519,7 @@ object Recorder {
             return
         }
         journal = runCatching { Journal.reopen(f) }.getOrNull()
-        begin(rec.header, rec.fixes, rec.beats, rec.events)
+        begin(rec.header, rec.fixes, rec.beats, rec.events, rec.pins)
         val now = System.currentTimeMillis() / 1000.0
         val how = if (restarted) "Android restarted the recording service" else "the app was opened again"
         log("relaunched", "the app died; $how; last record ${(now - rec.lastAlive).toInt()} s before; ${batteryInfo()}")
@@ -576,6 +584,33 @@ object Recorder {
         }
     }
 
+    /**
+     * The stem button during a run (dwp #193, like the Apple Watch's Action
+     * button): mark this moment. It goes in the journal at once, the GPX as a
+     * waypoint, and to followers' live map with the next batch.
+     */
+    fun dropPin() {
+        scope.launch {
+            if (state.value.phase != Phase.RUNNING || header == null) return@launch
+            val p = Pin(System.currentTimeMillis() / 1000.0)
+            pins += p
+            note { journal?.pin(p) }
+            state.update { it.copy(pins = it.pins + 1, lastPin = p.t) }
+            buzz(longArrayOf(0, 30))
+            LiveSender.nudge()
+        }
+    }
+
+    /** A quick message sent from the run, pinned where the run was then, named for it; no buzz, the message has its own. */
+    fun pinMessage(name: String, t: Double) {
+        scope.launch {
+            if (state.value.phase != Phase.RUNNING || header == null) return@launch
+            val p = Pin(t, name)
+            pins += p
+            note { journal?.pin(p) }
+        }
+    }
+
     fun setLive(on: Boolean) {
         scope.launch {
             header = header?.copy(live = on)
@@ -585,7 +620,7 @@ object Recorder {
     }
 
     /** A live batch's makings: the header, the points after the server's last, and alive when there are none. */
-    data class LiveNow(val header: RunHeader, val points: List<LivePoint>, val alive: LiveAlive?)
+    data class LiveNow(val header: RunHeader, val points: List<LivePoint>, val alive: LiveAlive?, val pins: List<Pin> = emptyList())
 
     /**
      * The header and the live points after `after`, read on the recorder
@@ -596,7 +631,7 @@ object Recorder {
         header?.let { h ->
             val points = Live.points(fixes, beats, after, limit)
             val alive = if (points.isEmpty()) Live.alive(fixes, beats, h.started, System.currentTimeMillis() / 1000.0) else null
-            LiveNow(h, points, alive)
+            LiveNow(h, points, alive, ArrayList(pins))
         }
     }
 
@@ -908,7 +943,7 @@ object Recorder {
         journal = null
         current = null
         buzz(longArrayOf(0, 400))
-        val rec = RunRecord(h, ArrayList(fixes), ArrayList(beats), end, ArrayList(events)).trimmed()
+        val rec = RunRecord(h, ArrayList(fixes), ArrayList(beats), end, ArrayList(events), ArrayList(pins)).trimmed()
         val id = config.sink.accept(rec)
         if (id == null) state.update { it.copy(problem = "Couldn't save the run; it's kept and saved next time the app opens.") }
         state.update { it.copy(phase = Phase.DONE, doneId = id ?: h.session, ended = rec.ended, header = h) }

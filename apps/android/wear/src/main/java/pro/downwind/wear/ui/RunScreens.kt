@@ -454,6 +454,8 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
     val top = rec.problem ?: live.refused?.let { "Live off: $it" } ?: live.failing?.let { "Live: $it" }
         ?: if (f == null) "No GPS yet (${rec.updates} updates)" else if (now - f.t > 5) "GPS lost ${(now - f.t).toInt()}s" else null
     val said = if (top == null && at is StackPage.Run) RunMessages.status(null, live, now) else null
+    // a pin from the stem button (#193): said for 3 s, over anything else up there
+    val pinned = rec.lastPin?.takeIf { now - it < 3 }?.let { "📍 Pin ${rec.pins} dropped" }
 
     Box(
         Modifier.fillMaxSize().background(Color.Black)
@@ -544,9 +546,9 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
                 }
             }
         }
-        (top ?: said?.first)?.let {
+        (pinned ?: top ?: said?.first)?.let {
             Text(
-                it, fontSize = 10.sp, color = if (top != null) OldColor else said?.second ?: OldColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                it, fontSize = 10.sp, color = if (pinned != null) Color.White else if (top != null) OldColor else said?.second ?: OldColor, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp, start = 36.dp, end = 36.dp),
             )

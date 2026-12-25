@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import pro.downwind.wear.feed.QuickMessage
 import pro.downwind.wear.record.LiveSender
+import pro.downwind.wear.record.Recorder
 import java.util.Calendar
 
 // Quick messages you can send on the water (#202, ported from the Apple
@@ -99,7 +100,7 @@ object RunMessages {
         ctx = context.applicationContext
     }
 
-    /** A stem button during a run. false: nothing for it on this page (the button's usual job). */
+    /** A stem button during a run: a message page sends, any other page drops a pin (#193). */
     fun press(): Boolean {
         if (queuedState.value != null) {
             cancel() // a second press while it waits is Undo
@@ -122,7 +123,7 @@ object RunMessages {
                     }
                 }
             }
-            Showing.Other -> return false // pins from the stem button: #193
+            Showing.Other -> Recorder.dropPin() // a pin, like the Apple Watch's Action button (#193)
         }
         return true
     }

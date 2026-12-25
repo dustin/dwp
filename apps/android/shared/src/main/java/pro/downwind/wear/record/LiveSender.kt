@@ -63,6 +63,8 @@ object LiveSender {
     val ui: StateFlow<State> = state.asStateFlow()
 
     private var last = 0L
+    /** Pins the server has (dwp #194): a new one is worth a batch with no new points. */
+    private var pinsTold = 0
     private var limit = Live.MAX_POINTS
     private var session: String? = null
     private var fillSession: String? = null
@@ -81,6 +83,7 @@ object LiveSender {
         if (id != session) {
             session = id
             last = 0
+            pinsTold = 0
             limit = Live.MAX_POINTS
             state.value = State(pending = loadPending(id))
             lastSent = state.value.pending.lastOrNull()
@@ -148,6 +151,8 @@ object LiveSender {
         if (prior != null && prior.text == text && prior.urgent == q.urgent && t - prior.t < SAME_AGAIN_AFTER_S) return true
         val m = LiveMessage(UUID.randomUUID().toString(), t, text, q.urgent)
         lastSent = m
+        // pinned on the run where it was sent, as on the Apple Watch
+        Recorder.pinMessage("${if (q.urgent) "🆘" else "📤"} Sent: $text", t)
         state.update { it.copy(pending = it.pending + m, refused = null) } // a message is worth another try
         savePending()
         scope.launch { send(ended = false) }
@@ -185,7 +190,7 @@ object LiveSender {
                     if (!ended) return fill()
                     if (last == 0L) return true
                 }
-                val (h, points, liveAlive) = Recorder.live(last, limit) ?: return true
+                val (h, points, liveAlive, pins) = Recorder.live(last, limit) ?: return true
                 if (h.session != session || !h.live) return true
                 val more = points.size == limit
                 // No new fix for a while (GPS out): say we're still recording (#83).
@@ -193,10 +198,10 @@ object LiveSender {
                 val acks = Nearby.acks.take(20) // dwp-api's cap per batch
                 val got = Nearby.got.take(20)
                 val said = state.value.pending.take(20) // dwp-api's cap per batch
-                if (points.isEmpty() && said.isEmpty() && alive == null && acks.isEmpty() && got.isEmpty() && !ended) return true
+                if (points.isEmpty() && said.isEmpty() && alive == null && acks.isEmpty() && got.isEmpty() && pins.size == pinsTold && !ended) return true
                 val signer = Runs.get(ctx).signer() ?: return false // no key yet: later
                 val near = if (ended) null else Nearby.ask
-                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive, Recorder.ui.value.route, acks, got, RunPrefs.mapEmoji.value, said).let { if (TestMode.on) it.copy(test = true) else it })
+                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive, Recorder.ui.value.route, acks, got, RunPrefs.mapEmoji.value, said, pins).let { if (TestMode.on) it.copy(test = true) else it })
                     .toByteArray()
                 val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS)
                 if (r == null) {
@@ -217,6 +222,7 @@ object LiveSender {
                             }
                             savePending()
                         }
+                        pinsTold = pins.size
                         val got = reply?.last
                         last = maxOf(last, got?.toLong() ?: points.lastOrNull()?.t ?: last)
                         if (near != null) reply?.near?.let { Nearby.took(it) } ?: Nearby.missed()
