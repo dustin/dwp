@@ -10,6 +10,7 @@ import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Map.Strict as M
 import           Data.Maybe      (listToMaybe)
 import           Data.Text       (Text)
+import qualified Data.Text       as T
 import           Live.Feed
 import           Test.Hspec
 
@@ -193,13 +194,14 @@ spec = do
         map (map (.id) . (.hints)) (snapshot Nothing (PointsAfter (sec 0)) (later hintShown (sec 1005)) f').escorts
           `shouldBe` [["h2"]]
 
-  it "takes hints from an escort only, with a place for a hazard" do
+  it "takes hints from an escort only; one it can't take is left out, not the batch" do
     map (.kind) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "wider" False])
       `shouldBe` Right ["wider"]
     fmap (const ()) (parseLive (sec 1000) (Device "d-s1") (body False [hintJson "wider" False]))
       `shouldBe` Left (Refusal "only an escort sends hints")
-    fmap (const ()) (parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" False]))
-      `shouldBe` Left (Refusal "a hazard or a place to head for has lat and lon")
+    -- a hazard without its place is left out; the escort's batch still goes (dwp #204)
+    map (.kind) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" False, hintJson "wider" False])
+      `shouldBe` Right ["wider"]
     map (.lat) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" True])
       `shouldBe` Right [Just (Latitude 20.95)]
 
@@ -213,8 +215,12 @@ spec = do
     fmap (map (\h -> (h.kind, h.text, KM.lookup "color" h.extra)) . (.hints))
       (parseLive (sec 1000) (Device "d-e1") (body True [written [("text", "Take a breath"), ("color", "green")]]))
       `shouldBe` Right [("message", Just "Take a breath", Just "green")]
-    fmap (const ()) (parseLive (sec 1000) (Device "d-e1") (body True [written [("color", "green")]]))
-      `shouldBe` Left (Refusal "a message has its text")
+    map (.text) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [written [("color", "green")]])
+      `shouldBe` Right []
+    -- 40 characters as the phone shows them, more code points here: cut, not refused
+    map (.text) . (.hints) <$> parseLive (sec 1000) (Device "d-e1")
+        (body True [written [("text", T.replicate 38 "a" <> " \x1F44D\x1F3FD\nok")]])
+      `shouldBe` Right [Just (T.replicate 38 "a" <> " \x1F44D")]
     given (run [(Rider "boat", sec 1000, hinted [wider 1000]), (walter, sec 1010, acking ["h1"])]) \(f, _) ->
       map (map (.seen) . (.hints)) (snapshot Nothing (PointsAfter (sec 0)) (sec 1020) f).escorts
         `shouldBe` [[M.fromList [("walter", sec 1010)]]]

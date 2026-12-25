@@ -316,7 +316,7 @@ private fun ComposerDialog(start: EscortMessage?, editing: Boolean, done: (sent:
         title = { Text(if (editing) "Edit message" else "New message") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(text, { text = it.take(EscortMessage.MAX_TEXT) }, singleLine = true, placeholder = { Text("Stop, look around") },
+                OutlinedTextField(text, { text = EscortMessage.fit(it) }, singleLine = true, placeholder = { Text("Stop, look around") },
                     supportingText = { Text("Up to ${EscortMessage.MAX_TEXT} characters, so it fits the watch in big type.") })
                 EscortMessage.emojis.chunked(8).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

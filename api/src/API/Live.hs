@@ -279,8 +279,11 @@ parseLive now who o = do
   require (not (isJust escort && (not (null messages) || extras /= noExtras))) "an escort sends no messages, gear or destination"
   hs <- orRefuse ("hints is a list of at most " <> tshow maxMessages)
     (maybe (Just []) (asList >=> keep ((<= maxMessages) . length)) (field "hints" o))
-  hints <- traverse (hint now) hs
-  require (null hints || isJust escort) "only an escort sends hints"
+  require (null hs || isJust escort) "only an escort sends hints"
+  -- a hint that can't be taken is left out, never the batch: an escort's
+  -- app stops sharing on a refusal, and the boat would leave every map
+  -- (dwp #204)
+  let hints = mapMaybe (either (const Nothing) Just . hint now) hs
   -- receipts only: an id that isn't one, or past the cap, is left out, so
   -- a rider's track never stops over them
   acks <- orRefuse "acks is a list of hint ids" (maybe (Just []) hintIds (field "acks" o))
@@ -356,8 +359,7 @@ hint now v = do
   t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "hint t" (field "t" h)
   kind <- orRefuse ("a hint's kind is one of " <> T.intercalate ", " hintKinds)
     (maybe (Just "message") (asText >=> keep (`elem` hintKinds)) (field "kind" h))
-  text <- traverse (orRefuse ("a hint's text is 1 to " <> tshow maxHintText <> " characters on one line") . (asText >=> keep oneLine))
-    (field "text" h)
+  text <- (>>= fitText) <$> orRefuse "a hint's text is text" (traverse asText (field "text" h))
   require (kind /= "message" || isJust text) "a message has its text"
   require (BL.length (encode (extraOf h)) <= fromIntegral maxHintExtra) ("the rest of a hint is at most " <> tshow maxHintExtra <> " bytes")
   to <- orRefuse ("a hint's to is a list of at most " <> tshow maxFor <> " rider names")
@@ -366,10 +368,14 @@ hint now v = do
   lon <- traverse (\x -> number (-180) 180 "hint lon" (Just x)) (field "lon" h)
   require (isJust lat == isJust lon) "a hint has both lat and lon, or neither"
   require (kind `notElem` ["hazard", "here"] || isJust lat) "a hazard or a place to head for has lat and lon"
-  pure Hint {id = hid, t = Timestamp t, kind, text = T.strip <$> text, to = nubOrd to, lat = Latitude <$> lat, lon = Longitude <$> lon, extra = extraOf h, seen = M.empty, got = M.empty}
+  pure Hint {id = hid, t = Timestamp t, kind, text, to = nubOrd to, lat = Latitude <$> lat, lon = Longitude <$> lon, extra = extraOf h, seen = M.empty, got = M.empty}
   where
     extraOf = KM.filterWithKey (\k _ -> Key.toText k `notElem` hintKeys)
-    oneLine x = not (T.null (T.strip x)) && T.length (T.strip x) <= maxHintText && not (T.any (\c -> ord c < 32) x)
+    -- one line, cut to 'maxHintText' code points (the apps count what they
+    -- show, so an emoji can make it longer here); nothing left is none
+    fitText x = case T.take maxHintText (T.strip (T.map (\c -> if ord c < 32 then ' ' else c) x)) of
+      "" -> Nothing
+      f -> Just (T.stripEnd f)
 
 -- | A rider's acks or receipts: the hint ids in a list, at most
 -- 'maxMessages'; anything else in it is left out.

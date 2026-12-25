@@ -681,7 +681,7 @@ struct ComposerView: View {
         Form {
             Section {
                 TextField("Stop, look around", text: $text)
-                    .onChange(of: text) { _, t in if t.count > EscortMessage.maxText { text = String(t.prefix(EscortMessage.maxText)) } }
+                    .onChange(of: text) { _, t in let f = EscortMessage.fit(t); if f != t { text = f } }
             } footer: {
                 Text("Up to \(EscortMessage.maxText) characters, so it fits the watch in big type.")
             }

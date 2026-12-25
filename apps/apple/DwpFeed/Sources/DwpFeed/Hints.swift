@@ -287,6 +287,20 @@ public struct EscortMessage: Codable, Sendable, Equatable, Identifiable {
     /// At most this long, to fit a watch in big type (dwp-api's maxHintText).
     public static let maxText = 40
 
+    /// Text cut to what dwp-api takes: `maxText` code points, as it counts
+    /// them (an emoji with a skin tone is one character and two of them),
+    /// whole characters only (dwp #204).
+    public static func fit(_ s: String) -> String {
+        var out = ""
+        var n = 0
+        for ch in s {
+            n += ch.unicodeScalars.count
+            if n > maxText { break }
+            out.append(ch)
+        }
+        return out
+    }
+
     /// What a new escort starts with: the old six, and a few more.
     public static let starting: [EscortMessage] = [
         EscortMessage(id: "wider", text: "Go wider", emoji: "⬆️", color: .blue, kind: .wider),

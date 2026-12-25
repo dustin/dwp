@@ -224,6 +224,12 @@ data class EscortMessage(
         /** At most this long, to fit a watch in big type (dwp-api's maxHintText). */
         const val MAX_TEXT = 40
 
+        /** Text cut to what dwp-api takes: MAX_TEXT code points, as it counts them, never half of one (dwp #204). */
+        fun fit(s: String): String {
+            if (s.codePointCount(0, s.length) <= MAX_TEXT) return s
+            return s.substring(0, s.offsetByCodePoints(0, MAX_TEXT))
+        }
+
         /** What a new escort starts with: the old six, and a few more. */
         val starting = listOf(
             EscortMessage("wider", "Go wider", "⬆️", "blue", kind = "wider"),
