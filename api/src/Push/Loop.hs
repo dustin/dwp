@@ -5,6 +5,7 @@
 module Push.Loop
   ( Sender
   , pushTick
+  , holdTick
   , tellExports
   , pushLoop
   ) where
@@ -17,9 +18,14 @@ import           Control.Concurrent  (threadDelay)
 import           Control.Monad       (forever, when)
 import           Data.Foldable       (for_)
 import           Data.IORef          (atomicModifyIORef', newIORef)
+import           Data.Aeson          (Value (..))
+import qualified Data.Aeson.KeyMap   as KM
 import qualified Data.Text           as T
 import           Effectful           (Eff, IOE, liftIO, (:>))
 import           Effectful.Exception (trySync)
+import           API.Bus             (ApiMessage (..))
+import           FX.Bus              (Bus)
+import qualified FX.Bus              as Bus
 import           FX.Clock            (Clock, now)
 import           FX.Logging          (LogFX, logErrorL, logInfoL, tshow)
 import           FX.Store            (Store, dropDevice, fireArrival,
@@ -57,6 +63,16 @@ pushTick send t = do
         _                     -> pure ()
       pure r
 
+-- | Push is off (the kill switch): mark what's due handled and send
+-- nothing, so nothing piles up to go out later. The notices that would
+-- have gone to someone, as they'd have read.
+holdTick :: (Store :> es, IOE :> es) => Timestamp -> Eff es [Alert]
+holdTick t = do
+  due <- pushDue t
+  devices <- pushDevices
+  for_ due \n -> markPushed n 0 t
+  pure [alert n | n <- due, not n.skip, any (wants n) devices]
+
 -- | Tell each finished export's device, once: how many heard.
 tellExports :: (Store :> es, IOE :> es) => Sender es -> Eff es Int
 tellExports send = do
@@ -68,9 +84,10 @@ tellExports send = do
 -- | Forever: a tick, then sleep until poked or the next thing is due (at
 -- least two seconds apart, so a burst of pokes is one tick). A failed
 -- tick is logged and the next one goes on; a cancel (shutdown) stops it.
--- While @off@ says so (the kill switch), nothing is sent: what comes due
--- waits, and goes once it's back on if it isn't old news by then ('late').
-pushLoop :: (Store :> es, Clock :> es, LogFX :> es, IOE :> es) => Sender es -> Waker -> IO Bool -> Eff es ()
+-- While @off@ says so (the kill switch), nothing is sent: what comes due is
+-- marked handled ('holdTick') and listed for the bot to post, so it can be
+-- seen, and nothing piles up for when it's back on.
+pushLoop :: (Store :> es, Bus :> es, Clock :> es, LogFX :> es, IOE :> es) => Sender es -> Waker -> IO Bool -> Eff es ()
 pushLoop send waker off = do
   wasOff <- liftIO (newIORef False)
   forever do
@@ -79,12 +96,21 @@ pushLoop send waker off = do
     before <- liftIO (atomicModifyIORef' wasOff (held,))
     when (held /= before) $
       logErrorL [if held then "push is off: nothing is sent until push-off is removed" else "push is back on"]
-    wait <- if held then pure (Just tickEvery) else tick
+    wait <- if held then hold else tick
     liftIO do
       _ <- waitWoken waker wait
       done <- getMonotonicTime
       threadDelay (round (max 0 (began + 2 - done) * 1_000_000))
   where
+    -- eat what's due, and tell the bot what it was
+    hold = do
+      trySync (timestamp <$> now >>= holdTick) >>= \case
+        Right [] -> pure ()
+        Right eaten -> do
+          logErrorL ["push is off: held ", tshow (length eaten), " notifications"]
+          Bus.send \i -> HeldMsg i (map heldJson eaten)
+        Left e -> logErrorL ["push hold failed: ", tshow e]
+      pure (Just tickEvery)
     -- send what's due; how long until the next thing is
     tick = do
       trySync (timestamp <$> now >>= pushTick send) >>= \case
@@ -97,3 +123,7 @@ pushLoop send waker off = do
       trySync (nextPushDue t) >>= \case
         Right next -> pure (max 0 . elapsed t <$> next)
         Left e -> Just tickEvery <$ logErrorL ["push next due failed: ", tshow e]
+
+-- | What the bot posts of a held notification.
+heldJson :: Alert -> Value
+heldJson a = Object (KM.insert "title" (String a.title) (KM.insert "body" (String a.body) (KM.insert "urgent" (Bool a.urgent) a.data_)))

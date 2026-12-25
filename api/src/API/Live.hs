@@ -257,6 +257,10 @@ data LiveBatch = LiveBatch
     -- beside its watch: dwp #149): its points go into the session only
     -- where the session's own device has none for a while.
   , filler   :: Bool
+    -- | A test (dwp: the simulator, or the app's Test mode): its messages
+    -- alert only the rider's own devices, marked as a test, and the run
+    -- stays off everyone else's maps and the bot.
+  , test     :: Bool
   }
   deriving stock (Eq, Show)
 
@@ -304,7 +308,7 @@ parseLive now who o = do
   route <- routeOf o
   require (not (isJust escort && route /= Unsaid)) "an escort follows no route"
   require (not (isJust escort && isTrue (field "filler" o))) "an escort fills no one's run"
-  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, acks = nubOrd acks, got = nubOrd got, pins, ended = isTrue (field "ended" o), near, alive, downwind, route, filler = isTrue (field "filler" o)}
+  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, acks = nubOrd acks, got = nubOrd got, pins, ended = isTrue (field "ended" o), near, alive, downwind, route, filler = isTrue (field "filler" o), test = isTrue (field "test" o)}
   where
     -- Python's req.get("messages", []): a null is refused
     lookupRaw k = if has k o then Just (fromMaybe Null (field k o)) else Nothing

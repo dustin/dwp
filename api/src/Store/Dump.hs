@@ -33,25 +33,26 @@ import           Store.Db
 -- whether asking after a key marks the rows before it as synced.
 data Spec = Spec {select :: Text, key :: [Text], marks :: Bool}
 
--- | The tables, by the name the sync asks for.
+-- | The tables, by the name the sync asks for. Replays and test runs (the
+-- simulator, Test mode) stay out: neither is a run anyone rode.
 spec :: Text -> Maybe Spec
 spec = \case
   "live_sessions" -> Just (Spec
-    "SELECT s.*, coalesce(s.changed, s.last, s.started) AS changed_at FROM live_sessions s WHERE s.replay_of IS NULL"
+    "SELECT s.*, coalesce(s.changed, s.last, s.started) AS changed_at FROM live_sessions s WHERE s.replay_of IS NULL AND s.test IS NULL"
     ["changed_at", "id"] True)
   "live_points" -> Just (Spec
     "SELECT p.session, p.t, p.lat, p.lon, p.spd, p.hr, coalesce(p.got, p.t) AS got FROM live_points p\
-    \ JOIN live_sessions s ON s.id = p.session WHERE s.replay_of IS NULL"
+    \ JOIN live_sessions s ON s.id = p.session WHERE s.replay_of IS NULL AND s.test IS NULL"
     ["got", "session", "t"] True)
   "live_messages" -> Just (Spec
     "SELECT m.session, m.id, m.t, m.text, m.urgent, m.received, coalesce(m.stored, m.received) AS stored\
-    \ FROM live_messages m JOIN live_sessions s ON s.id = m.session WHERE s.replay_of IS NULL"
+    \ FROM live_messages m JOIN live_sessions s ON s.id = m.session WHERE s.replay_of IS NULL AND s.test IS NULL"
     ["stored", "session", "id"] True)
   "live_hints" -> Just (Spec
-    "SELECT h.* FROM live_hints h JOIN live_sessions s ON s.id = h.session WHERE s.replay_of IS NULL"
+    "SELECT h.* FROM live_hints h JOIN live_sessions s ON s.id = h.session WHERE s.replay_of IS NULL AND s.test IS NULL"
     ["stored", "session", "id"] True)
   "live_hint_receipts" -> Just (Spec
-    "SELECT r.* FROM live_hint_receipts r JOIN live_sessions s ON s.id = r.session WHERE s.replay_of IS NULL"
+    "SELECT r.* FROM live_hint_receipts r JOIN live_sessions s ON s.id = r.session WHERE s.replay_of IS NULL AND s.test IS NULL"
     ["stored", "session", "hint", "state"] True)
   "records" -> Just (Spec "SELECT * FROM records" ["received", "id"] True)
   "run_checks" -> Just (Spec "SELECT * FROM run_checks" ["id"] False)

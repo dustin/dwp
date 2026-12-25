@@ -111,6 +111,15 @@ spec = do
       live w secretA [-5] [("messages", toJSONList [msg "m6-00000000" (-8) "I'm OK" False, msg "m7-00000000" (-7) "I'm OK" False])]
       map (\(_, a) -> a.title) <$> sending w (later 3 now0) `shouldReturn` ["Walter: I'm OK"]
 
+    it "sends a test run's messages only to the rider's other devices, marked as a test" do
+      w <- newWorld
+      walter w secretA
+      walter w secretB
+      register w fan [("started", Bool True)]
+      register w secretB []
+      live w secretA [-60] [("test", Bool True), ("messages", toJSONList [object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .= ("Need help" :: Text), "urgent" .= True]])]
+      map (\(d, a) -> (d, a.title)) <$> sending w (later 1 now0) `shouldReturn` [(deviceFor secretB, "Test: Walter: Need help")]
+
   describe "crews" do
     it "tells the crew about each other's runs, never their own" do
       w <- newWorld

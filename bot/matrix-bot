@@ -1213,7 +1213,8 @@ class Bot:
         self.requests = app_people.Requests(os.path.join(self.args.state_dir, "link-requests.json"))
         self.api_lock = threading.RLock()  # the requests, between the API thread and the room's
         handlers = {"device": self.on_device,
-                    "live": lambda msg: self.starts.on(msg, lambda content: self.broadcast(content, "live"))}
+                    "live": lambda msg: self.starts.on(msg, lambda content: self.broadcast(content, "live")),
+                    "push-held": lambda msg: self.broadcast(live_runs.held(msg), "live")}
         self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
         self.api = api_link.ApiLink(host, port, self.args.state_dir, handlers, log=log)
         uploads = phone_uploads.Uploads(os.path.join(self.args.state_dir, "app-uploads.json"), self.api.command,

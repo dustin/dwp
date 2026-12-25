@@ -91,5 +91,22 @@ class StartsTest(unittest.TestCase):
         self.assertNotIn("A", live_runs.Starts(self.path).open)
 
 
+
+class HeldTest(unittest.TestCase):
+    def test_lists_what_push_off_kept(self):
+        m = live_runs.held({"held": [{"title": "Walter: Need help", "body": "09:01 at Maliko.", "urgent": True},
+                                     {"title": "Jeff started a run", "body": "Tap to follow live.", "urgent": False}]})
+        self.assertEqual(m["body"], "🔇 Push is off: 2 notifications not sent.\n"
+                                    "• 🆘 Walter: Need help: 09:01 at Maliko.\n• Jeff started a run: Tap to follow live.")
+
+    def test_skips_test_runs(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = []
+            starts = live_runs.Starts(os.path.join(d, "s.json"))
+            starts.on({"event": "message", "session": "s1", "test": True,
+                       "message": {"rider": "dustin", "text": "Need help", "urgent": True, "t": 1, "received": 1, "test": True}},
+                      out.append, now=2)
+            self.assertEqual(out, [])
+
 if __name__ == "__main__":
     unittest.main()

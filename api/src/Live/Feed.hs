@@ -165,6 +165,7 @@ data Session = Session
   , route       :: Maybe RouteNow -- ^ the latest guidance on the picked route (dwp #170; not logged)
   , strayed     :: Bool -- ^ gone off the route, and not back on it since (not logged)
   , pins        :: Map Timestamp (Maybe Text) -- ^ the run's pins and their names (dwp #194; not logged: the app sends them all with each batch)
+  , test        :: Bool -- ^ a test run: only the rider's own devices hear of it, and only a page asking for the rider by name shows it
   }
   deriving stock (Eq, Show)
 
@@ -330,6 +331,8 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
           , route = route'
           , strayed = stray
           , pins = if filling then base.pins else M.union (M.fromList [(p.t, p.name) | p <- b.pins]) base.pins
+            -- once a test, always: a later batch can't make it news
+          , test = base.test || (b.test && not filling)
           }
       route' = if filling then base.route else settle base.route b.route
       -- off once, until back on the route (near an edge isn't back), or no route
@@ -372,7 +375,7 @@ fresh rider replay b =
     { id = b.session, device = b.device, rider, spot = b.spot, started = b.started, last = Nothing, ended = Nothing
     , went = Nothing, replay, foil = Nothing, board = Nothing, emoji = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
     , escort = Nothing, points = M.empty, messages = M.empty, hints = M.empty, acked = M.empty, taken = M.empty, alive = Nothing, downwind = Nothing
-    , fills = S.empty, route = Nothing, strayed = False, pins = M.empty }
+    , fills = S.empty, route = Nothing, strayed = False, pins = M.empty, test = b.test }
 
 -- | The conditions true of the state, found on each tick: a downwind run
 -- that has gone on long enough at a spot for its went (until it has one;
@@ -383,7 +386,7 @@ due now feed = (wents <> quiets, feed {quiet = S.union feed.quiet (S.fromList (m
   where
     runs = filter (isNothing . (.escort)) (M.elems feed.sessions)
     wents =
-      [ Edge WentDue s.id False | s <- runs, isNothing s.went, isNothing s.replay, isJust s.spot, s.downwind /= Just False
+      [ Edge WentDue s.id False | s <- runs, isNothing s.went, isNothing s.replay, not s.test, isJust s.spot, s.downwind /= Just False
       , elapsed s.started (fromMaybe (Timestamp 0) s.last) >= wentAfter ]
     quiets =
       [ Edge WentQuiet s.id False | s <- runs, isNothing s.ended, Just l <- [heard s]
@@ -398,7 +401,7 @@ markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
         , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board, emoji = s.emoji
         , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
         , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind
-        , fills = s.fills, route = s.route, strayed = s.strayed, pins = s.pins }
+        , fills = s.fills, route = s.route, strayed = s.strayed, pins = s.pins, test = s.test }
 
 -- | End the open sessions among these now, each with its ended edge,
 -- written behind like any change.
@@ -421,7 +424,7 @@ endedAt now s =
     , ended = Just now, went = s.went, replay = s.replay, foil = s.foil, board = s.board, emoji = s.emoji
     , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
     , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind
-    , fills = s.fills, route = s.route, strayed = s.strayed, pins = s.pins }
+    , fills = s.fills, route = s.route, strayed = s.strayed, pins = s.pins, test = s.test }
 
 -- | An admin ends a rider's open sessions now (escorts only, runs only, or
 -- both): off the live maps at once, and anything more from them refused,
@@ -504,6 +507,7 @@ data RiderRow = RiderRow
   , alive       :: Maybe Alive -- ^ heard from since the last point: recording, GPS out
   , route       :: Maybe RouteNow -- ^ the picked route's guidance, while live (dwp #170)
   , pins        :: [RunPin] -- ^ all of them, in every read (dwp #194)
+  , test        :: Bool -- ^ a test run, shown only to a page that asks for the rider by name
   , points      :: [LivePoint]
   }
   deriving stock (Eq, Show)
@@ -520,7 +524,7 @@ instance ToJSON RiderRow where
     [ "rider" .= r.rider, "session" .= r.session, "spot" .= r.spot, "started" .= r.started, "last" .= r.last
     , "ended" .= r.ended, "state" .= r.state, "replay" .= r.replay, "message" .= fmap messageJson r.message
     , "foil" .= r.foil, "board" .= r.board, "emoji" .= r.emoji, "destination" .= r.destination, "eta" .= r.eta, "alive" .= r.alive
-    , "route" .= r.route, "pins" .= r.pins, "points" .= r.points ]
+    , "route" .= r.route, "pins" .= r.pins, "test" .= r.test, "points" .= r.points ]
 
 messageJson :: Message -> Value
 messageJson m = object ["id" .= m.id, "t" .= m.t, "text" .= m.text, "urgent" .= m.urgent]
@@ -567,6 +571,8 @@ snapshot wanted after now feed =
     pick out (s : rest)
       | Just r <- listToMaybe out, r.rider == s.rider = pick out rest
       | not (shown s) || maybe False (s.rider `notElem`) wanted = pick out rest
+      -- a test run only for a page that asks for its rider by name
+      | s.test && maybe True (s.rider `notElem`) wanted = pick out rest
       | otherwise = pick (row after now s : out) rest
     shown s =
       max (fromMaybe (Timestamp 0) (heard s)) (fromMaybe (Timestamp 0) s.ended) >= later (negate finishShown) now
@@ -581,6 +587,7 @@ row after now s =
     , alive = if st == "live" then mfilter (\a -> Just a.t > s.last) s.alive else Nothing
     , route = if st == "live" then s.route else Nothing
     , pins = runPins s
+    , test = s.test
     , points = if full then thin pts else pts }
   where
     st = stateOf now s
@@ -690,7 +697,7 @@ near sid after now feed = case (M.lookup sid feed.sessions, M.lookup sid feed.se
       RiderRow
         { rider = r.rider, session = r.session, spot = r.spot, started = r.started, last = r.last, ended = r.ended
         , state = r.state, replay = r.replay, message = r.message, foil = r.foil, board = r.board, emoji = r.emoji
-        , destination = r.destination, eta = r.eta, alive = r.alive, route = r.route, pins = r.pins, points = [p] }
+        , destination = r.destination, eta = r.eta, alive = r.alive, route = r.route, pins = r.pins, test = r.test, points = [p] }
     within a b = meters (a.lat, a.lon) (b.lat, b.lon) <= nearMeters
     lastOf = listToMaybe . reverse
 
@@ -702,10 +709,10 @@ instance ToJSON LiveFacts where
     Nothing -> object ["event" .= f.event, "session" .= f.session]
     Just s -> object $
       [ "event" .= f.event, "session" .= s.id, "rider" .= s.rider, "spot" .= s.spot, "started" .= s.started
-      , "last" .= s.last, "ended" .= s.ended, "km" .= f.km, "replay" .= s.replay, "route" .= s.route ]
+      , "last" .= s.last, "ended" .= s.ended, "km" .= f.km, "replay" .= s.replay, "route" .= s.route, "test" .= s.test ]
         <> [ "message" .= object
                ([ "rider" .= s.rider, "session" .= s.id, "spot" .= s.spot, "id" .= m.id, "t" .= m.t, "text" .= m.text
-                , "urgent" .= m.urgent, "received" .= m.received, "replay" .= s.replay ]
+                , "urgent" .= m.urgent, "received" .= m.received, "replay" .= s.replay, "test" .= s.test ]
                   <> position s m.t)
            | Just m <- [f.message] ]
 

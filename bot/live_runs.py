@@ -56,6 +56,8 @@ class Starts:
             self.save()
 
     def _say(self, fact, broadcast, now):
+        if fact.get("test") or (fact.get("message") or {}).get("test"):
+            return False  # a test run (simulator, Test mode): only the rider's own devices hear of it
         if fact.get("event") == "message":
             m = fact["message"]
             if m["received"] <= self.msg_since:
@@ -169,3 +171,14 @@ def said(m):
     return {"msgtype": "m.text" if m.get("urgent") else "m.notice", "body": f"{text} Map: {url}",
             "format": "org.matrix.custom.html",
             "formatted_body": f"{escape(text)} <a href=\"{escape(url)}\">Map</a>"}
+
+
+def held(msg):
+    """Notifications push-off kept from going out (dwp-api push-held): what
+    each would have said, so nothing is lost unseen."""
+    items = msg.get("held") or []
+    lines = [f"{'🆘 ' if h.get('urgent') else ''}{h.get('title', '')}: {h.get('body', '')}" for h in items]
+    head = f"🔇 Push is off: {len(items)} notification{'s' if len(items) != 1 else ''} not sent."
+    body = "\n".join([head] + [f"• {line}" for line in lines])
+    html = escape(head) + "<ul>" + "".join(f"<li>{escape(line)}</li>" for line in lines) + "</ul>"
+    return {"msgtype": "m.notice", "body": body, "format": "org.matrix.custom.html", "formatted_body": html}

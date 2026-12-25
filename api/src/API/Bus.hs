@@ -57,6 +57,7 @@ data ApiMessage
   | SplitMsg MsgId SplitRequest -- ^ a rider splits a run in two or joins it back up (dwp #148)
   | GearMsg MsgId GearRequest -- ^ a rider adds, renames or retires gear, or says what it's for (dwp #107)
   | Result MsgId (Maybe Value) (Check Value) -- ^ the command's id, as it sent it
+  | HeldMsg MsgId [Value] -- ^ notifications push-off kept from going out, each {title, body, kind, rider, urgent}
 
 -- | The topic's last level.
 apiKind :: ApiMessage -> Text
@@ -72,6 +73,7 @@ apiKind = \case
   SplitMsg {} -> "split"
   GearMsg {} -> "gear"
   Result {} -> "result"
+  HeldMsg {} -> "push-held"
 
 changeMessage :: Change -> MsgId -> ApiMessage
 changeMessage = flip Changed
@@ -92,6 +94,7 @@ instance ToJSON ApiMessage where
     GearMsg i g -> object ["id" .= i, "gear" .= g]
     Result i re (Left (Refusal why)) -> object ["id" .= i, "re" .= re, "ok" .= False, "why" .= why]
     Result i re (Right v) -> object ["id" .= i, "re" .= re, "ok" .= True, "value" .= v]
+    HeldMsg i held -> object ["id" .= i, "held" .= held]
 
 -- | bot → dwp-api: the topic's last level and the body, read as the
 -- Python server read it (each command checks its own fields).

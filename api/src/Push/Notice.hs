@@ -153,6 +153,10 @@ data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired ::
 -- add.
 wants :: Notice -> PushDevice -> Bool
 wants n d
+  -- a test run's messages go to the rider's other devices only; the rest of it to no one
+  | Just s <- tested n.about = case n.about of
+      Said {} -> d.own == Just s.rider && d.device /= s.device
+      _       -> False
   | d.own == Just rider || d.device == whose = False
   | Said _ m after <- n.about, d.help && (m.urgent || after) = True
   | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks
@@ -185,6 +189,18 @@ says about fs = case about of
   Heading {}  -> Ignore
   Arriving {} -> Ignore
 
+-- | The test run a notice is about, if it is one.
+tested :: About -> Maybe Session
+tested = \case
+  Started s -> pick s
+  Ended s _ -> pick s
+  Said s _ _ -> pick s
+  Heading s -> pick s
+  Arriving s _ _ _ -> pick s
+  Plan _ -> Nothing
+  where
+    pick s = if s.test then Just s else Nothing
+
 -- | Whose news it is: the rider, and the device that said it.
 subject :: About -> (Rider, Device)
 subject = \case
@@ -216,7 +232,7 @@ alert n = case n.about of
   Ended s began -> plain s (endTitle s) (if isJust s.ended then how s began else "No signal for 15 min (" <> how s began <> ").")
   Said s m after ->
     (base s [("text", String m.text), ("urgent", Bool m.urgent)])
-      { title = who s <> ": " <> m.text
+      { title = (if s.test then "Test: " else "") <> who s <> ": " <> m.text
       , body = hhmm m.t <> where_ s <> "." <> said s m after <> " Tap for the map."
       , urgent = m.urgent }
   Heading s ->
@@ -232,7 +248,7 @@ alert n = case n.about of
     base s extra = Alert {title = "", body = "", data_ = common s <> KM.fromList extra, urgent = False}
     common s = KM.fromList
       [ ("kind", String (noticeKind n.about)), ("rider", String (riderText s.rider)), ("session", String s.id)
-      , ("replay", Bool (isJust s.replay)), ("url", String (follow <> "?riders=" <> riderText s.rider)) ]
+      , ("replay", Bool (isJust s.replay)), ("test", Bool s.test), ("url", String (follow <> "?riders=" <> riderText s.rider)) ]
     endTitle s
       | isJust s.ended = who s <> " finished a run" <> where_ s
       | otherwise = who s <> "'s run" <> where_ s <> " went quiet"
