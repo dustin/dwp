@@ -248,22 +248,35 @@ struct EscortSetupView: View {
     @AppStorage("escortLabel") private var label = ""
     @AppStorage("escortIcon") private var icon = EscortIcon.icon
     @State private var with = Set<String>()
+    @FocusState private var naming: Bool
 
     var body: some View {
         let riders = out.trails.shown.filter { !$0.finished && !$0.isReplay }.map(\.rider)
         Form {
-            Section {
+            // The name in a section of its own, apart from the icon grid's
+            // taps (Dustin 2026-12-24: couldn't type a name).
+            Section("Name") {
                 TextField("Name, e.g. Walter's boat", text: $label)
                     .textInputAutocapitalization(.words)
+                    .submitLabel(.done)
+                    .focused($naming)
+                    .contentShape(Rectangle())
+                    .onTapGesture { naming = true }
+            }
+            Section {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 8) {
                     ForEach(EscortIcon.choices, id: \.self) { i in
-                        Text(i).font(.title2).frame(width: 40, height: 40)
-                            .background(Circle().fill(i == icon ? Color.accentColor.opacity(0.35) : .clear))
-                            .onTapGesture { icon = i }
-                            .accessibilityAddTraits(i == icon ? .isSelected : [])
+                        Button { icon = i } label: {
+                            Text(i).font(.title2).frame(width: 40, height: 40)
+                                .background(Circle().fill(i == icon ? Color.accentColor.opacity(0.35) : .clear))
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityAddTraits(i == icon ? .isSelected : [])
                     }
                 }
                 .padding(.vertical, 4)
+            } header: {
+                Text("Icon")
             } footer: {
                 Text("Riders and followers see where you are on the live map and the radar until you stop, or for 4 hours.")
             }
