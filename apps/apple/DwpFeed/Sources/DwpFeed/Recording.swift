@@ -12,6 +12,7 @@ import Foundation
 //   {"k":"spot","spot":"kihei"}                            the spot, once known
 //   {"k":"dest","dest":{name, lat, lon}}                   where they're headed (no dest: none)
 //   {"k":"ev","ev":{t, e, d}}                              something the recorder saw (RecorderEvent)
+//   {"k":"pin","pin":{t}}                                  the rider marked this moment (Pin)
 //   {"k":"end","t":1733170000.0}                           Stop (or auto stop)
 //
 // A crash can leave half a line at the end; reading skips any line it can't
@@ -78,6 +79,18 @@ public struct RecorderEvent: Codable, Sendable, Equatable {
     }
 }
 
+/// A moment the rider marked as interesting (the Action button during a
+/// run): only the time is kept, and the GPX places it on the track at the
+/// fix nearest that time. Describing, moving or deleting it comes later,
+/// on the run (dwp #192); Wear OS is #193.
+public struct Pin: Codable, Sendable, Equatable {
+    public var t: Double
+
+    public init(t: Double) {
+        self.t = t
+    }
+}
+
 /// What's known at Start.
 public struct RunHeader: Codable, Sendable, Equatable {
     /// A UUID: the live session and the upload id.
@@ -120,6 +133,7 @@ struct JournalLine: Codable {
     var t: Double?
     var dest: Destination?
     var ev: RecorderEvent?
+    var pin: Pin?
 }
 
 /// Where a rider means to finish (dwp #62): a beach, by name and center.
@@ -155,6 +169,8 @@ public struct RunRecord: Sendable {
     public var beats: [Beat] = []
     /// What the recorder saw along the way (RecorderEvent).
     public var events: [RecorderEvent] = []
+    /// Moments the rider marked (Pin), in order.
+    public var pins: [Pin] = []
     /// When Stop was pressed; nil if the run never ended (crash, dead battery).
     public var ended: Double?
 
@@ -184,6 +200,7 @@ public struct RunRecord: Sendable {
             case "spot": rec?.header.spot = l.spot
             case "dest": rec?.header.destination = l.dest
             case "ev": if let e = l.ev { rec?.events.append(e) }
+            case "pin": if let p = l.pin { rec?.pins.append(p) }
             case "end": rec?.ended = l.t
             default: break
             }
@@ -235,7 +252,7 @@ public struct RunRecord: Sendable {
         xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1" \
         xmlns:dwp="https://downwind.pro/xmlschemas/recorder/v1">
         <metadata><time>\(Self.time(header.started))</time>\(extensionsXML())</metadata>
-        <trk><name>\(Self.escape(name))</name><type>\(Self.escape(header.activity ?? "sup"))</type><trkseg>
+        \(pinsXML())<trk><name>\(Self.escape(name))</name><type>\(Self.escape(header.activity ?? "sup"))</type><trkseg>
 
         """
         s.reserveCapacity(fixes.count * 220)
@@ -251,6 +268,20 @@ public struct RunRecord: Sendable {
         }
         s += "</trkseg></trk>\n</gpx>\n"
         return Data(s.utf8)
+    }
+
+    /// Each pin as a GPX waypoint (type "pin") at the valid fix nearest its
+    /// time, so any GPX tool shows it; db/recorder.py pins() reads them
+    /// into run_pins. A pin with no fix at all has nowhere to go.
+    func pinsXML() -> String {
+        let valid = fixes.filter(\.valid)
+        var s = ""
+        for p in pins {
+            guard let f = valid.min(by: { abs($0.t - p.t) < abs($1.t - p.t) }) else { continue }
+            s += "<wpt lat=\"\(Self.coord(f.lat))\" lon=\"\(Self.coord(f.lon))\"><time>\(Self.time(p.t))</time>"
+                + "<name>\(Self.escape("Marked " + Self.local(p.t, "HH:mm:ss")))</name><type>pin</type></wpt>\n"
+        }
+        return s
     }
 
     /// The metadata's extensions: what the run is (runXML) and what the
@@ -395,6 +426,11 @@ public final class Journal {
     public func append(_ b: Beat) throws { try write(JournalLine(k: "h", h: b)) }
     public func spot(_ s: Spot) throws { try write(JournalLine(k: "spot", spot: s)) }
     public func destination(_ d: Destination?) throws { try write(JournalLine(k: "dest", dest: d)) }
+    /// A pin goes to storage at once, like an event: it was pressed for.
+    public func pin(_ p: Pin) throws {
+        try write(JournalLine(k: "pin", pin: p))
+        sync(force: true)
+    }
     /// Events go to storage at once: the next thing may be the app dying.
     public func event(_ e: RecorderEvent) throws {
         try write(JournalLine(k: "ev", ev: e))

@@ -76,6 +76,21 @@ class Merge(unittest.TestCase):
         self.assertEqual(dict((q[0], q[2]) for q in pts)[30], 130)
         self.assertIn("heart rate added on 620 points", note)
 
+    def test_watch_pins_kept_when_the_phone_wins(self):
+        pin = (f'<wpt lat="20.9" lon="-156.4"><time>{tm.iso(T0 + 30)}</time>'
+               f'<name>Marked</name><type>pin</type></wpt>')
+        w = tm.Track(gpx("watch/1", WATCH).replace(b"<trk>", pin.encode() + b"<trk>"))
+        p = tm.Track(gpx("phone", PHONE))
+        out, note = tm.merge([w, p], "phone")
+        root = ET.fromstring(out)
+        kids = [c.tag.split("}")[1] for c in root]
+        self.assertEqual(kids, ["metadata", "wpt", "trk"])
+        self.assertIn("1 pin from the other recording", note)
+        # the watch preferred: its own pin, not twice
+        out, note = tm.merge([w, p], "watch")
+        self.assertEqual(len(ET.fromstring(out).findall(f"{{{tm.GPX}}}wpt")), 1)
+        self.assertNotIn("pin", note)
+
     def test_gap_in_the_preferred_is_filled(self):
         holey = [q for q in WATCH if not 200 <= q[0] < 260]
         w = tm.Track(gpx("watch/1", holey, hr=True))

@@ -218,6 +218,7 @@ ORDER BY
     rh.source AS health_source,
     hh.hr_hist,
     rr.recorder,
+    rp.pins,
     -- Every kind of the run's gear as JSON {kind: name} (dwp #187), board,
     -- foil and tail too, for the apps' Equipment pages: a kind added to
     -- gear_kinds shows with no new column.
@@ -245,6 +246,14 @@ ORDER BY
     GROUP BY dwid
     HAVING bool_or(kind = 'gap')
   ) rr ON rr.dwid = dr.id
+  -- Pins the rider dropped (run_pins): JSON [{t, lat, lon, name}], t epoch
+  -- seconds, for the run page's map.
+  LEFT JOIN (
+    SELECT dwid, to_json(list({'t': epoch(ts), 'lat': lat, 'lon': lon, 'name': "name"} ORDER BY ts))::VARCHAR AS pins
+    FROM run_pins
+    WHERE dwid IN (SELECT id FROM dwlist WHERE rider = getvariable('rider'))
+    GROUP BY dwid
+  ) rp ON rp.dwid = dr.id
   -- Seconds at each heart rate, "bpm:seconds bpm:seconds ...", so the
   -- rider page can show time in zones for every run (hr-zones.js
   -- histZones) without each track. A reading holds until the next one, at

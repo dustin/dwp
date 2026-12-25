@@ -124,6 +124,35 @@ final class RecordingTests: XCTestCase {
         XCTAssertFalse(String(decoding: quiet.gpx(), as: UTF8.self).contains("dwp:recorder"))
     }
 
+    func testPinsGoToTheJournalAndTheGPX() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".jsonl")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let j = try Journal.create(at: url, header: header())
+        for f in fixes(5) { try j.append(f) }
+        try j.pin(Pin(t: t0 + 3.4))
+        try j.pin(Pin(t: t0 + 60)) // after the last fix: the last fix
+        j.close()
+
+        let rec = try XCTUnwrap(RunRecord.read(Data(contentsOf: url)))
+        XCTAssertEqual(rec.pins, [Pin(t: t0 + 3.4), Pin(t: t0 + 60)])
+        XCTAssertEqual(rec.trimmed().pins.count, 2)
+        let data = rec.gpx()
+        let text = try XCTUnwrap(String(data: data, encoding: .utf8))
+        let f3 = fixes(5)[3], f4 = fixes(5)[4]
+        XCTAssertTrue(text.contains("<wpt lat=\"\(RunRecord.coord(f3.lat))\" lon=\"\(RunRecord.coord(f3.lon))\">"
+            + "<time>2025-12-02T18:26:43.400Z</time>"))
+        XCTAssertTrue(text.contains("<wpt lat=\"\(RunRecord.coord(f4.lat))\" lon=\"\(RunRecord.coord(f4.lon))\">"))
+        XCTAssertEqual(text.components(separatedBy: "<type>pin</type></wpt>").count, 3)
+        // Waypoints come before the track (GPX 1.1 order), and aren't points.
+        XCTAssertLessThan(try XCTUnwrap(text.range(of: "<wpt"))?.lowerBound ?? text.endIndex,
+                          try XCTUnwrap(text.range(of: "<trk>")).lowerBound)
+        XCTAssertEqual(try XCTUnwrap(GPXSummary.read(data)).points, 5)
+        // No fixes: nowhere to put a pin.
+        var empty = RunRecord(header: header())
+        empty.pins = [Pin(t: t0)]
+        XCTAssertFalse(String(decoding: empty.gpx(), as: UTF8.self).contains("<wpt"))
+    }
+
     func testAliveOnlyWhenTheFixesStop() throws {
         var rec = RunRecord(header: header())
         rec.fixes = fixes(10)

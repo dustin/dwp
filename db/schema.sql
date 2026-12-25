@@ -325,6 +325,19 @@ CREATE TABLE run_recorder(
   beats INTEGER
 );
 
+-- Moments the rider marked as interesting during a run (the watch's
+-- Action button drops a timestamped pin): db/recorder.py pins() reads the
+-- GPX's <wpt> of type pin. ts is when it was pressed; lat/lon is the fix
+-- nearest that time; name is what the watch called it ("Marked 10:42:07").
+-- Replaced with the run on re-import.
+CREATE TABLE run_pins(
+  dwid UUID,
+  ts TIMESTAMP WITH TIME ZONE,
+  lat DOUBLE,
+  lon DOUBLE,
+  "name" VARCHAR
+);
+
 CREATE TABLE synth_points(
   dwid UUID,
   tsi DOUBLE,

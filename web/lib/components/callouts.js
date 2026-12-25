@@ -3,7 +3,7 @@ import * as fmt from './formatters.js';
 import {FOIL_THRESHOLD_KPH} from './color.js';
 
 // The marks on a run's map (top speed, furthest from land, min foiling
-// heart rate, the best km's ends, lifetime milestones), kept apart from
+// heart rate, the best km's ends, lifetime milestones, the rider's pins), kept apart from
 // map.js so code without a map (publish's db/app-json.mjs) can use them.
 //
 // foiling: false for a run that isn't a foil downwind (dwp #118, the
@@ -101,6 +101,20 @@ export function findCallouts(runMeta, data, fastestSegments = [], {foiling = tru
         text: `${km.toLocaleString()} km on foil lifetime${big ? '!' : ''}`,
       });
     }
+  }
+
+  // Pins the rider dropped during the run (the watch's Action button):
+  // runs.csv pins, JSON [{t, lat, lon, name}] from run_pins.
+  let pins = [];
+  try { pins = runMeta?.pins ? JSON.parse(runMeta.pins) : []; } catch { pins = []; }
+  for (const p of pins) {
+    if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+    callouts.push({
+      lat: p.lat,
+      lon: p.lon,
+      icon: '📍',
+      text: `Marked at ${fmt.time(new Date(p.t * 1000))}`,
+    });
   }
 
   // Lifetime hours on the water, every 100 h (lifetime_sec, from fetchRun).

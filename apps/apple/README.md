@@ -106,6 +106,13 @@ same tests, and the same journal lines.
   watch), defaulting to the last used there; Live on or off. Nothing
   records until Start. Wear OS asks for location, sensors and
   notifications on the first Start.
+- Pins: during a run, the Action button (Apple Watch Ultra, with the same
+  Settings → Action Button → Workout → Downwind Pro) drops a timestamped
+  pin (`App/PinIntent.swift`, donated as the button's next action once the
+  workout session runs). The journal keeps `{"k":"pin"}` lines; the GPX
+  has each as a `<wpt>` of type `pin` at the nearest fix, and the import
+  puts them in `run_pins`. A tap and "📍 Pin N dropped" say it took. Not
+  on Wear OS yet.
 - Recording keeps GPS at 1 Hz and heart rate going with the screen off,
   and every fix and sample is appended to the run's journal (JSON lines)
   and forced to storage every 5 s. Apple Watch: a HealthKit workout

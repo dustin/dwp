@@ -620,6 +620,10 @@ def import_sql(env):
     # kite: dwp #100), from the GPX's dwp:run block.
     gear = [g for g in (recorder.run_info(gpx)[1] if gpx else []) if g[0] not in ("foil", "board")]
     sql = temp_table("extra_gear", [("kind", "VARCHAR"), ("name", "VARCHAR")], gear) + "\n" + sql
+    # Pins the rider dropped (the watch's Action button), GPX waypoints of type pin.
+    pins = recorder.pins(gpx) if gpx else []
+    sql = temp_table("pin_rows", [("ts", "VARCHAR"), ("lat", "DOUBLE"), ("lon", "DOUBLE"),
+                                  ("name", "VARCHAR")], pins) + "\n" + sql
     return beach_edges_sql() + "\n" + course_edges_sql() + "\n" + sql
 
 

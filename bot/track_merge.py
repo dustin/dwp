@@ -178,10 +178,31 @@ def merge(tracks, prefer="watch"):
         parts.append(f"{len(ts)} points from the {o.kind or 'other recording'} ({ranges} UTC)")
     if hr_added:
         parts.append(f"heart rate added on {hr_added} points")
+    pins = add_pins(root, trk, others)
+    if pins:
+        parts.append(f"{pins} pin{'s' if pins > 1 else ''} from the other recording")
     note = "; ".join(parts)
     mark(root, pts[0][0], note)
     body = ET.tostring(root, encoding="unicode")
     return ('<?xml version="1.0" encoding="UTF-8"?>\n' + body + "\n").encode(), note
+
+
+def add_pins(root, trk, others):
+    """Copies the other recordings' pins (<wpt> with <type>pin</type>, the
+    watch's Action button) into root ahead of trk, leaving out any at a
+    time root already has. Returns how many were added."""
+    def t(w):
+        return (w.findtext(f"{{{GPX}}}time") or "").strip()
+    have = {t(w) for w in root.findall(f"{{{GPX}}}wpt")}
+    added = 0
+    for o in others:
+        for w in o.tree.getroot().findall(f"{{{GPX}}}wpt"):
+            if (w.findtext(f"{{{GPX}}}type") or "").strip() != "pin" or t(w) in have:
+                continue
+            have.add(t(w))
+            root.insert(list(root).index(trk), copy.deepcopy(w))
+            added += 1
+    return added
 
 
 def set_hr(el, hr):

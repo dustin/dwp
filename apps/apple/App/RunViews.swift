@@ -136,8 +136,10 @@ struct RunView: View {
             let guide = recorder.route.flatMap { r in r.screen(at: tl.date.timeIntervalSince1970).map { (r, $0) } }
             VStack(spacing: 2) {
                 // watchOS already shows the time and the Water Lock drop up top;
-                // this line is only for something wrong.
-                if let p = recorder.problem ?? live.refused.map({ "Live off: \($0)" })
+                // this line is only for something wrong, or a pin just dropped.
+                if let t = recorder.lastPin, tl.date.timeIntervalSince1970 - t < 3 {
+                    Text("📍 Pin \(recorder.pinCount) dropped").font(.caption2).foregroundStyle(.green).lineLimit(1)
+                } else if let p = recorder.problem ?? live.refused.map({ "Live off: \($0)" })
                     ?? live.failing.map({ "Live: \($0)" }) ?? gpsWarning(tl.date) {
                     Text(p).font(.caption2).foregroundStyle(.yellow).lineLimit(1)
                 }

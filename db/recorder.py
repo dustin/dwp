@@ -4,6 +4,12 @@
 (from, 'gap', None, to, heart rate samples in it). A GPX from anything
 else has none.
 
+Pins (the watch's Action button) are plain GPX waypoints of type "pin",
+ahead of the track, so any GPX tool shows them; pins() reads them for
+run_pins:
+
+    <wpt lat="20.7" lon="-156.4"><time>...</time><name>Marked 10:42:07</name><type>pin</type></wpt>
+
 The apps (dwp #100) also say what the run was in a dwp:run block beside
 it: run_info reads whether it was a downwinder and the gear of kinds
 other than foil and board (those come with the upload itself).
@@ -19,6 +25,7 @@ other than foil and board (those come with the upload itself).
 import xml.etree.ElementTree as ET
 
 NS = "https://downwind.pro/xmlschemas/recorder/v1"
+GPX = "http://www.topografix.com/GPX/1/1"
 
 
 def rows(path):
@@ -52,3 +59,20 @@ def run_activity(path):
         a = (el.get("activity") or "").strip().lower()
         return a or None
     return None
+
+
+def pins(path):
+    """[(ts, lat, lon, name)] of the GPX's pins: waypoints of type "pin"
+    with a time and a position, times as the GPX's ISO text."""
+    out = []
+    for el in ET.parse(path).getroot().iter(f"{{{GPX}}}wpt"):
+        if (el.findtext(f"{{{GPX}}}type") or "").strip() != "pin":
+            continue
+        ts = (el.findtext(f"{{{GPX}}}time") or "").strip()
+        try:
+            lat, lon = float(el.get("lat")), float(el.get("lon"))
+        except (TypeError, ValueError):
+            continue
+        if ts:
+            out.append((ts, lat, lon, (el.findtext(f"{{{GPX}}}name") or "").strip() or None))
+    return out

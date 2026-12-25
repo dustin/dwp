@@ -245,7 +245,10 @@ final class Recorder: NSObject, ObservableObject {
             builder = b
             s.startActivity(with: start)
             Task {
-                do { try await b.beginCollection(at: start) } catch {
+                do {
+                    try await b.beginCollection(at: start)
+                    await PinIntent.donate()  // the Action button drops a pin from here on
+                } catch {
                     self.problem = "Heart rate is off: \(error.localizedDescription)"
                     self.log("session-failed", "heart rate collection: \(error.localizedDescription)")
                 }
@@ -301,6 +304,26 @@ final class Recorder: NSObject, ObservableObject {
         tick()
         LiveSender.shared.begin()
         Pairing.shared.tellPhone()  // the phone leaves live and the upload to this run
+        Task { await PinIntent.donate() }
+    }
+
+    // MARK: - Pins
+
+    /// Pins dropped this run, for the run screen.
+    var pinCount: Int { record?.pins.count ?? 0 }
+    /// When the last pin was dropped, so the run screen can say it took.
+    @Published private(set) var lastPin: Double?
+
+    /// Marks this moment as interesting (the Action button, PinIntent): a
+    /// timestamped pin in the journal at once, placed on the track at the
+    /// fix nearest it when the GPX is made. A tap says it took.
+    func dropPin() {
+        guard phase == .running, record != nil else { return }
+        let p = Pin(t: Date().timeIntervalSince1970)
+        record?.pins.append(p)
+        note { try journal?.pin(p) }
+        lastPin = p.t
+        WKInterfaceDevice.current().play(.click)
     }
 
     /// At launch: a run whose app and session both died (reboot, dead

@@ -136,6 +136,10 @@ TABLES = [
     ("recorder", """
         select x.* from dwp.main.run_recorder x
         where x.dwid in (select id from dwp.main.dwlist where rider = {r}) order by x.dwid, x.ts"""),
+    # Pins they dropped on their runs (the watch's Action button).
+    ("pins", """
+        select x.* from dwp.main.run_pins x
+        where x.dwid in (select id from dwp.main.dwlist where rider = {r}) order by x.dwid, x.ts"""),
     # The timing lines of the beaches their runs start and end at (dwp
     # #138), without the shape (course-lines.geojson has it).
     ("course_lines", """
@@ -175,7 +179,7 @@ TABLES = [
 
 # The source table of each TABLES entry that a database may not have yet
 # (its migration not run): left out rather than failing the export.
-OPTIONAL = {"recorder": "run_recorder", "course_lines": "beach_lines",
+OPTIONAL = {"recorder": "run_recorder", "pins": "run_pins", "course_lines": "beach_lines",
             "app_uploads": "app_uploads", "room_imports": "matrix_imports", "edits": "app_edits",
             "live_sessions": "live_sessions", "live_points": "live_points", "live_messages": "live_messages",
             "upload_log": "app_upload_log", "export_requests": "app_exports", "push_settings": "push_devices",
@@ -544,6 +548,9 @@ the run it goes with (empty if none).</dd>
 <code>gap</code> is a stretch with no GPS from <code>ts</code> to <code>until_ts</code>, with
 <code>beats</code> heart rate readings in it; other kinds (restarts, GPS, battery, heat, ...) say in
 <code>detail</code> what happened.</dd>
+<dt>pins</dt><dd>Moments marked as interesting during a run (the watch's Action button): <code>ts</code>
+when it was pressed (UTC), <code>lat</code> and <code>lon</code> where the track was then, and the
+<code>name</code> the watch gave it.</dd>
 <dt>course_lines</dt><dd>The start and finish lines the runs are timed on, by beach; their shapes are in
 <code>course-lines.geojson</code>.</dd>
 <dt>app_uploads, room_imports</dt><dd>The GPX files the apps uploaded and the files sent to the chat
