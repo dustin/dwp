@@ -83,7 +83,7 @@ object LiveSender {
             last = 0
             limit = Live.MAX_POINTS
             state.value = State(pending = loadPending(id))
-            lastHelp = state.value.pending.lastOrNull { it.urgent }?.t
+            lastSent = state.value.pending.lastOrNull()
             Nearby.begin()
         }
         loop?.cancel()
@@ -123,11 +123,11 @@ object LiveSender {
         }
     }
 
-    /** Need help again this soon after the last one is the same call. */
-    private const val HELP_AGAIN_AFTER_S = 120.0
+    /** The same message again this soon after it is the same message. */
+    private const val SAME_AGAIN_AFTER_S = 120.0
 
-    /** When this run last sent Need help (epoch s). */
-    private var lastHelp: Double? = null
+    /** The last message this run sent. */
+    private var lastSent: LiveMessage? = null
 
     /**
      * Send a quick message from the run now, and with every batch until the
@@ -141,13 +141,13 @@ object LiveSender {
         val text = QuickMessage.clean(q.text)
         if (text.isEmpty()) return false
         val t = Math.round(System.currentTimeMillis() / 1000.0).toDouble()
-        // One call for help, however many times it's asked: a second spin or
-        // hold must not alert everyone again (2026-12-25: a loop sent Need help
-        // over and over). Any other message ends the call.
-        val prior = lastHelp
-        if (q.urgent && prior != null && t - prior < HELP_AGAIN_AFTER_S) return true
-        lastHelp = if (q.urgent) t else null
+        // The same message again this soon is the same message: a second spin
+        // or hold must not alert everyone again (2026-12-25: a loop sent Need
+        // help 30 times).
+        val prior = lastSent
+        if (prior != null && prior.text == text && prior.urgent == q.urgent && t - prior.t < SAME_AGAIN_AFTER_S) return true
         val m = LiveMessage(UUID.randomUUID().toString(), t, text, q.urgent)
+        lastSent = m
         state.update { it.copy(pending = it.pending + m, refused = null) } // a message is worth another try
         savePending()
         scope.launch { send(ended = false) }

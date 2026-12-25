@@ -47,6 +47,7 @@ module Live.Feed
   , finishShown
   , helpShown
   , messageShown
+  , sameWithin
   , wentAfter
   , nearMeters
   , trail
@@ -92,6 +93,12 @@ helpShown = 12 * 3600
 -- | A plain quick message shows this long; an urgent one stays.
 messageShown :: NominalDiffTime
 messageShown = 15 * 60
+
+-- | A message saying what the one before it said, this soon after it, is
+-- the same message again (not news): a call for help while it still
+-- stands, anything else while it still shows.
+sameWithin :: Message -> NominalDiffTime
+sameWithin m = if m.urgent then helpShown else messageShown
 
 -- | A recorded run at a spot this long counts as went.
 wentAfter :: NominalDiffTime
@@ -285,10 +292,11 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
       -- in the batch's order, the first of an id
       said = [Message m.id m.t m.text m.urgent now | m <- nubOrdOn (.id) b.messages, not (M.member m.id base.messages)]
       new = M.fromList [(m.id, m) | m <- said]
-      -- Need help while the latest message before it is Need help too is
-      -- the same call: kept, but no edge, so the bot posts it once
-      repeats = S.fromList [m.id | m <- said, m.urgent, maybe False (.urgent) (latestBefore m)]
-      latestBefore m = listToMaybe (sortOn (\x -> Down (x.t, x.received, x.id)) [x | x <- M.elems base.messages <> said, (x.t, x.received, x.id) < (m.t, m.received, m.id)])
+      -- a message saying what the run's message before it said (Need help
+      -- again, "I'm OK" again) is the same message: kept, but no edge, so the
+      -- bot posts it once
+      repeats = S.fromList [m.id | m <- said, maybe False (\x -> (x.text, x.urgent) == (m.text, m.urgent)) (latestBefore m)]
+      latestBefore m = listToMaybe (sortOn (\x -> Down (x.t, x.received, x.id)) [x | x <- M.elems base.messages <> said, (x.t, x.received, x.id) < (m.t, m.received, m.id), x.t >= later (negate (sameWithin m)) m.t])
       points = M.union base.points (M.fromList [(p.t, Arrived p n) | p <- added])
       ex = if filling then noExtras else b.extras
       newDest = case ex.destination of

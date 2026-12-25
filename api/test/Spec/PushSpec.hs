@@ -98,7 +98,7 @@ spec = do
             _ -> False
         _ -> expectationFailure "one alert"
 
-    it "alerts once for Need help sent again and again, and again after another message" do
+    it "alerts once for a message sent again and again, and again after another message" do
       w <- newWorld
       walter w secretA
       register w fan [("started", Bool False), ("ended", Bool False)]
@@ -108,6 +108,8 @@ spec = do
       map (\(_, a) -> a.title) <$> sending w (later 1 now0) `shouldReturn` ["Walter: Need help"]
       live w secretA [-20] [("messages", toJSONList [msg "m4-00000000" (-20) "I'm OK" False, msg "m5-00000000" (-10) "Need help" True])]
       map (\(_, a) -> a.title) <$> sending w (later 2 now0) `shouldReturn` ["Walter: I'm OK", "Walter: Need help"]
+      live w secretA [-5] [("messages", toJSONList [msg "m6-00000000" (-8) "I'm OK" False, msg "m7-00000000" (-7) "I'm OK" False])]
+      map (\(_, a) -> a.title) <$> sending w (later 3 now0) `shouldReturn` ["Walter: I'm OK"]
 
   describe "crews" do
     it "tells the crew about each other's runs, never their own" do

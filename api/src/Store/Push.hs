@@ -36,7 +36,7 @@ import           Data.Time            (Day, NominalDiffTime, addUTCTime,
 import           Data.Traversable     (for)
 import           Database.SQLite3     (SQLData)
 import           Live.Feed            (Eta (..), Message (..), Session (..),
-                                       active, etaOf, etaOver, helpShown)
+                                       active, etaOf, etaOver, sameWithin)
 import           Push.Notice
 import           Store.Crews          (memberRows)
 import           Store.Db
@@ -173,9 +173,10 @@ chainStart c s = go [s.id] s.started
 -- that floods (2026-12-25: one test sent Need help 30 times in a second,
 -- and each alerted everyone):
 --
--- * Need help while the rider's message before it (in any of their runs)
---   is Need help too is the same call: never sent again. After any other
---   message, a new Need help is a new call.
+-- * A message that says what the rider's message before it said (in any
+--   of their runs: Need help after Need help, "I'm OK" after "I'm OK") is
+--   the same message: never sent again. After a different message, it's
+--   news again.
 -- * A rider's messages reach anyone at most 'saidCap' times in
 --   'saidWindow'; the rest are skipped. A call for help has its own, higher
 --   cap ('helpCap'), so a rider's chatter never holds one back.
@@ -194,7 +195,7 @@ said c now = do
           "SELECT 1 FROM (SELECT urgent FROM live_messages WHERE session = ? AND (t < ? OR (t = ? AND id != ?))\
           \ ORDER BY t DESC LIMIT 1) WHERE urgent"
           [toField s.id, toField m.t, toField m.t, toField m.id]
-        again <- if m.urgent then helpAgain c s m else pure False
+        again <- saidAgain c s m
         recent <- recentSaid c s.rider (later (negate saidWindow) now)
         let ok = allowed s m again (plus recent (M.findWithDefault (0, 0) s.rider passed))
         s' <- if ok && m.urgent then withPoints c s else pure s
@@ -220,14 +221,15 @@ saidCap, helpCap :: Int
 saidCap = 6
 helpCap = 3
 
--- | Whether a Need help follows the rider's own Need help, with nothing
--- between, in any of their sessions: the same call. Ties in time go by id.
-helpAgain :: Conn -> Session -> Message -> IO Bool
-helpAgain c s m = exists c
-  "SELECT 1 FROM (SELECT ms.urgent FROM live_messages ms JOIN live_sessions ss ON ss.id = ms.session\
+-- | Whether a message says what the rider's message before it said, in
+-- any of their sessions: the same message again ('sameWithin'). Ties in
+-- time go by id.
+saidAgain :: Conn -> Session -> Message -> IO Bool
+saidAgain c s m = exists c
+  "SELECT 1 FROM (SELECT ms.text, ms.urgent FROM live_messages ms JOIN live_sessions ss ON ss.id = ms.session\
   \ WHERE ss.rider = ? AND ss.replay_of IS NULL AND (ms.t < ? OR (ms.t = ? AND ms.id < ?)) AND ms.t >= ?\
-  \ ORDER BY ms.t DESC, ms.id DESC LIMIT 1) WHERE urgent"
-  [toField s.rider, toField m.t, toField m.t, toField m.id, toField (later (negate helpShown) m.t)]
+  \ ORDER BY ms.t DESC, ms.id DESC LIMIT 1) WHERE text = ? AND urgent = ?"
+  [toField s.rider, toField m.t, toField m.t, toField m.id, toField (later (negate (sameWithin m)) m.t), toField m.text, toField m.urgent]
 
 -- | How many of a rider's messages, and of those calls for help, reached
 -- anyone since a time.
