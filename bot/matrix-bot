@@ -274,7 +274,7 @@ HELP_PEOPLE = [
     ("!ban flying-ray 2h", "no live sharing from that rider or guest for a while (30m, 2h, 1d); ends their open sessions too"),
     ("!unban flying-ray", "let them share live again"),
     ("!bans", "who's banned from live sharing, and until when"),
-    ("!push off", "stop every phone and watch notification at once, Need help included; each is posted here instead"),
+    ("!push off", "stop every phone and watch notification at once, Need help included; each is posted to the admin room instead"),
     ("!push on", "start notifications again (!push alone says which it is)"),
     ("(a reply to a 📱 request) walter", "link that device to Walter; \"new <name>\" adds a new rider (after a ✅ on my ➕ question); ✅ takes the name asked for; 👎 refuses"),
 ]
@@ -1216,7 +1216,7 @@ class Bot:
         self.api_lock = threading.RLock()  # the requests, between the API thread and the room's
         handlers = {"device": self.on_device,
                     "live": lambda msg: self.starts.on(msg, lambda content: self.broadcast(content, "live")),
-                    "push-held": lambda msg: self.broadcast(live_runs.held(msg), "live")}
+                    "push-held": lambda msg: self.mx.send(self.rooms[0], live_runs.held(msg))}  # the admin room
         self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
         self.api = api_link.ApiLink(host, port, self.args.state_dir, handlers, log=log)
         uploads = phone_uploads.Uploads(os.path.join(self.args.state_dir, "app-uploads.json"), self.api.command,

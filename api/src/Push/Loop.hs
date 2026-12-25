@@ -15,11 +15,13 @@ import           API.Push            (Target (..))
 import           API.Types           (Device)
 import           API.Units           (Timestamp, elapsed, timestamp)
 import           Control.Concurrent  (threadDelay)
-import           Control.Monad       (forever, when)
+import           Control.Monad       (forever, unless, when)
 import           Data.Foldable       (for_)
 import           Data.IORef          (atomicModifyIORef', newIORef)
 import           Data.Aeson          (Value (..))
 import qualified Data.Aeson.KeyMap   as KM
+import           Data.Maybe          (isNothing)
+import           Data.Text           (Text)
 import qualified Data.Text           as T
 import           Effectful           (Eff, IOE, liftIO, (:>))
 import           Effectful.Exception (trySync)
@@ -66,13 +68,24 @@ pushTick send t = do
 
 -- | Push is off (the kill switch): mark what's due handled and send
 -- nothing, so nothing piles up to go out later. The notices that would
--- have gone to someone, as they'd have read.
-holdTick :: (Store :> es, IOE :> es) => Timestamp -> Eff es [Alert]
+-- have gone to someone, as they'd have read, and to how many devices.
+holdTick :: (Store :> es, IOE :> es) => Timestamp -> Eff es [(Alert, Int)]
 holdTick t = do
   due <- pushDue t
   devices <- pushDevices
   for_ due \n -> markPushed n 0 t
-  pure [alert n | n <- due, not n.skip, any (wants n) devices]
+  pure [(alert n, k) | n <- due, not n.skip, let k = reach devices n, k > 0]
+
+-- | How many devices a notice would go to.
+reach :: [PushDevice] -> Notice -> Int
+reach devices n = length (filter (wants n) devices)
+
+-- | Of what a tick handled, the messages the rules held back (the same
+-- message again, or over a rider's limit) that someone would have got;
+-- a replay's are never sent, so they're left out.
+heldBack :: [PushDevice] -> [(Notice, Int)] -> [(Alert, Int)]
+heldBack devices done =
+  [(alert n, k) | (n, _) <- done, n.skip, Said s _ _ <- [n.about], isNothing s.replay, let k = reach devices n, k > 0]
 
 -- | Tell each finished export's device, once: how many heard.
 tellExports :: (Store :> es, IOE :> es) => Sender es -> Eff es Int
@@ -113,13 +126,17 @@ pushLoop send waker off = do
         Right [] -> pure ()
         Right eaten -> do
           logErrorL ["push is off: held ", tshow (length eaten), " notifications"]
-          Bus.send \i -> HeldMsg i (map heldJson eaten)
+          Bus.send \i -> HeldMsg i (map (heldJson "off") eaten)
         Left e -> logErrorL ["push hold failed: ", tshow e]
       pure (Just tickEvery)
     -- send what's due; how long until the next thing is
     tick = do
       trySync (timestamp <$> now >>= pushTick send) >>= \case
-        Right done -> for_ done \(n, k) -> when (k > 0) $ logInfoL ["push ", n.kind, " ", T.take 8 n.session, " to ", tshow k, " devices"]
+        Right done -> do
+          for_ done \(n, k) -> when (k > 0) $ logInfoL ["push ", n.kind, " ", T.take 8 n.session, " to ", tshow k, " devices"]
+          when (any (\(n, _) -> n.skip) done) do
+            back <- heldBack <$> pushDevices <*> pure done
+            unless (null back) $ Bus.send \i -> HeldMsg i (map (heldJson "held") back)
         Left e -> logErrorL ["push tick failed: ", tshow e]
       trySync (tellExports send) >>= \case
         Right k -> when (k > 0) $ logInfoL ["push export done"]
@@ -129,6 +146,8 @@ pushLoop send waker off = do
         Right next -> pure (max 0 . elapsed t <$> next)
         Left e -> Just tickEvery <$ logErrorL ["push next due failed: ", tshow e]
 
--- | What the bot posts of a held notification.
-heldJson :: Alert -> Value
-heldJson a = Object (KM.insert "title" (String a.title) (KM.insert "body" (String a.body) (KM.insert "urgent" (Bool a.urgent) a.data_)))
+-- | What the bot posts of a held notification: why ("off": push is off;
+-- "held": the rules kept it back) and how many devices it would have reached.
+heldJson :: Text -> (Alert, Int) -> Value
+heldJson why (a, k) = Object (KM.insert "why" (String why) (KM.insert "devices" (Number (fromIntegral k))
+  (KM.insert "title" (String a.title) (KM.insert "body" (String a.body) (KM.insert "urgent" (Bool a.urgent) a.data_)))))

@@ -99,6 +99,15 @@ class HeldTest(unittest.TestCase):
         self.assertEqual(m["body"], "🔇 Push is off: 2 notifications not sent.\n"
                                     "• 🆘 Walter: Need help: 09:01 at Maliko.\n• Jeff started a run: Tap to follow live.")
 
+    def test_says_how_many_and_why(self):
+        m = live_runs.held({"held": [{"title": "Walter: I'm OK", "body": "09:01.", "urgent": False, "why": "held", "devices": 12},
+                                     {"title": "Walter: Need help", "body": "09:02.", "urgent": True, "why": "held", "devices": 1}]})
+        self.assertEqual(m["body"], "🔇 Held back (repeat or over the limit): 2 notifications not sent.\n"
+                                    "• Walter: I'm OK: 09:01. - would have gone out to 12 devices\n"
+                                    "• 🆘 Walter: Need help: 09:02. - would have gone out to 1 device")
+        off = live_runs.held({"held": [{"title": "Jeff started a run", "body": "Tap.", "why": "off", "devices": 3}]})
+        self.assertTrue(off["body"].startswith("🔇 Push is off: 1 notification not sent."))
+
     def test_skips_test_runs(self):
         with tempfile.TemporaryDirectory() as d:
             out = []

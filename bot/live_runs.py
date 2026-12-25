@@ -174,11 +174,19 @@ def said(m):
 
 
 def held(msg):
-    """Notifications push-off kept from going out (dwp-api push-held): what
-    each would have said, so nothing is lost unseen."""
+    """Notifications that didn't go out (dwp-api push-held), for the admin
+    room: what each would have said and to how many devices. "off" is push
+    off (!push off or the push-off file); "held" is the rules keeping a
+    message back (the same message again, or over a rider's limit)."""
     items = msg.get("held") or []
-    lines = [f"{'🆘 ' if h.get('urgent') else ''}{h.get('title', '')}: {h.get('body', '')}" for h in items]
-    head = f"🔇 Push is off: {len(items)} notification{'s' if len(items) != 1 else ''} not sent."
-    body = "\n".join([head] + [f"• {line}" for line in lines])
-    html = escape(head) + "<ul>" + "".join(f"<li>{escape(line)}</li>" for line in lines) + "</ul>"
+    def line(h):
+        n = h.get("devices")
+        reach = f" - would have gone out to {n} device{'s' if n != 1 else ''}" if isinstance(n, int) else ""
+        return f"{'🆘 ' if h.get('urgent') else ''}{h.get('title', '')}: {h.get('body', '')}{reach}"
+    lines = [line(h) for h in items]
+    count = f"{len(items)} notification{'s' if len(items) != 1 else ''}"
+    off = any(h.get("why", "off") == "off" for h in items)
+    head = f"🔇 Push is off: {count} not sent." if off else f"🔇 Held back (repeat or over the limit): {count} not sent."
+    body = "\n".join([head] + [f"• {l}" for l in lines])
+    html = escape(head) + "<ul>" + "".join(f"<li>{escape(l)}</li>" for l in lines) + "</ul>"
     return {"msgtype": "m.notice", "body": body, "format": "org.matrix.custom.html", "formatted_body": html}
