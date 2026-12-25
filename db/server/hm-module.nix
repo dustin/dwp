@@ -222,23 +222,38 @@ let
                    "--every" (toString cfg.replicate.every) ]
     ++ lib.optionals (cfg.replicate.ok != null) [ "--ok" cfg.replicate.ok ];
 
-  # How maintenance restarts the server (systemd user unit, launchd agent).
+  # How maintenance restarts the server (systemd user unit, launchd agent),
+  # and finds its process (the server script execs duckdb, so the
+  # service's main process is the database itself).
   restartServer = if pkgs.stdenv.hostPlatform.isDarwin
     then ''launchctl kickstart -k "gui/$(id -u)/pro.downwind.db"''
     else "systemctl --user restart dwp-db.service";
+  serverPid = if pkgs.stdenv.hostPlatform.isDarwin
+    then ''launchctl list | awk '$3 == "pro.downwind.db" && $1 ~ /^[0-9]+$/ { print $1 }' ''
+    else "systemctl --user show -p MainPID --value dwp-db.service";
 
   maintenance = pkgs.writeShellApplication {
     name = "dwp-db-maintenance";
-    runtimeInputs = [ duckdb pkgs.coreutils pkgs.gnugrep ];
+    runtimeInputs = [ duckdb pkgs.coreutils pkgs.gnugrep pkgs.gawk ]
+      ++ lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.procps;
     text = ''
       cd "''${DWP_DB:-${cfg.client}}"
       # A plain CHECKPOINT refuses while another client holds a write
       # transaction. FORCE CHECKPOINT would wait, but it blocks every new
-      # transaction on the server meanwhile, so retry the plain one a few
-      # times. A writer still there after 5 minutes is a stuck session
+      # transaction on the server meanwhile, so retry the plain one each
+      # minute instead.
+      #
+      # The writer is either real work (a big import, regearing
+      # everything, a long !ask change: dwp #197) or a stuck session
       # (2026-12-23: a client gone mid-transaction left its Quack session
-      # holding one until the server restarted), so restart the server
-      # and try once more; fail if that doesn't fit either.
+      # holding one until the server restarted). Restarting would roll the
+      # real work back, so tell them apart by the server's CPU: real work
+      # runs in the server, a stuck session sits idle. Each 5 minutes the
+      # writer stays, look at the CPU the server used meanwhile: under
+      # QUIET seconds is a stuck session, so restart the server and try
+      # once more; more is work, so keep waiting, for up to 2 hours, then
+      # fail without restarting (tomorrow night tries again).
+      QUIET=5
       checkpoint() {
         if out=$(duckdb -bail --init quack-init.sql < ${./maintenance.sql} 2>&1); then
           echo "$out"
@@ -248,23 +263,58 @@ let
         grep -q 'other write transactions active' <<< "$out" || exit 1
         return 1
       }
-      for try in $(seq 1 5); do
-        checkpoint && exit 0
-        echo "try $try: writer active, retrying in 60s"
-        sleep 60
-      done
+      # "<pid> <cpu seconds>" for the server, or nothing.
+      server_cpu() {
+        local pid t d=0 s=0 x parts
+        pid=$(${serverPid} 2>/dev/null) || return 0
+        [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 0
+        # ps time: [[dd-]hh:]mm:ss, macOS with hundredths.
+        t=$(ps -o time= -p "$pid" 2>/dev/null | tr -d ' ') || return 0
+        [ -n "$t" ] || return 0
+        case $t in *-*) d=''${t%%-*}; t=''${t#*-} ;; esac
+        t=''${t%%.*}
+        IFS=: read -ra parts <<< "$t"
+        for x in "''${parts[@]}"; do s=$((s * 60 + 10#$x)); done
+        echo "$pid $((10#$d * 86400 + s))"
+      }
+
       checkpoint && exit 0
-      echo "dwp-db-maintenance: a write transaction was open for 5 minutes; restarting dwp-db" >&2
-      ${restartServer}
-      for _ in $(seq 24); do
-        duckdb -bail --init quack-init.sql -c 'select 1' >/dev/null 2>&1 && break
-        sleep 5
+      for window in $(seq 1 24); do
+        before=$(server_cpu)
+        for try in $(seq 1 5); do
+          echo "writer active, retrying in 60s (wait $window, try $try)"
+          sleep 60
+          checkpoint && exit 0
+        done
+        after=$(server_cpu)
+        read -r pid0 cpu0 <<< "''${before:-x x}"
+        read -r pid1 cpu1 <<< "''${after:-x x}"
+        if [ -z "$before" ] || [ -z "$after" ]; then
+          echo "dwp-db-maintenance: writer still open; can't read the server's CPU, so not restarting it" >&2
+          exit 1
+        fi
+        if [ "$pid0" != "$pid1" ]; then
+          echo "server restarted meanwhile (pid $pid0 -> $pid1); waiting again"
+          continue
+        fi
+        used=$((cpu1 - cpu0))
+        if [ "$used" -lt "$QUIET" ]; then
+          echo "dwp-db-maintenance: a write transaction is open but the server (pid $pid1) used ''${used}s of CPU in 5 minutes: a stuck session; restarting dwp-db" >&2
+          ${restartServer}
+          for _ in $(seq 24); do
+            duckdb -bail --init quack-init.sql -c 'select 1' >/dev/null 2>&1 && break
+            sleep 5
+          done
+          if checkpoint; then
+            echo "dwp-db-maintenance: checkpointed after restarting dwp-db" >&2
+            exit 0
+          fi
+          echo "dwp-db-maintenance: still a writer after restarting dwp-db" >&2
+          exit 1
+        fi
+        echo "writer still open and the server used ''${used}s of CPU in 5 minutes: busy, not restarting"
       done
-      if checkpoint; then
-        echo "dwp-db-maintenance: checkpointed after restarting dwp-db" >&2
-        exit 0
-      fi
-      echo "dwp-db-maintenance: still a writer after restarting dwp-db" >&2
+      echo "dwp-db-maintenance: a busy writer stayed open for 2 hours; not checkpointing tonight" >&2
       exit 1
     '';
   };
