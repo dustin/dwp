@@ -523,17 +523,22 @@ struct AllUploadsView: View {
     @EnvironmentObject var uploads: Uploads
 
     var body: some View {
-        List(uploads.log.uploads) { UploadRow(u: $0) }
-            .navigationTitle("Uploads")
+        List {
+            if uploads.log.uploads.isEmpty {
+                Text("Record a run on the watch, or share a GPX file to Downwind Pro, to upload a run.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(uploads.log.uploads) { UploadRow(u: $0) }
+        }
+        .navigationTitle("Uploads")
     }
 }
 
 /// The phone's "You" page, the likely things high and the rarely used low:
 /// the rider home (totals, calendar, distance, achievements, dwp #106), then
-/// Equipment, Courses and Versus, the uploads newest first with what's
-/// waiting and how each went, then a link to the edit log. Below that, set once and
-/// rarely visited: who this device is, the screens you set up, your site,
-/// Health, and Your data last. Unlinked, who this device is comes first.
+/// Equipment, Courses and Versus, Settings, Health, and Your data last (who
+/// this device is, edits, uploads, your site, the export). Unlinked, Your
+/// data comes first.
 struct YouView: View {
     @EnvironmentObject var runs: Runs
     @EnvironmentObject var uploads: Uploads
@@ -544,10 +549,28 @@ struct YouView: View {
     let record: RecordButton
     @State private var path: [String] = []
 
+    /// Who this device is, the edit log, uploads, the rider's site and the
+    /// export: at the bottom once linked, first until then.
+    @ViewBuilder private var yourData: some View {
+        Section("Your data") {
+            AccountView()
+            if !editQueue.log.rows.isEmpty {
+                NavigationLink("Edits (\(editQueue.log.rows.count))") { EditsView() }
+            }
+            NavigationLink(uploads.log.uploads.isEmpty ? "Uploads" : "Uploads (\(uploads.log.uploads.count))") { AllUploadsView() }
+            if let rider = linkedRider {
+                if let site = URL(string: "https://\(rider).downwind.pro/") {
+                    Link("\(rider).downwind.pro", destination: site)
+                }
+                NavigationLink("Link a browser") { LinkBrowserView(rider: rider) }
+                DataExportView()
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                if linkedRider == nil { Section { AccountView() } }
                 if linkedRider != nil {
                     RiderHomeSections()
                     Section {
@@ -555,41 +578,19 @@ struct YouView: View {
                         NavigationLink("Courses") { CoursesView() }
                         NavigationLink("Versus") { VersusView() }
                     }
+                } else {
+                    yourData
                 }
-                Section("Uploads") {
-                    if uploads.log.uploads.isEmpty {
-                        Text("Record a run on the watch, or share a GPX file to Downwind Pro, to upload a run.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    // The latest few: the rest are a tap away, not a long list here.
-                    ForEach(uploads.log.uploads.prefix(3)) { UploadRow(u: $0) }
-                    if uploads.log.uploads.count > 3 {
-                        NavigationLink("All uploads (\(uploads.log.uploads.count))") { AllUploadsView() }
-                    }
-                }
-                if linkedRider != nil {
-                    // The edit log on its own page, when there is one.
-                    if !editQueue.log.rows.isEmpty {
-                        Section { NavigationLink("Edits (\(editQueue.log.rows.count))") { EditsView() } }
-                    }
-                    Section { AccountView() }
-                }
-                Section {
+                Section("Settings") {
                     NavigationLink("Run screen") { RunScreenEditor() }
                     NavigationLink("Rider colors") { RiderColorsEditor() }
                     NavigationLink("Map emoji") { MapEmojiEditor(rider: linkedRider) }
                     NavigationLink("Messages") { QuickMessagesEditor() }
                     NavigationLink("Notifications") { NotificationsView() }
                 }
-                if let rider = linkedRider {
-                    Section("Your site") {
-                        if let site = URL(string: "https://\(rider).downwind.pro/") {
-                            Link("\(rider).downwind.pro", destination: site)
-                        }
-                        NavigationLink("Link a browser") { LinkBrowserView(rider: rider) }
-                    }
+                if linkedRider != nil {
                     HealthSections()
-                    Section("Your data") { DataExportView() }
+                    yourData
                 }
             }
             .navigationTitle("You")
