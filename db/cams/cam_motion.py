@@ -68,6 +68,10 @@ def tls(cam):
     return ctx
 
 
+# Longest believable HLS segment, seconds (Ozolio's are 3-6).
+MAX_SEGMENT = 60
+
+
 def segments(src, n, get):
     """The last n segments of an HLS playlist, following a master playlist to
     its (last) media playlist: [(seconds, url)]."""
@@ -79,11 +83,20 @@ def segments(src, n, get):
     lines = playlist.splitlines()
     segs = [(duration(lines[i]), urllib.parse.urljoin(src, lines[i + 1]))
             for i in range(len(lines) - 1) if lines[i].startswith("#EXTINF")]
-    # Ozolio sometimes lists a segment as #EXTINF:-47718.7 (an encoder clock
-    # jump); leave such a segment out rather than fail the whole round.
-    segs = [s for s in segs if s[0] > 0][-n:]
+    # When the encoder's 33-bit 90 kHz clock wraps, Ozolio lists the segment
+    # across the wrap as #EXTINF:-47718.7 or 95443.x (2**33 / 90000 s too
+    # long), and video joined across it decodes into too few frames to
+    # measure (a false 0 px/s). Take the last n segments of the newest
+    # unbroken run of good ones: failing the round beats a wrong reading.
+    runs = [[]]
+    for s in segs:
+        if 0 < s[0] <= MAX_SEGMENT:
+            runs[-1].append(s)
+        elif runs[-1]:
+            runs.append([])
+    segs = next((r for r in reversed(runs) if r), [])[-n:]
     if not segs:
-        raise OSError(f"no segments in {src}")
+        raise OSError(f"no usable segments in {src}")
     return segs
 
 
