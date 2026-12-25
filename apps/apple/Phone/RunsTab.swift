@@ -349,16 +349,18 @@ enum RunText {
     }
 }
 
-/// The You tab's Courses section (dwp #138): each start → finish with a
-/// time, best and median, opening its page.
-struct CoursesSection: View {
+/// You → Courses (dwp #138): each start → finish with a time, best and
+/// median, opening its page.
+struct CoursesView: View {
     @ObservedObject private var store = RiderRuns.shared
 
     var body: some View {
         let courses = Courses.from(store.summary, runs: store.runs)
-        if !courses.isEmpty {
-            Section("Courses") {
-                ForEach(courses) { c in
+        Group {
+            if courses.isEmpty {
+                ContentUnavailableView("No course times yet", systemImage: "flag.checkered")
+            } else {
+                List(courses) { c in
                     NavigationLink { CourseView(name: c.name) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -378,6 +380,7 @@ struct CoursesSection: View {
                 }
             }
         }
+        .navigationTitle("Courses")
     }
 }
 

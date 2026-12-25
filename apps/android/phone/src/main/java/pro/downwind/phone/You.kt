@@ -163,7 +163,7 @@ private fun Heading(text: String) = Text(text, fontSize = 13.sp, fontWeight = Fo
 /** The You page: the rider home (dwp #106), who this device is, the rider's site, the watch, then the last uploads. */
 @Composable
 fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> Unit, openCrews: () -> Unit,
-              openCourse: (String) -> Unit, linkBrowser: (String) -> Unit = {},
+              openCourses: () -> Unit, linkBrowser: (String) -> Unit = {},
               openRun: (String) -> Unit = {}, openCalendar: () -> Unit = {}, openAchievements: () -> Unit = {},
               openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}) {
     val context = LocalContext.current
@@ -220,9 +220,13 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                         modifier = Modifier.fillMaxWidth().clickable { openVersus() }.padding(vertical = 4.dp),
                     )
                     Text("You against another rider, as on downwind.pro/versus.", color = Secondary, fontSize = 12.sp)
+                    Text(
+                        "Courses", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { openCourses() }.padding(vertical = 4.dp),
+                    )
+                    Text("Your times from start line to finish line, best and median.", color = Secondary, fontSize = 12.sp)
                 }
             }
-            item { CoursesPanel(openCourse) }
             if (edits.rows.isNotEmpty()) item { Panel { EditsCard() } }
             item { Panel { DataExportCard() } }
         }

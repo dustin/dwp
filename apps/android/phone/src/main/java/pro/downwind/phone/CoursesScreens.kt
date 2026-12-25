@@ -47,22 +47,24 @@ import androidx.compose.ui.unit.sp
 import pro.downwind.wear.feed.Course
 import pro.downwind.wear.feed.Courses
 
-// Courses on the You page and a course's own page (dwp #138), as on iPhone
-// (apps/apple/Phone/RunsTab.swift CoursesSection, CourseView).
+// Courses, opened from the You page, and a course's own page (dwp #138), as
+// on iPhone (apps/apple/Phone/RunsTab.swift CoursesView, CourseView).
 
 private val Best = Color(0xFFF5A524)
 
-/** Each start → finish with a time: best, median and count. Nothing when there's none. */
+/** Each start → finish with a time: best, median and count. */
 @Composable
-fun CoursesPanel(open: (String) -> Unit) {
+fun CoursesScreen(open: (String) -> Unit) {
     val st by RiderRuns.ui.collectAsState()
     val courses = Courses.from(st.summary, st.runs)
-    if (courses.isEmpty()) return
-    Column(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(14.dp)).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("COURSES", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
-        courses.forEach { c ->
-            Row(Modifier.fillMaxWidth().clickable { open(c.name) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (courses.isEmpty()) {
+        Text("No course times yet.", color = Secondary, modifier = Modifier.padding(24.dp))
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        itemsIndexed(courses, key = { _, c -> c.name }) { _, c ->
+            Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).clickable { open(c.name) }
+                .padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(c.name, fontWeight = FontWeight.SemiBold)
                     Text(listOfNotNull(if (c.runs.size == 1) "1 run" else "${c.runs.size} runs",

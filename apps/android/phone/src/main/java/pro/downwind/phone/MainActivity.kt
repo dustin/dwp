@@ -95,6 +95,8 @@ sealed interface Screen {
     /** A run's page and its map full screen (dwp #104). */
     data class Run(val id: String) : Screen
     data class RunMap(val id: String) : Screen
+    /** You → Courses, then one course (dwp #138). */
+    data object Courses : Screen
     data class Course(val name: String) : Screen
     /** You → the calendar and the achievements (dwp #106). */
     data object Calendar : Screen
@@ -274,7 +276,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                         YouScreen(
                             open = { stack.add(Screen.Detail(it)) }, editScreen = { stack.add(Screen.Editor) },
                             editColors = { stack.add(Screen.RiderColors) }, openCrews = { stack.add(Screen.Crews) },
-                            openCourse = { stack.add(Screen.Course(it)) },
+                            openCourses = { stack.add(Screen.Courses) },
                             linkBrowser = { stack.add(Screen.LinkBrowser(it)) },
                             openRun = { stack.add(Screen.Run(it)) }, openCalendar = { stack.add(Screen.Calendar) },
                             openAchievements = { stack.add(Screen.Achievements) },
@@ -319,6 +321,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     Screen.Tides -> Framed("Tides", back) { TidesScreen() }
                     is Screen.Replay -> Framed("Where people ride", back) { DownwindReplayScreen(top.spot) }
                     is Screen.RunMap -> RunMapScreen(top.id, back)
+                    Screen.Courses -> Framed("Courses", back) { CoursesScreen { stack.add(Screen.Course(it)) } }
                     is Screen.Course -> Framed(top.name, back) { CourseScreen(top.name) { stack.add(Screen.Run(it)) } }
                     Screen.Calendar -> Framed("Calendar", back) { CalendarScreen { stack.add(Screen.Run(it)) } }
                     Screen.Achievements -> Framed("Achievements", back) { AchievementsScreen { stack.add(Screen.Run(it)) } }
@@ -378,7 +381,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
                 Tab.YOU -> YouScreen(
                     open = { open(Screen.Detail(it)) }, editScreen = { open(Screen.Editor) },
                     editColors = { open(Screen.RiderColors) }, openCrews = { open(Screen.Crews) },
-                    openCourse = { open(Screen.Course(it)) },
+                    openCourses = { open(Screen.Courses) },
                     linkBrowser = { open(Screen.LinkBrowser(it)) },
                     openRun = { open(Screen.Run(it)) }, openCalendar = { open(Screen.Calendar) },
                     openAchievements = { open(Screen.Achievements) },

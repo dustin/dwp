@@ -534,8 +534,8 @@ struct YouView: View {
                     Section {
                         NavigationLink("Equipment") { EquipmentView() }
                         NavigationLink("Versus") { VersusView() }
+                        NavigationLink("Courses") { CoursesView() }
                     }
-                    CoursesSection()
                 }
                 Section("Uploads") {
                     if uploads.log.uploads.isEmpty {
