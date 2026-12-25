@@ -131,6 +131,15 @@ object EditQueue {
                 )).toString().toByteArray()
                 // no answer, a server in trouble: kept, and tried again
                 val reply = Net.post(AppApi.app("edits"), body, signer.sign(body), TIMEOUT)
+                // dwp-api refuses a whole batch for one bad edit ("edits[3]: why"):
+                // that one is refused here, and the rest go again at once, so
+                // one edit never holds up the ones after it
+                val bad = reply?.takeIf { it.status == 400 }?.let { badEdit(it.body, batch) }
+                if (bad != null) {
+                    state.update { it.took(emptyList(), listOf(bad), null) }
+                    save()
+                    continue
+                }
                 val r = reply?.takeIf { it.status == 200 }?.let { runCatching { runJson.parseToJsonElement(it.body).jsonObject }.getOrNull() }
                     ?: return retryLater()
                 val acked = (r["acked"] as? JsonArray)?.map { it.jsonPrimitive.content } ?: emptyList()
@@ -146,6 +155,14 @@ object EditQueue {
         } finally {
             sending.unlock()
         }
+    }
+
+    /** The edit a refusal names ("edits[i]: why"), and why. */
+    private fun badEdit(body: String, batch: List<Edit>): Pair<String, String>? {
+        val error = runCatching { runJson.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.content }.getOrNull() ?: return null
+        val m = Regex("""^edits\[(\d+)]: ?(.*)$""", RegexOption.DOT_MATCHES_ALL).find(error) ?: return null
+        val edit = batch.getOrNull(m.groupValues[1].toInt()) ?: return null
+        return edit.id to m.groupValues[2]
     }
 
     private fun retryLater() {

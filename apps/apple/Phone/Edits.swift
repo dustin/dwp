@@ -101,15 +101,33 @@ final class EditQueue: ObservableObject {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
             req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
+            guard let (data, resp) = try? await URLSession.shared.data(for: req) else { return retryLater() }
+            let status = (resp as? HTTPURLResponse)?.statusCode
+            // dwp-api refuses a whole batch for one bad edit ("edits[3]: why"):
+            // that one is refused here, and the rest go again at once, so
+            // one edit never holds up the ones after it
+            if status == 400, let bad = Self.badEdit(data, batch) {
+                log.took(acked: [], refused: [bad], sent: nil)
+                save()
+                continue
+            }
             // no answer, not linked yet, a server in trouble: kept, and tried again
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                  (resp as? HTTPURLResponse)?.statusCode == 200,
-                  let r = try? JSONDecoder().decode(Reply.self, from: data) else { return retryLater() }
+            guard status == 200, let r = try? JSONDecoder().decode(Reply.self, from: data) else { return retryLater() }
             log.took(acked: r.acked, refused: (r.refused ?? []).map { ($0.id, $0.error) }, sent: r.state?.edits)
             save()
             if r.acked.isEmpty && (r.refused ?? []).isEmpty { return retryLater() }  // nothing moved: don't spin
             watchSettling()
         }
+    }
+
+    /// The edit a refusal names ("edits[i]: why"), and why.
+    nonisolated static func badEdit(_ data: Data, _ batch: [Edit]) -> (id: String, why: String)? {
+        struct Problem: Decodable { var error: String }
+        guard let e = (try? JSONDecoder().decode(Problem.self, from: data))?.error,
+              e.hasPrefix("edits["), let close = e.firstIndex(of: "]"),
+              let i = Int(e[e.index(e.startIndex, offsetBy: 6)..<close]), batch.indices.contains(i) else { return nil }
+        let why = e[e.index(after: close)...].drop { $0 == ":" || $0 == " " }
+        return (batch[i].id, String(why))
     }
 
     private func retryLater() {
