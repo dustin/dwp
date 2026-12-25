@@ -16,10 +16,6 @@ its lines out once it has run everywhere.
 # (migration, table or view, column or None): what the migration leaves.
 REQUIRED = [
     # e.g. ("migrate-courses.sql", "beach_lines", None),
-    ("migrate-live-messages-stored.sql", "live_messages", "stored"),
-    ("migrate-live-hints.sql", "live_hints", None),
-    ("migrate-live-hints.sql", "live_hint_receipts", None),
-    ("migrate-live-sessions-stopped.sql", "live_sessions", "stopped"),
 ]
 
 
