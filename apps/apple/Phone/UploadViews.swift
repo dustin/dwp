@@ -496,12 +496,44 @@ extension UploadDetail {
     }
 }
 
-/// The phone's "You" page, top to bottom in the order it matters: the rider
-/// home (totals, calendar, distance, achievements, dwp #106), who this
-/// device is, the screens you set up (each its own page, notifications among
-/// them), your runs, then the uploads newest first with what's waiting and
-/// how each went. Health and Your data come last: set once, rarely visited;
-/// then Courses, at the very bottom.
+/// One upload in a list: when, gear and device, and how it went.
+struct UploadRow: View {
+    let u: Upload
+
+    var body: some View {
+        NavigationLink(value: u.id) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(UploadText.when(u.summary?.start) ?? u.fileName).font(.headline)
+                Text(([UploadText.gear(u)] + (u.fromWatch ? ["⌚︎"] : u.fromPhone ? ["📱"] : [])).joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(.secondary)
+                Text(u.state == .done
+                     // The route only: the bot's line ends with the time the title has.
+                     ? (u.report?.text?.components(separatedBy: "\n").first?
+                        .components(separatedBy: " · ").first ?? UploadText.state(u))
+                     : UploadText.state(u))
+                    .font(.footnote)
+                if let g = UploadText.gearState(u) { Text(g).font(.footnote) }
+            }
+        }
+    }
+}
+
+/// Every upload, newest first.
+struct AllUploadsView: View {
+    @EnvironmentObject var uploads: Uploads
+
+    var body: some View {
+        List(uploads.log.uploads) { UploadRow(u: $0) }
+            .navigationTitle("Uploads")
+    }
+}
+
+/// The phone's "You" page, the likely things high and the rarely used low:
+/// the rider home (totals, calendar, distance, achievements, dwp #106), then
+/// Equipment, Courses and Versus, the uploads newest first with what's
+/// waiting and how each went, then the edit log. Below that, set once and
+/// rarely visited: who this device is, the screens you set up, your site,
+/// Health, and Your data last. Unlinked, who this device is comes first.
 struct YouView: View {
     @EnvironmentObject var runs: Runs
     @EnvironmentObject var uploads: Uploads
@@ -514,8 +546,30 @@ struct YouView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                if linkedRider != nil { RiderHomeSections() }
-                Section { AccountView() }
+                if linkedRider == nil { Section { AccountView() } }
+                if linkedRider != nil {
+                    RiderHomeSections()
+                    Section {
+                        NavigationLink("Equipment") { EquipmentView() }
+                        NavigationLink("Courses") { CoursesView() }
+                        NavigationLink("Versus") { VersusView() }
+                    }
+                }
+                Section("Uploads") {
+                    if uploads.log.uploads.isEmpty {
+                        Text("Record a run on the watch, or share a GPX file to Downwind Pro, to upload a run.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    // The latest few: the rest are a tap away, not a long list here.
+                    ForEach(uploads.log.uploads.prefix(3)) { UploadRow(u: $0) }
+                    if uploads.log.uploads.count > 3 {
+                        NavigationLink("All uploads (\(uploads.log.uploads.count))") { AllUploadsView() }
+                    }
+                }
+                if linkedRider != nil {
+                    EditsSection()
+                    Section { AccountView() }
+                }
                 Section {
                     NavigationLink("Run screen") { RunScreenEditor() }
                     NavigationLink("Rider colors") { RiderColorsEditor() }
@@ -530,41 +584,8 @@ struct YouView: View {
                         }
                         NavigationLink("Link a browser") { LinkBrowserView(rider: rider) }
                     }
-                }
-                if linkedRider != nil {
-                    Section {
-                        NavigationLink("Equipment") { EquipmentView() }
-                        NavigationLink("Versus") { VersusView() }
-                    }
-                }
-                Section("Uploads") {
-                    if uploads.log.uploads.isEmpty {
-                        Text("Record a run on the watch, or share a GPX file to Downwind Pro, to upload a run.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                    ForEach(uploads.log.uploads) { u in
-                        NavigationLink(value: u.id) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(UploadText.when(u.summary?.start) ?? u.fileName).font(.headline)
-                                Text(([UploadText.gear(u)] + (u.fromWatch ? ["⌚︎"] : u.fromPhone ? ["📱"] : [])).joined(separator: " · "))
-                                    .font(.footnote).foregroundStyle(.secondary)
-                                Text(u.state == .done
-                                     // The route only: the bot's line ends with the time the title has.
-                                     ? (u.report?.text?.components(separatedBy: "\n").first?
-                                        .components(separatedBy: " · ").first ?? UploadText.state(u))
-                                     : UploadText.state(u))
-                                    .font(.footnote)
-                                if let g = UploadText.gearState(u) { Text(g).font(.footnote) }
-                            }
-                        }
-                    }
-                }
-                if let rider = linkedRider {
                     HealthSections()
-                    EditsSection()
                     Section("Your data") { DataExportView() }
-                    // Courses last: there are getting to be lots, and they're rarely what you came for.
-                    Section { NavigationLink("Courses") { CoursesView() } }
                 }
             }
             .navigationTitle("You")

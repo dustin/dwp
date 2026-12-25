@@ -160,12 +160,19 @@ private fun Panel(content: @Composable () -> Unit) = Column(
 @Composable
 private fun Heading(text: String) = Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Secondary)
 
-/** The You page: the rider home (dwp #106), who this device is, the rider's site, the watch, then the last uploads. */
+/**
+ * The You page, the likely things high and the rarely used low: the rider home
+ * (dwp #106), Equipment, Courses and Versus, the latest uploads and the edit log.
+ * Below that, set once and rarely visited: who this device is, the watch and its
+ * screens, live alerts, the rider's site, Health, and Your data last. Unlinked,
+ * who this device is comes first.
+ */
 @Composable
 fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> Unit, openCrews: () -> Unit,
               openCourses: () -> Unit, linkBrowser: (String) -> Unit = {},
               openRun: (String) -> Unit = {}, openCalendar: () -> Unit = {}, openAchievements: () -> Unit = {},
-              openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}, editEmoji: () -> Unit = {}) {
+              openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}, editEmoji: () -> Unit = {},
+              openUploads: () -> Unit = {}) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
@@ -189,25 +196,9 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (rider != null) item { RiderHomePanel(openCalendar, openAchievements, openRun) }
-        item { Panel { AccountCard() } }
+        if (rider == null) item { Panel { AccountCard() } }
         if (rider != null) {
-            item {
-                Panel {
-                    Heading("YOUR SITE")
-                    Text(
-                        "$rider.downwind.pro",
-                        color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 15.sp,
-                        modifier = Modifier.clickable {
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://$rider.downwind.pro/"))) }
-                        },
-                    )
-                    Text(
-                        "Link a browser", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 15.sp,
-                        modifier = Modifier.fillMaxWidth().clickable { linkBrowser(rider) }.padding(vertical = 4.dp),
-                    )
-                }
-            }
+            item { RiderHomePanel(openCalendar, openAchievements, openRun) }
             item {
                 Panel {
                     Text(
@@ -216,14 +207,38 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
                     )
                     Text("Your foils and boards: stats, and add, rename or retire gear.", color = Secondary, fontSize = 12.sp)
                     Text(
+                        "Courses", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { openCourses() }.padding(vertical = 4.dp),
+                    )
+                    Text("Your times from start line to finish line, best and median.", color = Secondary, fontSize = 12.sp)
+                    Text(
                         "Versus", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
                         modifier = Modifier.fillMaxWidth().clickable { openVersus() }.padding(vertical = 4.dp),
                     )
                     Text("You against another rider, as on downwind.pro/versus.", color = Secondary, fontSize = 12.sp)
                 }
             }
+        }
+        item { Heading("UPLOADS") }
+        if (uploads.uploads.isEmpty()) {
+            item {
+                Text(
+                    "Record a run here or on the watch, or share a GPX file to Downwind Pro, to upload a run.",
+                    fontSize = 14.sp, color = Secondary,
+                )
+            }
+        }
+        // The latest few: the rest are a tap away, not a long list here.
+        items(uploads.uploads.take(3), key = { it.id }) { UploadRow(it, open) }
+        if (uploads.uploads.size > 3) item {
+            Text(
+                "All uploads (${uploads.uploads.size})", color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                fontSize = 15.sp, modifier = Modifier.fillMaxWidth().clickable { openUploads() }.padding(vertical = 4.dp),
+            )
+        }
+        if (rider != null) {
             if (edits.rows.isNotEmpty()) item { Panel { EditsCard() } }
-            item { Panel { DataExportCard() } }
+            item { Panel { AccountCard() } }
         }
         item {
             Panel {
@@ -248,38 +263,56 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
             }
         }
         item { Panel { LiveAlertsCard(openCrews) } }
-        item { Panel { HealthCard() } }
-        if (rider != null) item { Panel { HealthExtrasCard() } }
-        item { Heading("UPLOADS") }
-        if (uploads.uploads.isEmpty()) {
+        if (rider != null) {
             item {
-                Text(
-                    "Record a run here or on the watch, or share a GPX file to Downwind Pro, to upload a run.",
-                    fontSize = 14.sp, color = Secondary,
-                )
+                Panel {
+                    Heading("YOUR SITE")
+                    Text(
+                        "$rider.downwind.pro",
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 15.sp,
+                        modifier = Modifier.clickable {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://$rider.downwind.pro/"))) }
+                        },
+                    )
+                    Text(
+                        "Link a browser", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 15.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { linkBrowser(rider) }.padding(vertical = 4.dp),
+                    )
+                }
             }
         }
-        items(uploads.uploads, key = { it.id }) { u ->
-            Column(
-                Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).clickable { open(u.id) }.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(UploadText.whenOf(u.summary?.start) ?: u.fileName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text((listOf(UploadText.gear(u)) + listOfNotNull(UploadText.device(u))).joinToString(" · "), fontSize = 13.sp, color = Secondary)
-                Text(Uploads.line(u), fontSize = 13.sp)
-                Uploads.gearLine(u)?.let { Text(it, fontSize = 13.sp) }
-            }
+        item { Panel { HealthCard() } }
+        if (rider != null) {
+            item { Panel { HealthExtrasCard() } }
+            item { Panel { DataExportCard() } }
         }
-        // Courses last: there are getting to be lots, and they're rarely what you came for.
-        if (rider != null) item {
-            Panel {
-                Text(
-                    "Courses", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
-                    modifier = Modifier.fillMaxWidth().clickable { openCourses() }.padding(vertical = 4.dp),
-                )
-                Text("Your times from start line to finish line, best and median.", color = Secondary, fontSize = 12.sp)
-            }
-        }
+    }
+}
+
+/** One upload in a list: when, gear and device, and how it went. */
+@Composable
+fun UploadRow(u: Upload, open: (String) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).clickable { open(u.id) }.padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(UploadText.whenOf(u.summary?.start) ?: u.fileName, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Text((listOf(UploadText.gear(u)) + listOfNotNull(UploadText.device(u))).joinToString(" · "), fontSize = 13.sp, color = Secondary)
+        Text(Uploads.line(u), fontSize = 13.sp)
+        Uploads.gearLine(u)?.let { Text(it, fontSize = 13.sp) }
+    }
+}
+
+/** Every upload, newest first. */
+@Composable
+fun AllUploadsScreen(open: (String) -> Unit) {
+    val uploads by Uploads.log.collectAsState()
+    LazyColumn(
+        Modifier.fillMaxWidth(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(uploads.uploads, key = { it.id }) { UploadRow(it, open) }
     }
 }
 
