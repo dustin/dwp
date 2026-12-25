@@ -644,6 +644,7 @@ spec = do
       let check rules = object
             [ "upload" .= ("0199608C-1ABC-707E-A947-7CF9F6C863BD" :: Text), "rules" .= (rules :: Int)
             , "app" .= ("iphone/1.0.200" :: Text), "stats" .= object ["distance_km" .= (17.88 :: Double)] ]
+          refusal r = at ["error"] (jsonBody r)
       unlinked <- signedPost w secretA "/app/run-checks" [("checks", toJSONList [check 1])]
       refusal unlinked `shouldBe` Just (String "this device isn't linked to a rider yet")
       link w secretA
