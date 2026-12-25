@@ -98,3 +98,4 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   MarkPushed n sent now -> writing db \c -> Push.markPushed c n sent now
   PrunePushed now -> writing db \c -> Push.prunePushed c now
   TakeFinishedExports -> writing db Push.takeFinishedExports
+  PushSwitch off now -> writing db \c -> Push.pushSwitch c off now

@@ -15,7 +15,7 @@ import           API.Bus                   (ApiMessage (GearMsg, GlitchMsg, RunG
                                             Change (..), changeMessage)
 import           API.Edits                 (Accepted (..), parseEdits)
 import qualified API.Edits                 as Edits
-import           API.Check                 (Check, asList, asNumber, asObject,
+import           API.Check                 (Check, asBool, asList, asNumber, asObject,
                                             asText, field, isTrue)
 import           API.Counts                (spotCounts)
 import           API.Crews                 (parseCrewSet)
@@ -151,6 +151,8 @@ routes token =
   , (POST, "/backend/live/end", bearer token >> liveEndPost)
   , (POST, "/backend/live/ban", bearer token >> liveBanPost)
   , (GET, "/backend/live/bans", bearer token >> liveBansGet)
+  , (GET, "/backend/push", bearer token >> pushSwitchAt Nothing)
+  , (POST, "/backend/push", bearer token >> pushSwitchPost)
   ]
 
 -- | For the tailnet listener: /backend and nothing else.
@@ -628,6 +630,22 @@ liveBansGet :: Api es => Action es ()
 liveBansGet = do
   bans <- lift (bansNow . timestamp =<< now)
   json (object ["bans" .= [object ["who" .= who, "until" .= till] | (who, till) <- M.toList bans]])
+
+-- | The bot's !push: {off: true|false} turns notifications off or on (off:
+-- none go out, and the bot posts what each would have said). The answer,
+-- and GET's: {off, since}.
+pushSwitchPost :: Api es => Action es ()
+pushSwitchPost = do
+  body <- bounded 4096
+  off <- maybe (refuse status400 "body is {off: true|false}") pure (decodeStrict body >>= asObject >>= field "off" >>= asBool)
+  pushSwitchAt (Just off)
+
+pushSwitchAt :: Api es => Maybe Bool -> Action es ()
+pushSwitchAt turn = do
+  t <- timestamp <$> lift now
+  (off, since) <- lift (pushSwitch turn t)
+  lift wakePush
+  json (object ["off" .= off, "since" .= since])
 
 -- | dwp-live-replay's batches: through the feed like an app's, so the
 -- follow page, the apps, the bot and the log all see them.

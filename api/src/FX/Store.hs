@@ -58,6 +58,7 @@ module FX.Store
   , markPushed
   , prunePushed
   , takeFinishedExports
+  , pushSwitch
   , SyncPage (..)
   ) where
 
@@ -188,5 +189,8 @@ data Store :: Effect where
   PrunePushed :: Timestamp -> Store m ()
   -- | Exports finished that nobody has told yet, marked told.
   TakeFinishedExports :: Store m [ExportRow]
+  -- | The bot's !push: turn notifications off (True) or on (False), or just
+  -- ask (Nothing). Whether they're off, and since when.
+  PushSwitch :: Maybe Bool -> Timestamp -> Store m (Bool, Maybe Timestamp)
 
 makeEffect ''Store

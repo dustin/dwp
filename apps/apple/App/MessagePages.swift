@@ -30,6 +30,9 @@ final class RunMessages: ObservableObject {
     }
 
     static let undoFor = 5.0
+    /// Sent after Need help, it ends the call: the map stops showing it and
+    /// everyone who got the alert hears it's over.
+    static let cancelHelp = QuickMessage(id: "cancel-help", text: "Need help cancelled")
     /// The second press on Need help must come within this.
     static let confirmWithin = 4.0
 
@@ -210,6 +213,12 @@ struct HelpPage: View {
             } else if spin > 0 {
                 ring(spin, label: "", color: .red)
                 Text("Keep turning up to send").font(.caption2).foregroundStyle(.cyan)
+            } else if !locked, live.lastSaid?.urgent == true || live.pending.last?.urgent == true {
+                // sent: take it back for everyone at once (ends the alert on maps, tells who got it)
+                Button { messages.sendNow(RunMessages.cancelHelp) } label: {
+                    Text("Cancel Need help").font(.headline).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).tint(.gray)
             } else if !locked {
                 HoldToSend(message: message) { messages.sendNow(message) }
             } else {

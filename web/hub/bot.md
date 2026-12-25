@@ -193,6 +193,8 @@ own plans but nobody else counts it.
 | `!ban flying-ray 2h` | No live sharing from that rider or guest for a while (`30m`, `2h`, `1d`); ends their open sessions too |
 | `!unban flying-ray` | Let them share live again |
 | `!bans` | Who's banned from live sharing, and until when |
+| `!push off` | Stop every phone and watch notification at once, Need help included; each is posted to the room instead |
+| `!push on` | Start notifications again (`!push` alone says which it is) |
 
 When an app asks for a name, the bot posts it in the main room as its own
 📱 request. React ✅ to accept the name it asked for, reply with a rider's

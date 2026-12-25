@@ -30,7 +30,8 @@ import           FX.Clock            (Clock, now)
 import           FX.Logging          (LogFX, logErrorL, logInfoL, tshow)
 import           FX.Store            (Store, dropDevice, fireArrival,
                                       markPushed, nextPushDue, prunePushed,
-                                      pushDevices, pushDue, takeFinishedExports)
+                                      pushDevices, pushDue, pushSwitch,
+                                      takeFinishedExports)
 import           FX.Wake             (Waker, waitWoken)
 import           GHC.Clock           (getMonotonicTime)
 import           Live.Feed           (Session (..))
@@ -84,7 +85,7 @@ tellExports send = do
 -- | Forever: a tick, then sleep until poked or the next thing is due (at
 -- least two seconds apart, so a burst of pokes is one tick). A failed
 -- tick is logged and the next one goes on; a cancel (shutdown) stops it.
--- While @off@ says so (the kill switch), nothing is sent: what comes due is
+-- While it's off (the bot's !push off, or @off@: the push-off file), nothing is sent: what comes due is
 -- marked handled ('holdTick') and listed for the bot to post, so it can be
 -- seen, and nothing piles up for when it's back on.
 pushLoop :: (Store :> es, Bus :> es, Clock :> es, LogFX :> es, IOE :> es) => Sender es -> Waker -> IO Bool -> Eff es ()
@@ -92,10 +93,14 @@ pushLoop send waker off = do
   wasOff <- liftIO (newIORef False)
   forever do
     began <- liftIO getMonotonicTime
-    held <- liftIO off
+    switched <- trySync (timestamp <$> now >>= pushSwitch Nothing) >>= \case
+      Right (o, _) -> pure o
+      Left e -> False <$ logErrorL ["push switch unreadable: ", tshow e]
+    file <- liftIO off
+    let held = switched || file
     before <- liftIO (atomicModifyIORef' wasOff (held,))
     when (held /= before) $
-      logErrorL [if held then "push is off: nothing is sent until push-off is removed" else "push is back on"]
+      logErrorL [if held then "push is off (!push off, or the push-off file): nothing is sent" else "push is back on"]
     wait <- if held then hold else tick
     liftIO do
       _ <- waitWoken waker wait

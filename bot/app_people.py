@@ -25,6 +25,10 @@ device to a rider, hiding one from the public counts.
                                  ends their open sessions too
     !unban <who>                 lift it early
     !bans                        who's banned, and until when
+    !push [off|on]               phone and watch notifications for everyone:
+                                 off stops them all at once (each one is
+                                 posted here instead, never sent later);
+                                 on starts them again
 
 <who> is a rider or a guest's name as the live map shows it (flying-ray).
 
@@ -61,7 +65,7 @@ USAGE = {"link": "!link <device> <rider>", "unlink": "!unlink <device>", "refuse
 
 # Live sessions (live/API.md /backend/live/*): straight to dwp-api over
 # HTTP with the token, so they don't need MQTT.
-LIVE_COMMANDS = {"!end", "!ban", "!unban", "!bans"}
+LIVE_COMMANDS = {"!end", "!ban", "!unban", "!bans", "!push"}
 HST = ZoneInfo("Pacific/Honolulu")
 DURATION = re.compile(r"^(\d+(?:\.\d+)?)\s*(m|min|h|hr|d)?$")
 
@@ -93,6 +97,15 @@ def _sessions(n):
 def live_text(cmd, words, call=None):
     """!end, !ban, !unban, !bans: the reply."""
     call = call or _call
+    if cmd == "!push":
+        if len(words) > 1 or (words and words[0].lower() not in ("on", "off")):
+            return "Use !push, !push off or !push on."
+        r = call("/backend/push", {"off": words[0].lower() == "off"} if words else None)
+        if r.get("off"):
+            since = f" since {_until(r['since'])}" if r.get("since") else ""
+            return (f"🔇 Notifications are off{since}: nobody's phone or watch is told anything, Need help "
+                    "included. Each one is posted here instead. !push on starts them again.")
+        return "🔔 Notifications are on."
     if cmd == "!bans":
         bans = call("/backend/live/bans")["bans"]
         if not bans:

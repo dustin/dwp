@@ -10,6 +10,7 @@ module Store.Push
   , markPushed
   , prunePushed
   , takeFinishedExports
+  , pushSwitch
   ) where
 
 import           API.Crews            (Flags (..), memberships)
@@ -439,6 +440,17 @@ prunePushed c now = execute c
   ("DELETE FROM push_sent WHERE at < ? AND at < " <> syncedBefore ["push_sent"]
      <> " AND session NOT IN (SELECT id FROM live_sessions)")
   [toField (later (negate (7 * nominalDay)) now)]
+
+-- | The bot's !push: off (True) or on (False), or just ask (Nothing).
+-- Whether notifications are off, and since when.
+pushSwitch :: Conn -> Maybe Bool -> Timestamp -> IO (Bool, Maybe Timestamp)
+pushSwitch c turn now = do
+  case turn of
+    Just True -> execute c "INSERT OR IGNORE INTO push_switch(id, since) VALUES (1, ?)" [toField now]
+    Just False -> execute c "DELETE FROM push_switch" []
+    Nothing -> pure ()
+  r <- queryOne c "SELECT since FROM push_switch" []
+  pure (maybe (False, Nothing) (\x -> (True, Just (col "since" x))) r)
 
 -- | Finished exports nobody has told yet, marked told.
 takeFinishedExports :: Conn -> IO [ExportRow]

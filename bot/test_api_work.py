@@ -237,6 +237,20 @@ class RequestsTest(Work):
             self.assertEqual(app_people.people_text(["jeff", "30"]), "No devices for jeff in the last 30 days.")
         self.assertEqual(asked, ["/backend/devices?days=0", "/backend/devices?days=30"])
 
+    def test_push_switch(self):
+        asked = []
+
+        def call(path, body=None):
+            asked.append((path, body))
+            off = bool(body and body["off"])
+            return {"off": off, "since": time.time() if off else None}
+        live = app_people.live_text
+        self.assertTrue(live("!push", ["off"], call).startswith("🔇 Notifications are off since "))
+        self.assertEqual(live("!push", ["on"], call), "🔔 Notifications are on.")
+        self.assertEqual(live("!push", [], call), "🔔 Notifications are on.")
+        self.assertEqual(live("!push", ["maybe"], call), "Use !push, !push off or !push on.")
+        self.assertEqual(asked, [("/backend/push", {"off": True}), ("/backend/push", {"off": False}), ("/backend/push", None)])
+
     def test_live_commands(self):
         asked = []
 

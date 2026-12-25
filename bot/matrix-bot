@@ -274,6 +274,8 @@ HELP_PEOPLE = [
     ("!ban flying-ray 2h", "no live sharing from that rider or guest for a while (30m, 2h, 1d); ends their open sessions too"),
     ("!unban flying-ray", "let them share live again"),
     ("!bans", "who's banned from live sharing, and until when"),
+    ("!push off", "stop every phone and watch notification at once, Need help included; each is posted here instead"),
+    ("!push on", "start notifications again (!push alone says which it is)"),
     ("(a reply to a 📱 request) walter", "link that device to Walter; \"new <name>\" adds a new rider (after a ✅ on my ➕ question); ✅ takes the name asked for; 👎 refuses"),
 ]
 HELP_ALERTS = [

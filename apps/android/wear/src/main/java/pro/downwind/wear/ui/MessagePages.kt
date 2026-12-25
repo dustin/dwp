@@ -70,6 +70,9 @@ object RunMessages {
 
     data class Queued(val q: QuickMessage, val at: Long)
 
+    /** Sent after Need help, it ends the call: the map stops showing it and everyone who got the alert hears it's over. */
+    val CANCEL_HELP = QuickMessage("cancel-help", "Need help cancelled")
+
     const val UNDO_MS = 5_000L
     const val CONFIRM_MS = 4_000L
 
@@ -229,6 +232,9 @@ fun HelpPage(q: QuickMessage, locked: Boolean, stem: Boolean, spin: Float, ready
                 Ring(spin.toDouble(), HelpRed, "")
                 Text("Keep turning up to send", fontSize = 10.sp, color = Hint)
             }
+            // sent: take it back for everyone at once (ends the alert on maps, tells who got it)
+            !locked && (live.lastSaid?.urgent == true || live.pending.lastOrNull()?.urgent == true) ->
+                Pill("Cancel Need help", Color(0xFF555555)) { RunMessages.sendNow(RunMessages.CANCEL_HELP) }
             !locked -> HoldToSend(q)
             else -> {
                 if (stem) Text("Button twice to send", fontSize = 10.sp, color = ButtonHint)
