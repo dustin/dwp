@@ -83,11 +83,17 @@ public struct RecorderEvent: Codable, Sendable, Equatable {
 /// run): only the time is kept, and the GPX places it on the track at the
 /// fix nearest that time. Describing, moving or deleting it comes later,
 /// on the run (dwp #192); Wear OS is #193.
+///
+/// A message from a trusted escort is pinned too, when the watch or phone
+/// receives it (Dustin 2026-12-24), named for it ("✋ Ka'a boat: STOP").
 public struct Pin: Codable, Sendable, Equatable {
     public var t: Double
+    /// What it was, when not a press: an escort's message.
+    public var name: String?
 
-    public init(t: Double) {
+    public init(t: Double, name: String? = nil) {
         self.t = t
+        self.name = name
     }
 }
 
@@ -279,7 +285,7 @@ public struct RunRecord: Sendable {
         for p in pins {
             guard let f = valid.min(by: { abs($0.t - p.t) < abs($1.t - p.t) }) else { continue }
             s += "<wpt lat=\"\(Self.coord(f.lat))\" lon=\"\(Self.coord(f.lon))\"><time>\(Self.time(p.t))</time>"
-                + "<name>\(Self.escape("Marked " + Self.local(p.t, "HH:mm:ss")))</name><type>pin</type></wpt>\n"
+                + "<name>\(Self.escape(p.name ?? "Marked " + Self.local(p.t, "HH:mm:ss")))</name><type>pin</type></wpt>\n"
         }
         return s
     }

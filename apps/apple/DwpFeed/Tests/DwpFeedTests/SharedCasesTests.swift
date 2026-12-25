@@ -210,6 +210,7 @@ final class SharedCasesTests: XCTestCase {
                 let es = try JSONDecoder().decode([LiveFeed.Escort].self, from: JSONSerialization.data(withJSONObject: [e]))
                 let fresh = rep.take(es, me: tp["me"] as? String, trusted: trusted, now: now.doubleValue)
                 XCTAssertEqual(fresh?.id, step["expect_new"] as? String, "repeat step \(i)")
+                if let a = step["expect_arrived"] as? [String] { XCTAssertEqual(rep.arrived.map(\.hint.id), a, "repeat step \(i) arrived") }
             } else if let id = step["dismiss"] as? String {
                 rep.dismiss(id)
             } else if let ids = step["told"] as? [String] {

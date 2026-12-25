@@ -130,11 +130,11 @@ final class RecordingTests: XCTestCase {
         let j = try Journal.create(at: url, header: header())
         for f in fixes(5) { try j.append(f) }
         try j.pin(Pin(t: t0 + 3.4))
-        try j.pin(Pin(t: t0 + 60)) // after the last fix: the last fix
+        try j.pin(Pin(t: t0 + 60, name: "✋ Support: STOP")) // after the last fix: the last fix; an escort's message
         j.close()
 
         let rec = try XCTUnwrap(RunRecord.read(Data(contentsOf: url)))
-        XCTAssertEqual(rec.pins, [Pin(t: t0 + 3.4), Pin(t: t0 + 60)])
+        XCTAssertEqual(rec.pins, [Pin(t: t0 + 3.4), Pin(t: t0 + 60, name: "✋ Support: STOP")])
         XCTAssertEqual(rec.trimmed().pins.count, 2)
         let data = rec.gpx()
         let text = try XCTUnwrap(String(data: data, encoding: .utf8))
@@ -143,6 +143,7 @@ final class RecordingTests: XCTestCase {
             + "<time>2025-12-02T18:26:43.400Z</time>"))
         XCTAssertTrue(text.contains("<wpt lat=\"\(RunRecord.coord(f4.lat))\" lon=\"\(RunRecord.coord(f4.lon))\">"))
         XCTAssertEqual(text.components(separatedBy: "<type>pin</type></wpt>").count, 3)
+        XCTAssertTrue(text.contains("<name>✋ Support: STOP</name>"))
         // Waypoints come before the track (GPX 1.1 order), and aren't points.
         XCTAssertLessThan(try XCTUnwrap(text.range(of: "<wpt"))?.lowerBound ?? text.endIndex,
                           try XCTUnwrap(text.range(of: "<trk>")).lowerBound)

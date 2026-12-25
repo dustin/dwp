@@ -326,6 +326,15 @@ final class Recorder: NSObject, ObservableObject {
         WKInterfaceDevice.current().play(.click)
     }
 
+    /// An escort's message received during the run, pinned where the run was
+    /// then (Dustin 2026-12-24), named for it; no tap, the message has its own.
+    func pinMessage(_ name: String, at t: Double) {
+        guard phase == .running, record != nil else { return }
+        let p = Pin(t: t, name: name)
+        record?.pins.append(p)
+        note { try journal?.pin(p) }
+    }
+
     /// At launch: a run whose app and session both died (reboot, dead
     /// battery) is saved from its journal as it stands, and any journal
     /// that ended but never became an upload becomes one.

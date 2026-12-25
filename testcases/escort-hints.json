@@ -1,5 +1,5 @@
 {
- "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds, messages without text and any with a `when` (#172) passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5. Messages (#171): one without an acknowledgement fills the screen 60 s, cued when it comes and every 15 s; one asking for it fills the screen first until acknowledged, cued every 5 s, after the first cue only to say look (reminder). Repeats (#171 fixes): the same message (words, emoji, kind, place, riders) from the same escort within repeat_window_s of one taken is the same message: never a new takeover, put away and acknowledged with it, acknowledged at once if that one was already put away. Every hint taken is reported back once (got) until a batch tells the escort. Receipts: per rider, those it was for then anyone else whose device took it or acknowledged it (names any case, first spelling kept), state acknowledged, got, else sent once through the server or sending; after = seconds after it was sent.",
+ "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds, messages without text and any with a `when` (#172) passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5. Messages (#171): one without an acknowledgement fills the screen 60 s, cued when it comes and every 15 s; one asking for it fills the screen first until acknowledged, cued every 5 s, after the first cue only to say look (reminder). Repeats (#171 fixes): the same message (words, emoji, kind, place, riders) from the same escort within repeat_window_s of one taken is the same message: never a new takeover, put away and acknowledged with it, acknowledged at once if that one was already put away. Every hint taken is reported back once (got) until a batch tells the escort. Receipts: per rider, those it was for then anyone else whose device took it or acknowledged it (names any case, first spelling kept), state acknowledged, got, else sent once through the server or sending; after = seconds after it was sent. expect_arrived: what that take brought that's new and not a repeat (the run pins each).",
  "rule": {
   "shown_s": 600,
   "screen_s": 60,
@@ -404,6 +404,9 @@
     "expect_new": "r1",
     "expect_got": [
      "r1"
+    ],
+    "expect_arrived": [
+     "r1"
     ]
    },
    {
@@ -416,7 +419,8 @@
     "expect_got": [
      "r1",
      "r2"
-    ]
+    ],
+    "expect_arrived": []
    },
    {
     "t": 1014,
@@ -460,6 +464,9 @@
     "expect_got": [
      "r3",
      "r4"
+    ],
+    "expect_arrived": [
+     "r3"
     ]
    },
    {
@@ -471,7 +478,10 @@
      "r4",
      "r5"
     ],
-    "expect_new": "r5"
+    "expect_new": "r5",
+    "expect_arrived": [
+     "r5"
+    ]
    },
    {
     "t": 1050,

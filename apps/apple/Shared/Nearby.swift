@@ -139,7 +139,12 @@ final class Nearby: NSObject, ObservableObject {
         at = Date()
         failing = false
         guard running, let es = feed.escorts else { return }
-        hints.take(es, me: WhosOut.me, trusted: trusted, now: Date().timeIntervalSince1970)
+        let now = Date().timeIntervalSince1970
+        hints.take(es, me: WhosOut.me, trusted: trusted, now: now)
+        // each message received is pinned on the run, like an Action button press
+        for a in hints.arrived {
+            Recorder.shared.pinMessage("\(a.hint.symbol) \(a.from): \(a.hint.title)", at: now)
+        }
         tick()
     }
 

@@ -354,6 +354,15 @@ final class Recorder: NSObject, ObservableObject {
         LiveSender.shared.nudge()
     }
 
+    /// An escort's message received during the run, pinned where the run was
+    /// then (Dustin 2026-12-24), named for it, as the watch does.
+    func pinMessage(_ name: String, at t: Double) {
+        guard phase == .running, record != nil else { return }
+        let p = Pin(t: t, name: name)
+        record?.pins.append(p)
+        try? journal?.pin(p)
+    }
+
     /// The latest position: the run's last fix, else the last one seen.
     var position: (lat: Double, lon: Double)? {
         if let f = lastFix { return (f.lat, f.lon) }

@@ -353,6 +353,9 @@ public struct HintTracker: Sendable {
     public private(set) var acks: [String] = []
     /// Taken to show, until a batch has told the escort (#171 receipts).
     public private(set) var got: [String] = []
+    /// What the last `take` brought that wasn't held before and isn't a
+    /// repeat, with who sent it: the run pins each (Dustin 2026-12-24).
+    public private(set) var arrived: [(hint: EscortHint, from: String)] = []
 
     public init() {}
 
@@ -374,6 +377,7 @@ public struct HintTracker: Sendable {
     @discardableResult
     public mutating func take(_ escorts: [LiveFeed.Escort], me: String?, trusted: [String], now: Double) -> EscortHint? {
         var fresh: EscortHint?
+        arrived = []
         for (e, h) in Self.pairs(escorts, me: me, trusted: trusted) where now - h.t < Self.shown {
             let new = held[h.id] == nil && !done.contains(h.id)
             if new { got.append(h.id) }
@@ -387,6 +391,7 @@ public struct HintTracker: Sendable {
                 if done.contains(first.hint.id), h.needsAck { acks.append(h.id) }
             } else if new {
                 fresh = h
+                arrived.append((h, e.title))
             }
             held[h.id] = Held(hint: h, escort: e, came: held[h.id]?.came ?? now, cuedAt: held[h.id]?.cuedAt)
         }
