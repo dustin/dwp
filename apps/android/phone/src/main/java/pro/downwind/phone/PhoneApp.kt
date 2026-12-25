@@ -1,6 +1,8 @@
 package pro.downwind.phone
 
 import android.app.Application
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
 import pro.downwind.wear.ApiAgent
 import pro.downwind.wear.feed.FeedCache
 import pro.downwind.wear.record.LiveSender
@@ -44,6 +46,8 @@ class PhoneApp : Application() {
             ),
         )
         LiveAlerts.init(this)
+        // Whose escorts Trust my crews covers, here and on the watch.
+        MainScope().launch { LiveAlerts.crews.collect { cs -> RunPrefs.takeCrewRiders(cs.filter { it.real }.flatMap { it.riders }) } }
         DataExport.init(this)
         Pairing.start(this)
         UploadWorker.schedule(this)

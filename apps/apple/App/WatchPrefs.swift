@@ -17,8 +17,16 @@ final class WatchPrefs: ObservableObject {
     /// Escorts trusted or not here, until the phone has them (TrustEdit).
     @Published private(set) var trustEdits: [TrustEdit]
 
-    /// Escorts whose hints show (#164): the phone's list with this watch's changes on top.
-    var trusted: [String] { Trust.apply(screen.trustedEscorts, trustEdits) }
+    /// Escorts trusted by name: the phone's list with this watch's changes on top.
+    var listed: [String] { Trust.apply(screen.trustedEscorts, trustEdits) }
+    /// Escorts whose hints show (#164): those, and with trustCrews anyone in the rider's crews.
+    var trusted: [String] {
+        Trust.effective(listed, crewRiders: LiveAlerts.shared.crewRiders, crews: screen.trustCrews)
+    }
+    /// Trusted for being in one of the rider's crews, not by name.
+    func byCrew(_ name: String) -> Bool {
+        Trust.byCrew(listed, name, crewRiders: LiveAlerts.shared.crewRiders, crews: screen.trustCrews)
+    }
 
     func trust(_ name: String, _ on: Bool) {
         trustEdits = Trust.adding(trustEdits, TrustEdit(name: name, on: on))

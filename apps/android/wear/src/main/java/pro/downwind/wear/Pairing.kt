@@ -124,6 +124,7 @@ object Pairing {
             ?.takeIf { it.pages.isNotEmpty() }
             ?.let { RunPrefs.setScreen(it) }
         if (m.containsKey("trustSeen")) RunPrefs.trustSeen(m.getLong("trustSeen"))
+        m.getStringArray("crewRiders")?.let { RunPrefs.takeCrewRiders(it.toList()) }
         m.getString("riderColors")?.let { j ->
             runCatching { recJson.decodeFromString(MapSerializer(String.serializer(), String.serializer()), j) }.getOrNull()
         }?.let { RunPrefs.setRiderColors(it) }

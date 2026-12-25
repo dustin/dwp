@@ -102,6 +102,8 @@ struct RunScreenEditor: View {
                      + "yellow near an edge, red past it, with taps on the watch.")
             }
             Section {
+                Toggle("Trust my crews", isOn: $store.screen.trustCrews)
+                    .onChange(of: store.screen.trustCrews) { _, on in if on { LiveAlerts.shared.loadCrews() } }
                 if store.screen.trustedEscorts.isEmpty {
                     Text("None yet").foregroundStyle(.secondary)
                 }
@@ -113,7 +115,8 @@ struct RunScreenEditor: View {
                 Text("Trusted escorts")
             } footer: {
                 Text("Hints from these escorts (Go wider, Hazard, Head here…) show on the watch and phone during a Live run. "
-                     + "Trust an escort from its card on the live map; anyone else's hints are ignored.")
+                     + "Trust an escort from its card on the live map, or on the watch's Stop page during a run; "
+                     + "anyone else's hints are ignored. Trust my crews also takes them from anyone in your crews.")
             }
         }
         .navigationTitle("Run screen")

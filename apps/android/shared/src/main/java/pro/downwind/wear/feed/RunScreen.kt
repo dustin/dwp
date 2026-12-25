@@ -143,6 +143,8 @@ data class RunScreen(
     val routeSpoken: Boolean = true,
     /** Escorts whose hints show (#164, HintTracker), by who shares them (Escort.name); anyone else's are passed over. */
     val trustedEscorts: List<String> = emptyList(),
+    /** Trust every escort shared by someone in the rider's crews, on top of [trustedEscorts] (Dustin 2026-12-24). Off until turned on. */
+    val trustCrews: Boolean = false,
 ) {
     /** The pages a run of this activity shows: its own, else Default, with fields that don't fit swapped for stand-ins. */
     fun pagesFor(activity: Activity, downwind: Boolean): List<RunPage> {

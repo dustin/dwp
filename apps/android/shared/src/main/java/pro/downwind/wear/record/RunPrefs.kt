@@ -62,6 +62,9 @@ object RunPrefs {
     private val trustState = MutableStateFlow<List<TrustEdit>>(emptyList())
     /** On the watch: escorts trusted or not here, until the phone has them (TrustEdit). */
     val trustEdits: StateFlow<List<TrustEdit>> = trustState.asStateFlow()
+    private val crewState = MutableStateFlow<Set<String>>(emptySet())
+    /** Everyone in a real crew the rider is in, lowercased: whose escorts Trust my crews covers. The phone's, sent to the watch. */
+    val crewRiders: StateFlow<Set<String>> = crewState.asStateFlow()
     private var fetched = 0L
     private var fetchedFor: String? = null
 
@@ -88,6 +91,7 @@ object RunPrefs {
             ?: GearList.fromGear(state.value)
         trustState.value = prefs.getString("trust-edits", null)
             ?.let { runCatching { recJson.decodeFromString(TRUST, it) }.getOrNull() } ?: emptyList()
+        crewState.value = prefs.getStringSet("crew-riders", null)?.toSet() ?: emptySet()
         choiceState.value = prefs.getString("activity", null)
             ?.let { runCatching { recJson.decodeFromString(ActivityChoice.serializer(), it) }.getOrNull() } ?: ActivityChoice()
     }
@@ -223,8 +227,23 @@ object RunPrefs {
 
     private val TRUST = ListSerializer(TrustEdit.serializer())
 
-    /** Escorts whose hints show (#164): the phone's list with the watch's changes on top. */
-    fun trusted(): List<String> = Trust.apply(screenState.value.trustedEscorts, trustState.value)
+    /** Escorts trusted by name: the phone's list with the watch's changes on top. */
+    fun listed(): List<String> = Trust.apply(screenState.value.trustedEscorts, trustState.value)
+
+    /** Escorts whose hints show (#164): those, and with trustCrews anyone in the rider's crews. */
+    fun trusted(): List<String> = Trust.effective(listed(), crewState.value, screenState.value.trustCrews)
+
+    /** Trusted for being in one of the rider's crews, not by name. */
+    fun byCrew(name: String): Boolean = Trust.byCrew(listed(), name, crewState.value, screenState.value.trustCrews)
+
+    /** The rider's crew mates: on the phone from its crew list, on the watch from the phone. */
+    fun takeCrewRiders(riders: Collection<String>) {
+        val s = riders.map { it.lowercase() }.toSet()
+        if (s == crewState.value) return
+        crewState.value = s
+        prefs.edit().putStringSet("crew-riders", s).apply()
+        onChange?.invoke()
+    }
 
     /** On the watch: trust an escort, or stop. The watch's Pairing tells the phone. */
     fun trust(name: String, on: Boolean) {

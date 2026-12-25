@@ -904,6 +904,15 @@ fun RunScreenEditor() {
             }
         }
         item { Text("Trusted escorts", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Trust my crews", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Switch(checked = screen.trustCrews, onCheckedChange = { on ->
+                    set(screen.copy(trustCrews = on))
+                    if (on) LiveAlerts.loadCrews()
+                })
+            }
+        }
         if (screen.trustedEscorts.isEmpty()) item { Text("None yet", fontSize = 15.sp, color = Secondary) }
         items(screen.trustedEscorts) { name ->
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -914,7 +923,8 @@ fun RunScreenEditor() {
         item {
             Text(
                 "Hints from these escorts (Go wider, Hazard, Head here…) show on the watch and phone during a Live run. " +
-                    "Trust an escort from its card on the live map; anyone else's hints are ignored.",
+                    "Trust an escort from its card on the live map, or under the watch's radar during a run; anyone else's hints " +
+                    "are ignored. Trust my crews also takes them from anyone in your crews.",
                 fontSize = 13.sp, color = Secondary,
             )
         }

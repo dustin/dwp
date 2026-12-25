@@ -338,6 +338,17 @@ object Trust {
     fun apply(list: List<String>, edits: List<TrustEdit>): List<String> =
         edits.sortedBy { it.seq }.fold(list) { l, e -> set(l, e.name, e.on) }
 
+    /**
+     * Whom to take hints from: the list, and with [crews] on, everyone in the rider's crews too (an escort shared by a
+     * crew mate, under their rider name; guests' names have a hyphen no rider's has).
+     */
+    fun effective(list: List<String>, crewRiders: Set<String>, crews: Boolean): List<String> =
+        if (!crews) list else crewRiders.sorted().fold(list) { l, r -> set(l, r, true) }
+
+    /** Trusted only for being in one of the rider's crews: not on the list. */
+    fun byCrew(list: List<String>, name: String, crewRiders: Set<String>, crews: Boolean): Boolean =
+        crews && !has(list, name) && name.lowercase() in crewRiders
+
     /** Adds one, dropping any earlier one for the same escort. */
     fun adding(edits: List<TrustEdit>, e: TrustEdit): List<TrustEdit> =
         edits.filterNot { it.name.equals(e.name, ignoreCase = true) } + e

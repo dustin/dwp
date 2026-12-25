@@ -261,7 +261,9 @@ struct RunView: View {
 }
 
 /// The radar, and once the crown has cleared Water Lock, scroll down for
-/// who's out nearby (the Who's out rows).
+/// who's out nearby (the Who's out rows), then the escorts, each with its
+/// Trust button (Dustin 2026-12-24: couldn't trust an escort mid-run; Out
+/// now isn't there during a run). As on Wear OS.
 ///
 /// The crown does the scrolling, one step per rider (a wet screen won't
 /// swipe, Dustin 2026-12-05): the page takes the crown's focus itself
@@ -274,6 +276,8 @@ private struct RadarPage: View {
 
     var body: some View {
         let rows = now.nearby
+        let escorts = now.escorts
+        let steps = rows.count + escorts.count
         GeometryReader { g in
             ScrollViewReader { proxy in
                 ScrollView {
@@ -282,18 +286,25 @@ private struct RadarPage: View {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
                             OutRowView(row: r, heading: now.heading).id(i + 1)
                         }
+                        ForEach(Array(escorts.enumerated()), id: \.element.id) { i, e in
+                            VStack(alignment: .leading, spacing: 2) {
+                                EscortRowView(row: e, heading: now.heading)
+                                EscortTrustButton(name: e.escort.name)
+                            }
+                            .id(rows.count + i + 1)
+                        }
                     }
                 }
                 .scrollDisabled(true)  // the crown moves it; a wet swipe only fought it
                 .focusable()
                 .focused($focused)
-                .digitalCrownRotation($crown, from: 0, through: Double(max(rows.count, 1)), by: 1,
+                .digitalCrownRotation($crown, from: 0, through: Double(max(steps, 1)), by: 1,
                                       sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
                 .onChange(of: crown) { _, c in
-                    let i = min(rows.count, max(0, Int(c.rounded())))
+                    let i = min(steps, max(0, Int(c.rounded())))
                     withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(i, anchor: i == 0 ? .top : .center) }
                 }
-                .onChange(of: rows.count) { _, n in if crown > Double(n) { crown = Double(n) } }
+                .onChange(of: steps) { _, n in if crown > Double(n) { crown = Double(n) } }
             }
         }
         .onAppear { focused = true }

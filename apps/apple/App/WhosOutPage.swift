@@ -160,19 +160,36 @@ struct EscortView: View {
                         if let p = e.place { Text(p).font(.footnote).multilineTextAlignment(.center) }
                         if let w = e.escort.with { Text(w).font(.footnote.bold()).multilineTextAlignment(.center) }
                         // Its hints (Go wider, Hazard, Head here…) show during a run (#164).
-                        let trusted = Trust.has(prefs.trusted, e.escort.name)
-                        Button {
-                            prefs.trust(e.escort.name, !trusted)
-                        } label: {
-                            Label(trusted ? "Trusted" : "Trust hints", systemImage: trusted ? "checkmark.shield.fill" : "shield")
-                        }
-                        .tint(trusted ? .blue : nil)
-                        .padding(.top, 4)
+                        EscortTrustButton(name: e.escort.name).padding(.top, 4)
                     }
                 }
             } else {
                 Text("That escort isn't sharing any more.").font(.footnote)
             }
+        }
+    }
+}
+
+/// Trust an escort's messages, or stop (#164): on its page, and on the Stop
+/// page during a run. One trusted only for being in the rider's crews says
+/// so; to stop that, turn off "Trust my crews" on the phone.
+struct EscortTrustButton: View {
+    @ObservedObject private var prefs = WatchPrefs.shared
+    @ObservedObject private var alerts = LiveAlerts.shared
+    let name: String
+
+    var body: some View {
+        if prefs.byCrew(name) {
+            Label("Trusted · crew", systemImage: "checkmark.shield.fill")
+                .font(.footnote).foregroundStyle(.blue)
+        } else {
+            let trusted = Trust.has(prefs.listed, name)
+            Button {
+                prefs.trust(name, !trusted)
+            } label: {
+                Label(trusted ? "Trusted" : "Trust hints", systemImage: trusted ? "checkmark.shield.fill" : "shield")
+            }
+            .tint(trusted ? .blue : nil)
         }
     }
 }

@@ -415,6 +415,19 @@ public enum Trust {
         edits.sorted { $0.seq < $1.seq }.reduce(list) { set($0, $1.name, $1.on) }
     }
 
+    /// Whom to take hints from: the list, and with `crews` on, everyone in
+    /// the rider's crews too (an escort shared by a crew mate, under their
+    /// rider name; guests' names have a hyphen no rider's has).
+    public static func effective(_ list: [String], crewRiders: Set<String>, crews: Bool) -> [String] {
+        guard crews else { return list }
+        return crewRiders.sorted().reduce(list) { set($0, $1, true) }
+    }
+
+    /// Trusted only for being in one of the rider's crews: not on the list.
+    public static func byCrew(_ list: [String], _ name: String, crewRiders: Set<String>, crews: Bool) -> Bool {
+        crews && !has(list, name) && crewRiders.contains(name.lowercased())
+    }
+
     /// Adds one, dropping any earlier one for the same escort.
     public static func adding(_ edits: [TrustEdit], _ e: TrustEdit) -> [TrustEdit] {
         edits.filter { $0.name.lowercased() != e.name.lowercased() } + [e]

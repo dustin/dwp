@@ -13,4 +13,14 @@ final class TrustTests: XCTestCase {
         XCTAssertEqual(edits.count, 2)
         XCTAssertEqual(Trust.apply(phone, edits), [])
     }
+
+    func testCrewMatesTrustedOnlyWhenTurnedOn() {
+        let crew: Set<String> = ["walter", "apphia"]
+        XCTAssertEqual(Trust.effective(["Boat"], crewRiders: crew, crews: false), ["Boat"])
+        XCTAssertEqual(Trust.effective(["Walter"], crewRiders: crew, crews: true), ["Walter", "apphia"])
+        XCTAssertTrue(Trust.byCrew(["Boat"], "Walter", crewRiders: crew, crews: true))
+        XCTAssertFalse(Trust.byCrew(["walter"], "Walter", crewRiders: crew, crews: true))
+        XCTAssertFalse(Trust.byCrew([], "Walter", crewRiders: crew, crews: false))
+        XCTAssertFalse(Trust.byCrew([], "Swift-honu", crewRiders: crew, crews: true))
+    }
 }

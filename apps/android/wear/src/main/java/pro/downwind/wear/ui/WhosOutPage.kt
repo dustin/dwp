@@ -134,18 +134,26 @@ internal fun EscortRowView(e: EscortRow) {
             val context = LocalContext.current
             val screen by RunPrefs.screen.collectAsState()
             val edits by RunPrefs.trustEdits.collectAsState()
-            val trusted = Trust.has(Trust.apply(screen.trustedEscorts, edits), e.escort.name)
-            Text(
-                if (trusted) "✓ Trusted" else "Trust hints", fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
-                color = if (trusted) Color.White else Color(0xFF0A84FF),
-                modifier = Modifier.padding(top = 3.dp)
-                    .background(if (trusted) Color(0xFF0A3D7A) else Color.Transparent, RoundedCornerShape(8.dp))
-                    .clickable {
-                        RunPrefs.trust(e.escort.name, !trusted)
-                        Pairing.tellPhone(context)
-                    }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-            )
+            val crew by RunPrefs.crewRiders.collectAsState()
+            val listed = Trust.apply(screen.trustedEscorts, edits)
+            if (Trust.byCrew(listed, e.escort.name, crew, screen.trustCrews)) {
+                // Trust my crews on the phone covers it.
+                Text("✓ Trusted · crew", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0A84FF),
+                    modifier = Modifier.padding(top = 3.dp).padding(horizontal = 8.dp, vertical = 4.dp))
+            } else {
+                val trusted = Trust.has(listed, e.escort.name)
+                Text(
+                    if (trusted) "✓ Trusted" else "Trust hints", fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                    color = if (trusted) Color.White else Color(0xFF0A84FF),
+                    modifier = Modifier.padding(top = 3.dp)
+                        .background(if (trusted) Color(0xFF0A3D7A) else Color.Transparent, RoundedCornerShape(8.dp))
+                        .clickable {
+                            RunPrefs.trust(e.escort.name, !trusted)
+                            Pairing.tellPhone(context)
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
         }
         e.meters?.let { m ->
             val d = Geo.distance(m)

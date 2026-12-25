@@ -272,10 +272,13 @@ public struct RunScreen: Codable, Sendable, Equatable {
     /// Escorts whose hints show (#164, HintTracker), by who shares them
     /// (LiveFeed.Escort.name); anyone else's are passed over.
     public var trustedEscorts: [String]
+    /// Trust every escort shared by someone in the rider's crews, on top of
+    /// trustedEscorts (Dustin 2026-12-24). Off until the rider turns it on.
+    public var trustCrews: Bool
 
     public init(pages: [RunPage], byActivity: [String: [RunPage]] = [:], clockOnTop: Bool = true,
                 maxHaptic: Bool = false, showUnits: Bool = true, hrZoneColors: Bool = false, askOnLand: Bool = true,
-                guideRoute: Bool = true, routeSpoken: Bool = true, trustedEscorts: [String] = []) {
+                guideRoute: Bool = true, routeSpoken: Bool = true, trustedEscorts: [String] = [], trustCrews: Bool = false) {
         self.pages = pages
         self.byActivity = byActivity
         self.clockOnTop = clockOnTop
@@ -286,10 +289,11 @@ public struct RunScreen: Codable, Sendable, Equatable {
         self.guideRoute = guideRoute
         self.routeSpoken = routeSpoken
         self.trustedEscorts = trustedEscorts
+        self.trustCrews = trustCrews
     }
 
     enum CodingKeys: String, CodingKey {
-        case pages, byActivity, clockOnTop, maxHaptic, showUnits, hrZoneColors, askOnLand, guideRoute, routeSpoken, trustedEscorts
+        case pages, byActivity, clockOnTop, maxHaptic, showUnits, hrZoneColors, askOnLand, guideRoute, routeSpoken, trustedEscorts, trustCrews
     }
 
     /// Setups saved before a setting existed get its default.
@@ -305,6 +309,7 @@ public struct RunScreen: Codable, Sendable, Equatable {
         guideRoute = try c.decodeIfPresent(Bool.self, forKey: .guideRoute) ?? true
         routeSpoken = try c.decodeIfPresent(Bool.self, forKey: .routeSpoken) ?? true
         trustedEscorts = try c.decodeIfPresent([String].self, forKey: .trustedEscorts) ?? []
+        trustCrews = try c.decodeIfPresent(Bool.self, forKey: .trustCrews) ?? false
     }
 
     /// The pages a run of this activity shows: its own, else Default,

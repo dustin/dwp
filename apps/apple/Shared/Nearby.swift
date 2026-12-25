@@ -128,7 +128,8 @@ final class Nearby: NSObject, ObservableObject {
         #if os(watchOS)
         WatchPrefs.shared.trusted
         #else
-        RunScreenStore.shared.screen.trustedEscorts
+        let s = RunScreenStore.shared.screen
+        return Trust.effective(s.trustedEscorts, crewRiders: LiveAlerts.shared.crewRiders, crews: s.trustCrews)
         #endif
     }
 
