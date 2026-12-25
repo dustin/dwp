@@ -304,7 +304,14 @@ struct EscortSetupView: View {
                 }
             }
         }
-        .onAppear { with = Set(escort.info?.riders ?? []) }
+        .onAppear {
+            with = Set(escort.info?.riders ?? [])
+            // a new escort starts as the rider's real name, else their username as it is
+            if label.trimmingCharacters(in: .whitespaces).isEmpty, let d = EscortInfo.defaultLabel(
+                me: WhosOut.me, ridersCSV: SiteFiles().cached(SiteFiles.Path.riders).map { String(decoding: $0.data, as: UTF8.self) }) {
+                label = d
+            }
+        }
     }
 }
 

@@ -35,8 +35,9 @@ extension LiveFeed {
         enum CodingKeys: String, CodingKey { case name, session, label, picked = "icon", riders = "for", last, points, hints }
 
         public var icon: String { picked ?? EscortIcon.icon }
-        /// Its name ("Walter's boat"), else who's sharing it: "Escort · Swift-honu".
-        public var title: String { label ?? "Escort · \(name.capitalized)" }
+        /// Its name ("Walter's boat"), else who's sharing it, as they're
+        /// called (never re-capitalized, Dustin 2026-12-24): "Escort · swift-honu".
+        public var title: String { label ?? "Escort · \(name)" }
         /// "with Dustin, Walter", or nil.
         public var with: String? {
             guard let r = riders, !r.isEmpty else { return nil }
@@ -149,6 +150,22 @@ public struct EscortInfo: Codable, Sendable, Equatable {
         let l = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         self.label = l.isEmpty ? nil : String(l.prefix(40))
         self.riders = riders
+    }
+
+    /// The name a new escort starts with (Dustin 2026-12-24): the rider's
+    /// real name from runs/riders.csv, else their username as it is.
+    public static func defaultLabel(me: String?, ridersCSV: String?) -> String? {
+        guard let me, !me.isEmpty else { return nil }
+        if let csv = ridersCSV {
+            let rows = CSV.parse(csv)
+            if let head = rows.first {
+                let col = Columns(head)
+                for row in rows.dropFirst() where col.text(row, "rider")?.lowercased() == me.lowercased() {
+                    if let n = col.text(row, "name")?.trimmingCharacters(in: .whitespaces), !n.isEmpty { return n }
+                }
+            }
+        }
+        return me
     }
 
     public func encode(to encoder: Encoder) throws {

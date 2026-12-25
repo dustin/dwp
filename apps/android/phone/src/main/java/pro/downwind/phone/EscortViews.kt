@@ -378,7 +378,12 @@ private fun ComposerDialog(start: EscortMessage?, editing: Boolean, done: (sent:
 private fun EscortSetup(riders: List<String>, current: EscortInfo?, close: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("escort", Context.MODE_PRIVATE) }
-    var label by remember { mutableStateOf(current?.label ?: prefs.getString("label", "") ?: "") }
+    // a new escort starts as the rider's real name, else their username as it is
+    var label by remember {
+        mutableStateOf(current?.label ?: prefs.getString("label", "")?.takeIf { it.isNotBlank() }
+            ?: EscortInfo.defaultLabel(pro.downwind.wear.Runs.get(context).log.value.account?.takeIf { it.status == "linked" }?.name,
+                RiderRuns.files(context).cached(pro.downwind.wear.feed.SiteFiles.RIDERS)?.text) ?: "")
+    }
     var icon by remember { mutableStateOf(current?.icon ?: prefs.getString("icon", null) ?: ESCORT_ICON) }
     var with by remember { mutableStateOf(current?.riders?.toSet() ?: emptySet()) }
     AlertDialog(

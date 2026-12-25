@@ -167,7 +167,7 @@ class WhosOutTest {
         assertEquals(listOf(990.0), b.escorts.map { it.at.t })
         assertEquals(990.0, b.after, 0.0)
         val row = b.escortRows(20.9 to -156.45, 1000.0).first()
-        assertEquals("Escort · Swift-honu", row.escort.title)
+        assertEquals("Escort · swift-honu", row.escort.title)
         assertEquals("with Dustin", row.escort.with)
         assertEquals("🚤", row.escort.icon)
         assertEquals(10.0, row.age, 0.0)

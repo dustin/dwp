@@ -36,8 +36,8 @@ data class Escort(
 ) {
     val icon: String get() = picked ?: ESCORT_ICON
 
-    /** Its name ("Walter's boat"), else who's sharing it: "Escort · Swift-honu". */
-    val title: String get() = label ?: "Escort · ${name.replaceFirstChar { it.uppercase() }}"
+    /** Its name ("Walter's boat"), else who's sharing it, as they're called (never re-capitalized, Dustin 2026-12-24): "Escort · swift-honu". */
+    val title: String get() = label ?: "Escort · $name"
 
     /** "with Dustin, Walter", or null. */
     val with: String?
@@ -108,6 +108,16 @@ data class EscortInfo(
 ) {
     companion object {
         fun of(label: String?, icon: String, riders: List<String>) = EscortInfo(label?.trim()?.take(40)?.ifEmpty { null }, icon, riders)
+
+        /** The name a new escort starts with (Dustin 2026-12-24): the rider's real name from runs/riders.csv, else their username as it is. */
+        fun defaultLabel(me: String?, ridersCsv: String?): String? {
+            if (me.isNullOrEmpty()) return null
+            val rows = ridersCsv?.let { Csv.parse(it) } ?: return me
+            val head = rows.firstOrNull() ?: return me
+            val col = Columns(head)
+            return rows.drop(1).firstOrNull { col.text(it, "rider")?.equals(me, ignoreCase = true) == true }
+                ?.let { col.text(it, "name")?.trim()?.ifEmpty { null } } ?: me
+        }
     }
 }
 
