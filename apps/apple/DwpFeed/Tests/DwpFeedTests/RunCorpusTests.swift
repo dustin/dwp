@@ -102,8 +102,10 @@ final class RunCorpusTests: XCTestCase {
             // an automatic trim is what autoTrim makes (one by hand replaces it)
             if let auto = trims.first, (auto["reason"] as? String)?.hasPrefix("auto") == true {
                 let t = ImportStats.autoTrim(pts)
-                XCTAssertEqual(num(auto["start_ts"]), t?.start, "\(dwid) auto trim start")
-                XCTAssertEqual(num(auto["end_ts"]), t?.end, "\(dwid) auto trim end")
+                // the database keeps a trim to the microsecond
+                func us(_ v: Double?) -> Double? { v.map { ($0 * 1e6).rounded() / 1e6 } }
+                XCTAssertEqual(us(num(auto["start_ts"])), us(t?.start), "\(dwid) auto trim start")
+                XCTAssertEqual(us(num(auto["end_ts"])), us(t?.end), "\(dwid) auto trim end")
             }
             checked += 1
         }

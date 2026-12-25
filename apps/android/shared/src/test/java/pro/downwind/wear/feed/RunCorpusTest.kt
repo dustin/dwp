@@ -95,7 +95,9 @@ class RunCorpusTest {
             val auto = trims.firstOrNull()?.takeIf { it["reason"]!!.jsonPrimitive.content.startsWith("auto") }
             if (auto != null) {
                 val t = ImportStats.autoTrim(pts)
-                if (num(auto["start_ts"]) != t?.start || num(auto["end_ts"]) != t?.end)
+                // the database keeps a trim to the microsecond
+                fun us(v: Double?) = v?.let { Math.round(it * 1e6) / 1e6 }
+                if (us(num(auto["start_ts"])) != us(t?.start) || us(num(auto["end_ts"])) != us(t?.end))
                     bad += "$dwid auto trim: want ${num(auto["start_ts"])}..${num(auto["end_ts"])}, got ${t?.start}..${t?.end}"
             }
             checked++
