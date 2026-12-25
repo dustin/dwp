@@ -47,6 +47,7 @@ final class CrewTests: XCTestCase {
         XCTAssertEqual(crew.flags?.started, false)
         XCTAssertEqual(crew.flags?.ended, false)
         XCTAssertEqual(crew.flags?.messages, false)
+        XCTAssertEqual(crew.flags?.help, true, "help is on in a crew unless turned off")
     }
 
     func testParsesTheTwoCrewsThatCoverEveryone() throws {
@@ -55,12 +56,13 @@ final class CrewTests: XCTestCase {
         XCTAssertEqual(registered.name, "Any Registered User")
         XCTAssertEqual(registered.riders, [])
         XCTAssertFalse(registered.real)
-        // Off here, because the golden's device has nothing of its own on.
-        XCTAssertEqual(registered.flags, LiveAlerts.Flags())
+        // Off here, because the golden's device has nothing of its own on,
+        // help included.
+        XCTAssertEqual(registered.flags, LiveAlerts.Flags(help: false))
 
         let unregistered = try XCTUnwrap(crews.first { $0.virtual == "unregistered" })
         XCTAssertEqual(unregistered.name, "Unregistered users")
-        XCTAssertEqual(unregistered.flags, LiveAlerts.Flags())
+        XCTAssertEqual(unregistered.flags, LiveAlerts.Flags(help: false))
 
         // The reserved ids, so a real crew can never be handed one.
         XCTAssertEqual(registered.id, "00000000-0000-0000-0000-000000000001")

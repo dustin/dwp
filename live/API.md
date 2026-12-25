@@ -73,9 +73,9 @@ state: {
 | `POST /app/uploads` *linked* | `{key, id (UUID), name, foil, board, source?, gpx (base64)}` | `{upload}` | disk |
 | `POST /app/uploads/gear` *linked* | `{key, id, foil, board}` | `{upload}` | disk |
 | `POST /app/uploads/retry` *linked* | `{key, id, gpx? (base64)}` | `{upload}` | disk |
-| `POST /app/push` | `{key, platform, app, token, started, ended, messages, help, going, unregistered_going, unregistered_started, unregistered_ended, unregistered_messages, ask}`; the first four switches are "any registered user" and the last four "unregistered users". A `riders`, a `replays` or a `guests` an older app sends is ignored — the device's rider's crew memberships say who it hears about now, a replay is not news, and each crew that covers everyone says the four kinds; `ask` = changes `[{rider, minutes: [..], every \| day}]` to the asks the device's group (its rider's devices, or its phone and that phone's watches) shares, `minutes: []` stops (see `api/src/API/Push.hs`) | the switches as stored, and `arriving`: what the group asks now | disk |
-| `POST /app/crews` | `{key}` | `crews`: the crews the device's rider is in, then the two that cover everyone, each `{id, name, riders, virtual, going, started, ended, messages}`. A device that isn't linked to a rider isn't refused — the two virtual crews are its own switches and have no roster, so there is nothing about a rider to withhold; it gets just those two | disk |
-| `POST /app/crews/flags` *linked* | `{key, crew (UUID), going, started, ended, messages}`; all four, so a body that meant to turn one off doesn't turn the rest off with it. Refused `not in that crew` for a crew the rider isn't in — an admin puts riders in crews (`/app/admin/change`), and a device may only say what it already agreed to | `crews`, as above | disk |
+| `POST /app/push` | `{key, platform, app, token, started, ended, messages, help, going, unregistered_going, unregistered_started, unregistered_ended, unregistered_messages, unregistered_help, ask}`; the first five switches are "any registered user" and the last five "unregistered users". `help` and `unregistered_help` (Need help) are on unless they say `false`; an older app that sends no `unregistered_help` has `help` speak for both. A `riders`, a `replays` or a `guests` an older app sends is ignored — the device's rider's crew memberships say who it hears about now, a replay is not news, and each crew that covers everyone says the five kinds; `ask` = changes `[{rider, minutes: [..], every \| day}]` to the asks the device's group (its rider's devices, or its phone and that phone's watches) shares, `minutes: []` stops (see `api/src/API/Push.hs`) | the switches as stored, and `arriving`: what the group asks now | disk |
+| `POST /app/crews` | `{key}` | `crews`: the crews the device's rider is in, then the two that cover everyone, each `{id, name, riders, virtual, going, started, ended, messages, help}`. A device that isn't linked to a rider isn't refused — the two virtual crews are its own switches and have no roster, so there is nothing about a rider to withhold; it gets just those two | disk |
+| `POST /app/crews/flags` *linked* | `{key, crew (UUID), going, started, ended, messages, help}`; the first four always, so a body that meant to turn one off doesn't turn the rest off with it. `help` may be left out (an older app): the crew's help is then kept as it is. Refused `not in that crew` for a crew the rider isn't in — an admin puts riders in crews (`/app/admin/change`), and a device may only say what it already agreed to | `crews`, as above | disk |
 | `POST /app/exports` *linked* | `{key, platform?, app?, token?}` | `{export}` | disk |
 | `POST /app/trim` *linked* | `{key, run (the run's id), action: undo \| auto \| set}` (dwp #142); `set` also takes `start` and `end`, the kept part's first and last trackpoint times in epoch seconds, start before end (dwp #112) | `{trim: {run, action}}`; the bot does it, and the run's run.json shows it | outbox |
 | `POST /app/link` *linked* | `{key, code}`: the 8 hex digits a browser or CLI shows (the start of its device hash; spaces, dashes and case don't matter). Links that device to this device's rider, as a phone vouches for its watch, only if it's a browser or CLI (`kind`) asking right now to be that rider, and the only one with that code (dwp #97) | `{linked: device}`; the bot hears the device changed | disk |
@@ -246,14 +246,20 @@ The bot's only HTTP left is on demand, never polling: `GET
   can add but never take away. A crew with nobody in it says nothing, and so
   does a rider in no crew.
 - Three kinds of crew, and `POST /app/crews` lists all of them, each saying the
-  same four kinds. A **real** one is a set of riders known by a uuid and shown
+  same five kinds: going, start, end, messages and help (Need help, and the
+  message after one). Help is on by default in every crew, real or virtual,
+  and is folded like the rest: turning it off in one crew silences only that
+  crew, and a rider still asks through any other crew covering them that has
+  it on. A rider who had help off on every device when help became a crew's
+  flag got it off in their crews too (`keepHelpOff` in
+  `api/src/Store/Schema.hs`). A **real** one is a set of riders known by a uuid and shown
   by a name — the name is not the key, so it can be changed — made by an admin in
   the app and copied to the dwp database by `db/run-events-sync`; each rider's
-  membership says which of going, start, end and messages *they* want to hear
+  membership says which of going, start, end, messages and help *they* want to hear
   about in it. Two are **virtual**, made in `api/src/API/Crews.hs` with no row
   and no roster, to cover the riders no real crew has: **Any Registered User**
-  is the device's own four switches (what it says for itself and for every
-  rider known to it) and **Unregistered users** is the same four for a quiet
+  is the device's own five switches (what it says for itself and for every
+  rider known to it) and **Unregistered users** is the same five for a quiet
   rider's or a made-up name's news. Each rider is covered by exactly one of
   them, so which one speaks depends only on whether the rider is known. Both
   are set by `POST /app/push`, not by `POST /app/crews/flags`, and both are

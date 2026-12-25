@@ -14,8 +14,8 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
 
 /// Notification management, its own page opened from the You page. A list of
 /// crews — the ones this device's rider is in, then the two that cover
-/// everyone — each opening what that crew says. All three say the same four
-/// kinds; the two virtual ones are this device's own switches, which
+/// everyone — each opening what that crew says. All three say the same five
+/// kinds (help, on unless turned off, is one of them); the two virtual ones are this device's own switches, which
 /// POST /app/push carries. Only a real crew is changed through
 /// POST /app/crews/flags.
 struct NotificationsView: View {
@@ -47,7 +47,6 @@ struct NotificationsView: View {
                     LabeledContent("When they're nearly there",
                                    value: asked.isEmpty ? "Nobody" : asked.map(\.rider.capitalized).joined(separator: ", "))
                 }
-                Toggle("Help requests from any rider", isOn: $alerts.prefs.help)
             }
             Section {
                 // Shown whether or not anything is on: this is where a phone
@@ -70,19 +69,19 @@ struct NotificationsView: View {
         .onAppear { alerts.loadCrews() }
     }
 
-    /// What a crew tells this device, in a word: On, Off or Some of the four.
+    /// What a crew tells this device, in a word: On, Off, Help only or Some of the five.
     /// A real crew also says how many riders it has.
     private func summary(_ crew: LiveAlerts.Crew) -> String {
         let f = alerts.flags(crew)
-        let on = [f.going, f.started, f.ended, f.messages].filter { $0 }.count
-        let says = on == 0 ? "Off" : on == 4 ? "On" : "Some"
+        let on = [f.going, f.started, f.ended, f.messages, f.help].filter { $0 }.count
+        let says = on == 0 ? "Off" : on == 5 ? "On" : f.help && on == 1 ? "Help only" : "Some"
         guard crew.real else { return says }
         let n = crew.riders.count
         return (n == 1 ? "1 rider" : "\(n) riders") + " · " + says
     }
 }
 
-/// What one crew says: the four kinds, as this device's rider wants them in
+/// What one crew says: the five kinds, as this device's rider wants them in
 /// it. A real crew's go to dwp-api; the two that cover everyone are this
 /// device's own switches.
 struct CrewNotifications: View {
@@ -123,8 +122,28 @@ struct CrewNotifications: View {
                     }
                 }
             }
+            Section {
+                Toggle("When someone asks for help", isOn: toggle(crew, \.help))
+            } footer: {
+                Text(Self.helpNote(crew))
+            }
         }
         .navigationTitle(crew.name)
+    }
+
+    /// What turning help off here does. Crews add up: off here stops Need help
+    /// coming through this crew only, and it still comes through any other
+    /// crew that covers that rider and has it on.
+    static func helpNote(_ crew: LiveAlerts.Crew) -> String {
+        let only = "Need help comes at once, as a time-sensitive alert. Off here stops it coming through "
+        switch crew.virtual {
+        case "registered":
+            return only + "this one only: you still hear it from riders in your crews that have it on."
+        case "unregistered":
+            return only + "this one only: it covers riders who aren't linked or are live under a made-up name."
+        default:
+            return only + "this crew only: you still hear these riders through Any Registered User, or another crew, if help is on there."
+        }
     }
 
     /// The crew's riders, or what a virtual crew stands for when it has none.

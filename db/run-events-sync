@@ -127,7 +127,7 @@ def row(e):
 
 CREW_COLS = [("id", "UUID"), ("name", "VARCHAR")]
 MEMBER_COLS = [("crew", "UUID"), ("rider", "VARCHAR"), ("going", "VARCHAR"),
-               ("started", "VARCHAR"), ("ended", "VARCHAR"), ("messages", "VARCHAR")]
+               ("started", "VARCHAR"), ("ended", "VARCHAR"), ("messages", "VARCHAR"), ("help", "VARCHAR")]
 
 
 def save_crews(crews, members):
@@ -137,7 +137,9 @@ def save_crews(crews, members):
     been said about. A crew is known by its id and not by its name, so the
     memberships point at the id."""
     crew_rows = [(c["id"], c["name"]) for c in crews]
-    member_rows = [(m["crew"], m["rider"], m["going"], m["started"], m["ended"], m["messages"]) for m in members]
+    # help: an older dwp-api has no such flag, and help was on for everyone then
+    member_rows = [(m["crew"], m["rider"], m["going"], m["started"], m["ended"], m["messages"],
+                    m.get("help", "notify")) for m in members]
     duckdb(temp_table("new_crews", CREW_COLS, crew_rows) + "\n"
            + temp_table("new_members", MEMBER_COLS, member_rows) + """
         begin transaction;
@@ -220,7 +222,7 @@ TABLES = [
       c("ended", "BOOLEAN"), c("updated", "DOUBLE"), c("messages", "BOOLEAN"), c("help", "BOOLEAN"),
       c("arriving", "INTEGER"), c("going", "BOOLEAN"), c("unregistered_going", "BOOLEAN"),
       c("unregistered_started", "BOOLEAN"), c("unregistered_ended", "BOOLEAN"),
-      c("unregistered_messages", "BOOLEAN")], []),
+      c("unregistered_messages", "BOOLEAN"), c("unregistered_help", "BOOLEAN")], []),
     ("push_asks", "push_asks",
      [c("device", "VARCHAR"), c("rider", "VARCHAR"), c("minutes", "INTEGER"), c("day", "VARCHAR"),
       c("fired", "VARCHAR")], []),

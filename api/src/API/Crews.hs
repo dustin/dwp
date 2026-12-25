@@ -1,5 +1,5 @@
 -- | Crews: a named set of riders who hear about each other's going, start,
--- end and messages. A crew is an id, a name and a roster; everything that
+-- end, messages and calls for help. A crew is an id, a name and a roster; everything that
 -- decides who is told lives on the membership, so each rider says for
 -- themselves what they want to hear about in each crew they are in.
 --
@@ -9,9 +9,9 @@
 -- kind contributes. So folding a device's own switch with its memberships
 -- needs no case for "it is in no crew", which a 'Bool' would.
 --
--- Two crews cover the riders no real crew has, each with the same four flags:
+-- Two crews cover the riders no real crew has, each with the same five flags:
 -- "any registered user", which is a device's own switches, and "unregistered
--- users", which is the same four for a rider we don't know. Neither has a row
+-- users", which is the same five for a rider we don't know. Neither has a row
 -- or a roster, so both are made here.
 module API.Crews
   ( CrewId (..)
@@ -54,7 +54,7 @@ import           Data.Text       (Text)
 import qualified Data.Text       as T
 import           Data.UUID       (UUID, fromText, nil, toText)
 
--- | A crew's body is small: a crew and four flags.
+-- | A crew's body is small: a crew and five flags.
 maxBody :: Int
 maxBody = 4 * 1024
 
@@ -80,15 +80,16 @@ data Flags = Flags
   , fStarted  :: Notify -- ^ a rider starting a run
   , fEnded    :: Notify -- ^ a run finishing, or going quiet
   , fMessages :: Notify -- ^ quick messages from a rider in the crew
+  , fHelp     :: Notify -- ^ a rider in the crew asking for help (and their message after it)
   }
   deriving stock (Eq, Show)
 
 instance Semigroup Flags where
   a <> b = Flags (a.fGoing <> b.fGoing) (a.fStarted <> b.fStarted)
-                 (a.fEnded <> b.fEnded) (a.fMessages <> b.fMessages)
+                 (a.fEnded <> b.fEnded) (a.fMessages <> b.fMessages) (a.fHelp <> b.fHelp)
 
 instance Monoid Flags where
-  mempty = Flags Ignore Ignore Ignore Ignore
+  mempty = Flags Ignore Ignore Ignore Ignore Ignore
 
 -- | A rider's membership of a crew: what they want to hear about in it, and
 -- the rest of the crew, since a crew only speaks for its own.
@@ -110,7 +111,7 @@ instance ToJSON CrewRow where
   toJSON c = object ["id" .= c.crew, "name" .= c.name]
 
 -- | A crew_members row, as the store reads it and as the sync sends it: the
--- four flags flat, one row per rider in a crew.
+-- five flags flat, one row per rider in a crew.
 data MemberRow = MemberRow
   { crew     :: CrewId
   , rider    :: Rider
@@ -118,6 +119,7 @@ data MemberRow = MemberRow
   , started  :: Notify
   , ended    :: Notify
   , messages :: Notify
+  , help     :: Notify
   }
 
 -- | To the sync, which keeps the flags as the log does — 'ignore' or
@@ -128,7 +130,7 @@ instance ToJSON MemberRow where
   toJSON m = object
     [ "crew" .= m.crew, "rider" .= m.rider, "going" .= notifyText m.going
     , "started" .= notifyText m.started, "ended" .= notifyText m.ended
-    , "messages" .= notifyText m.messages ]
+    , "messages" .= notifyText m.messages, "help" .= notifyText m.help ]
 
 -- | Whether a crew has a rider. A crew only speaks for its own: a membership
 -- in it says "we want to hear about *our* riders' runs", not about everyone's.
@@ -147,18 +149,18 @@ memberships own rows =
     -- rider. Crews are small, but reading one off a Map beats reading it off
     -- each of its own rows.
     rosters = M.fromListWith (<>) [(r.crew, Set.singleton r.rider) | r <- rows]
-    flagsOf r = Flags r.going r.started r.ended r.messages
+    flagsOf r = Flags r.going r.started r.ended r.messages r.help
 
 -- * The crews that cover everyone
 
 -- | Every rider we know who is in no real crew. It is what a device says for
--- itself, so its flags are the device's own four switches; it has no row and
+-- itself, so its flags are the device's own five switches; it has no row and
 -- no roster.
 registeredCrew :: CrewId
 registeredCrew = reserved "00000000-0000-0000-0000-000000000001"
 
 -- | A rider we don't know: a device that hasn't named itself, or one live
--- under a made-up name. A crew like the rest, with the same four flags, but
+-- under a made-up name. A crew like the rest, with the same five flags, but
 -- no roster to write one for; its id is reserved as 'registeredCrew's is.
 unregisteredCrew :: CrewId
 unregisteredCrew = reserved "00000000-0000-0000-0000-000000000002"
@@ -189,7 +191,7 @@ instance ToJSON CrewView where
   toJSON c = object $
     [ "id" .= c.cvId, "name" .= c.cvName, "riders" .= c.cvRiders, "virtual" .= virtual c.cvId ]
       <> [ "going" .= c.cvFlags.fGoing, "started" .= c.cvFlags.fStarted
-         , "ended" .= c.cvFlags.fEnded, "messages" .= c.cvFlags.fMessages ]
+         , "ended" .= c.cvFlags.fEnded, "messages" .= c.cvFlags.fMessages, "help" .= c.cvFlags.fHelp ]
     where
       virtual cid
         | cid == registeredCrew = Just ("registered" :: Text)
@@ -216,30 +218,38 @@ crewViews own ownFlags unknown crews members =
 
 -- * Changing a real crew
 
--- | What @POST /app/crews/flags@ changes: one real crew's four flags. The
--- two virtual crews are not here — they are this device's own switches, which
+-- | What @POST /app/crews/flags@ changes: one real crew's flags. The two
+-- virtual crews are not here — they are this device's own switches, which
 -- @POST /app/push@ carries and the registration reply echoes.
+--
+-- 'setHelp' says whether the body said @help@ at all. An app from before help
+-- was a crew's flag sends only the four, and that must leave the crew's help
+-- as it was (on, unless the rider turned it off) rather than turn it off:
+-- then 'setFlags'' 'fHelp' is not used.
 data CrewSet = CrewSet
   { setCrew  :: CrewId
   , setFlags :: Flags
+  , setHelp  :: Bool
   }
   deriving stock (Eq, Show)
 
 -- | A signed @POST /app/crews/flags@ body: the crew, and all four flags as
 -- the booleans the apps send. All four, so a body that meant to turn one off
--- doesn't turn the rest off with it.
+-- doesn't turn the rest off with it. @help@, the fifth, may be left out (an
+-- older app): it is then kept as it is.
 parseCrewSet :: Object -> Check CrewSet
 parseCrewSet o = do
   cid <- orRefuse "crew is a uuid" (fmap CrewId (field "crew" o >>= asText >>= fromText))
   _ <- traverse must kinds
   pure CrewSet
     { setCrew = cid
-    , setFlags = Flags (switchOf o "going") (switchOf o "started") (switchOf o "ended") (switchOf o "messages") }
+    , setFlags = Flags (switchOf o "going") (switchOf o "started") (switchOf o "ended") (switchOf o "messages") (switchOf o "help")
+    , setHelp = has "help" o }
   where
     kinds = ["going", "started", "ended", "messages"]
     -- as API.Push.switchOf has it: a JSON true, missing or anything else off
     switchOf body k = if isTrue (field k body) then Notify else Ignore
-    must k = if has k o then Right () else refuse "a crew's flags are going, started, ended and messages"
+    must k = if has k o then Right () else refuse "a crew's flags are going, started, ended and messages (and help)"
 
 -- * Admins' changes to crews
 
@@ -295,4 +305,4 @@ nameTaken crews self n = any clash crews
 -- put in it to hear about it, and they turn off what they don't want on the
 -- crew's own page.
 joined :: Flags
-joined = Flags Notify Notify Notify Notify
+joined = Flags Notify Notify Notify Notify Notify

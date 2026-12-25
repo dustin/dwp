@@ -117,19 +117,7 @@ fun CrewsScreen(open: (String) -> Unit) {
             note?.let { Text(it, fontSize = 13.sp, color = Secondary) }
         }
         crews.forEach { crew -> section(crew, open) }
-        HelpSwitch()
     }
-}
-
-/**
- * Urgent quick messages ("Need help") from any rider: on unless turned off, as
- * on the iPhone. Here rather than inside a crew, since it isn't a crew's to
- * say — and the only switch a phone that is in no crew has.
- */
-@Composable
-private fun HelpSwitch() {
-    val p by LiveAlerts.prefs.collectAsState()
-    notificationSwitch("Help requests from any rider", p.help) { LiveAlerts.update { p -> p.copy(help = !p.help) } }
 }
 
 /**
@@ -164,13 +152,14 @@ private fun section(crew: LiveAlerts.Crew, open: (String) -> Unit) {
     }
 }
 
-/** What a crew tells this phone, in a word: On, Off or Some of the four. A real crew also says how many riders it has. */
+/** What a crew tells this phone, in a word: On, Off, Help only or Some of the five. A real crew also says how many riders it has. */
 private fun summary(crew: LiveAlerts.Crew): String {
     val f = LiveAlerts.flags(crew)
-    val on = listOf(f.going, f.started, f.ended, f.messages).count { it }
-    val says = when (on) {
-        0 -> "Off"
-        4 -> "On"
+    val on = listOf(f.going, f.started, f.ended, f.messages, f.help).count { it }
+    val says = when {
+        on == 0 -> "Off"
+        on == 5 -> "On"
+        on == 1 && f.help -> "Help only"
         else -> "Some"
     }
     if (!crew.real) return says
@@ -178,7 +167,7 @@ private fun summary(crew: LiveAlerts.Crew): String {
 }
 
 /**
- * What one crew says. A real crew's four flags go to dwp-api; the two that
+ * What one crew says. A real crew's five flags go to dwp-api; the two that
  * cover everyone are this phone's own switches.
  */
 @Composable
@@ -206,6 +195,22 @@ fun CrewNotifications(id: String) {
         notificationSwitch("Their messages from the water", current.messages) { LiveAlerts.setCrewFlags(crew, current.copy(messages = it)) }
         Text(if (riders.isEmpty()) crew.standsFor else riders, fontSize = 12.sp, color = Secondary)
         note?.let { Text(it, fontSize = 13.sp, color = Secondary) }
+        notificationSwitch("When someone asks for help", current.help) { LiveAlerts.setCrewFlags(crew, current.copy(help = it)) }
+        Text(helpNote(crew), fontSize = 12.sp, color = Secondary)
+    }
+}
+
+/**
+ * What turning help off here does, as on the iPhone. Crews add up: off here
+ * stops Need help coming through this crew only, and it still comes through
+ * any other crew that covers that rider and has it on.
+ */
+private fun helpNote(crew: LiveAlerts.Crew): String {
+    val only = "Need help comes at once, as an urgent alert. Off here stops it coming through "
+    return only + when (crew.virtual) {
+        "registered" -> "this one only: you still hear it from riders in your crews that have it on."
+        "unregistered" -> "this one only: it covers riders who aren't linked or are live under a made-up name."
+        else -> "this crew only: you still hear these riders through Any Registered User, or another crew, if help is on there."
     }
 }
 

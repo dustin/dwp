@@ -72,11 +72,11 @@ class CrewGoldenTest {
         assertEquals(emptyList<String>(), registered.riders)
         assertFalse(registered.real)
         // Off here, because the golden's device has nothing of its own on.
-        assertEquals(LiveAlerts.Flags(), registered.flags)
+        assertEquals(LiveAlerts.Flags(help = false), registered.flags)
 
         val unregistered = all.first { it.virtual == "unregistered" }
         assertEquals("Unregistered users", unregistered.name)
-        assertEquals(LiveAlerts.Flags(), unregistered.flags)
+        assertEquals(LiveAlerts.Flags(help = false), unregistered.flags)
 
         // The reserved ids, so a real crew can never be handed one.
         assertEquals("00000000-0000-0000-0000-000000000001", registered.id)

@@ -25,6 +25,9 @@ migrate c = do
     unless (null have || not (null taken)) $
       script c ("ALTER TABLE " <> old <> " RENAME TO " <> new)
   script c (T.unlines tables)
+  -- whether crew_members had help before this: a file from before help was a
+  -- crew's flag gets it below, and then keepHelpOff
+  helpWas <- elem "help" <$> tableColumns c "crew_members"
   for_ added \(table, cols) -> do
     have <- tableColumns c table
     for_ [new | new@(name, _) <- cols, name `notElem` have] \(name, kind) ->
@@ -39,6 +42,17 @@ migrate c = do
   -- Uploads from before tries were counted are on their first: 0 would
   -- leave them no tries at all, and stuck on their first failure (dwp #84).
   script c "UPDATE uploads SET tries = 1 WHERE tries < 1"
+  unless helpWas (script c keepHelpOff)
+
+-- | When help became a crew's flag, on for every membership by default: a
+-- rider who had turned "help requests from any rider" off on every device
+-- they have keeps it off in their crews too, rather than having it come back
+-- on through them. Runs once, as the column is added.
+keepHelpOff :: Text
+keepHelpOff =
+  "UPDATE crew_members SET help = 'ignore' WHERE rider IN\
+  \ (SELECT d.rider FROM devices d JOIN push_devices p USING (device)\
+  \ WHERE d.rider IS NOT NULL GROUP BY d.rider HAVING max(p.help) = 0)"
 
 -- | An older file's name for a table. SQLite renames it where it stands, so
 -- the rows stay put; one already renamed is left alone.
@@ -201,7 +215,8 @@ tables =
   , "  unregistered_going INTEGER NOT NULL DEFAULT 0, "
   , "  unregistered_started INTEGER NOT NULL DEFAULT 0, "
   , "  unregistered_ended INTEGER NOT NULL DEFAULT 0, "
-  , "  unregistered_messages INTEGER NOT NULL DEFAULT 0"
+  , "  unregistered_messages INTEGER NOT NULL DEFAULT 0,"
+  , "  unregistered_help INTEGER                -- 1: urgent messages from an unregistered rider; null: as help (an older app)"
   , ");"
   , "CREATE TABLE IF NOT EXISTS push_asks(     -- \"tell me when they're close\" (dwp #75): a device's group asks"
   , "  device TEXT NOT NULL,                    -- the device that asked (its group shares the ask)"
@@ -291,6 +306,7 @@ tables =
   , "  started TEXT NOT NULL DEFAULT 'ignore',  -- a rider starting a run"
   , "  ended TEXT NOT NULL DEFAULT 'ignore',    -- a run finishing, or going quiet"
   , "  messages TEXT NOT NULL DEFAULT 'ignore', -- quick messages from a rider in the crew"
+  , "  help TEXT NOT NULL DEFAULT 'notify',     -- a rider in the crew asking for help: on unless turned off"
   , "  PRIMARY KEY(crew, rider)"
   , ") WITHOUT ROWID;"
   , "CREATE TABLE IF NOT EXISTS device_calls(  -- what each device's signed calls were made with"
@@ -347,7 +363,9 @@ added =
   , ("live_messages", [("stored", "REAL")]) -- server clock: when it was written, for the sync (received is when it came)
   , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_going", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_started", "INTEGER NOT NULL DEFAULT 0")
-                    , ("unregistered_ended", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_messages", "INTEGER NOT NULL DEFAULT 0")])
+                    , ("unregistered_ended", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_messages", "INTEGER NOT NULL DEFAULT 0")
+                    , ("unregistered_help", "INTEGER")]) -- null: as help, for a device an older app registered
+  , ("crew_members", [("help", "TEXT NOT NULL DEFAULT 'notify'")]) -- see keepHelpOff
   , ("devices", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT")
                 , ("quiet", "INTEGER NOT NULL DEFAULT 0")
                 , ("via", "TEXT"), ("model", "TEXT"), ("os", "TEXT"), ("ver", "TEXT"), ("ip", "TEXT")

@@ -27,7 +27,7 @@ import           Data.Aeson                (Object, ToJSON (..), Value (..),
 import           Data.Char                 (isAlphaNum, isAscii)
 import           Data.Containers.ListUtils (nubOrdOn)
 import           Data.List                 (sortOn)
-import           Data.Maybe                (fromMaybe)
+import           Data.Maybe                (fromMaybe, isJust)
 import           Data.Ord                  (Down (..))
 import qualified Data.Set                  as Set
 import           Data.Text                 (Text)
@@ -104,14 +104,19 @@ instance ToJSON Ask where
 -- The two crews that cover everyone are the device's own: 'registered' is
 -- "any registered user", the four flat switches, and 'unregistered' is
 -- "unregistered users", the same four under @unregistered_@. Each is 'Notify's,
--- which the apps still send as booleans; 'help' is the device's alone.
+-- which the apps still send as booleans.
+--
+-- Help is the fifth flag of each, and on unless it says false: @help@ for the
+-- registered crew, @unregistered_help@ for the other. An app from before
+-- help was a crew's flag sends only @help@, which then speaks for both
+-- ('unregisteredHelp' False: the store keeps the column null, "as help").
 data Registration
   = Unregister
   | Register
-      { target       :: Target
-      , registered   :: Flags
-      , unregistered :: Flags
-      , help         :: Bool -- ^ urgent messages from anyone: on unless it says false
+      { target           :: Target
+      , registered       :: Flags
+      , unregistered     :: Flags
+      , unregisteredHelp :: Bool -- ^ whether the body said @unregistered_help@
       }
   deriving stock (Eq, Show)
 
@@ -122,13 +127,16 @@ parseRegistration o | field "token" o == Nothing = Right Unregister
 parseRegistration o = do
     t <- pushTarget o
     pure Register
-      { target = t, registered, unregistered, help = field "help" o /= Just (Bool False) }
+      { target = t, registered, unregistered, unregisteredHelp = isJust (field "unregistered_help" o) }
   where
-    registered = Flags (switchOf "going") (switchOf "started") (switchOf "ended") (switchOf "messages")
+    registered = Flags (switchOf "going") (switchOf "started") (switchOf "ended") (switchOf "messages") (helpOf "help")
     unregistered = Flags (switchOf "unregistered_going") (switchOf "unregistered_started")
                          (switchOf "unregistered_ended") (switchOf "unregistered_messages")
+                         (if isJust (field "unregistered_help" o) then helpOf "unregistered_help" else helpOf "help")
     -- as API.Crews.switchOf has it: a JSON true, missing or anything else off
     switchOf k = if isTrue (field k o) then Notify else Ignore
+    -- help is the other way round: on unless it says false
+    helpOf k = if field k o == Just (Bool False) then Ignore else Notify
 
 -- | A body's @ask@: changes to the group's asks, one per rider (the last
 -- wins), each @{rider, minutes: [..], every}@ or with @day@ for today
@@ -159,11 +167,12 @@ parseAskChanges o = case field "ask" o of
 -- @guests@: the device's rider's crews say who it follows now.
 registrationReply :: Registration -> [Ask] -> Value
 registrationReply reg arriving = case reg of
-  Unregister -> reply mempty mempty False
-  Register {registered, unregistered, help} -> reply registered unregistered help
+  Unregister -> reply mempty mempty
+  Register {registered, unregistered} -> reply registered unregistered
   where
-    reply r u help = object
-      [ "ok" .= True, "help" .= help, "arriving" .= arriving
+    reply r u = object
+      [ "ok" .= True, "help" .= r.fHelp, "arriving" .= arriving
+      , "unregistered_help" .= u.fHelp
       , "going" .= r.fGoing, "started" .= r.fStarted
       , "ended" .= r.fEnded, "messages" .= r.fMessages
       , "unregistered_going" .= u.fGoing, "unregistered_started" .= u.fStarted

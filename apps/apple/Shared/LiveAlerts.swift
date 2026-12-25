@@ -12,9 +12,8 @@ import WatchKit
 /// that asked for it. The settings live here and on the You page; they go
 /// to POST /app/push signed with the device's key (Runs' Identity), in the
 /// background and retried, never in anyone's way. Permission is asked when
-/// a switch is on: "Help requests from other riders" (urgent quick
-/// messages, from anyone) is on unless turned off, so a new install asks
-/// once at launch. Tapping a notification opens the live map
+/// a switch is on: help requests (urgent quick messages, "Need help") are on
+/// in every crew unless turned off, so a new install asks once at launch. Tapping a notification opens the live map
 /// on that rider (`opened`).
 ///
 /// The watch (dwp #47) registers its own token with the same settings,
@@ -27,28 +26,32 @@ final class LiveAlerts: ObservableObject {
     static let api = AppAPI.app("push")
     static let ridersURL = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/runs/riders.csv")!
 
-    /// The four kinds a crew says something about. "Any registered user" and
+    /// The five kinds a crew says something about. "Any registered user" and
     /// "unregistered users" are both of these: the device's own, one for a
-    /// rider we know and one for a rider we don't.
+    /// rider we know and one for a rider we don't. Help (Need help, and the
+    /// message after one) is on unless turned off, in every crew.
     struct Flags: Codable, Equatable {
         var going = false
         var started = false
         var ended = false
         var messages = false
+        var help = true
 
         /// Anything on.
-        var on: Bool { going || started || ended || messages }
+        var on: Bool { going || started || ended || messages || help }
 
         // Spelled out, not left to the memberwise initializer's synthesis: an
         // explicit init that only declares its parameters takes them and keeps
         // nothing, so every Flags made here came out all off — which is how a
         // crew that had been told "notify" came back reading "ignore" while the
         // JSON in front of it said otherwise.
-        init(going: Bool = false, started: Bool = false, ended: Bool = false, messages: Bool = false) {
+        init(going: Bool = false, started: Bool = false, ended: Bool = false, messages: Bool = false,
+             help: Bool = true) {
             self.going = going
             self.started = started
             self.ended = ended
             self.messages = messages
+            self.help = help
         }
 
         init(from decoder: Decoder) throws {
@@ -57,6 +60,7 @@ final class LiveAlerts: ObservableObject {
             started = try c.decodeIfPresent(Bool.self, forKey: .started) ?? false
             ended = try c.decodeIfPresent(Bool.self, forKey: .ended) ?? false
             messages = try c.decodeIfPresent(Bool.self, forKey: .messages) ?? false
+            help = try c.decodeIfPresent(Bool.self, forKey: .help) ?? true
         }
     }
 
@@ -72,11 +76,9 @@ final class LiveAlerts: ObservableObject {
         /// or its rider's devices): the server's list, with changes not yet
         /// sent laid over it.
         var asks: [Ask] = []
-        /// Urgent quick messages ("Need help") from anyone: on unless turned off.
-        var help = true
 
         /// Anything to register for.
-        var on: Bool { registered.on || unregistered.on || help || !asks.isEmpty }
+        var on: Bool { registered.on || unregistered.on || !asks.isEmpty }
         /// Following riders (the Riders choice applies; asks name their own rider).
         var follows: Bool { registered.on || unregistered.on }
 
@@ -100,13 +102,18 @@ final class LiveAlerts: ObservableObject {
             unregistered = (try? c.decodeIfPresent(Flags.self, forKey: .unregistered))
                 ?? Flags(going: guests, started: guests, ended: guests, messages: guests)
             asks = (try? c.decodeIfPresent([Ask].self, forKey: .asks)) ?? []  // older shapes: the server has them
-            help = try c.decodeIfPresent(Bool.self, forKey: .help) ?? true
+            // Help used to be one switch of its own, for every rider: it is
+            // each crew's now, and a phone that had it off keeps it off in both.
+            if let help = try once.decodeIfPresent(Bool.self, forKey: .help) {
+                registered.help = help
+                unregistered.help = help
+            }
         }
 
-        enum CodingKeys: String, CodingKey { case registered, unregistered, asks, help }
+        enum CodingKeys: String, CodingKey { case registered, unregistered, asks }
 
         /// Read once, on the way up from a settings file this app used to write.
-        enum Once: String, CodingKey { case going, started, ended, messages, guests }
+        enum Once: String, CodingKey { case going, started, ended, messages, guests, help }
     }
 
     /// One rider the group wants to hear is nearly there, at each of these
@@ -123,7 +130,7 @@ final class LiveAlerts: ObservableObject {
     }
 
     /// One crew as POST /app/crews shows it: the real ones and the two that
-    /// cover everyone, each saying the same four kinds.
+    /// cover everyone, each saying the same five kinds.
     struct Crew: Codable, Equatable, Identifiable {
         var id: String
         var name: String
@@ -136,11 +143,13 @@ final class LiveAlerts: ObservableObject {
         var started: Bool?
         var ended: Bool?
         var messages: Bool?
+        /// Nil from a server from before help was a crew's: it was on then.
+        var help: Bool?
 
         /// What this crew says, or nil before the list arrives.
         var flags: Flags? {
             guard let going, let started, let ended, let messages else { return nil }
-            return Flags(going: going, started: started, ended: ended, messages: messages)
+            return Flags(going: going, started: started, ended: ended, messages: messages, help: help ?? true)
         }
 
         /// A set of riders the device is in, as opposed to one that covers
@@ -461,7 +470,7 @@ final class LiveAlerts: ObservableObject {
             crewsInFlight += 1
             patch(crew.id, f)
             let body = CrewFlags(key: id.publicKey, crew: crew.id, going: f.going, started: f.started,
-                                 ended: f.ended, messages: f.messages)
+                                 ended: f.ended, messages: f.messages, help: f.help)
             Task {
                 let out = await crewList(AppAPI.app("crews/flags"), body: body)
                 crewsInFlight -= 1
@@ -497,6 +506,7 @@ final class LiveAlerts: ObservableObject {
             out.started = f.started
             out.ended = f.ended
             out.messages = f.messages
+            out.help = f.help
             return out
         })
     }
@@ -582,7 +592,7 @@ final class LiveAlerts: ObservableObject {
         #endif
         let req = PushRegistration(key: id.publicKey, platform: platform, app: Bundle.main.bundleIdentifier ?? "",
                                    token: want.token, registered: prefs.registered,
-                                   unregistered: prefs.unregistered, help: prefs.help, ask: changes)
+                                   unregistered: prefs.unregistered, ask: changes)
         guard let body = try? JSONEncoder().encode(req), let sig = try? id.key.signature(for: body) else { return }
         var r = URLRequest(url: Self.api)
         r.httpMethod = "POST"
@@ -619,7 +629,7 @@ final class LiveAlerts: ObservableObject {
 
 /// POST /app/push. There is no list of riders followed: the rider's crews
 /// on the server say who a device hears about. The two crews that cover
-/// everyone are this device's own, and go as the four flat switches each.
+/// everyone are this device's own, and go as the five flat switches each.
 private struct PushRegistration: Encodable {
     var key: String
     var platform: String
@@ -627,7 +637,6 @@ private struct PushRegistration: Encodable {
     var token: String?
     var registered: LiveAlerts.Flags
     var unregistered: LiveAlerts.Flags
-    var help: Bool
     var ask: [LiveAlerts.Ask]
 
     func encode(to encoder: Encoder) throws {
@@ -644,7 +653,8 @@ private struct PushRegistration: Encodable {
         try c.encode(unregistered.started, forKey: .unregisteredStarted)
         try c.encode(unregistered.ended, forKey: .unregisteredEnded)
         try c.encode(unregistered.messages, forKey: .unregisteredMessages)
-        try c.encode(help, forKey: .help)
+        try c.encode(registered.help, forKey: .help)
+        try c.encode(unregistered.help, forKey: .unregisteredHelp)
         try c.encode(ask.map { AskChange(rider: $0.rider, minutes: $0.minutes, every: $0.every, day: $0.day) },
                      forKey: .ask)
     }
@@ -656,6 +666,7 @@ private struct PushRegistration: Encodable {
         case unregisteredStarted = "unregistered_started"
         case unregisteredEnded = "unregistered_ended"
         case unregisteredMessages = "unregistered_messages"
+        case unregisteredHelp = "unregistered_help"
     }
 }
 
@@ -688,6 +699,7 @@ struct CrewFlags: Encodable {
     var started: Bool
     var ended: Bool
     var messages: Bool
+    var help: Bool
 }
 
 /// What POST /app/crews answers: the crews, and what the app keeps of them.

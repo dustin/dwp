@@ -154,14 +154,24 @@ spec = do
                              , ("unregistered_ended", Bool True)])
         `shouldBe` Right Register
           { target = Target Apns "pro.downwind.app" "abcdef0123"
-          , registered = Flags Ignore Notify Ignore Ignore
-          , unregistered = Flags Ignore Ignore Notify Ignore
-          , help = True }
+          , registered = Flags Ignore Notify Ignore Ignore Notify
+          , unregistered = Flags Ignore Ignore Notify Ignore Notify
+          , unregisteredHelp = False }
       toJSON Notify `shouldBe` Bool True
       toJSON Ignore `shouldBe` Bool False
 
+    it "has help on unless it says false, and help speaking for both when an older app sends only it" do
+      let base = [("token", "abcdef0123"), ("platform", "apns"), ("app", "pro.downwind.app")]
+          helps r = case r of
+            Right Register {registered, unregistered, unregisteredHelp} -> Just (registered.fHelp, unregistered.fHelp, unregisteredHelp)
+            _ -> Nothing
+      helps (parseRegistration (obj base)) `shouldBe` Just (Notify, Notify, False)
+      helps (parseRegistration (obj (base <> [("help", Bool False)]))) `shouldBe` Just (Ignore, Ignore, False)
+      helps (parseRegistration (obj (base <> [("help", Bool False), ("unregistered_help", Bool True)]))) `shouldBe` Just (Ignore, Notify, True)
+      helps (parseRegistration (obj (base <> [("unregistered_help", Bool False)]))) `shouldBe` Just (Notify, Ignore, True)
+
     it "keeps the sync's flags as the words, not the apps' booleans" do
-      let m = MemberRow {crew = maui, rider = Rider "jeff", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
+      let m = MemberRow {crew = maui, rider = Rider "jeff", going = Notify, started = Ignore, ended = Notify, messages = Ignore, help = Notify}
       case toJSON m of
         Object o -> do
           KM.lookup (K.fromText "going") o `shouldBe` Just (String "notify")
@@ -180,9 +190,9 @@ spec = do
       -- pinned here because a uuid that fails to parse would fall back to nil
       toJSON registeredCrew `shouldBe` String "00000000-0000-0000-0000-000000000001"
       toJSON unregisteredCrew `shouldBe` String "00000000-0000-0000-0000-000000000002"
-      crewViews (Just (Rider "dustin")) (Flags Ignore Notify Ignore Notify) (Flags Notify Ignore Notify Ignore) [] []
-        `shouldBe` [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = Flags Ignore Notify Ignore Notify}
-                   , CrewView {cvId = unregisteredCrew, cvName = "Unregistered users", cvRiders = [], cvFlags = Flags Notify Ignore Notify Ignore} ]
+      crewViews (Just (Rider "dustin")) (Flags Ignore Notify Ignore Notify Notify) (Flags Notify Ignore Notify Ignore Ignore) [] []
+        `shouldBe` [ CrewView {cvId = registeredCrew, cvName = "Any Registered User", cvRiders = [], cvFlags = Flags Ignore Notify Ignore Notify Notify}
+                   , CrewView {cvId = unregisteredCrew, cvName = "Unregistered users", cvRiders = [], cvFlags = Flags Notify Ignore Notify Ignore Ignore} ]
 
     -- A guest has no rider to ask about, but the two that cover everyone are
     -- its own switches and have no roster, so there is nothing to withhold:
@@ -190,7 +200,7 @@ spec = do
     -- what it wanted to hear.
     it "gives a device with no rider the two that cover everyone, and no real crew" do
       let cs = [CrewRow {crew = maui, name = "Maui"}]
-          ms = [ MemberRow {crew = maui, rider = Rider "dustin", going = Notify, started = Notify, ended = Notify, messages = Notify} ]
+          ms = [ MemberRow {crew = maui, rider = Rider "dustin", going = Notify, started = Notify, ended = Notify, messages = Notify, help = Notify} ]
       map (.cvId) (crewViews Nothing mempty mempty cs ms) `shouldBe` [registeredCrew, unregisteredCrew]
 
     -- The bytes both apps are written against, kept as a file so the two
@@ -202,14 +212,14 @@ spec = do
     it "sends the bytes both apps are written against" do
       bytes <- T.strip <$> TIO.readFile "test/golden/crews.json"
       let cs = [CrewRow {crew = sufferin, name = "Sufferin USA"}]
-          ms = [ MemberRow {crew = sufferin, rider = Rider r, going = Notify, started = Ignore, ended = Ignore, messages = Ignore}
+          ms = [ MemberRow {crew = sufferin, rider = Rider r, going = Notify, started = Ignore, ended = Ignore, messages = Ignore, help = Notify}
                | r <- ["apphia", "dustin", "jeff", "mariegrace", "walter"] ]
       TE.decodeUtf8 (BL.toStrict (encode (crewViews (Just (Rider "dustin")) mempty mempty cs ms))) `shouldBe` bytes
 
     it "shows a crew the rider is in, with its roster and its flags" do
       let cs = [CrewRow {crew = maui, name = "Maui"}]
-          ms = [ MemberRow {crew = maui, rider = Rider "dustin", going = Notify, started = Ignore, ended = Notify, messages = Ignore}
-               , MemberRow {crew = maui, rider = Rider "walter", going = Ignore, started = Notify, ended = Ignore, messages = Notify} ]
+          ms = [ MemberRow {crew = maui, rider = Rider "dustin", going = Notify, started = Ignore, ended = Notify, messages = Ignore, help = Notify}
+               , MemberRow {crew = maui, rider = Rider "walter", going = Ignore, started = Notify, ended = Ignore, messages = Notify, help = Ignore} ]
           shown = crewViews (Just (Rider "dustin")) mempty mempty cs ms
       map (.cvId) shown `shouldBe` [maui, registeredCrew, unregisteredCrew]
       case shown of
@@ -220,16 +230,19 @@ spec = do
       -- a rider in no crew sees only the two that cover everyone
       map (.cvId) (crewViews (Just (Rider "jeff")) mempty mempty cs ms) `shouldBe` [registeredCrew, unregisteredCrew]
 
-    it "wants a uuid and all four flags, as booleans" do
+    it "wants a uuid and all four flags, as booleans, and help if it's said" do
       let body = obj [("crew", "11111111-1111-1111-1111-111111111111"), ("going", Bool True), ("started", Bool False), ("ended", Bool True), ("messages", Bool False)]
+      -- an older app says nothing of help: kept as it is, not turned off
       parseCrewSet body
-        `shouldBe` Right CrewSet {setCrew = uuid "11111111-1111-1111-1111-111111111111", setFlags = Flags Notify Ignore Notify Ignore}
+        `shouldBe` Right CrewSet {setCrew = uuid "11111111-1111-1111-1111-111111111111", setFlags = Flags Notify Ignore Notify Ignore Ignore, setHelp = False}
+      parseCrewSet (obj [("crew", "11111111-1111-1111-1111-111111111111"), ("going", Bool True), ("started", Bool False), ("ended", Bool True), ("messages", Bool False), ("help", Bool True)])
+        `shouldBe` Right CrewSet {setCrew = uuid "11111111-1111-1111-1111-111111111111", setFlags = Flags Notify Ignore Notify Ignore Notify, setHelp = True}
       refusal (parseCrewSet (obj [("going", Bool True), ("started", Bool False), ("ended", Bool True), ("messages", Bool False)]))
         `shouldBe` Just "crew is a uuid"
       refusal (parseCrewSet (obj [("crew", "maui"), ("going", Bool True), ("started", Bool False), ("ended", Bool True), ("messages", Bool False)]))
         `shouldBe` Just "crew is a uuid"
       refusal (parseCrewSet (obj [("crew", "11111111-1111-1111-1111-111111111111"), ("going", Bool True), ("started", Bool False), ("ended", Bool True)]))
-        `shouldBe` Just "a crew's flags are going, started, ended and messages"
+        `shouldBe` Just "a crew's flags are going, started, ended and messages (and help)"
 
   describe "health extras" do
     it "keeps the known extras, in range, and the times as written" do

@@ -698,6 +698,7 @@ CREATE TABLE crew_members(
   started VARCHAR, -- ignore | notify: a rider starting a run
   ended VARCHAR,   -- ignore | notify: a run finishing, or going quiet
   messages VARCHAR,-- ignore | notify: quick messages from a rider in the crew
+  help VARCHAR,    -- ignore | notify: a rider in the crew asking for help (Need help); notify unless turned off
   PRIMARY KEY(crew, rider)
 );
 
@@ -906,7 +907,8 @@ CREATE TABLE push_devices(
   unregistered_going BOOLEAN,
   unregistered_started BOOLEAN,
   unregistered_ended BOOLEAN,
-  unregistered_messages BOOLEAN
+  unregistered_messages BOOLEAN,
+  unregistered_help BOOLEAN -- Need help from unregistered riders; null: as help (set by an older app)
 );
 CREATE TABLE push_asks(
   device VARCHAR,

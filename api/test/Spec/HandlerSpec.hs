@@ -705,6 +705,7 @@ spec = do
       at ["unregistered_started"] (jsonBody r) `shouldBe` Just (Bool False)
       at ["arriving"] (jsonBody r) `shouldBe` Just (toJSONList [object ["rider" .= ("walter" :: Text), "minutes" .= [10 :: Int], "day" .= Null]])
       at ["help"] (jsonBody r) `shouldBe` Just (Bool True)
+      at ["unregistered_help"] (jsonBody r) `shouldBe` Just (Bool True)
       at ["state", "account"] (jsonBody r) `shouldBe` Just (object [])
       r2 <- signedPost w secretA "/app/push" [("token", Null)]
       (at ["ok"] (jsonBody r2), at ["riders"] (jsonBody r2)) `shouldBe` (Just (Bool True), Nothing)
@@ -739,9 +740,15 @@ spec = do
         , ("ended", Bool True), ("messages", Bool False) ]
       at ["crews", "0", "going"] (jsonBody r) `shouldBe` Just (Bool True)
       at ["crews", "0", "ended"] (jsonBody r) `shouldBe` Just (Bool True)
+      -- help is on unless turned off, and a body without it (an older app) keeps it
+      at ["crews", "0", "help"] (jsonBody r) `shouldBe` Just (Bool True)
       -- and it is the log that answered, not the reply: ask again
       r2 <- signedPost w secretA "/app/crews" []
       at ["crews", "0", "ended"] (jsonBody r2) `shouldBe` Just (Bool True)
+      off <- signedPost w secretA "/app/crews/flags"
+        [ ("crew", toJSON cid), ("going", Bool True), ("started", Bool False)
+        , ("ended", Bool True), ("messages", Bool False), ("help", Bool False) ]
+      at ["crews", "0", "help"] (jsonBody off) `shouldBe` Just (Bool False)
       refused <- signedPost w secretA "/app/crews/flags"
         [ ("crew", toJSON (uuid "22222222-2222-2222-2222-222222222222")), ("going", Bool True)
         , ("started", Bool False), ("ended", Bool False), ("messages", Bool False) ]

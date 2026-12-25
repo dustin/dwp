@@ -125,9 +125,8 @@ noticeKind = \case
   Plan p -> if p.going then "going" else "not-going"
 
 -- | A push_devices row, with the rider it's linked to, its group's arriving
--- asks, and what its rider says in the crews it is in. A crew says the four
--- kinds as 'Notify's, so a membership joins with them; the rest is the
--- device's alone and stays a boolean.
+-- asks, and what its rider says in the crews it is in. A crew says the five
+-- kinds as 'Notify's, so a membership joins with them.
 --
 -- The two crews that cover everyone are the device's own: 'registered' for a
 -- rider we know, 'unregistered' for one we don't. Neither has a roster or a
@@ -137,7 +136,6 @@ data PushDevice = PushDevice
   , target       :: Target
   , registered   :: Flags
   , unregistered :: Flags
-  , help         :: Bool
   , own          :: Maybe Rider
   , asks         :: [AskRow]
   , crews        :: [Member]
@@ -146,11 +144,16 @@ data PushDevice = PushDevice
 -- | A push_asks row: a today-only ask (day) is used once fired.
 data AskRow = AskRow {rider :: Rider, minutes :: Int, day :: Maybe Day, fired :: Maybe Day}
 
--- | Whether a device asked for this: never the rider's own; help (and the
--- message after it) reaches everyone with help on; an arriving goes to who
--- asked about that rider by name; the rest by the crews. There is no list of
--- riders a device follows: a crew membership says that now, and it can only
--- add.
+-- | Whether a device asked for this: never the rider's own; an arriving goes
+-- to who asked about that rider by name; the rest by the crews, help (and the
+-- message after it) as any other kind. There is no list of riders a device
+-- follows: a crew membership says that now, and it can only add — so help
+-- turned off in one crew still comes through any other crew (virtual or real)
+-- that covers the rider and has it on. Help is on by default everywhere.
+--
+-- A quiet rider's news goes out as a guest's would, through the unregistered
+-- crew: their call for help too, which that crew's help (on unless turned
+-- off) lets through.
 wants :: Notice -> PushDevice -> Bool
 wants n d
   -- a test run's messages go to the rider's other devices only; the rest of it to no one
@@ -158,10 +161,8 @@ wants n d
       Said {} -> d.own == Just s.rider && d.device /= s.device
       _       -> False
   | d.own == Just rider || d.device == whose = False
-  | Said _ m after <- n.about, d.help && (m.urgent || after) = True
   | Arriving _ minutes _ day <- n.about = any (asked minutes day) d.asks
-  | not heard || urgent = False
-  | otherwise = True
+  | otherwise = heard
   where
     (rider, whose) = subject n.about
     -- What the crews that cover this rider say, joined. A crew can add; it can
@@ -172,19 +173,21 @@ wants n d
     crew = foldr (<>) Ignore [says n.about m.flags | m <- d.crews, covered rider m]
     -- the unregistered crew: a quiet rider, or one under a made-up name
     unknown = n.quiet || rider == guestName whose
-    urgent = case n.about of
-      Said _ m _ -> m.urgent
-      _          -> False
     asked minutes day a = a.rider == rider && a.minutes == minutes && maybe True (\d' -> d' == day && isNothing a.fired) a.day
 
 -- | What a membership says of a kind. 'Ignore' for the kinds a membership
 -- says nothing about: a destination rides the device's own 'messages', and
--- an arriving is answered by an ask, not by a crew.
+-- an arriving is answered by an ask, not by a crew. A call for help is
+-- help's; the message after one goes to both help and messages; any other
+-- message is messages'.
 says :: About -> Flags -> Notify
 says about fs = case about of
   Started _   -> fs.fStarted
   Ended {}    -> fs.fEnded
-  Said {}     -> fs.fMessages
+  Said _ m after
+    | m.urgent -> fs.fHelp
+    | after -> fs.fHelp <> fs.fMessages
+    | otherwise -> fs.fMessages
   Plan _      -> fs.fGoing
   Heading {}  -> Ignore
   Arriving {} -> Ignore

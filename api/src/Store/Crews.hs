@@ -38,7 +38,7 @@ crewRows c = rights . map crewOf <$> query c "SELECT * FROM crews ORDER BY name"
 crewOf :: Row -> Either String CrewRow
 crewOf r = CrewRow <$> colEither "id" r <*> colEither "name" r
 
--- | Every membership: a crew, a rider, and that rider's four flags for it. A
+-- | Every membership: a crew, a rider, and that rider's five flags for it. A
 -- crew with nobody in it says nothing and so is not here.
 --
 -- A membership that doesn't read (a crew id that isn't a uuid, a flag that
@@ -58,6 +58,7 @@ memberOf r =
     <*> colEither "started" r
     <*> colEither "ended" r
     <*> colEither "messages" r
+    <*> colEither "help" r
 
 -- * What a device is shown and may change
 
@@ -94,9 +95,12 @@ setCrewFlags c who cs = riderOf c who >>= \case
       then pure (refuse "not in that crew")
       else do
         let f = cs.setFlags
-        execute c "UPDATE crew_members SET going = ?, started = ?, ended = ?, messages = ? WHERE crew = ? AND rider = ?"
+        -- help only when the app said it: an older one sends the four alone,
+        -- and leaving it as it was keeps a call for help coming
+        execute c "UPDATE crew_members SET going = ?, started = ?, ended = ?, messages = ?,\
+                  \ help = CASE WHEN ? THEN ? ELSE help END WHERE crew = ? AND rider = ?"
           [ toField f.fGoing, toField f.fStarted, toField f.fEnded, toField f.fMessages
-          , toField cs.setCrew, toField r ]
+          , toField cs.setHelp, toField f.fHelp, toField cs.setCrew, toField r ]
         n <- changes c
         if n == 0
           then pure (refuse "that crew's membership isn't where its id says it is")
@@ -111,15 +115,15 @@ views c who r = do
   switches <- queryOne c "SELECT * FROM push_devices WHERE device = ?" [toField who]
   pure (crewViews r (registered switches) (unregistered switches) cs ms)
   where
-    registered s = flagsOf "going" "started" "ended" "messages" s
-    unregistered s = flagsOf "unregistered_going" "unregistered_started" "unregistered_ended" "unregistered_messages" s
+    registered s = flagsOf "going" "started" "ended" "messages" "help" s
+    unregistered s = flagsOf "unregistered_going" "unregistered_started" "unregistered_ended" "unregistered_messages" "unregistered_help" s
     -- push_devices keeps its switches as the 0s and 1s they have always
     -- been; a device that hasn't registered says nothing of its own, and so
-    -- is off for both virtual crews
-    flagsOf go st en me s = maybe mempty four s
+    -- is off for both virtual crews (help included: it has nowhere to go)
+    flagsOf go st en me he s = maybe mempty five s
       where
-        four row = Flags (asNotify (col go row)) (asNotify (col st row))
-                         (asNotify (col en row)) (asNotify (col me row))
+        five row = Flags (asNotify (col go row)) (asNotify (col st row))
+                         (asNotify (col en row)) (asNotify (col me row)) (asNotify (col he row))
 
 asNotify :: Bool -> Notify
 asNotify = \case
@@ -155,9 +159,9 @@ changeCrew c = \case
     execute c "DELETE FROM crews WHERE id = ?" [toField cid]
     landed row
   AddRider cid r -> withCrew c cid \_ row -> Right row <$ execute c
-    "INSERT OR IGNORE INTO crew_members(crew, rider, going, started, ended, messages) VALUES (?, ?, ?, ?, ?, ?)"
+    "INSERT OR IGNORE INTO crew_members(crew, rider, going, started, ended, messages, help) VALUES (?, ?, ?, ?, ?, ?, ?)"
     [ toField cid, toField r, toField joined.fGoing, toField joined.fStarted
-    , toField joined.fEnded, toField joined.fMessages ]
+    , toField joined.fEnded, toField joined.fMessages, toField joined.fHelp ]
   RemoveRider cid r@(Rider who) -> withCrew c cid \_ row -> do
     execute c "DELETE FROM crew_members WHERE crew = ? AND rider = ?" [toField cid, toField r]
     n <- changes c

@@ -74,34 +74,31 @@ object LiveAlerts {
     const val ALERT = "/dwp/alert"
     private const val TIMEOUT = 10_000
 
-    /** The four kinds a crew says something about. */
+    /**
+     * The five kinds a crew says something about. Help (Need help, and the
+     * message after one) is on unless turned off, in every crew.
+     */
     @Serializable
     data class Flags(
         val going: Boolean = false,
         val started: Boolean = false,
         val ended: Boolean = false,
         val messages: Boolean = false,
+        val help: Boolean = true,
     ) {
         /** Anything on. */
-        val on: Boolean get() = going || started || ended || messages
+        val on: Boolean get() = going || started || ended || messages || help
     }
 
     @Serializable
     data class Prefs(
         /** "Any registered user": what this phone says for itself and for every rider known to it. */
         val registered: Flags = Flags(),
-        /** "Unregistered users": the same four for a rider we don't know. */
+        /** "Unregistered users": the same five for a rider we don't know. */
         val unregistered: Flags = Flags(),
-        /**
-         * Urgent quick messages ("Need help") from any rider: on unless turned
-         * off, as on the iPhone. It counts towards [on] because a phone with
-         * nothing else on still has something to register for — dwp-api sends
-         * help requests to whichever devices are registered.
-         */
-        val help: Boolean = true,
     ) {
-        /** A switch is on. ("Nearly there" asks are the group's: Asks.) */
-        val on: Boolean get() = registered.on || unregistered.on || help
+        /** A switch is on, help included. ("Nearly there" asks are the group's: Asks.) */
+        val on: Boolean get() = registered.on || unregistered.on
         /** Following other riders (asks name their own rider). */
         val follows: Boolean get() = registered.on || unregistered.on
     }
@@ -121,14 +118,19 @@ object LiveAlerts {
     private fun read(text: String): Prefs? {
         val o = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
         if (o != null && (o.containsKey("registered") || o.containsKey("unregistered"))) {
-            return runCatching { json.decodeFromString(Prefs.serializer(), text) }.getOrNull()
+            val p = runCatching { json.decodeFromString(Prefs.serializer(), text) }.getOrNull() ?: return null
+            // Help used to be one switch of its own, for every rider: it is each
+            // crew's now, and a phone that had it off keeps it off in both.
+            if (!o.containsKey("help")) return p
+            val help = o.on("help")
+            return p.copy(registered = p.registered.copy(help = help), unregistered = p.unregistered.copy(help = help))
         }
         return o?.let { old ->
-            val flat = Flags(old.on("going"), old.on("started"), old.on("ended"), old.on("messages"))
-            val guests = old.on("guests")
             // An old file with no `help` meant the server's own default: on.
             val help = if (old.containsKey("help")) old.on("help") else true
-            Prefs(registered = flat, unregistered = Flags(guests, guests, guests, guests), help = help)
+            val flat = Flags(old.on("going"), old.on("started"), old.on("ended"), old.on("messages"), help)
+            val guests = old.on("guests")
+            Prefs(registered = flat, unregistered = Flags(guests, guests, guests, guests, help))
         }
     }
 
@@ -136,7 +138,7 @@ object LiveAlerts {
 
     /**
      * One crew as POST /app/crews shows it: the real ones and the two that
-     * cover everyone, each saying the same four kinds.
+     * cover everyone, each saying the same five kinds.
      */
     @Serializable
     data class Crew(
@@ -153,6 +155,8 @@ object LiveAlerts {
         val started: Boolean? = null,
         val ended: Boolean? = null,
         val messages: Boolean? = null,
+        /** Null from a server from before help was a crew's: it was on then. */
+        val help: Boolean? = null,
     ) {
         /** A set of riders this phone is in, as opposed to one that covers everyone. Only these are changed through POST /app/crews/flags. */
         val real: Boolean get() = virtual == null
@@ -160,7 +164,7 @@ object LiveAlerts {
         /** What this crew says, or null before the list arrives. */
         val flags: Flags?
             get() = if (going != null && started != null && ended != null && messages != null) {
-                Flags(going, started, ended, messages)
+                Flags(going, started, ended, messages, help ?: true)
             } else {
                 null
             }
@@ -410,6 +414,7 @@ object LiveAlerts {
                         put("started", f.started)
                         put("ended", f.ended)
                         put("messages", f.messages)
+                        put("help", f.help)
                     }
                 }
                 crewsInFlight.decrementAndGet()
@@ -430,7 +435,7 @@ object LiveAlerts {
 
     /** A real crew's flags, changed here at once: dwp-api's reply replaces them. */
     private fun crewOf(crew: Crew, id: String, f: Flags) =
-        if (crew.id == id) crew.copy(going = f.going, started = f.started, ended = f.ended, messages = f.messages) else crew
+        if (crew.id == id) crew.copy(going = f.going, started = f.started, ended = f.ended, messages = f.messages, help = f.help) else crew
 
     /**
      * POST a crew request to [url], signed with this phone's key. Answers with
@@ -496,7 +501,8 @@ object LiveAlerts {
                 put("unregistered_ended", p.unregistered.ended)
                 put("unregistered_messages", p.unregistered.messages)
                 put("unregistered_going", p.unregistered.going)
-                put("help", p.help)
+                put("help", p.registered.help)
+                put("unregistered_help", p.unregistered.help)
                 put("ask", Asks.changesJson(changes))
             }.toString().toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT)

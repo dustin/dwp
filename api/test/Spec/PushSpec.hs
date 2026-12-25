@@ -185,6 +185,36 @@ spec = do
         [ (deviceFor fan, "Walter started a run at Maliko")
         , (deviceFor secretB, "Walter started a run at Maliko") ]
 
+    it "lets a crew's help reach a device that turned its own help off" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      helpless w secretB
+      -- a membership made without a word about help has it on
+      crew w "maui" [("walter", silent), ("jeff", silent)]
+      live w secretA [-60] [("messages", toJSONList [needHelp])]
+      map (\(d, a) -> (d, a.title)) <$> sending w (later 1 now0) `shouldReturn` [(deviceFor secretB, "Walter: Need help")]
+
+    it "hears no help once it is off in every crew covering the rider" do
+      w <- newWorld
+      link w secretA "walter"
+      link w secretB "jeff"
+      helpless w secretB
+      crew w "maui" [("walter", silent), ("jeff", silent)]
+      writing w.db \c -> execute c "UPDATE crew_members SET help = 'ignore' WHERE rider = 'jeff'" []
+      live w secretA [-60] [("messages", toJSONList [needHelp])]
+      sending w (later 1 now0) `shouldReturn` []
+
+    it "hears help from an unregistered rider by the unregistered crew's own help" do
+      w <- newWorld
+      link w secretB "jeff"
+      void $ signedPost w secretB "/app/push" (target <> [("help", Bool True), ("unregistered_help", Bool False)])
+      -- an older app's device: help speaks for both
+      register w fan []
+      -- secretA is no one we know
+      live w secretA [-60] [("messages", toJSONList [needHelp])]
+      map fst <$> sending w (later 1 now0) `shouldReturn` [deviceFor fan]
+
     it "leaves a device outside the crew alone" do
       w <- newWorld
       link w secretA "walter"
@@ -303,7 +333,19 @@ nobody w s = void $ signedPost w s "/app/push" $
   , ("started", Bool False), ("ended", Bool False), ("messages", Bool False)
   , ("going", Bool False) ]
 
--- | A membership that says nothing about any of the four kinds.
+-- | 'nobody', with help off too: only a crew's help can reach it.
+helpless :: World -> ByteString -> IO ()
+helpless w s = void $ signedPost w s "/app/push" $
+  [ ("platform", "apns"), ("app", "pro.downwind.app"), ("token", String (T.replicate 32 "ab"))
+  , ("started", Bool False), ("ended", Bool False), ("messages", Bool False)
+  , ("going", Bool False), ("help", Bool False), ("unregistered_help", Bool False) ]
+
+-- | A call for help, sent 30 s before now0.
+needHelp :: Value
+needHelp = object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .= ("Need help" :: Text), "urgent" .= True]
+
+-- | A membership that says nothing about any of the four kinds (help is
+-- left to the column's default: on).
 silent :: (Notify, Notify, Notify, Notify)
 silent = (Ignore, Ignore, Ignore, Ignore)
 
