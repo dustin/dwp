@@ -1,6 +1,7 @@
 import CoreLocation
 import DwpFeed
 import SwiftUI
+import UIKit
 
 /// Escort mode (dwp #68): someone watching from a boat, a jet ski or the
 /// shore shares where they are, so riders and followers can see them on
@@ -17,8 +18,10 @@ import SwiftUI
 /// one rider or all it's with, with the next batch, right away; one with a
 /// place is placed with a tap on the map first. The escort writes its own
 /// (text, emoji, color, acknowledgement) and keeps them on this phone.
-/// Riders who trust this escort see them; who acknowledged comes back in
-/// the live feed (EscortHint.seen).
+/// Riders who trust this escort see them; whose watch or phone picked each
+/// up, and who acknowledged it, comes back in the live feed (EscortHint.got,
+/// .seen). The same message again within EscortHint.repeatWindow isn't sent:
+/// the one already sent flashes with how it's doing.
 @MainActor
 final class EscortSender: ObservableObject {
     static let shared = EscortSender()
@@ -44,6 +47,8 @@ final class EscortSender: ObservableObject {
     @Published private(set) var sent: [EscortHint] = []
     /// When each got through.
     @Published private(set) var through: [String: Date] = [:]
+    /// A message tapped again too soon: the one already sent, to flash.
+    @Published private(set) var echo: String?
 
     var on: Bool { info != nil }
 
@@ -117,11 +122,42 @@ final class EscortSender: ObservableObject {
         }
         placing = nil
         let h = m.hint(t: Date().timeIntervalSince1970.rounded(), to: hintTo.map { [$0] } ?? [], at: place)
+        // Tapped again before it showed as sent: it's on its way, don't send it twice.
+        if let prior = sent.first(where: { h.repeats($0) }) {
+            echo = prior.id
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(2))
+                if self?.echo == prior.id { self?.echo = nil }
+            }
+            return
+        }
         pendingHints.append(h)
         sent.insert(h, at: 0)
         if sent.count > 30 { sent.removeLast(sent.count - 30) }
         EscortMessages.shared.used(m.id)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
         Task { await send(ended: false) }
+    }
+
+    /// The last time this message went to whoever it'd go to now, within
+    /// `recent` seconds: its chip shows how it's doing.
+    func recent(_ m: EscortMessage, within recent: Double = 120) -> EscortHint? {
+        let now = Date().timeIntervalSince1970
+        let probe = m.hint(t: now, to: hintTo.map { [$0] } ?? [])
+        return sent.first { now - $0.t < recent && $0.title == probe.title && $0.symbol == probe.symbol
+            && $0.kind == probe.kind && Set(($0.to ?? []).map { $0.lowercased() }) == Set((probe.to ?? []).map { $0.lowercased() }) }
+    }
+
+    /// How a sent message is doing with each rider: from this escort's row
+    /// in the live feed (who picked it up, who acknowledged it).
+    func receipts(_ h: EscortHint, mine: LiveFeed.Escort?) -> [HintReceipt] {
+        var listed = h
+        if let l = mine?.hints?.first(where: { $0.id == h.id }) {
+            listed.got = l.got
+            listed.seen = l.seen
+        }
+        return listed.receipts(targets: targets(h), through: through[h.id] != nil)
     }
 
     /// Who a message went to: those named, else everyone it's with.
@@ -310,23 +346,47 @@ extension HintColor {
     var color: Color { Color(red: rgb.0, green: rgb.1, blue: rgb.2) }
 }
 
-/// Who has acknowledged a message: "✓ Dustin 4 s · Walter not yet".
-struct SeenLine: View {
+/// How a sent message is doing, rider by rider (#171 receipts): "✓✓ Dustin
+/// acknowledged 4 s · ✓ Walter not picked up yet". ✓ on the server, ✓✓ on
+/// the rider's watch or phone, green once acknowledged.
+struct ReceiptLine: View {
     let hint: EscortHint
-    let seen: [String: Double]
-    let targets: [String]
+    let receipts: [HintReceipt]
+    let through: Bool
 
     var body: some View {
-        if hint.needsAck {
-            let parts = targets.map { r -> Text in
-                if let at = seen.first(where: { $0.key.lowercased() == r.lowercased() })?.value {
-                    return Text("✓ \(r.capitalized) \(OutText.age(max(0, at - hint.t)))").foregroundColor(.green)
+        if receipts.isEmpty {
+            Text(through ? "✓ Sent · not picked up yet" : "Sending…")
+                .font(.caption2).foregroundStyle(through ? Color.secondary : Color.orange)
+        } else {
+            let parts = receipts.map { r -> Text in
+                let name = r.rider.capitalized
+                let age = r.after.map { " " + OutText.age($0) } ?? ""
+                switch r.state {
+                case .sending: return Text("… \(name) sending").foregroundColor(.orange)
+                case .sent: return Text("✓ \(name) not picked up yet").foregroundColor(.yellow)
+                case .got:
+                    return hint.needsAck ? Text("✓✓ \(name) has it, not acknowledged").foregroundColor(.yellow)
+                        : Text("✓✓ \(name) has it\(age)").foregroundColor(.green)
+                case .acknowledged: return Text("✓✓ \(name) acknowledged\(age)").foregroundColor(.green)
                 }
-                return Text("\(r.capitalized) not yet").foregroundColor(.yellow)
             }
             parts.dropFirst().reduce(parts.first ?? Text("")) { $0 + Text(" · ") + $1 }
                 .font(.caption2)
         }
+    }
+}
+
+/// A message's state in one mark, for its chip: … sending, ✓ sent, ✓✓ every
+/// rider has it (acknowledged, when it asks for that).
+enum ReceiptBadge {
+    static func of(_ h: EscortHint, _ rs: [HintReceipt], through: Bool) -> (String, Color) {
+        guard through else { return ("…", .orange) }
+        if rs.isEmpty { return ("✓", .white) }
+        let done: HintReceipt.State = h.needsAck ? .acknowledged : .got
+        if rs.allSatisfy({ $0.state == done || $0.state == .acknowledged }) { return ("✓✓", .green) }
+        if rs.contains(where: { $0.state == .got || $0.state == .acknowledged }) { return ("✓✓", .white) }
+        return ("✓", .white)
     }
 }
 
@@ -342,6 +402,9 @@ struct EscortBar: View {
     @ObservedObject private var escort = EscortSender.shared
     @ObservedObject private var recorder = Recorder.shared
     @State private var setup = false
+    /// The rider strip and the message bar, or only the last message's line,
+    /// so the map has room (Dustin 2026-12-24).
+    @AppStorage("escortTools") private var tools = true
 
     var body: some View {
         Group {
@@ -355,12 +418,21 @@ struct EscortBar: View {
                             .lineLimit(1)
                     }
                     Spacer()
+                    Button { withAnimation(.snappy) { tools.toggle() } } label: {
+                        Image(systemName: tools ? "chevron.down" : "bubble.left.and.bubble.right")
+                            .frame(minWidth: 28, minHeight: 28)
+                    }
+                    .accessibilityLabel(tools ? "Hide riders and messages" : "Show riders and messages")
                     Button("Edit") { setup = true }.font(.caption)
                     Button("Stop", role: .destructive) { Task { await escort.stop() } }
                         .buttonStyle(.borderedProminent).tint(.red).font(.caption.bold())
                 }
-                if !with.isEmpty { RiderStrip(with: with, here: here, now: now) }
-                MessageBar(riders: info.riders, mine: mine)
+                if tools {
+                    if !with.isEmpty { RiderStrip(with: with, here: here, now: now) }
+                    MessageBar(riders: info.riders, mine: mine)
+                } else if let h = escort.sent.first {
+                    LastSent(hint: h, mine: mine).onTapGesture { withAnimation(.snappy) { tools = true } }
+                }
             } else if recorder.phase != .running && recorder.phase != .saving {
                 Button { setup = true } label: {
                     Label("Be an escort", systemImage: "ferry")
@@ -403,25 +475,34 @@ struct MessageBar: View {
                 }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 2), spacing: 6) {
-                ForEach(saved.top(4)) { m in MessageChip(m: m) }
+                ForEach(saved.top(4)) { m in MessageChip(m: m, mine: mine) }
             }
             Button { all = true } label: {
                 Label("All messages", systemImage: "chevron.up").font(.caption.bold()).frame(maxWidth: .infinity, minHeight: 30)
             }
             .buttonStyle(.bordered)
-            if let h = escort.sent.first {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Last: \(h.symbol) \(h.title) · " + (escort.through[h.id].map { "sent \(OutText.age(Date().timeIntervalSince($0))) ago" } ?? "sending…"))
-                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-                    SeenLine(hint: h, seen: seen(h), targets: escort.targets(h))
-                }
-            }
+            if let h = escort.sent.first { LastSent(hint: h, mine: mine) }
         }
         .sheet(isPresented: $all) { NavigationStack { MessagesView(riders: riders, mine: mine) } }
     }
+}
 
-    private func seen(_ h: EscortHint) -> [String: Double] {
-        mine?.hints?.first(where: { $0.id == h.id })?.seen ?? [:]
+/// The last message sent: when, and how it's doing with each rider.
+struct LastSent: View {
+    let hint: EscortHint
+    var mine: LiveFeed.Escort?
+    @ObservedObject private var escort = EscortSender.shared
+
+    var body: some View {
+        let h = hint
+        VStack(alignment: .leading, spacing: 1) {
+            Text("Last: \(h.symbol) \(h.title) · " + (escort.through[h.id].map { "sent \(OutText.age(Date().timeIntervalSince($0))) ago" } ?? "sending…"))
+                .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            ReceiptLine(hint: h, receipts: escort.receipts(h, mine: mine), through: escort.through[h.id] != nil)
+        }
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.yellow.opacity(escort.echo == h.id ? 0.35 : 0)))
+        .animation(.easeOut, value: escort.echo)
     }
 }
 
@@ -481,10 +562,12 @@ struct ToMenu: View {
 /// One saved message: a tap sends it (or, with a place, waits for the map).
 struct MessageChip: View {
     let m: EscortMessage
+    var mine: LiveFeed.Escort? = nil
     var after: () -> Void = {}
     @ObservedObject private var escort = EscortSender.shared
 
     var body: some View {
+        let last = escort.recent(m)
         Button {
             escort.send(m)
             after()
@@ -495,6 +578,13 @@ struct MessageChip: View {
                 Spacer(minLength: 0)
                 if m.ack { Text("ACK").font(.system(size: 9, weight: .heavy)).opacity(0.85) }
                 if m.place { Image(systemName: "mappin").font(.system(size: 10)) }
+                // sent lately: how it's doing, so nobody taps it again to be sure
+                if let h = last {
+                    let badge = ReceiptBadge.of(h, escort.receipts(h, mine: mine), through: escort.through[h.id] != nil)
+                    Text(badge.0).font(.system(size: 10, weight: .heavy)).foregroundStyle(badge.1)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(Capsule().fill(Color.black.opacity(0.45)))
+                }
             }
             .font(.caption.bold())
             .foregroundStyle(m.color.darkText ? Color.black : Color.white)
@@ -502,6 +592,7 @@ struct MessageChip: View {
             .frame(maxWidth: .infinity, minHeight: 34)
             .background(RoundedRectangle(cornerRadius: 10).fill(m.color.color))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white, lineWidth: escort.placing?.id == m.id ? 3 : 0))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.yellow, lineWidth: last.map { escort.echo == $0.id } == true ? 3 : 0))
         }
         .buttonStyle(.plain)
     }
@@ -528,7 +619,7 @@ struct MessagesView: View {
             Section {
                 ToMenu(riders: riders)
                 ForEach(saved.list) { m in
-                    MessageChip(m: m) { dismiss() }
+                    MessageChip(m: m, mine: mine) { dismiss() }
                         .swipeActions(edge: .trailing) {
                             Button("Delete", role: .destructive) { saved.list.removeAll { $0.id == m.id } }
                             Button("Edit") { editing = m }.tint(.gray)
@@ -540,7 +631,7 @@ struct MessagesView: View {
             } header: {
                 Text("Send")
             } footer: {
-                Text("A tap sends. Swipe one to edit or delete it; Edit to move them. Riders who trust you see these.")
+                Text("A tap sends. Swipe one to edit or delete it; Edit to move them. Riders who trust you see these. ✓ sent, ✓✓ on their watch or phone, green once they have it (or acknowledged it).")
             }
             if !escort.sent.isEmpty {
                 Section("Sent") {
@@ -549,7 +640,7 @@ struct MessagesView: View {
                             Text("\(h.symbol) \(h.title) → \(h.to.map { $0.map(\.capitalized).joined(separator: ", ") } ?? "everyone") · "
                                  + Self.hm.string(from: Date(timeIntervalSince1970: h.t)))
                                 .font(.subheadline)
-                            SeenLine(hint: h, seen: mine?.hints?.first(where: { $0.id == h.id })?.seen ?? [:], targets: escort.targets(h))
+                            ReceiptLine(hint: h, receipts: escort.receipts(h, mine: mine), through: escort.through[h.id] != nil)
                         }
                     }
                 }

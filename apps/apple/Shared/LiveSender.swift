@@ -144,8 +144,9 @@ final class LiveSender: ObservableObject {
         let said = Array(pending.prefix(20))  // dwp-api's cap per batch
         // No new fix for a while (GPS out): say we're still recording.
         let alive = points.isEmpty && !ended ? Live.alive(rec, now: Date().timeIntervalSince1970) : nil
-        let acks = Nearby.shared.acks
-        if points.isEmpty && said.isEmpty && alive == nil && acks.isEmpty && !ended { return .some(nil) }
+        let acks = Array(Nearby.shared.acks.prefix(20))  // dwp-api's cap per batch
+        let got = Array(Nearby.shared.got.prefix(20))
+        if points.isEmpty && said.isEmpty && alive == nil && acks.isEmpty && got.isEmpty && !ended { return .some(nil) }
         guard let id = Identity.load() else { return nil }
         let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
                             started: rec.header.started, points: points, ended: ended && !more, messages: said,
@@ -153,11 +154,11 @@ final class LiveSender: ObservableObject {
                             near: ended ? nil : Nearby.shared.ask, alive: alive,
                             downwind: rec.header.downwind,
                             route: LiveRoute.field(picked: rec.header.destination?.route, now: Recorder.shared.route),
-                            acks: acks)
+                            acks: acks, got: got)
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }
-        return (data, sig.base64EncodedString(), points.last?.t, more, said, body.near != nil, acks)
+        return (data, sig.base64EncodedString(), points.last?.t, more, said, body.near != nil, acks + got)
     }
 
     /// true: nothing more to send.
@@ -190,7 +191,7 @@ final class LiveSender: ObservableObject {
             switch status {
             case 200:
                 let r = try? JSONDecoder().decode(Reply.self, from: reply)
-                if !b.acks.isEmpty { Nearby.shared.told(b.acks) }
+                if !b.acks.isEmpty { Nearby.shared.told(b.acks) }  // acknowledged and taken
                 if b.asked {
                     if let near = r?.near { Nearby.shared.took(near) } else { Nearby.shared.missed() }
                 }

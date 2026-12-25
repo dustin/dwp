@@ -571,6 +571,8 @@ data class LiveBody(
     val route: JsonElement? = null,
     /** Escort messages acknowledged (#171), until the server has them; null: left out. */
     val acks: List<String>? = null,
+    /** Escort messages this device took to show (#171 receipts), until the server has them; null: left out. */
+    val got: List<String>? = null,
 )
 
 object Live {
@@ -580,10 +582,10 @@ object Live {
     private val isoFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX").withZone(FeedTime.hawaii)
 
     fun body(key: String, h: RunHeader, points: List<LivePoint>, ended: Boolean, near: Double? = null,
-             alive: LiveAlive? = null, route: RouteNow? = null, acks: List<String> = emptyList()) =
+             alive: LiveAlive? = null, route: RouteNow? = null, acks: List<String> = emptyList(), got: List<String> = emptyList()) =
         LiveBody(key, h.session, h.spot?.file, iso(h.started), points, if (ended) true else null,
             foil = h.foil, board = h.board, destination = h.destination, near = near,
-            downwind = h.downwind, alive = alive, route = route(h.destination?.route, route), acks = acks.ifEmpty { null })
+            downwind = h.downwind, alive = alive, route = route(h.destination?.route, route), acks = acks.ifEmpty { null }, got = got.ifEmpty { null })
 
     /**
      * What a batch says of the picked route (dwp #170), so the live map and

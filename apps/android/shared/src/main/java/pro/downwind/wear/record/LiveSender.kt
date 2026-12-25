@@ -136,11 +136,12 @@ object LiveSender {
                 val more = points.size == limit
                 // No new fix for a while (GPS out): say we're still recording (#83).
                 val alive = if (ended) null else liveAlive
-                val acks = Nearby.acks
-                if (points.isEmpty() && alive == null && acks.isEmpty() && !ended) return true
+                val acks = Nearby.acks.take(20) // dwp-api's cap per batch
+                val got = Nearby.got.take(20)
+                if (points.isEmpty() && alive == null && acks.isEmpty() && got.isEmpty() && !ended) return true
                 val signer = Runs.get(ctx).signer() ?: return false // no key yet: later
                 val near = if (ended) null else Nearby.ask
-                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive, Recorder.ui.value.route, acks))
+                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive, Recorder.ui.value.route, acks, got))
                     .toByteArray()
                 val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS)
                 if (r == null) {
@@ -152,7 +153,7 @@ object LiveSender {
                 when (r.status) {
                     200 -> {
                         val reply = runCatching { recJson.decodeFromString(Reply.serializer(), r.body) }.getOrNull()
-                        if (acks.isNotEmpty()) Nearby.told(acks)
+                        if (acks.isNotEmpty() || got.isNotEmpty()) Nearby.told(acks + got)
                         val got = reply?.last
                         last = maxOf(last, got?.toLong() ?: points.lastOrNull()?.t ?: last)
                         if (near != null) reply?.near?.let { Nearby.took(it) } ?: Nearby.missed()

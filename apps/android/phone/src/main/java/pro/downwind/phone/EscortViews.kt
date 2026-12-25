@@ -54,6 +54,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import pro.downwind.wear.feed.EscortHint
+import pro.downwind.wear.feed.HintReceipt
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import pro.downwind.wear.feed.EscortInfo
 import pro.downwind.wear.feed.ESCORT_ICON
 import pro.downwind.wear.feed.ESCORT_ICONS
@@ -67,6 +70,10 @@ fun EscortBar(trails: List<LiveTrails.Trail>, mine: pro.downwind.wear.feed.Escor
     val e by Escort.ui.collectAsState()
     val rec by Recorder.ui.collectAsState()
     var setup by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("liveMap", Context.MODE_PRIVATE) }
+    // The rider strip and the message bar, or only the last message's line, so the map has room (Dustin 2026-12-24).
+    var tools by remember { mutableStateOf(prefs.getBoolean("escortTools", true)) }
     val info = e.info
     if (info != null) {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -80,12 +87,22 @@ fun EscortBar(trails: List<LiveTrails.Trail>, mine: pro.downwind.wear.feed.Escor
                     ?: listOfNotNull(with, e.sentAt?.let { "sent ${OutText.age(System.currentTimeMillis() / 1000.0 - it)} ago" } ?: "starting…").joinToString(" · ")
                 Text(status, fontSize = 12.sp, color = if (e.failing != null) OldColor else Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            Text(if (tools) "▾" else "💬", fontSize = 18.sp, modifier = Modifier.clickable {
+                tools = !tools
+                prefs.edit().putBoolean("escortTools", tools).apply()
+            }.padding(horizontal = 6.dp, vertical = 4.dp))
             TextButton(onClick = { setup = true }) { Text("Edit") }
             Button(onClick = { Escort.stop() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5322D))) { Text("Stop") }
         }
-        val with = trails.filter { t -> info.riders.any { it.equals(t.rider, ignoreCase = true) } }
-        if (with.isNotEmpty()) RiderStrip(with, here, now)
-        MessageBar(info.riders, e, mine)
+        if (tools) {
+            val with = trails.filter { t -> info.riders.any { it.equals(t.rider, ignoreCase = true) } }
+            if (with.isNotEmpty()) RiderStrip(with, here, now)
+            MessageBar(info.riders, e, mine)
+        } else {
+            e.sent.firstOrNull()?.let { h ->
+                Box(Modifier.clickable { tools = true; prefs.edit().putBoolean("escortTools", true).apply() }) { LastSent(h, e, mine) }
+            }
+        }
     } else if (rec.phase != Recorder.Phase.RUNNING && rec.phase != Recorder.Phase.SAVING) {
         Text("$ESCORT_ICON Be an escort", fontSize = 13.sp, color = Color(0xFF0A84FF),
             modifier = Modifier.padding(top = 6.dp).clickable { setup = true })
@@ -145,12 +162,19 @@ private fun ToMenu(riders: List<String>, e: Escort.State) {
 /** One saved message: a tap sends it (or, with a place, waits for the map); a long press edits it. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageChip(m: EscortMessage, armed: Boolean, modifier: Modifier = Modifier, edit: (() -> Unit)? = null, after: () -> Unit = {}) {
+private fun MessageChip(m: EscortMessage, armed: Boolean, modifier: Modifier = Modifier, mine: pro.downwind.wear.feed.Escort? = null, edit: (() -> Unit)? = null, after: () -> Unit = {}) {
     val fg = if (m.tint.darkText) Color.Black else Color.White
+    val e by Escort.ui.collectAsState()
+    val haptic = LocalHapticFeedback.current
+    val last = Escort.recent(m)
     Row(
         modifier.background(Color(m.tint.argb), RoundedCornerShape(10.dp))
             .then(if (armed) Modifier.border(3.dp, Color.White, RoundedCornerShape(10.dp)) else Modifier)
-            .combinedClickable(onClick = { Escort.send(m); after() }, onLongClick = edit)
+            .then(if (last != null && e.echo == last.id) Modifier.border(3.dp, Color(0xFFFFD60A), RoundedCornerShape(10.dp)) else Modifier)
+            .combinedClickable(onClick = {
+                if (Escort.send(m)) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                after()
+            }, onLongClick = edit)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -158,23 +182,63 @@ private fun MessageChip(m: EscortMessage, armed: Boolean, modifier: Modifier = M
         Text(m.text, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         if (m.ack) Text("ACK", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = fg.copy(alpha = 0.85f))
         if (m.place) Text("📍", fontSize = 10.sp)
+        // sent lately: how it's doing, so nobody taps it again to be sure
+        if (last != null) {
+            val (mark, color) = receiptBadge(last, Escort.receipts(last, mine), last.id in e.through)
+            Text(mark, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, color = color,
+                modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(8.dp)).padding(horizontal = 4.dp, vertical = 1.dp))
+        }
     }
 }
 
-/** Who has acknowledged a message: "✓ Dustin 4 s · Walter not yet". */
+/**
+ * How a sent message is doing, rider by rider (#171 receipts): "✓✓ Dustin acknowledged 4 s · ✓ Walter not picked up yet".
+ * ✓ on the server, ✓✓ on the rider's watch or phone, green once acknowledged. Mirrors ReceiptLine in apps/apple/Phone/Escort.swift.
+ */
 @Composable
-private fun SeenLine(h: EscortHint, seen: Map<String, Double>, targets: List<String>) {
-    if (!h.needsAck) return
+private fun ReceiptLine(h: EscortHint, receipts: List<HintReceipt>, through: Boolean) {
+    if (receipts.isEmpty()) {
+        Text(if (through) "✓ Sent · not picked up yet" else "Sending…", fontSize = 11.sp, color = if (through) Secondary else OldColor)
+        return
+    }
+    val green = Color(0xFF30D158)
+    val yellow = Color(0xFFFFD60A)
     val text = buildAnnotatedString {
-        targets.forEachIndexed { i, r ->
+        receipts.forEachIndexed { i, r ->
             if (i > 0) append(" · ")
-            val at = seen.entries.firstOrNull { it.key.equals(r, ignoreCase = true) }?.value
-            val name = r.replaceFirstChar { it.uppercase() }
-            if (at != null) withStyle(SpanStyle(color = Color(0xFF30D158))) { append("✓ $name ${OutText.age(maxOf(0.0, at - h.t))}") }
-            else withStyle(SpanStyle(color = Color(0xFFFFD60A))) { append("$name not yet") }
+            val name = r.rider.replaceFirstChar { it.uppercase() }
+            val age = r.after?.let { " " + OutText.age(it) } ?: ""
+            when (r.state) {
+                HintReceipt.State.SENDING -> withStyle(SpanStyle(color = OldColor)) { append("… $name sending") }
+                HintReceipt.State.SENT -> withStyle(SpanStyle(color = yellow)) { append("✓ $name not picked up yet") }
+                HintReceipt.State.GOT -> if (h.needsAck) withStyle(SpanStyle(color = yellow)) { append("✓✓ $name has it, not acknowledged") }
+                    else withStyle(SpanStyle(color = green)) { append("✓✓ $name has it$age") }
+                HintReceipt.State.ACKNOWLEDGED -> withStyle(SpanStyle(color = green)) { append("✓✓ $name acknowledged$age") }
+            }
         }
     }
     Text(text, fontSize = 11.sp)
+}
+
+/** A message's state in one mark, for its chip: … sending, ✓ sent, ✓✓ every rider has it (acknowledged, when it asks for that). */
+private fun receiptBadge(h: EscortHint, rs: List<HintReceipt>, through: Boolean): Pair<String, Color> {
+    if (!through) return "…" to OldColor
+    if (rs.isEmpty()) return "✓" to Color.White
+    val done = if (h.needsAck) HintReceipt.State.ACKNOWLEDGED else HintReceipt.State.GOT
+    if (rs.all { it.state == done || it.state == HintReceipt.State.ACKNOWLEDGED }) return "✓✓" to Color(0xFF30D158)
+    if (rs.any { it.state == HintReceipt.State.GOT || it.state == HintReceipt.State.ACKNOWLEDGED }) return "✓✓" to Color.White
+    return "✓" to Color.White
+}
+
+/** The last message sent: when, and how it's doing with each rider. */
+@Composable
+private fun LastSent(h: EscortHint, e: Escort.State, mine: pro.downwind.wear.feed.Escort?) {
+    val sentAt = e.through[h.id]
+    Column(Modifier.fillMaxWidth().background(if (e.echo == h.id) Color(0x59FFD60A) else Color.Transparent, RoundedCornerShape(6.dp)).padding(4.dp)) {
+        Text("Last: ${h.symbol} ${h.title} · " + (sentAt?.let { "sent ${OutText.age(System.currentTimeMillis() / 1000.0 - it)} ago" } ?: "sending…"),
+            fontSize = 11.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ReceiptLine(h, Escort.receipts(h, mine), sentAt != null)
+    }
 }
 
 /** The escort's docked message bar (#171): who it's for, the four most sent, All messages, and how the last one went. */
@@ -190,18 +254,13 @@ private fun MessageBar(riders: List<String>, e: Escort.State, mine: pro.downwind
         }
         saved.let { Escort.top(4) }.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { m -> MessageChip(m, e.placing?.id == m.id, Modifier.weight(1f)) }
+                row.forEach { m -> MessageChip(m, e.placing?.id == m.id, Modifier.weight(1f), mine) }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }
         Text("All messages ⌃", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().background(Color(0xFF3A3A3C), RoundedCornerShape(10.dp)).clickable { all = true }.padding(vertical = 8.dp))
-        e.sent.firstOrNull()?.let { h ->
-            val sentAt = e.through[h.id]
-            Text("Last: ${h.symbol} ${h.title} · " + (sentAt?.let { "sent ${OutText.age(System.currentTimeMillis() / 1000.0 - it)} ago" } ?: "sending…"),
-                fontSize = 11.sp, color = Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            SeenLine(h, mine?.hints?.firstOrNull { it.id == h.id }?.seen ?: emptyMap(), Escort.targets(h))
-        }
+        e.sent.firstOrNull()?.let { h -> LastSent(h, e, mine) }
     }
     if (all) MessagesDialog(riders, e, mine) { all = false }
 }
@@ -220,10 +279,10 @@ private fun MessagesDialog(riders: List<String>, e: Escort.State, mine: pro.down
         text = {
             LazyColumn(Modifier.heightIn(max = 480.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 item { ToMenu(riders, e) }
-                items(saved, key = { it.id }) { m -> MessageChip(m, e.placing?.id == m.id, Modifier.fillMaxWidth(), edit = { editing = m }, after = close) }
+                items(saved, key = { it.id }) { m -> MessageChip(m, e.placing?.id == m.id, Modifier.fillMaxWidth(), mine, edit = { editing = m }, after = close) }
                 item {
                     Text("＋ New message", fontSize = 14.sp, color = Color(0xFF0A84FF), modifier = Modifier.clickable { composing = true }.padding(vertical = 6.dp))
-                    Text("A tap sends; hold one to edit or delete it. Riders who trust you see these.", fontSize = 11.sp, color = Secondary)
+                    Text("A tap sends; hold one to edit or delete it. Riders who trust you see these. ✓ sent, ✓✓ on their watch or phone, green once they have it (or acknowledged it).", fontSize = 11.sp, color = Secondary)
                 }
                 if (e.sent.isNotEmpty()) {
                     item { Text("SENT", fontSize = 11.sp, color = Secondary, modifier = Modifier.padding(top = 8.dp)) }
@@ -231,7 +290,7 @@ private fun MessagesDialog(riders: List<String>, e: Escort.State, mine: pro.down
                         Column {
                             val to = h.to?.joinToString(", ") { r -> r.replaceFirstChar { it.uppercase() } } ?: "everyone"
                             Text("${h.symbol} ${h.title} → $to · ${HM.format(java.time.Instant.ofEpochSecond(h.t.toLong()))}", fontSize = 13.sp)
-                            SeenLine(h, mine?.hints?.firstOrNull { it.id == h.id }?.seen ?: emptyMap(), Escort.targets(h))
+                            ReceiptLine(h, Escort.receipts(h, mine), h.id in e.through)
                         }
                     }
                 }

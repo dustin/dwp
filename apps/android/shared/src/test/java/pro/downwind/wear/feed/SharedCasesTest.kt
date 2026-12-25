@@ -326,6 +326,44 @@ class SharedCasesTest {
                 }
             }
         }
+        // repeats, and what goes back to the escort
+        assertEquals(EscortHint.REPEAT_WINDOW, rule["repeat_window_s"]!!.jsonPrimitive.double, 0.0)
+        val tp = doc["tracker_repeat"]!!.jsonObject
+        val rme = tp["me"]!!.jsonPrimitive.content
+        val all = tp["hints"]!!.jsonArray.map { it.jsonObject }
+        val rep = HintTracker()
+        fun ids(x: kotlinx.serialization.json.JsonElement?) = x?.jsonArray?.map { it.jsonPrimitive.content }
+        tp["steps"]!!.jsonArray.map { it.jsonObject }.forEachIndexed { i, step ->
+            val take = step["take"]?.jsonPrimitive?.double
+            val dismiss = step["dismiss"]?.jsonPrimitive?.content
+            val told = ids(step["told"])
+            when {
+                take != null -> {
+                    val want = ids(step["hints"])!!
+                    val e = kotlinx.serialization.json.JsonObject(tp["escort"]!!.jsonObject +
+                        ("hints" to kotlinx.serialization.json.JsonArray(all.filter { it["id"]!!.jsonPrimitive.content in want })))
+                    val es = listOf(runJson.decodeFromJsonElement(Escort.serializer(), e))
+                    assertEquals("repeat step $i", step["expect_new"]?.jsonPrimitive?.contentOrNull, rep.take(es, rme, trusted, take)?.id)
+                }
+                dismiss != null -> rep.dismiss(dismiss)
+                told != null -> rep.told(told)
+                else -> {
+                    val n = rep.now(step["t"]!!.jsonPrimitive.double, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double)
+                    assertEquals("repeat step $i", step["expect"]?.jsonPrimitive?.contentOrNull, n?.hint?.id)
+                }
+            }
+            ids(step["expect_acks"])?.let { assertEquals("repeat step $i acks", it, rep.acks) }
+            ids(step["expect_got"])?.let { assertEquals("repeat step $i got", it, rep.got) }
+        }
+        doc["receipts"]!!.jsonArray.map { it.jsonObject }.forEachIndexed { i, c ->
+            val h = runJson.decodeFromJsonElement(EscortHint.serializer(), c["hint"]!!)
+            val want = c["expect"]!!.jsonArray.map { r ->
+                val a = r.jsonArray
+                HintReceipt(a[0].jsonPrimitive.content, HintReceipt.State.entries.first { it.id == a[1].jsonPrimitive.content },
+                    a[2].jsonPrimitive.doubleOrNull)
+            }
+            assertEquals("receipts $i", want, h.receipts(ids(c["targets"])!!, c["through"]!!.jsonPrimitive.boolean))
+        }
     }
 
     @Test

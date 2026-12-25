@@ -33,7 +33,7 @@ batchOf :: Text -> Device -> [LivePoint] -> Extras -> Maybe Escort -> Bool -> [Q
 batchOf sid who points extras escort ended msgs =
   LiveBatch
     { session = sid, device = who, spot = Just "maliko", started = sec 1000
-    , points, messages = msgs, extras, escort, hints = [], acks = [], ended, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid
+    , points, messages = msgs, extras, escort, hints = [], acks = [], got = [], ended, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid
     , filler = False }
 
 -- | A SUP outing (not a downwind): built whole, as 'batchOf' says.
@@ -41,7 +41,7 @@ sup :: LiveBatch
 sup =
   LiveBatch
     { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
-    , points = [pointAt 1000 20.9, pointAt 1700 20.9], messages = [], extras = noExtras, escort = Nothing, hints = [], acks = []
+    , points = [pointAt 1000 20.9, pointAt 1700 20.9], messages = [], extras = noExtras, escort = Nothing, hints = [], acks = [], got = []
     , ended = False, near = Nothing, alive = Nothing, downwind = Just False, route = Unsaid, filler = False }
 
 -- | The rider's phone filling the watch's run (dwp #149): built whole, as
@@ -50,7 +50,7 @@ fill :: Text -> [Double] -> Bool -> LiveBatch
 fill sid ts ended =
   LiveBatch
     { session = sid, device = Device "phone", spot = Nothing, started = sec 1000
-    , points = [pointAt t 21.0 | t <- ts], messages = [], extras = noExtras, escort = Nothing, hints = [], acks = []
+    , points = [pointAt t 21.0 | t <- ts], messages = [], extras = noExtras, escort = Nothing, hints = [], acks = [], got = []
     , ended, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = True }
 
 -- | Apply batches in turn, as walter unless the batch says another
@@ -213,6 +213,14 @@ spec = do
       map (map (.seen) . (.hints)) (snapshot Nothing (PointsAfter (sec 0)) (sec 1020) f).escorts
         `shouldBe` [[M.fromList [("walter", sec 1010)]]]
 
+  it "says whose device took a hint to show, and counts an acknowledgement as having it" do
+    given (run [(Rider "boat", sec 1000, hinted [wider 1000, hazard 1000]), (walter, sec 1010, receiving ["h2"] ["h1"])]) \(f, _) ->
+      map (map (\h -> (h.id, h.got, h.seen)) . (.hints)) (snapshot Nothing (PointsAfter (sec 0)) (sec 1020) f).escorts
+        `shouldBe` [[ ("h1", M.fromList [("walter", sec 1010)], M.fromList [("walter", sec 1010)])
+                    , ("h2", M.fromList [("walter", sec 1010)], M.empty) ]]
+    fmap (.got) (parseLive (sec 1000) (Device "d-s1") (KM.insert "got" (toJSON ["h1-00000000" :: Text]) (body False [])))
+      `shouldBe` Right ["h1-00000000"]
+
   it "says once that a rider went off their route, and when they're back on it" do
     given (run [(walter, sec (1000 + 10 * fromIntegral i), routed i st) | (i, st) <- zip [0 ..] ["on", "near", "off", "near", "off", "on", "off"]]) \(f, es) -> do
       es `shouldBe` [[Started], [], [OffRoute], [], [], [BackOnRoute], [OffRoute]]
@@ -254,17 +262,17 @@ spec = do
     noFix =
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000, points = [], messages = []
-        , extras = noExtras, escort = Nothing, hints = [], acks = [], ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, route = Unsaid, filler = False }
+        , extras = noExtras, escort = Nothing, hints = [], acks = [], got = [], ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, route = Unsaid, filler = False }
     dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2))))
     lastOf = listToMaybe . reverse
     given x k = k x
-    wider at = Hint "h1" (sec at) "wider" Nothing [] Nothing Nothing KM.empty M.empty
-    hazard at = Hint "h2" (sec at) "hazard" Nothing ["walter"] (Just (Latitude 20.95)) (Just (Longitude (-156.3))) KM.empty M.empty
+    wider at = Hint "h1" (sec at) "wider" Nothing [] Nothing Nothing KM.empty M.empty M.empty
+    hazard at = Hint "h2" (sec at) "hazard" Nothing ["walter"] (Just (Latitude 20.95)) (Just (Longitude (-156.3))) KM.empty M.empty M.empty
     -- an escort's batch with hints, built whole, as 'batchOf' says
     hinted hs =
       LiveBatch
         { session = "e1", device = Device "d-e1", spot = Nothing, started = sec 1000, points = [pointAt 1000 20.9]
-        , messages = [], extras = noExtras, escort = Just (Escort "⛵" (Just "Support") ["walter"]), hints = hs, acks = []
+        , messages = [], extras = noExtras, escort = Just (Escort "⛵" (Just "Support") ["walter"]), hints = hs, acks = [], got = []
         , ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False }
     routed i st = routedAs i (SetTo (RouteNow "pailolo" "Pailolo Channel" st (Just "left") 120))
     -- a run's batch with its route, built whole, as 'batchOf' says
@@ -273,13 +281,15 @@ spec = do
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
         , points = [pointAt (1000 + 10 * fromIntegral i) 20.9], messages = [], extras = noExtras, escort = Nothing
-        , hints = [], acks = [], ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = r, filler = False }
+        , hints = [], acks = [], got = [], ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = r, filler = False }
     -- a rider's batch acknowledging hints, built whole
-    acking as =
+    acking as = receiving [] as
+    -- a rider's batch saying which hints its device took, and which it acknowledged
+    receiving gs as =
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000
         , points = [pointAt 1010 20.9], messages = [], extras = noExtras, escort = Nothing
-        , hints = [], acks = as, ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False }
+        , hints = [], acks = as, got = gs, ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False }
     written :: [(Text, Text)] -> Value
     written kvs = object (["id" .= ("h1-00000000" :: Text), "t" .= (1000 :: Double)] <> [Key.fromText k .= v | (k, v) <- kvs])
     body :: Bool -> [Value] -> Object

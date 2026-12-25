@@ -722,8 +722,10 @@ public struct LiveBody: Codable, Sendable {
     public var route: LiveRoute??
     /// Escort messages acknowledged (#171), until the server has them (nil: left out).
     public var acks: [String]?
+    /// Escort messages this device took to show (#171 receipts), until the server has them (nil: left out).
+    public var got: [String]?
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive, downwind, filler, route, acks }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, near, alive, downwind, filler, route, acks, got }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -743,14 +745,16 @@ public struct LiveBody: Codable, Sendable {
         try c.encodeIfPresent(filler, forKey: .filler)
         if let r = route { try c.encode(r, forKey: .route) }
         try c.encodeIfPresent(acks, forKey: .acks)
+        try c.encodeIfPresent(got, forKey: .got)
     }
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,
                 messages: [LiveMessage] = [], foil: String? = nil, board: String? = nil,
                 destination: Destination? = nil, near: Double? = nil, alive: LiveAlive? = nil,
-                downwind: Bool? = nil, filler: Bool? = nil, route: LiveRoute?? = nil, acks: [String] = []) {
+                downwind: Bool? = nil, filler: Bool? = nil, route: LiveRoute?? = nil, acks: [String] = [], got: [String] = []) {
         self.route = route
         self.acks = acks.isEmpty ? nil : acks
+        self.got = got.isEmpty ? nil : got
         self.downwind = downwind
         self.filler = filler
         self.near = near

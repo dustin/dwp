@@ -194,6 +194,11 @@ struct LiveMapView: View {
         }
     }
 
+    @AppStorage("liveList") private var liveList = true
+    @AppStorage("escortLiveList") private var escortList = false
+
+    private var listShown: Bool { escort.on ? escortList : liveList }
+
     private func panel(_ trails: [LiveTrails.Trail], watched: Int, now: Double) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
@@ -210,14 +215,22 @@ struct LiveMapView: View {
                         frame()
                     }
                     .font(.caption)
-                } else if !trails.isEmpty {
+                } else if !trails.isEmpty && listShown {
                     Text("Hold a rider to watch").font(.caption2).foregroundStyle(.secondary)
                 }
+                // The rider cards can go, so the map has room (Dustin 2026-12-24);
+                // kept apart for when escorting, which has its own strip.
+                Button {
+                    withAnimation(.snappy) { if escort.on { escortList.toggle() } else { liveList.toggle() } }
+                } label: {
+                    Image(systemName: listShown ? "chevron.down" : "chevron.up").frame(minWidth: 28, minHeight: 24)
+                }
+                .accessibilityLabel(listShown ? "Hide the rider list" : "Show the rider list")
             }
             EscortBar(mine: escort.on ? out.trails.escorts[escort.session]?.escort : nil,
                       with: trails.filter { t in (escort.info?.riders ?? []).contains { $0.lowercased() == t.rider.lowercased() } },
                       here: out.trails.escorts[escort.session]?.points.last, now: now)
-            ScrollView {
+            if listShown { ScrollView {
                 VStack(spacing: 6) {
                     if trails.isEmpty {
                         Text(out.polledAt == nil ? "Updating…"
@@ -238,9 +251,11 @@ struct LiveMapView: View {
             }
             .frame(maxHeight: 260)
             .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)
+        .padding(.bottom, listShown ? 0 : 8)
         .background(.ultraThinMaterial)
     }
 

@@ -39,6 +39,8 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
     public var point: String?
     /// Who acknowledged it and when (rider → epoch seconds), in the escort's listing.
     public var seen: [String: Double]?
+    /// Whose device took it to show and when (rider → epoch seconds), in the escort's listing (#171 receipts).
+    public var got: [String: Double]?
     /// Shown only once a condition holds (#172). Not sent: any `when` this
     /// app gets holds the hint.
     public var conditional = false
@@ -78,7 +80,7 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
         public var arrow: Bool { self == .hazard || self == .here || self == .boat }
     }
 
-    enum CodingKeys: String, CodingKey { case id, t, kind, to, lat, lon, text, emoji, color, ack, point, seen, when }
+    enum CodingKeys: String, CodingKey { case id, t, kind, to, lat, lon, text, emoji, color, ack, point, seen, got, when }
 
     public init(id: String = UUID().uuidString, t: Double, kind: Kind = .message, text: String? = nil,
                 emoji: String? = nil, color: String? = nil, ack: Bool = false, point: String? = nil,
@@ -110,6 +112,7 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
         ack = try? c.decodeIfPresent(Bool.self, forKey: .ack)
         point = try? c.decodeIfPresent(String.self, forKey: .point)
         seen = try? c.decodeIfPresent([String: Double].self, forKey: .seen)
+        got = try? c.decodeIfPresent([String: Double].self, forKey: .got)
         conditional = c.contains(.when) && !((try? c.decodeNil(forKey: .when)) ?? false)
     }
 
@@ -147,12 +150,63 @@ public struct EscortHint: Codable, Sendable, Equatable, Identifiable {
     /// Shows a live arrow and distance: to its place, or to the escort.
     public var arrow: Bool { toEscort || (lat != nil && lon != nil) }
 
+    /// Sending the same message again this soon is a repeat: the escort's
+    /// phone doesn't send it, and a rider's watch shows it as the one before.
+    public static let repeatWindow = 30.0
+
+    /// The same message as `other`, sent again within `repeatWindow`: same
+    /// words, emoji, kind, place and riders.
+    public func repeats(_ other: EscortHint) -> Bool {
+        abs(t - other.t) <= Self.repeatWindow && kind == other.kind && title == other.title && symbol == other.symbol
+            && lat == other.lat && lon == other.lon
+            && Set((to ?? []).map { $0.lowercased() }) == Set((other.to ?? []).map { $0.lowercased() })
+    }
+
+    /// How it's doing with each rider it went to, for the escort (#171
+    /// receipts): those it was for, then anyone else whose device took it.
+    public func receipts(targets: [String], through: Bool) -> [HintReceipt] {
+        var names: [String] = []
+        for n in targets + (got ?? [:]).keys.sorted() + (seen ?? [:]).keys.sorted()
+        where !names.contains(where: { $0.lowercased() == n.lowercased() }) { names.append(n) }
+        func at(_ m: [String: Double]?, _ n: String) -> Double? { m?.first { $0.key.lowercased() == n.lowercased() }?.value }
+        return names.map { n in
+            if let s = at(seen, n) { return HintReceipt(rider: n, state: .acknowledged, after: max(0, s - t)) }
+            if let g = at(got, n) { return HintReceipt(rider: n, state: .got, after: max(0, g - t)) }
+            return HintReceipt(rider: n, state: through ? .sent : .sending, after: nil)
+        }
+    }
+
     /// Whether it's for this rider: to them, or to nobody in particular and
     /// they're among those the escort is with (or it's with nobody named).
     public func isFor(_ me: String, with riders: [String]) -> Bool {
         let me = me.lowercased()
         if let to, !to.isEmpty { return to.contains { $0.lowercased() == me } }
         return riders.isEmpty || riders.contains { $0.lowercased() == me }
+    }
+}
+
+/// Where a message stands with one rider, as its escort sees it.
+public struct HintReceipt: Sendable, Equatable {
+    public enum State: String, Sendable {
+        /// Not yet through to the server.
+        case sending
+        /// On the server; the rider's device hasn't taken it yet.
+        case sent
+        /// The rider's watch or phone has it on screen.
+        case got
+        /// The rider acknowledged it.
+        case acknowledged
+    }
+
+    public var rider: String
+    public var state: State
+    /// Seconds after it was sent.
+    public var after: Double?
+
+    public init(rider: String, state: State, after: Double?) {
+        self.rider = rider
+        self.state = state
+        self.after = after
     }
 }
 
@@ -293,8 +347,12 @@ public struct HintTracker: Sendable {
 
     private var held: [String: Held] = [:]
     private var done: Set<String> = []
+    /// A repeat (EscortHint.repeats) → the message it repeats.
+    private var repeatOf: [String: String] = [:]
     /// Acknowledged, until a batch has told the escort (LiveSender).
     public private(set) var acks: [String] = []
+    /// Taken to show, until a batch has told the escort (#171 receipts).
+    public private(set) var got: [String] = []
 
     public init() {}
 
@@ -317,7 +375,19 @@ public struct HintTracker: Sendable {
     public mutating func take(_ escorts: [LiveFeed.Escort], me: String?, trusted: [String], now: Double) -> EscortHint? {
         var fresh: EscortHint?
         for (e, h) in Self.pairs(escorts, me: me, trusted: trusted) where now - h.t < Self.shown {
-            if held[h.id] == nil, !done.contains(h.id) { fresh = h }
+            let new = held[h.id] == nil && !done.contains(h.id)
+            if new { got.append(h.id) }
+            // The escort sent it again (it didn't know the first got through):
+            // the same message, put away with it, never a new takeover.
+            if new, let first = held.values.first(where: {
+                repeatOf[$0.hint.id] == nil && $0.escort.session == e.session && $0.hint.repeats(h)
+            }) {
+                repeatOf[h.id] = first.hint.id
+                done.insert(h.id)
+                if done.contains(first.hint.id), h.needsAck { acks.append(h.id) }
+            } else if new {
+                fresh = h
+            }
             held[h.id] = Held(hint: h, escort: e, came: held[h.id]?.came ?? now, cuedAt: held[h.id]?.cuedAt)
         }
         // An escort's newer position moves a Come to the boat arrow.
@@ -327,20 +397,26 @@ public struct HintTracker: Sendable {
             }
         }
         held = held.filter { now - $0.value.hint.t < Self.shown }
+        repeatOf = repeatOf.filter { held[$0.key] != nil }
         return fresh
     }
 
     /// Put away what's showing (a tap, the crown, a button): acknowledged
     /// when it asked to be.
+    /// Its repeats go with it, acknowledged too.
     public mutating func dismiss(_ id: String) {
         guard !done.contains(id) else { return }
         done.insert(id)
         if held[id]?.hint.needsAck == true { acks.append(id) }
+        for (r, first) in repeatOf.sorted(by: { $0.key < $1.key }) where first == id {
+            if held[r]?.hint.needsAck == true, !acks.contains(r) { acks.append(r) }
+        }
     }
 
-    /// The escort has been told of these.
+    /// The escort has been told of these (acknowledged or taken).
     public mutating func told(_ ids: [String]) {
         acks.removeAll { ids.contains($0) }
+        got.removeAll { ids.contains($0) }
     }
 
     /// The hint to show at t from here: the newest that fills the screen,

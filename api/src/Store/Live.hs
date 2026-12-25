@@ -77,6 +77,7 @@ sessionRow r =
     , messages = M.empty
     , hints = M.empty -- not logged: they only matter for a few minutes
     , acked = M.empty -- nor these
+    , taken = M.empty
     , alive = Nothing -- not logged: only the latest matters, and only for a while
     , downwind = col "downwind" r
     , fills = S.empty -- not logged: after a restart a filler's points count as the run's own

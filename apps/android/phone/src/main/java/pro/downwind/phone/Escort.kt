@@ -34,6 +34,7 @@ import kotlinx.serialization.Serializable
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.EscortBody
 import pro.downwind.wear.feed.EscortHint
+import pro.downwind.wear.feed.HintReceipt
 import pro.downwind.wear.feed.EscortInfo
 import pro.downwind.wear.feed.Live
 import pro.downwind.wear.feed.LivePoint
@@ -81,6 +82,8 @@ object Escort {
         val sent: List<EscortHint> = emptyList(),
         /** When each got through. */
         val through: Map<String, Double> = emptyMap(),
+        /** A message tapped again too soon: the one already sent, to flash. */
+        val echo: String? = null,
     ) {
         val on: Boolean get() = info != null
     }
@@ -170,19 +173,50 @@ object Escort {
         state.update { it.copy(hintTo = rider) }
     }
 
-    /** Send a message now; one with a place waits for a tap on the map (again: put back). */
-    fun send(m: EscortMessage, at: Pair<Double, Double>? = null) {
+    /**
+     * Send a message now; one with a place waits for a tap on the map (again: put back). The same message again within
+     * [EscortHint.REPEAT_WINDOW] isn't sent: the one already sent flashes. true: sent.
+     */
+    fun send(m: EscortMessage, at: Pair<Double, Double>? = null): Boolean {
         val s = state.value
-        if (!s.on) return
+        if (!s.on) return false
         if (m.place && at == null) {
             state.update { it.copy(placing = if (it.placing?.id == m.id) null else m) }
-            return
+            return false
         }
         val h = m.hint(Math.round(now()).toDouble(), listOfNotNull(s.hintTo), at)
+        val prior = s.sent.firstOrNull { h.repeats(it) }
+        if (prior != null) {
+            state.update { it.copy(placing = null, echo = prior.id) }
+            scope.launch {
+                kotlinx.coroutines.delay(2000)
+                state.update { if (it.echo == prior.id) it.copy(echo = null) else it }
+            }
+            return false
+        }
         synchronized(pendingHints) { pendingHints += h }
         prefs.edit().putInt("uses-" + m.id, prefs.getInt("uses-" + m.id, 0) + 1).apply()
         state.update { it.copy(placing = null, sent = (listOf(h) + it.sent).take(30)) }
         scope.launch { send(ended = false) }
+        return true
+    }
+
+    /** The last time this message went to whoever it'd go to now, within [within] seconds: its chip shows how it's doing. */
+    fun recent(m: EscortMessage, within: Double = 120.0): EscortHint? {
+        val s = state.value
+        val t = now()
+        val probe = m.hint(t, listOfNotNull(s.hintTo))
+        val to = (probe.to ?: emptyList()).map { it.lowercase() }.toSet()
+        return s.sent.firstOrNull {
+            t - it.t < within && it.title == probe.title && it.symbol == probe.symbol && it.kind == probe.kind &&
+                (it.to ?: emptyList()).map { r -> r.lowercase() }.toSet() == to
+        }
+    }
+
+    /** How a sent message is doing with each rider: from this escort's row in the live feed (who picked it up, who acknowledged it). */
+    fun receipts(h: EscortHint, mine: pro.downwind.wear.feed.Escort?): List<HintReceipt> {
+        val l = mine?.hints?.firstOrNull { it.id == h.id }
+        return h.copy(got = l?.got, seen = l?.seen).receipts(targets(h), h.id in state.value.through)
     }
 
     /** Stop sharing: the last batch says so, and the escort leaves the map. */

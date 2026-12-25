@@ -46,6 +46,8 @@ data class EscortHint(
     val point: String? = null,
     /** Who acknowledged it and when (rider → epoch seconds), in the escort's listing. */
     val seen: Map<String, Double>? = null,
+    /** Whose device took it to show and when (rider → epoch seconds), in the escort's listing (#171 receipts). */
+    val got: Map<String, Double>? = null,
     /** A condition to show it on (#172): any this app gets holds the hint. */
     @SerialName("when") val condition: JsonElement? = null,
 ) {
@@ -90,6 +92,30 @@ data class EscortHint(
     /** Shows a live arrow and distance: to its place, or to the escort. */
     val arrow: Boolean get() = toEscort || (lat != null && lon != null)
 
+    /** The same message as [other], sent again within [REPEAT_WINDOW]: same words, emoji, kind, place and riders. */
+    fun repeats(other: EscortHint): Boolean =
+        kotlin.math.abs(t - other.t) <= REPEAT_WINDOW && kind == other.kind && title == other.title && symbol == other.symbol &&
+            lat == other.lat && lon == other.lon &&
+            (to ?: emptyList()).map { it.lowercase() }.toSet() == (other.to ?: emptyList()).map { it.lowercase() }.toSet()
+
+    /** How it's doing with each rider it went to, for the escort (#171 receipts): those it was for, then anyone else whose device took it. */
+    fun receipts(targets: List<String>, through: Boolean): List<HintReceipt> {
+        val names = ArrayList<String>()
+        for (n in targets + (got ?: emptyMap()).keys.sorted() + (seen ?: emptyMap()).keys.sorted()) {
+            if (names.none { it.equals(n, ignoreCase = true) }) names += n
+        }
+        fun at(m: Map<String, Double>?, n: String) = m?.entries?.firstOrNull { it.key.equals(n, ignoreCase = true) }?.value
+        return names.map { n ->
+            val s = at(seen, n)
+            val g = at(got, n)
+            when {
+                s != null -> HintReceipt(n, HintReceipt.State.ACKNOWLEDGED, maxOf(0.0, s - t))
+                g != null -> HintReceipt(n, HintReceipt.State.GOT, maxOf(0.0, g - t))
+                else -> HintReceipt(n, if (through) HintReceipt.State.SENT else HintReceipt.State.SENDING, null)
+            }
+        }
+    }
+
     /** Whether it's for this rider: to them, or to nobody in particular and they're among those the escort is with (or it's with nobody named). */
     fun isFor(me: String, with: List<String>): Boolean {
         val m = me.lowercase()
@@ -99,8 +125,25 @@ data class EscortHint(
     }
 
     companion object {
+        /** Sending the same message again this soon is a repeat: the escort's phone doesn't send it, and a rider's watch shows it as the one before. */
+        const val REPEAT_WINDOW = 30.0
+
         fun make(t: Double, kind: Kind, to: List<String> = emptyList(), at: Pair<Double, Double>? = null) =
             EscortHint(UUID.randomUUID().toString(), t, kind.id, to.ifEmpty { null }, at?.first, at?.second)
+    }
+}
+
+/** Where a message stands with one rider, as its escort sees it. */
+data class HintReceipt(val rider: String, val state: State, /** Seconds after it was sent. */ val after: Double?) {
+    enum class State(val id: String) {
+        /** Not yet through to the server. */
+        SENDING("sending"),
+        /** On the server; the rider's device hasn't taken it yet. */
+        SENT("sent"),
+        /** The rider's watch or phone has it on screen. */
+        GOT("got"),
+        /** The rider acknowledged it. */
+        ACKNOWLEDGED("acknowledged"),
     }
 }
 
@@ -243,10 +286,16 @@ class HintTracker {
 
     private val held = HashMap<String, Held>()
     private val done = HashSet<String>()
+    /** A repeat ([EscortHint.repeats]) → the message it repeats. */
+    private val repeatOf = HashMap<String, String>()
     private val ackList = ArrayList<String>()
+    private val gotList = ArrayList<String>()
 
     /** Acknowledged, until a batch has told the escort (LiveSender). */
     val acks: List<String> @Synchronized get() = ackList.toList()
+
+    /** Taken to show, until a batch has told the escort (#171 receipts). */
+    val got: List<String> @Synchronized get() = gotList.toList()
 
     /** A reply's escorts at `now`. Returns the newest hint not held before. */
     @Synchronized
@@ -255,7 +304,17 @@ class HintTracker {
         for ((e, h) in pairs(escorts, me, trusted)) {
             if (now - h.t >= SHOWN) continue
             val old = held[h.id]
-            if (old == null && h.id !in done) fresh = h
+            val new = old == null && h.id !in done
+            if (new) gotList += h.id
+            // The escort sent it again (it didn't know the first got through): the same message, put away with it, never a new takeover.
+            val first = if (new) held.values.firstOrNull { it.hint.id !in repeatOf && it.escort.session == e.session && it.hint.repeats(h) } else null
+            if (first != null) {
+                repeatOf[h.id] = first.hint.id
+                done += h.id
+                if (first.hint.id in done && h.needsAck) ackList += h.id
+            } else if (new) {
+                fresh = h
+            }
             held[h.id] = Held(h, e, old?.came ?: now, old?.cuedAt)
         }
         // An escort's newer position moves a Come to the boat arrow.
@@ -263,6 +322,7 @@ class HintTracker {
             escorts.firstOrNull { it.session == h.escort.session && it.latest != null }?.let { h.escort = it }
         }
         held.values.removeAll { now - it.hint.t >= SHOWN }
+        repeatOf.keys.retainAll(held.keys)
         return fresh
     }
 
@@ -271,12 +331,17 @@ class HintTracker {
     fun dismiss(id: String) {
         if (!done.add(id)) return
         if (held[id]?.hint?.needsAck == true) ackList += id
+        // its repeats go with it, acknowledged too
+        for ((r, first) in repeatOf.entries.sortedBy { it.key }) {
+            if (first == id && held[r]?.hint?.needsAck == true && r !in ackList) ackList += r
+        }
     }
 
-    /** The escort has been told of these. */
+    /** The escort has been told of these (acknowledged or taken). */
     @Synchronized
     fun told(ids: List<String>) {
         ackList.removeAll(ids.toSet())
+        gotList.removeAll(ids.toSet())
     }
 
     /** The hint to show at t from here: the newest that fills the screen, else the newest arrow not yet reached. Reaching a place ends its arrow. */

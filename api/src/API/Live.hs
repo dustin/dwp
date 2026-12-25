@@ -146,7 +146,8 @@ data Escort = Escort {icon :: Text, label :: Maybe Text, for :: [Text]}
 -- (kind @message@ and its @text@), and messages grow: whatever else an app
 -- puts in one is kept as it is (@extra@, within 'maxHintExtra') and passed
 -- on, so newer apps can add to them without a new server. @seen@ is who
--- acknowledged it and when, filled in for the escort's listing.
+-- acknowledged it and when, and @got@ whose device took it to show
+-- (dwp #171 receipts), both filled in for the escort's listing.
 data Hint = Hint
   { id    :: Text
   , t     :: Timestamp
@@ -157,6 +158,7 @@ data Hint = Hint
   , lon   :: Maybe Longitude
   , extra :: Object
   , seen  :: Map Text Timestamp
+  , got   :: Map Text Timestamp
   }
   deriving stock (Eq, Show)
 
@@ -166,11 +168,11 @@ instance ToJSON Hint where
     where
       own = KM.fromList
         [ "id" .= h.id, "t" .= h.t, "kind" .= h.kind, "text" .= h.text, "to" .= h.to, "lat" .= h.lat, "lon" .= h.lon
-        , "seen" .= h.seen ]
+        , "seen" .= h.seen, "got" .= h.got ]
 
 -- | A hint's own keys; the others are its extra.
 hintKeys :: [Text]
-hintKeys = ["id", "t", "kind", "text", "to", "lat", "lon", "seen"]
+hintKeys = ["id", "t", "kind", "text", "to", "lat", "lon", "seen", "got"]
 
 -- | The app recording with no new fix: when it last spoke, and the heart
 -- rate then.
@@ -220,6 +222,7 @@ data LiveBatch = LiveBatch
   , escort   :: Maybe Escort
   , hints    :: [Hint] -- ^ an escort's guidance for its riders (dwp #164)
   , acks     :: [Text] -- ^ the hints the rider acknowledged (dwp #171)
+  , got      :: [Text] -- ^ the hints the rider's device took to show (dwp #171 receipts)
   , ended    :: Bool
   , near     :: Maybe Timestamp -- ^ the riders around me, points after this
   , alive    :: Maybe Alive -- ^ recording, but no new fix
@@ -263,13 +266,15 @@ parseLive now who o = do
   require (null hints || isJust escort) "only an escort sends hints"
   acks <- orRefuse ("acks is a list of at most " <> tshow maxMessages <> " hint ids")
     (maybe (Just []) (asList >=> keep ((<= maxMessages) . length) >=> traverse (asText >=> keep uuidLike)) (field "acks" o))
+  got <- orRefuse ("got is a list of at most " <> tshow maxMessages <> " hint ids")
+    (maybe (Just []) (asList >=> keep ((<= maxMessages) . length) >=> traverse (asText >=> keep uuidLike)) (field "got" o))
   near <- traverse (\v -> Timestamp <$> number 0 (unstamp (later maxAhead now)) "near" (Just v)) (field "near" o)
   alive <- traverse (aliveOf now) (field "alive" o)
   downwind <- traverse (orRefuse "downwind is true or false" . asBool) (field "downwind" o)
   route <- routeOf o
   require (not (isJust escort && route /= Unsaid)) "an escort follows no route"
   require (not (isJust escort && isTrue (field "filler" o))) "an escort fills no one's run"
-  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, acks = nubOrd acks, ended = isTrue (field "ended" o), near, alive, downwind, route, filler = isTrue (field "filler" o)}
+  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, acks = nubOrd acks, got = nubOrd got, ended = isTrue (field "ended" o), near, alive, downwind, route, filler = isTrue (field "filler" o)}
   where
     -- Python's req.get("messages", []): a null is refused
     lookupRaw k = if has k o then Just (fromMaybe Null (field k o)) else Nothing
@@ -344,7 +349,7 @@ hint now v = do
   lon <- traverse (\x -> number (-180) 180 "hint lon" (Just x)) (field "lon" h)
   require (isJust lat == isJust lon) "a hint has both lat and lon, or neither"
   require (kind `notElem` ["hazard", "here"] || isJust lat) "a hazard or a place to head for has lat and lon"
-  pure Hint {id = hid, t = Timestamp t, kind, text = T.strip <$> text, to = nubOrd to, lat = Latitude <$> lat, lon = Longitude <$> lon, extra = extraOf h, seen = M.empty}
+  pure Hint {id = hid, t = Timestamp t, kind, text = T.strip <$> text, to = nubOrd to, lat = Latitude <$> lat, lon = Longitude <$> lon, extra = extraOf h, seen = M.empty, got = M.empty}
   where
     extraOf = KM.filterWithKey (\k _ -> Key.toText k `notElem` hintKeys)
     oneLine x = not (T.null (T.strip x)) && T.length (T.strip x) <= maxHintText && not (T.any (\c -> ord c < 32) x)

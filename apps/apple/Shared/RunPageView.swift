@@ -202,7 +202,10 @@ struct RouteGuideView: View {
 
 /// A trusted escort's message filling the screen (#164, #171), in the
 /// color the escort picked. One asking for an acknowledgement stays until
-/// a tap (or, on the watch, a turn of the crown); others put away with a tap.
+/// a tap (or, on the watch, a turn of the crown); others go after a minute,
+/// or sooner the same way. Either way it says how (Dustin 2026-12-24: one
+/// couldn't be put away). The crown needs focus, which the pages under it
+/// would otherwise keep.
 struct HintView: View {
     let hint: HintNow
     let heading: Double?
@@ -210,6 +213,7 @@ struct HintView: View {
     var dismiss: () -> Void = {}
     #if os(watchOS)
     @State private var crown = 0.0
+    @FocusState private var focused: Bool
     #endif
 
     var body: some View {
@@ -232,17 +236,15 @@ struct HintView: View {
                     let (v, u) = Geo.distance(m)
                     Text(h.isHazard ? "\(v) \(u) · keep clear" : "\(v) \(u)").font(.footnote).foregroundStyle(fg)
                 }
-                if h.needsAck {
-                    #if os(watchOS)
-                    let how = "Tap or turn the crown"
-                    #else
-                    let how = "Tap to acknowledge"
-                    #endif
-                    Text(how).font(.caption.bold()).foregroundStyle(fg)
-                        .padding(.horizontal, 10).padding(.vertical, 5)
-                        .background(Capsule().fill(Color.black.opacity(0.3)))
-                        .padding(.top, 4)
-                }
+                #if os(watchOS)
+                let how = h.needsAck ? "Tap or turn the crown" : "Tap or turn the crown to close"
+                #else
+                let how = h.needsAck ? "Tap to acknowledge" : "Tap to close"
+                #endif
+                Text(how).font(.caption.bold()).foregroundStyle(fg)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(Capsule().fill(Color.black.opacity(h.needsAck ? 0.3 : 0.18)))
+                    .padding(.top, 4)
             }
             .padding(.horizontal, 6)
         }
@@ -252,12 +254,19 @@ struct HintView: View {
         // A turn of the crown acknowledges: easier than a tap with wet hands.
         card
             .focusable()
+            .focused($focused)
             .digitalCrownRotation($crown, from: -1000, through: 1000, sensitivity: .low, isContinuous: true)
             .onChange(of: crown) { _, c in
                 if abs(c) > 3 {
                     crown = 0
                     dismiss()
                 }
+            }
+            .onAppear { focused = true }
+            // the next message (a new view or the same one) takes the crown again
+            .onChange(of: hint.hint.id) { _, _ in
+                crown = 0
+                focused = true
             }
         #else
         card

@@ -487,7 +487,7 @@ private fun RouteGuideView(route: RouteNow, state: Guidance.State, heading: Doub
 
 /**
  * A trusted escort's message filling the screen (#164, #171), in the color the escort picked. One asking for an
- * acknowledgement stays until a tap or a turn of the crown; others put away with a tap. Mirrors HintView in
+ * acknowledgement stays until a tap or a turn of the crown; others go after a minute, or sooner the same way. Mirrors HintView in
  * apps/apple/Shared/RunPageView.swift.
  */
 @Composable
@@ -525,13 +525,12 @@ private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: 
                 val (v, u) = Geo.distance(m)
                 Text(if (h.isHazard) "$v $u · keep clear" else "$v $u", fontSize = 11.sp, color = fg)
             }
-            if (h.needsAck) {
-                Text(
-                    "Tap or turn the crown", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = fg,
-                    modifier = Modifier.padding(top = 4.dp).background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
+            // says how either way (Dustin 2026-12-24: one couldn't be put away)
+            Text(
+                if (h.needsAck) "Tap or turn the crown" else "Tap or turn the crown to close", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = fg,
+                modifier = Modifier.padding(top = 4.dp).background(Color.Black.copy(alpha = if (h.needsAck) 0.3f else 0.18f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
     }
 }

@@ -539,6 +539,12 @@ private fun Panel(
     toggleRoutes: () -> Unit,
     goTo: (Double, Double) -> Unit,
 ) {
+    // The rider cards can go, so the map has room (Dustin 2026-12-24); kept apart for when escorting, which has its own strip.
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("liveMap", android.content.Context.MODE_PRIVATE) }
+    val escorting = Escort.ui.collectAsState().value.on
+    val key = if (escorting) "escortList" else "list"
+    var listShown by remember(key) { mutableStateOf(prefs.getBoolean(key, !escorting)) }
     Column(Modifier.fillMaxWidth().background(Color(0xFF111113)).padding(horizontal = 12.dp, vertical = 10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Live", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -554,10 +560,17 @@ private fun Panel(
                 color = Color(0xFFFACC15),
                 modifier = Modifier.clickable(onClick = toggleRoutes).padding(horizontal = 6.dp, vertical = 4.dp),
             )
+            Text(
+                if (listShown) "▾" else "▴", fontSize = 18.sp,
+                modifier = Modifier.clickable {
+                    listShown = !listShown
+                    prefs.edit().putBoolean(key, listShown).apply()
+                }.padding(horizontal = 6.dp, vertical = 2.dp),
+            )
         }
         val mine = escorts.firstOrNull { it.escort.session == Escort.session }
         EscortBar(trails, mine?.escort, mine?.points?.lastOrNull(), now)
-        LazyColumn(Modifier.heightIn(max = 300.dp).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (listShown) LazyColumn(Modifier.heightIn(max = 300.dp).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (trails.isEmpty()) {
                 item {
                     Text(

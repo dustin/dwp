@@ -174,6 +174,9 @@ object Nearby {
     /** Acknowledged messages the escort hasn't been told of yet (LiveSender sends them). */
     val acks: List<String> get() = hints.acks
 
+    /** Messages taken to show that the escort hasn't been told of yet (#171 receipts). */
+    val got: List<String> get() = hints.got
+
     /** A batch told the escort of these. */
     fun told(ids: List<String>) {
         hints.told(ids)
@@ -189,6 +192,7 @@ object Nearby {
     fun dismissHint(id: String) {
         hints.dismiss(id)
         state.update { it.copy(hints = it.hints + 1) }
+        if (hints.acks.isNotEmpty()) LiveSender.nudge() // tell the escort now, not at the next tick
     }
 
     @Volatile private var moving = false

@@ -197,6 +197,40 @@ final class SharedCasesTests: XCTestCase {
                 XCTAssertEqual(n?.reminder, e["reminder"] as? Bool, "ack step \(i)")
             }
         }
+        // repeats, and what goes back to the escort
+        XCTAssertEqual((rule["repeat_window_s"] as! NSNumber).doubleValue, EscortHint.repeatWindow)
+        let tp = doc["tracker_repeat"] as! [String: Any]
+        let all = tp["hints"] as! [[String: Any]]
+        var rep = HintTracker()
+        for (i, step) in (tp["steps"] as! [[String: Any]]).enumerated() {
+            if let now = step["take"] as? NSNumber {
+                let ids = step["hints"] as! [String]
+                var e = tp["escort"] as! [String: Any]
+                e["hints"] = all.filter { ids.contains($0["id"] as! String) }
+                let es = try JSONDecoder().decode([LiveFeed.Escort].self, from: JSONSerialization.data(withJSONObject: [e]))
+                let fresh = rep.take(es, me: tp["me"] as? String, trusted: trusted, now: now.doubleValue)
+                XCTAssertEqual(fresh?.id, step["expect_new"] as? String, "repeat step \(i)")
+            } else if let id = step["dismiss"] as? String {
+                rep.dismiss(id)
+            } else if let ids = step["told"] as? [String] {
+                rep.told(ids)
+            } else {
+                let n = rep.now(t: (step["t"] as! NSNumber).doubleValue, lat: (step["lat"] as! NSNumber).doubleValue,
+                                lon: (step["lon"] as! NSNumber).doubleValue)
+                XCTAssertEqual(n?.hint.id, step["expect"] as? String, "repeat step \(i)")
+            }
+            if let a = step["expect_acks"] as? [String] { XCTAssertEqual(rep.acks, a, "repeat step \(i) acks") }
+            if let g = step["expect_got"] as? [String] { XCTAssertEqual(rep.got, g, "repeat step \(i) got") }
+        }
+        for (i, c) in (doc["receipts"] as! [[String: Any]]).enumerated() {
+            let h = try JSONDecoder().decode(EscortHint.self, from: JSONSerialization.data(withJSONObject: c["hint"]!))
+            let got = h.receipts(targets: c["targets"] as! [String], through: c["through"] as! Bool)
+            let want = (c["expect"] as! [[Any]]).map { r in
+                HintReceipt(rider: r[0] as! String, state: HintReceipt.State(rawValue: r[1] as! String)!,
+                            after: (r[2] as? NSNumber)?.doubleValue)
+            }
+            XCTAssertEqual(got, want, "receipts \(i)")
+        }
     }
 
     func testRunFilters() throws {

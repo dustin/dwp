@@ -1,5 +1,5 @@
 {
- "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds, messages without text and any with a `when` (#172) passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5. Messages (#171): one without an acknowledgement fills the screen 60 s, cued when it comes and every 15 s; one asking for it fills the screen first until acknowledged, cued every 5 s, after the first cue only to say look (reminder).",
+ "about": "Escort hints (#164): which hints from the escorts nearby are for a rider (trusted escorts only, by name, any case; to them, or to nobody and the escort is with them or with nobody named; unknown kinds, messages without text and any with a `when` (#172) passed over), oldest first; then what the watch and phone show as replies come and the rider moves. Meters to within 5. Messages (#171): one without an acknowledgement fills the screen 60 s, cued when it comes and every 15 s; one asking for it fills the screen first until acknowledged, cued every 5 s, after the first cue only to say look (reminder). Repeats (#171 fixes): the same message (words, emoji, kind, place, riders) from the same escort within repeat_window_s of one taken is the same message: never a new takeover, put away and acknowledged with it, acknowledged at once if that one was already put away. Every hint taken is reported back once (got) until a batch tells the escort. Receipts: per rider, those it was for then anyone else whose device took it or acknowledged it (names any case, first spelling kept), state acknowledged, got, else sent once through the server or sending; after = seconds after it was sent.",
  "rule": {
   "shown_s": 600,
   "screen_s": 60,
@@ -15,7 +15,8 @@
    "message"
   ],
   "again_s": 15,
-  "nag_s": 5
+  "nag_s": 5,
+  "repeat_window_s": 30
  },
  "escorts": [
   {
@@ -313,5 +314,248 @@
     }
    }
   ]
- }
+ },
+ "tracker_repeat": {
+  "me": "dustin",
+  "escort": {
+   "name": "ka-a-boat",
+   "session": "E1",
+   "label": "Ka'a boat",
+   "icon": "🛥️",
+   "for": [
+    "dustin"
+   ],
+   "last": 1004,
+   "points": [
+    [
+     1004,
+     21.002,
+     -156.502,
+     2
+    ]
+   ]
+  },
+  "hints": [
+   {
+    "id": "r1",
+    "t": 1000,
+    "kind": "message",
+    "to": [
+     "dustin"
+    ],
+    "text": "STOP",
+    "emoji": "✋",
+    "color": "red",
+    "ack": true
+   },
+   {
+    "id": "r2",
+    "t": 1012,
+    "kind": "message",
+    "to": [
+     "dustin"
+    ],
+    "text": "STOP",
+    "emoji": "✋",
+    "color": "red",
+    "ack": true
+   },
+   {
+    "id": "r3",
+    "t": 1020,
+    "kind": "message",
+    "to": [
+     "dustin"
+    ],
+    "text": "Look around",
+    "emoji": "👀"
+   },
+   {
+    "id": "r4",
+    "t": 1021,
+    "kind": "message",
+    "to": [
+     "dustin"
+    ],
+    "text": "STOP",
+    "emoji": "✋",
+    "color": "red",
+    "ack": true
+   },
+   {
+    "id": "r5",
+    "t": 1049,
+    "kind": "message",
+    "to": [
+     "dustin"
+    ],
+    "text": "STOP",
+    "emoji": "✋",
+    "color": "red",
+    "ack": true
+   }
+  ],
+  "steps": [
+   {
+    "take": 1001,
+    "hints": [
+     "r1"
+    ],
+    "expect_new": "r1",
+    "expect_got": [
+     "r1"
+    ]
+   },
+   {
+    "take": 1013,
+    "hints": [
+     "r1",
+     "r2"
+    ],
+    "expect_new": null,
+    "expect_got": [
+     "r1",
+     "r2"
+    ]
+   },
+   {
+    "t": 1014,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": "r1"
+   },
+   {
+    "dismiss": "r1",
+    "expect_acks": [
+     "r1",
+     "r2"
+    ]
+   },
+   {
+    "t": 1015,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": null
+   },
+   {
+    "told": [
+     "r1",
+     "r2"
+    ],
+    "expect_acks": [],
+    "expect_got": []
+   },
+   {
+    "take": 1022,
+    "hints": [
+     "r1",
+     "r2",
+     "r3",
+     "r4"
+    ],
+    "expect_new": "r3",
+    "expect_acks": [
+     "r4"
+    ],
+    "expect_got": [
+     "r3",
+     "r4"
+    ]
+   },
+   {
+    "take": 1050,
+    "hints": [
+     "r1",
+     "r2",
+     "r3",
+     "r4",
+     "r5"
+    ],
+    "expect_new": "r5"
+   },
+   {
+    "t": 1050,
+    "lat": 21.0,
+    "lon": -156.5,
+    "expect": "r5"
+   }
+  ]
+ },
+ "receipts": [
+  {
+   "hint": {
+    "id": "x1",
+    "t": 1000,
+    "kind": "message",
+    "text": "STOP",
+    "ack": true,
+    "got": {
+     "Dustin": 1008,
+     "walter": 1012
+    },
+    "seen": {
+     "dustin": 1015
+    }
+   },
+   "targets": [
+    "dustin",
+    "apphia"
+   ],
+   "through": true,
+   "expect": [
+    [
+     "dustin",
+     "acknowledged",
+     15
+    ],
+    [
+     "apphia",
+     "sent",
+     null
+    ],
+    [
+     "walter",
+     "got",
+     12
+    ]
+   ]
+  },
+  {
+   "hint": {
+    "id": "x2",
+    "t": 1000,
+    "kind": "wider"
+   },
+   "targets": [
+    "walter"
+   ],
+   "through": false,
+   "expect": [
+    [
+     "walter",
+     "sending",
+     null
+    ]
+   ]
+  },
+  {
+   "hint": {
+    "id": "x3",
+    "t": 1000,
+    "kind": "wider",
+    "got": {
+     "jeff": 1003
+    }
+   },
+   "targets": [],
+   "through": true,
+   "expect": [
+    [
+     "jeff",
+     "got",
+     3
+    ]
+   ]
+  }
+ ]
 }

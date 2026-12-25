@@ -337,12 +337,11 @@ private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: 
                 val (v, u) = Geo.distance(m)
                 Text(if (h.isHazard) "$v $u · keep clear" else "$v $u", fontSize = 17.sp, color = fg)
             }
-            if (h.needsAck) {
-                Text(
-                    "Tap to acknowledge", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = fg,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.3f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 7.dp),
-                )
-            }
+            // says how either way (Dustin 2026-12-24: one couldn't be put away)
+            Text(
+                if (h.needsAck) "Tap to acknowledge" else "Tap to close", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = fg,
+                modifier = Modifier.background(Color.Black.copy(alpha = if (h.needsAck) 0.3f else 0.18f), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 7.dp),
+            )
         }
     }
 }

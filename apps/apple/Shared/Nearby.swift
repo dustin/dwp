@@ -157,6 +157,9 @@ final class Nearby: NSObject, ObservableObject {
     /// Acknowledged messages the escort hasn't been told of yet (LiveSender sends them).
     var acks: [String] { hints.acks }
 
+    /// Messages taken to show that the escort hasn't been told of yet (#171 receipts).
+    var got: [String] { hints.got }
+
     /// A batch told the escort of these.
     func told(_ ids: [String]) {
         hints.told(ids)
@@ -172,6 +175,7 @@ final class Nearby: NSObject, ObservableObject {
     func dismissHint(_ id: String) {
         hints.dismiss(id)
         objectWillChange.send()
+        if !hints.acks.isEmpty { LiveSender.shared.nudge() }  // tell the escort now, not at the next tick
     }
 
     private var moving = false
