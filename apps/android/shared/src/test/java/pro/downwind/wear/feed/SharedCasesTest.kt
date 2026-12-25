@@ -368,6 +368,7 @@ class SharedCasesTest {
         assertEquals(r("inside_again_s"), HintTracker.INSIDE_AGAIN, 0.0)
         assertEquals(r("quiet_s"), HintTracker.QUIET, 0.0)
         assertEquals(r("end_shows_s"), HintTracker.END_SHOWS, 0.0)
+        assertEquals(r("max_accuracy_m"), RouteTracker.MAX_ACCURACY, 0.0)
         val pg = doc["place_guide"]!!.jsonObject
         val pes = listOf(runJson.decodeFromJsonElement(Escort.serializer(), pg["escort"]!!))
         val places = HintTracker()
@@ -381,7 +382,7 @@ class SharedCasesTest {
                 dismiss != null -> places.dismiss(dismiss)
                 guide != null -> {
                     val g = places.guide(guide, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double,
-                        step["course"]?.jsonPrimitive?.doubleOrNull)
+                        step["course"]?.jsonPrimitive?.doubleOrNull, step["accuracy"]?.jsonPrimitive?.doubleOrNull)
                     val e = step["expect"] as? kotlinx.serialization.json.JsonObject
                     if (e == null) assertNull("place step $i", g) else {
                         assertNotNull("place step $i", g)
@@ -400,7 +401,8 @@ class SharedCasesTest {
                     }
                 }
                 else -> {
-                    val n = places.now(step["t"]!!.jsonPrimitive.double, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double)
+                    val n = places.now(step["t"]!!.jsonPrimitive.double, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double,
+                        step["accuracy"]?.jsonPrimitive?.doubleOrNull)
                     val e = step["expect"]!!.jsonObject
                     assertEquals("place step $i", e["id"]!!.jsonPrimitive.content, n?.hint?.id)
                     assertEquals("place step $i", e["full"]!!.jsonPrimitive.boolean, n?.full)

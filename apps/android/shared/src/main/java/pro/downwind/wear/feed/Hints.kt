@@ -281,13 +281,16 @@ data class PlaceGuide(
     private val midName: String get() = if (name == name.uppercase()) name else name.take(1).lowercase() + name.drop(1)
 
     /** The big words: "Veer left", "Turn right", "Straight on", "Keep clear". */
+    /** Inside a place to avoid with the course already taking the rider away from it (it's behind them): keep going, not turn (dwp #208). */
+    val leaving: Boolean get() = state == State.INSIDE && off?.let { abs(it) > 90 } == true
+
     val headline: String
         get() = when (state) {
             State.REACHED -> "You're there"
             State.CLEAR -> "Clear of $midName"
             State.GO -> if (off == null) hint.title else steer?.let { (if (turning) "Turn " else "Veer ") + it.id } ?: "Straight on"
             State.AHEAD -> steer?.let { "Veer ${it.id}" } ?: "Keep clear"
-            State.INSIDE -> steer?.let { "Turn ${it.id}" } ?: "Keep clear"
+            State.INSIDE -> steer?.let { "Turn ${it.id}" } ?: if (leaving) "Keep going" else "Keep clear"
         }
 
     /** The line under it: "Head here · 600 m", "Hazard ahead · 300 m". */
@@ -322,7 +325,7 @@ data class PlaceGuide(
             val m = (meters / 10).roundToInt() * 10
             return when (cue ?: Cue.AHEAD) {
                 Cue.AHEAD -> "$name ahead, $m meters" + (steer?.let { ", veer ${it.id}" } ?: ", keep clear")
-                Cue.INSIDE -> "$name, " + (steer?.let { "turn ${it.id}" } ?: "keep clear")
+                Cue.INSIDE -> "$name, " + (steer?.let { "turn ${it.id}" } ?: if (leaving) "keep going" else "keep clear")
                 Cue.CLEAR -> headline
                 Cue.TURN -> "${hint.title}, turn ${steer?.id ?: "around"}, $m meters"
                 Cue.REACHED -> "${hint.title}, you're there"
@@ -459,6 +462,9 @@ class HintTracker {
     /** What the last [guide] says to tell the rider now (its cue), if anything. */
     @Volatile var say: PlaceGuide? = null
         private set
+
+    /** What the last [guide] showed, for a rough fix to keep showing. */
+    private var lastShown: PlaceGuide? = null
     /** A repeat ([EscortHint.repeats]) → the message it repeats. */
     private val repeatOf = HashMap<String, String>()
     private val ackList = ArrayList<String>()
@@ -524,7 +530,9 @@ class HintTracker {
      * once reached, or after SHOWN.
      */
     @Synchronized
-    fun now(t: Double, lat: Double?, lon: Double?): HintNow? {
+    fun now(t: Double, lat: Double?, lon: Double?, accuracy: Double? = null): HintNow? {
+        // a fix rougher than route guidance takes can't say a place is reached (dwp #205)
+        val rough = accuracy != null && accuracy > RouteTracker.MAX_ACCURACY
         val full = ArrayList<HintNow>()
         var arrow: HintNow? = null
         for (h in held.values.sortedBy { it.hint.t }) {
@@ -539,7 +547,7 @@ class HintTracker {
                 n = n.copy(meters = Geo.meters(lat, lon, to.first, to.second), bearing = Geo.bearing(lat, lon, to.first, to.second))
             }
             val m = n.meters
-            if (h.hint.placeAim == EscortHint.Aim.GO && !waiting && m != null && m < ARRIVED) {
+            if (h.hint.placeAim == EscortHint.Aim.GO && !waiting && !rough && m != null && m < ARRIVED) {
                 placeDone += h.hint.id
                 done += h.hint.id
                 continue
@@ -561,7 +569,12 @@ class HintTracker {
      * ground when moving. [say] is set when the rider is to be told now (a tap and the words). Mirrors Hints.swift.
      */
     @Synchronized
-    fun guide(t: Double, lat: Double?, lon: Double?, course: Double?): PlaceGuide? {
+    fun guide(t: Double, lat: Double?, lon: Double?, course: Double?, accuracy: Double? = null): PlaceGuide? {
+        // A fix rougher than route guidance takes changes nothing and says nothing: the page stays as it was (dwp #205).
+        if (accuracy != null && accuracy > RouteTracker.MAX_ACCURACY && lat != null) {
+            say = null
+            return lastShown?.takeIf { t - it.hint.t < SHOWN }
+        }
         val live = held.values.filter { it.hint.placeAim != null && it.hint.id !in placeDone && t - it.hint.t < SHOWN }.sortedBy { it.hint.t }
         // a newer place to go from the same escort takes over
         for (h in live) {
@@ -619,6 +632,7 @@ class HintTracker {
                             g = g.copy(state = PlaceGuide.State.AHEAD)
                         }
                         g = g.copy(steer = off?.let { if (it >= 0) Guidance.Side.LEFT else Guidance.Side.RIGHT })
+                        if (g.leaving) g = g.copy(steer = null)
                         if (!inWay) {
                             if (was != null && (was.state == PlaceGuide.State.AHEAD || was.state == PlaceGuide.State.INSIDE)) {
                                 toldPlace.remove(h.hint.id)
@@ -627,7 +641,8 @@ class HintTracker {
                             continue
                         }
                         if (g.state == PlaceGuide.State.INSIDE) {
-                            if (was == null || was.state != PlaceGuide.State.INSIDE || t - was.at >= INSIDE_AGAIN) g = g.copy(cue = PlaceGuide.Cue.INSIDE)
+                            // leaving it: said once, not again every INSIDE_AGAIN (dwp #208)
+                            if (was == null || was.state != PlaceGuide.State.INSIDE || (!g.leaving && t - was.at >= INSIDE_AGAIN)) g = g.copy(cue = PlaceGuide.Cue.INSIDE)
                         } else if (was == null || was.state == PlaceGuide.State.CLEAR || t - was.at >= AHEAD_AGAIN) {
                             g = g.copy(cue = PlaceGuide.Cue.AHEAD)
                         }
@@ -655,13 +670,14 @@ class HintTracker {
             else toldPlace[cue.hint.id] = Told(cue.state, cue.turning, t)
         }
         say = cue
-        return out?.copy(cue = null)
+        lastShown = out?.copy(cue = null)
+        return lastShown
     }
 
     /** What to cue at t, if anything: a hint when it first shows (its words), then again every AGAIN seconds while it fills the screen, or every NAG seconds saying to look while it waits for its acknowledgement. */
     @Synchronized
-    fun due(t: Double, lat: Double?, lon: Double?): HintNow? {
-        var n = now(t, lat, lon) ?: return null
+    fun due(t: Double, lat: Double?, lon: Double?, accuracy: Double? = null): HintNow? {
+        var n = now(t, lat, lon, accuracy) ?: return null
         if (!n.full) return null
         val h = held[n.hint.id] ?: return null
         val c = h.cuedAt

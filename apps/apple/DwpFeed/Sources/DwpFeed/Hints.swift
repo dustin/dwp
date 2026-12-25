@@ -390,6 +390,10 @@ public struct PlaceGuide: Sendable, Equatable {
     /// What it's called: "Hazard" for the fixed hazard, else its words ("Reef", "Head here").
     public var name: String { hint.isHazard && (hint.text == nil || hint.text == "Hazard here") ? "Hazard" : hint.title }
 
+    /// Inside a place to avoid with the course already taking the rider
+    /// away from it (it's behind them): keep going, not turn (dwp #208).
+    public var leaving: Bool { state == .inside && (off.map { abs($0) > 90 } ?? false) }
+
     /// Its name inside a sentence: "hazard", "reef"; all capitals kept ("STOP").
     var midName: String { name == name.uppercased() ? name : name.prefix(1).lowercased() + name.dropFirst() }
 
@@ -403,7 +407,7 @@ public struct PlaceGuide: Sendable, Equatable {
             guard let s = steer else { return "Straight on" }
             return (turning ? "Turn " : "Veer ") + s.rawValue
         case .ahead: return steer.map { "Veer \($0.rawValue)" } ?? "Keep clear"
-        case .inside: return steer.map { "Turn \($0.rawValue)" } ?? "Keep clear"
+        case .inside: return steer.map { "Turn \($0.rawValue)" } ?? (leaving ? "Keep going" : "Keep clear")
         }
     }
 
@@ -443,7 +447,7 @@ public struct PlaceGuide: Sendable, Equatable {
         let m = Int((meters / 10).rounded() * 10)
         switch cue ?? .ahead {
         case .ahead: return "\(name) ahead, \(m) meters" + (steer.map { ", veer \($0.rawValue)" } ?? ", keep clear")
-        case .inside: return "\(name), " + (steer.map { "turn \($0.rawValue)" } ?? "keep clear")
+        case .inside: return "\(name), " + (steer.map { "turn \($0.rawValue)" } ?? (leaving ? "keep going" : "keep clear"))
         case .clear: return headline
         case .turn: return "\(hint.title), turn \(steer?.rawValue ?? "around"), \(m) meters"
         case .reached: return "\(hint.title), you're there"
@@ -570,6 +574,8 @@ public struct HintTracker: Sendable {
     private var lastPlaceCue: Double?
     /// Just reached a place or got clear of one: shown `endShows`.
     private var ended: (guide: PlaceGuide, at: Double)?
+    /// What the last `guide` showed, for a rough fix to keep showing.
+    private var lastShown: PlaceGuide?
     /// What the last `guide` says to tell the rider now (its `cue`), if anything.
     public private(set) var say: PlaceGuide?
     /// A repeat (EscortHint.repeats) → the message it repeats.
@@ -654,7 +660,9 @@ public struct HintTracker: Sendable {
     /// else the newest place not yet reached (an arrow in the Route field).
     /// Putting a hint away ends its takeover, not its place (Dustin
     /// 2026-12-24): a place goes once reached, or after `shown`.
-    public mutating func now(t: Double, lat: Double?, lon: Double?) -> HintNow? {
+    public mutating func now(t: Double, lat: Double?, lon: Double?, accuracy: Double? = nil) -> HintNow? {
+        // a fix rougher than route guidance takes can't say a place is reached (dwp #205)
+        let rough = accuracy.map { $0 > RouteTracker.maxAccuracy } ?? false
         var full: [HintNow] = []
         var arrows: [HintNow] = []
         for h in held.values.sorted(by: { $0.hint.t < $1.hint.t }) where t - h.hint.t < Self.shown {
@@ -667,7 +675,7 @@ public struct HintTracker: Sendable {
                 n.meters = Geo.meters(lat, lon, to.0, to.1)
                 n.bearing = Geo.bearing(lat, lon, to.0, to.1)
             }
-            if h.hint.placeAim == .go, !waiting, let m = n.meters, m < Self.arrived {
+            if h.hint.placeAim == .go, !waiting, !rough, let m = n.meters, m < Self.arrived {
                 placeDone.insert(h.hint.id)
                 done.insert(h.hint.id)
                 continue
@@ -690,7 +698,13 @@ public struct HintTracker: Sendable {
     /// seconds, one just reached or got clear of. `course` is the run's
     /// course over ground when moving. Its `cue` is set when the rider is to
     /// be told now (a tap and the words).
-    public mutating func guide(t: Double, lat: Double?, lon: Double?, course: Double?) -> PlaceGuide? {
+    public mutating func guide(t: Double, lat: Double?, lon: Double?, course: Double?, accuracy: Double? = nil) -> PlaceGuide? {
+        // A fix rougher than route guidance takes changes nothing and says
+        // nothing: the page stays as it was (dwp #205).
+        if let a = accuracy, a > RouteTracker.maxAccuracy, lat != nil {
+            say = nil
+            return lastShown.flatMap { t - $0.hint.t < Self.shown ? $0 : nil }
+        }
         let live = held.values.filter {
             $0.hint.placeAim != nil && !placeDone.contains($0.hint.id) && t - $0.hint.t < Self.shown
         }.sorted { $0.hint.t < $1.hint.t }
@@ -750,6 +764,7 @@ public struct HintTracker: Sendable {
                         g.state = .ahead
                     }
                     g.steer = off.map { d -> Guidance.Side in d >= 0 ? .left : .right }
+                    if g.leaving { g.steer = nil }
                     guard inWay else {
                         if let w = was, w.state == .ahead || w.state == .inside {
                             toldPlace[h.hint.id] = nil
@@ -760,7 +775,8 @@ public struct HintTracker: Sendable {
                         continue
                     }
                     if g.state == .inside {
-                        if was?.state != .inside || t - was!.at >= Self.insideAgain { g.cue = .inside }
+                        // leaving it: said once, not again every insideAgain (dwp #208)
+                        if was?.state != .inside || (!g.leaving && t - was!.at >= Self.insideAgain) { g.cue = .inside }
                     } else if was == nil || was!.state == .clear || t - was!.at >= Self.aheadAgain {
                         g.cue = .ahead
                     }
@@ -789,14 +805,15 @@ public struct HintTracker: Sendable {
         }
         say = cue
         out?.cue = nil
+        lastShown = out
         return out
     }
 
     /// What to cue at t, if anything: a hint when it first shows (its words),
     /// then again every `again` seconds while it fills the screen, or every
     /// `nag` seconds saying to look while it waits for its acknowledgement.
-    public mutating func due(t: Double, lat: Double?, lon: Double?) -> HintNow? {
-        guard var n = now(t: t, lat: lat, lon: lon), n.full, let h = held[n.hint.id] else { return nil }
+    public mutating func due(t: Double, lat: Double?, lon: Double?, accuracy: Double? = nil) -> HintNow? {
+        guard var n = now(t: t, lat: lat, lon: lon, accuracy: accuracy), n.full, let h = held[n.hint.id] else { return nil }
         if let c = h.cuedAt {
             guard t - c >= (n.hint.needsAck ? Self.nag : Self.again) else { return nil }
             n.reminder = n.hint.needsAck

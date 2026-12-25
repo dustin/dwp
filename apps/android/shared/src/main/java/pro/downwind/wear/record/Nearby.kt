@@ -170,11 +170,11 @@ object Nearby {
         if (!running) return
         val now = System.currentTimeMillis() / 1000.0
         val f = Recorder.ui.value.lastFix?.takeIf { now - it.t < 30 }
-        hints.due(now, f?.lat, f?.lon)?.let { n ->
+        hints.due(now, f?.lat, f?.lon, f?.acc)?.let { n ->
             state.update { it.copy(hints = it.hints + 1) }
             hinted?.invoke(n)
         }
-        val p = hints.guide(now, f?.lat, f?.lon, Recorder.course(now))
+        val p = hints.guide(now, f?.lat, f?.lon, Recorder.course(now), f?.acc)
         if (p != state.value.place) state.update { it.copy(place = p) }
         hints.say?.let { placed?.invoke(it) }
     }
@@ -193,7 +193,7 @@ object Nearby {
     /** The hint to show now from where the run is (#164). */
     fun hint(now: Double): HintNow? {
         val f = Recorder.ui.value.lastFix?.takeIf { now - it.t < 30 }
-        return hints.now(now, f?.lat, f?.lon)
+        return hints.now(now, f?.lat, f?.lon, f?.acc)
     }
 
     /** Put the hint showing away (a tap, the crown): acknowledged when it asked to be. */

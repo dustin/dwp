@@ -159,11 +159,11 @@ final class Nearby: NSObject, ObservableObject {
         guard running else { return }
         let now = Date()
         let f = Recorder.shared.lastFix.flatMap { now.timeIntervalSince1970 - $0.t < 30 ? $0 : nil }
-        if let n = hints.due(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon) {
+        if let n = hints.due(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon, accuracy: f?.acc) {
             hinted?(n)
             objectWillChange.send()
         }
-        let p = hints.guide(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon, course: Recorder.shared.course)
+        let p = hints.guide(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon, course: Recorder.shared.course, accuracy: f?.acc)
         if p != place {
             place = p
             objectWillChange.send()
@@ -185,7 +185,7 @@ final class Nearby: NSObject, ObservableObject {
     /// The hint to show now from where the run is (#164).
     func hint(now: Date) -> HintNow? {
         let f = Recorder.shared.lastFix.flatMap { now.timeIntervalSince1970 - $0.t < 30 ? $0 : nil }
-        return hints.now(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon)
+        return hints.now(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon, accuracy: f?.acc)
     }
 
     /// Put the hint showing away (a tap, the crown): acknowledged when it asked to be.

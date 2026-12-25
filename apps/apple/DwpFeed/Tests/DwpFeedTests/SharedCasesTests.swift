@@ -235,6 +235,7 @@ final class SharedCasesTests: XCTestCase {
         XCTAssertEqual((rule["inside_again_s"] as! NSNumber).doubleValue, HintTracker.insideAgain)
         XCTAssertEqual((rule["quiet_s"] as! NSNumber).doubleValue, HintTracker.quiet)
         XCTAssertEqual((rule["end_shows_s"] as! NSNumber).doubleValue, HintTracker.endShows)
+        XCTAssertEqual((rule["max_accuracy_m"] as! NSNumber).doubleValue, RouteTracker.maxAccuracy)
         let pg = doc["place_guide"] as! [String: Any]
         let pes = try JSONDecoder().decode([LiveFeed.Escort].self, from: JSONSerialization.data(withJSONObject: [pg["escort"]!]))
         var places = HintTracker()
@@ -246,7 +247,8 @@ final class SharedCasesTests: XCTestCase {
                 places.dismiss(id)
             } else if let t = step["guide"] as? NSNumber {
                 let g = places.guide(t: t.doubleValue, lat: (step["lat"] as! NSNumber).doubleValue,
-                                     lon: (step["lon"] as! NSNumber).doubleValue, course: (step["course"] as? NSNumber)?.doubleValue)
+                                     lon: (step["lon"] as! NSNumber).doubleValue, course: (step["course"] as? NSNumber)?.doubleValue,
+                                     accuracy: (step["accuracy"] as? NSNumber)?.doubleValue)
                 if let e = step["expect"] as? [String: Any] {
                     let g = try XCTUnwrap(g, "place step \(i)")
                     XCTAssertEqual(g.hint.id, e["id"] as? String, "place step \(i)")
@@ -266,7 +268,7 @@ final class SharedCasesTests: XCTestCase {
                 }
             } else {
                 let n = places.now(t: (step["t"] as! NSNumber).doubleValue, lat: (step["lat"] as! NSNumber).doubleValue,
-                                   lon: (step["lon"] as! NSNumber).doubleValue)
+                                   lon: (step["lon"] as! NSNumber).doubleValue, accuracy: (step["accuracy"] as? NSNumber)?.doubleValue)
                 let e = step["expect"] as! [String: Any]
                 XCTAssertEqual(n?.hint.id, e["id"] as? String, "place step \(i)")
                 XCTAssertEqual(n?.full, e["full"] as? Bool, "place step \(i)")
