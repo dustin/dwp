@@ -203,7 +203,7 @@ spec = do
       crew w "maui" [("walter", silent), ("jeff", silent)]
       writing w.db \c -> execute c "UPDATE crew_members SET help = 'ignore' WHERE rider = 'jeff'" []
       live w secretA [-60] [("messages", toJSONList [needHelp])]
-      sending w (later 1 now0) `shouldReturn` []
+      ticks w (later 1 now0) `shouldReturn` []
 
     it "hears help from an unregistered rider by the unregistered crew's own help" do
       w <- newWorld
