@@ -203,6 +203,12 @@ spec = do
     map (.lat) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" True])
       `shouldBe` Right [Just (Latitude 20.95)]
 
+  it "takes a rider's map emoji, but not text or an escort's icon" do
+    map riderEmojiOk ["🦈", "🏄‍♀️", "🛥️", "⚠️", "D", "🦈 shark", ""] `shouldBe` [True, False, False, False, False, False, False]
+    (.emoji) . (.extras) <$> parseLive (sec 1000) (Device "d-s1") (withEmoji " 🦈 ") `shouldBe` Right (SetTo "🦈")
+    fmap (const ()) (parseLive (sec 1000) (Device "d-s1") (withEmoji "⛵"))
+      `shouldBe` Left (Refusal "emoji is one emoji, not an escort's icon, or null")
+
   it "keeps an escort's own words, what else comes with them, and who acknowledged them" do
     fmap (map (\h -> (h.kind, h.text, KM.lookup "color" h.extra)) . (.hints))
       (parseLive (sec 1000) (Device "d-e1") (body True [written [("text", "Take a breath"), ("color", "green")]]))
@@ -263,7 +269,7 @@ spec = do
       LiveBatch
         { session = "s1", device = Device "d-s1", spot = Just "maliko", started = sec 1000, points = [], messages = []
         , extras = noExtras, escort = Nothing, hints = [], acks = [], got = [], ended = False, near = Nothing, alive = Just (Alive (later active (sec 1020)) (Just 150)), downwind = Nothing, route = Unsaid, filler = False }
-    dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2))))
+    dest name lat = Extras Unsaid Unsaid (SetTo (Destination (Just name) (Latitude lat) (Longitude (-156.2)))) Unsaid
     lastOf = listToMaybe . reverse
     given x k = k x
     wider at = Hint "h1" (sec at) "wider" Nothing [] Nothing Nothing KM.empty M.empty M.empty
@@ -292,6 +298,8 @@ spec = do
         , hints = [], acks = as, got = gs, ended = False, near = Nothing, alive = Nothing, downwind = Nothing, route = Unsaid, filler = False }
     written :: [(Text, Text)] -> Value
     written kvs = object (["id" .= ("h1-00000000" :: Text), "t" .= (1000 :: Double)] <> [Key.fromText k .= v | (k, v) <- kvs])
+    withEmoji :: Value -> Object
+    withEmoji e = KM.insert "emoji" e (body False [])
     body :: Bool -> [Value] -> Object
     body escorting hs =
       KM.fromList

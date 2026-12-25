@@ -19,6 +19,7 @@ REQUIRED = [
     ("migrate-run-checks.sql", "app_run_checks", None),
     ("migrate-run-checks.sql", "run_check_diffs", None),
     ("migrate-pins.sql", "run_pins", None),
+    ("migrate-live-emoji.sql", "live_sessions", "emoji"),
 ]
 
 

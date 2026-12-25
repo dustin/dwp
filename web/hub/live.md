@@ -36,6 +36,12 @@ pager: false
   .live-head-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--c); border: 2px solid #fff; box-shadow: 0 0 0 1px #0006; }
   /* No position here: Mapbox places markers with position: absolute, which also anchors the label. */
   .live-head-dot.quiet { opacity: 0.55; }
+  /* A rider's map emoji (or "!" asking for help) inside a bigger dot. */
+  .live-head-dot > b { display: none; }
+  .live-head-dot.emoji { width: 22px; height: 22px; }
+  .live-head-dot.emoji > b { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center;
+    font: 900 13px/1 var(--sans-serif); color: #fff; }
+  .live-head-dot.emoji span { left: 26px; top: 0; }
   .live-head-dot span { position: absolute; left: 18px; top: -4px; white-space: nowrap; font: 600 12px/1.2 var(--sans-serif);
     color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
   .live-msg { margin-top: 4px; font-size: 13px; font-weight: 600; }

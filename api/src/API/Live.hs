@@ -4,8 +4,9 @@
 -- arrives and its checks, with the Python server's refusals.
 --
 -- A batch may carry quick messages (@messages@: short texts picked on the
--- watch or phone, one urgent: "Need help"), gear (@foil@, @board@) and a
--- @destination@, each kept from the latest batch that has the key; @near@,
+-- watch or phone, one urgent: "Need help"), gear (@foil@, @board@), a
+-- @destination@ and the rider's map @emoji@ (shown inside their dot on the
+-- live maps), each kept from the latest batch that has the key; @near@,
 -- the newest point time the app has of the riders around it; or @escort@,
 -- for someone sharing their position from a support boat, who sends no
 -- messages, gear or destination and never shows among the riders; or
@@ -41,6 +42,7 @@ module API.Live
   , liveKeep
   , maxAhead
   , escortIcon
+  , riderEmojiOk
   , hintShown
   , spots
   ) where
@@ -111,6 +113,21 @@ maxHintExtra = 1024
 -- | An escort that picked no icon.
 escortIcon :: Text
 escortIcon = "🛥️"
+
+-- | A rider's map emoji: one emoji (at most 'maxIcon' code points, none of
+-- them ASCII or a control), that doesn't begin like an escort's icon or a
+-- marker escorts put on the map, so a rider never reads as a boat or a
+-- hazard. Its variants count too: 🏄‍♀️ is 🏄.
+riderEmojiOk :: Text -> Bool
+riderEmojiOk e =
+  not (T.null e) && T.length e <= maxIcon && T.all ((>= 128) . ord) e
+    && maybe False ((`notElem` escortMarks) . fst) (T.uncons e)
+
+-- | The first code point of each escort icon the apps offer (DwpFeed
+-- Escorts.swift choices, feed/Escorts.kt) and of the markers escorts place
+-- (⚠️ hazard, 📍 head here, ✋ stop).
+escortMarks :: [Char]
+escortMarks = "\x1F6E5\x1F6A4\x26F5\x1F6F6\x1F6A3\x1F3C4\x1FA81\x1F681\x1F9BA\x1F6A9\x1F4F7\x1F422\x1F6FB\x1F69A\x1F690\x1F68C\x1F699\x1F697\x26A0\x1F4CD\x270B"
 
 spots :: [Text]
 spots = ["kihei", "maliko"]
@@ -204,11 +221,11 @@ settle old = \case
   SetTo x -> Just x
 
 -- | Gear and destination.
-data Extras = Extras {foil :: Setting Text, board :: Setting Text, destination :: Setting Destination}
+data Extras = Extras {foil :: Setting Text, board :: Setting Text, destination :: Setting Destination, emoji :: Setting Text}
   deriving stock (Eq, Show)
 
 noExtras :: Extras
-noExtras = Extras Unsaid Unsaid Unsaid
+noExtras = Extras Unsaid Unsaid Unsaid Unsaid
 
 -- | A checked batch, from a device or from dwp-live-replay.
 data LiveBatch = LiveBatch
@@ -366,7 +383,9 @@ extrasOf o = do
       lat <- number (-90) 90 "destination lat" (field "lat" x)
       lon <- number (-180) 180 "destination lon" (field "lon" x)
       pure Destination {name = n, lat = Latitude lat, lon = Longitude lon}
-  pure Extras {foil, board, destination}
+  emoji <- whenHas "emoji" \v -> T.strip <$> orRefuse "emoji is one emoji, not an escort's icon, or null"
+    (asText v >>= keep (riderEmojiOk . T.strip))
+  pure Extras {foil, board, destination, emoji}
   where
     -- a key that isn't there says nothing; null clears
     whenHas :: Text -> (Value -> Check a) -> Check (Setting a)

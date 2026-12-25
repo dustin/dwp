@@ -14,6 +14,11 @@
 // position from the phone app. The feed lists them apart (`escorts`): an
 // icon with a short grey tail, no trail color or numbers, and their own
 // section under the riders.
+//
+// A rider may pick a map emoji in the app (the feed's `emoji`): it shows
+// inside their colored dot, which still says who it is and how they are
+// (dim when quiet, an orange ring off course). Asking for help, the dot is
+// red with a white "!" whatever they picked.
 
 import { html } from 'npm:htl';
 import { FileAttachment } from 'observablehq:stdlib';
@@ -436,7 +441,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
   }
 
   function head(rider, replay) {
-    const el = html`<div class="live-head-dot" style="--c:${colorOf(rider)}"><span>${names.get(rider) ?? rider}${replay ? ' (replay)' : ''}</span></div>`;
+    const el = html`<div class="live-head-dot" style="--c:${colorOf(rider)}"><b></b><span>${names.get(rider) ?? rider}${replay ? ' (replay)' : ''}</span></div>`;
     el.onmouseenter = () => hover(rider);
     el.onmouseleave = () => { if (hovered === rider && pinned !== rider) { hovered = null; info.remove(); } };
     el.onclick = e => {
@@ -462,7 +467,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       }
       Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null,
         message: r.message ?? null, state: r.state ?? (r.ended != null ? 'ended' : 'live'),
-        foil: r.foil ?? null, own: { destination: r.destination ?? null, eta: r.eta ?? null }, alive: r.alive ?? null,
+        foil: r.foil ?? null, emoji: r.emoji ?? null, own: { destination: r.destination ?? null, eta: r.eta ?? null }, alive: r.alive ?? null,
         route: r.route ?? null });
       for (const p of r.points) s.points.set(p[0], asPoint(p));
       for (const p of r.points) after = Math.max(after, p[0]);
@@ -529,8 +534,11 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       dot.classList.toggle('quiet', (s.state !== 'live' || st.age > QUIET_S) && !s.message?.urgent);
       dot.classList.toggle('help', !!s.message?.urgent);
       dot.classList.toggle('off', !!offCourse(s));
+      const mark = s.message?.urgent ? '!' : s.emoji ?? '';
+      if (dot.firstChild.textContent !== mark) dot.firstChild.textContent = mark;
+      dot.classList.toggle('emoji', mark !== '');
       const label = `${names.get(rider) ?? rider}${s.replay ? ' (replay)' : ''}${gpsOut(s, st) ? ' (no GPS)' : ''}${s.message ? `: ${said(s.message)}` : ''}`;
-      if (dot.firstChild.textContent !== label) dot.firstChild.textContent = label;
+      if (dot.lastChild.textContent !== label) dot.lastChild.textContent = label;
       cards.push(card(rider, s, st, color));
       if (arcsOn && s.state === 'live' && s.destination) {
         // This browser's own pick in yellow (#136).
@@ -593,7 +601,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     const sub = [at, when, s.foil].filter(Boolean).join(' · ');
     const to = s.state === 'live' ? heading(shownDest(s), s.eta) : null;
     const el = html`<div class="live-card${s.state !== 'live' ? ' done' : ''}" style="--c:${color}">
-      <div class="live-name"><i></i><b>${names.get(rider) ?? rider}</b>
+      <div class="live-name"><i></i><b>${s.emoji && !s.message?.urgent ? `${s.emoji} ` : ''}${names.get(rider) ?? rider}</b>
         <span class="muted live-sub" title=${sub}>${sub}</span></div>
       <div class="live-nums">
         <span><b>${st.kmh != null ? st.kmh.toFixed(1) : '–'}</b> km/h</span>

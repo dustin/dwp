@@ -141,6 +141,7 @@ data Session = Session
   , replay      :: Maybe Replay
   , foil        :: Maybe Text
   , board       :: Maybe Text
+  , emoji       :: Maybe Text -- ^ the rider's map emoji
   , destination :: Maybe Destination
   , destSeq     :: Maybe Int -- ^ counts changes of destination during the run
   , destAt      :: Maybe Timestamp
@@ -284,8 +285,9 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
           , escort = maybe base.escort Just b.escort
           , foil = settle base.foil ex.foil
           , board = settle base.board ex.board
+          , emoji = settle base.emoji ex.emoji
           , destination = settle base.destination ex.destination
-          , destAt = if ex == noExtras then base.destAt else Just now
+          , destAt = if (ex.foil, ex.board, ex.destination) == (Unsaid, Unsaid, Unsaid) then base.destAt else Just now
           , destSeq = if changed then Just (maybe 1 (+ 1) base.destSeq) else base.destSeq
           , points
           , messages = M.union base.messages new
@@ -330,7 +332,7 @@ fresh :: Rider -> Maybe Replay -> LiveBatch -> Session
 fresh rider replay b =
   Session
     { id = b.session, device = b.device, rider, spot = b.spot, started = b.started, last = Nothing, ended = Nothing
-    , went = Nothing, replay, foil = Nothing, board = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
+    , went = Nothing, replay, foil = Nothing, board = Nothing, emoji = Nothing, destination = Nothing, destSeq = Nothing, destAt = Nothing
     , escort = Nothing, points = M.empty, messages = M.empty, hints = M.empty, acked = M.empty, taken = M.empty, alive = Nothing, downwind = Nothing
     , fills = S.empty, route = Nothing, strayed = False }
 
@@ -355,7 +357,7 @@ markWent sid ev feed = feed {sessions = M.adjust withWent sid feed.sessions}
     withWent s =
       Session
         { id = s.id, device = s.device, rider = s.rider, spot = s.spot, started = s.started, last = s.last
-        , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board
+        , ended = s.ended, went = Just ev, replay = s.replay, foil = s.foil, board = s.board, emoji = s.emoji
         , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
         , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind
         , fills = s.fills, route = s.route, strayed = s.strayed }
@@ -378,7 +380,7 @@ endedAt :: Timestamp -> Session -> Session
 endedAt now s =
   Session
     { id = s.id, device = s.device, rider = s.rider, spot = s.spot, started = s.started, last = s.last
-    , ended = Just now, went = s.went, replay = s.replay, foil = s.foil, board = s.board
+    , ended = Just now, went = s.went, replay = s.replay, foil = s.foil, board = s.board, emoji = s.emoji
     , destination = s.destination, destSeq = s.destSeq, destAt = s.destAt, escort = s.escort
     , points = s.points, messages = s.messages, hints = s.hints, acked = s.acked, taken = s.taken, alive = s.alive, downwind = s.downwind
     , fills = s.fills, route = s.route, strayed = s.strayed }
@@ -453,6 +455,7 @@ data RiderRow = RiderRow
   , message     :: Maybe Message
   , foil        :: Maybe Text
   , board       :: Maybe Text
+  , emoji       :: Maybe Text
   , destination :: Maybe Destination
   , eta         :: Maybe Eta
   , alive       :: Maybe Alive -- ^ heard from since the last point: recording, GPS out
@@ -465,7 +468,7 @@ instance ToJSON RiderRow where
   toJSON r = object
     [ "rider" .= r.rider, "session" .= r.session, "spot" .= r.spot, "started" .= r.started, "last" .= r.last
     , "ended" .= r.ended, "state" .= r.state, "replay" .= r.replay, "message" .= fmap messageJson r.message
-    , "foil" .= r.foil, "board" .= r.board, "destination" .= r.destination, "eta" .= r.eta, "alive" .= r.alive
+    , "foil" .= r.foil, "board" .= r.board, "emoji" .= r.emoji, "destination" .= r.destination, "eta" .= r.eta, "alive" .= r.alive
     , "route" .= r.route, "points" .= r.points ]
 
 messageJson :: Message -> Value
@@ -521,7 +524,7 @@ row :: After -> Timestamp -> Session -> RiderRow
 row after now s =
   RiderRow
     { rider = s.rider, session = s.id, spot = s.spot, started = s.started, last = s.last, ended = s.ended
-    , state = st, replay = s.replay, message = latest now s, foil = s.foil, board = s.board, destination = dest
+    , state = st, replay = s.replay, message = latest now s, foil = s.foil, board = s.board, emoji = s.emoji, destination = dest
     , eta = if st == "live" then dest >>= etaOf s else Nothing
     , alive = if st == "live" then mfilter (\a -> Just a.t > s.last) s.alive else Nothing
     , route = if st == "live" then s.route else Nothing
@@ -628,7 +631,7 @@ near sid after now feed = case (M.lookup sid feed.sessions, M.lookup sid feed.se
     withPoint r p =
       RiderRow
         { rider = r.rider, session = r.session, spot = r.spot, started = r.started, last = r.last, ended = r.ended
-        , state = r.state, replay = r.replay, message = r.message, foil = r.foil, board = r.board
+        , state = r.state, replay = r.replay, message = r.message, foil = r.foil, board = r.board, emoji = r.emoji
         , destination = r.destination, eta = r.eta, alive = r.alive, route = r.route, points = [p] }
     within a b = meters (a.lat, a.lon) (b.lat, b.lon) <= nearMeters
     lastOf = listToMaybe . reverse
