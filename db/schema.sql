@@ -828,7 +828,7 @@ CREATE TABLE live_hint_receipts(
   session VARCHAR,
   hint VARCHAR,
   state VARCHAR,           -- got or acked
-  at DOUBLE,               -- server clock: when the device said so
+  said_at DOUBLE,          -- server clock: when the device said so
   stored DOUBLE,           -- when dwp-api wrote it (server clock): what the sync pages by
   PRIMARY KEY (session, hint, state)
 );

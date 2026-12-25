@@ -61,7 +61,7 @@ loadFeed c now = do
       messages <- map messageOf <$> query c "SELECT * FROM live_messages WHERE session = ? AND received >= ?" [toField s.id, toField edge]
       -- the hints still showing, and what this rider's device said of them (dwp #209)
       hints <- map hintOf <$> query c "SELECT * FROM live_hints WHERE session = ? AND t >= ?" [toField s.id, toField shownEdge]
-      receipts <- query c "SELECT hint, state, at FROM live_hint_receipts WHERE session = ? AND at >= ?" [toField s.id, toField shownEdge]
+      receipts <- query c "SELECT hint, state, said_at FROM live_hint_receipts WHERE session = ? AND said_at >= ?" [toField s.id, toField shownEdge]
       pure s
         { messages = M.fromList [(m.id, m) | m <- messages]
         , hints = M.fromList [(h.id, h) | h <- hints]
@@ -69,7 +69,7 @@ loadFeed c now = do
         , taken = receiptsIn "got" receipts
         }
     shownEdge = later (negate hintShown) now
-    receiptsIn st rs = M.fromList [(col "hint" r, col "at" r) | r <- rs, col "state" r == (st :: Text)]
+    receiptsIn st rs = M.fromList [(col "hint" r, col "said_at" r) | r <- rs, col "state" r == (st :: Text)]
 
 -- | A live_sessions row, without its points or messages.
 sessionRow :: Row -> Session
@@ -153,7 +153,7 @@ writeSession c s p = do
     [ toField s.id, toField h.id, toField h.t, toField h.kind, toField h.text, toField (encoded h.to)
     , toField (unLat <$> h.lat), toField (unLon <$> h.lon), toField (encoded h.extra), toField came ]
   for_ (M.toList p.newReceipts) \((hint, st), at) -> execute c
-    ("INSERT OR IGNORE INTO live_hint_receipts(session, hint, state, at, stored) VALUES (?, ?, ?, ?, " <> serverNow <> ")")
+    ("INSERT OR IGNORE INTO live_hint_receipts(session, hint, state, said_at, stored) VALUES (?, ?, ?, ?, " <> serverNow <> ")")
     [toField s.id, toField hint, toField st, toField at]
   where
     encoded :: A.ToJSON a => a -> Text

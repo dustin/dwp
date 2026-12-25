@@ -173,7 +173,7 @@ tables =
   , "  session TEXT NOT NULL,                   -- the rider's session"
   , "  hint TEXT NOT NULL,                      -- live_hints.id"
   , "  state TEXT NOT NULL,                     -- got or acked"
-  , "  at REAL NOT NULL,                        -- server clock: when the device said so"
+  , "  said_at REAL NOT NULL,                   -- server clock: when the device said so"
   , "  stored REAL NOT NULL,                    -- server clock: when it was written, for the sync"
   , "  PRIMARY KEY(session, hint, state)"
   , ") WITHOUT ROWID;"

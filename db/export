@@ -173,7 +173,7 @@ TABLES = [
         order by h.t, h.id"""),
     ("live_hint_receipts", """
         select x.* from dwp.main.live_hint_receipts x
-        where x.session in (select id from dwp.main.live_sessions where rider = {r}) order by x.at, x.hint"""),
+        where x.session in (select id from dwp.main.live_sessions where rider = {r}) order by x.said_at, x.hint"""),
     ("upload_log", "select * from dwp.main.app_upload_log where rider = {r} order by received"),
     ("run_checks", "select * from dwp.main.app_run_checks where rider = {r} order by id"),
     ("export_requests", "select * from dwp.main.app_exports where rider = {r} order by requested"),

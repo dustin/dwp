@@ -21,7 +21,7 @@ create table if not exists live_hint_receipts(
   session VARCHAR,
   hint VARCHAR,
   state VARCHAR,
-  at DOUBLE,
+  said_at DOUBLE,
   stored DOUBLE,
   PRIMARY KEY (session, hint, state)
 );
