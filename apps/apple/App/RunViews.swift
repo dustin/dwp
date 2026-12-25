@@ -111,78 +111,117 @@ struct StartRunView: View {
     }
 }
 
-/// While recording: the pages, then Stop just off their left edge, then the
-/// messages behind Stop (dwp #134). Water Lock blocks touches; once the
-/// crown clears it, swipe right for Stop.
+/// While recording (mockup water-messages/mockup-v2.png, 2026-12-25): the
+/// crown moves up and down one stack of pages, Water Lock or not. Top to
+/// bottom: Need help, the messages (the first one nearest the run pages),
+/// route guidance when it's up (#163), the run pages from the phone's
+/// setup, and Who's out under the radar page. Stop is a swipe to the left
+/// once the crown has cleared Water Lock.
+///
+/// The stack is its own crown pager rather than a paged TabView: the
+/// crown has to move it with Water Lock on, and keep turning up at Need
+/// help fills the ring that sends it (MessagePages.swift).
 struct RunView: View {
     @EnvironmentObject var recorder: Recorder
     @EnvironmentObject var store: Store
     @EnvironmentObject var live: LiveSender
     @ObservedObject private var prefs = WatchPrefs.shared
     @ObservedObject private var nearby = Nearby.shared
+    @ObservedObject private var messages = RunMessages.shared
     @Environment(\.scenePhase) private var phase
     @Environment(\.isLuminanceReduced) private var dimmed
-    /// The route guidance page's tag (#163): between Stop (-1) and the first page (0).
-    static let guidePage = -3
-    @State private var page = 0
-    /// The page on screen when the route guidance took over, to go back to.
-    @State private var beforeGuide: Int?
+
+    /// One page of the stack.
+    enum Slot: Hashable {
+        case help(QuickMessage)
+        case message(QuickMessage, Int)
+        case guide
+        case run(Int)
+        case whosOut
+    }
+
+    /// -1 Stop, 0 the stack.
+    @State private var side = 0
+    @State private var at: Slot = .run(0)
+    /// The crown's place in the stack, in pages (0 = top). Below 0 is the
+    /// "keep turning up" past Need help.
+    @State private var crown = 0.0
+    @State private var placed = false
+    @FocusState private var focused: Bool
+    /// When the crown last moved, for going back to the run pages.
+    @State private var moved = Date()
+    /// When Need help came on screen: turning up past it counts once it's been there `pause`.
+    @State private var landed: Date?
+    /// The slot on screen when the route guidance took over, to go back to.
+    @State private var beforeGuide: Slot?
     @State private var locked = true
+
+    /// Crown units past the top to send Need help (about 1½ turns; tune on a watch).
+    static let spin = 6.0
+    static let pause = 1.0
+    /// Left on a message page this long, the stack goes back to the run pages.
+    static let idle = 10.0
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { tl in
             let n = now(tl.date)
             let screen = prefs.screen
             let guide = GuideScreen.pick(route: recorder.route, place: nearby.place, at: tl.date.timeIntervalSince1970)
+            let slots = slots(guide: guide != nil)
             VStack(spacing: 2) {
                 // watchOS already shows the time and the Water Lock drop up top;
-                // this line is only for something wrong, or a pin just dropped.
+                // this line is only for something wrong, a pin just dropped, or a message's state.
                 if let t = recorder.lastPin, tl.date.timeIntervalSince1970 - t < 3 {
                     Text("📍 Pin \(recorder.pinCount) dropped").font(.caption2).foregroundStyle(.green).lineLimit(1)
                 } else if let p = recorder.problem ?? live.refused.map({ "Live off: \($0)" })
                     ?? live.failing.map({ "Live: \($0)" }) ?? gpsWarning(tl.date) {
                     Text(p).font(.caption2).foregroundStyle(.yellow).lineLimit(1)
+                } else if case .run = at, case let (s, c)? = RunMessages.status(nil, live: live, now: tl.date) {
+                    Text(s).font(.caption2).foregroundStyle(c).lineLimit(1)
                 }
-                TabView(selection: $page) {
-                    // Stop is the page nearest the run pages, like Workout's
-                    // controls; the messages are one further out.
-                    QuickMessagesView(messages: prefs.messages, locked: locked, destination: false,
-                                      windFrom: windFrom).tag(-2)
+                TabView(selection: $side) {
                     StopPage(locked: locked, windFrom: windFrom).tag(-1)
-                    // Near or off the route, or just back (#163), or an escort's place (#160): a page
-                    // between Stop and the first, turned to when it comes up, so the rest stay a swipe away.
-                    if let g = guide {
-                        GuideView(screen: g, heading: nearby.heading).tag(Self.guidePage)
-                    }
-                    ForEach(Array(pages.enumerated()), id: \.element.id) { i, p in
-                        if p.layout == .radar {
-                            RadarPage(now: n).tag(i)
-                        } else {
-                            PageView(page: p, now: n, units: screen.showUnits).tag(i)
-                                .environment(\.hrZoneColors, screen.hrZoneColors)
-                        }
-                    }
+                    stack(slots, n: n, guide: guide, screen: screen, date: tl.date).tag(0)
                 }
                 .tabViewStyle(.page)
             }
+            .onChange(of: slots) { _, s in
+                // a page came or went (guidance, the message list): stay on the same one
+                place(s.firstIndex(of: at) ?? firstRun(s), in: s)
+            }
             .onChange(of: guide?.jump) { was, jump in
                 // to it when it comes up or gets worse
-                if let jump, jump != was {
-                    if page != Self.guidePage { beforeGuide = page }
-                    page = Self.guidePage
+                if let jump, jump != was, let i = slots.firstIndex(of: .guide) {
+                    if at != .guide { beforeGuide = at }
+                    side = 0
+                    place(i, in: slots)
                 }
             }
             .onChange(of: guide == nil) { _, gone in
                 // back to the page they were on once it's gone
                 if gone {
-                    if page == Self.guidePage { page = beforeGuide ?? 0 }
+                    if at == .guide { place(slots.firstIndex(of: beforeGuide ?? .run(0)) ?? firstRun(slots), in: slots) }
                     beforeGuide = nil
                 }
             }
-            .onChange(of: tl.date) { _, _ in
-                // Water Lock blocks touches, so pages only change once it's off.
+            .onChange(of: tl.date) { _, d in
+                // Water Lock blocks touches, so Stop is only a swipe away once it's off.
                 let l = WKInterfaceDevice.current().isWaterLockEnabled
                 if l != locked { locked = l }
+                // a message page left alone goes back to the run pages
+                switch at {
+                case .help, .message:
+                    if d.timeIntervalSince(moved) > Self.idle, messages.queued == nil, messages.armedAt == nil {
+                        place(firstRun(slots), in: slots)
+                    }
+                default: break
+                }
+            }
+            .onAppear {
+                if !placed {
+                    placed = true
+                    place(firstRun(slots), in: slots)
+                }
             }
         }
         .ignoresSafeArea(edges: .bottom)
@@ -193,10 +232,130 @@ struct RunView: View {
                 HintView(hint: h, heading: nearby.heading, course: recorder.route?.course) { nearby.dismissHint(h.hint.id) }
             }
         }
-        .onAppear { nearby.show(wantsNearby); nearby.point(wantsCompass) }
-        .onDisappear { nearby.show(false); nearby.point(false) }
+        .onAppear { nearby.show(wantsNearby); nearby.point(wantsCompass); tell() }
+        .onDisappear { nearby.show(false); nearby.point(false); messages.showing = .other }
         .onChange(of: wantsNearby) { _, w in nearby.show(w) }
         .onChange(of: wantsCompass) { _, w in nearby.point(w) }
+        .onChange(of: at) { _, _ in tell() }
+        .onChange(of: side) { _, _ in tell() }
+    }
+
+    /// The stack, showing the page the crown is on.
+    private func stack(_ slots: [Slot], n: RunNow, guide: GuideScreen?, screen: RunScreen, date: Date) -> some View {
+        let count = slots.filter { if case .message = $0 { return true } else { return false } }.count
+        return ZStack {
+            switch at {
+            case .help(let q):
+                HelpPage(message: q, locked: locked, spin: spinFill, ready: helpReady(date), now: date)
+            case .message(let q, let i):
+                MessagePage(message: q, index: i, count: count, locked: locked, now: date)
+            case .guide:
+                if let g = guide { GuideView(screen: g, heading: nearby.heading) }
+            case .run(let i):
+                if pages.indices.contains(i) {
+                    let p = pages[i]
+                    if p.layout == .radar {
+                        RadarView(now: n)
+                    } else {
+                        PageView(page: p, now: n, units: screen.showUnits)
+                            .environment(\.hrZoneColors, screen.hrZoneColors)
+                    }
+                }
+            case .whosOut:
+                WhosOutRunPage(now: n)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .id(at)
+        .transition(.opacity)
+        .overlay(alignment: .trailing) { Dots(slots: slots, at: at) }
+        .focusable()
+        .focused($focused)
+        .digitalCrownRotation($crown, from: slots.first.map(Self.isHelp) == true ? -Self.spin - 0.5 : 0,
+                              through: Double(max(slots.count - 1, 0)), by: nil,
+                              sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: false)
+        .onChange(of: crown) { was, c in turned(from: was, to: c, slots: slots) }
+        .onAppear { focused = true }
+        .onChange(of: side) { _, s in if s == 0 { focused = true } }
+    }
+
+    private static func isHelp(_ s: Slot) -> Bool { if case .help = s { return true } else { return false } }
+
+    /// The stack's pages for this run, top to bottom.
+    private func slots(guide: Bool) -> [Slot] {
+        let list = prefs.messages.filter { !QuickMessage.clean($0.text).isEmpty }
+        var out: [Slot] = list.filter(\.urgent).map { .help($0) }
+        let normal = list.filter { !$0.urgent }
+        // the first message sits nearest the run pages
+        out += normal.enumerated().reversed().map { Slot.message($0.element, $0.offset + 1) }
+        if guide { out.append(.guide) }
+        for (i, p) in pages.enumerated() {
+            out.append(.run(i))
+            if p.layout == .radar && !out.contains(.whosOut) { out.append(.whosOut) }
+        }
+        return out
+    }
+
+    private func firstRun(_ slots: [Slot]) -> Int { slots.firstIndex(of: .run(0)) ?? 0 }
+
+    private func place(_ i: Int, in slots: [Slot]) {
+        guard slots.indices.contains(i) else { return }
+        at = slots[i]
+        crown = Double(i)
+        moved = Date()
+        landed = Self.isHelp(at) ? Date() : nil
+    }
+
+    /// How far the Need help ring has filled.
+    private var spinFill: Double { crown < -0.5 ? min(1, (-crown - 0.5) / Self.spin) : 0 }
+
+    private func helpReady(_ date: Date) -> Bool {
+        landed.map { date.timeIntervalSince($0) >= Self.pause } ?? false
+    }
+
+    @State private var drain: Task<Void, Never>?
+
+    private func turned(from was: Double, to c: Double, slots: [Slot]) {
+        moved = Date()
+        if c < -0.5 {
+            // keep turning up past Need help: only once it's been on screen a moment,
+            // so a fast spin to the top can't send it
+            guard Self.isHelp(at), helpReady(Date()) else {
+                crown = 0
+                return
+            }
+            if spinFill >= 1 {
+                crown = 0
+                if case .help(let q) = at { messages.sendNow(q) }
+                return
+            }
+            // let go early and the ring drains
+            drain?.cancel()
+            drain = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(0.8))
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.3)) { crown = 0 }
+            }
+            return
+        }
+        let i = min(slots.count - 1, max(0, Int(c.rounded())))
+        guard slots.indices.contains(i), slots[i] != at else { return }
+        withAnimation(.easeOut(duration: 0.15)) { at = slots[i] }
+        landed = Self.isHelp(at) ? Date() : nil
+        WKInterfaceDevice.current().play(.click)
+    }
+
+    /// Tells the Action button what's on screen.
+    private func tell() {
+        guard side == 0 else {
+            messages.showing = .other
+            return
+        }
+        switch at {
+        case .help(let q): messages.showing = .help(q)
+        case .message(let q, _): messages.showing = .message(q)
+        default: messages.showing = .other
+        }
     }
 
     /// Where the wind is from (the spot's station), for the downwind pick.
@@ -210,21 +369,25 @@ struct RunView: View {
         return prefs.screen.pages(activity: h?.activity, downwind: h?.downwind, in: RunChoiceStore.shared.activities)
     }
 
-    /// The page on screen has the radar or a Near field, and the screen is
-    /// awake: only then does anything ask about riders nearby.
+    /// The run page on screen, if one is.
+    private var runPage: RunPage? {
+        guard side == 0, case .run(let i) = at, pages.indices.contains(i) else { return nil }
+        return pages[i]
+    }
+
+    /// The page on screen has the radar or a Near field, or is Who's out, and
+    /// the screen is awake: only then does anything ask about riders nearby.
     private var wantsNearby: Bool {
-        let ps = pages
-        guard phase == .active, !dimmed, ps.indices.contains(page) else { return false }
-        let p = ps[page]
+        guard phase == .active, !dimmed else { return false }
+        if side == 0, at == .whosOut { return true }
+        guard let p = runPage else { return false }
         return p.layout == .radar || p.slots.contains { $0.field.nearby }
     }
 
     /// The page on screen has a Land or Beach field, screen awake: their
     /// arrows turn with the compass when standing still.
     private var wantsCompass: Bool {
-        let ps = pages
-        guard phase == .active, !dimmed, ps.indices.contains(page) else { return false }
-        let p = ps[page]
+        guard phase == .active, !dimmed, let p = runPage else { return false }
         return p.slots.contains { $0.field.place }
     }
 
@@ -265,54 +428,59 @@ struct RunView: View {
     }
 }
 
-/// The radar, and once the crown has cleared Water Lock, scroll down for
-/// who's out nearby (the Who's out rows), then the escorts, each with its
-/// Trust button (Dustin 2026-12-24: couldn't trust an escort mid-run; Out
-/// now isn't there during a run). As on Wear OS.
-///
-/// The crown does the scrolling, one step per rider (a wet screen won't
-/// swipe, Dustin 2026-12-05): the page takes the crown's focus itself
-/// rather than leaving it to the scroll view inside the paged TabView,
-/// which didn't get it.
-private struct RadarPage: View {
+/// Under the radar: who's out nearby (the Who's out rows), then the
+/// escorts, each with its Trust button once unlocked (Dustin 2026-12-24:
+/// couldn't trust an escort mid-run). Its own page now that the crown
+/// moves between pages; as many as fit, nearest first.
+private struct WhosOutRunPage: View {
     let now: RunNow
-    @State private var crown = 0.0
-    @FocusState private var focused: Bool
+    static let fit = 4
 
     var body: some View {
         let rows = now.nearby
         let escorts = now.escorts
-        let steps = rows.count + escorts.count
-        GeometryReader { g in
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 6) {
-                        RadarView(now: now).frame(height: g.size.height).id(0)
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { i, r in
-                            OutRowView(row: r, heading: now.heading).id(i + 1)
-                        }
-                        ForEach(Array(escorts.enumerated()), id: \.element.id) { i, e in
-                            VStack(alignment: .leading, spacing: 2) {
-                                EscortRowView(row: e, heading: now.heading)
-                                EscortTrustButton(name: e.escort.name)
-                            }
-                            .id(rows.count + i + 1)
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Who's out").font(.caption2).foregroundStyle(.secondary)
+            if rows.isEmpty && escorts.isEmpty {
+                Text("Nobody else out nearby").font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(rows.prefix(Self.fit)) { r in OutRowView(row: r, heading: now.heading) }
+            if rows.count > Self.fit {
+                Text("+\(rows.count - Self.fit) more").font(.caption2).foregroundStyle(.secondary)
+            }
+            ForEach(escorts.prefix(2)) { e in
+                VStack(alignment: .leading, spacing: 2) {
+                    EscortRowView(row: e, heading: now.heading)
+                    EscortTrustButton(name: e.escort.name)
                 }
-                .scrollDisabled(true)  // the crown moves it; a wet swipe only fought it
-                .focusable()
-                .focused($focused)
-                .digitalCrownRotation($crown, from: 0, through: Double(max(steps, 1)), by: 1,
-                                      sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: true)
-                .onChange(of: crown) { _, c in
-                    let i = min(steps, max(0, Int(c.rounded())))
-                    withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(i, anchor: i == 0 ? .top : .center) }
-                }
-                .onChange(of: steps) { _, n in if crown > Double(n) { crown = Double(n) } }
             }
         }
-        .onAppear { focused = true }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.horizontal, 6)
+    }
+}
+
+/// Where the crown is in the stack: a dot per page, Need help in red.
+private struct Dots: View {
+    let slots: [RunView.Slot]
+    let at: RunView.Slot
+
+    var body: some View {
+        VStack(spacing: 3) {
+            ForEach(Array(slots.enumerated()), id: \.offset) { _, s in
+                let on = s == at
+                Capsule()
+                    .fill(color(s, on))
+                    .frame(width: 4, height: on ? 9 : 4)
+            }
+        }
+        .padding(.trailing, 1)
+        .allowsHitTesting(false)
+    }
+
+    private func color(_ s: RunView.Slot, _ on: Bool) -> Color {
+        if case .help = s { return on ? .red : .red.opacity(0.5) }
+        return on ? .white : .gray.opacity(0.5)
     }
 }
 

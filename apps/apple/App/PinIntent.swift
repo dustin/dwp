@@ -1,9 +1,12 @@
 import AppIntents
 import os
 
-/// The Action button during a run (Apple Watch Ultra): drops a pin, a
-/// timestamped "this was interesting" mark kept with the run
-/// (Recorder.dropPin). The app donates it as the Action button's next
+/// The Action button during a run (Apple Watch Ultra). RunMessages.press
+/// decides what a press does from the page on screen: on a message page it
+/// sends that message (press again to undo), on Need help it arms and then
+/// sends, anywhere else it drops a pin, a timestamped "this was
+/// interesting" mark kept with the run (Recorder.dropPin). The donated
+/// action stays this one intent, so nothing is re-donated as pages change. The app donates it as the Action button's next
 /// action once the workout session runs, whether the run was started from
 /// the button or on screen. It only works with Downwind Pro picked in
 /// Settings › Action Button › Workout, the same setting StartRunIntent
@@ -17,9 +20,9 @@ struct PinIntent: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        Recorder.shared.dropPin()
+        RunMessages.shared.press()
         // Apple keeps only the latest donation as the next action; giving
-        // it again after each press keeps every press a pin.
+        // it again after each press keeps every press going to the app.
         await Self.donate()
         return .result()
     }

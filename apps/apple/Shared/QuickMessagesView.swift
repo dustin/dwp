@@ -234,7 +234,7 @@ struct DestinationList: View {
 }
 
 /// An urgent message: hold to send, the bar fills as you hold.
-private struct HoldToSend: View {
+struct HoldToSend: View {
     let message: QuickMessage
     let action: () -> Void
     @State private var progress = 0.0
