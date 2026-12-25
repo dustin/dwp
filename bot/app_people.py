@@ -58,6 +58,7 @@ import json
 import os
 import re
 import time
+from fnmatch import fnmatchcase
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta
@@ -353,6 +354,15 @@ def command(cmd, words, riders, send, reply, sender=None):
 NAME = re.compile(r"^[a-z][a-z0-9-]{1,19}$")
 DENY = {"👎", "❌", "🚫"}
 SUPPORT = "They can email support@downwind.pro"
+# Names a device gets at once when it asks for one, no admin needed: riders
+# for testing the apps. Whole-name globs; such a rider is kept off the hub,
+# versus, compare and together (matrix-bot add_rider).
+TEST_RIDERS = ("test-user*", "testrider*")
+AUTO_BY = "auto-accept (test rider)"
+
+
+def is_test_rider(name):
+    return bool(name) and NAME.match(name) is not None and any(fnmatchcase(name, g) for g in TEST_RIDERS)
 
 
 def enabled():
@@ -394,6 +404,14 @@ def request_text(p):
             "✅ to accept that name, reply with a rider to link it to, "
             "\"new <name>\" to add them under another name, or 👎 to refuse."
             + (f" Expires {expires}." if expires else ""))
+
+
+def auto_text(p):
+    """A test rider's claim, posted as it's accepted."""
+    icon, name, _ = what(p)
+    who = about(p)
+    return (f"{icon} {name} {p['device'][:8]} asks to be {p['claim']}"
+            + (f" ({who})" if who else "") + ". 🧪 A test rider: accepting it automatically.")
 
 
 def outcome_text(req, p, by=None):
@@ -438,10 +456,12 @@ class Requests:
             json.dump({"open": self.open, "confirms": self.confirms}, f)
         os.replace(tmp, self.path)
 
-    def on_device(self, p, post, edit):
+    def on_device(self, p, post, edit, accept=None):
         """A device as dwp-api now has it (its device message): post a new
         claim, settle a request it answers. post(text) returns the message
-        id, edit(message id, text) rewrites it."""
+        id, edit(message id, text) rewrites it. A claim for a test rider's
+        name is linked at once by accept(name, device), which adds the rider
+        if need be and returns an error string or None."""
         for mid, req in list(self.open.items()):
             if req["device"] != p["device"]:
                 continue
@@ -452,10 +472,17 @@ class Requests:
         self.confirms = {q: c for q, c in self.confirms.items() if c["req"] in self.open}
         asked = {(r["device"], r["claimed"]) for r in self.open.values()}
         if p.get("claim") and (p["device"], p["claimed"]) not in asked:
-            mid = post(request_text(p))
+            auto = accept is not None and is_test_rider(p["claim"])
+            mid = post(auto_text(p) if auto else request_text(p))
             if mid:
                 self.open[mid] = {"device": p["device"], "claim": p["claim"], "claimed": p["claimed"],
                                   "kind": p.get("kind")}
+                if auto:
+                    trouble = accept(p["claim"], p["device"])
+                    if trouble:
+                        edit(mid, request_text(p) + f" (❌ couldn't accept it automatically: {trouble})")
+                    else:
+                        self.open[mid]["by"] = AUTO_BY
         self.save()
 
     def expire(self, edit, now=None):

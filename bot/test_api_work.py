@@ -198,6 +198,30 @@ class RequestsTest(Work):
         self.assertEqual(edits, [("$m1", "📱 Device abcdef01 asked to be walter. ✅ Linked to walter by @d.")])
         self.assertEqual(r.open, {})
 
+    def test_test_riders_accepted_at_once(self):
+        """A claim for a test rider's name is linked without an admin; the
+        room still sees it, and other names still wait."""
+        self.assertTrue(app_people.is_test_rider("test-user"))
+        self.assertTrue(app_people.is_test_rider("testrider2"))
+        self.assertFalse(app_people.is_test_rider("test"))
+        self.assertFalse(app_people.is_test_rider("my-testrider"))
+        self.assertFalse(app_people.is_test_rider("walter"))
+        r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
+        edits, accepted = [], []
+        post = lambda text: self.posts.append(text) or f"$m{len(self.posts)}"  # noqa: E731
+        p = {"device": "abcdef0123", "claim": "test-user", "claimed": "2026-12-10T10:00:00-10:00", "n": 0,
+             "last": None, "rider": None}
+        accept = lambda name, device: accepted.append((name, device))  # noqa: E731
+        r.on_device(p, post, lambda mid, t: edits.append((mid, t)), accept)
+        self.assertEqual(accepted, [("test-user", "abcdef0123")])
+        self.assertEqual(self.posts, ["📱 Device abcdef01 asks to be test-user. 🧪 A test rider: accepting it automatically."])
+        r.on_device({**p, "claim": None, "rider": "test-user"}, post, lambda mid, t: edits.append((mid, t)), accept)
+        self.assertEqual(edits, [("$m1", "📱 Device abcdef01 asked to be test-user. ✅ Linked to test-user "
+                                         "by auto-accept (test rider).")])
+        r.on_device({**p, "device": "99887766aa", "claim": "kai"}, post, lambda mid, t: None, accept)
+        self.assertEqual(len(accepted), 1)
+        self.assertIn("asks to be kai", self.posts[-1])
+
     def test_app_link_settles_the_request(self):
         """An admin's link from the app: the request post says who did it."""
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))

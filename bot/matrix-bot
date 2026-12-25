@@ -1251,7 +1251,17 @@ class Bot:
         room = self.rooms[0]
         with self.api_lock:
             self.requests.on_device(msg["device"], lambda text: self.mx.notice(room, text),
-                                    lambda mid, text: self.mx.edit(room, mid, text))
+                                    lambda mid, text: self.mx.edit(room, mid, text), self.accept_test_rider)
+
+    def accept_test_rider(self, name, device):
+        """Link a device that asked for a test rider's name (app_people
+        TEST_RIDERS) without an admin: the rider is added, or has its flags
+        turned off, first. An error string, or None."""
+        trouble = self.add_rider(name)
+        if trouble:
+            return trouble
+        self.api.command("devices", {"device": device, "action": "link", "rider": name})
+        return None
 
     def on_admin(self, msg):
         """What an admin did from the app, said in the admin room; a link is
@@ -1306,9 +1316,14 @@ class Bot:
             self.mx.notice(room, what, reply_to=reply_to)
 
     def add_rider(self, name):
-        """A riders row for a new rider; an error string, or None."""
-        ok, out = run(["duckdb", "--init", "quack-init.sql", "-c",
-                       f"use dwp; insert into riders(rider) values ({sql_str(name)});"], cwd=DWP_DB_DIR)
+        """A riders row for a new rider; an error string, or None. A test
+        rider (app_people.is_test_rider) is kept off the hub, versus,
+        compare and together, and may already be there."""
+        sql = f"insert into riders(rider) values ({sql_str(name)});"
+        if app_people.is_test_rider(name):
+            sql = (f"insert into riders(rider, hub, versus, compare, together) values ({sql_str(name)}, false, false, false, false)"
+                   " on conflict (rider) do update set hub = false, versus = false, compare = false, together = false;")
+        ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", f"use dwp; {sql}"], cwd=DWP_DB_DIR)
         return None if ok else tail(out)
 
     def deny_request(self, room, ev):
