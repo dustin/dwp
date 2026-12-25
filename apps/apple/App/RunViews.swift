@@ -285,13 +285,6 @@ struct RunView: View {
             focused = true
         }
         .onTapGesture { focused = true }
-        #if DEBUG
-        .overlay(alignment: .bottom) {
-            // crown diagnosis in simulator/debug builds (#165): remove once the crown works
-            Text(String(format: "crown %.1f · %@", crown, focused ? "focused" : "NOT focused"))
-                .font(.system(size: 9)).foregroundStyle(focused ? .green : .red).allowsHitTesting(false)
-        }
-        #endif
     }
 
     private static func isHelp(_ s: Slot) -> Bool { if case .help = s { return true } else { return false } }
