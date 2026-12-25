@@ -181,7 +181,8 @@ def held(msg):
     items = msg.get("held") or []
     def line(h):
         n = h.get("devices")
-        reach = f" - would have gone out to {n} device{'s' if n != 1 else ''}" if isinstance(n, int) else ""
+        reach = (" - would have gone out to no one" if n == 0
+                 else f" - would have gone out to {n} device{'s' if n != 1 else ''}" if isinstance(n, int) else "")
         return f"{'🆘 ' if h.get('urgent') else ''}{h.get('title', '')}: {h.get('body', '')}{reach}"
     lines = [line(h) for h in items]
     count = f"{len(items)} notification{'s' if len(items) != 1 else ''}"

@@ -68,13 +68,14 @@ pushTick send t = do
 
 -- | Push is off (the kill switch): mark what's due handled and send
 -- nothing, so nothing piles up to go out later. The notices that would
--- have gone to someone, as they'd have read, and to how many devices.
+-- have gone out, as they'd have read, and to how many devices (0 too:
+-- what was eaten is all listed, so a missing post never needs explaining).
 holdTick :: (Store :> es, IOE :> es) => Timestamp -> Eff es [(Alert, Int)]
 holdTick t = do
   due <- pushDue t
   devices <- pushDevices
   for_ due \n -> markPushed n 0 t
-  pure [(alert n, k) | n <- due, not n.skip, let k = reach devices n, k > 0]
+  pure [(alert n, reach devices n) | n <- due, not n.skip]
 
 -- | How many devices a notice would go to.
 reach :: [PushDevice] -> Notice -> Int

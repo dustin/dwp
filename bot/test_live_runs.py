@@ -105,8 +105,8 @@ class HeldTest(unittest.TestCase):
         self.assertEqual(m["body"], "🔇 Held back (repeat or over the limit): 2 notifications not sent.\n"
                                     "• Walter: I'm OK: 09:01. - would have gone out to 12 devices\n"
                                     "• 🆘 Walter: Need help: 09:02. - would have gone out to 1 device")
-        off = live_runs.held({"held": [{"title": "Jeff started a run", "body": "Tap.", "why": "off", "devices": 3}]})
-        self.assertTrue(off["body"].startswith("🔇 Push is off: 1 notification not sent."))
+        off = live_runs.held({"held": [{"title": "Jeff started a run", "body": "Tap.", "why": "off", "devices": 0}]})
+        self.assertEqual(off["body"], "🔇 Push is off: 1 notification not sent.\n• Jeff started a run: Tap. - would have gone out to no one")
 
     def test_skips_test_runs(self):
         with tempfile.TemporaryDirectory() as d:
