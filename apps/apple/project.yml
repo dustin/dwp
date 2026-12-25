@@ -47,7 +47,6 @@ schemes:
 # under Debug → Simulate Location (and the scheme's default location).
 fileGroups:
   - examples
-  - replay.gpx
 packages:
   DwpFeed:
     path: DwpFeed
