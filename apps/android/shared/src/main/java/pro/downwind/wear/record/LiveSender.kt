@@ -123,17 +123,17 @@ object LiveSender {
         }
     }
 
-    /**
-     * Send a quick message from the run now, and with every batch until the
-     * server has it (#202). Turns Live on: followers can't read a message
-     * from a run they can't see. false: no run recording.
-     */
     /** Need help again this soon after the last one is the same call. */
     private const val HELP_AGAIN_AFTER_S = 120.0
 
     /** When this run last sent Need help (epoch s). */
     private var lastHelp: Double? = null
 
+    /**
+     * Send a quick message from the run now, and with every batch until the
+     * server has it (#202). Turns Live on: followers can't read a message
+     * from a run they can't see. false: no run recording.
+     */
     fun say(q: QuickMessage): Boolean {
         val h = Recorder.ui.value.header ?: return false
         if (!h.live) Recorder.setLive(true)
@@ -144,8 +144,8 @@ object LiveSender {
         // One call for help, however many times it's asked: a second spin or
         // hold must not alert everyone again (2026-12-25: a loop sent Need help
         // over and over). Any other message ends the call.
-        val h = lastHelp
-        if (q.urgent && h != null && t - h < HELP_AGAIN_AFTER_S) return true
+        val prior = lastHelp
+        if (q.urgent && prior != null && t - prior < HELP_AGAIN_AFTER_S) return true
         lastHelp = if (q.urgent) t else null
         val m = LiveMessage(UUID.randomUUID().toString(), t, text, q.urgent)
         state.update { it.copy(pending = it.pending + m, refused = null) } // a message is worth another try
