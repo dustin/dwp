@@ -3,8 +3,9 @@ import Foundation
 
 /// What this phone computed of its runs, sent so the database can set it
 /// beside what the import computed (dwp #195, POST /app/run-checks): once
-/// per upload, rules version and build, kept until dwp-api acks it. Nothing
-/// on screen waits on it. Mirrors RunChecks.kt.
+/// per upload, rules version and build, kept until dwp-api acks it: not
+/// while this phone isn't linked, nor before the upload reaches it (dwp
+/// #200). Nothing on screen waits on it. Mirrors RunChecks.kt.
 @MainActor
 final class RunChecks {
     static let shared = RunChecks()
@@ -56,8 +57,9 @@ final class RunChecks {
     func add(upload: String, rules: Int, stats: ImportStats.Stats) {
         guard rules >= 1, !sent.contains(key(upload, rules)),
               let json = try? JSONEncoder().encode(RunCheckStats(stats)) else { return }
-        pending = pending.filter { $0.upload != upload }
-            + [Check(upload: upload, rules: rules, app: build, stats: .init(json))]
+        // the newest kept: one whose upload never arrives goes in time
+        pending = Array((pending.filter { $0.upload != upload }
+            + [Check(upload: upload, rules: rules, app: build, stats: .init(json))]).suffix(Self.keep))
         Task { await flush() }
     }
 
@@ -65,13 +67,15 @@ final class RunChecks {
     func kick() { Task { await flush() } }
 
     private struct Body: Encodable { var key: String; var checks: [Check] }
+    private struct Reply: Decodable { var acked: [String] }
 
     private func flush() async {
         guard !sending else { return }
         sending = true
         defer { sending = false }
-        let batch = Array(pending.prefix(50))
-        // not linked yet: kept, and sent with the next run's check
+        // the newest, so ones still waiting for their upload don't hold up the rest
+        let batch = Array(pending.suffix(50))
+        // no key yet: kept, and sent with the next run's check
         guard !batch.isEmpty, let id = Identity.load(),
               let body = try? JSONEncoder().encode(Body(key: id.publicKey, checks: batch)),
               let sig = try? id.key.signature(for: body) else { return }
@@ -82,12 +86,21 @@ final class RunChecks {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
         req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
-        guard let (_, resp) = try? await URLSession.shared.data(for: req),
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
               let status = (resp as? HTTPURLResponse)?.statusCode else { return }  // no answer: kept
-        // 200 kept; 400 refused, which it would be however often it's sent
-        guard status == 200 || status == 400 else { return }
-        sent += batch.map { key($0.upload, $0.rules) }
-        pending = pending.filter { !batch.contains($0) }
+        // 200: the uploads it acked (the rest wait: not linked, or the upload
+        // not there yet); 400 refused, which it would be however often it's sent
+        let done: [Check]
+        switch status {
+        case 200:
+            guard let reply = try? JSONDecoder().decode(Reply.self, from: data) else { return }
+            let acked = Set(reply.acked.map { $0.lowercased() })
+            done = batch.filter { acked.contains($0.upload.lowercased()) }
+        case 400: done = batch
+        default: return
+        }
+        sent += done.map { key($0.upload, $0.rules) }
+        pending = pending.filter { !done.contains($0) }
     }
 }
 

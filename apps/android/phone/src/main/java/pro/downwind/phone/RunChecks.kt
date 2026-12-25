@@ -21,8 +21,9 @@ import pro.downwind.wear.record.Net
 /**
  * What this phone computed of its runs, sent so the database can set it
  * beside what the import computed (dwp #195, POST /app/run-checks): once
- * per upload, rules version and build, kept until dwp-api acks it. Nothing
- * on screen waits on it. As apps/apple/Phone/RunChecks.swift.
+ * per upload, rules version and build, kept until dwp-api acks it: not
+ * while this phone isn't linked, nor before the upload reaches it (dwp
+ * #200). Nothing on screen waits on it. As apps/apple/Phone/RunChecks.swift.
  */
 object RunChecks {
     private const val TIMEOUT = 10_000
@@ -47,10 +48,11 @@ object RunChecks {
         if (rules < 1 || !::ctx.isInitialized) return
         val k = key(upload, rules)
         if (k in sent()) return
-        val q = pending().filterNot { it["upload"]?.jsonPrimitive?.content == upload } + JsonObject(mapOf(
+        // the newest kept: one whose upload never arrives goes in time
+        val q = (pending().filterNot { it["upload"]?.jsonPrimitive?.content == upload } + JsonObject(mapOf(
             "upload" to JsonPrimitive(upload), "rules" to JsonPrimitive(rules),
             "app" to JsonPrimitive(build), "stats" to stats,
-        ))
+        ))).takeLast(KEEP)
         prefs.edit().putString("pending", JsonArray(q).toString()).apply()
         scope.launch { flush() }
     }
@@ -74,14 +76,22 @@ object RunChecks {
     private suspend fun flush() {
         if (!sending.tryLock()) return
         try {
-            val batch = pending().take(50).takeIf { it.isNotEmpty() } ?: return
-            // not linked yet: kept, and sent with the next run's check
+            // the newest, so ones still waiting for their upload don't hold up the rest
+            val batch = pending().takeLast(50).takeIf { it.isNotEmpty() } ?: return
+            // no key yet: kept, and sent with the next run's check
             val signer = Runs.get(ctx).signer() ?: return
             val body = JsonObject(mapOf("key" to JsonPrimitive(signer.publicKey), "checks" to JsonArray(batch)))
                 .toString().toByteArray()
             val reply = Net.post(AppApi.app("run-checks"), body, signer.sign(body), TIMEOUT)
             when (reply?.status) {
-                200 -> acked(batch)
+                // the uploads it acked; the rest wait (not linked, or the upload not there yet)
+                200 -> {
+                    val ids = runCatching {
+                        runJson.parseToJsonElement(reply!!.body).jsonObject["acked"]!!.jsonArray
+                            .map { it.jsonPrimitive.content.lowercase() }.toSet()
+                    }.getOrNull() ?: return
+                    acked(batch.filter { it["upload"]!!.jsonPrimitive.content.lowercase() in ids })
+                }
                 // refused: it won't be taken however often it's sent
                 400 -> acked(batch)
                 else -> Unit // no answer: kept for the next try

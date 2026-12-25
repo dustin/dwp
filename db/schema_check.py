@@ -19,6 +19,7 @@ REQUIRED = [
     ("migrate-live-messages-stored.sql", "live_messages", "stored"),
     ("migrate-live-hints.sql", "live_hints", None),
     ("migrate-live-hints.sql", "live_hint_receipts", None),
+    ("migrate-live-sessions-stopped.sql", "live_sessions", "stopped"),
 ]
 
 

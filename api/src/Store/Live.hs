@@ -25,7 +25,7 @@ import qualified Data.ByteString.Lazy  as LBS
 import           Data.Foldable         (for_)
 import           Data.Int              (Int64)
 import qualified Data.Map.Strict       as M
-import           Data.Maybe            (fromMaybe)
+import           Data.Maybe            (fromMaybe, isJust)
 import qualified Data.Set              as S
 import           Data.Text             (Text)
 import qualified Data.Text.Encoding    as TE
@@ -53,6 +53,8 @@ loadFeed c now = do
   pure emptyFeed
     { sessions = M.fromList [(s.id, s) | s <- sessions]
     , quiet = S.fromList [s.id | s <- sessions, Nothing <- [s.ended], Just l <- [s.last], elapsed l now >= active]
+      -- ended by an admin: still refused after a restart (dwp #199)
+    , stopped = S.fromList [col "id" r | r <- rows, isJust (col "stopped" r :: Maybe Timestamp)]
     , bans = M.fromList [(col "who" r, col "ends" r) | r <- bans]
     }
   where
@@ -130,13 +132,15 @@ writeSession :: Conn -> Session -> Pending -> IO ()
 writeSession c s p = do
   execute c
     ("INSERT OR REPLACE INTO live_sessions(id, device, rider, spot, started, last, ended, went, replay_of, replay_started,\
-    \ foil, board, dest, dest_lat, dest_lon, dest_seq, dest_at, escort, escort_label, escort_for, downwind, emoji, changed)\
-    \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
+    \ foil, board, dest, dest_lat, dest_lon, dest_seq, dest_at, escort, escort_label, escort_for, downwind, emoji, changed, stopped)\
+    \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " <> serverNow <> ",\
+    \ coalesce((SELECT stopped FROM live_sessions WHERE id = ?), " <> stopAt <> "))")
     [ toField s.id, toField s.device, toField s.rider, toField s.spot, toField s.started, toField s.last, toField s.ended
     , toField s.went, toField ((.of_) <$> s.replay), toField ((.started) <$> s.replay), toField s.foil, toField s.board
     , toField (s.destination >>= (.name)), toField (latOf <$> s.destination), toField (lonOf <$> s.destination)
     , toField s.destSeq, toField s.destAt, toField ((.icon) <$> s.escort), toField (s.escort >>= (.label))
-    , toField (TE.decodeUtf8 . LBS.toStrict . A.encode . (.for) <$> s.escort), toField s.downwind, toField s.emoji ]
+    , toField (TE.decodeUtf8 . LBS.toStrict . A.encode . (.for) <$> s.escort), toField s.downwind, toField s.emoji
+    , toField s.id ]
   for_ (M.elems p.newPoints) \pt -> execute c
     ("INSERT OR IGNORE INTO live_points(session, t, lat, lon, spd, hr, got) VALUES (?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
     [toField s.id, toField pt.t, toField (unLat pt.lat), toField (unLon pt.lon), toField (unSpeed <$> pt.spd), toField pt.hr]
@@ -156,6 +160,8 @@ writeSession c s p = do
     ("INSERT OR IGNORE INTO live_hint_receipts(session, hint, state, said_at, stored) VALUES (?, ?, ?, ?, " <> serverNow <> ")")
     [toField s.id, toField hint, toField st, toField at]
   where
+    -- the row is replaced whole, so a stop logged before stays (dwp #199)
+    stopAt = if p.stopping then serverNow else "NULL"
     encoded :: A.ToJSON a => a -> Text
     encoded = TE.decodeUtf8 . LBS.toStrict . A.encode
     latOf d = unLat d.lat

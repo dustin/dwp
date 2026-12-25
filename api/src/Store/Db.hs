@@ -14,6 +14,7 @@ module Store.Db
   , transaction
   , writing
   , reading
+  , alongside
   , Row
   , rowPairs
   , query
@@ -52,8 +53,9 @@ import           Database.SQLite3        (Database, SQLData (..), Statement)
 import qualified Database.SQLite3        as S
 
 -- | The connection, behind a lock: SQLite takes one writer at a time, and
--- one connection keeps the reads in step with the writes.
-newtype Db = Db (MVar Database)
+-- one connection keeps the reads in step with the writes. The file's path
+-- is kept for the long reads that open their own ('alongside').
+data Db = Db (MVar Database) Text
 
 -- | Inside 'transaction' or 'reading': the connection, held.
 newtype Conn = Conn Database
@@ -71,10 +73,10 @@ openDb :: Text -> IO Db
 openDb path = do
   d <- S.open path
   mapM_ (S.exec d) ["PRAGMA journal_mode = WAL", "PRAGMA synchronous = FULL", "PRAGMA busy_timeout = 10000"]
-  Db <$> newMVar d
+  Db <$> newMVar d <*> pure path
 
 closeDb :: Db -> IO ()
-closeDb (Db v) = withMVar v S.close
+closeDb (Db v _) = withMVar v S.close
 
 -- | A write that may be refused: BEGIN IMMEDIATE, then COMMIT on Right,
 -- ROLLBACK on Left or on an exception.
@@ -90,7 +92,7 @@ writing db = inTransaction db (const True)
 -- disk, an I/O error) would otherwise leave one, and every BEGIN after it
 -- would fail for good.
 inTransaction :: Db -> (a -> Bool) -> (Conn -> IO a) -> IO a
-inTransaction (Db v) commit act = withMVar v \d -> mask \restore -> do
+inTransaction (Db v _) commit act = withMVar v \d -> mask \restore -> do
   S.exec d "BEGIN IMMEDIATE"
   r <- restore (act (Conn d)) `onException` rollback d
   finish d (commit r)
@@ -111,7 +113,18 @@ rollback d = mask_ (void (try @SomeException (S.exec d "ROLLBACK")))
 
 -- | Reads, with nothing to commit.
 reading :: Db -> (Conn -> IO a) -> IO a
-reading (Db v) act = withMVar v (act . Conn)
+reading (Db v _) act = withMVar v (act . Conn)
+
+-- | A long read on a connection of its own, so nothing waits on it: in WAL
+-- mode it reads the file as it stood when it began, beside the writer
+-- (dwp #198). A database in memory has no file to open again, so there it
+-- takes the shared connection.
+alongside :: Db -> (Conn -> IO a) -> IO a
+alongside db@(Db _ path) act
+  | path == ":memory:" = reading db act
+  | otherwise = bracket (S.open path) S.close \d -> do
+      S.exec d "PRAGMA busy_timeout = 10000"
+      act (Conn d)
 
 -- | A result row, by column name.
 newtype Row = Row (Map Text SQLData)

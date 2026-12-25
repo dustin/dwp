@@ -6,22 +6,26 @@ module Store.Snapshot
   ( snapshot
   ) where
 
-import           Control.Exception (bracket_)
-import           Control.Monad     (when)
-import           Data.ByteString   (ByteString)
-import qualified Data.ByteString   as BS
-import qualified Data.Text         as T
-import           Database.SQLite3  (SQLData (..))
+import           Control.Exception    (onException)
+import qualified Data.ByteString.Lazy as LBS
+import qualified Data.Text            as T
+import           Database.SQLite3     (SQLData (..))
 import           Store.Db
-import           System.Directory  (doesFileExist, getTemporaryDirectory, removeFile)
+import           System.Directory     (getTemporaryDirectory, removeFile)
+import           System.IO            (hClose, openBinaryTempFile)
 
 -- | The log as one consistent SQLite file (VACUUM INTO, outside any
--- transaction). The caller holds the connection, so one runs at a time.
-snapshot :: Conn -> IO ByteString
-snapshot c = do
-  path <- (<> "/dwp-api-snapshot.sqlite") <$> getTemporaryDirectory
-  bracket_ (clear path) (clear path) do
-    execute c "VACUUM INTO ?" [SQLText (T.pack path)]
-    BS.readFile path
-  where
-    clear p = doesFileExist p >>= \e -> when e (removeFile p)
+-- transaction), made on a connection of its own so live batches and app
+-- calls go on meanwhile, and read lazily so it's sent as it's read, never
+-- held whole (dwp #198). The file is gone from the directory before the
+-- first byte goes; the open handle keeps it readable until the end.
+snapshot :: Db -> IO LBS.ByteString
+snapshot db = do
+  dir <- getTemporaryDirectory
+  -- VACUUM INTO takes an empty file, and a name of its own lets two run at once
+  (path, h) <- openBinaryTempFile dir "dwp-api-snapshot.sqlite"
+  hClose h
+  (`onException` removeFile path) do
+    alongside db \c -> execute c "VACUUM INTO ?" [SQLText (T.pack path)]
+    bytes <- LBS.readFile path
+    bytes <$ removeFile path

@@ -7,6 +7,7 @@
 #   DWP_API             dwp-api's /backend listener (tailnet)
 #   DWP_API_TOKEN_FILE  its bearer token
 #   DWP_API_BACKUP      rclone destination, e.g. s3:backup.west.spy.net/dwp-api
+#   DWP_API_BACKUP_DAYS how many days of daily copies to keep (default 90)
 #
 # The database's sync is not a backup (2026-12-24): this keeps the log
 # itself, everything dwp-api needs to carry on. While home is down nothing
@@ -27,4 +28,6 @@ fi
 dest=${DWP_API_BACKUP%/}
 rclone copyto "$tmp/events.sqlite" "$dest/events.sqlite"
 rclone copyto "$tmp/events.sqlite" "$dest/daily/$(TZ=Pacific/Honolulu date +%F).sqlite"
+# Daily copies past the window go, so the bucket doesn't grow forever (dwp #198).
+rclone delete --min-age "${DWP_API_BACKUP_DAYS:-90}d" "$dest/daily"
 echo "api-backup: $(wc -c < "$tmp/events.sqlite") bytes to $dest"

@@ -122,6 +122,16 @@ spec = do
     runIn w (loadFeed t) >>= \f -> M.keys f.bans `shouldBe` []
     (statusCode . simpleStatus <$> live w secretA "s2-00000000" [-10] []) `shouldReturn` 200
 
+  it "keeps refusing a session an admin ended, through a restart (dwp #199)" do
+    w <- newWorld
+    _ <- live w secretA "s1-00000000" [-30] []
+    observeOnce w
+    r <- rawPost w [("Authorization", "Bearer sekrit")] "/backend/live/end" (encode (object ["who" .= who]))
+    (statusCode (simpleStatus r), at ["ended"] (jsonBody r)) `shouldBe` (200, Just (toList [String "s1-00000000"]))
+    observeOnce w
+    t <- clockNow w
+    runIn w (loadFeed t) >>= \f -> f.stopped `shouldBe` S.fromList ["s1-00000000"]
+
   it "forgets what's older than it keeps, in the feed and the log" do
     w <- newWorld
     _ <- live w secretA "s1-00000000" [-30] []

@@ -782,7 +782,8 @@ CREATE TABLE live_sessions(
   escort_for VARCHAR,      -- JSON: the riders it escorts
   downwind BIGINT,
   changed DOUBLE,          -- dwp-api's last write of it; the sync pages by it
-  emoji VARCHAR            -- the rider's map emoji, as the app sent it
+  emoji VARCHAR,           -- the rider's map emoji, as the app sent it
+  stopped DOUBLE           -- when an admin ended it (bot !end, !ban): more from it was refused (dwp #199)
 );
 CREATE TABLE live_points(
   session VARCHAR,

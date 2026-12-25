@@ -175,6 +175,7 @@ data Pending = Pending
   , newHints    :: Map Text (Hint, Timestamp) -- ^ an escort's hints, and when they came (dwp #209)
   , newReceipts :: Map (Text, Text) Timestamp -- ^ (hint, got or acked): when this rider's device said so
   , rowChanged  :: Bool
+  , stopping    :: Bool -- ^ an admin ended it ('endRider'): the log keeps that, so a restart still refuses it (dwp #199)
   }
   deriving stock (Eq, Show)
 
@@ -186,10 +187,11 @@ instance Semigroup Pending where
     , newHints = M.union a.newHints b.newHints
     , newReceipts = M.union a.newReceipts b.newReceipts
     , rowChanged = a.rowChanged || b.rowChanged
+    , stopping = a.stopping || b.stopping
     }
 
 instance Monoid Pending where
-  mempty = Pending M.empty M.empty M.empty M.empty False
+  mempty = Pending M.empty M.empty M.empty M.empty False False
 
 data Feed = Feed
   { seq      :: Int -- ^ counts batches applied: what a stream has seen
@@ -197,7 +199,7 @@ data Feed = Feed
   , riders   :: Map Device Rider -- ^ linked devices, from the devices table
   , pending  :: Map Text Pending
   , quiet    :: Set Text -- ^ told went quiet; cleared when they speak again
-  , stopped  :: Set Text -- ^ sessions an admin ended: anything more from them is refused (not logged)
+  , stopped  :: Set Text -- ^ sessions an admin ended: anything more from them is refused (logged: live_sessions.stopped)
   , bans     :: Map Rider Timestamp -- ^ riders (or guests) whose live sharing is off until a time
   }
 
@@ -338,6 +340,7 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
             ([((a, "acked"), now) | a <- b.acks, not (M.member a base.acked)]
               <> [((a, "got"), now) | a <- b.got <> b.acks, not (M.member a base.taken)])
         , rowChanged = True
+        , stopping = False
         }
       feed' =
         feed
@@ -389,7 +392,7 @@ endAll now sids feed =
   ( [Edge Ended s.id (isJust s.escort) | s <- open]
   , feed
       { sessions = foldr (\s -> M.insert s.id (endedAt now s)) feed.sessions open
-      , pending = foldr (\s -> M.insertWith (<>) s.id (Pending M.empty M.empty M.empty M.empty True)) feed.pending open
+      , pending = foldr (\s -> M.insertWith (<>) s.id (Pending M.empty M.empty M.empty M.empty True False)) feed.pending open
       } )
   where
     open = [s | sid <- sids, Just s <- [M.lookup sid feed.sessions], isNothing s.ended]
@@ -410,7 +413,12 @@ endedAt now s =
 -- so the app stops sending. The app keeps recording: a run is never lost.
 -- The sessions ended.
 endRider :: Maybe Bool -> Rider -> Timestamp -> Feed -> ([Text], [Edge], Feed)
-endRider onlyEscorts who now feed = (sids, es, f {stopped = S.union f.stopped (S.fromList sids)})
+endRider onlyEscorts who now feed =
+  ( sids
+  , es
+  , f { stopped = S.union f.stopped (S.fromList sids)
+      , pending = foldr (\sid -> M.insertWith (<>) sid (Pending M.empty M.empty M.empty M.empty False True)) f.pending sids
+      } )
   where
     sids = [s.id | s <- M.elems feed.sessions, s.rider == who, isNothing s.ended, maybe True (== isJust s.escort) onlyEscorts]
     (es, f) = endAll now sids feed

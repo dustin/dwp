@@ -526,7 +526,7 @@ snapshotGet = do
   bytes <- lift snapshot
   status status200
   setHeader "Content-Type" "application/vnd.sqlite3"
-  raw (LBS.fromStrict bytes)
+  raw bytes
 
 gpxGet :: Api es => Action es ()
 gpxGet = do

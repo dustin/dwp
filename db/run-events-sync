@@ -181,7 +181,7 @@ TABLES = [
       c("foil", "VARCHAR"), c("board", "VARCHAR"), c("dest", "VARCHAR"), c("dest_lat", "DOUBLE"),
       c("dest_lon", "DOUBLE"), c("dest_seq", "BIGINT"), c("dest_at", "DOUBLE"), c("escort", "VARCHAR"),
       c("escort_label", "VARCHAR"), c("escort_for", "VARCHAR"), c("downwind", "BIGINT"),
-      c("changed", "DOUBLE", "changed_at"), c("emoji", "VARCHAR")],
+      c("changed", "DOUBLE", "changed_at"), c("emoji", "VARCHAR"), c("stopped", "DOUBLE")],
      ["changed", "id"]),
     ("live_points", "live_points",
      [c("session", "VARCHAR"), c("t", "DOUBLE"), c("lat", "DOUBLE"), c("lon", "DOUBLE"), c("spd", "DOUBLE"),

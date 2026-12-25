@@ -77,6 +77,7 @@ import           API.Units       (Timestamp)
 import           API.Uploads     (GearReq, UploadReq, UploadRow)
 import           Data.Aeson      (ToJSON (..), Value, object, (.=))
 import           Data.ByteString (ByteString)
+import qualified Data.ByteString.Lazy as LBS
 import           Data.Int        (Int64)
 import           Data.Map.Strict (Map)
 import           Data.Text       (Text)
@@ -135,7 +136,7 @@ data Store :: Effect where
   -- | Records from the conditions services, (kind, stamp, body): how many were new.
   AddRecords :: [(Text, Text, Value)] -> UTCTime -> Store m Int
   -- | The whole log as one SQLite file, for its backup ("Store.Snapshot").
-  Snapshot :: Store m ByteString
+  Snapshot :: Store m LBS.ByteString
   -- | Devices heard from or changed since a time (everyone for Nothing).
   ListPeople :: Maybe UTCTime -> UTCTime -> Store m [DeviceRow]
   UploadGpx :: Text -> Store m (Maybe ByteString)

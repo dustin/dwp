@@ -70,7 +70,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
       <*> pure limit
   DumpTable name after limit -> writing db \c -> Dump.dumpTable c name after limit
   AddRecords rs now -> writing db \c -> Records.addRecords c rs (timestamp now)
-  Snapshot -> reading db Snap.snapshot
+  Snapshot -> Snap.snapshot db
   ListPeople since now -> writing db \c -> do
     Events.expire c now
     Events.devices c (hstIso <$> since)
