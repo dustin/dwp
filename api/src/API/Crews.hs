@@ -35,7 +35,7 @@ module API.Crews
     -- * Admins' changes to crews
   , CrewChange (..)
   , CrewRoster (..)
-  , rosters
+  , rostersOf
   , crewName
   , nameTaken
   , joined
@@ -268,8 +268,8 @@ instance ToJSON CrewRoster where
 
 -- | Every crew with its roster, by name. A crew with nobody in it is listed
 -- too: an admin has to see it to fill it.
-rosters :: [CrewRow] -> [MemberRow] -> [CrewRoster]
-rosters crews members =
+rostersOf :: [CrewRow] -> [MemberRow] -> [CrewRoster]
+rostersOf crews members =
   [ CrewRoster {crew = c.crew, name = c.name, riders = Set.toList (M.findWithDefault Set.empty c.crew byCrew)}
   | c <- crews ]
   where

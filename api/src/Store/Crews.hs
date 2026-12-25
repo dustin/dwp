@@ -16,7 +16,7 @@ module Store.Crews
 import           API.Check       (Check, refuse)
 import           API.Crews       (CrewChange (..), CrewId (..), CrewRoster, CrewRow (..),
                                   CrewSet (..), CrewView (..), Flags (..), MemberRow (..),
-                                  crewViews, joined, nameTaken, rosters)
+                                  crewViews, joined, nameTaken, rostersOf)
 import           API.Types       (Device (..), Notify (..), Rider (..))
 import           Data.Either     (rights)
 import           Data.List       (find)
@@ -130,7 +130,7 @@ asNotify = \case
 
 -- | Every real crew with who is in it, for the admin controls.
 crewRosters :: Conn -> IO [CrewRoster]
-crewRosters c = rosters <$> crewRows c <*> memberRows c
+crewRosters c = rostersOf <$> crewRows c <*> memberRows c
 
 -- | Do one admin change to a crew: the crew as it now stands (as it stood,
 -- for a delete), or why not. A rider added who is already in the crew keeps

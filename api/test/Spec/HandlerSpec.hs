@@ -832,7 +832,7 @@ spec = do
       r <- change w [("op", "crew-new"), ("name", "  Kihei dawn  ")]
       code r `shouldBe` 200
       at ["crews", "0", "name"] (jsonBody r) `shouldBe` Just (String "Kihei dawn")
-      at ["crews", "0", "riders"] (jsonBody r) `shouldBe` Just (toJSONList ([] :: [Text]))
+      at ["crews", "0", "riders"] (jsonBody r) `shouldBe` Just (Array mempty)
       let cid = fromMaybe (error "no crew id") (at ["crews", "0", "id"] (jsonBody r))
       code <$> change w [("op", "crew-new"), ("name", "kihei DAWN")] `shouldReturn` 400 -- taken, whatever its case
       code <$> change w [("op", "crew-new"), ("name", "   ")] `shouldReturn` 400
