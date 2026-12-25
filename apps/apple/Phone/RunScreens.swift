@@ -108,6 +108,9 @@ struct PhoneRunView: View {
     @ObservedObject private var screens = RunScreenStore.shared
     @State private var outNow = false
     @State private var messaging = false
+    #if DEBUG
+    @State private var faking = false
+    #endif
     @State private var page = 0
     /// The page on screen when the route guidance took over, to go back to.
     @State private var beforeGuide: Int?
@@ -199,6 +202,18 @@ struct PhoneRunView: View {
                     HoldToStop { Task { await recorder.stop() } }
                 }
                 .buttonStyle(.plain)
+                #if DEBUG
+                // Debug builds only: a made-up escort's messages and places, to try them on a simulated run (FakeEscort).
+                Button("🛠 Fake escort") { faking = true }
+                    .font(.subheadline)
+                    .confirmationDialog("Fake escort", isPresented: $faking, titleVisibility: .visible) {
+                        ForEach(FakeEscort.Pick.allCases) { p in
+                            Button(p.words) { nearby.fakeAdd(p) }
+                        }
+                    } message: {
+                        Text("Placed from where you are and the way you're going. Nothing is sent.")
+                    }
+                #endif
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)

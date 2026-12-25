@@ -20,6 +20,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.EscortRow
+import pro.downwind.wear.feed.FakeEscort
 import pro.downwind.wear.feed.HintNow
 import pro.downwind.wear.feed.PlaceGuide
 import pro.downwind.wear.feed.HintTracker
@@ -83,6 +84,7 @@ object Nearby {
     fun begin() {
         running = true
         hints = HintTracker()
+        fake = FakeEscort()
         state.value = State()
         ticking?.cancel()
         ticking = scope.launch {
@@ -170,6 +172,7 @@ object Nearby {
         if (!running) return
         val now = System.currentTimeMillis() / 1000.0
         val f = Recorder.ui.value.lastFix?.takeIf { now - it.t < 30 }
+        takeFake(now)
         hints.due(now, f?.lat, f?.lon, f?.acc)?.let { n ->
             state.update { it.copy(hints = it.hints + 1) }
             hinted?.invoke(n)
@@ -177,6 +180,25 @@ object Nearby {
         val p = hints.guide(now, f?.lat, f?.lon, Recorder.course(now), f?.acc)
         if (p != state.value.place) state.update { it.copy(place = p) }
         hints.say?.let { placed?.invoke(it) }
+    }
+
+    /** Debug builds' Fake escort ([FakeEscort]): hints put straight into the tracker, never sent anywhere. */
+    @Volatile private var fake = FakeEscort()
+
+    /** Add a fake escort's hint, placed from where the run is now and the way it's going (the run screen shows it in debug builds only). */
+    fun fakeAdd(p: FakeEscort.Pick) {
+        if (!running) return
+        val f = Recorder.ui.value.lastFix ?: return
+        val now = System.currentTimeMillis() / 1000.0
+        fake.add(p, now, f.lat, f.lon, Recorder.course(now) ?: f.crs ?: up(now))
+        scope.launch { tick() }
+    }
+
+    private fun takeFake(now: Double) {
+        val me = me() ?: "rider"
+        val e = fake.escort(now, me) ?: return
+        if (hints.take(listOf(e), me, listOf(FakeEscort.NAME), now) != null) state.update { it.copy(hints = it.hints + 1) }
+        hints.told(fake.ids) // nothing about them goes to dwp-api
     }
 
     /** Acknowledged messages the escort hasn't been told of yet (LiveSender sends them). */

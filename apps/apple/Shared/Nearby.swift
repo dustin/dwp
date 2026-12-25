@@ -58,6 +58,9 @@ final class Nearby: NSObject, ObservableObject {
         running = true
         hints = HintTracker()
         place = nil
+        #if DEBUG
+        fake = FakeEscort()
+        #endif
         ticking?.cancel()
         ticking = Task { [weak self] in
             while !Task.isCancelled {
@@ -159,6 +162,9 @@ final class Nearby: NSObject, ObservableObject {
         guard running else { return }
         let now = Date()
         let f = Recorder.shared.lastFix.flatMap { now.timeIntervalSince1970 - $0.t < 30 ? $0 : nil }
+        #if DEBUG
+        takeFake(now.timeIntervalSince1970)
+        #endif
         if let n = hints.due(t: now.timeIntervalSince1970, lat: f?.lat, lon: f?.lon, accuracy: f?.acc) {
             hinted?(n)
             objectWillChange.send()
@@ -170,6 +176,29 @@ final class Nearby: NSObject, ObservableObject {
         }
         if let s = hints.say { placed?(s) }
     }
+
+    #if DEBUG
+    /// Debug builds' Fake escort (FakeEscort): hints put straight into the tracker, never sent anywhere.
+    private(set) var fake = FakeEscort()
+
+    /// Add a fake escort's hint, placed from where the run is now and the way it's going.
+    func fakeAdd(_ p: FakeEscort.Pick) {
+        guard running, let f = Recorder.shared.lastFix else { return }
+        let now = Date().timeIntervalSince1970
+        fake.add(p, t: now, lat: f.lat, lon: f.lon, course: Recorder.shared.course ?? f.crs ?? heading)
+        tick()
+    }
+
+    private func takeFake(_ now: Double) {
+        let me = WhosOut.me ?? "rider"
+        guard let e = fake.escort(t: now, me: me) else { return }
+        hints.take([e], me: me, trusted: [FakeEscort.name], now: now)
+        for a in hints.arrived {
+            Recorder.shared.pinMessage("\(a.hint.symbol) \(a.from): \(a.hint.title)", at: now)
+        }
+        hints.told(fake.ids)  // nothing about them goes to dwp-api
+    }
+    #endif
 
     /// Acknowledged messages the escort hasn't been told of yet (LiveSender sends them).
     var acks: [String] { hints.acks }

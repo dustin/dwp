@@ -85,6 +85,7 @@ import pro.downwind.wear.feed.Geo
 import pro.downwind.wear.feed.Guidance
 import pro.downwind.wear.feed.HintNow
 import pro.downwind.wear.feed.PlaceGuide
+import pro.downwind.wear.feed.FakeEscort
 import pro.downwind.wear.feed.GuideScreen
 import pro.downwind.wear.feed.Radar
 import pro.downwind.wear.feed.RouteNow
@@ -493,6 +494,19 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
             Row(Modifier.align(Alignment.CenterHorizontally), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 repeat(pager.pageCount) { i ->
                     Box(Modifier.size(7.dp).background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.35f), CircleShape))
+                }
+            }
+        }
+        // Debug builds only: a made-up escort's messages and places, to try them on a simulated run (FakeEscort).
+        val ctx = LocalContext.current
+        if (ctx.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            var faking by remember { mutableStateOf(false) }
+            Box(Modifier.fillMaxWidth()) {
+                TextButton(onClick = { faking = true }, modifier = Modifier.fillMaxWidth()) { Text("🛠 Fake escort", fontSize = 15.sp) }
+                androidx.compose.material3.DropdownMenu(expanded = faking, onDismissRequest = { faking = false }) {
+                    FakeEscort.Pick.entries.forEach { p ->
+                        androidx.compose.material3.DropdownMenuItem(text = { Text(p.words) }, onClick = { Nearby.fakeAdd(p); faking = false })
+                    }
                 }
             }
         }
