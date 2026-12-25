@@ -218,7 +218,8 @@ def _ts(v):
 
 def _stat_names(runs):
     skip = {"dwid", "rider", "activity", "downwind", "why", "trims", "dropped", "synth",
-            "start_beach", "end_beach", "gpx", "points"}
+            "start_beach", "end_beach", "gpx", "points",
+            "paused_sec"}  # the recorder's, not run-stats.sql's
     return [c for c in runs[0] if c not in skip]
 
 

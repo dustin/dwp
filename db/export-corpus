@@ -38,6 +38,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -118,7 +119,10 @@ def points(ids, out):
     """Write the runs' stored trackpoints (dws, untrimmed) to
     <out>/points/<dwid>.csv.gz. The doubles come back from duckdb's JSON
     exactly, and repr() writes them back exactly."""
-    rows = duckdb(f"select dwid::varchar as dwid, {', '.join(POINT_COLS)} from dws "
+    # tsi as epoch(ts): ts is what run-stats.sql and the trims go by, and
+    # some old Waterspeed runs' dws.tsi is a microsecond off it
+    cols = ", ".join("epoch(ts) as tsi" if c == "tsi" else c for c in POINT_COLS)
+    rows = duckdb(f"select dwid::varchar as dwid, {cols} from dws "
                   f"where dwid::varchar in ({', '.join(repr(i) for i in ids)}) order by dwid, tsi;",
                   json_out=True, what="trackpoints") or []
     by = {i: [] for i in ids}
@@ -143,6 +147,16 @@ def gpx(archive, source, rider, key, dest):
     with open(dest, "wb") as f:
         f.write(gzip.compress(p.stdout, mtime=0))
     return True
+
+
+def gpx_made_points(corpus, run, out):
+    """Whether the run's GPX, through gpx_filter.py, makes as many points,
+    from the same time on, as dws holds for it."""
+    made, stored = corpus.filtered(run, out), corpus.stored_points(run, out)
+    if not made or not stored or len(made) != len(stored):
+        return False
+    first = datetime.fromisoformat(made[0]["time_utc"]).timestamp()
+    return abs(first - stored[0]["tsi"]) < 1
 
 
 def main(argv=None):
@@ -178,6 +192,14 @@ def main(argv=None):
         sys.exit("export-corpus: no runs picked")
     for i in range(0, len(ids), 20):
         points(ids[i:i + 20], args.out)
+    # a GPX the stored trackpoints didn't come from (the run was imported
+    # again from another recording) would test the apps against the wrong track
+    import corpus
+    for r in kept:
+        if r["gpx"] and not gpx_made_points(corpus, r, args.out):
+            os.remove(os.path.join(args.out, "gpx", r["dwid"] + ".gpx.gz"))
+            r["gpx"] = False
+            print(f"export-corpus: {r['dwid']}'s GPX isn't what its trackpoints came from, left out", file=sys.stderr)
     trims = per_run_sql("run_trims", ["start_ts", "end_ts", "reason"], ids)
     dropped = per_run_sql("speed_exclusions", ["ts", "speed"], ids)
     synth = per_run_sql("synth_points", ["tsi", "lat", "lon", "distance"], ids)

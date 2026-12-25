@@ -1027,7 +1027,7 @@
    "duration_sec": 3803.0,
    "dwid": "72d22abc-9e1e-4c1b-8ddb-fdd954024f6b",
    "end_beach": "Maluaka",
-   "gpx": true,
+   "gpx": false,
    "longest_segment_distance": 15202.84,
    "longest_segment_end": 1798158630.0,
    "longest_segment_start": 1798156145.0,
