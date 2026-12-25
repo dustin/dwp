@@ -21,6 +21,7 @@ import           API.Time             (hst, hstDay, hstIso, isoUtc)
 import           API.Types            (Device (..), Notify (..), Rider (..))
 import           API.Units            (Timestamp, later, timestamp, utcTime)
 import           Control.Applicative  ((<|>))
+import           Control.Monad        (foldM)
 import           Data.Foldable        (for_)
 import           Data.Int             (Int64)
 import           Data.List            (sort)
@@ -29,13 +30,13 @@ import           Data.Maybe           (catMaybes, fromMaybe, isJust, isNothing,
                                        mapMaybe)
 import           Data.Text            (Text)
 import qualified Data.Text            as T
-import           Data.Time            (Day, addUTCTime, defaultTimeLocale,
-                                       localTimeToUTC, nominalDay, parseTimeM,
-                                       showGregorian)
+import           Data.Time            (Day, NominalDiffTime, addUTCTime,
+                                       defaultTimeLocale, localTimeToUTC,
+                                       nominalDay, parseTimeM, showGregorian)
 import           Data.Traversable     (for)
 import           Database.SQLite3     (SQLData)
 import           Live.Feed            (Eta (..), Message (..), Session (..),
-                                       active, etaOf, etaOver)
+                                       active, etaOf, etaOver, helpShown)
 import           Push.Notice
 import           Store.Crews          (memberRows)
 import           Store.Db
@@ -168,31 +169,76 @@ chainStart c s = go [s.id] s.started
         Nothing -> pure start
         Just r -> go (col "id" r : seen) (col "started" r)
 
--- | Each quick message once; replays send none.
+-- | Each quick message once; replays send none. Guards against a device
+-- that floods (2026-12-25: one test sent Need help 30 times in a second,
+-- and each alerted everyone):
+--
+-- * Need help while the rider's message before it (in any of their runs)
+--   is Need help too is the same call: never sent again. After any other
+--   message, a new Need help is a new call.
+-- * A rider's messages reach anyone at most 'saidCap' times in
+--   'saidWindow'; the rest are skipped. A call for help has its own, higher
+--   cap ('helpCap'), so a rider's chatter never holds one back.
 said :: Conn -> Timestamp -> IO [Notice]
 said c now = do
   rows <- query c
     "SELECT * FROM live_messages m WHERE NOT EXISTS (SELECT 1 FROM push_sent p\
-    \ WHERE p.session = m.session AND p.kind = 'message:' || m.id) ORDER BY received, t" []
-  concat <$> traverse each rows
+    \ WHERE p.session = m.session AND p.kind = 'message:' || m.id) ORDER BY received, t, id" []
+  reverse . snd <$> foldM each (M.empty, []) rows
   where
-    each r = sessionById c (col "session" r) >>= \case
-      Nothing -> pure []
+    -- passed: what this pass already lets through, per rider (messages, calls for help)
+    each (passed, out) r = sessionById c (col "session" r) >>= \case
+      Nothing -> pure (passed, out)
       Just s -> do
         after <- exists c
           "SELECT 1 FROM (SELECT urgent FROM live_messages WHERE session = ? AND (t < ? OR (t = ? AND id != ?))\
           \ ORDER BY t DESC LIMIT 1) WHERE urgent"
           [toField s.id, toField m.t, toField m.t, toField m.id]
-        s' <- if not skip && m.urgent then withPoints c s else pure s
-        pure [Notice s.id ("message:" <> m.id) m.received skip (Said s' m after) False]
-        where
-          -- Need help again while the last message is still Need help is
-          -- the same call, not news: it never alerts everyone again (a watch
-          -- that looped sent one after another, 2026-12-25). After any other
-          -- message, a new one is a new call.
-          skip = isJust s.replay || m.received < later (negate late) now || (m.urgent && after)
+        again <- if m.urgent then helpAgain c s m else pure False
+        recent <- recentSaid c s.rider (later (negate saidWindow) now)
+        let ok = allowed s m again (plus recent (M.findWithDefault (0, 0) s.rider passed))
+        s' <- if ok && m.urgent then withPoints c s else pure s
+        pure
+          ( if ok then M.insertWith plus s.rider (1, fromEnum m.urgent) passed else passed
+          , Notice s.id ("message:" <> m.id) m.received (not ok) (Said s' m after) False : out )
       where
         m = messageOf r
+    allowed :: Session -> Message -> Bool -> (Int, Int) -> Bool
+    allowed s m again (plain, calls)
+      | isJust s.replay || m.received < later (negate late) now || again = False
+      | m.urgent = calls < helpCap
+      | otherwise = plain < saidCap
+    plus :: (Int, Int) -> (Int, Int) -> (Int, Int)
+    plus (a, b) (x, y) = (a + x, b + y)
+
+-- | A rider's quick messages reach anyone at most this many times (calls
+-- for help: 'helpCap') in this long.
+saidWindow :: NominalDiffTime
+saidWindow = 10 * 60
+
+saidCap, helpCap :: Int
+saidCap = 6
+helpCap = 3
+
+-- | Whether a Need help follows the rider's own Need help, with nothing
+-- between, in any of their sessions: the same call. Ties in time go by id.
+helpAgain :: Conn -> Session -> Message -> IO Bool
+helpAgain c s m = exists c
+  "SELECT 1 FROM (SELECT ms.urgent FROM live_messages ms JOIN live_sessions ss ON ss.id = ms.session\
+  \ WHERE ss.rider = ? AND ss.replay_of IS NULL AND (ms.t < ? OR (ms.t = ? AND ms.id < ?)) AND ms.t >= ?\
+  \ ORDER BY ms.t DESC, ms.id DESC LIMIT 1) WHERE urgent"
+  [toField s.rider, toField m.t, toField m.t, toField m.id, toField (later (negate helpShown) m.t)]
+
+-- | How many of a rider's messages, and of those calls for help, reached
+-- anyone since a time.
+recentSaid :: Conn -> Rider -> Timestamp -> IO (Int, Int)
+recentSaid c rider since = do
+  r <- queryOne c
+    "SELECT count(*) AS n, coalesce(sum(m.urgent), 0) AS h FROM push_sent p\
+    \ JOIN live_messages m ON p.session = m.session AND p.kind = 'message:' || m.id\
+    \ JOIN live_sessions s ON s.id = p.session WHERE s.rider = ? AND p.sent > 0 AND p.at >= ?"
+    [toField rider, toField since]
+  pure (maybe (0, 0) (\x -> (col "n" x, col "h" x)) r)
 
 -- | A destination set or changed during a run: the latest change only,
 -- none once the run has ended.

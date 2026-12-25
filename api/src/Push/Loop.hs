@@ -5,6 +5,7 @@
 module Push.Loop
   ( Sender
   , pushTick
+  , holdTick
   , tellExports
   , pushLoop
   ) where
@@ -56,6 +57,14 @@ pushTick send t = do
         _                     -> pure ()
       pure r
 
+-- | Push is off (the kill switch): mark everything due handled, sending
+-- nothing, so turning it back on doesn't send a backlog. How many.
+holdTick :: (Store :> es, IOE :> es) => Timestamp -> Eff es Int
+holdTick t = do
+  due <- pushDue t
+  for_ due \n -> markPushed n 0 t
+  pure (length due)
+
 -- | Tell each finished export's device, once: how many heard.
 tellExports :: (Store :> es, IOE :> es) => Sender es -> Eff es Int
 tellExports send = do
@@ -67,12 +76,19 @@ tellExports send = do
 -- | Forever: a tick, then sleep until poked or the next thing is due (at
 -- least two seconds apart, so a burst of pokes is one tick). A failed
 -- tick is logged and the next one goes on; a cancel (shutdown) stops it.
-pushLoop :: (Store :> es, Clock :> es, LogFX :> es, IOE :> es) => Sender es -> Waker -> Eff es ()
-pushLoop send waker = forever do
+-- While @off@ says so (the kill switch), nothing is sent and what comes
+-- due is marked handled ('holdTick').
+pushLoop :: (Store :> es, Clock :> es, LogFX :> es, IOE :> es) => Sender es -> Waker -> IO Bool -> Eff es ()
+pushLoop send waker off = forever do
   began <- liftIO getMonotonicTime
-  trySync (timestamp <$> now >>= pushTick send) >>= \case
-    Right done -> for_ done \(n, k) -> when (k > 0) $ logInfoL ["push ", n.kind, " ", T.take 8 n.session, " to ", tshow k, " devices"]
-    Left e -> logErrorL ["push tick failed: ", tshow e]
+  held <- liftIO off
+  if held
+    then trySync (timestamp <$> now >>= holdTick) >>= \case
+      Right k -> when (k > 0) $ logErrorL ["push is off: held ", tshow k, " notifications"]
+      Left e -> logErrorL ["push hold failed: ", tshow e]
+    else trySync (timestamp <$> now >>= pushTick send) >>= \case
+      Right done -> for_ done \(n, k) -> when (k > 0) $ logInfoL ["push ", n.kind, " ", T.take 8 n.session, " to ", tshow k, " devices"]
+      Left e -> logErrorL ["push tick failed: ", tshow e]
   trySync (tellExports send) >>= \case
     Right k -> when (k > 0) $ logInfoL ["push export done"]
     Left e -> logErrorL ["export push failed: ", tshow e]

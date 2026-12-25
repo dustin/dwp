@@ -40,6 +40,7 @@ import           Uploads.Loop             (retryLoop)
 import           Store.Db                 (Db)
 import           Store.SQLite             (openStore, runStoreSQLite)
 import           System.Exit              (ExitCode (..))
+import           System.Posix.Files       (fileExist)
 import           System.Posix.Signals     (Handler (..), installHandler,
                                            sigTERM)
 import           Web.Scotty.Trans         (Handler (..), Options (verbose),
@@ -64,11 +65,13 @@ main = do
       run = runner db feed outbox waker
   run (linkedRiders >>= setRiders >> resend)
   sender <- run (senderFor cfg.push)
+  -- the kill switch: while this file is there, no notifications go out
+  let pushOff = reverse (dropWhile (/= '/') (reverse cfg.dbPath)) <> "push-off"
   -- on SIGTERM, stop serving and write what the feed has taken: an ack
   -- means it's in memory
   me <- myThreadId
   _ <- installHandler sigTERM (Catch (throwTo me ExitSuccess)) Nothing
-  serveAll cfg token outbox feed run (for_ sender \send -> run (pushLoop send waker)) `finally` run (flush feed)
+  serveAll cfg token outbox feed run (for_ sender \send -> run (pushLoop send waker (fileExist pushOff))) `finally` run (flush feed)
 
 -- | The interpreters, for real.
 runner :: Db -> FeedHandle -> Outbox -> Waker -> Eff Stack a -> IO a

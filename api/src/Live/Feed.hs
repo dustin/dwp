@@ -288,7 +288,7 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
       -- Need help while the latest message before it is Need help too is
       -- the same call: kept, but no edge, so the bot posts it once
       repeats = S.fromList [m.id | m <- said, m.urgent, maybe False (.urgent) (latestBefore m)]
-      latestBefore m = listToMaybe (sortOn (\x -> Down (x.t, x.received)) [x | x <- M.elems base.messages <> said, x.id /= m.id, (x.t, x.received) <= (m.t, m.received)])
+      latestBefore m = listToMaybe (sortOn (\x -> Down (x.t, x.received, x.id)) [x | x <- M.elems base.messages <> said, (x.t, x.received, x.id) < (m.t, m.received, m.id)])
       points = M.union base.points (M.fromList [(p.t, Arrived p n) | p <- added])
       ex = if filling then noExtras else b.extras
       newDest = case ex.destination of
