@@ -422,8 +422,9 @@ struct EscortBar: View {
     @ObservedObject private var escort = EscortSender.shared
     @ObservedObject private var recorder = Recorder.shared
     @State private var setup = false
-    /// The rider strip and the message bar, or only the last message's line,
-    /// so the map has room (Dustin 2026-12-24).
+    /// The message bar open under its own bar, or only the last message's
+    /// line, so the map has room (Dustin 2026-12-24: a stack of big bars,
+    /// each opening right below itself).
     @AppStorage("escortTools") private var tools = true
 
     var body: some View {
@@ -438,20 +439,15 @@ struct EscortBar: View {
                             .lineLimit(1)
                     }
                     Spacer()
-                    Button { withAnimation(.snappy) { tools.toggle() } } label: {
-                        Image(systemName: tools ? "chevron.down" : "bubble.left.and.bubble.right")
-                            .frame(minWidth: 28, minHeight: 28)
-                    }
-                    .accessibilityLabel(tools ? "Hide riders and messages" : "Show riders and messages")
                     Button("Edit") { setup = true }.font(.caption)
                     Button("Stop", role: .destructive) { Task { await escort.stop() } }
                         .buttonStyle(.borderedProminent).tint(.red).font(.caption.bold())
                 }
+                StackToggle(title: "Messages", systemImage: "bubble.left.and.bubble.right.fill", open: $tools)
                 if tools {
-                    if !with.isEmpty { RiderStrip(with: with, here: here, now: now) }
                     MessageBar(riders: info.riders, mine: mine)
                 } else if let h = escort.sent.first {
-                    LastSent(hint: h, mine: mine).onTapGesture { withAnimation(.snappy) { tools = true } }
+                    LastSent(hint: h, mine: mine)
                 }
             } else if recorder.phase != .running && recorder.phase != .saving {
                 Button { setup = true } label: {
@@ -472,6 +468,31 @@ struct EscortBar: View {
         let with = escort.info.flatMap { $0.riders.isEmpty ? nil : "with " + $0.riders.map(\.capitalized).joined(separator: ", ") }
         let sent = escort.sentAt.map { "sent \(OutText.age(Date().timeIntervalSince($0))) ago" } ?? "starting…"
         return [with, sent].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+/// A full-width bar that opens what's right below it (the escort's
+/// messages, the riders), so the panel is a stack (Dustin 2026-12-24).
+struct StackToggle: View {
+    let title: String
+    let systemImage: String
+    @Binding var open: Bool
+    var detail: String? = nil
+
+    var body: some View {
+        Button { withAnimation(.snappy) { open.toggle() } } label: {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                Text(title).font(.subheadline.bold())
+                if let d = detail { Text(d).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                Spacer()
+                Image(systemName: "chevron.down").rotationEffect(.degrees(open ? 180 : 0))
+            }
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel(open ? "Hide \(title.lowercased())" : "Show \(title.lowercased())")
     }
 }
 

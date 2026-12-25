@@ -560,17 +560,19 @@ private fun Panel(
                 color = Color(0xFFFACC15),
                 modifier = Modifier.clickable(onClick = toggleRoutes).padding(horizontal = 6.dp, vertical = 4.dp),
             )
-            Text(
-                if (listShown) "▾" else "▴", fontSize = 18.sp,
-                modifier = Modifier.clickable {
-                    listShown = !listShown
-                    prefs.edit().putBoolean(key, listShown).apply()
-                }.padding(horizontal = 6.dp, vertical = 2.dp),
-            )
         }
         val mine = escorts.firstOrNull { it.escort.session == Escort.session }
         EscortBar(trails, mine?.escort, mine?.points?.lastOrNull(), now)
+        StackToggle("👥", "Riders", listShown, if (trails.isEmpty()) "none live" else "${trails.size} live") {
+            listShown = !listShown
+            prefs.edit().putBoolean(key, listShown).apply()
+        }
         if (listShown) LazyColumn(Modifier.heightIn(max = 300.dp).padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (escorting) {
+                val info = Escort.ui.value.info
+                val with = trails.filter { t -> info?.riders.orEmpty().any { it.equals(t.rider, ignoreCase = true) } }
+                if (with.isNotEmpty()) item { RiderStrip(with, mine?.points?.lastOrNull(), now) }
+            }
             if (trails.isEmpty()) {
                 item {
                     Text(

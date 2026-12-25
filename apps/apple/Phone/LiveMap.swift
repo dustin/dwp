@@ -198,6 +198,9 @@ struct LiveMapView: View {
     @AppStorage("escortLiveList") private var escortList = false
 
     private var listShown: Bool { escort.on ? escortList : liveList }
+    private var listBinding: Binding<Bool> {
+        Binding(get: { listShown }, set: { v in if escort.on { escortList = v } else { liveList = v } })
+    }
 
     private func panel(_ trails: [LiveTrails.Trail], watched: Int, now: Double) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -218,20 +221,20 @@ struct LiveMapView: View {
                 } else if !trails.isEmpty && listShown {
                     Text("Hold a rider to watch").font(.caption2).foregroundStyle(.secondary)
                 }
-                // The rider cards can go, so the map has room (Dustin 2026-12-24);
-                // kept apart for when escorting, which has its own strip.
-                Button {
-                    withAnimation(.snappy) { if escort.on { escortList.toggle() } else { liveList.toggle() } }
-                } label: {
-                    Image(systemName: listShown ? "chevron.down" : "chevron.up").frame(minWidth: 28, minHeight: 24)
-                }
-                .accessibilityLabel(listShown ? "Hide the rider list" : "Show the rider list")
             }
             EscortBar(mine: escort.on ? out.trails.escorts[escort.session]?.escort : nil,
                       with: trails.filter { t in (escort.info?.riders ?? []).contains { $0.lowercased() == t.rider.lowercased() } },
                       here: out.trails.escorts[escort.session]?.points.last, now: now)
+            // The riders (and other escorts) under their own bar, so the map has
+            // room (Dustin 2026-12-24); kept apart for when escorting.
+            StackToggle(title: "Riders", systemImage: "person.2.fill", open: listBinding,
+                        detail: trails.isEmpty ? "none live" : "\(trails.count) live")
             if listShown { ScrollView {
                 VStack(spacing: 6) {
+                    if escort.on {
+                        let with = trails.filter { t in (escort.info?.riders ?? []).contains { $0.lowercased() == t.rider.lowercased() } }
+                        if !with.isEmpty { RiderStrip(with: with, here: out.trails.escorts[escort.session]?.points.last, now: now) }
+                    }
                     if trails.isEmpty {
                         Text(out.polledAt == nil ? "Updating…"
                              : "Nobody's live right now. This fills in when someone starts a run with the Downwind Pro app.")
@@ -255,7 +258,7 @@ struct LiveMapView: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 10)
-        .padding(.bottom, listShown ? 0 : 8)
+        .padding(.bottom, 8)
         .background(.ultraThinMaterial)
     }
 

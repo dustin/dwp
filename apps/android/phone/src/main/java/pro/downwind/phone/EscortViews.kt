@@ -87,22 +87,15 @@ fun EscortBar(trails: List<LiveTrails.Trail>, mine: pro.downwind.wear.feed.Escor
                     ?: listOfNotNull(with, e.sentAt?.let { "sent ${OutText.age(System.currentTimeMillis() / 1000.0 - it)} ago" } ?: "starting…").joinToString(" · ")
                 Text(status, fontSize = 12.sp, color = if (e.failing != null) OldColor else Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(if (tools) "▾" else "💬", fontSize = 18.sp, modifier = Modifier.clickable {
-                tools = !tools
-                prefs.edit().putBoolean("escortTools", tools).apply()
-            }.padding(horizontal = 6.dp, vertical = 4.dp))
             TextButton(onClick = { setup = true }) { Text("Edit") }
             Button(onClick = { Escort.stop() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5322D))) { Text("Stop") }
         }
-        if (tools) {
-            val with = trails.filter { t -> info.riders.any { it.equals(t.rider, ignoreCase = true) } }
-            if (with.isNotEmpty()) RiderStrip(with, here, now)
-            MessageBar(info.riders, e, mine)
-        } else {
-            e.sent.firstOrNull()?.let { h ->
-                Box(Modifier.clickable { tools = true; prefs.edit().putBoolean("escortTools", true).apply() }) { LastSent(h, e, mine) }
-            }
+        StackToggle("💬", "Messages", tools) {
+            tools = !tools
+            prefs.edit().putBoolean("escortTools", tools).apply()
         }
+        if (tools) MessageBar(info.riders, e, mine)
+        else e.sent.firstOrNull()?.let { h -> LastSent(h, e, mine) }
     } else if (rec.phase != Recorder.Phase.RUNNING && rec.phase != Recorder.Phase.SAVING) {
         Text("$ESCORT_ICON Be an escort", fontSize = 13.sp, color = Color(0xFF0A84FF),
             modifier = Modifier.padding(top = 6.dp).clickable { setup = true })
@@ -113,9 +106,25 @@ fun EscortBar(trails: List<LiveTrails.Trail>, mine: pro.downwind.wear.feed.Escor
     }
 }
 
+/** A full-width bar that opens what's right below it (the escort's messages, the riders), so the panel is a stack (Dustin 2026-12-24). */
+@Composable
+fun StackToggle(icon: String, title: String, open: Boolean, detail: String? = null, toggle: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 6.dp).background(Color(0xFF2C2C2E), RoundedCornerShape(10.dp)).clickable(onClick = toggle)
+            .padding(horizontal = 12.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(icon, fontSize = 15.sp)
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+        if (detail != null) Text(detail, fontSize = 12.sp, color = Secondary, maxLines = 1)
+        Spacer(Modifier.weight(1f))
+        Text(if (open) "▴" else "▾", fontSize = 16.sp)
+    }
+}
+
 /** The riders an escort is with: how far and which way from it, and how fast; off course in orange (#170). */
 @Composable
-private fun RiderStrip(with: List<LiveTrails.Trail>, here: OutRider.Pt?, now: Double) {
+fun RiderStrip(with: List<LiveTrails.Trail>, here: OutRider.Pt?, now: Double) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         with.forEach { t ->
             val line = run {
