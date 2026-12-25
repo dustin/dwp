@@ -31,6 +31,10 @@ class PhoneApp : Application() {
         EditQueue.init(this)
         GearEdits.init(this)
         RunEdits.init(this)
+        RunChecks.init(this)
+        // the phone's own runs and their checks (dwp #176, #195), off the main thread
+        LocalRuns.start(this)
+        RunChecks.kick()
         RunPrefs.onChange = { Pairing.sendToWatch(this) }
         LiveSender.init(this)
         Escort.init(this)

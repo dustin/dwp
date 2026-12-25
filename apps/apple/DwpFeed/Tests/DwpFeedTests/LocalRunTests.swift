@@ -68,3 +68,15 @@ final class LocalRunTests: XCTestCase {
         XCTAssertTrue(s.isLocal)
     }
 }
+
+final class RunCheckStatsTests: XCTestCase {
+    func testKeyedAsTheDatabaseHasItNullsIncluded() throws {
+        var s = ImportStats.Stats()
+        s.ts = 1; s.paddleUpCount = 3; s.startBeach = "b"
+        let o = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RunCheckStats(s))) as! [String: Any]
+        XCTAssertEqual(Set(o.keys), Set(RunCheckStats.keys))
+        XCTAssertEqual(o["paddle_up_count"] as? Int, 3)
+        XCTAssertEqual(o["start_pos"] as? String, "b")
+        XCTAssertTrue(o["end_pos"] is NSNull)
+    }
+}

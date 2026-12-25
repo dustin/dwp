@@ -51,6 +51,8 @@ struct DwpPhoneApp: App {
                         Task { await runs.flush() }
                         uploads.kick()
                         EditQueue.shared.kick()  // edits made with no signal (#175)
+                        LocalRuns.shared.start()  // the phone's own runs, and their checks (#176, #195)
+                        RunChecks.shared.kick()
                         EditQueue.shared.refresh()  // and how the ones sent went
                         LiveAlerts.shared.refresh()  // a new push token, or a send still waiting
                         // Fresh gear for the watch's start screen (Pairing.sendToWatch).

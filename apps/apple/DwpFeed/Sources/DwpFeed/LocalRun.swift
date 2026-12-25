@@ -98,3 +98,47 @@ public enum LocalRun {
         summary(id: u.id, p, rules: rules, activity: u.summary?.activity, foil: gear(u.foil), board: gear(u.board))
     }
 }
+
+/// What the phone computed, as a run check (dwp #195, POST /app/run-checks):
+/// keyed as runs.json and dwlist, times epoch seconds, the beaches by id
+/// (start_pos, end_pos), every key there even when null, so a stat the
+/// phone couldn't work out is compared too. Mirrors LocalRun.checkStats.
+public struct RunCheckStats: Encodable, Equatable, Sendable {
+    public var stats: ImportStats.Stats
+
+    public init(_ stats: ImportStats.Stats) { self.stats = stats }
+
+    private struct Key: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init(_ s: String) { stringValue = s }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+
+    /// The keys db/schema.sql's run_check_diffs compares.
+    public static let keys = ["ts", "distance_km", "duration_sec", "avg_speed_kmh", "max_speed_kmh", "max_speed_1k",
+                              "max_distance", "min_foiling_hr", "avg_foiling_hr", "longest_segment_distance",
+                              "longest_segment_start", "longest_segment_end", "paddle_up_count",
+                              "distance_to_first_paddle_up", "distance_on_foil", "duration_on_foil", "course_start",
+                              "course_end", "course_sec", "course_distance", "start_pos", "end_pos"]
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Key.self)
+        let s = stats
+        let nums: [(String, Double?)] = [
+            ("ts", s.ts), ("distance_km", s.distanceKm), ("duration_sec", s.durationSec), ("avg_speed_kmh", s.avgSpeedKmh),
+            ("max_speed_kmh", s.maxSpeedKmh), ("max_speed_1k", s.maxSpeed1k), ("max_distance", s.maxDistance),
+            ("min_foiling_hr", s.minFoilingHr), ("avg_foiling_hr", s.avgFoilingHr),
+            ("longest_segment_distance", s.longestSegmentDistance), ("longest_segment_start", s.longestSegmentStart),
+            ("longest_segment_end", s.longestSegmentEnd), ("distance_to_first_paddle_up", s.distanceToFirstPaddleUp),
+            ("distance_on_foil", s.distanceOnFoil), ("duration_on_foil", s.durationOnFoil),
+            ("course_start", s.courseStart), ("course_end", s.courseEnd), ("course_sec", s.courseSec),
+            ("course_distance", s.courseDistance),
+        ]
+        for (k, v) in nums { try c.encode(v, forKey: Key(k)) }
+        try c.encode(s.paddleUpCount, forKey: Key("paddle_up_count"))
+        try c.encode(s.startBeach, forKey: Key("start_pos"))
+        try c.encode(s.endBeach, forKey: Key("end_pos"))
+    }
+}

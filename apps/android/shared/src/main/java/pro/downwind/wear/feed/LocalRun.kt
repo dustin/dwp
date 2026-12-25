@@ -1,5 +1,9 @@
 package pro.downwind.wear.feed
 
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+
 /**
  * A run's stats worked out on the phone from its GPX (dwp #176), before
  * the server has it: the importer's steps in order (GpxFilter, NearestLand,
@@ -49,6 +53,26 @@ object LocalRun {
             longestSegment = s.longestSegmentDistance, courseSec = s.courseSec, courseStart = s.courseStart,
             local = true,
         )
+    }
+
+    /**
+     * What the phone computed, as a run check (dwp #195, POST /app/run-checks):
+     * keyed as runs.json and dwlist, times epoch seconds, the beaches by id
+     * (start_pos, end_pos). The database sets it beside what the import made.
+     */
+    fun checkStats(s: ImportStats.Stats): JsonObject {
+        fun n(v: Number?) = v?.let(::JsonPrimitive) ?: JsonNull
+        return JsonObject(mapOf(
+            "ts" to n(s.ts), "distance_km" to n(s.distanceKm), "duration_sec" to n(s.durationSec),
+            "avg_speed_kmh" to n(s.avgSpeedKmh), "max_speed_kmh" to n(s.maxSpeedKmh), "max_speed_1k" to n(s.maxSpeed1k),
+            "max_distance" to n(s.maxDistance), "min_foiling_hr" to n(s.minFoilingHr), "avg_foiling_hr" to n(s.avgFoilingHr),
+            "longest_segment_distance" to n(s.longestSegmentDistance), "longest_segment_start" to n(s.longestSegmentStart),
+            "longest_segment_end" to n(s.longestSegmentEnd), "paddle_up_count" to n(s.paddleUpCount),
+            "distance_to_first_paddle_up" to n(s.distanceToFirstPaddleUp), "distance_on_foil" to n(s.distanceOnFoil),
+            "duration_on_foil" to n(s.durationOnFoil), "course_start" to n(s.courseStart), "course_end" to n(s.courseEnd),
+            "course_sec" to n(s.courseSec), "course_distance" to n(s.courseDistance),
+            "start_pos" to (s.startBeach?.let(::JsonPrimitive) ?: JsonNull), "end_pos" to (s.endBeach?.let(::JsonPrimitive) ?: JsonNull),
+        ))
     }
 
     /** The run an upload became on the server, from its report (run id, or the link's ?id=). */

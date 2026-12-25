@@ -58,4 +58,17 @@ class LocalRunTest {
         assertNull(s.maxDistanceFromLand)
         assertEquals(0, p.rulesVersion)
     }
+
+    @Test
+    fun aCheckIsKeyedAsTheDatabaseHasIt() {
+        val c = LocalRun.checkStats(ImportStats.Stats(ts = 1.0, distanceKm = 2.0, paddleUpCount = 3, startBeach = "b"))
+        // db/schema.sql run_check_diffs compares these keys
+        assertEquals(setOf("ts", "distance_km", "duration_sec", "avg_speed_kmh", "max_speed_kmh", "max_speed_1k", "max_distance",
+            "min_foiling_hr", "avg_foiling_hr", "longest_segment_distance", "longest_segment_start", "longest_segment_end",
+            "paddle_up_count", "distance_to_first_paddle_up", "distance_on_foil", "duration_on_foil", "course_start",
+            "course_end", "course_sec", "course_distance", "start_pos", "end_pos"), c.keys)
+        assertEquals("3", c["paddle_up_count"].toString())
+        assertEquals("\"b\"", c["start_pos"].toString())
+        assertEquals("null", c["end_pos"].toString())
+    }
 }

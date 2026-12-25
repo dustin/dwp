@@ -61,10 +61,15 @@ final class LocalRuns: ObservableObject {
             guard let gpx = Uploads.shared.gpx(u.id) else { continue }
             working.insert(u.id)
             Task {
-                let s = await Task.detached(priority: .utility) { LocalRun.summary(u, LocalRun.process(gpx, rules: r), rules: r) }.value
+                let (s, stats) = await Task.detached(priority: .utility) {
+                    let p = LocalRun.process(gpx, rules: r)
+                    return (LocalRun.summary(u, p, rules: r), p.stats)
+                }.value
                 working.remove(u.id)
                 versions[u.id] = r.version
                 if Uploads.shared.log[u.id] != nil { runs[u.id] = s }
+                // set beside the server's once it's imported (dwp #195); not without the rules
+                RunChecks.shared.add(upload: u.id, rules: r.version, stats: stats)
                 // the rules (or the upload) may have changed meanwhile
                 if r.version != rules.version { compute() }
             }

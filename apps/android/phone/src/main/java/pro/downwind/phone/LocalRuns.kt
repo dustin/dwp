@@ -68,9 +68,12 @@ object LocalRuns {
                 continue
             }
             val gpx = Uploads.gpx(u.id) ?: continue
-            val s = runCatching { LocalRun.summary(u, LocalRun.process(gpx, r), r) }.getOrNull() ?: continue
+            val p = runCatching { LocalRun.process(gpx, r) }.getOrNull() ?: continue
+            val s = LocalRun.summary(u, p, r)
             versions[u.id] = r.version
             state.update { it + (u.id to s) }
+            // set beside the server's once it's imported (dwp #195); not without the rules
+            RunChecks.add(u.id, r.version, LocalRun.checkStats(p.stats))
         }
         val ids = log.uploads.map { it.id }.toSet()
         state.update { m -> m.filterKeys { it in ids } }
