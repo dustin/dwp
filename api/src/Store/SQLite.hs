@@ -104,3 +104,5 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   Admins -> reading db Admin.admins
   ChangeAdmin rider on by at -> transaction db \c -> Admin.setAdmin c rider on by at
   LogAdmin by device op args why at -> writing db \c -> Admin.logAdmin c by device op args why at
+  CrewRosters -> reading db Crews.crewRosters
+  ChangeCrew ch -> transaction db \c -> Crews.changeCrew c ch

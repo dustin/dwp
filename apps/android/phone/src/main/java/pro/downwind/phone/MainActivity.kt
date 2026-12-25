@@ -133,6 +133,8 @@ sealed interface Screen {
     data object AdminDevices : Screen
     data object AdminBans : Screen
     data object AdminAdmins : Screen
+    data object AdminCrews : Screen
+    data class AdminCrew(val id: String) : Screen
 }
 
 /**
@@ -360,12 +362,14 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     Screen.RiderColors -> Framed("Rider colors", back) { RiderColorsScreen() }
                     Screen.Admin -> Framed("Admin", back) {
                         AdminScreen({ stack.add(Screen.AdminRequests) }, { stack.add(Screen.AdminDevices) },
-                            { stack.add(Screen.AdminBans) }, { stack.add(Screen.AdminAdmins) })
+                            { stack.add(Screen.AdminBans) }, { stack.add(Screen.AdminAdmins) }, { stack.add(Screen.AdminCrews) })
                     }
                     Screen.AdminRequests -> Framed("Requests", back) { AdminRequestsScreen() }
                     Screen.AdminDevices -> Framed("Recent devices", back) { AdminDevicesScreen() }
                     Screen.AdminBans -> Framed("Bans", back) { AdminBansScreen() }
                     Screen.AdminAdmins -> Framed("Admins", back) { AdminAdminsScreen() }
+                    Screen.AdminCrews -> Framed("Crews", back) { AdminCrewsScreen { stack.add(Screen.AdminCrew(it)) } }
+                    is Screen.AdminCrew -> Framed("Crew", back) { AdminCrewScreen(top.id, back) }
                     Screen.MapEmoji -> Framed("Map emoji", back) { MapEmojiScreen() }
                     Screen.Crews -> Framed("Notifications", back) { CrewsScreen(open = { stack.add(Screen.Crew(it)) }) }
                     is Screen.Crew -> {

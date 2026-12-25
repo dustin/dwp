@@ -63,6 +63,8 @@ module FX.Store
   , admins
   , changeAdmin
   , logAdmin
+  , crewRosters
+  , changeCrew
   , SyncPage (..)
   ) where
 
@@ -71,7 +73,8 @@ import           API.Bus         (BotCommand, Change)
 import           API.Check       (Check)
 import           API.Counts      (Latest)
 import           API.Edits       (Accepted, EditReq, SyncedEdit)
-import           API.Crews       (CrewRow, CrewSet, CrewView, MemberRow)
+import           API.Crews       (CrewChange, CrewRoster, CrewRow, CrewSet, CrewView,
+                                  MemberRow)
 import           API.Events      (DeviceRow, EventBatch, StoredEvent)
 import           API.Exports     (ExportRow)
 import           API.Health      (WorkoutReq, WorkoutRow)
@@ -206,5 +209,10 @@ data Store :: Effect where
   -- | Log an admin change: who, from which device, the op, its fields, why
   -- it was refused (Nothing: done).
   LogAdmin :: Text -> Maybe Device -> Text -> Value -> Maybe Text -> Timestamp -> Store m ()
+  -- | Every real crew with who is in it, for the admin controls.
+  CrewRosters :: Store m [CrewRoster]
+  -- | An admin's change to a crew: the crew as it now stands (as it stood,
+  -- for a delete), or why not.
+  ChangeCrew :: CrewChange -> Store m (Check CrewRow)
 
 makeEffect ''Store

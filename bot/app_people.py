@@ -192,6 +192,16 @@ def admin_text(msg, now=None):
         what = f"made {msg.get('rider')} an admin"
     elif op == "admin-remove":
         what = f"removed {msg.get('rider')} as an admin"
+    elif op == "crew-new":
+        what = f"made the crew {msg.get('crew_name') or msg.get('name')}"
+    elif op == "crew-rename":
+        what = f"renamed a crew to {msg.get('crew_name') or msg.get('name')}"
+    elif op == "crew-delete":
+        what = f"deleted the crew {msg.get('crew_name', '?')}"
+    elif op == "crew-add":
+        what = f"added {msg.get('rider')} to the crew {msg.get('crew_name', '?')}"
+    elif op == "crew-remove":
+        what = f"removed {msg.get('rider')} from the crew {msg.get('crew_name', '?')}"
     else:
         what = f"did {op}"
     return f"🛠 {by} (app): {what}."

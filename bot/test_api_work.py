@@ -232,6 +232,11 @@ class RequestsTest(Work):
                          f"{app_people._until(now + 7200, now)}; ended 1 live session.")
         self.assertEqual(app_people.admin_text({"op": "admin-add", "by": "dustin", "rider": "walter"}),
                          "🛠 dustin (app): made walter an admin.")
+        self.assertEqual(app_people.admin_text({"op": "crew-add", "by": "dustin", "rider": "jeff",
+                                                "crew": "c1", "crew_name": "Kihei dawn"}),
+                         "🛠 dustin (app): added jeff to the crew Kihei dawn.")
+        self.assertEqual(app_people.admin_text({"op": "crew-delete", "by": "dustin", "crew": "c1", "crew_name": "Kihei"}),
+                         "🛠 dustin (app): deleted the crew Kihei.")
 
     def test_admin_commands(self):
         calls = []

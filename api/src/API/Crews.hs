@@ -32,6 +32,13 @@ module API.Crews
   , CrewSet (..)
   , parseCrewSet
   , maxBody
+    -- * Admins' changes to crews
+  , CrewChange (..)
+  , CrewRoster (..)
+  , rosters
+  , crewName
+  , nameTaken
+  , joined
   ) where
 
 import           API.Check       (Check, asText, field, has, isTrue, orRefuse, refuse)
@@ -44,6 +51,7 @@ import qualified Data.Set        as Set
 import           Data.Maybe      (fromMaybe)
 import           Data.Set        (Set)
 import           Data.Text       (Text)
+import qualified Data.Text       as T
 import           Data.UUID       (UUID, fromText, nil, toText)
 
 -- | A crew's body is small: a crew and four flags.
@@ -232,3 +240,59 @@ parseCrewSet o = do
     -- as API.Push.switchOf has it: a JSON true, missing or anything else off
     switchOf body k = if isTrue (field k body) then Notify else Ignore
     must k = if has k o then Right () else refuse "a crew's flags are going, started, ended and messages"
+
+-- * Admins' changes to crews
+
+-- | What an admin does to a real crew from the app ("API.Admin"): make one,
+-- rename it, delete it, or add or take away a rider. The two virtual crews
+-- have no row, so none of these can reach them.
+data CrewChange
+  = NewCrew Text -- ^ a crew with this name and nobody in it
+  | RenameCrew CrewId Text
+  | DeleteCrew CrewId -- ^ the crew and every membership of it
+  | AddRider CrewId Rider -- ^ with 'joined' flags; a rider already in keeps their own
+  | RemoveRider CrewId Rider
+  deriving stock (Eq, Show)
+
+-- | A real crew as the admin controls list it: its id, its name, and who is
+-- in it. What each rider hears is theirs to say, so it isn't here.
+data CrewRoster = CrewRoster
+  { crew   :: CrewId
+  , name   :: Text
+  , riders :: [Rider]
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON CrewRoster where
+  toJSON r = object ["id" .= r.crew, "name" .= r.name, "riders" .= r.riders]
+
+-- | Every crew with its roster, by name. A crew with nobody in it is listed
+-- too: an admin has to see it to fill it.
+rosters :: [CrewRow] -> [MemberRow] -> [CrewRoster]
+rosters crews members =
+  [ CrewRoster {crew = c.crew, name = c.name, riders = Set.toList (M.findWithDefault Set.empty c.crew byCrew)}
+  | c <- crews ]
+  where
+    byCrew = M.fromListWith (<>) [(m.crew, Set.singleton m.rider) | m <- members]
+
+-- | A crew's name as an admin typed it: trimmed, 1 to 40 characters.
+crewName :: Text -> Maybe Text
+crewName t
+  | T.null n || T.length n > 40 = Nothing
+  | otherwise = Just n
+  where
+    n = T.strip t
+
+-- | Whether another crew (not the one named, when renaming) already has this
+-- name, whatever its case: two crews shown the same way can't be told apart
+-- on a phone.
+nameTaken :: [CrewRow] -> Maybe CrewId -> Text -> Bool
+nameTaken crews self n = any clash crews
+  where
+    clash c = T.toCaseFold c.name == T.toCaseFold n && Just c.crew /= self
+
+-- | What a rider an admin adds to a crew hears in it: all four. They were
+-- put in it to hear about it, and they turn off what they don't want on the
+-- crew's own page.
+joined :: Flags
+joined = Flags Notify Notify Notify Notify

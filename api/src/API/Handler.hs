@@ -12,7 +12,7 @@ module API.Handler
   ) where
 
 import           API.Admin                 (AdminNote (..), AdminOp (..),
-                                            opArgs, opName, parseAdminOp)
+                                            crewNote, opArgs, opName, parseAdminOp)
 import qualified API.Admin                 as Admin
 import           API.Bus                   (ApiMessage (AdminMsg, GearMsg, GlitchMsg, RunGearMsg, SplitMsg, TrimMsg),
                                             BotCommand (..), Change (..),
@@ -498,7 +498,8 @@ daysOf :: Object -> Double
 daysOf o = fromMaybe 7 (field "days" o >>= asNumber)
 
 -- | What the admin controls show: notifications, the open requests (all of
--- them), devices heard from in the last days, bans and admins.
+-- them), devices heard from in the last days, bans, admins and every real
+-- crew with who is in it.
 adminView :: (Store :> es, Live :> es, Clock :> es) => Double -> Eff es Value
 adminView days = do
   t <- now
@@ -507,12 +508,14 @@ adminView days = do
   claims <- filter (isJust . (.claim)) <$> listPeople Nothing t
   bans <- bansNow (timestamp t)
   as <- admins
+  roster <- crewRosters
   pure (object
     [ "push" .= object ["off" .= off, "since" .= since]
     , "requests" .= claims
     , "devices" .= recent
     , "bans" .= [object ["who" .= w, "until" .= till] | (w, till) <- M.toList bans]
     , "admins" .= as
+    , "crews" .= roster
     , "days" .= days ])
 
 -- | Do one admin change: the fields the bot hears with it, or the refusal.
@@ -538,6 +541,7 @@ applyAdmin by@(Rider byName) op t = case op of
   SetAdmin r on
     | not on && r == by -> pure (Left (Refusal "you can't remove yourself as an admin"))
     | otherwise -> fmap (const []) <$> changeAdmin r on byName ts
+  CrewOp ch -> fmap crewNote <$> changeCrew ch
   where
     ts = timestamp t
     onDevice action (Device h) = applyCommand (deviceCommand action h) t >>= \case

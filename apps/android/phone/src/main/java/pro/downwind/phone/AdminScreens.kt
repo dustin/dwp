@@ -77,6 +77,7 @@ data class AdminData(
     val devices: List<Device> = emptyList(),
     val bans: List<Ban> = emptyList(),
     val admins: List<Admin> = emptyList(),
+    val crews: List<Crew> = emptyList(),
 ) {
     @Serializable
     data class Push(val off: Boolean = false, val since: Double? = null)
@@ -107,6 +108,10 @@ data class AdminData(
 
     @Serializable
     data class Admin(val rider: String, val added_by: String? = null, val added_at: Double? = null)
+
+    /** A real crew and who is in it; each rider's own flags aren't here. */
+    @Serializable
+    data class Crew(val id: String, val name: String, val riders: List<String> = emptyList())
 }
 
 object AdminStore {
@@ -155,8 +160,9 @@ object AdminStore {
     }
 
     /** One change (live/API.md POST /app/admin/change): true once done. */
-    suspend fun change(context: Context, op: String, target: String = "", fields: Map<String, JsonElement> = emptyMap()): Boolean {
-        val k = key(op, target)
+    /** [extra] tells apart changes of one kind on different things (a crew's riders) without sending it. */
+    suspend fun change(context: Context, op: String, target: String = "", fields: Map<String, JsonElement> = emptyMap(), extra: String = ""): Boolean {
+        val k = key(op, target.ifEmpty { extra })
         if (k in busyState.value) return false
         busyState.value = busyState.value + k
         problemState.value = null
@@ -260,7 +266,7 @@ private fun Tag(text: String, color: Color) =
 
 /** You → Admin. */
 @Composable
-fun AdminScreen(openRequests: () -> Unit, openDevices: () -> Unit, openBans: () -> Unit, openAdmins: () -> Unit) {
+fun AdminScreen(openRequests: () -> Unit, openDevices: () -> Unit, openBans: () -> Unit, openAdmins: () -> Unit, openCrews: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val data by AdminStore.data.collectAsState()
@@ -288,6 +294,7 @@ fun AdminScreen(openRequests: () -> Unit, openDevices: () -> Unit, openBans: () 
                 LinkText("Recent devices", data?.devices?.size?.toString(), openDevices)
                 LinkText("Bans", data?.bans?.let { if (it.isEmpty()) "none" else "${it.size} now" }, openBans)
                 LinkText("Admins", data?.admins?.joinToString(", ") { it.rider }, openAdmins)
+                LinkText("Crews", data?.crews?.size?.toString(), openCrews)
             }
         }
         item { Problem() }
@@ -553,6 +560,140 @@ fun AdminAdminsScreen() {
             },
             confirmButton = {},
             dismissButton = { TextButton({ picking = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Every crew: make one, or open one to rename, fill, empty or delete it. */
+@Composable
+fun AdminCrewsScreen(open: (String) -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val data by AdminStore.data.collectAsState()
+    var naming by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { AdminStore.refresh(context) }
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (data?.crews.isNullOrEmpty()) item { Text("No crews yet.", color = Secondary, fontSize = 14.sp) }
+        items(data?.crews.orEmpty(), key = { it.id }) { c ->
+            AdminPanel { LinkText(c.name, if (c.riders.size == 1) "1 rider" else "${c.riders.size} riders") { open(c.id) } }
+        }
+        item { LinkText("New crew") { name = ""; naming = true } }
+        item {
+            Text("A rider you add hears about everyone in the crew (going, start, end and messages) until they change it on the crew's page under Notifications.",
+                color = Secondary, fontSize = 12.sp)
+        }
+        item { Problem() }
+    }
+    if (naming) {
+        AlertDialog(
+            onDismissRequest = { naming = false },
+            title = { Text("New crew") },
+            text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
+            confirmButton = {
+                TextButton({
+                    naming = false
+                    val n = name.trim()
+                    if (n.isNotEmpty()) scope.launch { AdminStore.change(context, "crew-new", fields = mapOf("name" to JsonPrimitive(n))) }
+                }) { Text("Make it") }
+            },
+            dismissButton = { TextButton({ naming = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** One crew: who is in it, adding and removing riders, renaming and deleting. */
+@Composable
+fun AdminCrewScreen(id: String, back: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val data by AdminStore.data.collectAsState()
+    val busy by AdminStore.busy.collectAsState()
+    val riders by LiveAlerts.riders.collectAsState()
+    val crew = data?.crews?.firstOrNull { it.id == id }
+    var picking by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { LiveAlerts.loadRiders() }
+    val crewField = mapOf("crew" to JsonPrimitive(id))
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (crew == null) {
+            item { Text("This crew isn't there any more.", color = Secondary, fontSize = 14.sp) }
+        } else {
+            item { Text(crew.name, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+            if (crew.riders.isEmpty()) item { Text("Nobody in it yet.", color = Secondary, fontSize = 14.sp) }
+            items(crew.riders, key = { it }) { r ->
+                Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(r, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    if (AdminStore.key("crew-remove", r) in busy) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    } else {
+                        TextButton({
+                            scope.launch { AdminStore.change(context, "crew-remove", fields = crewField + ("rider" to JsonPrimitive(r)), extra = r) }
+                        }) { Text("Remove", color = Color(0xFFFF6961)) }
+                    }
+                }
+            }
+            item {
+                AdminPanel {
+                    LinkText("Add a rider") { picking = true }
+                    LinkText("Rename") { name = crew.name; renaming = true }
+                    Text("Delete crew", color = Color(0xFFFF6961), fontSize = 16.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { deleting = true }.padding(vertical = 6.dp))
+                }
+            }
+        }
+        item { Problem() }
+    }
+    if (picking) {
+        val have = crew?.riders.orEmpty().toSet()
+        AlertDialog(
+            onDismissRequest = { picking = false },
+            title = { Text("Add to ${crew?.name ?: "crew"}") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    riders.filter { it !in have }.forEach { r ->
+                        Text(r, fontSize = 16.sp, modifier = Modifier.fillMaxWidth().clickable {
+                            picking = false
+                            scope.launch { AdminStore.change(context, "crew-add", fields = crewField + ("rider" to JsonPrimitive(r)), extra = r) }
+                        }.padding(vertical = 8.dp))
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton({ picking = false }) { Text("Cancel") } },
+        )
+    }
+    if (renaming) {
+        AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text("Rename crew") },
+            text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true) },
+            confirmButton = {
+                TextButton({
+                    renaming = false
+                    val n = name.trim()
+                    if (n.isNotEmpty()) scope.launch { AdminStore.change(context, "crew-rename", fields = crewField + ("name" to JsonPrimitive(n))) }
+                }) { Text("Rename") }
+            },
+            dismissButton = { TextButton({ renaming = false }) { Text("Cancel") } },
+        )
+    }
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text("Delete ${crew?.name ?: "this crew"}?") },
+            text = { Text("Everyone in it stops hearing about each other through it. Their other crews don't change.") },
+            confirmButton = {
+                TextButton({
+                    deleting = false
+                    scope.launch { if (AdminStore.change(context, "crew-delete", fields = crewField)) back() }
+                }) { Text("Delete crew", color = Color(0xFFFF6961)) }
+            },
+            dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
         )
     }
 }

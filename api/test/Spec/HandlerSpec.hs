@@ -825,6 +825,45 @@ spec = do
         [m] -> at ["op"] m == Just (String "link") && at ["new"] m == Just (Bool True) && at ["by"] m == Just (String "walter")
         _ -> False
 
+    it "make, rename, fill, empty and delete crews, keeping a member's own flags" do
+      w <- newWorld
+      link w secretA
+      _ <- makeAdmin w "walter"
+      r <- change w [("op", "crew-new"), ("name", "  Kihei dawn  ")]
+      code r `shouldBe` 200
+      at ["crews", "0", "name"] (jsonBody r) `shouldBe` Just (String "Kihei dawn")
+      at ["crews", "0", "riders"] (jsonBody r) `shouldBe` Just (toJSONList ([] :: [Text]))
+      let cid = fromMaybe (error "no crew id") (at ["crews", "0", "id"] (jsonBody r))
+      code <$> change w [("op", "crew-new"), ("name", "kihei DAWN")] `shouldReturn` 400 -- taken, whatever its case
+      code <$> change w [("op", "crew-new"), ("name", "   ")] `shouldReturn` 400
+      code <$> change w [("op", "crew-add"), ("crew", String "not-a-uuid"), ("rider", "jeff")] `shouldReturn` 400
+      r2 <- change w [("op", "crew-add"), ("crew", cid), ("rider", "Jeff")]
+      at ["crews", "0", "riders"] (jsonBody r2) `shouldBe` Just (toJSONList ["jeff"])
+      -- walter, added, hears all four; once he turns one off, adding him again keeps it off
+      _ <- change w [("op", "crew-add"), ("crew", cid), ("rider", "walter")]
+      mine <- signedPost w secretA "/app/crews" []
+      at ["crews", "0", "going"] (jsonBody mine) `shouldBe` Just (Bool True)
+      at ["crews", "0", "messages"] (jsonBody mine) `shouldBe` Just (Bool True)
+      _ <- signedPost w secretA "/app/crews/flags"
+        [ ("crew", cid), ("going", Bool False), ("started", Bool True)
+        , ("ended", Bool True), ("messages", Bool True) ]
+      _ <- change w [("op", "crew-add"), ("crew", cid), ("rider", "walter")]
+      again <- signedPost w secretA "/app/crews" []
+      at ["crews", "0", "going"] (jsonBody again) `shouldBe` Just (Bool False)
+      r3 <- change w [("op", "crew-rename"), ("crew", cid), ("name", "Kihei")]
+      at ["crews", "0", "name"] (jsonBody r3) `shouldBe` Just (String "Kihei")
+      r4 <- change w [("op", "crew-remove"), ("crew", cid), ("rider", "jeff")]
+      at ["crews", "0", "riders"] (jsonBody r4) `shouldBe` Just (toJSONList ["walter"])
+      code <$> change w [("op", "crew-remove"), ("crew", cid), ("rider", "jeff")] `shouldReturn` 400
+      r5 <- change w [("op", "crew-delete"), ("crew", cid)]
+      at ["crews", "0"] (jsonBody r5) `shouldBe` Nothing
+      gone <- signedPost w secretA "/app/crews" []
+      at ["crews", "0", "virtual"] (jsonBody gone) `shouldBe` Just (String "registered")
+      code <$> change w [("op", "crew-delete"), ("crew", cid)] `shouldReturn` 400
+      sent <- sentMessages w
+      [at ["crew_name"] (toJSON m) | m@(AdminMsg {}) <- sent, at ["op"] (toJSON m) == Just (String "crew-delete")]
+        `shouldBe` [Just (String "Kihei")]
+
   describe "the bot's hello" do
     it "hears again of open claims, uploads and exports" do
       w <- newWorld

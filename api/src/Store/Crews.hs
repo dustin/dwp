@@ -1,21 +1,26 @@
 -- | The crews: what each rider wants to hear about in each crew they are in,
 -- and what a device is shown and may change of them.
 --
--- A crew itself is still made by hand in the log, and the sync carries it to
--- the dwp database (db/run-events-sync); what a device can change is its own
--- rider's flags in a crew it is already in.
+-- A crew itself is made by an admin in the app ('changeCrew'), and the sync
+-- carries it to the dwp database (db/run-events-sync); what any other device
+-- can change is its own rider's flags in a crew it is already in.
 module Store.Crews
   ( crewRows
   , memberRows
   , crewViewsFor
   , setCrewFlags
+  , crewRosters
+  , changeCrew
   ) where
 
 import           API.Check       (Check, refuse)
-import           API.Crews       (CrewRow (..), CrewSet (..), CrewView (..), Flags (..),
-                                  MemberRow (..), crewViews)
+import           API.Crews       (CrewChange (..), CrewId (..), CrewRoster, CrewRow (..),
+                                  CrewSet (..), CrewView (..), Flags (..), MemberRow (..),
+                                  crewViews, joined, nameTaken, rosters)
 import           API.Types       (Device (..), Notify (..), Rider (..))
 import           Data.Either     (rights)
+import           Data.List       (find)
+import qualified Data.UUID.V4    as UUID4
 import           Data.Text       (Text)
 import           Store.Db        (Conn, Row, changes, col, colEither, execute, query, queryOne,
                                   toField)
@@ -72,8 +77,8 @@ crewViewsFor c who = riderOf c who >>= \r -> pure <$> views c who r
 
 -- | What @POST /app/crews/flags@ changes, and answers with the list
 -- @POST /app/crews@ gives: the crew, as this device's rider now says it. A
--- crew the rider isn't in is refused rather than created — a crew is made by
--- hand, and a device may only say what it already agreed to.
+-- crew the rider isn't in is refused rather than joined — an admin puts a
+-- rider in a crew, and a device may only say what it already agreed to.
 setCrewFlags :: Conn -> Device -> CrewSet -> IO (Check [CrewView])
 setCrewFlags c who cs = riderOf c who >>= \case
   Nothing -> pure (refuse notLinked)
@@ -120,3 +125,52 @@ asNotify :: Bool -> Notify
 asNotify = \case
   True -> Notify
   False -> Ignore
+
+-- * What admins change ("API.Admin")
+
+-- | Every real crew with who is in it, for the admin controls.
+crewRosters :: Conn -> IO [CrewRoster]
+crewRosters c = rosters <$> crewRows c <*> memberRows c
+
+-- | Do one admin change to a crew: the crew as it now stands (as it stood,
+-- for a delete), or why not. A rider added who is already in the crew keeps
+-- the flags they chose; only a new membership starts from 'joined'.
+changeCrew :: Conn -> CrewChange -> IO (Check CrewRow)
+changeCrew c = \case
+  NewCrew n -> crewRows c >>= \cs ->
+    if nameTaken cs Nothing n
+      then pure (refuse taken)
+      else do
+        cid <- CrewId <$> UUID4.nextRandom
+        execute c "INSERT INTO crews(id, name) VALUES (?, ?)" [toField cid, toField n]
+        pure (Right (CrewRow cid n))
+  RenameCrew cid n -> withCrew c cid \cs _ ->
+    if nameTaken cs (Just cid) n
+      then pure (refuse taken)
+      else do
+        execute c "UPDATE crews SET name = ? WHERE id = ?" [toField n, toField cid]
+        landed (CrewRow cid n)
+  DeleteCrew cid -> withCrew c cid \_ row -> do
+    execute c "DELETE FROM crew_members WHERE crew = ?" [toField cid]
+    execute c "DELETE FROM crews WHERE id = ?" [toField cid]
+    landed row
+  AddRider cid r -> withCrew c cid \_ row -> Right row <$ execute c
+    "INSERT OR IGNORE INTO crew_members(crew, rider, going, started, ended, messages) VALUES (?, ?, ?, ?, ?, ?)"
+    [ toField cid, toField r, toField joined.fGoing, toField joined.fStarted
+    , toField joined.fEnded, toField joined.fMessages ]
+  RemoveRider cid r@(Rider who) -> withCrew c cid \_ row -> do
+    execute c "DELETE FROM crew_members WHERE crew = ? AND rider = ?" [toField cid, toField r]
+    n <- changes c
+    pure (if n == 0 then refuse (who <> " isn't in that crew") else Right row)
+  where
+    taken = "there's already a crew called that"
+    -- the crew is found by the uuid it reads as, but changed by the text the
+    -- column holds, as 'setCrewFlags' says: a change that matched no row
+    -- didn't happen, and mustn't be answered as if it had
+    landed row = changes c >>= \n ->
+      pure (if n == 0 then refuse "that crew's id isn't written as it reads" else Right row)
+
+-- | Go on with a real crew (and every crew, for a name check), or refuse.
+withCrew :: Conn -> CrewId -> ([CrewRow] -> CrewRow -> IO (Check CrewRow)) -> IO (Check CrewRow)
+withCrew c cid k = crewRows c >>= \cs ->
+  maybe (pure (refuse "no such crew")) (k cs) (find (\r -> r.crew == cid) cs)

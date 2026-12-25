@@ -54,11 +54,20 @@ struct AdminData: Codable, Equatable {
         var id: String { rider }
     }
 
+    /// A real crew and who is in it; each rider's own flags aren't here.
+    struct Crew: Codable, Equatable, Identifiable {
+        var id: String
+        var name: String
+        var riders: [String]
+    }
+
     var push: Push
     var requests: [Device]
     var devices: [Device]
     var bans: [Ban]
     var admins: [Admin]
+    /// Missing from a view kept by an older build.
+    var crews: [Crew]?
 }
 
 @MainActor
@@ -92,9 +101,11 @@ final class AdminStore: ObservableObject {
     }
 
     /// One change (live/API.md POST /app/admin/change): true once done.
+    /// [key] tells apart changes of one kind on different things (a crew's
+    /// riders) without sending it, as [target] is sent.
     @discardableResult
-    func change(_ op: String, target: String = "", _ fields: [String: Any] = [:]) async -> Bool {
-        let key = Self.busyKey(op, target)
+    func change(_ op: String, target: String = "", key extra: String = "", _ fields: [String: Any] = [:]) async -> Bool {
+        let key = Self.busyKey(op, target.isEmpty ? extra : target)
         guard !busy.contains(key) else { return false }
         busy.insert(key)
         problem = nil
@@ -237,6 +248,9 @@ struct AdminView: View {
                 }
                 NavigationLink { AdminAdminsView() } label: {
                     LabeledContent("Admins", value: store.data?.admins.map(\.rider).joined(separator: ", ") ?? "")
+                }
+                NavigationLink { AdminCrewsView() } label: {
+                    LabeledContent("Crews", value: store.data?.crews.map { "\($0.count)" } ?? "")
                 }
             }
             if let p = store.problem {
@@ -509,6 +523,127 @@ struct AdminAdminsView: View {
                     }
                 }
                 .navigationTitle("Make an admin")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picking = false } } }
+            }
+        }
+    }
+}
+
+/// Every crew: make one, or open one to rename, fill, empty or delete it.
+struct AdminCrewsView: View {
+    @ObservedObject private var store = AdminStore.shared
+    @State private var naming = false
+    @State private var name = ""
+
+    var body: some View {
+        List {
+            Section {
+                if store.data?.crews?.isEmpty ?? true {
+                    Text("No crews yet.").foregroundStyle(.secondary)
+                }
+                ForEach(store.data?.crews ?? []) { c in
+                    NavigationLink { AdminCrewView(id: c.id) } label: {
+                        LabeledContent(c.name, value: c.riders.count == 1 ? "1 rider" : "\(c.riders.count) riders")
+                    }
+                }
+            }
+            Section {
+                Button("New crew") { name = ""; naming = true }
+                    .disabled(store.busy.contains(AdminStore.busyKey("crew-new")))
+            } footer: {
+                Text("A rider you add hears about everyone in the crew (going, start, end and messages) until they change it on the crew's page under Notifications.")
+            }
+            if let p = store.problem {
+                Section { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+        }
+        .navigationTitle("Crews")
+        .refreshable { await store.refresh() }
+        .alert("New crew", isPresented: $naming) {
+            TextField("Name", text: $name)
+            Button("Make it") {
+                let n = name.trimmingCharacters(in: .whitespaces)
+                if !n.isEmpty { Task { await store.change("crew-new", ["name": n]) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+/// One crew: who is in it, adding and removing riders, renaming and deleting.
+struct AdminCrewView: View {
+    let id: String
+    @ObservedObject private var store = AdminStore.shared
+    @ObservedObject private var alerts = LiveAlerts.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var picking = false
+    @State private var renaming = false
+    @State private var deleting = false
+    @State private var name = ""
+
+    private var crew: AdminData.Crew? { store.data?.crews?.first { $0.id == id } }
+
+    var body: some View {
+        List {
+            if let crew {
+                Section("Riders") {
+                    if crew.riders.isEmpty {
+                        Text("Nobody in it yet.").foregroundStyle(.secondary)
+                    }
+                    ForEach(crew.riders, id: \.self) { r in
+                        HStack {
+                            Text(r)
+                            Spacer()
+                            if store.busy.contains(AdminStore.busyKey("crew-remove", r)) {
+                                ProgressView()
+                            } else {
+                                Button("Remove", role: .destructive) {
+                                    Task { await store.change("crew-remove", key: r, ["crew": id, "rider": r]) }
+                                }
+                            }
+                        }
+                    }
+                    Button("Add a rider") { picking = true }
+                }
+                Section {
+                    Button("Rename") { name = crew.name; renaming = true }
+                    Button("Delete crew", role: .destructive) { deleting = true }
+                }
+            } else {
+                Text("This crew isn't there any more.").foregroundStyle(.secondary)
+            }
+            if let p = store.problem {
+                Section { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+        }
+        .navigationTitle(crew?.name ?? "Crew")
+        .refreshable { await store.refresh() }
+        .onAppear { alerts.loadRiders() }
+        .alert("Rename crew", isPresented: $renaming) {
+            TextField("Name", text: $name)
+            Button("Rename") {
+                let n = name.trimmingCharacters(in: .whitespaces)
+                if !n.isEmpty { Task { await store.change("crew-rename", ["crew": id, "name": n]) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .confirmationDialog("Delete \(crew?.name ?? "this crew")?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete crew", role: .destructive) {
+                Task { if await store.change("crew-delete", ["crew": id]) { dismiss() } }
+            }
+        } message: {
+            Text("Everyone in it stops hearing about each other through it. Their other crews don't change.")
+        }
+        .sheet(isPresented: $picking) {
+            NavigationStack {
+                let have = Set(crew?.riders ?? [])
+                List(alerts.riders.filter { !have.contains($0) }, id: \.self) { r in
+                    Button(r) {
+                        picking = false
+                        Task { await store.change("crew-add", key: r, ["crew": id, "rider": r]) }
+                    }
+                }
+                .navigationTitle("Add to \(crew?.name ?? "crew")")
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { picking = false } } }
             }
         }
