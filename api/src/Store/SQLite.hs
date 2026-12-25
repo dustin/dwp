@@ -15,6 +15,7 @@ import           Data.Time                  (getCurrentTime)
 import           Effectful                  (Eff, IOE, liftIO, (:>))
 import           Effectful.Dispatch.Dynamic (interpret)
 import           FX.Store
+import qualified Store.Admin                as Admin
 import qualified Store.Commands             as Commands
 import qualified Store.Edits                as Edits
 import qualified Store.Crews                as Crews
@@ -99,3 +100,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   PrunePushed now -> writing db \c -> Push.prunePushed c now
   TakeFinishedExports -> writing db Push.takeFinishedExports
   PushSwitch off now -> writing db \c -> Push.pushSwitch c off now
+  IsAdmin who -> reading db \c -> Admin.isAdmin c who
+  Admins -> reading db Admin.admins
+  ChangeAdmin rider on by at -> transaction db \c -> Admin.setAdmin c rider on by at
+  LogAdmin by device op args why at -> writing db \c -> Admin.logAdmin c by device op args why at

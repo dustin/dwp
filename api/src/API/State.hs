@@ -1,6 +1,6 @@
 -- | A device's whole view of itself, on every signed
 -- /app reply, so the apps never ask for it separately:
--- @{account, mine, uploads, export, edits}@.
+-- @{account, mine, uploads, export, edits, admin}@.
 module API.State
   ( DeviceState (..)
   , recentUploads
@@ -22,6 +22,7 @@ data DeviceState = DeviceState
   , uploads :: [UploadRow]
   , export  :: Maybe ExportView
   , edits   :: [EditView]
+  , admin   :: Bool -- ^ linked to an admin rider: the app shows its admin controls
   }
 
 instance ToJSON DeviceState where
@@ -30,7 +31,8 @@ instance ToJSON DeviceState where
     , "mine" .= s.mine
     , "uploads" .= map UploadView s.uploads
     , "export" .= s.export
-    , "edits" .= s.edits ]
+    , "edits" .= s.edits
+    , "admin" .= s.admin ]
 
 -- | How many uploads the state carries.
 recentUploads :: Int

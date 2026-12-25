@@ -11,8 +11,12 @@ module API.Handler
   , readCapped
   ) where
 
-import           API.Bus                   (ApiMessage (GearMsg, GlitchMsg, RunGearMsg, SplitMsg, TrimMsg),
-                                            Change (..), changeMessage)
+import           API.Admin                 (AdminNote (..), AdminOp (..),
+                                            opArgs, opName, parseAdminOp)
+import qualified API.Admin                 as Admin
+import           API.Bus                   (ApiMessage (AdminMsg, GearMsg, GlitchMsg, RunGearMsg, SplitMsg, TrimMsg),
+                                            BotCommand (..), Change (..),
+                                            changeMessage)
 import           API.Edits                 (Accepted (..), parseEdits)
 import qualified API.Edits                 as Edits
 import           API.Check                 (Check, asBool, asList, asNumber, asObject,
@@ -20,8 +24,8 @@ import           API.Check                 (Check, asBool, asList, asNumber, asO
 import           API.Counts                (spotCounts)
 import           API.Crews                 (parseCrewSet)
 import qualified API.Crews                 as Crews
-import           API.Events                (EventBatch (..), linkCode,
-                                            parseBatch, spots)
+import           API.Events                (DeviceRow (..), EventBatch (..),
+                                            linkCode, parseBatch, spots)
 import qualified API.Events                as Events
 import           API.Exports               (ExportView (..))
 import qualified API.Exports               as Exports
@@ -69,7 +73,7 @@ import qualified Data.ByteArray            as BA
 import qualified Data.ByteString           as BS
 import qualified Data.ByteString.Lazy      as LBS
 import           Data.Foldable             (for_)
-import           Data.Maybe                (maybeToList)
+import           Data.Maybe                (fromMaybe, isJust, maybeToList)
 import           Data.Text                 (Text)
 import qualified Data.Text                 as T
 import qualified Data.Text.Encoding        as TE
@@ -85,7 +89,7 @@ import           FX.Wake                   (Wake, wakePush)
 import           Live.Feed                 (After (..), Session (..))
 import           Network.HTTP.Types        (Status, StdMethod (..),
                                             hContentType, status200, status400,
-                                            status401, status404, status405,
+                                            status401, status403, status404, status405,
                                             status413, status503)
 import qualified Network.Wai               as Wai
 import           Text.Read                 (readMaybe)
@@ -137,6 +141,8 @@ routes token =
   , (POST, "/app/split", splitPost)
   , (POST, "/app/edits", editsPost)
   , (POST, "/app/run-checks", runChecksPost)
+  , (POST, "/app/admin", adminPost)
+  , (POST, "/app/admin/change", adminChangePost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/table/:name", bearer token >> tableGet)
@@ -153,6 +159,8 @@ routes token =
   , (GET, "/backend/live/bans", bearer token >> liveBansGet)
   , (GET, "/backend/push", bearer token >> pushSwitchAt Nothing)
   , (POST, "/backend/push", bearer token >> pushSwitchPost)
+  , (GET, "/backend/admins", bearer token >> adminsGet)
+  , (POST, "/backend/admins", bearer token >> adminsPost)
   ]
 
 -- | For the tailnet listener: /backend and nothing else.
@@ -450,6 +458,98 @@ runChecksPost = do
   kept <- orRefuse (storeChecks who cs t)
   withState who ["acked" .= kept]
 
+-- * Admin controls ("API.Admin")
+
+-- | The admin controls' view for a device linked to an admin rider:
+-- @{key, days?}@ answered with push, requests, recent devices, bans and
+-- admins (and the state).
+adminPost :: Api es => Action es ()
+adminPost = do
+  (who, o) <- signed Admin.maxBody withKey
+  _ <- adminRider who
+  v <- lift (adminView (daysOf o))
+  withState who (pairsOf v)
+
+-- | One admin change, @{key, op, ...}@ ("API.Admin"): done, logged and
+-- told to the bot, then answered with the view as it now stands.
+adminChangePost :: Api es => Action es ()
+adminChangePost = do
+  (who, o) <- signed Admin.maxBody withKey
+  by@(Rider byName) <- adminRider who
+  op <- checked (parseAdminOp o)
+  t <- lift now
+  result <- lift (applyAdmin by op t)
+  lift (logAdmin byName (Just who) (opName op) (object (opArgs op)) (either (\(Refusal why) -> Just why) (const Nothing) result) (timestamp t))
+  extra <- checked result
+  v <- lift do
+    send \i -> AdminMsg i AdminNote {by, device = who, op, at = timestamp t, extra}
+    adminView (daysOf o)
+  withState who (pairsOf v)
+
+-- | The device's rider, if it's an admin; a 403 otherwise.
+adminRider :: Api es => Device -> Action es Rider
+adminRider who = do
+  ok <- lift (isAdmin who)
+  unless ok $ refuse status403 "admins only"
+  lift (riderOf who) >>= maybe (refuse status403 "admins only") pure
+
+-- | A body's @days@ for the recent devices: 7 when it says none.
+daysOf :: Object -> Double
+daysOf o = fromMaybe 7 (field "days" o >>= asNumber)
+
+-- | What the admin controls show: notifications, the open requests (all of
+-- them), devices heard from in the last days, bans and admins.
+adminView :: (Store :> es, Live :> es, Clock :> es) => Double -> Eff es Value
+adminView days = do
+  t <- now
+  (off, since) <- pushSwitch Nothing (timestamp t)
+  recent <- listPeople (daysBefore days t) t
+  claims <- filter (isJust . (.claim)) <$> listPeople Nothing t
+  bans <- bansNow (timestamp t)
+  as <- admins
+  pure (object
+    [ "push" .= object ["off" .= off, "since" .= since]
+    , "requests" .= claims
+    , "devices" .= recent
+    , "bans" .= [object ["who" .= w, "until" .= till] | (w, till) <- M.toList bans]
+    , "admins" .= as
+    , "days" .= days ])
+
+-- | Do one admin change: the fields the bot hears with it, or the refusal.
+-- A link is the bot's to do (it knows the riders, and adds a new one), so
+-- here it only has to be a device we know.
+applyAdmin :: (Store :> es, Live :> es, Bus :> es, Wake :> es) => Rider -> AdminOp -> UTCTime -> Eff es (Check [Pair])
+applyAdmin by@(Rider byName) op t = case op of
+  PushOff off -> do
+    _ <- pushSwitch (Just off) ts
+    wakePush
+    pure (Right [])
+  OnDevice action d -> onDevice action d
+  Ban who minutes -> do
+    setBan who (banUntil minutes ts)
+    ended <- banLive who (banUntil minutes ts) ts
+    pure (Right ["until" .= banUntil minutes ts, "ended" .= ended])
+  End who kind -> do
+    ended <- endLive kind who ts
+    pure (Right ["ended" .= ended])
+  LinkTo d _ _ -> deviceInfo d >>= \case
+    Nothing -> pure (Left (Refusal "no such device"))
+    Just _ -> pure (Right [])
+  SetAdmin r on
+    | not on && r == by -> pure (Left (Refusal "you can't remove yourself as an admin"))
+    | otherwise -> fmap (const []) <$> changeAdmin r on byName ts
+  where
+    ts = timestamp t
+    onDevice action (Device h) = applyCommand (deviceCommand action h) t >>= \case
+      Left why -> pure (Left why)
+      Right (_, changed) -> do
+        mapM_ tell changed
+        linkedRiders >>= setRiders
+        pure (Right [])
+    deviceCommand action h = BotCommand
+      { kind = "devices", re = Nothing
+      , body = KM.fromList [("device", String h), ("action", String (opName (OnDevice action (Device h))))] }
+
 healthPost :: Api es => Action es ()
 healthPost = do
   (who, o) <- signed Health.maxBody withKey
@@ -646,6 +746,33 @@ pushSwitchAt turn = do
   (off, since) <- lift (pushSwitch turn t)
   lift wakePush
   json (object ["off" .= off, "since" .= since])
+
+-- | The bot's !admins: every admin.
+adminsGet :: Api es => Action es ()
+adminsGet = do
+  as <- lift admins
+  json (object ["admins" .= as])
+
+-- | The bot's !admin and !unadmin: {rider, admin: true|false, by} (by: the
+-- room admin who asked). A room admin may remove anyone, themselves
+-- included: the bot is how the first admin is made, and how a lost one is
+-- put back.
+adminsPost :: Api es => Action es ()
+adminsPost = do
+  body <- bounded 4096
+  (rider, on, by) <- maybe (refuse status400 shape) pure (decodeStrict body >>= asObject >>= adminOf)
+  t <- timestamp <$> lift now
+  done <- lift (changeAdmin rider on by t)
+  lift (logAdmin by Nothing (if on then "admin-add" else "admin-remove") (object ["rider" .= rider]) (either (\(Refusal why) -> Just why) (const Nothing) done) t)
+  _ <- checked done
+  json . (\as -> object ["admins" .= as]) =<< lift admins
+  where
+    shape = "body is {rider, admin: true|false, by}"
+    adminOf o = do
+      rider <- T.toLower <$> (field "rider" o >>= asText)
+      on <- field "admin" o >>= asBool
+      by <- field "by" o >>= asText
+      pure (Rider rider, on, by)
 
 -- | dwp-live-replay's batches: through the feed like an app's, so the
 -- follow page, the apps, the bot and the log all see them.

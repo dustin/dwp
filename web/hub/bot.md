@@ -195,6 +195,13 @@ own plans but nobody else counts it.
 | `!bans` | Who's banned from live sharing, and until when |
 | `!push off` | Stop every phone and watch notification at once, Need help included; each is posted to the admin room instead |
 | `!push on` | Start notifications again (`!push` alone says which it is) |
+| `!admin walter` | Give a rider the admin controls in the apps (they need a linked device); admins can then add others there |
+| `!unadmin walter` | Take them away |
+| `!admins` | Who has the admin controls in the apps |
+
+What an admin does from the apps (notifications, quiet, hide, refuse, bans,
+ending live sessions, links and admins) is posted in the admin room as
+"walter (app): …".
 
 When an app asks for a name, the bot posts it in the main room as its own
 📱 request. React ✅ to accept the name it asked for, reply with a rider's

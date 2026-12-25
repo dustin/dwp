@@ -276,6 +276,9 @@ HELP_PEOPLE = [
     ("!bans", "who's banned from live sharing, and until when"),
     ("!push off", "stop every phone and watch notification at once, Need help included; each is posted to the admin room instead"),
     ("!push on", "start notifications again (!push alone says which it is)"),
+    ("!admin walter", "give a rider the admin controls in the apps (they need a linked device; admins can then add others there)"),
+    ("!unadmin walter", "take them away"),
+    ("!admins", "who has the admin controls in the apps"),
     ("(a reply to a 📱 request) walter", "link that device to Walter; \"new <name>\" adds a new rider (after a ✅ on my ➕ question); ✅ takes the name asked for; 👎 refuses"),
 ]
 HELP_ALERTS = [
@@ -1216,7 +1219,8 @@ class Bot:
         self.api_lock = threading.RLock()  # the requests, between the API thread and the room's
         handlers = {"device": self.on_device,
                     "live": lambda msg: self.starts.on(msg, lambda content: self.broadcast(content, "live")),
-                    "push-held": lambda msg: self.mx.send(self.rooms[0], live_runs.held(msg))}  # the admin room
+                    "push-held": lambda msg: self.mx.send(self.rooms[0], live_runs.held(msg)),  # the admin room
+                    "admin": self.on_admin}  # an admin's change from the app
         self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
         self.api = api_link.ApiLink(host, port, self.args.state_dir, handlers, log=log)
         uploads = phone_uploads.Uploads(os.path.join(self.args.state_dir, "app-uploads.json"), self.api.command,
@@ -1248,6 +1252,16 @@ class Bot:
         with self.api_lock:
             self.requests.on_device(msg["device"], lambda text: self.mx.notice(room, text),
                                     lambda mid, text: self.mx.edit(room, mid, text))
+
+    def on_admin(self, msg):
+        """What an admin did from the app, said in the admin room; a link is
+        done here, since only the bot knows the riders (and can add one)."""
+        room = self.rooms[0]
+        if msg.get("op") != "link":
+            self.mx.notice(room, app_people.admin_text(msg))
+            return
+        with self.api_lock:
+            self.mx.notice(room, self.requests.app_link(msg, self.riders(), self.api.command, self.add_rider))
 
     def expire_requests(self):
         """Say so on link requests nobody answered in 24 h."""
@@ -1510,7 +1524,7 @@ class Bot:
                     self.mx.notice(room, "❌ I'm not connected to dwp-api (MQTT).", reply_to=eid)
                     return
                 said = app_people.command(words[0], words[1:], self.riders(), api and api.command,
-                                          lambda t: self.mx.notice(room, t, reply_to=eid))
+                                          lambda t: self.mx.notice(room, t, reply_to=eid), sender=sender)
                 if said:
                     self.mx.notice(room, said, reply_to=eid)
             return

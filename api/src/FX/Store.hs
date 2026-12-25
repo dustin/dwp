@@ -59,9 +59,14 @@ module FX.Store
   , prunePushed
   , takeFinishedExports
   , pushSwitch
+  , isAdmin
+  , admins
+  , changeAdmin
+  , logAdmin
   , SyncPage (..)
   ) where
 
+import           API.Admin       (AdminRow)
 import           API.Bus         (BotCommand, Change)
 import           API.Check       (Check)
 import           API.Counts      (Latest)
@@ -192,5 +197,14 @@ data Store :: Effect where
   -- | The bot's !push: turn notifications off (True) or on (False), or just
   -- ask (Nothing). Whether they're off, and since when.
   PushSwitch :: Maybe Bool -> Timestamp -> Store m (Bool, Maybe Timestamp)
+  -- | Whether the device is linked to an admin rider ("API.Admin").
+  IsAdmin :: Device -> Store m Bool
+  -- | Every admin.
+  Admins :: Store m [AdminRow]
+  -- | Make a rider an admin (True) or not, as someone says.
+  ChangeAdmin :: Rider -> Bool -> Text -> Timestamp -> Store m (Check ())
+  -- | Log an admin change: who, from which device, the op, its fields, why
+  -- it was refused (Nothing: done).
+  LogAdmin :: Text -> Maybe Device -> Text -> Value -> Maybe Text -> Timestamp -> Store m ()
 
 makeEffect ''Store

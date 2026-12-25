@@ -21,6 +21,7 @@ EXCEPTIONS = {
     "synced": "the sync's own bookkeeping: how far the database has each table",
     "live_bans": "moderation state that lasts hours at most (!ban): who can't share live until when; no rider data",
     "push_switch": "an admin's switch (!push off): whether notifications go out right now; no rider data",
+    "admins": "a copy: admin_log (synced) has every change to it, and the database's app_admins view works it out",
 }
 
 

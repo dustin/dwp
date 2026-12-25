@@ -198,6 +198,54 @@ class RequestsTest(Work):
         self.assertEqual(edits, [("$m1", "📱 Device abcdef01 asked to be walter. ✅ Linked to walter by @d.")])
         self.assertEqual(r.open, {})
 
+    def test_app_link_settles_the_request(self):
+        """An admin's link from the app: the request post says who did it."""
+        r = app_people.Requests(os.path.join(self.dir.name, "r.json"))
+        edits = []
+        post = lambda text: self.posts.append(text) or f"$m{len(self.posts)}"  # noqa: E731
+        p = {"device": "abcdef0123", "claim": "kai", "claimed": "2026-12-10T10:00:00-10:00", "n": 0,
+             "last": None, "rider": None}
+        r.on_device(p, post, lambda mid, t: edits.append((mid, t)))
+        msg = {"op": "link", "by": "dustin", "target": "abcdef0123", "rider": "kai"}
+        self.assertEqual(r.app_link(msg, {"dustin"}, self.command, lambda n: None),
+                         "🛠 dustin (app): link abcdef01 to kai: ❌ kai isn't a rider, and the app didn't ask to add them.")
+        self.assertEqual(self.commands, [])
+        added = []
+        self.assertEqual(r.app_link({**msg, "new": True}, {"dustin"}, self.command, lambda n: added.append(n)),
+                         "🛠 dustin (app): link abcdef01 to kai: ✅ (added kai as a new rider; their page is "
+                         "kai.downwind.pro after the next publish).")
+        self.assertEqual(added, ["kai"])
+        self.assertEqual(self.commands, [("devices", {"device": "abcdef0123", "action": "link", "rider": "kai"})])
+        r.on_device({**p, "claim": None, "rider": "kai"}, post, lambda mid, t: edits.append((mid, t)))
+        self.assertEqual(edits, [("$m1", "📱 Device abcdef01 asked to be kai. ✅ Linked to kai by dustin (app).")])
+
+    def test_admin_text(self):
+        now = 1798228800  # 2026-12-25 HST
+        self.assertEqual(app_people.admin_text({"op": "push", "by": "dustin", "off": True}),
+                         "🛠 dustin (app): turned notifications off for everyone, Need help included; "
+                         "each is posted here instead.")
+        self.assertEqual(app_people.admin_text({"op": "quiet", "by": "dustin", "target": "abcdef0123"}),
+                         "🛠 dustin (app): quieted abcdef01 (notifies like a guest).")
+        self.assertEqual(app_people.admin_text({"op": "ban", "by": "dustin", "who": "flying-ray", "minutes": 120,
+                                                "until": now + 7200, "ended": ["s1"]}, now),
+                         f"🛠 dustin (app): banned flying-ray from live sharing until "
+                         f"{app_people._until(now + 7200, now)}; ended 1 live session.")
+        self.assertEqual(app_people.admin_text({"op": "admin-add", "by": "dustin", "rider": "walter"}),
+                         "🛠 dustin (app): made walter an admin.")
+
+    def test_admin_commands(self):
+        calls = []
+
+        def call(path, body=None):
+            calls.append((path, body))
+            return {"admins": [{"rider": "dustin"}, {"rider": "walter"}]}
+        live = app_people.live_text
+        self.assertEqual(live("!admin", ["Walter"], call, "@d:x"),
+                         "🛠 walter has the admin controls in the apps. Admins: dustin, walter.")
+        self.assertEqual(calls, [("/backend/admins", {"rider": "walter", "admin": True, "by": "@d:x"})])
+        self.assertEqual(live("!admins", [], call), "🛠 Admins in the apps: dustin, walter.")
+        self.assertEqual(live("!unadmin", [], call), "Use !unadmin <rider>.")
+
     def test_browser_linked_by_the_phone(self):
         """A rider site's browser (dwp #97) says so, and the phone's code links it."""
         r = app_people.Requests(os.path.join(self.dir.name, "r.json"))

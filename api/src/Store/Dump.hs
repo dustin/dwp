@@ -10,8 +10,9 @@
 -- row goes only once the database has it (the upload rule, 2026-12-15).
 --
 -- Left out: the push tokens (credentials that rotate), replays (copies of
--- runs the database already has), queues (mqtt_outbox) and the GPX itself
--- (kept in the originals archive).
+-- runs the database already has), queues (mqtt_outbox), the GPX itself
+-- (kept in the originals archive) and admins (admin_log has every change
+-- to it, so the database's app_admins view works it out).
 module Store.Dump
   ( dumpTable
   , serverNow
@@ -56,6 +57,7 @@ spec = \case
     ["stored", "session", "hint", "state"] True)
   "records" -> Just (Spec "SELECT * FROM records" ["received", "id"] True)
   "run_checks" -> Just (Spec "SELECT * FROM run_checks" ["id"] False)
+  "admin_log" -> Just (Spec "SELECT * FROM admin_log" ["id"] False)
   "push_sent" -> Just (Spec "SELECT * FROM push_sent" ["at", "session", "kind"] True)
   "push_devices" -> Just (whole
     "SELECT device, platform, app, started, ended, updated, messages, help, arriving, going,\

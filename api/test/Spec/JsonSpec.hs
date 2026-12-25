@@ -64,7 +64,7 @@ spec = do
     map (pyRepr . Just . Number) [5, 1.5, scientific 1 1_000_000_000] `shouldBe` ["5", "1.5", "inf"]
   describe "device state" do
     it "has every part, and account {} for a device that never claimed" do
-      toJSON (DeviceState Nothing [] [] Nothing []) `shouldBe` object ["account" .= object [], "mine" .= ([] :: [Value]), "uploads" .= ([] :: [Value]), "export" .= Null, "edits" .= ([] :: [Value])]
+      toJSON (DeviceState Nothing [] [] Nothing [] False) `shouldBe` object ["account" .= object [], "mine" .= ([] :: [Value]), "uploads" .= ([] :: [Value]), "export" .= Null, "edits" .= ([] :: [Value]), "admin" .= False]
     it "leaves why out of an account that has none" do
       toJSON (Account "walter" Pending Nothing) `shouldBe` object ["name" .= ("walter" :: Text), "status" .= ("pending" :: Text)]
 

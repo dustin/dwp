@@ -16,6 +16,7 @@ extra-source-files:
 
 library
   exposed-modules:
+      API.Admin
       API.Bus
       API.Check
       API.Cors
@@ -61,6 +62,7 @@ library
       Push.Notice
       Push.Replies
       Push.Senders
+      Store.Admin
       Store.Commands
       Store.Crews
       Store.Db

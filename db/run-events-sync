@@ -207,6 +207,11 @@ TABLES = [
      [c("id", "BIGINT"), c("upload", "VARCHAR"), c("rider", "VARCHAR"), c("device", "VARCHAR"),
       c("rules", "INTEGER"), c("app", "VARCHAR"), c("stats", "JSON"), c("received", "DOUBLE")],
      ["id"]),
+    # every admin change from the apps or the bot (API.Admin); app_admins is worked out from it
+    ("admin_log", "app_admin_log",
+     [c("id", "BIGINT"), c("logged", "DOUBLE", "at"), c("admin", "VARCHAR", "by"), c("device", "VARCHAR"), c("op", "VARCHAR"),
+      c("args", "JSON"), c("refused", "VARCHAR")],
+     ["id"]),
     ("push_sent", "push_sent",
      [c("session", "VARCHAR"), c("kind", "VARCHAR"), c("sent_at", "DOUBLE", "at"), c("sent", "INTEGER")],
      ["sent_at", "session", "kind"]),

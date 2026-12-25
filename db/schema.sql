@@ -940,6 +940,29 @@ CREATE TABLE app_run_checks(
   stats JSON,
   received DOUBLE          -- when dwp-api stored it
 );
+-- Every admin change from the apps' admin controls or the bot's !admin
+-- (dwp-api admin_log, api/src/API/Admin.hs): admin is the admin rider (or
+-- the bot's sender; dwp-api's "by"), device none from the bot, args the op's
+-- fields as JSON, refused why it was turned down (null: done).
+CREATE TABLE app_admin_log(
+  id BIGINT PRIMARY KEY,   -- dwp-api's; the sync pages by it
+  logged DOUBLE,           -- epoch seconds, dwp-api's clock (its "at")
+  admin VARCHAR,
+  device VARCHAR,
+  op VARCHAR,              -- push, hide, unhide, quiet, unquiet, refuse, ban, unban, end, link, admin-add, admin-remove
+  args JSON,
+  refused VARCHAR
+);
+-- Who's an admin now: each rider's latest admin-add or admin-remove that went through.
+CREATE VIEW app_admins AS
+SELECT rider, admin AS added_by, to_timestamp(logged) AS added_at
+FROM (
+  SELECT args->>'rider' AS rider, op, admin, logged,
+         row_number() OVER (PARTITION BY args->>'rider' ORDER BY id DESC) AS n
+  FROM app_admin_log
+  WHERE op IN ('admin-add', 'admin-remove') AND refused IS NULL
+)
+WHERE n = 1 AND op = 'admin-add';
 -- Every stat a phone sent that isn't what the database has for the run
 -- (numbers within the corpus's tolerance, 1e-6 + 1e-9 relative, are the
 -- same). edited: the run was trimmed by hand or had readings dropped since,

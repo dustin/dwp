@@ -29,6 +29,14 @@ device to a rider, hiding one from the public counts.
                                  off stops them all at once (each one is
                                  posted here instead, never sent later);
                                  on starts them again
+    !admin <rider>               they get the admin controls in the apps
+                                 (they need a linked device); from then on
+                                 they can add other admins there too
+    !unadmin <rider>
+    !admins                      who has them
+
+What an admin does in the apps is posted here as "<rider> (app): ...";
+a link from the app is done here (admin_text, Requests.app_link).
 
 <who> is a rider or a guest's name as the live map shows it (flying-ray).
 
@@ -65,7 +73,7 @@ USAGE = {"link": "!link <device> <rider>", "unlink": "!unlink <device>", "refuse
 
 # Live sessions (live/API.md /backend/live/*): straight to dwp-api over
 # HTTP with the token, so they don't need MQTT.
-LIVE_COMMANDS = {"!end", "!ban", "!unban", "!bans", "!push"}
+LIVE_COMMANDS = {"!end", "!ban", "!unban", "!bans", "!push", "!admin", "!unadmin", "!admins"}
 HST = ZoneInfo("Pacific/Honolulu")
 DURATION = re.compile(r"^(\d+(?:\.\d+)?)\s*(m|min|h|hr|d)?$")
 
@@ -94,9 +102,11 @@ def _sessions(n):
     return f"{n} live session" + ("" if n == 1 else "s")
 
 
-def live_text(cmd, words, call=None):
-    """!end, !ban, !unban, !bans: the reply."""
+def live_text(cmd, words, call=None, sender=None):
+    """!end, !ban, !unban, !bans, !push, !admin, !unadmin, !admins: the reply."""
     call = call or _call
+    if cmd in ("!admin", "!unadmin", "!admins"):
+        return admin_command(cmd, words, call, sender)
     if cmd == "!push":
         if len(words) > 1 or (words and words[0].lower() not in ("on", "off")):
             return "Use !push, !push off or !push on."
@@ -132,6 +142,59 @@ def live_text(cmd, words, call=None):
     r = call("/backend/live/ban", {"who": who, "minutes": minutes})
     ended = f" Ended {_sessions(len(r['ended']))}." if r.get("ended") else ""
     return f"🚫 No live sharing from {who} until {_until(r['until'])}.{ended}"
+
+
+def admin_command(cmd, words, call, sender):
+    """!admin <rider>, !unadmin <rider>, !admins: the reply."""
+    if cmd == "!admins":
+        if words:
+            return "Use !admins."
+    elif len(words) != 1:
+        return f"Use {cmd} <rider>."
+    if cmd == "!admins":
+        admins = call("/backend/admins")["admins"]
+    else:
+        admins = call("/backend/admins", {"rider": words[0].lower(), "admin": cmd == "!admin",
+                                          "by": sender or "the bot"})["admins"]
+    names = ", ".join(a["rider"] for a in admins)
+    if cmd == "!admin":
+        return f"🛠 {words[0].lower()} has the admin controls in the apps. Admins: {names}."
+    if cmd == "!unadmin":
+        return f"🛠 {words[0].lower()} no longer has the admin controls. Admins: {names or 'nobody'}."
+    return f"🛠 Admins in the apps: {names}." if names else "Nobody has the admin controls in the apps yet."
+
+
+DEVICE_VERBS = {"hide": "hid {t} from the counts", "unhide": "counted {t} again",
+                "quiet": "quieted {t} (notifies like a guest)", "unquiet": "un-quieted {t}",
+                "refuse": "refused {t}'s claim"}
+
+
+def admin_text(msg, now=None):
+    """What an admin did from the app (dwp-api's admin message), for the
+    admin room. A link is said by Requests.app_link instead."""
+    op, by = msg.get("op"), msg.get("by", "?")
+    t = (msg.get("target") or "")[:8]
+    if op == "push":
+        what = ("turned notifications off for everyone, Need help included; each is posted here instead"
+                if msg.get("off") else "turned notifications on")
+    elif op in DEVICE_VERBS:
+        what = DEVICE_VERBS[op].format(t=t)
+    elif op == "ban":
+        ended = f"; ended {_sessions(len(msg['ended']))}" if msg.get("ended") else ""
+        until = f" until {_until(msg['until'], now)}" if msg.get("until") else ""
+        what = f"banned {msg.get('who')} from live sharing{until}{ended}"
+    elif op == "unban":
+        what = f"lifted {msg.get('who')}'s live sharing ban"
+    elif op == "end":
+        n = len(msg.get("ended") or [])
+        what = f"ended {msg.get('who')}'s {_sessions(n)}" if n else f"tried to end {msg.get('who')}'s live sessions (none open)"
+    elif op == "admin-add":
+        what = f"made {msg.get('rider')} an admin"
+    elif op == "admin-remove":
+        what = f"removed {msg.get('rider')} as an admin"
+    else:
+        what = f"did {op}"
+    return f"🛠 {by} (app): {what}."
 
 
 def _call(path, body=None):
@@ -263,12 +326,13 @@ def change_text(cmd, words, riders, send, reply):
     return None
 
 
-def command(cmd, words, riders, send, reply):
+def command(cmd, words, riders, send, reply, sender=None):
     """A people command: the reply now (or None), and later replies through
-    reply(text). Problems are replies too."""
+    reply(text). Problems are replies too. sender is the room admin, for
+    what's logged."""
     try:
         if cmd in LIVE_COMMANDS:
-            return live_text(cmd, words)
+            return live_text(cmd, words, sender=sender)
         return people_text(words) if cmd == "!people" else change_text(cmd, words, riders, send, reply)
     except Trouble as e:
         return f"❌ {e}"
@@ -443,6 +507,30 @@ class Requests:
         req["by"] = sender
         self.save()
         return f"✅ {req['device'][:8]} is {name}." + note
+
+    def app_link(self, msg, riders, send, add_rider):
+        """An admin's link from the app (dwp-api's admin message, op link):
+        the device to rider, adding the rider first when the app asked for a
+        new one. Settles the device's request post like a reply would.
+        Returns the room's note."""
+        by, device, name = f"{msg.get('by', '?')} (app)", msg.get("target") or "", (msg.get("rider") or "").lower()
+        head = f"🛠 {by}: link {device[:8]} to {name}"
+        if name not in riders:
+            if not msg.get("new"):
+                return f"{head}: ❌ {name} isn't a rider, and the app didn't ask to add them."
+            if not NAME.match(name):
+                return f"{head}: ❌ {name} won't do as a rider name."
+            trouble = add_rider(name)
+            if trouble:
+                return f"{head}: ❌ couldn't add {name}: {trouble}"
+        for req in self.open.values():
+            if req["device"] == device:
+                req["by"] = by
+        self.save()
+        send("devices", {"device": device, "action": "link", "rider": name})
+        added = f" (added {name} as a new rider; their page is {name}.downwind.pro after the next publish)" \
+            if name not in riders else ""
+        return f"{head}: ✅{added}."
 
     def deny(self, mid, sender, send):
         req = self.open[mid]

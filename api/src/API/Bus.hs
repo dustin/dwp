@@ -15,6 +15,7 @@ module API.Bus
   , parseCommand
   ) where
 
+import           API.Admin            (AdminNote)
 import           API.Check            (Check)
 import           API.Edits            (EditRow)
 import           API.Events           (DeviceRow)
@@ -58,6 +59,7 @@ data ApiMessage
   | GearMsg MsgId GearRequest -- ^ a rider adds, renames or retires gear, or says what it's for (dwp #107)
   | Result MsgId (Maybe Value) (Check Value) -- ^ the command's id, as it sent it
   | HeldMsg MsgId [Value] -- ^ notifications push-off kept from going out, each {title, body, kind, rider, urgent}
+  | AdminMsg MsgId AdminNote -- ^ an admin changed something from the app: the bot posts it (and does a link)
 
 -- | The topic's last level.
 apiKind :: ApiMessage -> Text
@@ -74,6 +76,7 @@ apiKind = \case
   GearMsg {} -> "gear"
   Result {} -> "result"
   HeldMsg {} -> "push-held"
+  AdminMsg {} -> "admin"
 
 changeMessage :: Change -> MsgId -> ApiMessage
 changeMessage = flip Changed
@@ -95,6 +98,9 @@ instance ToJSON ApiMessage where
     Result i re (Left (Refusal why)) -> object ["id" .= i, "re" .= re, "ok" .= False, "why" .= why]
     Result i re (Right v) -> object ["id" .= i, "re" .= re, "ok" .= True, "value" .= v]
     HeldMsg i held -> object ["id" .= i, "held" .= held]
+    AdminMsg i n -> case toJSON n of
+      Object o -> Object (KM.insert "id" (toJSON i) o)
+      v        -> v
 
 -- | bot → dwp-api: the topic's last level and the body, read as the
 -- Python server read it (each command checks its own fields).

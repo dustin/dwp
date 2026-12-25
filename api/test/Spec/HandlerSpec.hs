@@ -747,6 +747,84 @@ spec = do
         , ("started", Bool False), ("ended", Bool False), ("messages", Bool False) ]
       at ["error"] (jsonBody refused) `shouldBe` Just (String "not in that crew")
 
+  describe "admin controls in the apps" do
+    let makeAdmin w rider = rawPost w [("Authorization", "Bearer sekrit")] "/backend/admins"
+          (encode (object ["rider" .= (rider :: Text), "admin" .= True, "by" .= ("@dustin:example.org" :: Text)]))
+        change w fields = signedPost w secretA "/app/admin/change" fields
+
+    it "are for admins only, and the state says who is one" do
+      w <- newWorld
+      link w secretA
+      r <- signedPost w secretA "/app/admin" []
+      code r `shouldBe` 403
+      code <$> makeAdmin w "nobody" `shouldReturn` 400  -- no linked device
+      code <$> makeAdmin w "walter" `shouldReturn` 200
+      r2 <- signedPost w secretA "/app/admin" []
+      code r2 `shouldBe` 200
+      at ["state", "admin"] (jsonBody r2) `shouldBe` Just (Bool True)
+      at ["push", "off"] (jsonBody r2) `shouldBe` Just (Bool False)
+      at ["admins", "0", "rider"] (jsonBody r2) `shouldBe` Just (String "walter")
+      -- another device, not linked: no admin
+      r3 <- signedPost w secretB "/app/admin" []
+      code r3 `shouldBe` 403
+      at ["admins", "0", "rider"] . jsonBody <$> getAuth w "/backend/admins" `shouldReturn` Just (String "walter")
+
+    it "turn notifications off, quiet a device, and tell the bot each" do
+      w <- newWorld
+      link w secretA
+      _ <- signedPost w secretB "/app/events" [("events", toJSONList [going 1]), ("claim", "kai")]
+      _ <- makeAdmin w "walter"
+      r <- change w [("op", "push"), ("off", Bool True)]
+      code r `shouldBe` 200
+      at ["push", "off"] (jsonBody r) `shouldBe` Just (Bool True)
+      at ["requests", "0", "claim"] (jsonBody r) `shouldBe` Just (String "kai")
+      r2 <- change w [("op", "quiet"), ("target", String (deviceText secretB))]
+      code r2 `shouldBe` 200
+      [at ["quiet"] d | Just (Array ds) <- [at ["devices"] (jsonBody r2)], d <- toList ds
+                      , at ["device"] d == Just (String (deviceText secretB))] `shouldBe` [Just (Number 1)]
+      kinds <- map apiKind <$> sentMessages w
+      length (filter (== "admin") kinds) `shouldBe` 2
+      code <$> change w [("op", "nonsense")] `shouldReturn` 400
+      code <$> change w [("op", "quiet"), ("target", "abcd")] `shouldReturn` 400
+
+    it "ban a rider from live sharing, and lift it" do
+      w <- newWorld
+      link w secretA
+      _ <- makeAdmin w "walter"
+      r <- change w [("op", "ban"), ("who", "Flying-Ray"), ("minutes", Number 120)]
+      code r `shouldBe` 200
+      at ["bans", "0", "who"] (jsonBody r) `shouldBe` Just (String "flying-ray")
+      code <$> change w [("op", "ban"), ("who", "flying-ray"), ("minutes", Number 0)] `shouldReturn` 400
+      r2 <- change w [("op", "unban"), ("who", "flying-ray")]
+      at ["bans", "0"] (jsonBody r2) `shouldBe` Nothing
+
+    it "add and remove other admins, never themselves" do
+      w <- newWorld
+      link w secretA
+      _ <- makeAdmin w "walter"
+      code <$> change w [("op", "admin-remove"), ("rider", "walter")] `shouldReturn` 400
+      code <$> change w [("op", "admin-add"), ("rider", "jeff")] `shouldReturn` 400  -- no device yet
+      _ <- signedPost w secretB "/app/events" [("events", Array mempty), ("claim", "jeff")]
+      bot w "devices" ["device" .= deviceText secretB, "action" .= ("link" :: Text), "rider" .= ("jeff" :: Text)]
+      r <- change w [("op", "admin-add"), ("rider", "jeff")]
+      at ["admins", "0", "rider"] (jsonBody r) `shouldBe` Just (String "jeff")
+      at ["admins", "0", "added_by"] (jsonBody r) `shouldBe` Just (String "walter")
+      r2 <- change w [("op", "admin-remove"), ("rider", "jeff")]
+      at ["admins", "1"] (jsonBody r2) `shouldBe` Nothing
+
+    it "hand a link to the bot, for a device it knows" do
+      w <- newWorld
+      link w secretA
+      _ <- makeAdmin w "walter"
+      _ <- signedPost w secretB "/app/events" [("events", Array mempty), ("claim", "kai")]
+      code <$> change w [("op", "link"), ("target", String (T.replicate 32 "e")), ("rider", "kai")] `shouldReturn` 400
+      r <- change w [("op", "link"), ("target", String (deviceText secretB)), ("rider", "kai"), ("new", Bool True)]
+      code r `shouldBe` 200
+      sent <- sentMessages w
+      [toJSON m | m@(AdminMsg {}) <- sent] `shouldSatisfy` \case
+        [m] -> at ["op"] m == Just (String "link") && at ["new"] m == Just (Bool True) && at ["by"] m == Just (String "walter")
+        _ -> False
+
   describe "the bot's hello" do
     it "hears again of open claims, uploads and exports" do
       w <- newWorld
