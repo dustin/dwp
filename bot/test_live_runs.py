@@ -57,6 +57,21 @@ class StartsTest(unittest.TestCase):
             "🆘 Walter: Need help (12:28). Last position 20.71234, -156.45678. "
             f"Map: {live_runs.FOLLOW}?riders=walter"])
 
+    def test_escort_message_posted_once(self):
+        fact = {"event": "escort-message", "session": "E", "rider": "mariegrace", "started": T0, "last": T0,
+                "escort": {"label": None, "icon": "⛵", "for": ["dustin"]},
+                "hint": {"id": "h1", "t": T0 + 5, "kind": "message", "text": "STOP", "emoji": "✋", "ack": True}}
+        self.on(fact, T0 + 6)
+        self.on(fact, T0 + 7)  # QoS 1: it can come twice
+        self.on({**fact, "escort": {"label": "Ka'a boat", "icon": "🛥️", "for": []},
+                 "hint": {"id": "h2", "t": T0 + 9, "kind": "hazard", "lat": 21.0, "lon": -156.5}}, T0 + 10)
+        when = live_runs.datetime.fromtimestamp(T0 + 5, live_runs.HST).strftime("%H:%M")
+        when2 = live_runs.datetime.fromtimestamp(T0 + 9, live_runs.HST).strftime("%H:%M")
+        self.assertEqual(self.posts, [
+            f"⛵ Escort · mariegrace → Dustin: ✋ STOP ({when}), asks for an acknowledgement. Map: {live_runs.FOLLOW}?riders=dustin",
+            f"🛥️ Ka'a boat → everyone: Hazard ({when2}), at 21.00000, -156.50000. Map: {live_runs.FOLLOW}",
+        ])
+
     def test_off_course_once_until_back(self):
         route = {"id": "pailolo", "name": "Pailolo Channel", "state": "off", "side": "left", "edge_m": 230.4}
         self.on(run(), T0 + 20)
