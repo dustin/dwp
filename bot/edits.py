@@ -142,15 +142,24 @@ def compare_apply(e, current, apply):
 
 # Reading and changing the database.
 
+CONFLICT_TRIES = 3  # a write conflict with an import or another edit is tried again
+
+
 def change(sql, dwids=(), auto_trim=False):
     """Run sql in one transaction, recomputing runs dwids' stats in it (and,
     with auto_trim, trimming those with no trim at their ends on land).
-    Publishing is left to the caller."""
+    A write conflict (the import that made the run, often) is tried again,
+    as the importer does: failed is the edit's last word. Publishing is
+    left to the caller."""
     stats = dwp_publish.run_stats_sql(list(dwids), auto_trim) if dwids else ""
-    ok, out = run_edits.run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
-                             f"use dwp; begin; {sql}{stats}\ncommit;"], cwd=DWP_DB_DIR)
-    if not ok:
-        raise Failed(tail(out))
+    for i in range(CONFLICT_TRIES):
+        ok, out = run_edits.run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
+                                 f"use dwp; begin; {sql}{stats}\ncommit;"], cwd=DWP_DB_DIR)
+        if ok:
+            return
+        if "onflict" not in out or i == CONFLICT_TRIES - 1:
+            raise Failed(tail(out))
+        time.sleep(2 + 3 * i)
 
 
 def gear_kind(kind):

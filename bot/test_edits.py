@@ -189,3 +189,23 @@ class SettleTest(EditTest):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConflictTest(unittest.TestCase):
+    def test_a_write_conflict_is_tried_again(self):
+        answers = [(False, "TransactionContext Error: Conflict on update"), (True, "")]
+        with mock.patch.object(edits.run_edits, "run", side_effect=lambda *a, **k: answers.pop(0)) as run, \
+                mock.patch.object(edits.time, "sleep"):
+            edits.change("select 1;")
+        self.assertEqual(run.call_count, 2)
+
+    def test_other_errors_and_lasting_conflicts_fail(self):
+        with mock.patch.object(edits.run_edits, "run", return_value=(False, "Binder Error: no such column")) as run:
+            with self.assertRaises(edits.Failed):
+                edits.change("select 1;")
+        self.assertEqual(run.call_count, 1)
+        with mock.patch.object(edits.run_edits, "run", return_value=(False, "Conflict on update")) as run, \
+                mock.patch.object(edits.time, "sleep"):
+            with self.assertRaises(edits.Failed):
+                edits.change("select 1;")
+        self.assertEqual(run.call_count, edits.CONFLICT_TRIES)
