@@ -65,7 +65,7 @@ import           Data.Char                 (isAsciiLower, isAsciiUpper, isDigit,
 import           Data.Containers.ListUtils (nubOrd)
 import           Data.Map.Strict           (Map)
 import qualified Data.Map.Strict           as M
-import           Data.Maybe                (fromMaybe, isJust)
+import           Data.Maybe                (fromMaybe, isJust, mapMaybe)
 import           Data.Text                 (Text)
 import qualified Data.Text                 as T
 import qualified Data.Text.Encoding        as TE
@@ -281,10 +281,10 @@ parseLive now who o = do
     (maybe (Just []) (asList >=> keep ((<= maxMessages) . length)) (field "hints" o))
   hints <- traverse (hint now) hs
   require (null hints || isJust escort) "only an escort sends hints"
-  acks <- orRefuse ("acks is a list of at most " <> tshow maxMessages <> " hint ids")
-    (maybe (Just []) (asList >=> keep ((<= maxMessages) . length) >=> traverse (asText >=> keep uuidLike)) (field "acks" o))
-  got <- orRefuse ("got is a list of at most " <> tshow maxMessages <> " hint ids")
-    (maybe (Just []) (asList >=> keep ((<= maxMessages) . length) >=> traverse (asText >=> keep uuidLike)) (field "got" o))
+  -- receipts only: an id that isn't one, or past the cap, is left out, so
+  -- a rider's track never stops over them
+  acks <- orRefuse "acks is a list of hint ids" (maybe (Just []) hintIds (field "acks" o))
+  got <- orRefuse "got is a list of hint ids" (maybe (Just []) hintIds (field "got" o))
   near <- traverse (\v -> Timestamp <$> number 0 (unstamp (later maxAhead now)) "near" (Just v)) (field "near" o)
   alive <- traverse (aliveOf now) (field "alive" o)
   downwind <- traverse (orRefuse "downwind is true or false" . asBool) (field "downwind" o)
@@ -371,6 +371,11 @@ hint now v = do
     extraOf = KM.filterWithKey (\k _ -> Key.toText k `notElem` hintKeys)
     oneLine x = not (T.null (T.strip x)) && T.length (T.strip x) <= maxHintText && not (T.any (\c -> ord c < 32) x)
 
+-- | A rider's acks or receipts: the hint ids in a list, at most
+-- 'maxMessages'; anything else in it is left out.
+hintIds :: Value -> Maybe [Text]
+hintIds v = take maxMessages . filter uuidLike . mapMaybe asText <$> asList v
+
 -- | The gear and destination keys the batch has.
 extrasOf :: Object -> Check Extras
 extrasOf o = do
@@ -383,9 +388,7 @@ extrasOf o = do
       lat <- number (-90) 90 "destination lat" (field "lat" x)
       lon <- number (-180) 180 "destination lon" (field "lon" x)
       pure Destination {name = n, lat = Latitude lat, lon = Longitude lon}
-  emoji <- whenHas "emoji" \v -> T.strip <$> orRefuse "emoji is one emoji, not an escort's icon, or null"
-    (asText v >>= keep (riderEmojiOk . T.strip))
-  pure Extras {foil, board, destination, emoji}
+  pure Extras {foil, board, destination, emoji = emojiOf}
   where
     -- a key that isn't there says nothing; null clears
     whenHas :: Text -> (Value -> Check a) -> Check (Setting a)
@@ -393,6 +396,13 @@ extrasOf o = do
       | not (has k o) = Right Unsaid
       | otherwise = maybe (Right Cleared) (fmap SetTo . f) (field k o)
     gear what = whenHas what (name what)
+    -- one this server doesn't take (an app whose list of escort icons
+    -- differs) says nothing: the batch, and the rider's track, still go
+    emojiOf
+      | not (has "emoji" o) = Unsaid
+      | otherwise = case field "emoji" o of
+          Nothing -> Cleared
+          Just v -> maybe Unsaid (SetTo . T.strip) (asText v >>= keep (riderEmojiOk . T.strip))
     name what v = T.strip <$> orRefuse (what <> " is a name of at most " <> tshow maxName <> " characters, or null")
       (asText v >>= keep (\x -> not (T.null (T.strip x)) && T.length (T.strip x) <= maxName))
 

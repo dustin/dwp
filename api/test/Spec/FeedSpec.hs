@@ -4,7 +4,7 @@ module Spec.FeedSpec (spec) where
 import           API.Live
 import           API.Types
 import           API.Units
-import           Data.Aeson      (Object, Value, object, toJSON, (.=))
+import           Data.Aeson      (Object, Value (Null), object, toJSON, (.=))
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Map.Strict as M
@@ -203,11 +203,11 @@ spec = do
     map (.lat) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" True])
       `shouldBe` Right [Just (Latitude 20.95)]
 
-  it "takes a rider's map emoji, but not text or an escort's icon" do
+  it "takes a rider's map emoji; text or an escort's icon says nothing, and the batch still goes" do
     map riderEmojiOk ["🦈", "\x1F3C4\x200D\x2640\xFE0F", "🛥️", "⚠️", "D", "🦈 shark", ""] `shouldBe` [True, False, False, False, False, False, False]
     (.emoji) . (.extras) <$> parseLive (sec 1000) (Device "d-s1") (withEmoji " 🦈 ") `shouldBe` Right (SetTo "🦈")
-    fmap (const ()) (parseLive (sec 1000) (Device "d-s1") (withEmoji "⛵"))
-      `shouldBe` Left (Refusal "emoji is one emoji, not an escort's icon, or null")
+    (.emoji) . (.extras) <$> parseLive (sec 1000) (Device "d-s1") (withEmoji "⛵") `shouldBe` Right Unsaid
+    (.emoji) . (.extras) <$> parseLive (sec 1000) (Device "d-s1") (KM.insert "emoji" Null (body False [])) `shouldBe` Right Cleared
 
   it "keeps an escort's own words, what else comes with them, and who acknowledged them" do
     fmap (map (\h -> (h.kind, h.text, KM.lookup "color" h.extra)) . (.hints))
@@ -225,6 +225,9 @@ spec = do
         `shouldBe` [[ ("h1", M.fromList [("walter", sec 1010)], M.fromList [("walter", sec 1010)])
                     , ("h2", M.fromList [("walter", sec 1010)], M.empty) ]]
     fmap (.got) (parseLive (sec 1000) (Device "d-s1") (KM.insert "got" (toJSON ["h1-00000000" :: Text]) (body False [])))
+      `shouldBe` Right ["h1-00000000"]
+    -- one that isn't a hint's id is left out; the batch still goes
+    fmap (.got) (parseLive (sec 1000) (Device "d-s1") (KM.insert "got" (toJSON ["h1-00000000", "not one" :: Text]) (body False [])))
       `shouldBe` Right ["h1-00000000"]
 
   it "says once that a rider went off their route, and when they're back on it" do
