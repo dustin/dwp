@@ -69,6 +69,7 @@ import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
+import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.Compass
 import pro.downwind.wear.feed.EscortTrail
 import pro.downwind.wear.feed.escortsShown
@@ -374,10 +375,18 @@ fun LiveMapScreen(focus: String? = null, openRun: ((rider: String) -> Unit)? = n
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
             MapLibreView(Modifier.fillMaxSize()) { m -> map = m }
-            // How the escort's last message is doing, over the map for a while (#171).
-            if (Escort.ui.collectAsState().value.on) {
-                Box(Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    SendBanner(escorts.firstOrNull { it.escort.session == Escort.session }?.escort, now)
+            val isAdmin by Runs.get(context).isAdmin.collectAsState()
+            val adminData by AdminStore.data.collectAsState()
+            LaunchedEffect(isAdmin) { if (isAdmin) AdminStore.refresh(context) }
+            val escorting = Escort.ui.collectAsState().value.on
+            // Push off stops Need help alerts too: an admin watching the map must see it.
+            val pushOff = isAdmin && adminData?.push?.off == true
+            if (pushOff || escorting) {
+                Column(Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (pushOff) PushOffBanner(adminData?.push?.since)
+                    // How the escort's last message is doing, over the map for a while (#171).
+                    if (escorting) SendBanner(escorts.firstOrNull { it.escort.session == Escort.session }?.escort, now)
                 }
             }
             val m = map

@@ -28,6 +28,8 @@ struct LiveMapView: View {
     @ObservedObject private var out = WhosOut.shared
     @ObservedObject private var screens = RunScreenStore.shared
     @ObservedObject private var escort = EscortSender.shared
+    @ObservedObject private var runs = Runs.shared
+    @ObservedObject private var admin = AdminStore.shared
     @Environment(\.dismiss) private var dismiss
     @State private var camera: MapCameraPosition = .automatic
     @State private var watching = Set(UserDefaults.standard.stringArray(forKey: "liveWatching") ?? [])
@@ -136,10 +138,16 @@ struct LiveMapView: View {
             }
             // How the escort's last message is doing, over the map for a while (#171).
             .overlay(alignment: .top) {
-                if escort.on {
-                    SendBanner(mine: out.trails.escorts[escort.session]?.escort, now: tl.date.timeIntervalSince1970) { messagesOpen = true }
-                        .padding(.horizontal, 12).padding(.top, 6)
+                VStack(spacing: 6) {
+                    // Push off stops Need help alerts too: an admin watching the map must see it.
+                    if runs.isAdmin && admin.pushOff {
+                        PushOffBanner(since: admin.data?.push.since)
+                    }
+                    if escort.on {
+                        SendBanner(mine: out.trails.escorts[escort.session]?.escort, now: tl.date.timeIntervalSince1970) { messagesOpen = true }
+                    }
                 }
+                .padding(.horizontal, 12).padding(.top, 6)
             }
         }
         .navigationTitle("Live")
@@ -160,6 +168,7 @@ struct LiveMapView: View {
         .navigationDestination(for: String.self) { PhoneRiderView(rider: $0) }
         .navigationDestination(item: $openRun) { LiveRunView(rider: $0) }
         .onAppear(perform: center)
+        .task { if runs.isAdmin { await admin.refresh() } }
         .onChange(of: out.trails.asOf) { _, _ in center() }
         .task(id: routesOn) {
             guard routesOn, let r = await Routes.load() else { return }
