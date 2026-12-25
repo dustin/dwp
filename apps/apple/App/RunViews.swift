@@ -208,6 +208,8 @@ struct RunView: View {
                 // Water Lock blocks touches, so Stop is only a swipe away once it's off.
                 let l = WKInterfaceDevice.current().isWaterLockEnabled
                 if l != locked { locked = l }
+                // take the crown back once nothing else on screen wants it
+                if side == 0, !focused, recorder.landAsk == nil, nearby.hint(now: d)?.full != true { focused = true }
                 // a message page left alone goes back to the run pages
                 switch at {
                 case .help, .message:
@@ -273,10 +275,23 @@ struct RunView: View {
         .focused($focused)
         .digitalCrownRotation($crown, from: slots.first.map(Self.isHelp) == true ? -Self.spin - 0.5 : 0,
                               through: Double(max(slots.count - 1, 0)), by: nil,
-                              sensitivity: .low, isContinuous: false, isHapticFeedbackEnabled: false)
+                              sensitivity: .medium, isContinuous: false, isHapticFeedbackEnabled: false)
         .onChange(of: crown) { was, c in turned(from: was, to: c, slots: slots) }
-        .onAppear { focused = true }
-        .onChange(of: side) { _, s in if s == 0 { focused = true } }
+        // The crown only reaches a focused view. Asking at once on appear can be too
+        // early, and a full-screen message (HintView) takes focus and keeps it after it goes.
+        .task(id: side) {
+            guard side == 0 else { return }
+            try? await Task.sleep(for: .milliseconds(250))
+            focused = true
+        }
+        .onTapGesture { focused = true }
+        #if DEBUG
+        .overlay(alignment: .bottom) {
+            // crown diagnosis in simulator/debug builds (#165): remove once the crown works
+            Text(String(format: "crown %.1f · %@", crown, focused ? "focused" : "NOT focused"))
+                .font(.system(size: 9)).foregroundStyle(focused ? .green : .red).allowsHitTesting(false)
+        }
+        #endif
     }
 
     private static func isHelp(_ s: Slot) -> Bool { if case .help = s { return true } else { return false } }
