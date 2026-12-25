@@ -87,13 +87,23 @@ object LocalRun {
      * The runs list with the phone's own runs in it: each listed upload's
      * computed summary until the server's runs.csv has the run it became,
      * newest first. computed is by upload id.
+     *
+     * An imported upload whose run runs.csv doesn't have is also left out
+     * when its time overlaps a run runs.csv does have (dwp #196): a later
+     * copy from another device merged with it (#149) and replaced the run
+     * its report names, as an import replaces any overlapping run.
      */
     fun merged(log: UploadLog, server: List<RunSummary>, computed: Map<String, RunSummary>): List<RunSummary> {
         val have = server.map { it.id.lowercase() }.toSet()
-        val mine = log.uploads.filter { listed(it) && serverRun(it)?.let { r -> r in have } != true }
-            .mapNotNull { computed[it.id] }
+        val mine = log.uploads.filter(::listed).mapNotNull { u ->
+            val s = computed[u.id] ?: return@mapNotNull null
+            val r = serverRun(u) ?: return@mapNotNull s
+            s.takeUnless { r in have || server.any { overlaps(it, s) } }
+        }
         return if (mine.isEmpty()) server else (mine + server).sortedByDescending { it.start }
     }
+
+    internal fun overlaps(a: RunSummary, b: RunSummary): Boolean = a.start < b.end && b.start < a.end
 
     /** A summary with the upload's gear as it is now (changed on the upload's page). */
     fun summaryGear(s: RunSummary, u: Upload): RunSummary = s.copy(

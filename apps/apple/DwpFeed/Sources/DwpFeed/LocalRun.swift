@@ -73,12 +73,23 @@ public enum LocalRun {
     /// The runs list with the phone's own runs in it: each listed upload's
     /// computed summary until the server's runs.csv has the run it became,
     /// newest first. computed is by upload id.
+    ///
+    /// An imported upload whose run runs.csv doesn't have is also left out
+    /// when its time overlaps a run runs.csv does have (dwp #196): a later
+    /// copy from another device merged with it (#149) and replaced the run
+    /// its report names, as an import replaces any overlapping run.
     public static func merged(_ log: UploadLog, server: [RunSummary], computed: [String: RunSummary]) -> [RunSummary] {
         let have = Set(server.map { $0.id.lowercased() })
-        let mine = log.uploads.filter { u in listed(u) && !(serverRun(u).map(have.contains) ?? false) }
-            .compactMap { computed[$0.id] }
+        let mine = log.uploads.filter(listed).compactMap { u -> RunSummary? in
+            guard let s = computed[u.id] else { return nil }
+            guard let r = serverRun(u) else { return s }
+            if have.contains(r) || server.contains(where: { overlaps($0, s) }) { return nil }
+            return s
+        }
         return mine.isEmpty ? server : (mine + server).sorted { $0.start > $1.start }
     }
+
+    static func overlaps(_ a: RunSummary, _ b: RunSummary) -> Bool { a.start < b.end && b.start < a.end }
 
     private static func gear(_ name: String?) -> String? {
         guard let name, !GearName.isUnspecified(name) else { return nil }

@@ -27,7 +27,25 @@ class LocalRunTest {
     @Test
     fun importedButNotInRunsCsvYetStaysListed() {
         val log = UploadLog(uploads = listOf(upload("u1", UploadState.DONE, UploadReport(run = "c"))))
-        val got = LocalRun.merged(log, listOf(run("a", 1.0)), mapOf("u1" to run("u1", 2.0, local = true)))
+        val got = LocalRun.merged(log, listOf(run("a", 1.0)), mapOf("u1" to run("u1", 200.0, local = true)))
+        assertEquals(listOf("u1", "a"), got.map { it.id })
+    }
+
+    @Test
+    fun anImportedCopyAMergeReplacedIsNot() {
+        // u1 imported as c; u2 (the watch's copy) merged with it as d, which replaced c (#196)
+        val log = UploadLog(uploads = listOf(
+            upload("u1", UploadState.DONE, UploadReport(run = "c")),
+            upload("u2", UploadState.DONE, UploadReport(run = "d")),
+        ))
+        val computed = mapOf("u1" to run("u1", 110.0, local = true), "u2" to run("u2", 100.0, local = true))
+        assertEquals(listOf("d"), LocalRun.merged(log, listOf(run("d", 100.0)), computed).map { it.id })
+    }
+
+    @Test
+    fun aNotYetImportedCopyStaysListed() {
+        val got = LocalRun.merged(UploadLog(uploads = listOf(upload("u1"))), listOf(run("a", 100.0)),
+            mapOf("u1" to run("u1", 110.0, local = true)))
         assertEquals(listOf("u1", "a"), got.map { it.id })
     }
 

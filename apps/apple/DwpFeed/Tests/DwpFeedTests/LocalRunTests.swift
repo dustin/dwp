@@ -37,7 +37,19 @@ final class LocalRunTests: XCTestCase {
 
     func testImportedButNotInRunsCsvYetStaysListed() {
         let got = LocalRun.merged(log([upload("u1", .done, run: "c")]), server: [run("a", 1)],
-                                  computed: ["u1": run("u1", 2, local: true)])
+                                  computed: ["u1": run("u1", 200, local: true)])
+        XCTAssertEqual(got.map(\.id), ["u1", "a"])
+    }
+
+    func testAnImportedCopyAMergeReplacedIsNot() {
+        // u1 imported as c; u2 (the watch's copy) merged with it as d, which replaced c (#196)
+        let l = log([upload("u1", .done, run: "c"), upload("u2", .done, run: "d")])
+        let computed = ["u1": run("u1", 110, local: true), "u2": run("u2", 100, local: true)]
+        XCTAssertEqual(LocalRun.merged(l, server: [run("d", 100)], computed: computed).map(\.id), ["d"])
+    }
+
+    func testANotYetImportedCopyStaysListed() {
+        let got = LocalRun.merged(log([upload("u1")]), server: [run("a", 100)], computed: ["u1": run("u1", 110, local: true)])
         XCTAssertEqual(got.map(\.id), ["u1", "a"])
     }
 
