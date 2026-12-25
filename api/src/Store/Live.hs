@@ -1,4 +1,5 @@
--- | The live log (live_sessions, live_points, live_messages): written
+-- | The live log (live_sessions, live_points, live_messages, live_hints,
+-- live_hint_receipts): written
 -- behind the feed, read only at startup to rebuild it, and kept for 'liveKeep'.
 module Store.Live
   ( loadFeed
@@ -12,8 +13,8 @@ module Store.Live
   ) where
 
 import           API.Live              (Destination (..), Escort (..),
-                                        LivePoint (..), Replay (..), escortIcon,
-                                        liveKeep)
+                                        Hint (..), LivePoint (..), Replay (..),
+                                        escortIcon, hintShown, liveKeep)
 import           API.Types             (Rider)
 import           API.Units             (Latitude (..), Longitude (..),
                                         Speed (..), Timestamp (..), elapsed,
@@ -58,7 +59,17 @@ loadFeed c now = do
     edge = later (negate liveKeep) now
     withMessages s = do
       messages <- map messageOf <$> query c "SELECT * FROM live_messages WHERE session = ? AND received >= ?" [toField s.id, toField edge]
-      pure s {messages = M.fromList [(m.id, m) | m <- messages]}
+      -- the hints still showing, and what this rider's device said of them (dwp #209)
+      hints <- map hintOf <$> query c "SELECT * FROM live_hints WHERE session = ? AND t >= ?" [toField s.id, toField shownEdge]
+      receipts <- query c "SELECT hint, state, at FROM live_hint_receipts WHERE session = ? AND at >= ?" [toField s.id, toField shownEdge]
+      pure s
+        { messages = M.fromList [(m.id, m) | m <- messages]
+        , hints = M.fromList [(h.id, h) | h <- hints]
+        , acked = receiptsIn "acked" receipts
+        , taken = receiptsIn "got" receipts
+        }
+    shownEdge = later (negate hintShown) now
+    receiptsIn st rs = M.fromList [(col "hint" r, col "at" r) | r <- rs, col "state" r == (st :: Text)]
 
 -- | A live_sessions row, without its points or messages.
 sessionRow :: Row -> Session
@@ -75,8 +86,8 @@ sessionRow r =
     , escort = escortOf <$> col "escort" r <*> pure (col "escort_label" r) <*> pure (col "escort_for" r)
     , points = M.empty
     , messages = M.empty
-    , hints = M.empty -- not logged: they only matter for a few minutes
-    , acked = M.empty -- nor these
+    , hints = M.empty -- with the messages
+    , acked = M.empty
     , taken = M.empty
     , alive = Nothing -- not logged: only the latest matters, and only for a while
     , downwind = col "downwind" r
@@ -99,6 +110,18 @@ withPoints c s = do
 
 messageOf :: Row -> Message
 messageOf r = Message (col "id" r) (col "t" r) (col "text" r) (col "urgent" r) (col "received" r)
+
+-- | A live_hints row (dwp #209). Who has seen it comes from the riders'
+-- sessions, so it starts empty here.
+hintOf :: Row -> Hint
+hintOf r =
+  Hint
+    { id = col "id" r, t = col "t" r, kind = col "kind" r, text = col "text" r
+    , to = fromMaybe [] (A.decodeStrict . TE.encodeUtf8 =<< col "to_riders" r)
+    , lat = Latitude <$> col "lat" r, lon = Longitude <$> col "lon" r
+    , extra = fromMaybe mempty (A.decodeStrict . TE.encodeUtf8 =<< col "extra" r)
+    , seen = M.empty, got = M.empty
+    }
 
 -- | Write what a session has taken: its row as it stands, and the points
 -- and messages new since the last write. Repeatable: the keys are the
@@ -123,7 +146,18 @@ writeSession c s p = do
     -- a time: paging by it could step past a message not yet written.
     ("INSERT OR IGNORE INTO live_messages(session, id, t, text, urgent, received, stored) VALUES (?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
     [toField s.id, toField m.id, toField m.t, toField m.text, toField m.urgent, toField m.received]
+  -- an escort's hints and what riders' devices said of them (dwp #209)
+  for_ (M.elems p.newHints) \(h, came) -> execute c
+    ("INSERT OR IGNORE INTO live_hints(session, id, t, kind, text, to_riders, lat, lon, extra, received, stored)\
+     \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
+    [ toField s.id, toField h.id, toField h.t, toField h.kind, toField h.text, toField (encoded h.to)
+    , toField (unLat <$> h.lat), toField (unLon <$> h.lon), toField (encoded h.extra), toField came ]
+  for_ (M.toList p.newReceipts) \((hint, st), at) -> execute c
+    ("INSERT OR IGNORE INTO live_hint_receipts(session, hint, state, at, stored) VALUES (?, ?, ?, ?, " <> serverNow <> ")")
+    [toField s.id, toField hint, toField st, toField at]
   where
+    encoded :: A.ToJSON a => a -> Text
+    encoded = TE.decodeUtf8 . LBS.toStrict . A.encode
     latOf d = unLat d.lat
     lonOf d = unLon d.lon
     unLat (Latitude x) = x
@@ -138,11 +172,13 @@ pruneLog c now = do
   gone <- map (col "id") <$> query c
     ("SELECT id FROM live_sessions WHERE coalesce(last, started) < ?\
      \ AND (replay_of IS NOT NULL OR coalesce(changed, last, started) < "
-       <> syncedBefore ["live_sessions", "live_points", "live_messages"] <> ")")
+       <> syncedBefore ["live_sessions", "live_points", "live_messages", "live_hints", "live_hint_receipts"] <> ")")
     [toField (later (negate liveKeep) now)]
   for_ (gone :: [Text]) \sid -> do
     execute c "DELETE FROM live_points WHERE session = ?" [toField sid]
     execute c "DELETE FROM live_messages WHERE session = ?" [toField sid]
+    execute c "DELETE FROM live_hints WHERE session = ?" [toField sid]
+    execute c "DELETE FROM live_hint_receipts WHERE session = ?" [toField sid]
     execute c "DELETE FROM live_sessions WHERE id = ?" [toField sid]
 
 -- | A rider's live sharing off until a time (the bot's !ban), or back on.

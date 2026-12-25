@@ -47,6 +47,12 @@ spec = \case
     "SELECT m.session, m.id, m.t, m.text, m.urgent, m.received, coalesce(m.stored, m.received) AS stored\
     \ FROM live_messages m JOIN live_sessions s ON s.id = m.session WHERE s.replay_of IS NULL"
     ["stored", "session", "id"] True)
+  "live_hints" -> Just (Spec
+    "SELECT h.* FROM live_hints h JOIN live_sessions s ON s.id = h.session WHERE s.replay_of IS NULL"
+    ["stored", "session", "id"] True)
+  "live_hint_receipts" -> Just (Spec
+    "SELECT r.* FROM live_hint_receipts r JOIN live_sessions s ON s.id = r.session WHERE s.replay_of IS NULL"
+    ["stored", "session", "hint", "state"] True)
   "records" -> Just (Spec "SELECT * FROM records" ["received", "id"] True)
   "run_checks" -> Just (Spec "SELECT * FROM run_checks" ["id"] False)
   "push_sent" -> Just (Spec "SELECT * FROM push_sent" ["at", "session", "kind"] True)

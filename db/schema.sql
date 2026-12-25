@@ -805,6 +805,34 @@ CREATE TABLE live_messages(
   PRIMARY KEY (session, id)
 );
 
+-- An escort's hints to its riders (dwp #164, #171): its own messages, places
+-- to go or avoid, as dwp-api took them (dwp #209). session is the escort's.
+CREATE TABLE live_hints(
+  session VARCHAR,
+  id VARCHAR,
+  t DOUBLE,                -- when it was sent, the device's clock
+  kind VARCHAR,            -- wider, in, hazard, here, boat, wait, message
+  text VARCHAR,            -- the escort's own words, if any
+  to_riders JSON,          -- the riders it's for; empty: everyone the escort is with
+  lat DOUBLE,
+  lon DOUBLE,
+  extra JSON,              -- its other keys (emoji, color, aim, ack...)
+  received DOUBLE,         -- server clock
+  stored DOUBLE,           -- when dwp-api wrote it (server clock): what the sync pages by
+  PRIMARY KEY (session, id)
+);
+
+-- A rider's device took a hint to show (got), or the rider acknowledged it
+-- (acked) (dwp #171, #209). session is the rider's; hint is live_hints.id.
+CREATE TABLE live_hint_receipts(
+  session VARCHAR,
+  hint VARCHAR,
+  state VARCHAR,           -- got or acked
+  at DOUBLE,               -- server clock: when the device said so
+  stored DOUBLE,           -- when dwp-api wrote it (server clock): what the sync pages by
+  PRIMARY KEY (session, hint, state)
+);
+
 -- App uploads in every state (dwp #183), as dwp-api has them; app_uploads
 -- records which imported, as what.
 CREATE TABLE app_upload_log(

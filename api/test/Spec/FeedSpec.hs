@@ -236,6 +236,14 @@ spec = do
     fmap (.got) (parseLive (sec 1000) (Device "d-s1") (KM.insert "got" (toJSON ["h1-00000000", "not one" :: Text]) (body False [])))
       `shouldBe` Right ["h1-00000000"]
 
+  it "logs an escort's hints once, and what riders' devices said of them (dwp #209)" do
+    given (run [(Rider "boat", sec 1000, hinted [wider 1000]), (Rider "boat", sec 1005, hinted [wider 1000, hazard 1005])
+               , (walter, sec 1010, receiving ["h2"] ["h1"]), (walter, sec 1015, receiving ["h2"] ["h1"])]) \(f, _) ->
+      given (take_ f) \(taken, _) ->
+        [(sid, M.keys p.newHints, M.toList p.newReceipts) | (sid, _, p) <- taken]
+          `shouldBe` [ ("e1", ["h1", "h2"], [])
+                     , ("s1", [], [(("h1", "acked"), sec 1010), (("h1", "got"), sec 1010), (("h2", "got"), sec 1010)]) ]
+
   it "says once that a rider went off their route, and when they're back on it" do
     given (run [(walter, sec (1000 + 10 * fromIntegral i), routed i st) | (i, st) <- zip [0 ..] ["on", "near", "off", "near", "off", "on", "off"]]) \(f, es) -> do
       es `shouldBe` [[Started], [], [OffRoute], [], [], [BackOnRoute], [OffRoute]]

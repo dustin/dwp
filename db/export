@@ -164,6 +164,16 @@ TABLES = [
     ("live_messages", """
         select m.* from dwp.main.live_messages m
         where m.session in (select id from dwp.main.live_sessions where rider = {r}) order by m.session, m.t"""),
+    # escort hints (dwp #209): those they sent as an escort, and those their devices got or acknowledged
+    ("live_hints", """
+        select h.* from dwp.main.live_hints h
+        where h.session in (select id from dwp.main.live_sessions where rider = {r})
+           or h.id in (select x.hint from dwp.main.live_hint_receipts x
+                       where x.session in (select id from dwp.main.live_sessions where rider = {r}))
+        order by h.t, h.id"""),
+    ("live_hint_receipts", """
+        select x.* from dwp.main.live_hint_receipts x
+        where x.session in (select id from dwp.main.live_sessions where rider = {r}) order by x.at, x.hint"""),
     ("upload_log", "select * from dwp.main.app_upload_log where rider = {r} order by received"),
     ("run_checks", "select * from dwp.main.app_run_checks where rider = {r} order by id"),
     ("export_requests", "select * from dwp.main.app_exports where rider = {r} order by requested"),
@@ -183,6 +193,7 @@ TABLES = [
 OPTIONAL = {"recorder": "run_recorder", "pins": "run_pins", "course_lines": "beach_lines",
             "app_uploads": "app_uploads", "room_imports": "matrix_imports", "edits": "app_edits",
             "live_sessions": "live_sessions", "live_points": "live_points", "live_messages": "live_messages",
+            "live_hints": "live_hints", "live_hint_receipts": "live_hint_receipts",
             "upload_log": "app_upload_log", "run_checks": "app_run_checks", "export_requests": "app_exports", "push_settings": "push_devices",
             "push_asks": "push_asks", "device_calls": "device_calls"}
 
@@ -569,6 +580,11 @@ and their going / went / rating taps.</dd>
 happened (escorting too): times are seconds since 1970 (UTC), <code>t</code> and <code>started</code> by the
 device's clock; <code>spd</code> in m/s; <code>dest</code> the destination set (only ever shown to the
 rider); quick messages with <code>urgent</code> true for a call for help.</dd>
+<dt>live_hints, live_hint_receipts</dt><dd>Escorts' messages to riders on the water (go wider, a hazard,
+a place to meet, their own words): those the rider sent as an escort and those that reached the rider,
+with <code>to_riders</code> (JSON: who it was for, empty for everyone with the escort) and
+<code>extra</code> (JSON: emoji, color, whether it asked for an acknowledgement). Receipts say when the
+rider's device <code>got</code> one to show and when the rider <code>acked</code> it.</dd>
 <dt>upload_log</dt><dd>Every GPX file the apps uploaded, whatever became of it: <code>state</code>
 (queued, importing, done or failed), <code>tries</code>, and <code>report</code> (JSON: the run it made, or
 why it failed).</dd>

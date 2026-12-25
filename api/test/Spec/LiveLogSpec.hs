@@ -36,14 +36,19 @@ spec = do
     _ <- live w secretA "s1-00000000" [-120, -60] [("destination", object ["name" .= ("Kanaha" :: Text), "lat" .= (20.9 :: Double), "lon" .= (-156.4 :: Double)])]
     _ <- signedPost w secretB "/app/live"
       [ ("session", "e1-00000000"), ("started", started), ("points", points [-30])
-      , ("escort", object ["label" .= ("Support" :: Text), "icon" .= ("⛵" :: Text), "for" .= ["walter" :: Text]]) ]
-    _ <- live w secretA "s1-00000000" [-30] [("messages", toList [object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .= ("OK" :: Text)]])]
+      , ("escort", object ["label" .= ("Support" :: Text), "icon" .= ("⛵" :: Text), "for" .= ["walter" :: Text]])
+        -- an escort's message, with its other keys (dwp #209: logged too)
+      , ("hints", toList [object ["id" .= ("h1-00000000" :: Text), "t" .= epoch (-30), "kind" .= ("message" :: Text), "text" .= ("Take a breath" :: Text), "color" .= ("green" :: Text), "to" .= ["walter" :: Text]]]) ]
+    _ <- live w secretA "s1-00000000" [-30] [ ("messages", toList [object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .= ("OK" :: Text)]])
+                                            , ("acks", toList [String "h1-00000000"]) ]
     observeOnce w
     feed <- readTVarIO w.feed.feed
     t <- clockNow w
     loaded <- runIn w (loadFeed t)
     asLogged loaded `shouldBe` asLogged feed
     (.escort) <$> M.lookup "e1-00000000" loaded.sessions `shouldBe` Just (Just (Escort "⛵" (Just "Support") ["walter"]))
+    M.keys . (.hints) <$> M.lookup "e1-00000000" loaded.sessions `shouldBe` Just ["h1-00000000"]
+    M.keys . (.acked) <$> M.lookup "s1-00000000" loaded.sessions `shouldBe` Just ["h1-00000000"]
 
   it "adds a went once a run at a spot has gone on ten minutes, once" do
     w <- newWorld
@@ -140,4 +145,6 @@ spec = do
     synced w = mapM_ (getAuth w)
       [ "/backend/table/live_sessions?after=%5B4102444800%2C%22%22%5D"
       , "/backend/table/live_points?after=%5B4102444800%2C%22%22%2C0%5D"
-      , "/backend/table/live_messages?after=%5B4102444800%2C%22%22%2C%22%22%5D" ]
+      , "/backend/table/live_messages?after=%5B4102444800%2C%22%22%2C%22%22%5D"
+      , "/backend/table/live_hints?after=%5B4102444800%2C%22%22%2C%22%22%5D"
+      , "/backend/table/live_hint_receipts?after=%5B4102444800%2C%22%22%2C%22%22%2C%22%22%5D" ]

@@ -148,9 +148,9 @@ data Session = Session
   , escort      :: Maybe Escort
   , points      :: Map Timestamp Arrived
   , messages    :: Map Text Message
-  , hints       :: Map Text Hint -- ^ an escort's, those within 'hintShown' (not logged)
-  , acked       :: Map Text Timestamp -- ^ hints this rider acknowledged, and when, within 'hintShown' (dwp #171; not logged)
-  , taken       :: Map Text Timestamp -- ^ hints this rider's device took to show, and when, within 'hintShown' (not logged)
+  , hints       :: Map Text Hint -- ^ an escort's, those within 'hintShown' (logged, dwp #209)
+  , acked       :: Map Text Timestamp -- ^ hints this rider acknowledged, and when, within 'hintShown' (dwp #171; logged)
+  , taken       :: Map Text Timestamp -- ^ hints this rider's device took to show, and when, within 'hintShown' (logged)
   , alive       :: Maybe Alive -- ^ the latest word from the app with no new fix
   , downwind    :: Maybe Bool -- ^ what the app said the run is; Nothing: a downwind, as before
   , fills       :: Set Timestamp -- ^ the times of points a filler brought (dwp #149)
@@ -169,15 +169,27 @@ newest (Just a) (Just b) = Just (if a.t >= b.t then a else b)
 newest a b = a <|> b
 
 -- | What a session has taken that the log doesn't have yet.
-data Pending = Pending {newPoints :: Map Timestamp LivePoint, newMessages :: Map Text Message, rowChanged :: Bool}
+data Pending = Pending
+  { newPoints   :: Map Timestamp LivePoint
+  , newMessages :: Map Text Message
+  , newHints    :: Map Text (Hint, Timestamp) -- ^ an escort's hints, and when they came (dwp #209)
+  , newReceipts :: Map (Text, Text) Timestamp -- ^ (hint, got or acked): when this rider's device said so
+  , rowChanged  :: Bool
+  }
   deriving stock (Eq, Show)
 
 instance Semigroup Pending where
   -- the newer (left) wins
-  a <> b = Pending (M.union a.newPoints b.newPoints) (M.union a.newMessages b.newMessages) (a.rowChanged || b.rowChanged)
+  a <> b = Pending
+    { newPoints = M.union a.newPoints b.newPoints
+    , newMessages = M.union a.newMessages b.newMessages
+    , newHints = M.union a.newHints b.newHints
+    , newReceipts = M.union a.newReceipts b.newReceipts
+    , rowChanged = a.rowChanged || b.rowChanged
+    }
 
 instance Monoid Pending where
-  mempty = Pending M.empty M.empty False
+  mempty = Pending M.empty M.empty M.empty M.empty False
 
 data Feed = Feed
   { seq      :: Int -- ^ counts batches applied: what a stream has seen
@@ -318,7 +330,15 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
           <> [edge DestinationChanged | changed]
           <> [edge OffRoute | stray, not base.strayed]
           <> [edge BackOnRoute | base.strayed, routeState == Just "on"]
-      pend = Pending (M.fromList [(p.t, p) | p <- added]) new True
+      pend = Pending
+        { newPoints = M.fromList [(p.t, p) | p <- added]
+        , newMessages = new
+        , newHints = M.fromList [(h.id, (h, now)) | h <- b.hints, not (M.member h.id base.hints)]
+        , newReceipts = M.fromList
+            ([((a, "acked"), now) | a <- b.acks, not (M.member a base.acked)]
+              <> [((a, "got"), now) | a <- b.got <> b.acks, not (M.member a base.taken)])
+        , rowChanged = True
+        }
       feed' =
         feed
           { seq = n
@@ -369,7 +389,7 @@ endAll now sids feed =
   ( [Edge Ended s.id (isJust s.escort) | s <- open]
   , feed
       { sessions = foldr (\s -> M.insert s.id (endedAt now s)) feed.sessions open
-      , pending = foldr (\s -> M.insertWith (<>) s.id (Pending M.empty M.empty True)) feed.pending open
+      , pending = foldr (\s -> M.insertWith (<>) s.id (Pending M.empty M.empty M.empty M.empty True)) feed.pending open
       } )
   where
     open = [s | sid <- sids, Just s <- [M.lookup sid feed.sessions], isNothing s.ended]
