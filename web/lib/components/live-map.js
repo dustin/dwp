@@ -405,12 +405,16 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     const lines = [name, to,
       land == null ? 'Nearest land: …' : land === 0 ? 'On land' : `Nearest land: ${(land / 1000).toFixed(2)} km`];
     const open = menu === rider;
-    const key = JSON.stringify([lines, s.picked, open, open && s.points.size]);
+    const key = JSON.stringify([lines, s.emoji, s.picked, open, open && s.points.size]);
     if (key !== infoKey) {
       infoKey = key;
       const pick = to => { picks = setOverride(rider, s.session, to); menu = null; applyPick(rider); draw(); };
       const own = s.own.destination;
-      const body = html`<div style="white-space:pre-line">${lines.join('\n')}</div>`;
+      // Their map emoji big here: in the dot it's small (Dustin 2026-12-25).
+      const text = html`<div style="white-space:pre-line">${lines.join('\n')}</div>`;
+      const body = s.emoji
+        ? html`<div><div style="display:flex;gap:8px;align-items:center"><span style="font-size:36px;line-height:1">${s.emoji}</span>${text}</div></div>`
+        : html`<div>${text}</div>`;
       if (s.picked) body.append(html`<div class="muted">${name} set ${own?.name ?? 'none'} · <a href="#" onclick=${e => { e.preventDefault(); pick(null); }}>Use ${name}'s</a></div>`);
       if (s.state === 'live' && !open) {
         body.append(html`<div><a href="#" onclick=${e => { e.preventDefault(); e.stopPropagation(); menu = rider; pinned = rider; infoKey = null; showInfo(); }}>${s.destination ? 'Change destination…' : 'Set destination…'}</a></div>`);
