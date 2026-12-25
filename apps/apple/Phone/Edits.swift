@@ -127,6 +127,13 @@ final class EditQueue: ObservableObject {
 }
 
 /// The You page's "Edits" section: what's waiting, and how the latest went.
+/// You → Edits: the edit log on its own page.
+struct EditsView: View {
+    var body: some View {
+        List { EditsSection() }.navigationTitle("Edits")
+    }
+}
+
 struct EditsSection: View {
     @ObservedObject private var queue = EditQueue.shared
     @State private var all = false

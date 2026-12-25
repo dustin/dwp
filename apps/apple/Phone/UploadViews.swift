@@ -531,13 +531,14 @@ struct AllUploadsView: View {
 /// The phone's "You" page, the likely things high and the rarely used low:
 /// the rider home (totals, calendar, distance, achievements, dwp #106), then
 /// Equipment, Courses and Versus, the uploads newest first with what's
-/// waiting and how each went, then the edit log. Below that, set once and
+/// waiting and how each went, then a link to the edit log. Below that, set once and
 /// rarely visited: who this device is, the screens you set up, your site,
 /// Health, and Your data last. Unlinked, who this device is comes first.
 struct YouView: View {
     @EnvironmentObject var runs: Runs
     @EnvironmentObject var uploads: Uploads
     @ObservedObject private var gearStore = GearStore.shared
+    @ObservedObject private var editQueue = EditQueue.shared
     /// An upload to open (a tapped notification); cleared once it's open.
     @Binding var start: String?
     let record: RecordButton
@@ -567,7 +568,10 @@ struct YouView: View {
                     }
                 }
                 if linkedRider != nil {
-                    EditsSection()
+                    // The edit log on its own page, when there is one.
+                    if !editQueue.log.rows.isEmpty {
+                        Section { NavigationLink("Edits (\(editQueue.log.rows.count))") { EditsView() } }
+                    }
                     Section { AccountView() }
                 }
                 Section {

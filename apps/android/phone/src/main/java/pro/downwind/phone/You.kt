@@ -162,7 +162,7 @@ private fun Heading(text: String) = Text(text, fontSize = 13.sp, fontWeight = Fo
 
 /**
  * The You page, the likely things high and the rarely used low: the rider home
- * (dwp #106), Equipment, Courses and Versus, the latest uploads and the edit log.
+ * (dwp #106), Equipment, Courses and Versus, the latest uploads and a link to the edit log.
  * Below that, set once and rarely visited: who this device is, the watch and its
  * screens, live alerts, the rider's site, Health, and Your data last. Unlinked,
  * who this device is comes first.
@@ -172,7 +172,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
               openCourses: () -> Unit, linkBrowser: (String) -> Unit = {},
               openRun: (String) -> Unit = {}, openCalendar: () -> Unit = {}, openAchievements: () -> Unit = {},
               openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}, editEmoji: () -> Unit = {},
-              openUploads: () -> Unit = {}) {
+              openUploads: () -> Unit = {}, openEdits: () -> Unit = {}) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
@@ -237,7 +237,13 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
             )
         }
         if (rider != null) {
-            if (edits.rows.isNotEmpty()) item { Panel { EditsCard() } }
+            // The edit log on its own page, when there is one.
+            if (edits.rows.isNotEmpty()) item {
+                Text(
+                    "Edits (${edits.rows.size})", color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                    fontSize = 15.sp, modifier = Modifier.fillMaxWidth().clickable { openEdits() }.padding(vertical = 4.dp),
+                )
+            }
             item { Panel { AccountCard() } }
         }
         item {
