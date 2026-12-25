@@ -4,7 +4,7 @@ downwind.pro/live.html, and again when it ends: the watch said so, or
 nothing came for QUIET. Rooms with "live" on get both, and each quick
 message a rider sends from the run ("Going to be a while", "Need help"),
 and when a rider goes off the route they picked and comes back on it
-(dwp #170), and each message an escort sends its riders (dwp #171).
+(dwp #170).
 dwp-api sends each as a live message over MQTT (api_link.py).
 """
 
@@ -37,13 +37,11 @@ class Starts:
         self.open = s.get("open", {})  # announced, not yet ended: session -> started
         self.msg_since = s.get("msg_since", time.time() - FIRST_LOOK)  # received time of the last message posted
         self.off = set(s.get("off", []))  # open runs said to be off their route
-        self.hints = s.get("hints", [])  # escort messages posted, latest last
 
     def save(self):
         with open(self.path + ".tmp", "w") as f:
             json.dump({"seen": sorted(self.seen)[-200:], "open": self.open,
-                       "msg_since": self.msg_since, "off": sorted(self.off & set(self.open)),
-                       "hints": self.hints[-200:]}, f)
+                       "msg_since": self.msg_since, "off": sorted(self.off & set(self.open))}, f)
         os.replace(self.path + ".tmp", self.path)
 
     def on(self, fact, broadcast, now=None):
@@ -66,13 +64,6 @@ class Starts:
             if m.get("replay"):
                 return False
             broadcast(said(m))
-            return True
-        if fact.get("event") == "escort-message":
-            h = fact.get("hint") or {}
-            if not h.get("id") or h["id"] in self.hints:
-                return False  # QoS 1 and a kept session: it can arrive twice
-            self.hints.append(h["id"])
-            broadcast(escorted(fact))
             return True
         sid = fact["session"]
         if fact.get("event") == "started":
@@ -162,26 +153,6 @@ def ended(s):
     else:
         body = f"🏁 {who}'s run{where} went quiet, no signal for 15 min ({took}{km})."
     return {"msgtype": "m.notice", "body": body, "format": "org.matrix.custom.html", "formatted_body": escape(body)}
-
-
-def escorted(fact):
-    """An escort's message to its riders: "🛥️ Ka'a boat → Dustin: ✋ STOP (16:40)." """
-    h = fact["hint"]
-    e = fact.get("escort") or {}
-    name = e.get("label") or f"Escort · {fact['rider']}"
-    to = h.get("to") or e.get("for") or []
-    whom = ", ".join(r.title() for r in to) or "everyone"
-    when = datetime.fromtimestamp(h["t"], HST).strftime("%H:%M")
-    words = h.get("text") or {"wider": "Go wider", "in": "Come in", "hazard": "Hazard", "here": "Head here",
-                              "boat": "Come to the boat", "wait": "Wait / regroup"}.get(h.get("kind"), "Message")
-    emoji = h.get("emoji")
-    text = f"{e.get('icon') or '🛥️'} {name} → {whom}: {emoji + ' ' if emoji else ''}{words} ({when})"
-    if h.get("lat") is not None:
-        text += f", at {h['lat']:.5f}, {h['lon']:.5f}"
-    text += ", asks for an acknowledgement." if h.get("ack") else "."
-    url = f"{FOLLOW}?riders={','.join(to)}" if to else FOLLOW
-    return {"msgtype": "m.notice", "body": f"{text} Map: {url}", "format": "org.matrix.custom.html",
-            "formatted_body": f"{escape(text)} <a href=\"{escape(url)}\">Map</a>"}
 
 
 def said(m):

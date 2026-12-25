@@ -193,10 +193,6 @@ spec = do
         map (map (.id) . (.hints)) (snapshot Nothing (PointsAfter (sec 0)) (later hintShown (sec 1005)) f').escorts
           `shouldBe` [["h2"]]
 
-  it "tells the rooms of each escort message once" do
-    given (run [(Rider "boat", sec 1000, hinted [wider 1000]), (Rider "boat", sec 1010, hinted [wider 1000, hazard 1010])]) \(_, es) ->
-      es `shouldBe` [[Started, Hinted (wider 1000)], [Hinted (hazard 1010)]]
-
   it "takes hints from an escort only, with a place for a hazard" do
     map (.kind) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "wider" False])
       `shouldBe` Right ["wider"]

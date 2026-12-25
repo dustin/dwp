@@ -98,11 +98,7 @@ act h e = case e.kind of
       ev <- addWent s
       liftIO (atomically (STM.modifyTVar' h.feed (markWent e.session ev)))
   DestinationChanged -> pure () -- push reads it from the log
-  -- an escort's message goes to the rooms; the rest of an escort's comings and goings don't
-  Hinted _ -> tellBot
   _ | e.escorting -> pure ()
-    | otherwise -> tellBot
-  where
-    tellBot = do
-      f <- liftIO (atomically (readTVar h.feed))
-      send \i -> LiveMsg i (facts e f)
+    | otherwise -> do
+        f <- liftIO (atomically (readTVar h.feed))
+        send \i -> LiveMsg i (facts e f)

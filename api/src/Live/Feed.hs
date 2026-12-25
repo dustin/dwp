@@ -197,9 +197,7 @@ riderFor feed who = fromMaybe (guestName who) (M.lookup who feed.riders)
 
 -- * Changes
 
--- | 'Hinted': an escort sent a message (dwp #171), told to the rooms like
--- a rider's quick message (Dustin 2026-12-24).
-data EdgeKind = Started | Ended | Said Message | Hinted Hint | DestinationChanged | WentDue | WentQuiet | OffRoute | BackOnRoute
+data EdgeKind = Started | Ended | Said Message | DestinationChanged | WentDue | WentQuiet | OffRoute | BackOnRoute
   deriving stock (Eq, Show)
 
 -- | Something that became true of a session.
@@ -314,7 +312,6 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
       edges =
         [edge Started | isNothing old]
           <> [edge (Said m) | m <- said]
-          <> [edge (Hinted h) | h <- nubOrdOn (.id) b.hints, not (M.member h.id base.hints)]
           <> [edge Ended | ended', maybe True (isNothing . (.ended)) old]
           <> [edge DestinationChanged | changed]
           <> [edge OffRoute | stray, not base.strayed]
@@ -637,7 +634,7 @@ near sid after now feed = case (M.lookup sid feed.sessions, M.lookup sid feed.se
     lastOf = listToMaybe . reverse
 
 -- | What the bot hears of a run (the MQTT @live@ message).
-data LiveFacts = LiveFacts {event :: Text, session :: Text, ses :: Maybe Session, km :: Double, message :: Maybe Message, hint :: Maybe Hint}
+data LiveFacts = LiveFacts {event :: Text, session :: Text, ses :: Maybe Session, km :: Double, message :: Maybe Message}
 
 instance ToJSON LiveFacts where
   toJSON f = case f.ses of
@@ -650,24 +647,16 @@ instance ToJSON LiveFacts where
                 , "urgent" .= m.urgent, "received" .= m.received, "replay" .= s.replay ]
                   <> position s m.t)
            | Just m <- [f.message] ]
-        <> concat
-             [ [ "hint" .= h
-               , "escort" .= object ["label" .= e.label, "icon" .= e.icon, "for" .= e.for] ]
-             | Just h <- [f.hint], Just e <- [s.escort] ]
 
 -- | An edge's facts, from the session as it stands.
 facts :: Edge -> Feed -> LiveFacts
-facts e feed = LiveFacts
-  { event, session = e.session, ses, km = maybe 0 trackKm ses
-  , message = case e.kind of Said m -> Just m; _ -> Nothing
-  , hint = case e.kind of Hinted h -> Just h; _ -> Nothing }
+facts e feed = LiveFacts {event, session = e.session, ses, km = maybe 0 trackKm ses, message = case e.kind of Said m -> Just m; _ -> Nothing}
   where
     ses = M.lookup e.session feed.sessions
     event = case e.kind of
       Started            -> "started"
       Ended              -> "ended"
       Said _             -> "message"
-      Hinted _           -> "escort-message"
       DestinationChanged -> "destination"
       WentDue            -> "went-due"
       WentQuiet          -> "quiet"
