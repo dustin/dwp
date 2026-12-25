@@ -18,6 +18,7 @@ struct DwpWatchApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()
+                .modifier(TestFrame())
                 .environmentObject(store)
                 .environmentObject(runs)
                 .environmentObject(recorder)

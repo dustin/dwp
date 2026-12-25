@@ -577,6 +577,8 @@ data class LiveBody(
     val acks: List<String>? = null,
     /** Escort messages this device took to show (#171 receipts), until the server has them; null: left out. */
     val got: List<String>? = null,
+    /** A test run (the emulator): its messages reach only the rider's own devices; null: a real run. */
+    val test: Boolean? = null,
 )
 
 object Live {

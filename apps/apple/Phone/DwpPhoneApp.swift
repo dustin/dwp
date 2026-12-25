@@ -39,6 +39,7 @@ struct DwpPhoneApp: App {
                     .background(Color(.systemBackground).ignoresSafeArea())
                 }
             }
+                .modifier(TestFrame())
                 .environmentObject(store)
                 .environmentObject(runs)
                 .environmentObject(uploads)

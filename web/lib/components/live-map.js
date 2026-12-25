@@ -450,8 +450,8 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
     showInfo();
   }
 
-  function head(rider, replay) {
-    const el = html`<div class="live-head-dot" style="--c:${colorOf(rider)}"><b></b><span>${names.get(rider) ?? rider}${replay ? ' (replay)' : ''}</span></div>`;
+  function head(rider, replay, test) {
+    const el = html`<div class="live-head-dot" style="--c:${colorOf(rider)}"><b></b><span>${names.get(rider) ?? rider}${replay ? ' (replay)' : ''}${test ? ' (test)' : ''}</span></div>`;
     el.onmouseenter = () => hover(rider);
     el.onmouseleave = () => { if (hovered === rider && pinned !== rider) { hovered = null; info.remove(); } };
     el.onclick = e => {
@@ -472,10 +472,10 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       let s = state.get(r.rider);
       if (!s || s.session !== r.session) {
         s?.marker.remove();
-        s = { session: r.session, points: new Map(), marker: head(r.rider, r.replay) };
+        s = { session: r.session, points: new Map(), marker: head(r.rider, r.replay, r.test) };
         state.set(r.rider, s);
       }
-      Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null,
+      Object.assign(s, { spot: r.spot, started: r.started, ended: r.ended, replay: r.replay ?? null, test: !!r.test,
         message: r.message ?? null, state: r.state ?? (r.ended != null ? 'ended' : 'live'),
         foil: r.foil ?? null, emoji: r.emoji ?? null, own: { destination: r.destination ?? null, eta: r.eta ?? null }, alive: r.alive ?? null,
         route: r.route ?? null, pins: r.pins ?? [] });
@@ -547,7 +547,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       const mark = s.message?.urgent ? '!' : s.emoji ?? '';
       if (dot.firstChild.textContent !== mark) dot.firstChild.textContent = mark;
       dot.classList.toggle('emoji', mark !== '');
-      const label = `${names.get(rider) ?? rider}${s.replay ? ' (replay)' : ''}${gpsOut(s, st) ? ' (no GPS)' : ''}${s.message ? `: ${said(s.message)}` : ''}`;
+      const label = `${names.get(rider) ?? rider}${s.replay ? ' (replay)' : ''}${s.test ? ' (test)' : ''}${gpsOut(s, st) ? ' (no GPS)' : ''}${s.message ? `: ${said(s.message)}` : ''}`;
       if (dot.lastChild.textContent !== label) dot.lastChild.textContent = label;
       cards.push(card(rider, s, st, color));
       if (arcsOn && s.state === 'live' && s.destination) {
@@ -645,6 +645,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       ${s.message ? html`<div class="live-msg${s.message.urgent ? ' urgent' : ''}">${said(s.message)}</div>` : ''}
       ${offCourse(s) ? html`<div class="live-off" title=${offCourse(s)}>⚠ ${offCourse(s)}</div>` : ''}
       ${s.replay ? html`<div class="live-replay">▶ ${replayNote(s.replay)}</div>` : ''}
+      ${s.test ? html`<div class="live-replay">🧪 Test run: off everyone else's maps</div>` : ''}
     </div>`;
     el.classList.toggle('help', !!s.message?.urgent);
     el.onclick = () => map.flyTo({ center: [st.last.lon, st.last.lat], zoom: Math.max(map.getZoom(), 13) });

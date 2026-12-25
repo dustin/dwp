@@ -14,6 +14,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -182,7 +183,17 @@ class MainActivity : ComponentActivity() {
             }
         }
         if (savedInstanceState == null) take(intent)
-        setContent { DwpTheme { App(incoming) } }
+        setContent {
+            DwpTheme {
+                Box(Modifier.fillMaxSize()) {
+                    App(incoming)
+                    // test mode (the emulator): a frame drawn over everything, so nothing moves
+                    if (pro.downwind.wear.record.TestMode.on) {
+                        Box(Modifier.fillMaxSize().border(3.dp, Color(0xFFFFA000)))
+                    }
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

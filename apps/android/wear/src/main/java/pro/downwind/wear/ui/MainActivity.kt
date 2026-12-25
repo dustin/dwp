@@ -12,6 +12,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -144,7 +145,15 @@ class MainActivity : ComponentActivity() {
         ) {
             askNotify.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        setContent { App(store) }
+        setContent {
+            Box(Modifier.fillMaxSize()) {
+                App(store)
+                // test mode (the emulator): a frame drawn over everything, so nothing moves
+                if (pro.downwind.wear.record.TestMode.on) {
+                    Box(Modifier.fillMaxSize().border(3.dp, Color(0xFFFFA000), CircleShape))
+                }
+            }
+        }
     }
 
     // A complication or tile tap while the app is already open.

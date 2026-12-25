@@ -735,8 +735,11 @@ public struct LiveBody: Codable, Sendable {
     /// Every pin of the run so far, sent again with each batch so the live
     /// map shows them (dwp #194); the server keeps no log of them (nil: none).
     public var pins: [Pin]?
+    /// A test run (the simulator): its messages reach only the rider's own
+    /// devices, and it stays off everyone else's maps (nil: a real run).
+    public var test: Bool?
 
-    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, emoji, near, alive, downwind, filler, route, acks, got, pins }
+    enum CodingKeys: String, CodingKey { case key, session, spot, started, points, ended, messages, foil, board, destination, emoji, near, alive, downwind, filler, route, acks, got, pins, test }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -759,6 +762,7 @@ public struct LiveBody: Codable, Sendable {
         try c.encodeIfPresent(acks, forKey: .acks)
         try c.encodeIfPresent(got, forKey: .got)
         try c.encodeIfPresent(pins, forKey: .pins)
+        try c.encodeIfPresent(test, forKey: .test)
     }
 
     public init(key: String, session: String, spot: Spot?, started: Double, points: [LivePoint], ended: Bool,

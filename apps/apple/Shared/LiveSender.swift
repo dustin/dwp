@@ -163,13 +163,14 @@ final class LiveSender: ObservableObject {
         let got = Array(Nearby.shared.got.prefix(20))
         if points.isEmpty && said.isEmpty && alive == nil && acks.isEmpty && got.isEmpty && !ended { return .some(nil) }
         guard let id = Identity.load() else { return nil }
-        let body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
+        var body = LiveBody(key: id.publicKey, session: rec.header.session, spot: rec.header.spot,
                             started: rec.header.started, points: points, ended: ended && !more, messages: said,
                             foil: rec.header.foil, board: rec.header.board, destination: rec.header.destination,
                             emoji: MapEmoji.current(), near: ended ? nil : Nearby.shared.ask, alive: alive,
                             downwind: rec.header.downwind,
                             route: LiveRoute.field(picked: rec.header.destination?.route, now: Recorder.shared.route),
                             acks: acks, got: got, pins: rec.pins)
+        if TestMode.on { body.test = true }
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }
@@ -245,8 +246,9 @@ final class LiveSender: ObservableObject {
         let points = Live.points(rec, after: fillLast, limit: limit)
         if points.isEmpty { return .some(nil) }
         guard let id = Identity.load() else { return nil }
-        let body = LiveBody(key: id.publicKey, session: watch, spot: nil, started: rec.header.started,
+        var body = LiveBody(key: id.publicKey, session: watch, spot: nil, started: rec.header.started,
                             points: points, ended: false, filler: true)
+        if TestMode.on { body.test = true }
         guard let data = try? JSONEncoder().encode(body), let sig = try? id.key.signature(for: data) else {
             return nil
         }

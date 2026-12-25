@@ -196,7 +196,7 @@ object LiveSender {
                 if (points.isEmpty() && said.isEmpty() && alive == null && acks.isEmpty() && got.isEmpty() && !ended) return true
                 val signer = Runs.get(ctx).signer() ?: return false // no key yet: later
                 val near = if (ended) null else Nearby.ask
-                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive, Recorder.ui.value.route, acks, got, RunPrefs.mapEmoji.value, said))
+                val body = liveJson.encodeToString(LiveBody.serializer(), Live.body(signer.publicKey, h, points, ended && !more, near, alive, Recorder.ui.value.route, acks, got, RunPrefs.mapEmoji.value, said).let { if (TestMode.on) it.copy(test = true) else it })
                     .toByteArray()
                 val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS)
                 if (r == null) {
@@ -255,7 +255,7 @@ object LiveSender {
             if (h.session != session || !h.live || points.isEmpty()) return true
             val more = points.size == limit
             val signer = Runs.get(ctx).signer() ?: return false
-            val body = liveJson.encodeToString(LiveBody.serializer(), Live.fill(signer.publicKey, watch, h, points)).toByteArray()
+            val body = liveJson.encodeToString(LiveBody.serializer(), Live.fill(signer.publicKey, watch, h, points).let { if (TestMode.on) it.copy(test = true) else it }).toByteArray()
             val r = Net.post(API, body, signer.sign(body), TIMEOUT_MS) ?: return false
             when (r.status) {
                 200 -> {
