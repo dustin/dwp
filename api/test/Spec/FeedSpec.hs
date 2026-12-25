@@ -133,6 +133,16 @@ spec = do
       map (fmap (.text) . (.message)) (riders f (later 600 (sec 1010))) `shouldBe` [Just "Going to be a while", Just "Need help"]
       map (fmap (.text) . (.message)) (riders f (later 1000 (sec 1010))) `shouldBe` [Nothing, Just "Need help"]
 
+  it "says Need help again only after another message, and stops listing a rider once they say more" do
+    given (run [ (walter, sec 1010, batch "s1" [1010] False [help])
+               , (walter, sec 1020, batch "s1" [1020] False [helpAt "q4" 1020, helpAt "q5" 1021])
+               , (walter, sec 1030, batch "s1" [1030] False [okAt 1030])
+               , (walter, sec 1040, batch "s1" [1040] False [helpAt "q6" 1040]) ]) \(f, es) -> do
+      map (length . filter isSaid) es `shouldBe` [1, 0, 1, 1]
+      map (fmap (.text) . (.message)) (riders f (later (2 * 3600) (sec 1040))) `shouldBe` [Just "Need help"]
+    given (run [(walter, sec 1010, batch "s1" [1010] False [help]), (walter, sec 1030, batch "s1" [1030] False [okAt 1030])]) \(f, _) ->
+      map (.rider) (riders f (later (2 * 3600) (sec 1030))) `shouldBe` []
+
   it "shows each rider's latest session only" do
     given (run [(walter, sec 1010, batch "s1" [1010] True []), (walter, sec 1100, batchOf "s2" (Device "d-s1") [pointAt 1100 20.9] noExtras Nothing False [])]) \(f, _) ->
       map (.session) (riders f (sec 1100)) `shouldBe` ["s2"]
@@ -283,6 +293,11 @@ spec = do
     m = QuickMessage "q1" (sec 1015) "Going to be a while" False
     m2 = QuickMessage "q2" (sec 1016) "I'm OK" False
     help = QuickMessage "q3" (sec 1010) "Need help" True
+    helpAt i at = QuickMessage i (sec at) "Need help" True
+    okAt at = QuickMessage ("ok" <> T.pack (show (round at :: Int))) (sec at) "I'm OK" False
+    isSaid = \case
+      Said _ -> True
+      _ -> False
     said q at = Message q.id q.t q.text q.urgent (sec at)
     riders f t = (snapshot Nothing (PointsAfter (sec 0)) t f).riders
     boat = Escort escortIcon Nothing []

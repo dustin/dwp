@@ -98,6 +98,17 @@ spec = do
             _ -> False
         _ -> expectationFailure "one alert"
 
+    it "alerts once for Need help sent again and again, and again after another message" do
+      w <- newWorld
+      walter w secretA
+      register w fan [("started", Bool False), ("ended", Bool False)]
+      let msg i t text urgent = object ["id" .= (i :: Text), "t" .= epoch t, "text" .= (text :: Text), "urgent" .= urgent]
+      live w secretA [-60] [("messages", toJSONList [msg "m1-00000000" (-40) "Need help" True, msg "m2-00000000" (-35) "Need help" True])]
+      live w secretA [-30] [("messages", toJSONList [msg "m3-00000000" (-30) "Need help" True])]
+      map (\(_, a) -> a.title) <$> sending w (later 1 now0) `shouldReturn` ["Walter: Need help"]
+      live w secretA [-20] [("messages", toJSONList [msg "m4-00000000" (-20) "I'm OK" False, msg "m5-00000000" (-10) "Need help" True])]
+      map (\(_, a) -> a.title) <$> sending w (later 2 now0) `shouldReturn` ["Walter: I'm OK", "Walter: Need help"]
+
   describe "crews" do
     it "tells the crew about each other's runs, never their own" do
       w <- newWorld

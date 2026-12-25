@@ -285,6 +285,10 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
       -- in the batch's order, the first of an id
       said = [Message m.id m.t m.text m.urgent now | m <- nubOrdOn (.id) b.messages, not (M.member m.id base.messages)]
       new = M.fromList [(m.id, m) | m <- said]
+      -- Need help while the latest message before it is Need help too is
+      -- the same call: kept, but no edge, so the bot posts it once
+      repeats = S.fromList [m.id | m <- said, m.urgent, maybe False (.urgent) (latestBefore m)]
+      latestBefore m = listToMaybe (sortOn (\x -> Down (x.t, x.received)) [x | x <- M.elems base.messages <> said, x.id /= m.id, (x.t, x.received) <= (m.t, m.received)])
       points = M.union base.points (M.fromList [(p.t, Arrived p n) | p <- added])
       ex = if filling then noExtras else b.extras
       newDest = case ex.destination of
@@ -330,7 +334,7 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
       edge k = Edge k b.session (isJust ses.escort)
       edges =
         [edge Started | isNothing old]
-          <> [edge (Said m) | m <- said]
+          <> [edge (Said m) | m <- said, not (S.member m.id repeats)]
           <> [edge Ended | ended', maybe True (isNothing . (.ended)) old]
           <> [edge DestinationChanged | changed]
           <> [edge OffRoute | stray, not base.strayed]
@@ -539,7 +543,8 @@ instance ToJSON Snapshot where
   toJSON s = object (["now" .= s.now, "riders" .= s.riders, "escorts" .= s.escorts] <> ["seq" .= n | Just n <- [s.seq]])
 
 -- | Each rider's latest session still worth showing: live, finished within
--- 'finishShown', or with an urgent message within 'helpShown'.
+-- 'finishShown', or whose latest message is urgent, within 'helpShown' (any
+-- later message, such as "I'm OK", ends that at once).
 snapshot :: Maybe [Rider] -> After -> Timestamp -> Feed -> Snapshot
 snapshot wanted after now feed =
   Snapshot
@@ -557,7 +562,7 @@ snapshot wanted after now feed =
       | otherwise = pick (row after now s : out) rest
     shown s =
       max (fromMaybe (Timestamp 0) (heard s)) (fromMaybe (Timestamp 0) s.ended) >= later (negate finishShown) now
-        || any (\m -> m.urgent && m.received >= later (negate helpShown) now) (M.elems s.messages)
+        || maybe False (\m -> m.urgent && m.received >= later (negate helpShown) now) (latest now s)
 
 row :: After -> Timestamp -> Session -> RiderRow
 row after now s =

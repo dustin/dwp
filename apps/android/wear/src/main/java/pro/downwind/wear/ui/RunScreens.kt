@@ -478,6 +478,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
                                 spin += -px
                                 if (spin >= SPIN_PX) {
                                     spin = 0f
+                                    landed = null // once per gesture: pause on the page again first
                                     (at as? StackPage.Help)?.let { RunMessages.sendNow(it.q) }
                                 }
                             }

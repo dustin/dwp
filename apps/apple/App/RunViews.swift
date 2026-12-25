@@ -341,6 +341,8 @@ struct RunView: View {
             }
             if spinFill >= 1 {
                 crown = 0
+                // once per gesture: pause on the page again before another can count
+                landed = nil
                 if case .help(let q) = at { messages.sendNow(q) }
                 return
             }

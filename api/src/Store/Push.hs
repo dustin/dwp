@@ -186,7 +186,11 @@ said c now = do
         s' <- if not skip && m.urgent then withPoints c s else pure s
         pure [Notice s.id ("message:" <> m.id) m.received skip (Said s' m after) False]
         where
-          skip = isJust s.replay || m.received < later (negate late) now
+          -- Need help again while the last message is still Need help is
+          -- the same call, not news: it never alerts everyone again (a watch
+          -- that looped sent one after another, 2026-12-25). After any other
+          -- message, a new one is a new call.
+          skip = isJust s.replay || m.received < later (negate late) now || (m.urgent && after)
       where
         m = messageOf r
 

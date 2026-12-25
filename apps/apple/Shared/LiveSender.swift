@@ -40,6 +40,11 @@ final class LiveSender: ObservableObject {
     /// The last quick message the server took this run.
     @Published private(set) var lastSaid: LiveMessage?
 
+    /// Need help again this soon after the last one is the same call.
+    static let helpAgainAfter: TimeInterval = 120
+    /// When this run last sent Need help.
+    private var lastHelp: TimeInterval?
+
     private var last = 0
     private var limit = Live.maxPoints
     private var session: String?
@@ -63,6 +68,7 @@ final class LiveSender: ObservableObject {
             limit = Live.maxPoints
             lastSaid = nil
             pending = Self.loadPending(session: id)
+            lastHelp = pending.last(where: \.urgent)?.t
             Nearby.shared.begin()
         }
         loop?.cancel()
@@ -88,6 +94,11 @@ final class LiveSender: ObservableObject {
         let text = QuickMessage.clean(q.text)
         guard !text.isEmpty else { return false }
         let t = Date().timeIntervalSince1970.rounded()
+        // One call for help, however many times it's asked: a crown that snaps
+        // back past the send point, or a second hold, must not alert everyone
+        // again (2026-12-25: a loop sent Need help over and over).
+        if q.urgent, let h = lastHelp, t - h < Self.helpAgainAfter { return true }
+        lastHelp = q.urgent ? t : nil  // any other message ends the call: a new one later is new
         pending.append(LiveMessage(t: t, text: text, urgent: q.urgent))
         savePending()
         // pinned on the run where it was sent, like a received escort message (Dustin 2026-12-24);

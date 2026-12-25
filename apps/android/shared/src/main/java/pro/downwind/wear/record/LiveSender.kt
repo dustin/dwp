@@ -83,6 +83,7 @@ object LiveSender {
             last = 0
             limit = Live.MAX_POINTS
             state.value = State(pending = loadPending(id))
+            lastHelp = state.value.pending.lastOrNull { it.urgent }?.t
             Nearby.begin()
         }
         loop?.cancel()
@@ -127,13 +128,26 @@ object LiveSender {
      * server has it (#202). Turns Live on: followers can't read a message
      * from a run they can't see. false: no run recording.
      */
+    /** Need help again this soon after the last one is the same call. */
+    private const val HELP_AGAIN_AFTER_S = 120.0
+
+    /** When this run last sent Need help (epoch s). */
+    private var lastHelp: Double? = null
+
     fun say(q: QuickMessage): Boolean {
         val h = Recorder.ui.value.header ?: return false
         if (!h.live) Recorder.setLive(true)
         if (session != h.session) begin(h.session)
         val text = QuickMessage.clean(q.text)
         if (text.isEmpty()) return false
-        val m = LiveMessage(UUID.randomUUID().toString(), Math.round(System.currentTimeMillis() / 1000.0).toDouble(), text, q.urgent)
+        val t = Math.round(System.currentTimeMillis() / 1000.0).toDouble()
+        // One call for help, however many times it's asked: a second spin or
+        // hold must not alert everyone again (2026-12-25: a loop sent Need help
+        // over and over). Any other message ends the call.
+        val h = lastHelp
+        if (q.urgent && h != null && t - h < HELP_AGAIN_AFTER_S) return true
+        lastHelp = if (q.urgent) t else null
+        val m = LiveMessage(UUID.randomUUID().toString(), t, text, q.urgent)
         state.update { it.copy(pending = it.pending + m, refused = null) } // a message is worth another try
         savePending()
         scope.launch { send(ended = false) }
