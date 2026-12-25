@@ -557,6 +557,7 @@ struct YouView: View {
     @EnvironmentObject var uploads: Uploads
     @ObservedObject private var gearStore = GearStore.shared
     @ObservedObject private var editQueue = EditQueue.shared
+    @ObservedObject private var admin = AdminStore.shared
     /// An upload to open (a tapped notification); cleared once it's open.
     @Binding var start: String?
     let record: RecordButton
@@ -584,6 +585,12 @@ struct YouView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                // Off silences Need help too, so an admin can't miss it.
+                if runs.isAdmin && admin.pushOff {
+                    Section {
+                        NavigationLink { AdminView() } label: { PushOffBanner(since: admin.data?.push.since) }
+                    }
+                }
                 if linkedRider != nil {
                     RiderHomeSections()
                     Section("Your stats") {
@@ -607,6 +614,13 @@ struct YouView: View {
                     NavigationLink("Messages") { QuickMessagesEditor() }
                     NavigationLink("Notifications") { NotificationsView() }
                 }
+                if runs.isAdmin {
+                    Section("Admin") {
+                        NavigationLink { AdminView() } label: {
+                            StatLink(title: "Admin", detail: "Notifications for everyone, requests, quiet and bans, admins.")
+                        }
+                    }
+                }
                 if linkedRider != nil {
                     HealthSections()
                     yourData
@@ -618,6 +632,7 @@ struct YouView: View {
             .navigationDestination(for: String.self) { UploadDetail(id: $0) }
         }
         .onChange(of: start) { _, s in show(s) }
+        .task { if runs.isAdmin { await admin.refresh() } }
         .onAppear {
             show(start)
             uploads.kick()

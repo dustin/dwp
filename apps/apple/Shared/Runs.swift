@@ -20,6 +20,9 @@ final class Runs: ObservableObject {
     static let linked = Notification.Name("pro.downwind.linked")
 
     @Published private(set) var log: RunLog
+    /// This device is linked to an admin rider (the state's `admin`): the
+    /// You page shows the admin controls. Kept, so they show at once.
+    @Published private(set) var isAdmin = UserDefaults.standard.bool(forKey: "isAdmin")
     private var sending = false
     private let file: URL
 
@@ -145,6 +148,7 @@ final class Runs: ObservableObject {
                 guard let ack = try? JSONDecoder().decode(Ack.self, from: data) else { return }
                 let wasLinked = log.account?.status == "linked"
                 log.heard(ack.state.account)
+                if let admin = ack.state.admin { heardAdmin(admin) }
                 if !wasLinked, log.account?.status == "linked" {
                     NotificationCenter.default.post(name: Self.linked, object: nil)
                 }
@@ -171,6 +175,13 @@ final class Runs: ObservableObject {
         try? JSONEncoder().encode(log).write(to: file, options: .atomic)
     }
 
+    /// Whether dwp-api says this device is an admin, from any reply's state.
+    func heardAdmin(_ admin: Bool) {
+        guard admin != isAdmin else { return }
+        isAdmin = admin
+        UserDefaults.standard.set(admin, forKey: "isAdmin")
+    }
+
     private struct Ack: Decodable {
         var acked: Int
         var state: Mine
@@ -178,6 +189,7 @@ final class Runs: ObservableObject {
         struct Mine: Decodable {
             var account: Account?
             var mine: [RunState]?
+            var admin: Bool?
         }
     }
 }

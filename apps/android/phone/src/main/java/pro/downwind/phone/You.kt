@@ -171,7 +171,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
               openCourses: () -> Unit, linkBrowser: (String) -> Unit = {},
               openRun: (String) -> Unit = {}, openCalendar: () -> Unit = {}, openAchievements: () -> Unit = {},
               openEquipment: () -> Unit = {}, openVersus: () -> Unit = {}, editEmoji: () -> Unit = {},
-              openUploads: () -> Unit = {}, openEdits: () -> Unit = {}) {
+              openUploads: () -> Unit = {}, openEdits: () -> Unit = {}, openAdmin: () -> Unit = {}) {
     val context = LocalContext.current
     val runs = Runs.get(context)
     val log by runs.log.collectAsState()
@@ -179,6 +179,11 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
     val watch by Pairing.watch.collectAsState()
     val edits by EditQueue.log.collectAsState()
     val rider = linkedRider(log.account)
+    val isAdmin by runs.isAdmin.collectAsState()
+    val adminData by AdminStore.data.collectAsState()
+    LaunchedEffect(isAdmin) {
+        if (isAdmin) AdminStore.refresh(context)
+    }
     LaunchedEffect(rider) {
         Uploads.kick()
         rider?.let {
@@ -195,6 +200,8 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
         contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        // Off silences Need help too, so an admin can't miss it.
+        if (isAdmin && adminData?.push?.off == true) item { PushOffBanner(adminData?.push?.since, openAdmin) }
         // Who this device is, edits, uploads, the rider's site and the export:
         // at the bottom once linked, first until then.
         val yourData: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
@@ -277,6 +284,18 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
             }
         }
         item { Panel { LiveAlertsCard(openCrews) } }
+        if (isAdmin) {
+            item { Heading("ADMIN") }
+            item {
+                Panel {
+                    Text(
+                        "Admin", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
+                        modifier = Modifier.fillMaxWidth().clickable { openAdmin() }.padding(vertical = 4.dp),
+                    )
+                    Text("Notifications for everyone, requests, quiet and bans, admins.", color = Secondary, fontSize = 12.sp)
+                }
+            }
+        }
         item { Panel { HealthCard() } }
         if (rider != null) {
             item { Panel { HealthExtrasCard() } }

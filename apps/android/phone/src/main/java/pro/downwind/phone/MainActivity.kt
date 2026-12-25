@@ -127,6 +127,12 @@ sealed interface Screen {
     data class LiveRunMap(val rider: String) : Screen
     /** What one crew says. */
     data class Crew(val id: String) : Screen
+    /** You → Admin and its pages, on devices linked to an admin rider. */
+    data object Admin : Screen
+    data object AdminRequests : Screen
+    data object AdminDevices : Screen
+    data object AdminBans : Screen
+    data object AdminAdmins : Screen
 }
 
 /**
@@ -297,7 +303,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                             openRun = { stack.add(Screen.Run(it)) }, openCalendar = { stack.add(Screen.Calendar) },
                             openAchievements = { stack.add(Screen.Achievements) },
                             openEquipment = { stack.add(Screen.Equipment) }, openVersus = { stack.add(Screen.Versus) },
-                            editEmoji = { stack.add(Screen.MapEmoji) },
+                            editEmoji = { stack.add(Screen.MapEmoji) }, openAdmin = { stack.add(Screen.Admin) },
                         )
                     }
                     is Screen.Detail -> Framed("Upload", back) {
@@ -352,6 +358,14 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     Screen.Editor -> Framed("Run screen", back) { RunScreenEditor() }
                     is Screen.LinkBrowser -> Framed("Link a browser", back) { LinkBrowserScreen(top.rider) }
                     Screen.RiderColors -> Framed("Rider colors", back) { RiderColorsScreen() }
+                    Screen.Admin -> Framed("Admin", back) {
+                        AdminScreen({ stack.add(Screen.AdminRequests) }, { stack.add(Screen.AdminDevices) },
+                            { stack.add(Screen.AdminBans) }, { stack.add(Screen.AdminAdmins) })
+                    }
+                    Screen.AdminRequests -> Framed("Requests", back) { AdminRequestsScreen() }
+                    Screen.AdminDevices -> Framed("Recent devices", back) { AdminDevicesScreen() }
+                    Screen.AdminBans -> Framed("Bans", back) { AdminBansScreen() }
+                    Screen.AdminAdmins -> Framed("Admins", back) { AdminAdminsScreen() }
                     Screen.MapEmoji -> Framed("Map emoji", back) { MapEmojiScreen() }
                     Screen.Crews -> Framed("Notifications", back) { CrewsScreen(open = { stack.add(Screen.Crew(it)) }) }
                     is Screen.Crew -> {
@@ -406,7 +420,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
                     openRun = { open(Screen.Run(it)) }, openCalendar = { open(Screen.Calendar) },
                     openAchievements = { open(Screen.Achievements) },
                     openEquipment = { open(Screen.Equipment) }, openVersus = { open(Screen.Versus) },
-                    editEmoji = { open(Screen.MapEmoji) },
+                    editEmoji = { open(Screen.MapEmoji) }, openAdmin = { open(Screen.Admin) },
                 )
             }
         }

@@ -72,6 +72,21 @@ class Runs private constructor(private val context: Context) {
 
     val log: StateFlow<RunLog> = state.asStateFlow()
 
+    private val adminState by lazy { MutableStateFlow(prefs.getBoolean("admin", false)) }
+
+    /**
+     * This device is linked to an admin rider (the state's `admin`): the
+     * phone's You page shows the admin controls. Kept, so they show at once.
+     */
+    val isAdmin: StateFlow<Boolean> by lazy { adminState.asStateFlow() }
+
+    /** Whether dwp-api says this device is an admin, from any reply's state. */
+    fun heardAdmin(admin: Boolean) {
+        if (adminState.value == admin) return
+        adminState.value = admin
+        prefs.edit().putBoolean("admin", admin).apply()
+    }
+
     fun mine(spot: Spot, now: Instant): List<MyRun> = state.value.mine(spot, RunClock.day(now))
 
     /**
@@ -228,6 +243,7 @@ class Runs private constructor(private val context: Context) {
                                 ?: return
                             val cur = identity.load() ?: return
                             val (log, issued) = state.value.heard(ack.state.account).acked(ack.acked, cur.seq)
+                            ack.state.admin?.let { heardAdmin(it) }
                             state.value = log.vouched(vouching).synced(ack.state.mine)
                             if (vouching != null) prefs.edit().putStringSet("vouched", vouched() + vouching).apply()
                             if (issued != cur.seq) identity.save(cur.copy(seq = issued))
