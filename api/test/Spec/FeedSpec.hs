@@ -204,7 +204,7 @@ spec = do
       `shouldBe` Right [Just (Latitude 20.95)]
 
   it "takes a rider's map emoji, but not text or an escort's icon" do
-    map riderEmojiOk ["🦈", "🏄‍♀️", "🛥️", "⚠️", "D", "🦈 shark", ""] `shouldBe` [True, False, False, False, False, False, False]
+    map riderEmojiOk ["🦈", "\x1F3C4\x200D\x2640\xFE0F", "🛥️", "⚠️", "D", "🦈 shark", ""] `shouldBe` [True, False, False, False, False, False, False]
     (.emoji) . (.extras) <$> parseLive (sec 1000) (Device "d-s1") (withEmoji " 🦈 ") `shouldBe` Right (SetTo "🦈")
     fmap (const ()) (parseLive (sec 1000) (Device "d-s1") (withEmoji "⛵"))
       `shouldBe` Left (Refusal "emoji is one emoji, not an escort's icon, or null")
