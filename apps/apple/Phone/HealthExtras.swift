@@ -122,11 +122,8 @@ final class HealthExtras: ObservableObject {
               (notLinkedUntil ?? .distantPast) < Date() else { return }
         working = true
         defer { working = false }
-        var bg = UIBackgroundTaskIdentifier.invalid
-        bg = UIApplication.shared.beginBackgroundTask(withName: "health-extras") {
-            UIApplication.shared.endBackgroundTask(bg)
-        }
-        defer { UIApplication.shared.endBackgroundTask(bg) }
+        let bg = BackgroundTime("health-extras")
+        defer { bg.end() }
 
         guard let published = await runWindows() else { return }
         runs = published

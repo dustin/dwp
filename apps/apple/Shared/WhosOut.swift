@@ -95,7 +95,7 @@ final class WhosOut: NSObject, ObservableObject {
             #if os(iOS)
             let t = try? JSONDecoder().decode(LiveTrails.self, from: Data(contentsOf: trailsFile))
             #endif
-            await MainActor.run {
+            await MainActor.run { [weak self] in
                 guard let self else { return }
                 if let b, self.board.asOf == nil { self.board = b }
                 #if os(iOS)

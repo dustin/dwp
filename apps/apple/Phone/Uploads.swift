@@ -106,7 +106,7 @@ final class Uploads: ObservableObject {
         guard log[id] == nil else { return true }
         let data = rec.gpx()
         ICloudRuns.save(data, name: rec.fileName.replacingOccurrences(of: ".gpx", with: " phone.gpx"))
-        var u = Upload(watchRun: id, fileName: rec.fileName, foil: rec.header.foil ?? GearName.unspecified,
+        let u = Upload(watchRun: id, fileName: rec.fileName, foil: rec.header.foil ?? GearName.unspecified,
                        board: rec.header.board, summary: GPXSummary.read(data), source: rec.header.app,
                        trial: false, created: Date(timeIntervalSince1970: rec.header.started))
         guard (try? data.write(to: path(id), options: .atomic)) != nil else { return false }
@@ -135,11 +135,8 @@ final class Uploads: ObservableObject {
         guard !working else { return }
         working = true
         defer { working = false }
-        var bg = UIBackgroundTaskIdentifier.invalid
-        bg = UIApplication.shared.beginBackgroundTask(withName: "uploads") {
-            UIApplication.shared.endBackgroundTask(bg)
-        }
-        defer { UIApplication.shared.endBackgroundTask(bg) }
+        let bg = BackgroundTime("uploads")
+        defer { bg.end() }
 
         log.release()  // phone runs an older version held for the watch's copy
         var failed = false
@@ -399,6 +396,25 @@ final class NotificationRelay: NSObject, UNUserNotificationCenterDelegate {
 
 /// The rider's foils and boards, from their runs.csv on the site, kept on
 /// the phone so the upload screen has them at once.
+/// Time to finish in the background, given back once: when the work is
+/// done or when iOS says time's up, whichever comes first.
+@MainActor
+final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(_ name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+
 @MainActor
 final class GearStore: ObservableObject {
     static let shared = GearStore()

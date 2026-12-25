@@ -494,8 +494,6 @@ final class Recorder: NSObject, ObservableObject {
             if u.insufficientlyInUse { out.append("app not in use") }
             if u.accuracyLimited { out.append("approximate location only") }
             if u.serviceSessionRequired { out.append("service session required") }
-        } else if u.isStationary {
-            out.append("stationary, updates paused")
         }
         if u.location == nil, out.isEmpty { out.append("update with no location") }
         return out.joined(separator: ", ")
