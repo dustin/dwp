@@ -43,6 +43,11 @@ schemes:
     run:
       config: Debug
       executable: DwpWatch
+# In the project but in no target: Xcode lists every .gpx in the project
+# under Debug → Simulate Location (and the scheme's default location).
+fileGroups:
+  - examples
+  - replay.gpx
 packages:
   DwpFeed:
     path: DwpFeed

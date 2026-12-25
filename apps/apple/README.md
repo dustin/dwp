@@ -294,8 +294,10 @@ under "Downwind Pro".
   Documents → container `iCloud.pro.downwind.app`).
 - The first Start asks for Health and location on the watch.
 - To test the recorder without water: run DwpWatch in a watch simulator
-  and pick Features → Location → a GPX of a real run (Xcode's Debug →
-  Simulate Location also takes a .gpx).
+  and pick Features → Location → a GPX of a real run, or use Xcode's
+  Debug → Simulate Location, which lists every .gpx in `examples/` plus
+  `replay.gpx` (they're `fileGroups` in `project.yml`, so drop a new one in
+  `examples/` and rerun `xcodegen`). `gpx-replay` turns a run into one.
 
 ## TestFlight
 
