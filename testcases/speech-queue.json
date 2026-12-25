@@ -1,0 +1,23 @@
+{
+ "about": "One voice for every cue (dwp #207). Priorities, least urgent first: reminder (look at your watch), message, guide (course and place guidance), safety (off or near the course's edge, a hazard ahead or inside it, a hazard message). A cue at least as urgent as the one playing cuts it off and starts; a less urgent one waits for the playing one to end, except a reminder, which is dropped. One line waits: a new one replaces it unless it is less urgent. When the playing line ends, the waiting one starts if it waited at most fresh_s. Each step: add (words, priority, t) or finished (t); start: the line that starts now, null for none.",
+ "rule": {
+  "fresh_s": 10
+ },
+ "steps": [
+  {"add": "Ka'a boat: go wider", "priority": "message", "t": 0, "start": "Ka'a boat: go wider"},
+  {"add": "Message from your escort, look at your watch", "priority": "reminder", "t": 1, "start": null},
+  {"add": "Off route, turn left", "priority": "safety", "t": 2, "start": "Off route, turn left"},
+  {"add": "Message from your escort, look at your watch", "priority": "reminder", "t": 3, "start": null},
+  {"add": "Ka'a boat: wait", "priority": "message", "t": 3, "start": null},
+  {"add": "Meet here, turn right, 600 meters", "priority": "guide", "t": 4, "start": null},
+  {"add": "Ka'a boat: go in", "priority": "message", "t": 4, "start": null},
+  {"add": "Hazard ahead, 300 meters, veer left", "priority": "safety", "t": 5, "start": "Hazard ahead, 300 meters, veer left"},
+  {"finished": 7, "start": "Meet here, turn right, 600 meters"},
+  {"finished": 9, "start": null},
+  {"add": "Back on course", "priority": "guide", "t": 20, "start": "Back on course"},
+  {"add": "Ka'a boat: wait", "priority": "message", "t": 20, "start": null},
+  {"finished": 31, "start": null},
+  {"add": "Ka'a boat: wait", "priority": "message", "t": 40, "start": "Ka'a boat: wait"},
+  {"add": "Ka'a boat: go wider", "priority": "message", "t": 41, "start": "Ka'a boat: go wider"}
+ ]
+}

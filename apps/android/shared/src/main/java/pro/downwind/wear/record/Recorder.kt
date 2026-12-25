@@ -32,6 +32,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +55,7 @@ import pro.downwind.wear.feed.PlaceGuide
 import pro.downwind.wear.feed.LandAsk
 import pro.downwind.wear.feed.RouteNow
 import pro.downwind.wear.feed.RouteTracker
+import pro.downwind.wear.feed.SpeechQueue
 import pro.downwind.wear.feed.Routes
 import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.Beat
@@ -219,6 +221,11 @@ object Recorder {
     /** The destination's route last picked for routeTracker. */
     private var pickedRoute: String? = null
     private var tts: TextToSpeech? = null
+    /** One voice, by priority (dwp #207): what's playing and what waits. */
+    private val speech = SpeechQueue()
+    /** The utterance playing now, to tell its end from one cut off. */
+    @Volatile private var utterance: String? = null
+    private var utterances = 0
     private val siteFiles by lazy { SiteFiles(ctx.cacheDir) }
 
     private val prefs by lazy { ctx.getSharedPreferences("recorder", Context.MODE_PRIVATE) }
@@ -259,7 +266,7 @@ object Recorder {
                 },
             )
         }
-        if (speaking()) say(p.spoken)
+        if (speaking()) say(p.spoken, SpeechQueue.Priority.of(p))
     }
 
     /** The run's course over ground while moving (last fix under 10 s old), for escort places (#160). */
@@ -275,7 +282,7 @@ object Recorder {
         if (!h.reminder) log("hint", "${h.from}: ${h.hint.title}")
         // waiting for an acknowledgement: a longer buzz, every few seconds
         if (!config.liveElsewhere()) buzz(if (h.hint.needsAck) longArrayOf(0, 500, 150, 500, 150, 500) else longArrayOf(0, 300, 120, 300, 120, 300))
-        if (speaking()) say(h.spoken)
+        if (speaking()) say(h.spoken, SpeechQueue.Priority.of(h))
     }
 
     /** The beaches' land: the cached copy at once, a fresh one if it's a day old. */
@@ -330,7 +337,7 @@ object Recorder {
                 },
             )
         }
-        if (speaking()) say(RouteNow.spoken(cue, routeTracker.guidance))
+        if (speaking()) say(RouteNow.spoken(cue, routeTracker.guidance), SpeechQueue.Priority.of(cue))
     }
 
     /**
@@ -339,25 +346,44 @@ object Recorder {
      */
     private fun speaking(): Boolean = RunPrefs.screen.value.routeSpoken && (!config.speaks || !config.liveElsewhere())
 
-    private fun say(words: String) {
+    private fun say(words: String, priority: SpeechQueue.Priority) {
+        val line = speech.add(words, priority, System.currentTimeMillis() / 1000.0) ?: return
         val t = tts
         if (t == null) {
             // The first cue starts the engine; it speaks once ready.
             var made: TextToSpeech? = null
-            made = TextToSpeech(ctx) { ok -> if (ok == TextToSpeech.SUCCESS) speakNow(made, words) }
+            made = TextToSpeech(ctx) { ok -> if (ok == TextToSpeech.SUCCESS) speakNow(made, line) }
             tts = made
         } else {
-            speakNow(t, words)
+            speakNow(t, line)
         }
     }
 
-    private fun speakNow(t: TextToSpeech?, words: String) {
+    private fun speakNow(t: TextToSpeech?, line: SpeechQueue.Line) {
         t ?: return
+        // a newer line took over while the engine started
+        if (speech.playing != line) return
         t.setAudioAttributes(
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
         )
-        t.speak(RouteNow.forVoice(words), TextToSpeech.QUEUE_FLUSH, null, "route")
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String?) {}
+            override fun onDone(id: String?) = ended(id)
+            @Deprecated("Deprecated in Java")
+            override fun onError(id: String?) = ended(id)
+            override fun onError(id: String?, code: Int) = ended(id)
+        })
+        val id = "cue-${++utterances}"
+        utterance = id
+        t.speak(RouteNow.forVoice(line.words), TextToSpeech.QUEUE_FLUSH, null, id)
+    }
+
+    /** The utterance playing ended (not one cut off): the next waiting, if any. */
+    private fun ended(id: String?) {
+        if (id == null || id != utterance) return
+        utterance = null
+        speech.finished(System.currentTimeMillis() / 1000.0)?.let { speakNow(tts, it) }
     }
 
     /** "Keep going" on the ask: it asks again only after the run is back on the water. */

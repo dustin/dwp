@@ -430,4 +430,21 @@ final class SharedCasesTests: XCTestCase {
             }
         }
     }
+
+    func testSpeechQueue() throws {
+        let doc = try testcase("speech-queue.json")
+        XCTAssertEqual(((doc["rule"] as! [String: Any])["fresh_s"] as! NSNumber).doubleValue, SpeechQueue.fresh)
+        var q = SpeechQueue()
+        for (i, step) in (doc["steps"] as! [[String: Any]]).enumerated() {
+            let started: SpeechQueue.Line?
+            if let words = step["add"] as? String {
+                let p = try XCTUnwrap(["reminder": SpeechQueue.Priority.reminder, "message": .message, "guide": .guide,
+                                       "safety": .safety][step["priority"] as! String], "speech step \(i)")
+                started = q.add(words, p, at: (step["t"] as! NSNumber).doubleValue)
+            } else {
+                started = q.finished(at: (step["finished"] as! NSNumber).doubleValue)
+            }
+            XCTAssertEqual(started?.words, step["start"] as? String, "speech step \(i)")
+        }
+    }
 }

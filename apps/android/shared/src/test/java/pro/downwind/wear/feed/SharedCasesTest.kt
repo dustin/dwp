@@ -464,4 +464,21 @@ class SharedCasesTest {
             }
         }
     }
+
+    @Test
+    fun speechQueue() {
+        val doc = testcase("speech-queue.json")
+        assertEquals(SpeechQueue.FRESH, doc["rule"]!!.jsonObject["fresh_s"]!!.jsonPrimitive.double, 0.0)
+        val q = SpeechQueue()
+        doc["steps"]!!.jsonArray.map { it.jsonObject }.forEachIndexed { i, step ->
+            val words = step["add"]?.jsonPrimitive?.content
+            val started = if (words != null) {
+                val p = SpeechQueue.Priority.entries.first { it.id == step["priority"]!!.jsonPrimitive.content }
+                q.add(words, p, step["t"]!!.jsonPrimitive.double)
+            } else {
+                q.finished(step["finished"]!!.jsonPrimitive.double)
+            }
+            assertEquals("speech step $i", step["start"]?.jsonPrimitive?.contentOrNull, started?.words)
+        }
+    }
 }

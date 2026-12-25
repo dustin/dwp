@@ -49,7 +49,7 @@ final class Recorder: NSObject, ObservableObject {
     private var routeTracker = RouteTracker()
     /// The destination's route last picked for routeTracker.
     private var pickedRoute: String?
-    private let speech = AVSpeechSynthesizer()
+    private let speaker = Speaker(options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
 
     /// Stops a run left running after this long without moving.
     static let idleStop: TimeInterval = 30 * 60
@@ -120,7 +120,7 @@ final class Recorder: NSObject, ObservableObject {
             if !h.reminder { self.log("hint", "\(h.from): \(h.hint.title)") }
             if !self.sawWatch { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
             // the watch says it when it records (into its headphones, Dustin 2026-12-23)
-            if RunScreenStore.shared.screen.routeSpoken, !self.sawWatch { self.say(h.spoken) }
+            if RunScreenStore.shared.screen.routeSpoken, !self.sawWatch { self.say(h.spoken, .of(h)) }
         }
         // An escort's place on the guidance page (#160): as the course's cues; the watch does it when it records.
         Nearby.shared.placed = { [weak self] p in
@@ -128,7 +128,7 @@ final class Recorder: NSObject, ObservableObject {
             self.log("place", p.spoken)
             guard !self.sawWatch else { return }
             UINotificationFeedbackGenerator().notificationOccurred(p.cue == .inside ? .error : p.cue == .ahead || p.cue == .turn ? .warning : .success)
-            if RunScreenStore.shared.screen.routeSpoken { self.say(p.spoken) }
+            if RunScreenStore.shared.screen.routeSpoken { self.say(p.spoken, .of(p)) }
         }
     }
 
@@ -187,25 +187,13 @@ final class Recorder: NSObject, ObservableObject {
             }
         }
         // the watch says it when it records (into its headphones, Dustin 2026-12-23)
-        if screen.routeSpoken, !sawWatch { say(RouteNow.spoken(cue, routeTracker.guidance)) }
+        if screen.routeSpoken, !sawWatch { say(RouteNow.spoken(cue, routeTracker.guidance), .of(cue)) }
     }
 
-    private func say(_ words: String) {
-        // The audio session can block for a while: set it up off the main thread.
-        Self.audio.async {
-            let session = AVAudioSession.sharedInstance()
-            try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
-            try? session.setActive(true)
-            Task { @MainActor in Recorder.shared.speak(words) }
-        }
+    /// One voice, by priority (Speaker, dwp #207).
+    private func say(_ words: String, _ priority: SpeechQueue.Priority) {
+        speaker.say(words, priority)
     }
-
-    private func speak(_ words: String) {
-        if speech.isSpeaking { speech.stopSpeaking(at: .immediate) }
-        speech.speak(AVSpeechUtterance(string: RouteNow.forVoice(words)))
-    }
-
-    nonisolated private static let audio = DispatchQueue(label: "pro.downwind.speech")
 
     /// "Keep going" on the ask: it asks again only after the run is back on the water.
     func keepGoing() {

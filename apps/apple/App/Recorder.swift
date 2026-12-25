@@ -149,7 +149,7 @@ final class Recorder: NSObject, ObservableObject {
             if !h.reminder { self?.log("hint", "\(h.from): \(h.hint.title)") }
             // waiting for an acknowledgement: a stronger tap, every few seconds
             WKInterfaceDevice.current().play(h.hint.needsAck ? .retry : .notification)
-            WatchSpeech.shared.say(h.spoken)
+            WatchSpeech.shared.say(h.spoken, .of(h))
         }
         // An escort's place on the guidance page (#160): tapped and said as the course's cues are.
         Nearby.shared.placed = { [weak self] p in
@@ -160,7 +160,7 @@ final class Recorder: NSObject, ObservableObject {
             case .ahead?, .turn?: device.play(.retry)
             default: device.play(.success)
             }
-            WatchSpeech.shared.say(p.spoken)
+            WatchSpeech.shared.say(p.spoken, .of(p))
         }
     }
 
@@ -513,7 +513,7 @@ final class Recorder: NSObject, ObservableObject {
         case .back:
             device.play(.success)
         }
-        WatchSpeech.shared.say(RouteNow.spoken(cue, routeTracker.guidance))
+        WatchSpeech.shared.say(RouteNow.spoken(cue, routeTracker.guidance), .of(cue))
     }
 
     private func take(bpm: Double, at date: Date) {
