@@ -36,7 +36,10 @@ final class SmokeTests: XCTestCase {
         // Record opens and closes; each tab answers (dwp #103).
         open("Record a run", closeWith: "Cancel", expect: "Start")
         for tab in ["Live", "Runs", "You", "Conditions"] {
-            let b = app.tabBars.buttons[tab].firstMatch
+            // a bottom tab bar on a phone; on a wide screen (iPad, the Duo) the
+            // tabs float at the top and aren't a tab bar to XCUITest
+            let bar = app.tabBars.buttons[tab].firstMatch
+            let b = bar.waitForExistence(timeout: 1) ? bar : app.buttons[tab].firstMatch
             XCTAssertTrue(b.waitForExistence(timeout: Self.stepLimit), "no \(tab) tab")
             b.tap()
             XCTAssertTrue(wait { b.isSelected }, "\(tab) tab didn't open")
