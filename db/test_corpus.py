@@ -56,5 +56,21 @@ class CorpusTest(unittest.TestCase):
                 self.assertEqual(corpus.read_csv_gz(path), want, "run db/corpus.py expect")
 
 
+@unittest.skipUnless(os.path.exists(os.path.join(corpus.CORPUS, "filter-cases.json")), "no corpus")
+class FilterCasesTest(unittest.TestCase):
+    """filter-cases/*.csv.gz (dwp #211) is what gpx_filter.py makes now."""
+
+    def test_filter_cases_are_what_gpx_filter_makes(self):
+        cases = corpus.filter_cases()
+        self.assertTrue(cases)
+        for c in cases:
+            with self.subTest(c["name"]):
+                path = os.path.join(corpus.CORPUS, "filter-cases", c["name"] + ".csv.gz")
+                self.assertTrue(os.path.exists(path), "run db/corpus.py expect")
+                want = [{k: ("" if v is None else str(v)) for k, v in row.items()}
+                        for row in corpus.filter_case(c["name"])]
+                self.assertEqual(corpus.read_csv_gz(path), want, "run db/corpus.py expect")
+
+
 if __name__ == "__main__":
     unittest.main()

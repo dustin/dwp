@@ -18,7 +18,8 @@ import kotlin.math.abs
  * testcases/runs/ (dwp #176): real runs, as db/corpus.py processes them on
  * the server. GpxFilter must make filtered/<dwid>.csv.gz of each GPX, and
  * ImportStats must make runs.json's stats of each run's stored trackpoints
- * (points/<dwid>.csv.gz), and its automatic trim.
+ * (points/<dwid>.csv.gz), and its automatic trim. GpxFilter must also make
+ * filter-cases/<name>.csv.gz of each GPX filter-cases.json lists.
  */
 class RunCorpusTest {
     private fun resource(name: String): ByteArray? = javaClass.classLoader!!.getResource(name)?.readBytes()
@@ -34,30 +35,45 @@ class RunCorpusTest {
         return lines.drop(1).map { l -> head.zip(l.split(',')).toMap() }
     }
 
+    private fun checkFilter(name: String, gpx: ByteArray, wantCsv: ByteArray) {
+        val want = csv(wantCsv)
+        val got = GpxFilter.filter(gunzip(gpx))
+        assertEquals("$name points", want.size, got.size)
+        for ((i, pair) in want.zip(got).withIndex()) {
+            val (w, g) = pair
+            val at = "$name point $i"
+            assertEquals(at, GpxFilter.parseTime(w["time_utc"]!!), g.us)
+            assertEquals(at, w["lat_filtered"]!!.toDouble(), g.lat, 0.0)
+            assertEquals(at, w["lon_filtered"]!!.toDouble(), g.lon, 0.0)
+            assertEquals(at, w["hr"]!!.ifEmpty { null }?.toInt(), g.hr)
+            // rounded to 3 and 2 places: a last-bit difference in sin or
+            // cos can only move the last place
+            assertEquals(at, w["speed_final_kmh"]!!.toDouble(), g.speedKmh, 0.0011)
+            assertEquals(at, w["distance_cumulative_m"]!!.toDouble(), g.distanceM, 0.011)
+        }
+    }
+
     @Test
     fun gpxFilterMakesWhatTheServerMakes() {
         var checked = 0
         for (run in runs) {
             val dwid = run["dwid"]!!.jsonPrimitive.content
             val gpx = resource("runs/gpx/$dwid.gpx.gz") ?: continue
-            val want = csv(resource("runs/filtered/$dwid.csv.gz")!!)
-            val got = GpxFilter.filter(gunzip(gpx))
-            assertEquals("$dwid points", want.size, got.size)
-            for ((i, pair) in want.zip(got).withIndex()) {
-                val (w, g) = pair
-                val at = "$dwid point $i"
-                assertEquals(at, GpxFilter.parseTime(w["time_utc"]!!), g.us)
-                assertEquals(at, w["lat_filtered"]!!.toDouble(), g.lat, 0.0)
-                assertEquals(at, w["lon_filtered"]!!.toDouble(), g.lon, 0.0)
-                assertEquals(at, w["hr"]!!.ifEmpty { null }?.toInt(), g.hr)
-                // rounded to 3 and 2 places: a last-bit difference in sin or
-                // cos can only move the last place
-                assertEquals(at, w["speed_final_kmh"]!!.toDouble(), g.speedKmh, 0.0011)
-                assertEquals(at, w["distance_cumulative_m"]!!.toDouble(), g.distanceM, 0.011)
-            }
+            checkFilter(dwid, gpx, resource("runs/filtered/$dwid.csv.gz")!!)
             checked++
         }
         assertTrue("no run in the corpus has a GPX", checked > 0)
+    }
+
+    /** filter-cases.json (dwp #211): GPX files only for the filter. */
+    @Test
+    fun gpxFilterMakesWhatTheServerMakesOfTheFilterCases() {
+        val cases = Json.parseToJsonElement(String(resource("runs/filter-cases.json")!!))
+            .jsonObject["cases"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }
+        assertTrue("no filter cases", cases.isNotEmpty())
+        for (name in cases) {
+            checkFilter(name, resource("runs/filter-cases/$name.gpx.gz")!!, resource("runs/filter-cases/$name.csv.gz")!!)
+        }
     }
 
     private val rules: RunRules by lazy { RunRules.parse(String(gunzip(resource("runs/rules.json.gz")!!))) }

@@ -6,7 +6,8 @@ import XCTest
 /// testcases/runs/ (dwp #176): real runs, as db/corpus.py processes them on
 /// the server. GpxFilter must make filtered/<dwid>.csv.gz of each GPX, and
 /// ImportStats must make runs.json's stats of each run's stored trackpoints
-/// (points/<dwid>.csv.gz), and its automatic trim. The same checks as
+/// (points/<dwid>.csv.gz), and its automatic trim; GpxFilter also each GPX
+/// filter-cases.json lists (filter-cases/<name>.csv.gz). The same checks as
 /// RunCorpusTest.kt. Read from the checkout, as SharedCasesTests does.
 final class RunCorpusTests: XCTestCase {
     let root = URL(fileURLWithPath: #filePath)
@@ -48,28 +49,42 @@ final class RunCorpusTests: XCTestCase {
 
     func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
 
+    func checkFilter(_ name: String, gpx: URL, want wantCsv: URL) throws {
+        let want = try csv(wantCsv)
+        let got = GpxFilter.filter(try gunzip(gpx))
+        XCTAssertEqual(want.count, got.count, "\(name) points")
+        for (i, (w, g)) in zip(want, got).enumerated() {
+            let at = "\(name) point \(i)"
+            XCTAssertEqual(GpxFilter.parseTime(w["time_utc"]!), g.us, at)
+            XCTAssertEqual(Double(w["lat_filtered"]!), g.lat, at)
+            XCTAssertEqual(Double(w["lon_filtered"]!), g.lon, at)
+            XCTAssertEqual(Int(w["hr"]!), g.hr, at)
+            // rounded to 3 and 2 places: a last-bit difference in sin or
+            // cos can only move the last place
+            XCTAssertEqual(Double(w["speed_final_kmh"]!)!, g.speedKmh, accuracy: 0.0011, at)
+            XCTAssertEqual(Double(w["distance_cumulative_m"]!)!, g.distanceM, accuracy: 0.011, at)
+        }
+    }
+
     func testGpxFilterMakesWhatTheServerMakes() throws {
         var checked = 0
         for run in try runs() {
             let dwid = run["dwid"] as! String
             guard let gpx = file("gpx/\(dwid).gpx.gz") else { continue }
-            let want = try csv(XCTUnwrap(file("filtered/\(dwid).csv.gz")))
-            let got = GpxFilter.filter(try gunzip(gpx))
-            XCTAssertEqual(want.count, got.count, "\(dwid) points")
-            for (i, (w, g)) in zip(want, got).enumerated() {
-                let at = "\(dwid) point \(i)"
-                XCTAssertEqual(GpxFilter.parseTime(w["time_utc"]!), g.us, at)
-                XCTAssertEqual(Double(w["lat_filtered"]!), g.lat, at)
-                XCTAssertEqual(Double(w["lon_filtered"]!), g.lon, at)
-                XCTAssertEqual(Int(w["hr"]!), g.hr, at)
-                // rounded to 3 and 2 places: a last-bit difference in sin or
-                // cos can only move the last place
-                XCTAssertEqual(Double(w["speed_final_kmh"]!)!, g.speedKmh, accuracy: 0.0011, at)
-                XCTAssertEqual(Double(w["distance_cumulative_m"]!)!, g.distanceM, accuracy: 0.011, at)
-            }
+            try checkFilter(dwid, gpx: gpx, want: XCTUnwrap(file("filtered/\(dwid).csv.gz")))
             checked += 1
         }
         XCTAssertGreaterThan(checked, 0, "no run in the corpus has a GPX")
+    }
+
+    /// filter-cases.json (dwp #211): GPX files only for the filter.
+    func testGpxFilterMakesWhatTheServerMakesOfTheFilterCases() throws {
+        let cases = try XCTUnwrap(json("filter-cases.json")["cases"] as? [[String: Any]]).map { $0["name"] as! String }
+        XCTAssertFalse(cases.isEmpty, "no filter cases")
+        for name in cases {
+            try checkFilter(name, gpx: XCTUnwrap(file("filter-cases/\(name).gpx.gz")),
+                            want: XCTUnwrap(file("filter-cases/\(name).csv.gz")))
+        }
     }
 
     lazy var rules: RunRules = try! RunRules(json: gunzip(file("rules.json.gz")!))

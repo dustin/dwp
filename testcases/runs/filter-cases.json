@@ -1,0 +1,15 @@
+{
+ "about": "dwp #211: GPX files only for the GPX filter (no run in the database). GpxFilter.kt and GpxFilter.swift must make filter-cases/<name>.csv.gz of filter-cases/<name>.gpx.gz, as gpx_filter.py does (db/corpus.py expect). Tracks from a rider's Strava export (1 s, whole seconds), some altered to have what the apps' own recordings don't.",
+ "cases": [
+  {"name": "duplicate-time", "why": "Strava, 2020 surf session, no heart rate: two points at one time"},
+  {"name": "long-gap", "why": "Strava, 2020 surf session: an 18 minute gap with no points"},
+  {"name": "short", "why": "Strava: 46 points"},
+  {"name": "no-track", "why": "Strava: a GPX with no track at all (the apps make nothing of it; gpx_filter.py refuses it)"},
+  {"name": "hawaii-offset-ms", "why": "times in Hawaii time (-10:00) with milliseconds"},
+  {"name": "no-offset-ms", "why": "times with milliseconds and no offset (taken as UTC), no heart rate"},
+  {"name": "spikes-gaps", "why": "GPS spikes (one point 55 to 550 m off) and gaps of 3 s to 3 min"},
+  {"name": "hdop-segments", "why": "hdop on every point, some over 5; split into two tracks and three segments"},
+  {"name": "shuffled-stuck", "why": "points out of order, repeated times, and a fix repeated where the receiver stuck"},
+  {"name": "no-ele-no-hr", "why": "no elevation or heart rate, with GPS spikes"}
+ ]
+}

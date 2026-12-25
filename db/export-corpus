@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Export a corpus of real runs for the apps' own run processing (dwp #176).
 
-    ./export-corpus [--per 6] [--special 12] [--seed 0.176] [--out ../testcases/runs]
+    ./export-corpus [--per 6] [--special 12] [--gpx 40] [--seed 0.176] [--out ../testcases/runs]
 
 Picks runs with trackpoints: up to --per of every rider's every activity,
 chosen at random with --seed so a rerun picks the same ones, plus up to
 --special each of the runs with something the rules treat specially (a
 trim by hand, an automatic trim, a dropped top speed reading, synthesized
-points, a course time, no beach at an end, an upload whose GPX may be in
-the archive).
+points, a course time, no beach at an end), plus up to --gpx uploads whose
+GPX may be in the archive, taken from each rider in turn (dwp #211: the GPX
+filter is only checked on runs that have their GPX).
 
 For each run it writes <out>/points/<dwid>.csv.gz (its trackpoints as dws
 holds them, untrimmed: what the stats are computed from), and, where the
@@ -54,7 +55,7 @@ STATS = ["ts", "distance_km", "duration_sec", "paused_sec", "avg_speed_kmh", "ma
 STAMPS = ["longest_segment_start", "longest_segment_end", "course_start", "course_end"]
 
 
-def pick_sql(per, special, seed, stats=STATS, stamps=STAMPS):
+def pick_sql(per, special, seed, stats=STATS, stamps=STAMPS, gpx=40):
     """The runs to take: (dwid, rider, activity, downwind, source, key, why),
     with the stats and stamps columns of theirs."""
     return f"""
@@ -84,7 +85,11 @@ with src as (
   union all
   select *, '{k}' as why from runs where {k}
   qualify row_number() over (order by r) <= {special}''' for k in
-    ("auto_trim", "hand_trim", "dropped", "synth", "course", "no_beach", "uploaded"))}
+    ("auto_trim", "hand_trim", "dropped", "synth", "course", "no_beach"))}
+  union all
+  select * exclude (turn), 'uploaded' as why from (
+    select *, row_number() over (partition by rider order by r) as turn from runs where uploaded)
+  qualify row_number() over (order by turn, r) <= {gpx}
 )
 select p.id::varchar as dwid, p.rider, p.activity, p.downwind, p.source, p.key,
        string_agg(distinct p.why, ',' order by p.why) as why,
@@ -163,6 +168,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--per", type=int, default=6, help="runs of each rider's each activity")
     ap.add_argument("--special", type=int, default=12, help="runs of each special case")
+    ap.add_argument("--gpx", type=int, default=40, help="uploads (runs whose GPX may be archived), each rider in turn")
     ap.add_argument("--seed", type=float, default=0.176, help="random pick, the same each run")
     ap.add_argument("--out", default=os.path.join(HERE, "..", "testcases", "runs"))
     args = ap.parse_args(argv)
@@ -178,7 +184,7 @@ def main(argv=None):
     if missing:
         print(f"export-corpus: dwlist has no {', '.join(missing)}, left out", file=sys.stderr)
     runs = duckdb(pick_sql(args.per, args.special, args.seed, [c for c in STATS if c in have],
-                           [c for c in STAMPS if c in have]), json_out=True, what="pick runs") or []
+                           [c for c in STAMPS if c in have], args.gpx), json_out=True, what="pick runs") or []
     os.makedirs(os.path.join(args.out, "gpx"), exist_ok=True)
     kept = []
     os.makedirs(os.path.join(args.out, "points"), exist_ok=True)

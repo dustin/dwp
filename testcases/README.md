@@ -23,6 +23,14 @@ the server processes them:
 - `runs/gpx/<dwid>.gpx.gz`, a run's original GPX where the archive has it,
   and `runs/filtered/<dwid>.csv.gz`, what gpx_filter.py makes of it (the
   columns import.sql takes): what GpxFilter.kt and GpxFilter.swift match.
+- `runs/filter-cases.json` (dwp #211) lists GPX files only for the filter,
+  with no run behind them: `runs/filter-cases/<name>.gpx.gz` and what
+  gpx_filter.py makes of it, `<name>.csv.gz`. They're tracks from a rider's
+  Strava export, some altered to have what the apps' own recordings don't
+  (time zone offsets, gaps, GPS spikes, hdop, points out of order, split
+  segments, no track at all). On 2026-12-25 GpxFilter.kt matched
+  gpx_filter.py on every point of all 911 files of that export and of 300
+  altered copies; these ten are the ones kept for CI.
 - `runs/points/<dwid>.csv.gz`, a run's trackpoints as dws holds them, with
   each point's nearest land: what NearestLand.kt and NearestLand.swift
   match, on the coastline in `runs/rules.json.gz`.

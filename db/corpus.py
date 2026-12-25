@@ -16,7 +16,14 @@ Two layers, as on the server:
                  schema.sql: the columns runs.json has
 
     python3 corpus.py check            compare stats() with runs.json
-    python3 corpus.py expect           write filtered/<dwid>.csv.gz
+    python3 corpus.py expect           write filtered/<dwid>.csv.gz, and
+                                       filter-cases/<name>.csv.gz
+
+filter-cases.json (dwp #211) lists GPX files that are only for the GPX
+filter, with no run in the database: tracks from other recorders, and real
+tracks altered to have what the apps' own don't (time zone offsets, gaps,
+GPS spikes, hdop, points out of order, split segments). filter_case(name)
+is gpx_filter.py's rows for one.
 
 The expect files are what the apps' GPX filters must reproduce; test_corpus
 checks they are what gpx_filter.py makes now. Needs the duckdb CLI.
@@ -80,14 +87,35 @@ def filtered(run, corpus=CORPUS):
     path = os.path.join(corpus, "gpx", run["dwid"] + ".gpx.gz")
     if not os.path.exists(path):
         return None
+    return _filter_gz(path)
+
+
+def _filter_gz(path):
+    """gpx_filter.py's rows for a gzipped GPX, import.sql's columns; none
+    for a track with no timed point (gpx_filter.py exits; the apps make
+    nothing of it)."""
     import gpx_filter
     with tempfile.TemporaryDirectory() as d:
         gpx = os.path.join(d, "run.gpx")
         with open(gpx, "wb") as f:
             f.write(gzip.decompress(open(path, "rb").read()))
         args = gpx_filter.build_arg_parser().parse_args([gpx])
-        rows, _ = gpx_filter.run_pipeline(gpx, args)
+        try:
+            rows, _ = gpx_filter.run_pipeline(gpx, args)
+        except SystemExit:
+            rows = []
     return [{c: r[c] for c in FILTERED} for r in rows]
+
+
+def filter_cases(corpus=CORPUS):
+    """filter-cases.json's cases: [{"name", "why"}]."""
+    with open(os.path.join(corpus, "filter-cases.json")) as f:
+        return json.load(f)["cases"]
+
+
+def filter_case(name, corpus=CORPUS):
+    """gpx_filter.py's rows for filter-cases/<name>.gpx.gz."""
+    return _filter_gz(os.path.join(corpus, "filter-cases", name + ".gpx.gz"))
 
 
 def write_filtered(rows, dest):
@@ -282,6 +310,10 @@ def expect(corpus=CORPUS):
         if rows is not None:
             write_filtered(rows, os.path.join(corpus, "filtered", r["dwid"] + ".csv.gz"))
             n += 1
+    for c in filter_cases(corpus):
+        write_filtered(filter_case(c["name"], corpus),
+                       os.path.join(corpus, "filter-cases", c["name"] + ".csv.gz"))
+        n += 1
     print(f"corpus: wrote {n} filtered tracks")
 
 
