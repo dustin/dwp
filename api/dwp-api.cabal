@@ -31,6 +31,7 @@ library
       API.Limit
       API.Live
       API.Push
+      API.RunChecks
       API.RunGear
       API.Signed
       API.Splits
@@ -71,6 +72,7 @@ library
       Store.Live
       Store.Push
       Store.Records
+      Store.RunChecks
       Store.Snapshot
       Store.Schema
       Store.SQLite

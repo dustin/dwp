@@ -30,6 +30,8 @@ import qualified API.GearEdits             as GearEdits
 import           API.Glitches              (GlitchRequest (..), parseGlitch)
 import qualified API.Glitches              as Glitches
 import           API.Health                (parseWorkouts)
+import           API.RunChecks             (parseChecks)
+import qualified API.RunChecks             as RunChecks
 import qualified API.Limit                 as Limit
 import qualified API.Health                as Health
 import           API.RunGear               (RunGearRequest (..), parseRunGear)
@@ -134,6 +136,7 @@ routes token =
   , (POST, "/app/gear", gearEditPost)
   , (POST, "/app/split", splitPost)
   , (POST, "/app/edits", editsPost)
+  , (POST, "/app/run-checks", runChecksPost)
   -- /backend: the token, on the tailnet listener
   , (GET, "/backend/sync", bearer token >> syncGet)
   , (GET, "/backend/table/:name", bearer token >> tableGet)
@@ -434,6 +437,16 @@ editsPost = do
   got <- orRefuse (acceptEdits who reqs t)
   lift (mapM_ (tell . EditChanged) got.new)
   withState who ["acked" .= got.acked, "refused" .= [object ["id" .= i, "error" .= why] | (i, why) <- got.refused]]
+
+-- | What a phone computed of its runs (dwp #195): @{key, checks: [{upload,
+-- rules, app, stats}]}@, answered with the uploads kept.
+runChecksPost :: Api es => Action es ()
+runChecksPost = do
+  (who, o) <- signed RunChecks.maxBody "body must be {key, checks}"
+  cs <- checked (parseChecks o)
+  t <- lift now
+  kept <- orRefuse (storeChecks who cs t)
+  withState who ["acked" .= kept]
 
 healthPost :: Api es => Action es ()
 healthPost = do

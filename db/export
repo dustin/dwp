@@ -165,6 +165,7 @@ TABLES = [
         select m.* from dwp.main.live_messages m
         where m.session in (select id from dwp.main.live_sessions where rider = {r}) order by m.session, m.t"""),
     ("upload_log", "select * from dwp.main.app_upload_log where rider = {r} order by received"),
+    ("run_checks", "select * from dwp.main.app_run_checks where rider = {r} order by id"),
     ("export_requests", "select * from dwp.main.app_exports where rider = {r} order by requested"),
     ("push_settings", """
         select p.* from dwp.main.push_devices p
@@ -182,7 +183,7 @@ TABLES = [
 OPTIONAL = {"recorder": "run_recorder", "pins": "run_pins", "course_lines": "beach_lines",
             "app_uploads": "app_uploads", "room_imports": "matrix_imports", "edits": "app_edits",
             "live_sessions": "live_sessions", "live_points": "live_points", "live_messages": "live_messages",
-            "upload_log": "app_upload_log", "export_requests": "app_exports", "push_settings": "push_devices",
+            "upload_log": "app_upload_log", "run_checks": "app_run_checks", "export_requests": "app_exports", "push_settings": "push_devices",
             "push_asks": "push_asks", "device_calls": "device_calls"}
 
 
@@ -571,6 +572,8 @@ rider); quick messages with <code>urgent</code> true for a call for help.</dd>
 <dt>upload_log</dt><dd>Every GPX file the apps uploaded, whatever became of it: <code>state</code>
 (queued, importing, done or failed), <code>tries</code>, and <code>report</code> (JSON: the run it made, or
 why it failed).</dd>
+<dt>run_checks</dt><dd>The stats each phone worked out for its runs before downwind.pro had
+them (<code>stats</code>, JSON), checked against what the site computed.</dd>
 <dt>export_requests, push_settings, push_asks, device_calls</dt><dd>The exports asked for from the apps,
 the live run notifications each device signed up for and its "tell me when they're close" asks, and the
 calls each device made (<code>agent</code> names the app and its build).</dd>

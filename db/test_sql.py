@@ -265,6 +265,24 @@ class ResolvedViewTest(DbTest):
         self.assertEqual(self.sql("select region from dwlist_resolved;"), [{"region": "Maui North Shore"}])
 
 
+class RunCheckDiffsTest(DbTest):
+    """run_check_diffs lists what a phone computed that the database didn't (dwp #195)."""
+
+    def test_only_real_differences(self):
+        self.sql(f"insert into dwlist (id, rider, ts, distance_km, max_speed_kmh, start_pos, course_start) "
+                 f"values ('{B}', 'dustin', 1000.5, 17.88, 27.3, '{A}', to_timestamp(1100));"
+                 f"insert into app_uploads values ('u1', 'dustin', '{B}', now());"
+                 "insert into app_run_checks values (1, 'u1', 'dustin', 'd', 1, 'iphone/1', '"
+                 '{"ts": 1000.5, "distance_km": 17.8800000001, "max_speed_kmh": 28.0, "start_pos": "' + A.upper()
+                 + '", "course_start": 1100.0, "course_sec": null, "paddle_up_count": 3}' + "', 0);")
+        got = self.sql("select stat, phone, server, edited from run_check_diffs order by stat;")
+        self.assertEqual(got, [{"stat": "max_speed_kmh", "phone": "28.0", "server": "27.3", "edited": False},
+                               {"stat": "paddle_up_count", "phone": "3", "server": None, "edited": False}])
+        # a hand trim since: the difference may be explained
+        self.sql(f"insert into run_trims values ('{B}', to_timestamp(1000), null, 'app', now());")
+        self.assertTrue(all(r["edited"] for r in self.sql("select edited from run_check_diffs;")))
+
+
 class SchemaCheckTest(DbTest):
     """schema_check names the migrations a database still needs (dwp #153)."""
 

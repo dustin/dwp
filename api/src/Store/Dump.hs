@@ -47,6 +47,7 @@ spec = \case
     "SELECT m.* FROM live_messages m JOIN live_sessions s ON s.id = m.session WHERE s.replay_of IS NULL"
     ["received", "session", "id"] True)
   "records" -> Just (Spec "SELECT * FROM records" ["received", "id"] True)
+  "run_checks" -> Just (Spec "SELECT * FROM run_checks" ["id"] False)
   "push_sent" -> Just (Spec "SELECT * FROM push_sent" ["at", "session", "kind"] True)
   "push_devices" -> Just (whole
     "SELECT device, platform, app, started, ended, updated, messages, help, arriving, going,\

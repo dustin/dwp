@@ -639,6 +639,24 @@ spec = do
       (\m -> (at ["device", "rider"] (toJSON m), at ["device", "kind"] (toJSON m), at ["device", "claim"] (toJSON m))) <$> listToMaybe (reverse told)
         `shouldBe` Just (Just (String "walter"), Just (String "browser"), Just Null)
 
+    it "keeps what a phone computed of a run once per rules and build, for the sync" do
+      w <- newWorld
+      let check rules = object
+            [ "upload" .= ("0199608C-1ABC-707E-A947-7CF9F6C863BD" :: Text), "rules" .= (rules :: Int)
+            , "app" .= ("iphone/1.0.200" :: Text), "stats" .= object ["distance_km" .= (17.88 :: Double)] ]
+      unlinked <- signedPost w secretA "/app/run-checks" [("checks", toJSONList [check 1])]
+      refusal unlinked `shouldBe` Just (String "this device isn't linked to a rider yet")
+      link w secretA
+      r <- signedPost w secretA "/app/run-checks" [("checks", toJSONList [check 1])]
+      at ["acked"] (jsonBody r) `shouldBe` Just (toJSONList [String "0199608c-1abc-707e-a947-7cf9f6c863bd"])
+      _ <- signedPost w secretA "/app/run-checks" [("checks", toJSONList [check 1, check 2])]
+      page <- jsonBody <$> getAuth w "/backend/table/run_checks"
+      (at ["rows", "0", "rules"] page, at ["rows", "1", "rules"] page, at ["rows", "2"] page)
+        `shouldBe` (Just (Number 1), Just (Number 2), Nothing)
+      at ["rows", "0", "stats"] page `shouldBe` Just (String "{\"distance_km\":17.88}")
+      bad <- signedPost w secretA "/app/run-checks" [("checks", toJSONList [check 0])]
+      refusal bad `shouldBe` Just (String "rules is run-rules.json's version")
+
     it "stores health extras once, and the sync reads them after a seq" do
       w <- newWorld
       link w secretA

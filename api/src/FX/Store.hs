@@ -25,6 +25,7 @@ module FX.Store
   , requestExport
   , acceptEdits
   , storeWorkouts
+  , storeChecks
   , registerPush
   , crewViews
   , setCrewFlags
@@ -69,6 +70,7 @@ import           API.Events      (DeviceRow, EventBatch, StoredEvent)
 import           API.Exports     (ExportRow)
 import           API.Health      (WorkoutReq, WorkoutRow)
 import           API.Push        (Ask, Registration, Target)
+import           API.RunChecks   (CheckReq)
 import           API.State       (DeviceState)
 import           API.Types       (Device, Rider)
 import           API.Units       (Timestamp)
@@ -114,6 +116,8 @@ data Store :: Effect where
   -- to send again, and which are new.
   AcceptEdits :: Device -> [EditReq] -> UTCTime -> Store m (Check Accepted)
   StoreWorkouts :: Device -> Check [WorkoutReq] -> UTCTime -> Store m (Check [Text])
+  -- | What a phone computed of its runs (dwp #195): the uploads kept.
+  StoreChecks :: Device -> [CheckReq] -> UTCTime -> Store m (Check [Text])
   -- | A registration and changes to the device's group's arriving asks:
   -- what the group asks now.
   RegisterPush :: Device -> Registration -> [Ask] -> UTCTime -> Store m [Ask]

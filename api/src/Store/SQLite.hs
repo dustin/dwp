@@ -26,6 +26,7 @@ import qualified Store.Health               as Health
 import qualified Store.Live                 as Live
 import qualified Store.Push                 as Push
 import qualified Store.Records              as Records
+import qualified Store.RunChecks            as RunChecks
 import           Store.Schema               (migrate)
 import qualified Store.Snapshot             as Snap
 import qualified Store.State                as State
@@ -52,6 +53,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   RequestExport who push now -> transaction db \c -> Exports.requestExport c who push (timestamp now)
   AcceptEdits who es now -> transaction db \c -> Edits.acceptEdits c who es (timestamp now)
   StoreWorkouts who ws now -> transaction db \c -> Health.storeWorkouts c who ws now
+  StoreChecks who cs now -> transaction db \c -> RunChecks.storeChecks c who cs (timestamp now)
   RegisterPush who reg cs now -> writing db \c -> Push.register c who reg cs (timestamp now)
   CrewViews who -> reading db \c -> Crews.crewViewsFor c who
   SetCrewFlags who cs -> transaction db \c -> Crews.setCrewFlags c who cs
