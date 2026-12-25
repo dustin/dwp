@@ -327,11 +327,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     Screen.Tides -> Framed("Tides", back) { TidesScreen() }
                     is Screen.Replay -> Framed("Where people ride", back) { DownwindReplayScreen(top.spot) }
                     is Screen.RunMap -> RunMapScreen(top.id, back)
-                    Screen.Edits -> Framed("Edits", back) {
-                        androidx.compose.foundation.lazy.LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
-                            item { Panel { EditsCard() } }
-                        }
-                    }
+                    Screen.Edits -> Framed("Edits", back) { EditsScreen() }
                     Screen.AllUploads -> Framed("Uploads", back) { AllUploadsScreen { stack.add(Screen.Detail(it)) } }
                     Screen.Courses -> Framed("Courses", back) { CoursesScreen { stack.add(Screen.Course(it)) } }
                     is Screen.Course -> Framed(top.name, back) { CourseScreen(top.name) { stack.add(Screen.Run(it)) } }

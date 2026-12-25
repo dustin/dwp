@@ -309,6 +309,14 @@ fun UploadRow(u: Upload, open: (String) -> Unit) {
     }
 }
 
+/** You → Edits: the edit log on its own page. */
+@Composable
+fun EditsScreen() {
+    LazyColumn(Modifier.fillMaxWidth(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
+        item { Panel { EditsCard() } }
+    }
+}
+
 /** Every upload, newest first. */
 @Composable
 fun AllUploadsScreen(open: (String) -> Unit) {
