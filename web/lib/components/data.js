@@ -219,6 +219,13 @@ export function courseLinesFor(lines, meta) {
     .map(f => ({ kind: f.properties.kind, name: f.properties.name, coords: f.geometry.coordinates }));
 }
 
+// Every run's start and finish lines, each once: the compare and
+// together maps, where riders may have started or finished at different
+// beaches.
+export function courseLinesForRuns(lines, metas) {
+  return [...new Map(metas.flatMap(m => courseLinesFor(lines, m)).map(l => [`${l.kind} ${l.name}`, l])).values()];
+}
+
 // Each rider's files live under runs/rider=<rider>/ on the CDN (see
 // db/publish): runs.csv, crashes.csv and run_buoy.csv beside the
 // tracks at dwid=<id>/data.csv.

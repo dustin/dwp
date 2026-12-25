@@ -189,6 +189,47 @@ export const lineFeature = (a, b) => ({
 
 export const emptyCollection = { type: 'FeatureCollection', features: [] };
 
+// The start and finish lines a run is timed on (data.js courseLinesFor,
+// dwp #143) as dashed map lines, labeled. Shared by the run and compare
+// track viewers; the run viewer's Layers menu toggles 'course-lines' and
+// 'course-labels'.
+export function addCourseLayers(map, courseLines, on = true) {
+  const vis = on ? 'visible' : 'none';
+  const features = courseLines.map(l => ({
+    type: 'Feature',
+    properties: { kind: l.kind, label: l.kind === 'start' ? 'Start' : 'Finish' },
+    geometry: { type: 'LineString', coordinates: l.coords },
+  }));
+  map.addSource('course', { type: 'geojson', data: { type: 'FeatureCollection', features } });
+  map.addLayer({
+    id: 'course-lines',
+    type: 'line',
+    source: 'course',
+    layout: { visibility: vis },
+    paint: {
+      'line-color': ['match', ['get', 'kind'], 'start', '#3ce07a', '#ffffff'],
+      'line-width': 2.5,
+      'line-dasharray': [3, 2],
+    },
+  });
+  map.addLayer({
+    id: 'course-labels',
+    type: 'symbol',
+    source: 'course',
+    layout: {
+      visibility: vis,
+      'symbol-placement': 'line-center',
+      'text-field': ['get', 'label'],
+      'text-size': 12,
+    },
+    paint: {
+      'text-color': ['match', ['get', 'kind'], 'start', '#3ce07a', '#ffffff'],
+      'text-halo-color': '#000',
+      'text-halo-width': 1.5,
+    },
+  });
+}
+
 // `meta` is a runs.csv row (fetchMeta), `points` its track (fetchRun).
 // `invalidation` is Framework's promise for cleaning up when the cell
 // re-runs. The annotations are optional: `callouts` (findCallouts),
@@ -369,42 +410,7 @@ export function trackViewer(
           'track-casing'
         );
       }
-      if (courseLines.length) {
-        const vis = shown.course === false ? 'none' : 'visible';
-        const features = courseLines.map(l => ({
-          type: 'Feature',
-          properties: { kind: l.kind, label: l.kind === 'start' ? 'Start' : 'Finish' },
-          geometry: { type: 'LineString', coordinates: l.coords },
-        }));
-        map.addSource('course', { type: 'geojson', data: { type: 'FeatureCollection', features } });
-        map.addLayer({
-          id: 'course-lines',
-          type: 'line',
-          source: 'course',
-          layout: { visibility: vis },
-          paint: {
-            'line-color': ['match', ['get', 'kind'], 'start', '#3ce07a', '#ffffff'],
-            'line-width': 2.5,
-            'line-dasharray': [3, 2],
-          },
-        });
-        map.addLayer({
-          id: 'course-labels',
-          type: 'symbol',
-          source: 'course',
-          layout: {
-            visibility: vis,
-            'symbol-placement': 'line-center',
-            'text-field': ['get', 'label'],
-            'text-size': 12,
-          },
-          paint: {
-            'text-color': ['match', ['get', 'kind'], 'start', '#3ce07a', '#ffffff'],
-            'text-halo-color': '#000',
-            'text-halo-width': 1.5,
-          },
-        });
-      }
+      if (courseLines.length) addCourseLayers(map, courseLines, shown.course !== false);
       if (fastestSegment) {
         const { startReading: a, endReading: b } = fastestSegment;
         map.addSource('fastest', { type: 'geojson', data: lineFeature([a.lon, a.lat], [b.lon, b.lat]) });

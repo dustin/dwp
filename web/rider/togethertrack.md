@@ -157,7 +157,7 @@ pager: false
 </style>
 
 ```js
-import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchTogether} from "./components/data.js";
+import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchTogether, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
 import {compareTrackViewer} from "./components/compare-track-viewer.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
@@ -175,6 +175,7 @@ const lists = new Map(await Promise.all([...new Set(picked.map(([r]) => r))].map
   [r, new Map(withRider(await fetchMeta(() => riderFile('runs.csv', r), {all: true}), r).map(m => [m.id, m]))])));
 const metas = picked.map(([r, id]) => lists.get(r).get(id)).filter(Boolean);
 const csvs = await Promise.all(metas.map(fetchRun));
+const courseLines = courseLinesForRuns(await fetchBeachLines(), metas);
 // One wind for everyone, covering every rider's run from the first launch
 // to the last finish, so a rider who started earlier or finished later than
 // metas[0] still gets the wind at their own moment (dwp #115).
@@ -208,7 +209,7 @@ const titles = [
 display(pointsArr.some(p => p.length)
   ? compareTrackViewer(metas, pointsArr, colorizers, {
       invalidation, backHref: back, backLabel: "Back to rode together",
-      callouts, fastestSegments, winds: [wind], colors, names, titles, sameClock: true, trailSec: 180,
+      callouts, fastestSegments, winds: [wind], colors, names, titles, sameClock: true, trailSec: 180, courseLines,
     })
   : html`<p style="padding: 1em">No tracks for these runs. <a href=${back}>Back</a></p>`);
 ```

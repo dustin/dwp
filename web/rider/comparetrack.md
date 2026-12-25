@@ -151,7 +151,7 @@ pager: false
 </style>
 
 ```js
-import {fetchMeta, riderFile, fetchRun, fetchWind, fetchSwell} from "./components/data.js";
+import {fetchMeta, riderFile, fetchRun, fetchWind, fetchSwell, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
 import {compareTrackViewer} from "./components/compare-track-viewer.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
@@ -215,6 +215,7 @@ display(anyTrack
       fastestSegments,
       winds,
       buoy,
+      courseLines: courseLinesForRuns(await fetchBeachLines(), metas),
     })
   : html`<p style="padding: 1em">No track for either run. <a href="compare.html?id1=${runMeta1.id}&id2=${runMeta2.id}">Back to the comparison</a></p>`);
 ```

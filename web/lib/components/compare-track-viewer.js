@@ -13,7 +13,7 @@
 import * as d3 from 'npm:d3';
 import { html, svg } from 'npm:htl';
 import * as fmt from './formatters.js';
-import { calloutMarker, buoyMarker, windRoseInset, fitToContents, lineFeature, emptyCollection } from './track-viewer.js';
+import { calloutMarker, buoyMarker, windRoseInset, fitToContents, lineFeature, emptyCollection, addCourseLayers } from './track-viewer.js';
 import { windSampler } from './wind-at.js';
 import {
   mapboxgl,
@@ -115,7 +115,8 @@ function compareStrip(pointsArr, { onSelect, colors = RUN_COLORS }) {
 // `invalidation`, `backHref`, `callouts` (findCallouts per run, flattened,
 // each tagged with `run` 0/1 -- see comparetrack.md), `fastestSegments`
 // ([seg1, seg2] from fastestKm), `winds` ([wind1, wind2]),
-// `buoy` ({lon, lat, summary, text}, as in track.md's buoy).
+// `buoy` ({lon, lat, summary, text}, as in track.md's buoy),
+// `courseLines` (every run's start and finish lines, data.js courseLinesFor).
 export function compareTrackViewer(
   metas,
   pointsArr,
@@ -128,6 +129,7 @@ export function compareTrackViewer(
     fastestSegments = [null, null],
     winds = [[], []],
     buoy = null,
+    courseLines = [],
     // The together page: one color per rider, a title line per rider, and
     // the cursor at the same clock time on every track, not the same
     // elapsed time.
@@ -378,6 +380,7 @@ export function compareTrackViewer(
 
     whenStyleReady(map, () => {
       addTrackLayers(map, trackLines(tracks, colorizers), tracks.flatMap(endFeatures), { tolerance: 0 });
+      if (courseLines.length) addCourseLayers(map, courseLines);
       fastestSegments.forEach((fastestSegment, i) => {
         if (!fastestSegment) return;
         const { startReading: a, endReading: b } = fastestSegment;

@@ -12,7 +12,7 @@ import {createColorizer, FOIL_THRESHOLD_KPH} from "./components/color.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import * as fmt from "./components/formatters.js";
-import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchTogether} from "./components/data.js";
+import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchTogether, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
 
 const urlParams = new URLSearchParams(window.location.search);
 
@@ -29,6 +29,8 @@ const lists = new Map(await Promise.all([...new Set(picked.map(([r]) => r))].map
   [r, new Map(withRider(await fetchMeta(() => riderFile('runs.csv', r), {all: true}), r).map(m => [m.id, m]))])));
 const metas = picked.map(([r, id]) => lists.get(r).get(id)).filter(Boolean);
 const csvs = await Promise.all(metas.map(fetchRun));
+// Every rider's start and finish lines, each once (dwp #143).
+const courseLines = courseLinesForRuns(await fetchBeachLines(), metas);
 
 // One hue per rider, in page order: the first two match compare.html.
 const HUES = [140, 30, 210, 280, 340, 55];
@@ -111,6 +113,7 @@ scrubInput.addEventListener("input", () => scrubTo(+scrubInput.value));
 
 <div class="card" id="together-map">${resize(width => renderRun(width, csvs, callouts, {
   colorizers,
+  courseLines,
   additionalMarks: ({d3, svg}) => {
     // Out together, so one rose.
     const scale = windRoseScale(width);

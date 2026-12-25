@@ -24,7 +24,7 @@ import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./c
 import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
 import {foilingSpeed} from "./components/speeds.js";
-import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchSwell, toRelative, fetchBeachLines, courseLinesFor} from "./components/data.js";
+import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchSwell, toRelative, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
 import {primarySwell} from "./components/swell.js";
 import {fetchBuoySnapshot, hasBuoyData, buoySite, runMidpoint, BUOY_DATA_START} from "./components/data.js";
 import {buoyComparison} from "./components/buoy-snapshot.js";
@@ -126,8 +126,7 @@ const fastestSegments = [
 const callouts = [[runMeta1, runCsv1], [runMeta2, runCsv2]].flatMap(([m,c,i]) => findCallouts(m, c, fastestSegments));
 // Both runs' start and finish lines, each once (dwp #143, #145).
 const beachLines = await fetchBeachLines();
-const courseLines = [...new Map([runMeta1, runMeta2].flatMap(m => courseLinesFor(beachLines, m))
-  .map(l => [`${l.kind} ${l.name}`, l])).values()];
+const courseLines = courseLinesForRuns(beachLines, [runMeta1, runMeta2]);
 // The course time difference, when both ran the same course.
 const sameCourse = runMeta1.course_sec != null && runMeta2.course_sec != null &&
   runMeta1.start_beach === runMeta2.start_beach && runMeta1.end_beach === runMeta2.end_beach;
