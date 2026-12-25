@@ -687,7 +687,7 @@
     "guide": 1020,
     "lat": 21.0,
     "lon": -156.5,
-    "course": 270,
+    "course": 260,
     "expect": {
      "id": "p2",
      "state": "go",
@@ -704,7 +704,7 @@
     "guide": 1030,
     "lat": 21.0,
     "lon": -156.5,
-    "course": 270,
+    "course": 260,
     "expect": {
      "id": "p2",
      "state": "go",
