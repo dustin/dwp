@@ -203,11 +203,11 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
             item {
                 Panel {
                     if (edits.rows.isNotEmpty()) Text(
-                        "Edits (${edits.rows.size})", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
+                        "Edits", color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
                         modifier = Modifier.fillMaxWidth().clickable { openEdits() }.padding(vertical = 4.dp),
                     )
                     Text(
-                        if (uploads.uploads.isEmpty()) "Uploads" else "Uploads (${uploads.uploads.size})",
+                        "Uploads",
                         color = androidx.compose.material3.MaterialTheme.colorScheme.primary, fontSize = 16.sp,
                         modifier = Modifier.fillMaxWidth().clickable { openUploads() }.padding(vertical = 4.dp),
                     )
@@ -230,6 +230,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
         }
         if (rider != null) {
             item { RiderHomePanel(openCalendar, openAchievements, openRun) }
+            item { Heading("YOUR STATS") }
             item {
                 Panel {
                     Text(

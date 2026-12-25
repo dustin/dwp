@@ -496,6 +496,19 @@ extension UploadDetail {
     }
 }
 
+/// A link's name with a line on what it opens.
+struct StatLink: View {
+    let title: String
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(detail).font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+}
+
 /// One upload in a list: when, gear and device, and how it went.
 struct UploadRow: View {
     let u: Upload
@@ -555,9 +568,9 @@ struct YouView: View {
         Section("Your data") {
             AccountView()
             if !editQueue.log.rows.isEmpty {
-                NavigationLink("Edits (\(editQueue.log.rows.count))") { EditsView() }
+                NavigationLink("Edits") { EditsView() }
             }
-            NavigationLink(uploads.log.uploads.isEmpty ? "Uploads" : "Uploads (\(uploads.log.uploads.count))") { AllUploadsView() }
+            NavigationLink("Uploads") { AllUploadsView() }
             if let rider = linkedRider {
                 if let site = URL(string: "https://\(rider).downwind.pro/") {
                     Link("\(rider).downwind.pro", destination: site)
@@ -573,10 +586,16 @@ struct YouView: View {
             List {
                 if linkedRider != nil {
                     RiderHomeSections()
-                    Section {
-                        NavigationLink("Equipment") { EquipmentView() }
-                        NavigationLink("Courses") { CoursesView() }
-                        NavigationLink("Versus") { VersusView() }
+                    Section("Your stats") {
+                        NavigationLink { EquipmentView() } label: {
+                            StatLink(title: "Equipment", detail: "Your foils and boards: stats, and add, rename or retire gear.")
+                        }
+                        NavigationLink { CoursesView() } label: {
+                            StatLink(title: "Courses", detail: "Your times from start line to finish line, best and median.")
+                        }
+                        NavigationLink { VersusView() } label: {
+                            StatLink(title: "Versus", detail: "You against another rider, as on downwind.pro/versus.")
+                        }
                     }
                 } else {
                     yourData
