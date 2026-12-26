@@ -16,7 +16,6 @@ its lines out once it has run everywhere.
 # (migration, table or view, column or None): what the migration leaves.
 REQUIRED = [
     # e.g. ("migrate-courses.sql", "beach_lines", None),
-    ("migrate-edit-subject.sql", "app_edits", "subject"),
 ]
 
 
