@@ -636,8 +636,8 @@ private struct SplitsTable: View {
 
 // MARK: - The map
 
-/// The run's track on satellite, on foil green and off it dark red (one
-/// color for a run with no foil), with the scrub's marker. Not interactive
+/// The run's track on satellite, on foil green and off it dark red (a run
+/// with no foil colored by speed, as the site does), with the scrub's marker. Not interactive
 /// on the run page (a drag scrubs along the track); RunMapScreen pans and
 /// zooms, and only there draws the annotations (the layers): the run
 /// page's map is just the track.
@@ -675,7 +675,6 @@ struct RunMap: View {
 
     static let onFoil = Color(red: 0.6, green: 0.88, blue: 0.36)
     static let offFoil = Color(red: 0.6, green: 0.05, blue: 0.05)
-    static let noFoil = Color(red: 0.27, green: 0.51, blue: 0.71)
     static let land = Color(red: 1, green: 0.42, blue: 0.42)
 
     var body: some View {
@@ -683,6 +682,8 @@ struct RunMap: View {
             Map(position: $camera, interactionModes: interactive ? .all : []) {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     MapPolyline(coordinates: line.coords).stroke(.black.opacity(0.35), lineWidth: 5)
+                }
+                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
                     MapPolyline(coordinates: line.coords).stroke(line.color, lineWidth: 3)
                 }
                 // What the trim cut off, faint, from the start and finish dots out.
@@ -775,14 +776,57 @@ struct RunMap: View {
     /// The track cut where it goes on or off the foil, thinned for drawing.
     private var lines: [(coords: [CLLocationCoordinate2D], color: Color)] {
         guard track.count > 1 else { return [] }
-        guard foil, let segs = detail?.segments, !segs.isEmpty else {
-            return [(SpeedChart.thin(track, to: 2000).map(\.coordinate), foil ? Self.onFoil : Self.noFoil)]
+        guard foil else { return Self.speedLines(SpeedChart.thin(track, to: 2000)) }
+        guard let segs = detail?.segments, !segs.isEmpty else {
+            return [(SpeedChart.thin(track, to: 2000).map(\.coordinate), Self.onFoil)]
         }
         return segs.map { s in
             // One point of overlap so the pieces join up.
             let pts = track.filter { $0.t >= s.fromT - 1 && $0.t <= s.toT + 1 }
             return (SpeedChart.thin(pts, to: 800).map(\.coordinate), s.up ? Self.onFoil : Self.offFoil)
         }
+    }
+
+    /// The site's speed colors (map.js speedColor): dark red at or under
+    /// 11 km/h, and the faster points split into six equal-count bands from
+    /// yellow to green, so a wave or a sprint stands out on a slow run.
+    static let slow = Color(red: 0.6, green: 0, blue: 0)
+    static let speedBands: [Color] = [
+        Color(red: 1, green: 1, blue: 0), Color(red: 0.8, green: 1, blue: 0), Color(red: 0.6, green: 1, blue: 0),
+        Color(red: 0.4, green: 1, blue: 0), Color(red: 0.2, green: 1, blue: 0), Color(red: 0, green: 1, blue: 0),
+    ]
+    static let foilThresholdKph = 11.0
+
+    /// The track cut wherever its speed color changes, one point of overlap
+    /// so the pieces join up.
+    static func speedLines(_ pts: [TrackPoint]) -> [(coords: [CLLocationCoordinate2D], color: Color)] {
+        let fast = pts.compactMap(\.speed).filter { $0 > foilThresholdKph }.sorted()
+        // d3.scaleQuantile's thresholds: the 1/6 ... 5/6 quantiles.
+        let cuts: [Double] = fast.isEmpty ? [] : (1..<speedBands.count).map { i in
+            let h = Double(fast.count - 1) * Double(i) / Double(speedBands.count)
+            let lo = Int(h.rounded(.down)), hi = min(lo + 1, fast.count - 1)
+            return fast[lo] + (fast[hi] - fast[lo]) * (h - Double(lo))
+        }
+        func band(_ p: TrackPoint) -> Int {
+            guard let v = p.speed, v > foilThresholdKph else { return -1 }
+            return cuts.firstIndex { v < $0 } ?? cuts.count
+        }
+        var out: [(coords: [CLLocationCoordinate2D], color: Color)] = []
+        var run: [CLLocationCoordinate2D] = []
+        var current = -2
+        for p in pts {
+            let b = band(p)
+            if b != current, !run.isEmpty {
+                out.append((run + [p.coordinate], current < 0 ? slow : speedBands[current]))
+                run = []
+            }
+            current = b
+            run.append(p.coordinate)
+        }
+        if run.count > 1 || (run.count == 1 && out.isEmpty) {
+            out.append((run, current < 0 ? slow : speedBands[current]))
+        }
+        return out
     }
 
     private func nearest(_ c: CLLocationCoordinate2D) -> TrackPoint? {

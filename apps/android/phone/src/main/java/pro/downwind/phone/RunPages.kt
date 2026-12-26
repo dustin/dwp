@@ -800,7 +800,9 @@ private fun SplitsTable(splits: List<RunDetail.Split>, hr: Boolean) {
 
 private const val ON_FOIL = "#99E05C"
 private const val OFF_FOIL = "#990D0D"
-private const val NO_FOIL = "#4682B4"
+private const val SLOW = "#990000"
+private val SPEED_BANDS = listOf("#FFFF00", "#CCFF00", "#99FF00", "#66FF00", "#33FF00", "#00FF00")
+private const val FOIL_THRESHOLD_KPH = 11.0
 private const val LAND = "#FF6B6B"
 
 /** A small red pill with text, for a map label (the style has no fonts). */
@@ -844,12 +846,51 @@ private fun collection(features: List<JsonObject>): String = buildJsonObject {
     put("features", JsonArray(features))
 }.toString()
 
-/** The track cut where it goes on or off the foil (one color with no foil), thinned for drawing. */
+/**
+ * The site's speed colors (map.js speedColor): dark red at or under 11 km/h,
+ * and the faster points split into six equal-count bands from yellow to
+ * green, so a wave or a sprint stands out on a slow run. The track is cut
+ * wherever its color changes, one point of overlap so the pieces join up.
+ */
+private fun speedLines(pts: List<TrackPoint>): List<JsonObject> {
+    val fast = pts.mapNotNull { it.speed }.filter { it > FOIL_THRESHOLD_KPH }.sorted()
+    // d3.scaleQuantile's thresholds: the 1/6 ... 5/6 quantiles.
+    val cuts = if (fast.isEmpty()) emptyList() else (1 until SPEED_BANDS.size).map { i ->
+        val h = (fast.size - 1).toDouble() * i / SPEED_BANDS.size
+        val lo = h.toInt()
+        val hi = minOf(lo + 1, fast.size - 1)
+        fast[lo] + (fast[hi] - fast[lo]) * (h - lo)
+    }
+    fun band(p: TrackPoint): Int {
+        val v = p.speed ?: return -1
+        if (v <= FOIL_THRESHOLD_KPH) return -1
+        val i = cuts.indexOfFirst { v < it }
+        return if (i < 0) cuts.size else i
+    }
+    fun color(b: Int) = if (b < 0) SLOW else SPEED_BANDS[b]
+    val out = mutableListOf<JsonObject>()
+    var run = mutableListOf<TrackPoint>()
+    var current = -2
+    for (p in pts) {
+        val b = band(p)
+        if (b != current && run.isNotEmpty()) {
+            out.add(feature(line(run + p), mapOf("color" to color(current))))
+            run = mutableListOf()
+        }
+        current = b
+        run.add(p)
+    }
+    if (run.size > 1) out.add(feature(line(run), mapOf("color" to color(current))))
+    return out
+}
+
+/** The track cut where it goes on or off the foil (by speed with no foil), thinned for drawing. */
 private fun trackJson(track: List<TrackPoint>, detail: RunDetail?, foil: Boolean): String {
     if (track.size < 2) return collection(emptyList())
+    if (!foil) return collection(speedLines(thin(track, 2000)))
     val segs = detail?.segments
-    if (!foil || segs.isNullOrEmpty()) {
-        return collection(listOf(feature(line(thin(track, 2000)), mapOf("color" to if (foil) ON_FOIL else NO_FOIL))))
+    if (segs.isNullOrEmpty()) {
+        return collection(listOf(feature(line(thin(track, 2000)), mapOf("color" to ON_FOIL))))
     }
     return collection(segs.map { s ->
         val pts = track.filter { it.t >= s.fromT - 1 && it.t <= s.toT + 1 }
