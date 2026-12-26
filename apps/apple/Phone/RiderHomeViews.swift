@@ -120,6 +120,10 @@ struct HeatGrid: View {
                 }
             }
         }
+        // Without a tap action (the You page's card), the cells must not
+        // take taps: their tap gestures swallowed the row's link, so the
+        // calendar never opened (found by the navigation walk).
+        .allowsHitTesting(tap != nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Calendar of runs")
     }
