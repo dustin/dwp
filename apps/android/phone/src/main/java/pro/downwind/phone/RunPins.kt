@@ -4,6 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -120,11 +123,24 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
                 TextButton(onClick = { placing = true }) { Text(if (placed == null) "Move on the map…" else "Moved; saved with Save") }
             } else if (lo < hi) {
                 Text("Move along the track (up to 2 minutes either way)", color = Secondary, fontSize = 13.sp)
-                Slider(shift, { shift = it.roundToInt().toFloat() }, valueRange = lo.toFloat()..hi.toFloat())
-                at?.let { a ->
-                    Text(RunText.clockSeconds(a.t) + String.format(Locale.US, " · %.1f km · ", a.distance / 1000) + RunText.speed(a.speed),
-                        color = Secondary, fontSize = 13.sp)
+                Box(Modifier.fillMaxWidth()) {
+                    Slider(shift, { shift = it.roundToInt().toFloat() }, valueRange = lo.toFloat()..hi.toFloat())
+                    // Where it was: a mark under the slider (the track runs a thumb's half width in from each end).
+                    BoxWithConstraints(Modifier.matchParentSize()) {
+                        val inset = 10.dp
+                        val x = inset + (maxWidth - inset * 2) * (-lo / (hi - lo)).toFloat()
+                        Box(Modifier.offset(x = x - 1.5.dp).align(Alignment.BottomStart).width(3.dp).height(8.dp)
+                            .background(Color(0xFFFFA500), RoundedCornerShape(2.dp)))
+                    }
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    at?.let { a ->
+                        Text(RunText.clockSeconds(a.t) + String.format(Locale.US, " · %.1f km · ", a.distance / 1000) + RunText.speed(a.speed),
+                            color = Secondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    }
+                    if (shift != 0f) TextButton(onClick = { shift = 0f }) { Text("Reset") }
+                }
+                Text("The orange mark is where it was.", color = Secondary, fontSize = 12.sp)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = {

@@ -126,13 +126,28 @@ struct PinSheet: View {
                 } else if lo < hi {
                     Section {
                         Slider(value: $shift, in: lo...hi, step: 1)
+                            // A double tap puts it back where it was.
+                            .simultaneousGesture(TapGesture(count: 2).onEnded { shift = 0 })
+                            // Where it was: a mark under the slider.
+                            .overlay(alignment: .bottomLeading) {
+                                GeometryReader { g in
+                                    let inset = 14.0  // the thumb's half width: the track's ends
+                                    Capsule().fill(.orange).frame(width: 3, height: 8)
+                                        .offset(x: inset + (g.size.width - 2 * inset) * (-lo / (hi - lo)) - 1.5,
+                                                y: g.size.height - 2)
+                                }
+                                .allowsHitTesting(false)
+                            }
                         HStack {
                             Text(at.map { RunText.clockSeconds(Date(timeIntervalSince1970: $0.t)) } ?? "")
+                            if shift != 0 {
+                                Button("Reset") { shift = 0 }.font(.footnote.bold()).buttonStyle(.borderless)
+                            }
                             Spacer()
                             Text(at.map { String(format: "%.1f km · ", $0.distance / 1000) + RunText.speed($0.speed) } ?? "")
                         }
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                    } header: { Text("Move along the track") } footer: { Text("Up to 2 minutes either way.") }
+                    } header: { Text("Move along the track") } footer: { Text("Up to 2 minutes either way. The orange mark is where it was; double-tap the slider or Reset to put it back.") }
                 }
                 Section {
                     Button("Delete pin", role: .destructive) {
