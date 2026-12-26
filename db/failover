@@ -54,8 +54,9 @@ REPLICA = os.environ.get("DWP_REPLICA", f"{HOME}/.config/duckq/replica")
 REPLICATE = os.path.join(HERE, "replicate")
 # This host's writers and readers that mustn't run while it's being
 # filled (publish would export half-copied tables; replicate would push
-# them to the replica). Stopped before the fill, started at the handover.
-QUIET = ["dwp-db-replicate.service", "dwp-publishd.service", "dwp-cam-motion.timer",
+# them to the replica; the importer, now the apps' work too, would write it).
+# Stopped before the fill, started at the handover.
+QUIET = ["dwp-db-replicate.service", "dwp-publishd.service", "dwp-importer.service", "dwp-cam-motion.timer",
          "dwp-buoys.timer", "dwp-display-sync.timer"]
 
 

@@ -45,7 +45,10 @@ let
     "${cfg.package}/bin/dwp-bot-env"
     "${root}/bot/dwp-importer"
     "--workers" (toString cfg.importer.workers)
-  ];
+  ]
+  # dwp-api's app work (bot/app_work.py): uploads, exports, edits, trims...
+  ++ lib.optionals (cfg.apiTokenFile != null) [ "--api-mqtt" cfg.apiMqtt ]
+  ++ lib.optionals (cfg.exportUpload != null) [ "--export-upload" cfg.exportUpload "--export-link" cfg.exportLink ];
   # The bot's publishes ask publishd on the same broker it reads weather
   # from (on macOS a launchd agent may only reach it by a Tailscale name).
   publishEnv = lib.optionalAttrs (cfg.mqtt != "") { DWP_MQTT = cfg.mqtt; }
@@ -153,6 +156,17 @@ in
         default = 2;
         description = "How many riders' runs import at once (each rider's one at a time).";
       };
+      wantedBy = mkOption {
+        type = types.listOf types.str;
+        default = [ "default.target" ];
+        example = [ "dwp-holder.target" ];
+        description = "systemd user targets that start dwp-importer. Where the DB moves between hosts (the standby), the target that holds it, so the importer, and the apps' work with it, runs only where the DB is writable.";
+      };
+    };
+    matrix.enable = mkOption {
+      type = types.bool;
+      default = true;
+      description = "Run the Matrix bot itself. Off (the standby), only dwp-importer runs: imports and the apps' work, no Matrix (homeserver, rooms and tokenFile go unused).";
     };
     originals = mkOption {
       type = types.nullOr types.str;
@@ -164,7 +178,7 @@ in
 
   config = lib.mkIf cfg.enable (lib.mkMerge [
     (lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
-      launchd.agents.dwp-matrix-bot = {
+      launchd.agents.dwp-matrix-bot = lib.mkIf cfg.matrix.enable {
         enable = true;
         config = {
           Label = "pro.downwind.matrix-bot";
@@ -198,7 +212,7 @@ in
       };
     })
     (lib.mkIf pkgs.stdenv.hostPlatform.isLinux {
-      systemd.user.services.dwp-matrix-bot = {
+      systemd.user.services.dwp-matrix-bot = lib.mkIf cfg.matrix.enable {
         Unit = {
           Description = "downwind.pro Matrix import bot";
           After = [ "network-online.target" ];
@@ -222,7 +236,7 @@ in
           Restart = "always";
           RestartSec = 10;
         };
-        Install.WantedBy = [ "default.target" ];
+        Install.WantedBy = cfg.importer.wantedBy;
       };
     })
   ]);

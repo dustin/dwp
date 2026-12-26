@@ -127,8 +127,8 @@ This file is the Matrix client, the commands and the conditions. Beside
 it: common.py (db/ commands, database queries, run summaries), importing.py
 (GPX and zip imports asked of the importer, sync announcements),
 import_queue.py and importer.py (the importer, its own service
-dwp-importer: dwp #150), phone_uploads.py (GPX files shared to the phone
-app), run_edits.py (!foil, !board,
+dwp-importer: dwp #150; it also does the apps' work, app_work.py, and
+the bot posts its events), run_edits.py (!foil, !board,
 !glitch, !trim, !split, !unsplit, !delete), ask.py, forecast.py,
 run_alerts.py, sources.py and ../live/mqtt_weather.py.
 
@@ -169,11 +169,9 @@ import importing  # noqa: E402
 import api_link  # noqa: E402
 import app_people  # noqa: E402
 import live_runs  # noqa: E402
-import phone_uploads  # noqa: E402
 import app_exports  # noqa: E402
-import edits  # noqa: E402
 from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, NAME_MAX, name_args, query, rider_name_sql, rider_name_value, run, runs, sql_str, summary, tail  # noqa: E402
-from run_edits import GEAR, TRIM_AT, app_gear, app_gear_edit, app_glitch, app_split, app_trim, delete_run, gear_for, glitch, resolve_gear, set_activity, set_downwind, set_gear, split, trim, unsplit  # noqa: E402
+from run_edits import GEAR, TRIM_AT, delete_run, gear_for, glitch, resolve_gear, set_activity, set_downwind, set_gear, split, trim, unsplit  # noqa: E402
 from diag import diag  # noqa: E402
 from importing import announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
 import import_queue  # noqa: E402
@@ -1224,39 +1222,27 @@ class Bot:
                 self.mx.send(room, content)
 
     def start_api(self, host, port):
-        """dwp-api's work over MQTT (api_link.py, live/API.md): link
-        requests, phone uploads, app exports and live runs, as dwp-api sends
-        them; nothing is polled."""
+        """dwp-api's room work over MQTT (api_link.py, live/API.md): link
+        requests, admins' changes from the app and live runs, as dwp-api
+        sends them, and the app work's events (app_work.py, which runs in
+        dwp-importer) posted in the rooms; nothing is polled."""
         self.requests = app_people.Requests(os.path.join(self.args.state_dir, "link-requests.json"))
         self.api_lock = threading.RLock()  # the requests, between the API thread and the room's
+        admin_room = lambda text: self.mx.notice(self.rooms[0], text)  # noqa: E731
         handlers = {"device": self.on_device,
                     "live": lambda msg: self.starts.on(msg, lambda content: self.broadcast(content, "live")),
                     "push-held": lambda msg: self.mx.send(self.rooms[0], live_runs.held(msg)),  # the admin room
-                    "admin": self.on_admin}  # an admin's change from the app
+                    "admin": self.on_admin,  # an admin's change from the app
+                    # events from the app work (app_work.py)
+                    "notice": lambda msg: admin_room(msg["text"]),
+                    "imported": lambda msg: self.broadcast(
+                        {"msgtype": "m.notice", "body": msg["text"],
+                         "format": "org.matrix.custom.html", "formatted_body": msg.get("html") or escape(msg["text"])},
+                        "runs")}
         self.starts = live_runs.Starts(os.path.join(self.args.state_dir, "live-starts.json"))
-        self.api = api_link.ApiLink(host, port, self.args.state_dir, handlers, log=log)
-        uploads = phone_uploads.Uploads(os.path.join(self.args.state_dir, "app-uploads.json"), self.api.command,
-                                        lambda content: self.broadcast(content, "runs"),
-                                        lambda text: self.mx.notice(self.rooms[0], text))
-        handlers["upload"] = uploads.on
-        # A run's undo / auto trim from the apps' run page (#142).
-        handlers["trim"] = lambda msg: app_trim(msg, lambda text: self.mx.notice(self.rooms[0], text))
-        # A run's gear from the rider's signed-in site (#97).
-        handlers["run-gear"] = lambda msg: app_gear(msg, lambda text: self.mx.notice(self.rooms[0], text))
-        # A run's top-speed glitch from the rider's signed-in site (#112).
-        handlers["glitch"] = lambda msg: app_glitch(msg, lambda text: self.mx.notice(self.rooms[0], text))
-        # A rider's gear added, renamed, retired or set for activities from the apps (#107).
-        handlers["gear"] = lambda msg: app_gear_edit(msg, lambda text: self.mx.notice(self.rooms[0], text))
-        # A run split in two, or joined back up, from the rider's signed-in site (#148).
-        handlers["split"] = lambda msg: app_split(msg, lambda text: self.mx.notice(self.rooms[0], text))
-        # Queued from/to edits from the apps and the site (#175): settled, answered, published once a burst is over.
-        handlers["edit"] = edits.Edits(lambda eid, out: self.api.command("edit", {"edit": eid, **out}),
-                                       lambda text: self.mx.notice(self.rooms[0], text)).on
-        if self.args.export_upload and self.args.export_link:
-            exports = app_exports.Exports(os.path.join(self.args.state_dir, "app-exports.json"), self.api.command,
-                                          self.args.export_upload, self.args.export_link, self.tmp)
-            handlers["export"] = exports.on
-        self.api.handlers.update(handlers)
+        self.api = api_link.ApiLink(host, port, self.args.state_dir, handlers, log=log,
+                                    subscribe=("dwp/api/device", "dwp/api/live", "dwp/api/push-held",
+                                               "dwp/api/admin", "dwp/api/result", "dwp/events/+"))
         self.api.start()
 
     def on_device(self, msg):
@@ -2321,8 +2307,12 @@ def main(argv=None):
     if args.api_mqtt and app_people.enabled():
         host, _, port = args.api_mqtt.partition(":")
         bot.start_api(host, int(port or 1883))
-    # runs the database lost since they imported (dwp #123): app uploads from
-    # dwp-api here; room files from the archive are the importer's (originals.py)
+        if args.importer == "here":  # no dwp-importer: the app work is done here too (app_work.py)
+            import app_work
+            app_work.start(host, int(port or 1883), os.path.join(state_dir, "app-work"),
+                           args.export_upload, args.export_link, bot.tmp)
+    # runs the database lost since they imported (dwp #123) are the importer's:
+    # room files from the archive (originals.py), app uploads (app_work.py)
     say = lambda text: mx.notice(bot.rooms[0], text)  # noqa: E731
 
     def find_lost():
@@ -2336,8 +2326,6 @@ def main(argv=None):
             import schema_check
             log(f"schema: {schema_check.message(names)}")
             say(f"⚠️ Imports and publishing will fail: {schema_check.message(names)}")
-        if args.api_mqtt and app_people.enabled():
-            phone_uploads.find_lost(say)
     threading.Thread(target=find_lost, name="find-lost", daemon=True).start()
     # The importer (dwp #150): its own service (bot/dwp-importer), or here.
     if args.importer == "here":

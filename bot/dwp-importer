@@ -3,7 +3,7 @@
 the import queue, apart from the Matrix bot, which only asks and then says
 how it went (import_queue.py, importer.py).
 
-    ./dwp-importer [--workers N] [--spool DIR]
+    ./dwp-importer [--workers N] [--spool DIR] [--api-mqtt HOST[:PORT]]
 
 Up to --workers riders' imports run at once (default 2), each rider's one
 at a time, oldest first. When the queue empties after imports it asks
@@ -14,6 +14,10 @@ Runs where the database and add-run do (the bot's host), with the bot's
 environment (bin/dwp-bot-env): DWP_DB, DWP_MQTT for publishd,
 RCLONE_CONFIG and DWP_ORIGINALS for the archive, DWP_API and
 DWP_API_TOKEN_FILE for app uploads' other copies.
+
+With --api-mqtt (and DWP_API_TOKEN_FILE) it also does dwp-api's app work:
+uploads, exports, edits, trims, gear, glitches, splits (app_work.py). It
+tells the Matrix bot what happened with events; it never needs Matrix.
 """
 
 import argparse
@@ -31,8 +35,18 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--workers", type=int, default=2, help="riders imported at once")
     ap.add_argument("--spool", default=None, help="the queue's directory (DWP_IMPORT_SPOOL)")
+    ap.add_argument("--api-mqtt", default="", metavar="HOST[:PORT]",
+                    help="dwp-api's broker on aws1 (tailnet), for the apps' work (\"\" for none)")
+    ap.add_argument("--state-dir", default="~/.local/state/dwp-importer",
+                    help="the app work's link outbox/inbox and upload/export state")
+    ap.add_argument("--export-upload", metavar="URL", help="where app exports PUT their zip")
+    ap.add_argument("--export-link", metavar="URL", help="the same place as riders reach it")
     args = ap.parse_args()
     common.log(f"importer: {args.workers} at once, queue in {args.spool or import_queue.SPOOL}")
+    if args.api_mqtt and os.environ.get("DWP_API_TOKEN_FILE"):
+        import app_work
+        host, _, port = args.api_mqtt.partition(":")
+        app_work.start(host, int(port or 1883), args.state_dir, args.export_upload, args.export_link)
     importer.Importer(args.workers, args.spool).run_forever()
 
 

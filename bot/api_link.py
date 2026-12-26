@@ -1,5 +1,6 @@
-"""The bot's side of the MQTT link to dwp-api (live/API.md, MQTT): the
-bot polls nothing. dwp-api's state messages on dwp/api/+ go into a
+"""A worker's side of the MQTT link to dwp-api (live/API.md, MQTT): the
+app work in dwp-importer (app_work.py) and the Matrix bot's room work
+each have one, under their own client id, and poll nothing. dwp-api's state messages on dwp/api/+ go into a
 durable inbox (a SQLite file in the state dir) and are acknowledged once
 they're there; two workers drain it in order, one for the slow work
 (imports, exports and trims, which republish) and one for the rest (link requests, live runs,
@@ -9,8 +10,10 @@ go back on dwp/bot/<kind> through the link's outbox.
     link = ApiLink(host, port, state_dir, handlers, log).start()
     link.command("upload", {"upload": uid, "state": "importing"})
 
-handlers maps a kind (device, upload, export, trim, live) to a function of the
-message; results go to the command's on_result. A handler that raises is logged and the message dropped:
+handlers maps a kind (device, upload, export, trim, live, ...) to a function of the
+message; a kind with no handler is left to the other link. event(kind,
+body) tells observers what happened, on dwp/events/<kind> (the bot posts
+them in the rooms); results go to the command's on_result. A handler that raises is logged and the message dropped:
 dwp-api resends whatever is still open when it restarts, and when the bot
 says hello, which it does on every connect: the broker only keeps what
 came after the bot's first subscribe, so anything sent before that (or
@@ -27,7 +30,7 @@ import uuid
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "live"))
 import mqtt_link  # noqa: E402
 
-CLIENT = "dwp-matrix-bot-api"  # stable: the broker keeps our session (not the Weather client's id)
+CLIENT = "dwp-matrix-bot-api"  # the bot's; stable: the broker keeps our session (not the Weather client's id)
 SLOW = ("upload", "export", "trim", "run-gear", "glitch", "split", "gear", "edit")
 INBOX = """
 CREATE TABLE IF NOT EXISTS inbox(  -- dwp-api's messages, until handled (api_link.py)
@@ -40,12 +43,12 @@ CREATE TABLE IF NOT EXISTS inbox(  -- dwp-api's messages, until handled (api_lin
 
 
 class ApiLink:
-    def __init__(self, host, port, state_dir, handlers, log=print):
+    def __init__(self, host, port, state_dir, handlers, log=print, client=CLIENT, subscribe=("dwp/api/+",)):
         self.path = os.path.join(state_dir, "api-link.sqlite")
         self.handlers, self.log = {**handlers, "result": self.result}, log
         self.waiting = {}  # command id -> what to do with its result (this process only)
         self.wake = {False: threading.Condition(), True: threading.Condition()}
-        self.link = mqtt_link.Link(host, port, CLIENT, self.path, subscribe=["dwp/api/+"],
+        self.link = mqtt_link.Link(host, port, client, self.path, subscribe=list(subscribe),
                                    on_message=self.take, log=log, on_connect=self.hello)
         db = self._db()
         db.executescript(INBOX)
@@ -71,6 +74,10 @@ class ApiLink:
             self.waiting[cid] = on_result
         self.link.publish(f"dwp/bot/{kind}", {"id": cid, **body})
         return cid
+
+    def event(self, kind, body):
+        """Tell observers (the Matrix bot, anything else) what happened."""
+        self.link.publish(f"dwp/events/{kind}", {"id": uuid.uuid4().hex, **body})
 
     def hello(self):
         """On the link's thread, at each connect: dwp-api sends again

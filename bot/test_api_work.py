@@ -101,6 +101,7 @@ class UploadsTest(Work):
         self.assertEqual(imp.call_count, 1)
         self.assertEqual(self.commands[1], ("upload", {"upload": "u1", "state": "done", "report": {"text": "ok"}}))
         self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.posts[0]["text"], "t")  # the "imported" event (app_work.py)
         self.uploads().on(upload("queued"))  # after a restart, a late resend
         self.assertEqual(len(self.commands), 2)
 

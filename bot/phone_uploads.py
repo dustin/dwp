@@ -330,9 +330,9 @@ class Uploads:
             log(f"phone upload {uid} failed: {e!r}")
             state, report, said = "failed", {"why": f"the import broke: {e}"}, None
         self.finish(u, state, report)
-        if said:
-            self.broadcast({"msgtype": "m.notice", "body": said[0],
-                            "format": "org.matrix.custom.html", "formatted_body": said[1]})
+        if said:  # an "imported" event (app_work.py)
+            self.broadcast({"rider": u["rider"], "run": report.get("run"), "url": report.get("url"),
+                            "source": "app", "text": said[0], "html": said[1]})
 
     def finish(self, u, state, report):
         """Report how the try of this upload went: dwp-api reads the try it

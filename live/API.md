@@ -2,7 +2,7 @@
 
 The API behind api.downwind.pro, run by `live/dwp-api` on aws1. It serves
 three audiences on three HTTP surfaces, each with one auth rule, and talks
-to the Matrix bot only over MQTT.
+to the backend (dwp-importer and the Matrix bot, see ../UNITS.md) only over MQTT.
 
 | Surface    | Who                          | Auth                          | Reached from          |
 |------------|------------------------------|-------------------------------|-----------------------|
@@ -168,6 +168,12 @@ passes `/backend`. Only for data too big or too bulky for MQTT messages.
 | `POST /backend/uploads/retry[?id=<uuid>]` | a person | `{uploads: [...]}`: failed uploads with no try coming, queued again for the bot — the one `id` names, or all of them. For asking after a fix of ours, once the schedule has run out or never applied (dwp #84). 400 when none is waiting |
 
 ## MQTT: the bot
+
+"The bot" below is whichever worker handles that kind (../UNITS.md):
+dwp-importer (bot/app_work.py) for upload, export, edit, trim, glitch,
+gear, split and run-gear; the Matrix bot for device, live, push-held and
+admin. Each has its own client id and subscribes to its kinds only; both
+send `hello` and get `result`.
 
 Topics on aws1's broker; the bot connects to it directly over the tailnet
 (no bridge). All QoS 1. Each side publishes from a durable outbox,
