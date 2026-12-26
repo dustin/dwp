@@ -107,6 +107,7 @@ struct RunsTab: View {
                 }
             }
             .navigationTitle("Runs")
+            .screenName("runs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { record } }
             .navigationDestination(for: String.self) { RunPageView(id: $0) }
@@ -139,9 +140,9 @@ struct RunsTab: View {
                 Section(group.month) {
                     ForEach(group.runs) { r in
                         if r.isLocal {
-                            NavigationLink(value: LocalRunLink(upload: r.id)) { RunRow(run: r) }
+                            NavigationLink(value: LocalRunLink(upload: r.id)) { RunRow(run: r) }.opens("upload:\(r.id)")
                         } else {
-                            NavigationLink(value: r.id) { RunRow(run: r, best: store.bests.contains(r.id)) }
+                            NavigationLink(value: r.id) { RunRow(run: r, best: store.bests.contains(r.id)) }.opens("run:\(r.id)")
                         }
                     }
                 }
@@ -179,7 +180,7 @@ struct RunsTab: View {
                         }
                         .buttonStyle(.borderedProminent)
                     } else {
-                        Button(f.title) { picking = f }.buttonStyle(.bordered)
+                        Button(f.title) { picking = f }.buttonStyle(.bordered).presents("facet:\(f.title)")
                     }
                 }
             }
@@ -232,7 +233,9 @@ private struct FacetPicker: View {
     let picked: String?
     let pick: (String?) -> Void
 
-    var body: some View {
+    var body: some View { screenBody.screenName("facet:\(facet.title)") }
+
+    @ViewBuilder private var screenBody: some View {
         NavigationStack {
             List {
                 row("Any \(facet.rawValue)", nil, count: nil)

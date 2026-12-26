@@ -1,20 +1,25 @@
 import XCTest
 
-/// The navigation walk: from the You page, tap every link that says what it
-/// opens (.opens in the app), check that the screen that comes up says it is
-/// that screen (.screenName), go on into it, then Back and check the screen
-/// it came from is showing again. Only links are tapped, never buttons.
+/// The navigation walk: from a tab's first screen, tap everything that says
+/// what it leads to and check that's what came up.
+/// - `.opens(x)` (links, and buttons that push): the screen that comes up
+///   must say it is x (`.screenName`), and be the only screen showing. The
+///   walk goes on into it, then Back must show the screen it came from.
+/// - `.presents(x)` (buttons that open a sheet): the sheet must say it is x;
+///   the walk closes it with Cancel, or a swipe down, never anything else.
+/// - `.menuName(x)`: a menu whose `.presents` items the walk opens one by one.
+/// Nothing else is tapped.
 ///
-/// The app runs with DWP_WALK (Phone/Walk.swift): dwp-api is refused, runs
-/// and uploads live in a throwaway folder, and it shows itself as linked to
-/// DWP_WALK_RIDER (dustin unless TEST_RUNNER_DWP_WALK_RIDER says otherwise),
-/// reading that rider's real published files. Nothing it does reaches the
-/// server or the simulator's own state.
+/// The app runs with DWP_WALK (Phone/Walk.swift): dwp-api is refused, runs,
+/// uploads and edits live in a throwaway folder, and it shows itself as
+/// linked to DWP_WALK_RIDER (dustin unless TEST_RUNNER_DWP_WALK_RIDER says
+/// otherwise), reading that rider's real published files. Nothing it does
+/// reaches the server or the simulator's own state.
 ///
 /// Each step prints "walk: ✔ you → uploads → upload:…" to the log; every
 /// wrong screen is a failure of its own, and the walk carries on.
 final class WalkTests: XCTestCase {
-    /// How many links deep from You.
+    /// How many links deep from the tab's first screen.
     static let maxDepth = 2
     /// Each screen must be up this soon after a tap.
     static let stepLimit: TimeInterval = 5
@@ -26,9 +31,6 @@ final class WalkTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = true
-    }
-
-    func testYouLinksOpenWhatTheySay() {
         app.launchEnvironment["DWP_WALK"] = "1"
         app.launchEnvironment["DWP_WALK_RIDER"] = ProcessInfo.processInfo.environment["DWP_WALK_RIDER"] ?? "dustin"
         // A permission alert would cover the screens: say no and carry on.
@@ -40,72 +42,156 @@ final class WalkTests: XCTestCase {
             return false
         }
         app.launch()
-
-        let bar = app.tabBars.buttons["You"].firstMatch
-        let tab = bar.waitForExistence(timeout: 3) ? bar : app.buttons["You"].firstMatch
-        XCTAssertTrue(tab.waitForExistence(timeout: Self.stepLimit), "no You tab")
-        tab.tap()
-        guard showing("you") else {
-            XCTFail("You page doesn't say screen:you; showing \(screens())")
-            return
-        }
-        // Rider data loads from CloudFront after the page is up.
-        sleep(3)
-        walk(from: ["you"], depth: 0)
-        print("walk: \(steps) links followed")
-        XCTAssertGreaterThan(steps, 0, "no declared links found on the You page")
     }
 
-    /// Follow each link on the screen at the end of `path`.
-    private func walk(from path: [String], depth: Int) {
-        guard depth < Self.maxDepth, let here = path.last else { return }
-        for link in links() {
-            let target = String(link.dropFirst("open:".count))
-            let trail = (path + [target]).joined(separator: " → ")
-            guard reveal(link) else {
-                XCTFail("\(trail): link not found on \(here) again after coming back")
+    func testYou() {
+        walkTab("You", root: "you")
+    }
+
+    func testRuns() {
+        walkTab("Runs", root: "runs")
+    }
+
+    /// Each spot page, then the buoy list: the segments only switch the page.
+    func testConditions() {
+        guard open(tab: "Conditions", root: "conditions") else { return }
+        for page in ["Kīhei", "Maliko", "Buoys"] {
+            let b = app.buttons[page].firstMatch
+            guard b.waitForExistence(timeout: Self.stepLimit) else {
+                XCTFail("no \(page) page button")
                 continue
             }
-            app.descendants(matching: .any)[link].firstMatch.tap()
-            steps += 1
-            if showing(target) {
-                print("walk: ✔ \(trail)")
-                walk(from: path + [target], depth: depth + 1)
-            } else {
-                XCTFail("\(trail): opened \(screens()) instead")
+            b.tap()
+            sleep(2)
+            walk(from: ["conditions(\(page))"], screen: "conditions", depth: 0)
+        }
+        finish("Conditions")
+    }
+
+    private func walkTab(_ tab: String, root: String) {
+        guard open(tab: tab, root: root) else { return }
+        walk(from: [root], screen: root, depth: 0)
+        finish(tab)
+    }
+
+    private func open(tab: String, root: String) -> Bool {
+        let bar = app.tabBars.buttons[tab].firstMatch
+        let b = bar.waitForExistence(timeout: 3) ? bar : app.buttons[tab].firstMatch
+        XCTAssertTrue(b.waitForExistence(timeout: Self.stepLimit), "no \(tab) tab")
+        b.tap()
+        guard showing(root) else {
+            XCTFail("\(tab) tab doesn't say screen:\(root); showing \(screens())")
+            return false
+        }
+        // The rider's data loads from CloudFront after the page is up.
+        sleep(3)
+        return true
+    }
+
+    private func finish(_ tab: String) {
+        print("walk: \(tab): \(steps) steps")
+        XCTAssertGreaterThan(steps, 0, "nothing declared to follow on \(tab)")
+    }
+
+    /// Follow everything declared on `screen`, the end of `path`.
+    private func walk(from path: [String], screen here: String, depth: Int) {
+        guard depth < Self.maxDepth else { return }
+        for item in declared() {
+            let parts = item.split(separator: ":", maxSplits: 1).map(String.init)
+            let (kind, target) = (parts[0], parts.count > 1 ? parts[1] : "")
+            let trail = (path + [target]).joined(separator: " → ")
+            guard reveal(item) else {
+                XCTFail("\(trail): \(item) not found on \(here) again after coming back")
+                continue
             }
-            back()
-            if !showing(here) {
-                XCTFail("\(trail): Back showed \(screens()), not \(here)")
-                // Get back to where the walk was, or stop this branch.
+            switch kind {
+            case "open":
+                tap(item)
+                if showing(target) {
+                    print("walk: ✔ \(trail)")
+                    walk(from: path + [target], screen: target, depth: depth + 1)
+                } else {
+                    XCTFail("\(trail): opened \(screens()) instead")
+                }
                 back()
-                if !showing(here) { return }
+                if !showing(here) {
+                    XCTFail("\(trail): Back showed \(screens()), not \(here)")
+                    back()
+                    if !showing(here) { return }
+                }
+            case "present":
+                tap(item)
+                present(target, trail: trail, here: here)
+            case "menu":
+                tap(item)
+                sleep(1)
+                let entries = ids("present:")
+                if entries.isEmpty { print("walk: \(trail): menu has no declared items") }
+                for (n, entry) in entries.enumerated() {
+                    if n > 0 {
+                        guard reveal(item) else { break }
+                        tap(item)
+                        sleep(1)
+                    }
+                    let name = String(entry.dropFirst("present:".count))
+                    let e = app.descendants(matching: .any)[entry].firstMatch
+                    guard e.waitForExistence(timeout: Self.stepLimit) else {
+                        XCTFail("\(trail): \(name) gone from the menu")
+                        continue
+                    }
+                    e.tap()
+                    steps += 1
+                    present(name, trail: (path + [target, name]).joined(separator: " → "), here: here)
+                }
+            default:
+                break
             }
         }
     }
 
-    /// The links on this screen, top to bottom, scrolling to find them all;
-    /// of links to many things of one kind (run:…, upload:…) only the first.
-    private func links() -> [String] {
+    /// A sheet named `name` came up over `here`: check it, close it, and
+    /// check `here` is back.
+    private func present(_ name: String, trail: String, here: String) {
+        if appears(name) {
+            print("walk: ✔ \(trail) (sheet)")
+        } else {
+            XCTFail("\(trail): presented \(screens()) instead")
+        }
+        let cancel = app.buttons["Cancel"].firstMatch
+        if cancel.exists && cancel.isHittable {
+            cancel.tap()
+        } else {
+            let sheet = app.descendants(matching: .any)["screen:" + name].firstMatch
+            (sheet.exists ? sheet : app.windows.firstMatch).swipeDown(velocity: .fast)
+        }
+        if !showing(here) {
+            XCTFail("\(trail): closing the sheet left \(screens()), not \(here)")
+        }
+    }
+
+    private func tap(_ id: String) {
+        app.descendants(matching: .any)[id].firstMatch.tap()
+        steps += 1
+    }
+
+    /// What this screen declares, top to bottom, scrolling to find it all; of
+    /// many things of one kind (run:…, upload:…) only the first.
+    private func declared() -> [String] {
         var seen: [String] = []
         var kinds = Set<String>()
-        var stale = 0
         var swipes = 0
         for _ in 0...Self.maxSwipes {
-            let ids = app.descendants(matching: .any)
-                .matching(NSPredicate(format: "identifier BEGINSWITH 'open:'"))
-                .allElementsBoundByIndex.map(\.identifier)
             let before = seen.count
-            for id in ids where !seen.contains(id) {
-                let kind = id.split(separator: ":").prefix(2).joined(separator: ":")
-                if id.split(separator: ":").count > 2 {
+            for id in ids("open:") + ids("present:") + ids("menu:") where !seen.contains(id) {
+                let parts = id.split(separator: ":")
+                if parts.count > 2 {
+                    let kind = parts.prefix(2).joined(separator: ":")
                     if kinds.contains(kind) { continue }
                     kinds.insert(kind)
                 }
                 seen.append(id)
             }
-            stale = seen.count == before ? stale + 1 : 0
-            if stale >= 1 { break }
+            if seen.count == before { break }
             app.swipeUp()
             swipes += 1
         }
@@ -113,9 +199,9 @@ final class WalkTests: XCTestCase {
         return seen
     }
 
-    /// Scroll until the link is on screen and can be tapped.
-    private func reveal(_ link: String) -> Bool {
-        let e = app.descendants(matching: .any)[link].firstMatch
+    /// Scroll until the element is on screen and can be tapped.
+    private func reveal(_ id: String) -> Bool {
+        let e = app.descendants(matching: .any)[id].firstMatch
         if e.exists && e.isHittable { return true }
         for _ in 0...Self.maxSwipes {
             app.swipeUp()
@@ -141,9 +227,19 @@ final class WalkTests: XCTestCase {
     /// The screen named `name` comes up within the step limit, and is the
     /// only screen showing.
     private func showing(_ name: String) -> Bool {
+        wait { self.screens() == [name] }
+    }
+
+    /// A sheet named `name` comes up within the step limit (what it covers
+    /// stays in the tree).
+    private func appears(_ name: String) -> Bool {
+        wait { self.screens().contains(name) }
+    }
+
+    private func wait(_ cond: () -> Bool) -> Bool {
         let deadline = Date().addingTimeInterval(Self.stepLimit)
         while Date() < deadline {
-            if screens() == [name] { return true }
+            if cond() { return true }
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         }
         return false
@@ -151,8 +247,24 @@ final class WalkTests: XCTestCase {
 
     /// Every screen that says what it is, as now in the accessibility tree.
     private func screens() -> [String] {
-        app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'screen:'"))
-            .allElementsBoundByIndex.map { String($0.identifier.dropFirst("screen:".count)) }
+        var names: [String] = []
+        for id in ids("screen:") {
+            let n = String(id.dropFirst("screen:".count))
+            if !names.contains(n) { names.append(n) }
+        }
+        return names
+    }
+
+    /// Identifiers with this prefix, read from one snapshot of the tree, so a
+    /// screen animating away mid-read can't fail the lookup.
+    private func ids(_ prefix: String) -> [String] {
+        guard let root = try? app.snapshot() else { return [] }
+        var found: [String] = []
+        var stack: [XCUIElementSnapshot] = [root]
+        while let e = stack.popLast() {
+            if e.identifier.hasPrefix(prefix) { found.append(e.identifier) }
+            stack.append(contentsOf: e.children.reversed())
+        }
+        return found
     }
 }

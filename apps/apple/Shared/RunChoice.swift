@@ -14,7 +14,7 @@ import SwiftUI
 @MainActor
 final class RunChoiceStore: ObservableObject {
     static let shared = RunChoiceStore()
-    private let d = UserDefaults.standard
+    private let d = Walk.defaults
 
     @Published private(set) var activities: [Activity]
     @Published private(set) var gear: GearList

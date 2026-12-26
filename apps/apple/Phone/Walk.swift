@@ -46,16 +46,3 @@ final class NoAPI: URLProtocol {
 
     override func stopLoading() {}
 }
-
-extension View {
-    /// Which screen this is, for the walk: "uploads", "upload:<id>". Put it
-    /// on the screen's outermost view (inside any NavigationStack it owns).
-    func screenName(_ name: String) -> some View {
-        accessibilityElement(children: .contain).accessibilityIdentifier("screen:" + name)
-    }
-
-    /// The screen this link opens, named as that screen's .screenName.
-    func opens(_ name: String) -> some View {
-        accessibilityIdentifier("open:" + name)
-    }
-}

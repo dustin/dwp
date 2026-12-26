@@ -47,4 +47,41 @@ enum Walk {
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()
+
+    /// UserDefaults for what the app keeps about runs and edits: a suite of
+    /// its own in the walk, emptied at the first use in each launch.
+    static let defaults: UserDefaults = {
+        guard on, let d = UserDefaults(suiteName: "pro.downwind.walk") else { return .standard }
+        d.removePersistentDomain(forName: "pro.downwind.walk")
+        return d
+    }()
 }
+
+// The walk's declarations (Phone/Walk.swift explains the walk).
+extension View {
+    /// Which screen this is, for the walk: "uploads", "upload:<id>". Put it
+    /// on the screen's outermost view (inside any NavigationStack it owns).
+    func screenName(_ name: String) -> some View {
+        accessibilityElement(children: .contain).accessibilityIdentifier("screen:" + name)
+    }
+
+    /// The screen this link (or a button that pushes) opens, named as that
+    /// screen's .screenName.
+    func opens(_ name: String) -> some View {
+        accessibilityIdentifier("open:" + name)
+    }
+
+    /// The sheet this button presents, named as the sheet's .screenName. The
+    /// walk opens it and closes it with Cancel (or a swipe down), never
+    /// anything else, so presenting must not change anything by itself.
+    func presents(_ name: String) -> some View {
+        accessibilityIdentifier("present:" + name)
+    }
+
+    /// A menu whose items are .presents buttons: the walk opens it to find
+    /// them.
+    func menuName(_ name: String) -> some View {
+        accessibilityIdentifier("menu:" + name)
+    }
+}
+

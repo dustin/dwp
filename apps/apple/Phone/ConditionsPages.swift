@@ -43,6 +43,7 @@ struct ConditionsLinks: View {
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
         }
         .buttonStyle(.plain)
+        .opens(title == "Tides" ? "tides" : "\(title.lowercased()):\(spot.rawValue)")
     }
 }
 
@@ -54,6 +55,7 @@ struct WhereLink: View {
         NavigationLink { DownwindReplayView(spot: spot) } label: {
             Text("See where people ride →").font(.subheadline)
         }
+        .opens("replay:\(spot.rawValue)")
         .padding(.vertical, 12)
     }
 }
@@ -71,7 +73,9 @@ struct CamsView: View {
     @State private var picked: Double?
     @State private var loading = true
 
-    var body: some View {
+    var body: some View { screenBody.screenName("cams:\(spot.rawValue)") }
+
+    @ViewBuilder private var screenBody: some View {
         let cams = CamSite.of(spot)
         let cam = cams.first { $0.site == site } ?? cams[0]
         let shown = shots.filter { s in cam.kinds.contains { s.images[$0] != nil } }
@@ -191,7 +195,9 @@ struct WindHistoryView: View {
     @State private var readings: [String: [WindReading]] = [:]
     @State private var quality: WindQuality?
 
-    var body: some View {
+    var body: some View { screenBody.screenName("wind:\(spot.rawValue)") }
+
+    @ViewBuilder private var screenBody: some View {
         let w = WindHistory.window(span, now: Date().timeIntervalSince1970)
         List {
             Picker("Span", selection: $span) {
@@ -323,7 +329,9 @@ private enum TideCache {
 struct TidesView: View {
     @State private var turns: [String: [TideTurn]] = [:]
 
-    var body: some View {
+    var body: some View { screenBody.screenName("tides") }
+
+    @ViewBuilder private var screenBody: some View {
         let cal = FeedTime.hawaiiCalendar
         let start = cal.startOfDay(for: Date())
         let end = cal.date(byAdding: .day, value: 2, to: start) ?? start

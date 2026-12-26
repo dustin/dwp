@@ -39,7 +39,9 @@ struct DownwindReplayView: View {
     @State private var anchorDate = Date()
     @State private var anchorT = 0.0
 
-    var body: some View {
+    var body: some View { screenBody.screenName("replay:\(spot.rawValue)") }
+
+    @ViewBuilder private var screenBody: some View {
         let median = DownwindReplay.median(runs)
         let longest = runs.map(\.duration).max() ?? 1
         let riders = DownwindReplay.riders(runs)

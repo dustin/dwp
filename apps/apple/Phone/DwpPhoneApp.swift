@@ -222,6 +222,7 @@ struct ConditionsTab: View {
                 }
             }
             .navigationTitle("Conditions")
+            .screenName("conditions")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { record } }
         }

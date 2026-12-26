@@ -20,7 +20,8 @@ final class EditQueue: ObservableObject {
     private var watching: Task<Void, Never>?
 
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        // The navigation walk's edits stay in its throwaway folder.
+        let dir = Walk.on ? Walk.storage : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("edits.json")
         log = (try? JSONDecoder().decode(EditLog.self, from: Data(contentsOf: file))) ?? EditLog()

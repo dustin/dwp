@@ -132,9 +132,10 @@ struct RunPageView: View {
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("Edit") {
-                    Button("Activity and equipment…") { editing = true }
-                    if !recorded.isEmpty { Button("Top speed…") { glitch = true } }
+                    Button("Activity and equipment…") { editing = true }.presents("edit-run")
+                    if !recorded.isEmpty { Button("Top speed…") { glitch = true }.presents("glitch") }
                 }
+                .menuName("edit")
             }
             if let rider, let url = URL(string: "https://\(rider).downwind.pro/run.html?id=\(run.id)") {
                 ToolbarItem(placement: .topBarTrailing) { ShareLink(item: url) }
@@ -216,6 +217,7 @@ struct RunPageView: View {
         }
         if run.hasTrack {
             Button { picking = true } label: { Label("Compare with…", systemImage: "arrow.left.arrow.right") }
+                .presents("compare-picker")
                 .font(.subheadline)
                 .padding(.top, 4)
         }

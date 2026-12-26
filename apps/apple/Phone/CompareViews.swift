@@ -81,7 +81,9 @@ struct CompareView: View {
     @State private var tracks: [String: [TrackPoint]] = [:]
     @State private var f = 1.0
 
-    var body: some View {
+    var body: some View { screenBody.screenName("compare") }
+
+    @ViewBuilder private var screenBody: some View {
         let clock = RunsOnOneClock(runs.map { tracks[$0.rider + "/" + $0.id] ?? [] }, together: together)
         let c = clock.clock(f)
         let summaries = runs.compactMap { others.run($0.rider, $0.id) }
@@ -205,7 +207,9 @@ struct ComparePicker: View {
     @State private var picked: [RiderRun] = []
     @State private var pickedTogether: Set<RiderRun> = []
 
-    var body: some View {
+    var body: some View { screenBody.screenName("compare-picker") }
+
+    @ViewBuilder private var screenBody: some View {
         let me = store.rider ?? ""
         let together = (store.together[run.id] ?? []).filter { o in
             others.rider(o.rider).map { $0.compare && $0.together } ?? true

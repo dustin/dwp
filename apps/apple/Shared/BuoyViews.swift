@@ -183,6 +183,7 @@ struct BuoyList: View {
                     BuoyRow(buoy: b, now: now).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .opens("buoy:\(b.site)")
                 #if os(iOS)
                 .padding(10)
                 .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
@@ -218,7 +219,9 @@ struct BuoyPage: View {
     @AppStorage("buoy-rose-north-up") private var roseNorthUp = false
     let site: String
 
-    var body: some View {
+    var body: some View { screenBody.screenName("buoy:\(site)") }
+
+    @ViewBuilder private var screenBody: some View {
         TimelineView(.periodic(from: .now, by: 10)) { tl in
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
@@ -354,6 +357,7 @@ struct SwellSection: View {
                     BuoyRow(buoy: full, now: now).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .opens("buoy:\(b.site)")
             } else {
                 BuoyRow(buoy: b, now: now)
             }

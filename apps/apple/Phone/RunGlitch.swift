@@ -19,7 +19,9 @@ struct GlitchSheet: View {
     @State private var sending: RunGlitchAPI.Action?
     @State private var result: String?
 
-    var body: some View {
+    var body: some View { screenBody.screenName("glitch") }
+
+    @ViewBuilder private var screenBody: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let r = Self.topReading(recorded, top: run.maxSpeedKmh), let speed = r.speed {
                 Text("Top speed \(RunText.speed(speed))").font(.title3.bold())

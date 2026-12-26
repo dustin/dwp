@@ -32,7 +32,7 @@ final class RunChecks {
         }
     }
 
-    private let defaults = UserDefaults.standard
+    private let defaults = Walk.defaults
     private var sending = false
 
     /// The build, as "iphone/1.0.123".

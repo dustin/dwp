@@ -19,7 +19,7 @@ final class RunEdits: ObservableObject {
     private var watching: AnyCancellable?
 
     init() {
-        pending = UserDefaults.standard.data(forKey: key)
+        pending = Walk.defaults.data(forKey: key)
             .flatMap { try? JSONDecoder().decode([RunEdit].self, from: $0) } ?? []
         // an edit that came to nothing stops showing as soon as the queue hears
         watching = EditQueue.shared.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
@@ -55,7 +55,7 @@ final class RunEdits: ObservableObject {
         }
         let log = EditQueue.shared.log, ids = Set(edits.map(\.id))
         pending = RunEdit.live(pending, now: now) { id in id.map(ids.contains) == true || log.open(id) }
-        if let data = try? JSONEncoder().encode(pending) { UserDefaults.standard.set(data, forKey: key) }
+        if let data = try? JSONEncoder().encode(pending) { Walk.defaults.set(data, forKey: key) }
         EditQueue.shared.add(edits)
     }
 }
@@ -80,7 +80,9 @@ struct RunEditSheet: View {
 
     private static let new = "\u{0}new"
 
-    var body: some View {
+    var body: some View { screenBody.screenName("edit-run") }
+
+    @ViewBuilder private var screenBody: some View {
         let gear = gearEdits.shown(choices.gear)
         let activity = Activity.find(slug, in: choices.activities)
         NavigationStack {
