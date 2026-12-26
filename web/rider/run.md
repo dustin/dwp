@@ -66,7 +66,8 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
       // A quiet ▾ after Open map: the track and pins as a file.
       let pins = [];
       try { pins = runMeta.pins ? JSON.parse(runMeta.pins) : []; } catch {}
-      const get = kind => e => { e.preventDefault(); e.target.closest("details").open = false; downloadGpx(runMeta, runCsv, savedPins ?? pins, kind); };
+      const get = kind => e => { e.preventDefault(); e.target.closest("details").open = false; downloadGpx(runMeta, runCsv, savedPins ?? pins, kind,
+        {callouts, courseLines, fastest: fastestSegment, waves}); };
       return html`<details class="dwp-download"><summary title="Download the track and pins">▾</summary><div>
         <a href="#" onclick=${get("gpx")}>GPX</a>
         <a href="#" onclick=${get("kml")} title="Shows each pin's icon in Google My Maps and Google Earth">KML</a></div></details>`;
