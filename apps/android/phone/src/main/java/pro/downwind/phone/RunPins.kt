@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
@@ -19,6 +20,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,6 +38,8 @@ import androidx.compose.ui.window.DialogProperties
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -105,9 +109,11 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
     val lo = maxOf(-REACH, (recorded.firstOrNull()?.t ?: pin.t) - pin.t)
     val hi = minOf(REACH, (recorded.lastOrNull()?.t ?: pin.t) - pin.t)
     val at = recorded.minByOrNull { abs(it.t - (pin.t + shift)) }
+    val here = placed ?: at?.let { it.lat to it.lon } ?: (pin.lat to pin.lon)
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("📍 " + pinWhen(pin), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            PinMap(recorded, here, Modifier.fillMaxWidth().height(200.dp))
             OutlinedTextField(note, { note = it.take(PinEdits.NOTE_MAX) }, label = { Text("Note") },
                 placeholder = { Text("What happened here?") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
             if (pin.added) {
@@ -146,6 +152,35 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
     }
 }
 
+private fun pointJson(p: Pair<Double, Double>) =
+    """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[${p.second},${p.first}]}}"""
+
+private fun lineJson(pts: List<TrackPoint>) =
+    """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[${pts.joinToString(",") { "[${it.lon},${it.lat}]" }}]}}"""
+
+/** The pin sheet's little map: the track and where the pin is now, kept in the middle as it moves. It takes no touches (the sheet's drag does). */
+@Composable
+private fun PinMap(track: List<TrackPoint>, here: Pair<Double, Double>, modifier: Modifier) {
+    var map by remember { mutableStateOf<MapLibreMap?>(null) }
+    SatelliteMap(modifier, gestures = false) { m, style ->
+        style.addSource(GeoJsonSource("pin-track", lineJson(track)))
+        style.addSource(GeoJsonSource("pin-here", pointJson(here)))
+        style.addLayer(LineLayer("pin-track-line", "pin-track").withProperties(
+            PropertyFactory.lineColor("#4AA3FF"), PropertyFactory.lineWidth(3f),
+            PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
+        style.addLayer(CircleLayer("pin-here-dot", "pin-here").withProperties(
+            PropertyFactory.circleColor("#E5484D"), PropertyFactory.circleRadius(7f),
+            PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2.5f)))
+        m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(here.first, here.second), 15.0))
+        map = m
+    }
+    LaunchedEffect(map, here) {
+        val m = map ?: return@LaunchedEffect
+        m.style?.getSourceAs<GeoJsonSource>("pin-here")?.setGeoJson(pointJson(here))
+        m.animateCamera(CameraUpdateFactory.newLatLng(LatLng(here.first, here.second)), 200)
+    }
+}
+
 /** A map with the run's track and a pin in the middle: pan it to where the pin goes. */
 @Composable
 private fun PinPlacer(title: String, track: List<TrackPoint>, start: Pair<Double, Double>?, close: () -> Unit,
@@ -155,9 +190,7 @@ private fun PinPlacer(title: String, track: List<TrackPoint>, start: Pair<Double
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             SatelliteMap(Modifier.fillMaxSize()) { m, style ->
                 val pts = track.filter { !it.synthetic }
-                val coords = pts.joinToString(",") { "[${it.lon},${it.lat}]" }
-                style.addSource(GeoJsonSource("pin-track",
-                    """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[$coords]}}"""))
+                style.addSource(GeoJsonSource("pin-track", lineJson(pts)))
                 style.addLayer(LineLayer("pin-track-line", "pin-track").withProperties(
                     PropertyFactory.lineColor("#4AA3FF"), PropertyFactory.lineWidth(3f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))

@@ -54,7 +54,7 @@ struct PinsSection: View {
         }
         .sheet(item: $open) { p in
             PinSheet(run: run, pin: p, track: track)
-                .presentationDetents([.medium, .large])
+                .presentationDetents([.large])
         }
         .fullScreenCover(isPresented: $adding) {
             PinPlacer(title: "Add a pin", track: track, start: nil) { place in
@@ -83,6 +83,9 @@ struct PinSheet: View {
     @State private var shift = 0.0
     @State private var placing = false
     @State private var placed: CLLocationCoordinate2D?
+    /// The little map's camera, kept at the rider's zoom as the pin moves.
+    @State private var camera: MapCameraPosition = .automatic
+    @State private var distance = 800.0
 
     /// How far the slider moves a recorded pin either way.
     static let reach = 120.0
@@ -92,8 +95,24 @@ struct PinSheet: View {
         let lo = max(-Self.reach, (points.first?.t ?? pin.t) - pin.t)
         let hi = min(Self.reach, (points.last?.t ?? pin.t) - pin.t)
         let at = points.min { abs($0.t - (pin.t + shift)) < abs($1.t - (pin.t + shift)) }
+        let here = placed ?? at.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+            ?? CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon)
         NavigationStack {
             Form {
+                // Where the pin is now on the track, following the slider.
+                Section {
+                    Map(position: $camera, interactionModes: [.pan, .zoom]) {
+                        MapPolyline(coordinates: points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
+                            .stroke(.blue, lineWidth: 3)
+                        Annotation("", coordinate: here, anchor: .bottom) {
+                            Text("📍").font(.system(size: 30))
+                        }
+                    }
+                    .mapStyle(.hybrid)
+                    .onMapCameraChange { ctx in distance = ctx.camera.distance }
+                    .frame(height: 220)
+                    .listRowInsets(EdgeInsets())
+                }
                 Section {
                     TextField("What happened here?", text: $note, axis: .vertical)
                         .lineLimit(2...5)
@@ -129,11 +148,26 @@ struct PinSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save(at) }.bold() }
             }
         }
-        .onAppear { note = pin.note ?? "" }
+        .onAppear {
+            note = pin.note ?? ""
+            camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon),
+                                       distance: distance))
+        }
+        .onChange(of: shift) { _, _ in follow() }
+        .onChange(of: placed?.latitude) { _, _ in follow() }
         .fullScreenCover(isPresented: $placing) {
             PinPlacer(title: "Move the pin", track: track,
                       start: placed ?? CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon)) { placed = $0 }
         }
+    }
+
+    /// Keep the pin in the middle of the little map, at the zoom the rider left it.
+    private func follow() {
+        let points = track.filter { !$0.synthetic }
+        let c = placed ?? points.min { abs($0.t - (pin.t + shift)) < abs($1.t - (pin.t + shift)) }
+            .map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+        guard let c else { return }
+        camera = .camera(MapCamera(centerCoordinate: c, distance: distance))
     }
 
     private func save(_ at: TrackPoint?) {
