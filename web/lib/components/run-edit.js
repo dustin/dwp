@@ -678,7 +678,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     save.disabled = !edits().length;
     addButton.textContent = adding ? 'Click the track…' : 'Add pin';
     hint.textContent = adding ? `Click the track (or the speed strip) to put the pin on it, or anywhere else on the map${host ? ' above' : ''} for a pin off it.`
-      : `Drag a 📍${host ? ' on the map above' : ''} to move it: one on the track along it (or its mark on the speed strip), one off it anywhere. An off-track pin's time starts at the nearest point: type it, or drag its dashed mark on the speed strip.`;
+      : `Drag a 📍${host ? ' on the map above' : ''} to move it: a recorded one along the track (or its mark on the speed strip); an added one snaps onto the track near it and comes off when dragged away. An off-track pin's time starts at the nearest point: type it, or drag its dashed mark on the speed strip.`;
   }
   const cursorEl = () => (host ? host.getCanvas() : mapEl);
   addButton.onclick = () => { adding = !adding; cursorEl().style.cursor = adding ? 'crosshair' : ''; buttons(); };
@@ -738,10 +738,14 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
         m.on('drag', () => {
           const ll = m.getLngLat();
           const i = nearestPoint(ll);
+          // An added pin snaps onto the track near it and comes off it when
+          // dragged away; a recorded pin stays on it.
+          if (p.added) p.onTrack = nearTrack(i, map.project(ll));
           // A new added pin's time follows the nearest point until it's set;
           // a saved one's stays (it may have been set).
           if (!along(p)) Object.assign(p, { lat: ll.lat, lon: ll.lng, ...(p.timed || was.get(p.id) ? {} : { t: all[i].tsi }) });
           else Object.assign(p, { t: all[i].tsi, lat: all[i].lat, lon: all[i].lon });
+          m.setLngLat([p.lon, p.lat]);
           drawStrip();
           buttons();
         });
@@ -757,11 +761,14 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
   }
   // A click within SNAP_PX of the track puts the pin on it; farther, where clicked.
   const SNAP_PX = 16;
+  function nearTrack(i, point) {
+    const near = map.project([all[i].lon, all[i].lat]);
+    return Math.hypot(near.x - point.x, near.y - point.y) <= SNAP_PX;
+  }
   const onMapClick = e => {
     if (!adding) return;
     const i = nearestPoint(e.lngLat);
-    const near = map.project([all[i].lon, all[i].lat]);
-    const onTrack = Math.hypot(near.x - e.point.x, near.y - e.point.y) <= SNAP_PX;
+    const onTrack = nearTrack(i, e.point);
     addPin(onTrack ? { t: all[i].tsi, lat: all[i].lat, lon: all[i].lon, onTrack }
       : { t: all[i].tsi, lat: e.lngLat.lat, lon: e.lngLat.lng });
   };
