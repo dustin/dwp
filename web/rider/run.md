@@ -385,7 +385,9 @@ const pinSlot = display(html`<div></div>`);
 ```js
 // The pins as last saved on this browser and not yet published (or null):
 // the map's callouts and the GPX link use them.
-const savedPins = Mutable(pendingEdits(runMeta.id).pins ?? null);
+// Its own import: the Edit cell sets it, so this cell mustn't need that one.
+import {pendingEdits as pendingOf} from "./components/sign-in.js";
+const savedPins = Mutable(pendingOf(runMeta.id).pins ?? null);
 const pinsSaved = pins => { savedPins.value = pins; };
 ```
 
