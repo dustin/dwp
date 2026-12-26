@@ -511,13 +511,15 @@ const pinsSaved = pins => { savedPins.value = pins; };
   </div>` : ""}
 </div>
 
-${waves.length ? html`<h2 id="waves">Waves</h2>
+```js
+// Waves ridden (dwp #215), one line each so it wraps on a phone.
+if (waves.length) display(html`<h2 id="waves">Waves</h2>
 <p class="muted">Rides at least twice the pace you were paddling around them and 10 km/h or faster.</p>
-<ol class="wave-list">${waves.map(w => html`<li>
+<ol style="padding-left: 1.6em; max-width: 40em">${waves.map(w => html`<li style="margin: 0.25em 0">
   <b>${fmt.time(new Date(w.t * 1000))}</b> · ${fmt.seconds(w.sec)} · ${fmt.distanceM(w.meters)} ·
   up to <b>${fmt.speed(w.top)}</b> <span class="muted">(${w.times.toFixed(1)}× your ${fmt.speed(w.pace)} paddling)</span>
-</li>`)}</ol>
-<style>.wave-list { padding-left: 1.6em; max-width: 40em; } .wave-list li { margin: 0.25em 0; }</style>` : ""}
+</li>`)}</ol>`);
+```
 
 ## Speed
 
