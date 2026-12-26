@@ -463,6 +463,7 @@ struct RunView: View {
             n.whereabouts = Whereabouts(lat: f.lat, lon: f.lon, land: Land.bundled(), beaches: Beach.all)
         }
         n.route = recorder.route
+        n.pins = DroppedPin.placed(recorder.record?.pins ?? [], fixes: recorder.record?.fixes ?? [])
         return n
     }
 }

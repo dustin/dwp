@@ -81,3 +81,52 @@ public enum Radar {
         m < 1000 ? "\(Int(m)) m" : "\(Int(m / 1000)) km"
     }
 }
+
+/// A pin dropped this run (the Action button) where the track was then,
+/// for the radar and the Last pin field (dwp #216). `n` counts pins from 1.
+public struct DroppedPin: Sendable, Equatable, Identifiable {
+    public var n: Int
+    public var t: Double
+    public var lat: Double
+    public var lon: Double
+    /// From the last fix; nil before one.
+    public var meters: Double?
+    public var bearing: Double?
+    public var id: Int { n }
+
+    public init(n: Int, t: Double, lat: Double, lon: Double, meters: Double? = nil, bearing: Double? = nil) {
+        self.n = n
+        self.t = t
+        self.lat = lat
+        self.lon = lon
+        self.meters = meters
+        self.bearing = bearing
+    }
+
+    /// Pins over this far (seconds) from any fix aren't placed.
+    public static let within: Double = 60
+
+    /// The pressed pins (not escort messages, which have names) at the fix
+    /// nearest each in time, as the GPX places them, with how far and which
+    /// way from the last fix. `fixes` in time order.
+    public static func placed(_ pins: [Pin], fixes: [Fix]) -> [DroppedPin] {
+        guard let here = fixes.last else { return [] }
+        var out: [DroppedPin] = []
+        for p in pins where p.name == nil {
+            // The first fix at or after the pin, then the nearer of it and the one before.
+            var lo = 0, hi = fixes.count
+            while lo < hi {
+                let mid = (lo + hi) / 2
+                if fixes[mid].t < p.t { lo = mid + 1 } else { hi = mid }
+            }
+            let near = [lo - 1, lo].filter { fixes.indices.contains($0) }
+                .min { abs(fixes[$0].t - p.t) < abs(fixes[$1].t - p.t) }!
+            let f = fixes[near]
+            guard abs(f.t - p.t) <= within else { continue }
+            out.append(DroppedPin(n: out.count + 1, t: p.t, lat: f.lat, lon: f.lon,
+                                  meters: Geo.meters(here.lat, here.lon, f.lat, f.lon),
+                                  bearing: Geo.bearing(here.lat, here.lon, f.lat, f.lon)))
+        }
+        return out
+    }
+}

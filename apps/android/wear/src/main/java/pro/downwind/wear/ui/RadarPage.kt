@@ -119,6 +119,21 @@ private fun RadarDial(n: RunNow, modifier: Modifier) {
                     if (d.edge) Geo.distance(m).let { drawText("${it.first} ${it.second}", p.x, p.y + 17.dp.toPx(), label) }
                 }
             }
+            // Pins dropped this run (#216), like escorts: placed, not setting the rings; the last one numbered.
+            n.pins.forEach { pin ->
+                val m = pin.meters ?: return@forEach
+                val b = pin.bearing ?: return@forEach
+                val d = Radar.dot(m, b, n.heading, outer)
+                val p = Offset(c.x + (d.x * r).toFloat(), c.y + (d.y * r).toFloat())
+                icon.alpha = 255
+                drawContext.canvas.nativeCanvas.apply {
+                    drawText("📍", p.x, p.y + 5.dp.toPx(), icon)
+                    when {
+                        d.edge -> Geo.distance(m).let { drawText("${it.first} ${it.second}", p.x, p.y + 17.dp.toPx(), label) }
+                        pin == n.pins.last() -> drawText("${pin.n}", p.x, p.y + 17.dp.toPx(), label)
+                    }
+                }
+            }
             riders.reversed().forEach { row ->
                 val m = row.meters ?: return@forEach
                 val b = row.bearing ?: return@forEach

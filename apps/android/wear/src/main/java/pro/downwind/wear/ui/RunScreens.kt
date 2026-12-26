@@ -437,6 +437,7 @@ fun RunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, me: String? = null)
         whereabouts = rec.lastFix?.let { OutNow.whereabouts(it.lat, it.lon) },
         route = rec.route,
         hint = near.let { Nearby.hint(now) },
+        pins = rec.dropped,
     )
     // Only while the page on screen has the radar or a Near field, or is Who's out, with the screen on, is anyone asked about riders nearby.
     val lifecycle = LocalLifecycleOwner.current.lifecycle

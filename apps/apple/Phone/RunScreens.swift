@@ -293,6 +293,7 @@ struct PhoneRunView: View {
         n.onFoilMeters = st.foil.meters
         n.paddleUps = st.foil.paddleUps
         n.route = recorder.route
+        n.pins = DroppedPin.placed(recorder.record?.pins ?? [], fixes: recorder.record?.fixes ?? [])
         return n
     }
 

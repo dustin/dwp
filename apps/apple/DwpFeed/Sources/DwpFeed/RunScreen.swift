@@ -31,6 +31,9 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
     /// Where the run is on the route it picked up (#163, RouteTracker):
     /// a band between the route's edges, and the way back when near or off.
     case route
+    /// The last pin dropped this run (the Action button, dwp #216), as A
+    /// rider shows a rider: arrow, distance, how long ago, to find it again.
+    case pin
 
     public var id: String { rawValue }
 
@@ -82,6 +85,7 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .land: return "Land"
         case .beach: return "Beach"
         case .route: return "Route"
+        case .pin: return "Last pin"
         }
     }
 
@@ -108,6 +112,7 @@ public enum Field: String, Codable, CaseIterable, Identifiable, Sendable {
         case .land: return "LAND"
         case .beach: return "BEACH"
         case .route: return "ROUTE"
+        case .pin: return "PIN"
         }
     }
 
@@ -387,6 +392,9 @@ public struct RunNow: Sendable {
     /// When riders nearby last came in, and whether the last try failed.
     public var nearbyAt: Date?
     public var nearbyFailing = false
+    /// Pins dropped this run, placed on the track (DroppedPin.placed): on
+    /// the radar, and the last one in the Last pin field (#216).
+    public var pins: [DroppedPin] = []
 
     public init(now: Date, started: Date, heartRate: Double? = nil, heartRateAt: Date? = nil, speed: Double? = nil,
                 max5: Double? = nil, best: Double? = nil, meters: Double = 0, windTop: WindAt? = nil,
@@ -557,6 +565,13 @@ extension Slot {
                                note: r.words, label: g.state == .off ? "OFF ROUTE" : "ROUTE")
             f.band = g.pos
             return f
+        case .pin:
+            guard let p = n.pins.last else { return FieldShown("--", "", dim: true, note: "No pins yet") }
+            let note = "Pin \(p.n) · \(Self.age(n.now.timeIntervalSince1970 - p.t))"
+            guard let m = p.meters, let at = n.lastFixAt else { return FieldShown("--", "", dim: true, note: note) }
+            let (v, u) = Geo.distance(m)
+            return FieldShown(v, u, dim: n.now.timeIntervalSince(at) > 30,
+                              arrow: m < 5 ? nil : p.bearing.map { Radar.turn($0, heading: n.heading) }, note: note)
         case .rider:
             let who = (rider ?? "").lowercased()
             guard !who.isEmpty else { return FieldShown("--", "", dim: true, note: "Pick a rider") }

@@ -341,6 +341,22 @@ struct RadarView: View {
                             .position(x: c.x + d.x * r, y: c.y + d.y * r)
                         }
                     }
+                    // Pins dropped this run (#216), like escorts: placed, not setting the rings.
+                    ForEach(now.pins) { p in
+                        if let m = p.meters, let b = p.bearing {
+                            let d = Radar.dot(meters: m, bearing: b, heading: now.heading, outer: outer)
+                            VStack(spacing: 0) {
+                                Text("📍").font(.system(size: big ? 18 : 12))
+                                if d.edge || p.id == now.pins.last?.id {
+                                    let (v, u) = Geo.distance(m)
+                                    Text(d.edge ? "\(v) \(u)" : "\(p.n)").font(.system(size: big ? 11 : 8))
+                                        .foregroundStyle(.secondary).fixedSize()
+                                }
+                            }
+                            .accessibilityLabel("Pin \(p.n), \(Geo.distance(m).0) \(Geo.distance(m).1)")
+                            .position(x: c.x + d.x * r, y: c.y + d.y * r)
+                        }
+                    }
                     ForEach(Array(riders.reversed())) { row in
                         if let m = row.meters, let b = row.bearing {
                             let d = Radar.dot(meters: m, bearing: b, heading: now.heading, outer: outer)

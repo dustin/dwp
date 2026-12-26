@@ -44,7 +44,9 @@ enum class Field(val label: String, val short: String) {
     @SerialName("land") LAND("Land", "LAND"),
     @SerialName("beach") BEACH("Beach", "BEACH"),
     /** Where the run is on the route it picked up (#163, RouteTracker): a band between its edges, the way back when near or off. */
-    @SerialName("route") ROUTE("Route", "ROUTE");
+    @SerialName("route") ROUTE("Route", "ROUTE"),
+    /** The last pin dropped this run (the stem button, #216), as A rider shows a rider: arrow, distance, how long ago. */
+    @SerialName("pin") PIN("Last pin", "PIN");
 
     val isSpeed: Boolean get() = this == SPEED || this == MAX_SPEED5 || this == BEST_SPEED || this == AVG_SPEED
     /** Takes a distance unit (pace is per one of it). */
@@ -211,6 +213,8 @@ data class RunNow(
     val route: RouteNow? = null,
     /** A trusted escort's hint showing (#164): in the Route field as an arrow. */
     val hint: HintNow? = null,
+    /** Pins dropped this run, placed on the track (DroppedPin.placed): the radar, and the last in Last pin (#216). */
+    val pins: List<DroppedPin> = emptyList(),
 ) {
     /** The run's average speed (m/s): distance over time, null before there's any of either. */
     val average: Double? get() = (now - started).takeIf { it >= 1 && meters > 0 }?.let { meters / it }
@@ -371,6 +375,20 @@ fun Slot.shown(n: RunNow): FieldShown {
                     FieldShown(v, u, warn = g.state != Guidance.State.ON,
                         arrow = if (g.state == Guidance.State.ON) null else r.turn(n.heading),
                         note = r.words, label = if (g.state == Guidance.State.OFF) "OFF ROUTE" else "ROUTE", band = g.pos)
+                }
+            }
+        }
+        Field.PIN -> {
+            val p = n.pins.lastOrNull()
+            val m = p?.meters
+            val at = n.lastFixAt
+            when {
+                p == null -> FieldShown("--", dim = true, note = "No pins yet")
+                m == null || at == null -> FieldShown("--", dim = true, note = "Pin ${p.n} · ${RunText.age(n.now - p.t)}")
+                else -> {
+                    val (v, u) = Geo.distance(m)
+                    FieldShown(v, u, dim = n.now - at > 30, arrow = if (m < 5) null else p.bearing?.let { Radar.turn(it, n.heading) },
+                        note = "Pin ${p.n} · ${RunText.age(n.now - p.t)}")
                 }
             }
         }

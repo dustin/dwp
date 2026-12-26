@@ -87,4 +87,26 @@ class RadarTest {
         assertTrue(liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h, emptyList(), ended = false)).contains("\"near\":null"))
         assertTrue(liveJson.encodeToString(LiveBody.serializer(), Live.body("K", h, emptyList(), ended = false, near = 990.0)).contains("\"near\":990.0"))
     }
+
+    // dwp #216: pressed pins sit at the nearest fix, numbered; escort messages and pins with no fix near
+    // them don't; the Last pin field points from the last fix to the last one.
+    @Test
+    fun droppedPins() {
+        val fixes = listOf(Fix(100.0, 20.90, -156.40), Fix(110.0, 20.91, -156.40), Fix(400.0, 20.92, -156.40))
+        val pins = listOf(Pin(104.0), Pin(106.0, "📤 Sent: OK"), Pin(108.0), Pin(250.0))
+        val placed = DroppedPin.placed(pins, fixes)
+        assertEquals(listOf(1, 2), placed.map { it.n })
+        assertEquals(listOf(20.90, 20.91), placed.map { it.lat })
+        assertEquals(180.0, placed[1].bearing!!, 0.1)
+        assertEquals(1112.0, placed[1].meters!!, 5.0)
+        assertEquals(emptyList<DroppedPin>(), DroppedPin.placed(pins, emptyList()))
+
+        val n = RunNow(now = 108.0 + 125, started = 100.0, lastFixAt = 230.0)
+        assertEquals("No pins yet", Slot(Field.PIN).shown(n).note)
+        val f = Slot(Field.PIN).shown(n.copy(pins = placed, heading = 90.0))
+        assertEquals("1.1", f.value)
+        assertEquals("km", f.unit)
+        assertEquals(90.0, f.arrow!!, 0.1)
+        assertEquals("Pin 2 · 2m", f.note)
+    }
 }

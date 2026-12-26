@@ -314,6 +314,7 @@ private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot,
         whereabouts = rec.lastFix?.let { OutNow.whereabouts(it.lat, it.lon) },
         route = rec.route,
         hint = Nearby.hint(now),
+        pins = rec.dropped,
     )
 }
 

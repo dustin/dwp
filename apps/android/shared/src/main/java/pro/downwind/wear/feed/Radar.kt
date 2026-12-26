@@ -58,3 +58,46 @@ object Radar {
     /** "250 m", "1 km" for a ring's label. */
     fun label(m: Double): String = if (m < 1000) "${m.toInt()} m" else "${(m / 1000).toInt()} km"
 }
+
+/**
+ * A pin dropped this run (the stem button) where the track was then, for the
+ * radar and the Last pin field (dwp #216). [n] counts pins from 1; [meters]
+ * and [bearing] are from the last fix.
+ */
+data class DroppedPin(
+    val n: Int,
+    val t: Double,
+    val lat: Double,
+    val lon: Double,
+    val meters: Double? = null,
+    val bearing: Double? = null,
+) {
+    companion object {
+        /** Pins over this far (seconds) from any fix aren't placed. */
+        const val WITHIN = 60.0
+
+        /**
+         * The pressed pins (not escort messages, which have names) at the fix
+         * nearest each in time, as the GPX places them. [fixes] in time order.
+         */
+        fun placed(pins: List<Pin>, fixes: List<Fix>): List<DroppedPin> {
+            val here = fixes.lastOrNull() ?: return emptyList()
+            val out = ArrayList<DroppedPin>()
+            for (p in pins) {
+                if (p.name != null) continue
+                var lo = 0
+                var hi = fixes.size
+                while (lo < hi) {
+                    val mid = (lo + hi) / 2
+                    if (fixes[mid].t < p.t) lo = mid + 1 else hi = mid
+                }
+                val f = listOf(lo - 1, lo).filter { it in fixes.indices }.map { fixes[it] }
+                    .minBy { kotlin.math.abs(it.t - p.t) }
+                if (kotlin.math.abs(f.t - p.t) > WITHIN) continue
+                out += DroppedPin(out.size + 1, p.t, f.lat, f.lon,
+                    Geo.meters(here.lat, here.lon, f.lat, f.lon), Geo.bearing(here.lat, here.lon, f.lat, f.lon))
+            }
+            return out
+        }
+    }
+}

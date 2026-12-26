@@ -102,4 +102,30 @@ final class RadarTests: XCTestCase {
             LiveBody(key: "k", session: "s", spot: nil, started: 0, points: [], ended: false, near: 990))) as! [String: Any]
         XCTAssertEqual(asks["near"] as? Double, 990)
     }
+
+    // dwp #216: pressed pins sit at the nearest fix, numbered; escort
+    // messages and pins with no fix near them don't; the Last pin field
+    // points from the last fix to the last one.
+    func testDroppedPins() {
+        let fixes = [Fix(t: 100, lat: 20.90, lon: -156.40), Fix(t: 110, lat: 20.91, lon: -156.40),
+                     Fix(t: 400, lat: 20.92, lon: -156.40)]
+        let pins = [Pin(t: 104), Pin(t: 106, name: "📤 Sent: OK"), Pin(t: 108), Pin(t: 250)]
+        let placed = DroppedPin.placed(pins, fixes: fixes)
+        XCTAssertEqual(placed.map(\.n), [1, 2])
+        XCTAssertEqual(placed.map(\.lat), [20.90, 20.91])
+        XCTAssertEqual(placed[1].bearing ?? -1, 180, accuracy: 0.1)
+        XCTAssertEqual(placed[1].meters ?? 0, 1112, accuracy: 5)
+        XCTAssertEqual(DroppedPin.placed(pins, fixes: []), [])
+
+        var n = RunNow(now: Date(timeIntervalSince1970: 108 + 125), started: Date(timeIntervalSince1970: 100),
+                       lastFixAt: Date(timeIntervalSince1970: 230))
+        XCTAssertEqual(Slot(.pin).shown(n).note, "No pins yet")
+        n.pins = placed
+        n.heading = 90
+        let f = Slot(.pin).shown(n)
+        XCTAssertEqual(f.value, "1.1")
+        XCTAssertEqual(f.unit, "km")
+        XCTAssertEqual(f.arrow ?? -1, 90, accuracy: 0.1)  // behind you is south: facing east, it's to the right
+        XCTAssertEqual(f.note, "Pin 2 · 2m")
+    }
 }

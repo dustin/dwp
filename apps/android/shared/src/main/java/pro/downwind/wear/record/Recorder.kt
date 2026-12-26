@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import pro.downwind.wear.feed.Beach
+import pro.downwind.wear.feed.DroppedPin
 import pro.downwind.wear.feed.BeachLand
 import pro.downwind.wear.feed.HintNow
 import pro.downwind.wear.feed.PlaceGuide
@@ -148,6 +149,8 @@ object Recorder {
         /** Pins dropped so far with the stem button (#193), and when the last was: the run screen says so for 3 s. */
         val pins: Int = 0,
         val lastPin: Double? = null,
+        /** Those pins where the track was then, from the last fix (#216): the radar and the Last pin field. */
+        val dropped: List<DroppedPin> = emptyList(),
     ) {
         val running: Boolean get() = phase == Phase.RUNNING || phase == Phase.SAVING
     }
@@ -595,7 +598,7 @@ object Recorder {
             val p = Pin(System.currentTimeMillis() / 1000.0)
             pins += p
             note { journal?.pin(p) }
-            state.update { it.copy(pins = it.pins + 1, lastPin = p.t) }
+            state.update { it.copy(pins = it.pins + 1, lastPin = p.t, dropped = DroppedPin.placed(pins, fixes)) }
             buzz(longArrayOf(0, 30))
             LiveSender.nudge()
         }
@@ -864,6 +867,7 @@ object Recorder {
                 max5 = stats.max5(t), best = stats.best, meters = stats.meters,
                 onFoilMeters = stats.foil.meters, paddleUps = stats.foil.paddleUps,
                 lastFix = last, firstFix = fixes.firstOrNull(), eta = Eta.of(fixes, header?.destination), problem = problem,
+                dropped = if (pins.isEmpty()) emptyList() else DroppedPin.placed(pins, fixes),
             )
         }
     }
