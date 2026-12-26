@@ -423,14 +423,21 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
           .style('padding', '8px 12px')
           .style('border-radius', '4px')
           .style('font-size', '12px')
+          .style('line-height', '1.4')
+          .style('max-width', '280px')
+          .style('white-space', 'normal')
           .style('pointer-events', 'none')
-          .style('z-index', '1000')
-          .text(d.text);
+          .style('z-index', '1000');
+        // The text, and any more (a pin's description) wrapped under it.
+        tooltip.append('div').style('font-weight', d.detail ? '600' : null).text(d.text);
+        if (d.detail) tooltip.append('div').style('margin-top', '4px').text(d.detail);
 
-        // Position tooltip
+        // Beside the icon, kept on screen: to its left when there's no room on the right.
         const rect = event.target.getBoundingClientRect();
+        const w = tooltip.node().offsetWidth;
+        const right = rect.left + 25 + w <= document.documentElement.clientWidth - 8;
         tooltip
-          .style('left', rect.left + window.pageXOffset + 25 + 'px')
+          .style('left', (right ? rect.left + 25 : Math.max(8, rect.left - 10 - w)) + window.pageXOffset + 'px')
           .style('top', rect.top + window.pageYOffset - 10 + 'px');
 
         // Highlight callout
