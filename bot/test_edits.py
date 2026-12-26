@@ -4,7 +4,9 @@ test_run_edits.py makes from db/schema.sql. Needs the duckdb CLI.
     cd bot && python3 -m unittest test_edits.py
 """
 
+import json
 import os
+from pathlib import Path
 import shutil
 import sys
 import unittest
@@ -126,7 +128,7 @@ class SettleTest(EditTest):
         pin = str((T0 + 100) * 1000)
         shown = lambda: self.query(  # noqa: E731
             f"select pin, epoch(ts) as t, note, moved, added from run_pins_shown where dwid = '{RUN}' order by ts")
-        was = {"t": T0 + 100, "lat": 20.91, "lon": -156.4, "note": None, "deleted": False}
+        was = {"t": T0 + 100, "lat": 20.91, "lon": -156.4, "note": None, "deleted": False, "icon": None}
         self.assertEqual(self.edit(f"pin:{pin}", {"note": None}, {"note": "Big set"}), {"state": "applied"})
         self.assertEqual(self.edit(f"pin:{pin}", {"note": None}, {"note": "Big set"}), {"state": "same"})
         # a note is as written: a change of case is a change
@@ -149,6 +151,20 @@ class SettleTest(EditTest):
                          {"state": "applied"})
         self.assertEqual(self.edit(f"pin:{new}", None, {"t": T0 + 200, "lat": 20.95, "lon": -156.45, "note": "Turtle"}),
                          {"state": "same"})
+        # an icon: one emoji; 📍 is none; text isn't one
+        self.assertEqual(self.edit(f"pin:{new}", {"icon": None}, {"icon": "🐢"}), {"state": "applied"})
+        self.assertEqual(self.edit(f"pin:{new}", {"icon": None}, {"icon": "🐢"}), {"state": "same"})
+        self.assertEqual(self.edit(f"pin:{new}", None, {"icon": "turtle"})["state"], "refused")
+        self.assertEqual(self.edit(f"pin:{pin}", {"icon": None}, {"icon": "📍"}), {"state": "same"})
+        self.assertEqual(self.query(f"select icon from run_pins_shown where pin = '{new.lower()}'"), [{"icon": "🐢"}])
+        # the shared cases' icons (testcases/pin-edits.json)
+        cases = json.load(open(Path(__file__).resolve().parents[1] / "testcases" / "pin-edits.json"))
+        self.assertEqual(cases["rule"]["icon_max_code_points"], edits.PIN_ICON_MAX)
+        for c in cases["icons"]:
+            if c.get("refused"):
+                self.assertRaises(edits.Refused, edits.pin_icon, c["icon"])
+            else:
+                self.assertEqual(edits.pin_icon(c["icon"]), c["ok"], c["icon"])
         # deleted: gone from the view, and back
         later = str((T0 + 250) * 1000)
         self.assertEqual(self.edit(f"pin:{later}", {"deleted": False}, {"deleted": True}), {"state": "applied"})

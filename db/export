@@ -350,11 +350,13 @@ def gpx_time(t):
 
 def wpt(pin):
     """A pin as shown (run_pins_shown, dwp #192) as a GPX waypoint of type
-    pin, as the watch writes them, with the rider's note as its desc."""
+    pin, as the watch writes them, with the rider's note as its desc and
+    its icon (an emoji) as its sym."""
     name = pin.get("name") or ("Added pin" if pin.get("added") else "Pin")
     desc = f"<desc>{escape(pin['note'])}</desc>" if pin.get("note") else ""
+    sym = f"<sym>{escape(pin['icon'])}</sym>" if pin.get("icon") else ""
     return (f"  <wpt lat={quoteattr(str(pin['lat']))} lon={quoteattr(str(pin['lon']))}>"
-            f"<time>{gpx_time(pin['t'])}</time><name>{escape(name)}</name>{desc}<type>pin</type></wpt>\n")
+            f"<time>{gpx_time(pin['t'])}</time><name>{escape(name)}</name>{desc}{sym}<type>pin</type></wpt>\n")
 
 
 def trkpt(t, lat, lon, hr):
@@ -373,8 +375,11 @@ def write_gpx(db, runs, zf):
     # from before pin_edits, has none).
     pins = {}
     if local(db, "select count(*) as n from duckdb_tables() where table_name = 'pins'")[0]["n"]:
-        for pin in local(db, "select dwid::varchar as dwid, epoch(ts) as t, lat, lon, \"name\", note, added "
-                             "from pins where lat is not null and lon is not null order by dwid, ts"):
+        # icon: none in a database from before pin icons
+        icon = "icon" if local(db, "select count(*) as n from duckdb_columns() "
+                                   "where table_name = 'pins' and column_name = 'icon'")[0]["n"] else "null as icon"
+        for pin in local(db, "select dwid::varchar as dwid, epoch(ts) as t, lat, lon, \"name\", note, added, "
+                             f"{icon} from pins where lat is not null and lon is not null order by dwid, ts"):
             pins.setdefault(pin["dwid"], []).append(pin)
     sql = ("select dwid::varchar, epoch(ts), lat, lon, hr from trackpoints"
            " where lat is not null and lon is not null and ts is not null order by dwid, ts")
@@ -590,7 +595,8 @@ the run it goes with (empty if none).</dd>
 <dt>pins</dt><dd>Moments marked as interesting during a run (the watch's Action button), as you
 want them shown: <code>pin</code> its id, <code>ts</code> when along the track it is (UTC), <code>lat</code>
 and <code>lon</code> where, the <code>name</code> the watch gave it, your <code>note</code>, and whether you
-<code>moved</code> it or <code>added</code> it afterwards. Deleted pins aren't here. They're also in each
+<code>moved</code> it or <code>added</code> it afterwards, and its <code>icon</code> if you gave it one
+(empty for 📍). Deleted pins aren't here. They're also in each
 run's GPX file as waypoints.</dd>
 <dt>pin_edits</dt><dd>Your changes to pins, one row per pin: <code>at</code> when a recorded pin was
 pressed (empty for one you added), <code>ts</code>, <code>lat</code> and <code>lon</code> where it is now

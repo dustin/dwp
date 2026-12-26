@@ -1,7 +1,9 @@
 {
- "about": "Pins on the phone's run page (#192). pins is run.json's pins. make: the edit each change sends (field, from, to; from null adds a pin): a note is trimmed (blank is none), a recorded pin's t snaps to the nearest track reading's time, an added pin goes where it's put and takes the time of the track reading nearest that place. shown: the pins with this device's unsettled pin edits (in the order made) on top: a note, a move (t, and lat/lon for an added pin), a delete hides it, an added pin appears; in time order. A recorded pin moved along the track takes the place of the reading nearest its new time, as track gives it ([t, lat, lon]).",
+ "about": "Pins on the phone's run page (#192). pins is run.json's pins. make: the edit each change sends (field, from, to; from null adds a pin): a note is trimmed (blank is none), a recorded pin's t snaps to the nearest track reading's time, an added pin goes where it's put and takes the time of the track reading nearest that place. An icon is one emoji, sent trimmed, 📍 (or blank) as none; icons lists what counts as one (ok: what's sent, refused: not one). shown: the pins with this device's unsettled pin edits (in the order made) on top: a note, a move (t, and lat/lon for an added pin), a delete hides it, an added pin appears; in time order. A recorded pin moved along the track takes the place of the reading nearest its new time, as track gives it ([t, lat, lon]). Each pin's icon is checked when expect gives one.",
  "rule": {
-  "note_max": 200
+  "note_max": 200,
+  "default_icon": "📍",
+  "icon_max_code_points": 8
  },
  "track": [
   [
@@ -48,7 +50,8 @@
    "moved": false,
    "added": false,
    "km": 3.4,
-   "speed": 22
+   "speed": 22,
+   "icon": "🐋"
   }
  ],
  "make": [
@@ -132,6 +135,38 @@
      "lat": 20.95,
      "lon": -156.45,
      "note": "Boat"
+    }
+   }
+  },
+  {
+   "name": "an icon",
+   "pin": "1010000",
+   "change": {
+    "icon": "🐢"
+   },
+   "edit": {
+    "field": "pin:1010000",
+    "from": {
+     "icon": null
+    },
+    "to": {
+     "icon": "🐢"
+    }
+   }
+  },
+  {
+   "name": "📍 is no icon",
+   "pin": "1030000",
+   "change": {
+    "icon": "📍"
+   },
+   "edit": {
+    "field": "pin:1030000",
+    "from": {
+     "icon": "🐋"
+    },
+    "to": {
+     "icon": null
     }
    }
   }
@@ -308,6 +343,83 @@
      "note": "Big set"
     }
    ]
+  },
+  {
+   "name": "an icon, and back to none",
+   "edits": [
+    {
+     "field": "pin:1010000",
+     "to": {
+      "icon": "🐢"
+     }
+    },
+    {
+     "field": "pin:1030000",
+     "to": {
+      "icon": null
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "1010000",
+     "tsi": 1010,
+     "lat": 20.91,
+     "lon": -156.41,
+     "note": null,
+     "icon": "🐢"
+    },
+    {
+     "id": "1030000",
+     "tsi": 1030,
+     "lat": 20.93,
+     "lon": -156.43,
+     "note": "Big set",
+     "icon": null
+    }
+   ]
+  }
+ ],
+ "icons": [
+  {
+   "icon": "🐢",
+   "ok": "🐢"
+  },
+  {
+   "icon": "  🐢 ",
+   "ok": "🐢"
+  },
+  {
+   "icon": "📍",
+   "ok": null
+  },
+  {
+   "icon": "",
+   "ok": null
+  },
+  {
+   "icon": "⚠️",
+   "ok": "⚠️"
+  },
+  {
+   "icon": "🇺🇸",
+   "ok": "🇺🇸"
+  },
+  {
+   "icon": "👨‍👩‍👧",
+   "ok": "👨‍👩‍👧"
+  },
+  {
+   "icon": "turtle",
+   "refused": true
+  },
+  {
+   "icon": "🐢 x",
+   "refused": true
+  },
+  {
+   "icon": "🐢🐢🐢🐢🐢🐢🐢🐢🐢",
+   "refused": true
   }
  ]
 }

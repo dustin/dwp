@@ -37,9 +37,14 @@ data class RunPin(
     val note: String? = null,
     val moved: Boolean = false,
     val added: Boolean = false,
+    /** One emoji, null for 📍. */
+    val icon: String? = null,
     val km: Double? = null,
     val speed: Double? = null,
-)
+) {
+    /** What it shows as on a map. */
+    val shownIcon: String get() = icon ?: PinEdits.DEFAULT_ICON
+}
 
 /** A reading of the run's track, for snapping pins to it. */
 data class PinPoint(val t: Double, val lat: Double, val lon: Double)
@@ -55,6 +60,26 @@ object PinEdits {
 
     private fun edit(run: String, id: String, from: Map<String, JsonElement>, to: Map<String, JsonElement>) =
         Edit(EditSubject.RUN, run, "pin:$id", JsonObject(from), JsonObject(to))
+
+    /** A pin with no icon of its own shows this. */
+    const val DEFAULT_ICON = "📍"
+    /** Quick picks for a pin's icon; any one emoji goes. */
+    val ICON_CHOICES = listOf("📍", "🐋", "🐢", "🐬", "🦈", "🪸", "🌊", "⚠️", "⭐", "🏄")
+    /** Code points in one icon at most (edits.PIN_ICON_MAX). */
+    const val ICON_MAX = 8
+
+    /** Whether this is one emoji as the bot takes it: at most ICON_MAX code points, none ASCII, no spaces; blank (none) counts. */
+    fun isIcon(s: String?): Boolean {
+        val v = s.orEmpty().trim()
+        return v.codePointCount(0, v.length) <= ICON_MAX && v.codePoints().noneMatch { it < 128 || Character.isWhitespace(it) }
+    }
+
+    /** An icon as it's sent: trimmed, 📍 or blank as none. */
+    fun cleanIcon(s: String?): String? = s.orEmpty().trim().takeUnless { it.isEmpty() || it == DEFAULT_ICON }
+
+    /** The pin's icon. */
+    fun icon(run: String, pin: RunPin, to: String?) =
+        edit(run, pin.id, mapOf("icon" to editName(pin.icon)), mapOf("icon" to editName(cleanIcon(to))))
 
     /** The pin's note. */
     fun note(run: String, pin: RunPin, to: String?) =
@@ -120,6 +145,7 @@ object PinEdits {
                 RunPin(id, t, lat, lon, added = true)
             } ?: continue
             if ("note" in to) pin = pin.copy(note = to["note"].s)
+            if ("icon" in to) pin = pin.copy(icon = to["icon"].s)
             to["t"].n?.let { t ->
                 val lat = to["lat"].n
                 val lon = to["lon"].n
@@ -147,6 +173,7 @@ object PinEdits {
         val parts = buildList {
             to["t"].n?.let { add("Move a pin to ${at(it)}") }
             if ("note" in to) add(to["note"].s?.let { "Pin note: $it" } ?: "Pin note removed")
+            if ("icon" in to) add("Pin icon ${to["icon"].s ?: DEFAULT_ICON}")
         }
         return if (parts.isEmpty()) "Pin" else parts.joinToString(", ")
     }

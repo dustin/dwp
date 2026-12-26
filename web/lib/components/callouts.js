@@ -104,7 +104,7 @@ export function findCallouts(runMeta, data, fastestSegments = [], {foiling = tru
   }
 
   // Pins the rider dropped during the run (the watch's Action button):
-  // runs.csv pins, JSON [{id, t, lat, lon, name, note, moved, added}] from
+  // runs.csv pins, JSON [{id, t, lat, lon, name, note, moved, added, icon}] from
   // run_pins_shown: the rider's note when they gave one (dwp #192).
   let pins = [];
   try { pins = runMeta?.pins ? JSON.parse(runMeta.pins) : []; } catch { pins = []; }
@@ -113,7 +113,7 @@ export function findCallouts(runMeta, data, fastestSegments = [], {foiling = tru
     callouts.push({
       lat: p.lat,
       lon: p.lon,
-      icon: '📍',
+      icon: p.icon || '📍',
       text: p.note ? `${p.note} (${fmt.time(new Date(p.t * 1000))})` : `Marked at ${fmt.time(new Date(p.t * 1000))}`,
     });
   }

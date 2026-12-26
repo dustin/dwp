@@ -7,6 +7,7 @@
 import * as d3 from 'npm:d3';
 import { html } from 'npm:htl';
 import * as fmt from './formatters.js';
+import { PIN_ICON, PIN_ICONS, pinIcon } from './pin-icon.js';
 import { mapboxgl, mapStyle, setAccessToken, pointBounds, whenStyleReady, START_COLOR, END_COLOR } from './gl-map.js';
 
 const KEPT_COLOR = '#4aa3ff';
@@ -494,16 +495,16 @@ const PIN_COLOR = '#e5484d';
 const PIN_NOTE_MAX = 200; // as the bot has it (edits.PIN_NOTE_MAX)
 const PIN_ID = /^(\d{1,16}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i; // edits.PIN_ID
 
-function pinMarker(selected) {
+function pinMarker(selected, icon) {
   return html`<div style="font-size: 26px; line-height: 1; cursor: grab; transform: translateY(-40%);
-    filter: ${selected ? 'drop-shadow(0 0 4px #ff0) drop-shadow(0 0 2px #ff0)' : 'drop-shadow(0 1px 2px #0008)'}">📍</div>`;
+    filter: ${selected ? 'drop-shadow(0 0 4px #ff0) drop-shadow(0 0 2px #ff0)' : 'drop-shadow(0 1px 2px #0008)'}">${icon || PIN_ICON}</div>`;
 }
 
 // meta: the run's runs.csv row (pins: JSON [{id, t, lat, lon, name, note,
-// moved, added}]); recorded: its data.csv points without synthesized ones;
+// moved, added, icon}]); recorded: its data.csv points without synthesized ones;
 // trim: run.json's, so a pin can go in a trimmed-off part too; pending: the
 // pins as last saved and not yet published ([{id, t, lat, lon, note,
-// added, deleted}]). A recorded pin moves along the track; an added one
+// icon, added, deleted}]). A recorded pin moves along the track; an added one
 // goes anywhere, its time that of the nearest point.
 // on.save(edits, pins): [{field, from, to}] for the pins changed, and every
 // pin as the panel has it now; on.cancel().
@@ -554,12 +555,14 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     for (const [id, p] of pins) {
       const w = was.get(id);
       if (!w) {
-        if (!p.deleted) out.push({ field: `pin:${id}`, from: null, to: { t: p.t, lat: p.lat, lon: p.lon, note: p.note || null } });
+        if (!p.deleted) out.push({ field: `pin:${id}`, from: null,
+          to: { t: p.t, lat: p.lat, lon: p.lon, note: p.note || null, ...(p.icon ? { icon: p.icon } : {}) } });
         continue;
       }
       const to = {};
       const from = {};
       if (!sameNote(p.note, w.note)) [to.note, from.note] = [p.note || null, w.note || null];
+      if (!sameNote(p.icon, w.icon)) [to.icon, from.icon] = [p.icon || null, w.icon || null];
       if (Math.abs(p.t - w.t) >= 0.5) [to.t, from.t] = [p.t, w.t];
       if (p.added && (p.lat !== w.lat || p.lon !== w.lon)) {
         Object.assign(to, { t: p.t, lat: p.lat, lon: p.lon });
@@ -570,14 +573,40 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     }
     return out;
   }
-  save.onclick = () => on.save(edits(), sorted().map(({ id, t, lat, lon, note, added, deleted }) =>
-    ({ id, t, lat, lon, note: note || null, added: !!added, deleted: !!deleted })));
+  save.onclick = () => on.save(edits(), sorted().map(({ id, t, lat, lon, note, icon, added, deleted }) =>
+    ({ id, t, lat, lon, note: note || null, icon: icon || null, added: !!added, deleted: !!deleted })));
+
+  // The icon button and its picker: the quick picks, or any emoji typed.
+  function iconButton(p) {
+    const b = html`<button class="dwp-edit-inline" title="Icon" style="font-size: 1.2em; padding: 0 4px"
+      disabled=${p.deleted}>${p.icon || PIN_ICON}</button>`;
+    b.onclick = e => {
+      e.stopPropagation();
+      select(p.id);
+      const any = html`<input type="text" placeholder="Any emoji" style="width: 6em" maxlength="16">`;
+      const pick = v => { const i = pinIcon(v); if (i === undefined) { any.style.outline = '2px solid #c33'; return; }
+        p.icon = i; menu.remove(); redraw(); };
+      any.onkeydown = ev => { if (ev.key === 'Enter') pick(any.value); };
+      const menu = html`<div class="dwp-pin-icons" style="position: absolute; z-index: 5; background: var(--theme-background, #fff);
+        border: 1px solid #8886; border-radius: 6px; padding: 4px; box-shadow: 0 2px 8px #0004; display: flex; flex-wrap: wrap; gap: 2px; max-width: 15em">
+        ${PIN_ICONS.map(i => html`<button class="dwp-edit-inline" style="font-size: 1.3em; padding: 0 3px"
+          onclick=${ev => { ev.stopPropagation(); pick(i); }}>${i}</button>`)}
+        ${any}<button class="dwp-edit-inline" onclick=${ev => { ev.stopPropagation(); pick(any.value); }}>OK</button></div>`;
+      menu.onclick = ev => ev.stopPropagation();
+      document.querySelectorAll('.dwp-pin-icons').forEach(m => m.remove());
+      b.parentElement.style.position = 'relative';
+      b.after(menu);
+      const away = ev => { if (!menu.contains(ev.target)) { menu.remove(); document.removeEventListener('click', away); } };
+      setTimeout(() => document.addEventListener('click', away));
+    };
+    return b;
+  }
 
   // --- The table ----------------------------------------------------------
   function drawTable() {
     const rows = sorted();
     table.replaceChildren(html`<tr class="muted" style="text-align: left">
-      <th>Pin</th><th>Time</th><th>km</th><th>Speed</th><th style="width: 45%">Note</th><th></th></tr>`,
+      <th>Pin</th><th></th><th>Time</th><th>km</th><th>Speed</th><th style="width: 45%">Note</th><th></th></tr>`,
     ...rows.map((p, n) => {
       const i = at(p.t);
       const note = html`<input type="text" maxlength=${PIN_NOTE_MAX} placeholder="What happened here?"
@@ -589,6 +618,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
       const gone = p.deleted ? 'text-decoration: line-through; opacity: 0.5' : '';
       return html`<tr style=${`cursor: pointer; ${p.id === selected ? 'background: #8882' : ''}`} onclick=${() => select(p.id)}>
         <td style=${gone}>${n + 1}</td>
+        <td>${iconButton(p)}</td>
         <td style=${gone}>${fmt.time(new Date(p.t * 1000))}${moved ? html` <span class="muted">${moved}</span>` : ''}</td>
         <td style=${gone}>${km[i].toFixed(1)}</td>
         <td style=${gone}>${all[i].speed != null ? fmt.speed(all[i].speed) : ''}</td>
@@ -650,7 +680,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
       if (p.deleted) continue;
       let m = markers.get(p.id);
       if (!m) {
-        m = new mapboxgl.Marker({ element: pinMarker(false), draggable: true, anchor: 'bottom' });
+        m = new mapboxgl.Marker({ element: pinMarker(false, p.icon), draggable: true, anchor: 'bottom' });
         m.on('dragstart', () => select(p.id, { map: false }));
         m.on('drag', () => {
           const ll = m.getLngLat();
@@ -666,7 +696,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
         markers.set(p.id, m);
       }
       m.setLngLat([p.lon, p.lat]);
-      m.getElement().replaceChildren(...pinMarker(p.id === selected).childNodes);
+      m.getElement().replaceChildren(...pinMarker(p.id === selected, p.icon).childNodes);
       m.getElement().style.filter = p.id === selected ? 'drop-shadow(0 0 4px #ff0) drop-shadow(0 0 2px #ff0)' : 'drop-shadow(0 1px 2px #0008)';
     }
   }

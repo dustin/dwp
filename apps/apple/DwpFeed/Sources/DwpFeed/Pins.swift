@@ -20,11 +20,13 @@ extension RunDetail {
         public var note: String?
         public var moved: Bool?
         public var added: Bool?
+        /// One emoji, nil for 📍.
+        public var icon: String?
         public var km: Double?
         public var speed: Double?
 
         public init(id: String, t: Double, lat: Double, lon: Double, name: String? = nil, note: String? = nil,
-                    moved: Bool? = nil, added: Bool? = nil, km: Double? = nil, speed: Double? = nil) {
+                    moved: Bool? = nil, added: Bool? = nil, icon: String? = nil, km: Double? = nil, speed: Double? = nil) {
             self.id = id
             self.t = t
             self.lat = lat
@@ -33,16 +35,19 @@ extension RunDetail {
             self.note = note
             self.moved = moved
             self.added = added
+            self.icon = icon
             self.km = km
             self.speed = speed
         }
 
         enum CodingKeys: String, CodingKey {
-            case id, lat, lon, name, note, moved, added, km, speed
+            case id, lat, lon, name, note, moved, added, icon, km, speed
             case t = "tsi"
         }
 
         public var isAdded: Bool { added ?? false }
+        /// What it shows as on a map.
+        public var shownIcon: String { icon ?? PinEdits.defaultIcon }
     }
 }
 
@@ -54,6 +59,31 @@ public enum PinEdits {
     public static func clean(_ note: String?) -> String? {
         let s = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty ? nil : String(s.prefix(noteMax))
+    }
+
+    /// A pin with no icon of its own shows this.
+    public static let defaultIcon = "📍"
+    /// Quick picks for a pin's icon; any one emoji goes.
+    public static let iconChoices = ["📍", "🐋", "🐢", "🐬", "🦈", "🪸", "🌊", "⚠️", "⭐", "🏄"]
+    /// Code points in one icon at most (edits.PIN_ICON_MAX).
+    public static let iconMax = 8
+
+    /// Whether this is one emoji as the bot takes it: at most iconMax code
+    /// points, none ASCII, no spaces; blank (none) counts.
+    public static func isIcon(_ s: String?) -> Bool {
+        let v = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return v.unicodeScalars.count <= iconMax && !v.unicodeScalars.contains { $0.isASCII || $0.properties.isWhitespace }
+    }
+
+    /// An icon as it's sent: trimmed, 📍 or blank as none.
+    public static func cleanIcon(_ s: String?) -> String? {
+        let v = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return v.isEmpty || v == defaultIcon ? nil : v
+    }
+
+    /// The pin's icon.
+    public static func icon(run: String, pin: RunDetail.Pin, to icon: String?) -> Edit {
+        edit(run, pin.id, from: ["icon": .name(pin.icon)], to: ["icon": .name(cleanIcon(icon))])
     }
 
     /// The pin's note.
@@ -133,6 +163,7 @@ public enum PinEdits {
             }
             guard var pin = p else { continue }
             if let n = to["note"] { pin.note = n.string }
+            if let i = to["icon"] { pin.icon = i.string }
             if let t = to["t"]?.number {
                 pin.t = t
                 if let lat = to["lat"]?.number, let lon = to["lon"]?.number {
@@ -172,6 +203,7 @@ public enum PinEdits {
         var parts: [String] = []
         if let t = to["t"]?.number { parts.append("Move a pin to \(clock(t))") }
         if let n = to["note"] { parts.append(n.string.map { "Pin note: \($0)" } ?? "Pin note removed") }
+        if let i = to["icon"] { parts.append("Pin icon \(i.string ?? defaultIcon)") }
         return parts.isEmpty ? "Pin" : parts.joined(separator: ", ")
     }
 }

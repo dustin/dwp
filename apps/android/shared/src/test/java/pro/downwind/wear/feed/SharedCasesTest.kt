@@ -495,6 +495,7 @@ class SharedCasesTest {
             val id = c["pin"]!!.jsonPrimitive.content
             val pin = pins.firstOrNull { it.id == id }
             val edit = when {
+                pin != null && "icon" in change -> PinEdits.icon(run, pin, change["icon"]!!.jsonPrimitive.contentOrNull)
                 pin != null && "note" in change -> PinEdits.note(run, pin, change["note"]!!.jsonPrimitive.contentOrNull)
                 pin != null && "t" in change -> PinEdits.move(run, pin, change["t"]!!.jsonPrimitive.double, track)
                 pin != null && "deleted" in change -> PinEdits.delete(run, pin, change["deleted"]!!.jsonPrimitive.boolean)
@@ -517,6 +518,19 @@ class SharedCasesTest {
                 assertEquals(name, w["lat"]!!.jsonPrimitive.double, g.lat, 1e-9)
                 assertEquals(name, w["lon"]!!.jsonPrimitive.double, g.lon, 1e-9)
                 assertEquals(name, w["note"]!!.jsonPrimitive.contentOrNull, g.note)
+                if ("icon" in w) assertEquals(name, w["icon"]!!.jsonPrimitive.contentOrNull, g.icon)
+            }
+        }
+        val rule = doc["rule"]!!.jsonObject
+        assertEquals(rule["default_icon"]!!.jsonPrimitive.content, PinEdits.DEFAULT_ICON)
+        assertEquals(rule["icon_max_code_points"]!!.jsonPrimitive.int, PinEdits.ICON_MAX)
+        for (c in doc["icons"]!!.jsonArray.map { it.jsonObject }) {
+            val s = c["icon"]!!.jsonPrimitive.content
+            if (c["refused"]?.jsonPrimitive?.boolean == true) {
+                assertTrue(s, !PinEdits.isIcon(s))
+            } else {
+                assertTrue(s, PinEdits.isIcon(s))
+                assertEquals(s, c["ok"]!!.jsonPrimitive.contentOrNull, PinEdits.cleanIcon(s))
             }
         }
     }

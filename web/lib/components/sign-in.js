@@ -277,12 +277,13 @@ function what(e) {
     case 'join': return 'Join the next part back on';
     case 'pin': {
       const to = e.to ?? {};
-      if (!e.from) return `Add a pin at ${clock(to.t)}${to.note ? `: ${to.note}` : ''}`;
+      if (!e.from) return `Add a ${to.icon ?? 'pin'} at ${clock(to.t)}${to.note ? `: ${to.note}` : ''}`;
       if (to.deleted === true) return 'Delete a pin';
       if (to.deleted === false) return 'Put a pin back';
       const parts = [];
       if ('t' in to) parts.push(`move a pin to ${clock(to.t)}`);
       if ('note' in to) parts.push(to.note ? `note "${to.note}"` : 'no note');
+      if ('icon' in to) parts.push(`icon ${to.icon || '📍'}`);
       return cap(parts.join(', ') || 'Pin');
     }
     case 'gear-item': {

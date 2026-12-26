@@ -10,7 +10,7 @@ export function runGpx(meta, points, pins = []) {
   const title = `${meta.start_beach ?? 'Unknown'} → ${meta.end_beach ?? 'Unknown'}`;
   const wpts = pins.filter(p => !p.deleted && Number.isFinite(p.lat) && Number.isFinite(p.lon)).map(p =>
     `  <wpt lat="${p.lat}" lon="${p.lon}"><time>${iso(p.t)}</time><name>${esc(p.name || (p.added ? 'Added pin' : 'Pin'))}</name>` +
-    `${p.note ? `<desc>${esc(p.note)}</desc>` : ''}<type>pin</type></wpt>\n`).join('');
+    `${p.note ? `<desc>${esc(p.note)}</desc>` : ''}${p.icon ? `<sym>${esc(p.icon)}</sym>` : ''}<type>pin</type></wpt>\n`).join('');
   const trkpts = points.filter(d => d.lat != null && d.lon != null && d.tsi != null).map(d =>
     `    <trkpt lat="${d.lat}" lon="${d.lon}"><time>${iso(d.tsi)}</time>` +
     `${d.hr ? `<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>${Math.round(d.hr)}</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>` : ''}</trkpt>\n`).join('');

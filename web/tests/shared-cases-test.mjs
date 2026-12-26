@@ -115,3 +115,13 @@ console.log(`ok: ${tide.heights.length} tide heights, ${tide.levels.length} leve
   }
   console.log(`ok: ${gear.cases.length} gear-stats cases`);
 }
+
+// pin-edits.json icons (pin-icon.js): what counts as one emoji.
+{
+  const { pinIcon } = await import('../lib/components/pin-icon.js');
+  const pins = JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../testcases/pin-edits.json'), 'utf8'));
+  for (const c of pins.icons) {
+    assert.strictEqual(pinIcon(c.icon), c.refused ? undefined : c.ok, `pin icon ${JSON.stringify(c.icon)}`);
+  }
+  console.log(`ok: ${pins.icons.length} pin icon cases`);
+}

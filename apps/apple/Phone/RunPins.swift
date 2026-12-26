@@ -41,7 +41,7 @@ struct PinsSection: View {
             ForEach(shown) { p in
                 Button { open = p } label: {
                     HStack(spacing: 8) {
-                        Text("📍 " + PinRow.when(p)).font(.subheadline.monospacedDigit())
+                        Text(p.shownIcon + " " + PinRow.when(p)).font(.subheadline.monospacedDigit())
                         Spacer()
                         Text(p.note ?? "Add a note").lineLimit(1).font(.subheadline)
                             .foregroundStyle(p.note == nil ? HierarchicalShapeStyle.tertiary : .secondary)
@@ -79,6 +79,9 @@ struct PinSheet: View {
     let pin: RunDetail.Pin
     let track: [TrackPoint]
     @State private var note = ""
+    /// The icon picked (nil: 📍), and the field for any other emoji.
+    @State private var icon: String?
+    @State private var otherIcon = ""
     /// Seconds from the pin's time, for a recorded pin's move along the track.
     @State private var shift = 0.0
     @State private var placing = false
@@ -105,7 +108,7 @@ struct PinSheet: View {
                         MapPolyline(coordinates: points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
                             .stroke(.blue, lineWidth: 3)
                         Annotation("", coordinate: here, anchor: .bottom) {
-                            Text("📍").font(.system(size: 30))
+                            Text(icon ?? PinEdits.defaultIcon).font(.system(size: 30))
                         }
                     }
                     .mapStyle(.hybrid)
@@ -118,6 +121,24 @@ struct PinSheet: View {
                         .lineLimit(2...5)
                         .onChange(of: note) { _, v in if v.count > PinEdits.noteMax { note = String(v.prefix(PinEdits.noteMax)) } }
                 } header: { Text("Note") }
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(PinEdits.iconChoices, id: \.self) { c in
+                                let on = (icon ?? PinEdits.defaultIcon) == c
+                                Button { icon = PinEdits.cleanIcon(c) } label: {
+                                    Text(c).font(.system(size: 28)).padding(4)
+                                        .background(on ? Color.accentColor.opacity(0.3) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                    TextField("Any emoji", text: $otherIcon)
+                        .onChange(of: otherIcon) { _, v in
+                            if !v.isEmpty, PinEdits.isIcon(v) { icon = PinEdits.cleanIcon(v) }
+                        }
+                } header: { Text("Icon") }
                 if pin.isAdded {
                     Section {
                         Button("Move on the map…") { placing = true }
@@ -156,7 +177,7 @@ struct PinSheet: View {
                     }
                 }
             }
-            .navigationTitle("📍 " + PinRow.when(pin))
+            .navigationTitle((icon ?? PinEdits.defaultIcon) + " " + PinRow.when(pin))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -165,6 +186,8 @@ struct PinSheet: View {
         }
         .onAppear {
             note = pin.note ?? ""
+            icon = pin.icon
+            if let i = pin.icon, !PinEdits.iconChoices.contains(i) { otherIcon = i }
             camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon),
                                        distance: distance))
         }
@@ -189,6 +212,9 @@ struct PinSheet: View {
         var edits: [Edit] = []
         if PinEdits.clean(note) != PinEdits.clean(pin.note) {
             edits.append(PinEdits.note(run: run.id, pin: pin, to: note))
+        }
+        if icon != pin.icon {
+            edits.append(PinEdits.icon(run: run.id, pin: pin, to: icon))
         }
         let points = pinTrack(track)
         if let p = placed {

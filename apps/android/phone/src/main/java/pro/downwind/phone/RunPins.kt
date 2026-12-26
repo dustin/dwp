@@ -2,6 +2,8 @@ package pro.downwind.phone
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -83,7 +85,7 @@ fun PinsSection(run: RunSummary, pins: List<RunPin>, track: List<TrackPoint>) {
     }
     shown.forEach { p ->
         Row(Modifier.fillMaxWidth().clickable { open = p }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("📍 " + pinWhen(p), fontSize = 14.sp)
+            Text(p.shownIcon + " " + pinWhen(p), fontSize = 14.sp)
             Spacer(Modifier.width(12.dp))
             Text(p.note ?: "Add a note", color = if (p.note == null) Secondary.copy(alpha = 0.6f) else Secondary, fontSize = 14.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -106,6 +108,9 @@ private const val REACH = 120.0
 private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, close: () -> Unit) {
     val recorded = remember(track) { track.filter { !it.synthetic } }
     var note by remember(pin.id) { mutableStateOf(pin.note ?: "") }
+    // The icon picked (null: 📍), and the field for any other emoji.
+    var icon by remember(pin.id) { mutableStateOf(pin.icon) }
+    var otherIcon by remember(pin.id) { mutableStateOf(pin.icon?.takeUnless { it in PinEdits.ICON_CHOICES } ?: "") }
     var shift by remember(pin.id) { mutableStateOf(0f) }
     var placing by remember(pin.id) { mutableStateOf(false) }
     var placed by remember(pin.id) { mutableStateOf<Pair<Double, Double>?>(null) }
@@ -115,10 +120,20 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
     val here = placed ?: at?.let { it.lat to it.lon } ?: (pin.lat to pin.lon)
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("📍 " + pinWhen(pin), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text((icon ?: PinEdits.DEFAULT_ICON) + " " + pinWhen(pin), fontSize = 18.sp, fontWeight = FontWeight.Bold)
             PinMap(recorded, here, Modifier.fillMaxWidth().height(200.dp))
             OutlinedTextField(note, { note = it.take(PinEdits.NOTE_MAX) }, label = { Text("Note") },
                 placeholder = { Text("What happened here?") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                PinEdits.ICON_CHOICES.forEach { c ->
+                    val on = (icon ?: PinEdits.DEFAULT_ICON) == c
+                    Text(c, fontSize = 26.sp, modifier = Modifier
+                        .background(if (on) Color(0x553B82F6) else Color.Transparent, RoundedCornerShape(8.dp))
+                        .clickable { icon = PinEdits.cleanIcon(c) }.padding(4.dp))
+                }
+            }
+            OutlinedTextField(otherIcon, { v -> otherIcon = v; if (v.isNotBlank() && PinEdits.isIcon(v)) icon = PinEdits.cleanIcon(v) },
+                label = { Text("Any emoji") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (pin.added) {
                 TextButton(onClick = { placing = true }) { Text(if (placed == null) "Move on the map…" else "Moved; saved with Save") }
             } else if (lo < hi) {
@@ -153,6 +168,7 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
                     val points = pinTrack(track)
                     val edits = buildList {
                         if (PinEdits.clean(note) != PinEdits.clean(pin.note)) add(PinEdits.note(run.id, pin, note))
+                        if (icon != pin.icon) add(PinEdits.icon(run.id, pin, icon))
                         val p = placed
                         if (p != null) add(PinEdits.place(run.id, pin, p.first, p.second, points))
                         else if (!pin.added && at != null && abs(at.t - pin.t) >= 0.5) add(PinEdits.move(run.id, pin, at.t, points))

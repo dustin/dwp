@@ -18,6 +18,8 @@ REQUIRED = [
     # e.g. ("migrate-courses.sql", "beach_lines", None),
     ("migrate-pin-edits.sql", "pin_edits", None),
     ("migrate-pin-edits.sql", "run_pins_shown", None),
+    ("migrate-pin-edits.sql", "pin_edits", "icon"),
+    ("migrate-pin-edits.sql", "run_pins_shown", "icon"),
 ]
 
 

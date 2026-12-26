@@ -49,11 +49,12 @@ class ExportTest(unittest.TestCase):
         import recorder
         run = {"ts": T, "start_beach": "Maliko", "end_beach": "Kahului", "name": None, "activity": "sup_foil"}
         pins = [{"t": T + 60, "lat": 20.91, "lon": -156.31, "name": "Marked 14:01:00", "note": "Big <set>", "added": False},
-                {"t": T + 90.5, "lat": 20.92, "lon": -156.32, "name": None, "note": None, "added": True}]
+                {"t": T + 90.5, "lat": 20.92, "lon": -156.32, "name": None, "note": None, "added": True, "icon": "🐢"}]
         doc = ex.gpx_start(run, pins) + ex.trkpt(T + 60, 20.91, -156.31, None) + ex.GPX_END
         ns = {"g": "http://www.topografix.com/GPX/1/1"}
         root = ET.fromstring(doc.encode())
         self.assertEqual([w.findtext("g:desc", None, ns) for w in root.findall("g:wpt", ns)], ["Big <set>", None])
+        self.assertEqual([w.findtext("g:sym", None, ns) for w in root.findall("g:wpt", ns)], [None, "🐢"])
         with tempfile.NamedTemporaryFile("w", suffix=".gpx", delete=False) as f:
             f.write(doc)
         try:
