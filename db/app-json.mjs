@@ -222,7 +222,8 @@ function pinsJson(meta, recorded) {
     const i = pts.length ? d3.leastIndex(pts, d => Math.abs(d.tsi - p.t)) : -1;
     const near = i >= 0 && Math.abs(pts[i].tsi - p.t) <= 30 ? pts[i] : null;
     return {
-      id: String(p.id), tsi: p.t, lat: p.lat, lon: p.lon, name: p.name ?? null, note: p.note ?? null,
+      // none in a runs.csv from before pins had ids: a recorded pin's time in ms
+      id: p.id != null ? String(p.id) : String(Math.round(p.t * 1000)), tsi: p.t, lat: p.lat, lon: p.lon, name: p.name ?? null, note: p.note ?? null,
       moved: !!p.moved, added: !!p.added,
       km: near?.distance != null ? round(near.distance / 1000, 2) : null,
       speed: near?.speed != null ? round(near.speed) : null,

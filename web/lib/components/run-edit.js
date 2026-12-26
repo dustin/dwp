@@ -492,6 +492,7 @@ export function splitPanel({ meta, recorded, prev, next, pending, on }) {
 
 const PIN_COLOR = '#e5484d';
 const PIN_NOTE_MAX = 200; // as the bot has it (edits.PIN_NOTE_MAX)
+const PIN_ID = /^(\d{1,16}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i; // edits.PIN_ID
 
 function pinMarker(selected) {
   return html`<div style="font-size: 26px; line-height: 1; cursor: grab; transform: translateY(-40%);
@@ -511,11 +512,15 @@ export function pinsPanel({ meta, recorded, trim, pending, on }) {
   if (all.length < 2) return html`<p class="muted">This run has no track for pins.</p>`;
   let published = [];
   try { published = meta?.pins ? JSON.parse(meta.pins) : []; } catch { published = []; }
-  const was = new Map(published.map(p => [String(p.id), { ...p, id: String(p.id), deleted: false }]));
-  for (const p of pending ?? []) if (!was.has(p.id)) was.set(p.id, null); // added, not published yet
+  // A runs.csv published before pins had ids (dwp #192) gives none: a
+  // recorded pin's id is its time in epoch milliseconds.
+  const idOf = p => (p.id != null ? String(p.id) : String(Math.round(p.t * 1000)));
+  const was = new Map(published.map(p => [idOf(p), { ...p, id: idOf(p), deleted: false }]));
+  const saved = (pending ?? []).filter(p => PIN_ID.test(p.id ?? ''));
+  for (const p of saved) if (!was.has(p.id)) was.set(p.id, null); // added, not published yet
   // The pins as this panel has them: published, then what was saved since.
   const pins = new Map([...was].filter(([, p]) => p).map(([id, p]) => [id, { ...p }]));
-  for (const p of pending ?? []) pins.set(p.id, { ...pins.get(p.id), ...p });
+  for (const p of saved) pins.set(p.id, { ...pins.get(p.id), ...p });
   let selected = null;
   let adding = false;
 
