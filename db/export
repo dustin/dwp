@@ -136,10 +136,15 @@ TABLES = [
     ("recorder", """
         select x.* from dwp.main.run_recorder x
         where x.dwid in (select id from dwp.main.dwlist where rider = {r}) order by x.dwid, x.ts"""),
-    # Pins they dropped on their runs (the watch's Action button).
+    # Pins on their runs as they want them shown (the watch's Action
+    # button, then their notes, moves, deletes and added pins: dwp #192),
+    # and those changes as they made them.
     ("pins", """
-        select x.* from dwp.main.run_pins x
+        select x.* from dwp.main.run_pins_shown x
         where x.dwid in (select id from dwp.main.dwlist where rider = {r}) order by x.dwid, x.ts"""),
+    ("pin_edits", """
+        select x.* from dwp.main.pin_edits x
+        where x.dwid in (select id from dwp.main.dwlist where rider = {r}) order by x.dwid, coalesce(x."at", x.ts)"""),
     # The timing lines of the beaches their runs start and end at (dwp
     # #138), without the shape (course-lines.geojson has it).
     ("course_lines", """
@@ -190,7 +195,8 @@ TABLES = [
 
 # The source table of each TABLES entry that a database may not have yet
 # (its migration not run): left out rather than failing the export.
-OPTIONAL = {"recorder": "run_recorder", "pins": "run_pins", "course_lines": "beach_lines",
+# (pins reads the view run_pins_shown, which comes with pin_edits.)
+OPTIONAL = {"recorder": "run_recorder", "pins": "pin_edits", "pin_edits": "pin_edits", "course_lines": "beach_lines",
             "app_uploads": "app_uploads", "room_imports": "matrix_imports", "edits": "app_edits",
             "live_sessions": "live_sessions", "live_points": "live_points", "live_messages": "live_messages",
             "live_hints": "live_hints", "live_hint_receipts": "live_hint_receipts",
@@ -324,21 +330,35 @@ GPX_HEAD = ('<?xml version="1.0" encoding="UTF-8"?>\n'
             ' xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1">\n')
 
 
-def gpx_start(run):
+def gpx_start(run, pins=()):
     title = f"{run['start_beach'] or 'Unknown'} → {run['end_beach'] or 'Unknown'}"
     if run.get("name"):
         title = f"{run['name']} ({title})"
     when = datetime.fromtimestamp(run["ts"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return (GPX_HEAD + f"  <metadata><name>{escape(title)}</name><time>{when}</time></metadata>\n"
+            + "".join(wpt(p) for p in pins) +
             f"  <trk><name>{escape(title)}</name><type>{escape(run.get('activity') or 'foil')}</type><trkseg>\n")
 
 
 GPX_END = "  </trkseg></trk>\n</gpx>\n"
 
 
-def trkpt(t, lat, lon, hr):
-    when = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + (
+def gpx_time(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + (
         f".{round(t % 1 * 1000):03d}Z" if t % 1 else "Z")
+
+
+def wpt(pin):
+    """A pin as shown (run_pins_shown, dwp #192) as a GPX waypoint of type
+    pin, as the watch writes them, with the rider's note as its desc."""
+    name = pin.get("name") or ("Added pin" if pin.get("added") else "Pin")
+    desc = f"<desc>{escape(pin['note'])}</desc>" if pin.get("note") else ""
+    return (f"  <wpt lat={quoteattr(str(pin['lat']))} lon={quoteattr(str(pin['lon']))}>"
+            f"<time>{gpx_time(pin['t'])}</time><name>{escape(name)}</name>{desc}<type>pin</type></wpt>\n")
+
+
+def trkpt(t, lat, lon, hr):
+    when = gpx_time(t)
     ext = (f"<extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>{hr}</gpxtpx:hr>"
            "</gpxtpx:TrackPointExtension></extensions>") if hr else ""
     return f"    <trkpt lat={quoteattr(str(lat))} lon={quoteattr(str(lon))}><time>{when}</time>{ext}</trkpt>\n"
@@ -349,6 +369,13 @@ def write_gpx(db, runs, zf):
     (a rider can have millions of points)."""
     names = gpx_names(runs)
     by_id = {r["id"]: r for r in runs}
+    # Their pins as shown go in as waypoints (an export without the table,
+    # from before pin_edits, has none).
+    pins = {}
+    if local(db, "select count(*) as n from duckdb_tables() where table_name = 'pins'")[0]["n"]:
+        for pin in local(db, "select dwid::varchar as dwid, epoch(ts) as t, lat, lon, \"name\", note, added "
+                             "from pins where lat is not null and lon is not null order by dwid, ts"):
+            pins.setdefault(pin["dwid"], []).append(pin)
     sql = ("select dwid::varchar, epoch(ts), lat, lon, hr from trackpoints"
            " where lat is not null and lon is not null and ts is not null order by dwid, ts")
     p = subprocess.Popen(["duckdb", "-readonly", "-init", os.devnull, "-csv", "-noheader", db, "-c", sql],
@@ -365,7 +392,7 @@ def write_gpx(db, runs, zf):
             if dwid in by_id:
                 out = zf.open(names[dwid], "w")
                 out = _text(out)
-                out.write(gpx_start(by_id[dwid]))
+                out.write(gpx_start(by_id[dwid], pins.get(dwid, ())))
                 written.add(dwid)
         if out:
             out.write(trkpt(float(t), lat, lon, hr))
@@ -560,9 +587,15 @@ the run it goes with (empty if none).</dd>
 <code>gap</code> is a stretch with no GPS from <code>ts</code> to <code>until_ts</code>, with
 <code>beats</code> heart rate readings in it; other kinds (restarts, GPS, battery, heat, ...) say in
 <code>detail</code> what happened.</dd>
-<dt>pins</dt><dd>Moments marked as interesting during a run (the watch's Action button): <code>ts</code>
-when it was pressed (UTC), <code>lat</code> and <code>lon</code> where the track was then, and the
-<code>name</code> the watch gave it.</dd>
+<dt>pins</dt><dd>Moments marked as interesting during a run (the watch's Action button), as you
+want them shown: <code>pin</code> its id, <code>ts</code> when along the track it is (UTC), <code>lat</code>
+and <code>lon</code> where, the <code>name</code> the watch gave it, your <code>note</code>, and whether you
+<code>moved</code> it or <code>added</code> it afterwards. Deleted pins aren't here. They're also in each
+run's GPX file as waypoints.</dd>
+<dt>pin_edits</dt><dd>Your changes to pins, one row per pin: <code>at</code> when a recorded pin was
+pressed (empty for one you added), <code>ts</code>, <code>lat</code> and <code>lon</code> where it is now
+(empty when not moved), your <code>note</code>, whether you <code>deleted</code> it, and when and from
+where you last changed it.</dd>
 <dt>course_lines</dt><dd>The start and finish lines the runs are timed on, by beach; their shapes are in
 <code>course-lines.geojson</code>.</dd>
 <dt>app_uploads, room_imports</dt><dd>The GPX files the apps uploaded and the files sent to the chat

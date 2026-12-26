@@ -118,6 +118,51 @@ class SettleTest(EditTest):
         self.assertEqual(self.edit("join", {"with": OTHER}, None), {"state": "same"})
         self.assertEqual(self.edit("split", None, {"at": T0 + 10, "run": OTHER})["state"], "refused")
 
+    def test_pins(self):
+        """dwp #192: a note, a move along the track, a delete, an added pin,
+        and all of them through a split, a join and the run's view."""
+        self.sql(f"insert into run_pins values ('{RUN}', to_timestamp({T0 + 100}), 20.91, -156.4, 'Marked'), "
+                 f"('{RUN}', to_timestamp({T0 + 250}), 20.91, -156.4, 'Marked');")
+        pin = str((T0 + 100) * 1000)
+        shown = lambda: self.query(  # noqa: E731
+            f"select pin, epoch(ts) as t, note, moved, added from run_pins_shown where dwid = '{RUN}' order by ts")
+        was = {"t": T0 + 100, "lat": 20.91, "lon": -156.4, "note": None, "deleted": False}
+        self.assertEqual(self.edit(f"pin:{pin}", {"note": None}, {"note": "Big set"}), {"state": "applied"})
+        self.assertEqual(self.edit(f"pin:{pin}", {"note": None}, {"note": "Big set"}), {"state": "same"})
+        # a note is as written: a change of case is a change
+        self.assertEqual(self.edit(f"pin:{pin}", {"note": "Big set"}, {"note": "big set"}), {"state": "applied"})
+        self.assertEqual(self.edit(f"pin:{pin}", {"note": None}, {"note": "other"}),
+                         {"state": "conflict", "current": {**was, "note": "big set"}})
+        # moved along the track: to the trackpoint nearest that time
+        self.assertEqual(self.edit(f"pin:{pin}", {"t": T0 + 100}, {"t": T0 + 121}), {"state": "applied"})
+        self.assertEqual(self.query(f"select epoch(ts) as t, lat from pin_edits where pin = '{pin}'"),
+                         [{"t": T0 + 121, "lat": 20.91}])
+        self.assertEqual(shown()[0], {"pin": pin, "t": T0 + 121, "note": "big set", "moved": True, "added": False})
+        self.assertEqual(self.edit(f"pin:{pin}", None, {"lat": 1, "lon": 2, "t": T0 + 10})["state"], "refused")
+        self.assertEqual(self.edit(f"pin:{pin}", None, {"t": T0 + 9999})["state"], "refused")
+        self.assertEqual(self.edit("pin:123", None, {"note": "x"})["state"], "refused")
+        self.assertEqual(self.edit(f"pin:{pin}", None, {"note": "x" * 201})["state"], "refused")
+        # an added pin: anywhere, made by its first edit (a device's UUID, any case)
+        new = "0000000A-0000-0000-0000-00000000000B"
+        self.assertEqual(self.edit(f"pin:{new}", None, {"note": "Turtle"})["state"], "refused")
+        self.assertEqual(self.edit(f"pin:{new}", None, {"t": T0 + 200, "lat": 20.95, "lon": -156.45, "note": "Turtle"}),
+                         {"state": "applied"})
+        self.assertEqual(self.edit(f"pin:{new}", None, {"t": T0 + 200, "lat": 20.95, "lon": -156.45, "note": "Turtle"}),
+                         {"state": "same"})
+        # deleted: gone from the view, and back
+        later = str((T0 + 250) * 1000)
+        self.assertEqual(self.edit(f"pin:{later}", {"deleted": False}, {"deleted": True}), {"state": "applied"})
+        self.assertEqual([p["pin"] for p in shown()], [pin, new.lower()])
+        self.assertEqual(self.edit(f"pin:{later}", {"deleted": True}, {"deleted": False}), {"state": "applied"})
+        self.assertEqual(len(shown()), 3)
+        # a split: pins and their edits follow their time
+        self.assertEqual(self.edit("split", None, {"at": T0 + 150, "run": OTHER}), {"state": "applied"})
+        where = lambda: {r["pin"]: r["dwid"] for r in self.query(  # noqa: E731
+            "select pin, dwid::varchar as dwid from run_pins_shown")}
+        self.assertEqual(where(), {pin: RUN, new.lower(): OTHER, later: OTHER})
+        self.assertEqual(self.edit("join", {"with": OTHER}, None), {"state": "applied"})
+        self.assertEqual(set(where().values()), {RUN})
+
     def test_gear_item(self):
         def item(frm, to):
             return edits.settle({"id": "e", "rider": "dustin", "run": None, "field": "gear-item:board", "from": frm, "to": to})

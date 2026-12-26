@@ -275,6 +275,16 @@ function what(e) {
     case 'glitch': return `${e.to ? 'Drop' : 'Put back'} the top speed reading at ${clock(+of)}`;
     case 'split': return e.to ? `Split at ${clock(e.to.at)}` : 'Split';
     case 'join': return 'Join the next part back on';
+    case 'pin': {
+      const to = e.to ?? {};
+      if (!e.from) return `Add a pin at ${clock(to.t)}${to.note ? `: ${to.note}` : ''}`;
+      if (to.deleted === true) return 'Delete a pin';
+      if (to.deleted === false) return 'Put a pin back';
+      const parts = [];
+      if ('t' in to) parts.push(`move a pin to ${clock(to.t)}`);
+      if ('note' in to) parts.push(to.note ? `note "${to.note}"` : 'no note');
+      return cap(parts.join(', ') || 'Pin');
+    }
     case 'gear-item': {
       const to = e.to ?? {};
       if (!e.from) return `New ${of}: ${to.name ?? ''}`;
@@ -383,6 +393,16 @@ export function editRun(run, what, fields, onRefused, was) {
   const ids = sendEdits(editsFor(run, what, fields, was), onRefused);
   const keep = p => !(p.run === run && p.what === what) && Date.now() - p.at < PENDING_FOR_MS;
   localStorage.setItem(EDITS, JSON.stringify([...readList(EDITS).filter(keep), { run, what, fields, at: Date.now(), ids }]));
+  return flushing ?? Promise.resolve();
+}
+
+// Save a run's pins (dwp #192): edits as pinsPanel makes them ([{field,
+// from, to}]); pins, the panel's pins as saved, show as on their way until
+// the next publish.
+export function editPins(run, edits, pins, onRefused) {
+  const ids = sendEdits(edits.map(e => ({ run, ...e })), onRefused);
+  const keep = p => !(p.run === run && p.what === 'pins') && Date.now() - p.at < PENDING_FOR_MS;
+  localStorage.setItem(EDITS, JSON.stringify([...readList(EDITS).filter(keep), { run, what: 'pins', fields: pins, at: Date.now(), ids }]));
   return flushing ?? Promise.resolve();
 }
 

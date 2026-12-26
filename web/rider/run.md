@@ -68,15 +68,15 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
 
 ```js
 // The Edit menu (dwp #112), for the run's rider signed in on this browser
-// (signin.md): equipment (#97), trim, top speed and split / join (#148). Its panels open below
+// (signin.md): equipment (#97), trim, top speed, split / join (#148) and pins (#192). Its panels open below
 // the header; a change is on its way until the next publish shows it.
 const editMenu = html`<details class="dwp-edit"><summary>Edit ▾</summary><div class="dwp-edit-items"></div></details>`;
 const editBox = display(html`<div></div>`);
 ```
 
 ```js
-import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, editHistory, sendAgain, flush} from "./components/sign-in.js";
-import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
+import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, editPins, editHistory, sendAgain, flush} from "./components/sign-in.js";
+import {trimPanel, topSpeedPanel, splitPanel, pinsPanel} from "./components/run-edit.js";
 {
   const key = await deviceKey();
   const kinds = (await fetchActivities()).find(a => a.slug === runMeta.activity)?.kinds ?? [];
@@ -172,6 +172,17 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
         },
         cancel: close,
       }})},
+    pins: {title: "Pins", make: async () => pinsPanel({
+      meta: runMeta, recorded: runCsv, trim: (await runJson)?.trim, pending: pendingEdits(runMeta.id).pins,
+      on: {
+        save: (edits, pins) => {
+          note = saved;
+          open = null;
+          editPins(runMeta.id, edits, pins, refused).then(draw);
+          draw();
+        },
+        cancel: close,
+      }})},
     history: {title: "History", make: async () => historyPanel()},
   };
 
@@ -200,6 +211,8 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
     draw();
   }}>${label}${hint ? html`<span>${hint}</span>` : ""}</a>`;
 
+  let pinCount = 0;
+  try { pinCount = runMeta.pins ? JSON.parse(runMeta.pins).length : 0; } catch { pinCount = 0; }
   let drawn = 0;
   async function draw() {
     const mine = key && canEdit(account, rider);
@@ -211,6 +224,7 @@ import {trimPanel, topSpeedPanel, splitPanel} from "./components/run-edit.js";
         item("Trim…", "trim", onItsWay("trim")),
         item("Top speed…", "speed", onItsWay("glitch") || (runMeta.max_speed_kmh ? fmt.speed(runMeta.max_speed_kmh) : "")),
         item("Split / join…", "split", onItsWay("split") || (prevRun || nextRun ? "can join" : "")),
+        item("Pins…", "pins", onItsWay("pins") || (pinCount ? `${pinCount}` : "")),
       ] : []),
       ...(editHistory(runMeta.id).length ? [item("History…", "history")] : []),
     ] : [html`<a href=${signInHref}>${key && account?.status === "pending" ? "Finish signing in" : "Sign in"} to edit</a>`]));

@@ -152,6 +152,11 @@ DELETE FROM synth_points WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM speed_exclusions WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM run_recorder WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM run_pins WHERE dwid IN (SELECT dwid FROM existing_run);
+-- Except the rider's pin edits (dwp #192): their notes, moves, deletes and
+-- added pins are carried to the new run below.
+CREATE TEMP TABLE kept_pin_edits AS
+SELECT * FROM pin_edits WHERE dwid IN (SELECT dwid FROM existing_run);
+DELETE FROM pin_edits WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM run_gear WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM dws WHERE dwid IN (SELECT dwid FROM existing_run);
 DELETE FROM dwlist WHERE id IN (SELECT dwid FROM existing_run);
@@ -214,6 +219,8 @@ INSERT INTO run_pins (dwid, ts, lat, lon, "name")
 SELECT (SELECT dwid FROM new_run), ts::TIMESTAMPTZ, lat, lon, "name"
 FROM pin_rows;
 DROP TABLE pin_rows;
+INSERT INTO pin_edits SELECT * REPLACE ((SELECT dwid FROM new_run) AS dwid) FROM kept_pin_edits;
+DROP TABLE kept_pin_edits;
 
 -- Stats from the trackpoints (run-stats.sql, which import_sql puts here).
 CREATE TEMP TABLE restat AS SELECT dwid FROM new_run;

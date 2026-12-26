@@ -406,6 +406,10 @@ def split_change(dwid, new, t):
         f"insert into run_gear select '{new}', gear_id from run_gear where dwid = '{dwid}'; "
         f"update dws set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
         f"update speed_exclusions set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
+        # Pins, their edits (dwp #192) and what the recorder saw follow their time.
+        f"update run_pins set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
+        f"update pin_edits set dwid = '{new}' where dwid = '{dwid}' and coalesce(\"at\", ts) >= to_timestamp({t}); "
+        f"update run_recorder set dwid = '{new}' where dwid = '{dwid}' and ts >= to_timestamp({t}); "
         f"insert into run_trims select '{new}', null, end_ts, reason, added_at from run_trims "
         f"where dwid = '{dwid}' and end_ts is not null; "
         f"update run_trims set end_ts = null where dwid = '{dwid}'; "
@@ -435,6 +439,9 @@ def unsplit_change(dwid, nxt, reason):
         "from joined where s is not null or e is not null; drop table joined; "
         f"update dws set dwid = '{dwid}' where dwid = '{nxt}'; "
         f"update speed_exclusions set dwid = '{dwid}' where dwid = '{nxt}'; "
+        f"update run_pins set dwid = '{dwid}' where dwid = '{nxt}'; "
+        f"update pin_edits set dwid = '{dwid}' where dwid = '{nxt}'; "
+        f"update run_recorder set dwid = '{dwid}' where dwid = '{nxt}'; "
         f"delete from run_gear where dwid = '{nxt}'; "
         f"delete from dwlist where id = '{nxt}'; ")
 
@@ -510,6 +517,7 @@ def delete_run(mx, room, event_id, dwid, rider, sender):
            f"delete from run_gear where dwid = '{dwid}'; "
            f"delete from run_recorder where dwid = '{dwid}'; "
            f"delete from run_pins where dwid = '{dwid}'; "
+           f"delete from pin_edits where dwid = '{dwid}'; "
            f"delete from dws where dwid = '{dwid}'; "
            f"delete from dwlist where id = '{dwid}'; commit;")
     ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)

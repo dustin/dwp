@@ -487,3 +487,247 @@ export function splitPanel({ meta, recorded, prev, next, pending, on }) {
   };
   return el;
 }
+
+// --- Pins (dwp #192) -------------------------------------------------------
+
+const PIN_COLOR = '#e5484d';
+const PIN_NOTE_MAX = 200; // as the bot has it (edits.PIN_NOTE_MAX)
+
+function pinMarker(selected) {
+  return html`<div style="font-size: 26px; line-height: 1; cursor: grab; transform: translateY(-40%);
+    filter: ${selected ? 'drop-shadow(0 0 4px #ff0) drop-shadow(0 0 2px #ff0)' : 'drop-shadow(0 1px 2px #0008)'}">📍</div>`;
+}
+
+// meta: the run's runs.csv row (pins: JSON [{id, t, lat, lon, name, note,
+// moved, added}]); recorded: its data.csv points without synthesized ones;
+// trim: run.json's, so a pin can go in a trimmed-off part too; pending: the
+// pins as last saved and not yet published ([{id, t, lat, lon, note,
+// added, deleted}]). A recorded pin moves along the track; an added one
+// goes anywhere, its time that of the nearest point.
+// on.save(edits, pins): [{field, from, to}] for the pins changed, and every
+// pin as the panel has it now; on.cancel().
+export function pinsPanel({ meta, recorded, trim, pending, on }) {
+  const { all } = wholeRecording(recorded, trim);
+  if (all.length < 2) return html`<p class="muted">This run has no track for pins.</p>`;
+  let published = [];
+  try { published = meta?.pins ? JSON.parse(meta.pins) : []; } catch { published = []; }
+  const was = new Map(published.map(p => [String(p.id), { ...p, id: String(p.id), deleted: false }]));
+  for (const p of pending ?? []) if (!was.has(p.id)) was.set(p.id, null); // added, not published yet
+  // The pins as this panel has them: published, then what was saved since.
+  const pins = new Map([...was].filter(([, p]) => p).map(([id, p]) => [id, { ...p }]));
+  for (const p of pending ?? []) pins.set(p.id, { ...pins.get(p.id), ...p });
+  let selected = null;
+  let adding = false;
+
+  // How far into the recording each point is, for the km column.
+  const km = [0];
+  for (let i = 1; i < all.length; i++) km.push(km[i - 1] + metres(all[i - 1], all[i]) / 1000);
+  const at = t => nearestTime(all, t);
+  const sorted = () => [...pins.values()].sort((a, b) => a.t - b.t);
+
+  const mapEl = html`<div style="height: 340px; border-radius: 6px; overflow: hidden"></div>`;
+  const H = 70;
+  const strip = d3.create('svg').attr('height', H).style('display', 'block').style('width', '100%')
+    .style('margin-top', '6px').style('touch-action', 'none');
+  const addButton = html`<button>Add pin</button>`;
+  const save = html`<button class="dwp-edit-primary">Save pins</button>`;
+  const hint = html`<p class="muted" style="font-size: 0.8rem; margin: 4px 0 0"></p>`;
+  const table = html`<table class="dwp-pins" style="width: 100%; font-size: 0.9rem; margin-top: 6px"></table>`;
+  const el = html`<div>
+    ${mapEl}${strip.node()}${hint}${table}
+    <div class="dwp-edit-buttons">${save}${addButton}
+      <button class="dwp-edit-quiet" onclick=${() => on.cancel()}>Cancel</button></div>
+  </div>`;
+
+  // --- What changed, as edits -------------------------------------------
+  const sameNote = (a, b) => (a || null) === (b || null);
+  function edits() {
+    const out = [];
+    for (const [id, p] of pins) {
+      const w = was.get(id);
+      if (!w) {
+        if (!p.deleted) out.push({ field: `pin:${id}`, from: null, to: { t: p.t, lat: p.lat, lon: p.lon, note: p.note || null } });
+        continue;
+      }
+      const to = {};
+      const from = {};
+      if (!sameNote(p.note, w.note)) [to.note, from.note] = [p.note || null, w.note || null];
+      if (Math.abs(p.t - w.t) >= 0.5) [to.t, from.t] = [p.t, w.t];
+      if (p.added && (p.lat !== w.lat || p.lon !== w.lon)) {
+        Object.assign(to, { t: p.t, lat: p.lat, lon: p.lon });
+        Object.assign(from, { t: w.t, lat: w.lat, lon: w.lon });
+      }
+      if (p.deleted !== w.deleted) [to.deleted, from.deleted] = [p.deleted, w.deleted];
+      if (Object.keys(to).length) out.push({ field: `pin:${id}`, from, to });
+    }
+    return out;
+  }
+  save.onclick = () => on.save(edits(), sorted().map(({ id, t, lat, lon, note, added, deleted }) =>
+    ({ id, t, lat, lon, note: note || null, added: !!added, deleted: !!deleted })));
+
+  // --- The table ----------------------------------------------------------
+  function drawTable() {
+    const rows = sorted();
+    table.replaceChildren(html`<tr class="muted" style="text-align: left">
+      <th>Pin</th><th>Time</th><th>km</th><th>Speed</th><th style="width: 45%">Note</th><th></th></tr>`,
+    ...rows.map((p, n) => {
+      const i = at(p.t);
+      const note = html`<input type="text" maxlength=${PIN_NOTE_MAX} placeholder="What happened here?"
+        style="width: 100%; box-sizing: border-box" disabled=${p.deleted}>`;
+      note.value = p.note ?? '';
+      note.oninput = () => { p.note = note.value; buttons(); };
+      note.onfocus = () => select(p.id);
+      const moved = p.added ? 'added' : Math.abs(p.t - (was.get(p.id)?.t ?? p.t)) >= 0.5 || p.moved ? 'moved' : '';
+      const gone = p.deleted ? 'text-decoration: line-through; opacity: 0.5' : '';
+      return html`<tr style=${`cursor: pointer; ${p.id === selected ? 'background: #8882' : ''}`} onclick=${() => select(p.id)}>
+        <td style=${gone}>${n + 1}</td>
+        <td style=${gone}>${fmt.time(new Date(p.t * 1000))}${moved ? html` <span class="muted">${moved}</span>` : ''}</td>
+        <td style=${gone}>${km[i].toFixed(1)}</td>
+        <td style=${gone}>${all[i].speed != null ? fmt.speed(all[i].speed) : ''}</td>
+        <td>${note}</td>
+        <td><button class="dwp-edit-inline" onclick=${e => { e.stopPropagation(); p.deleted = !p.deleted; redraw(); }}>
+          ${p.deleted ? 'Undo' : 'Delete'}</button></td></tr>`;
+    }));
+    if (!rows.length) table.replaceChildren(html`<tr><td class="muted">No pins on this run. Add one with Add pin.</td></tr>`);
+  }
+  function buttons() {
+    save.disabled = !edits().length;
+    addButton.textContent = adding ? 'Click the map…' : 'Add pin';
+    hint.textContent = adding ? 'Click where the pin goes; it can be anywhere.'
+      : 'Drag a 📍 to move it: a recorded pin along the track (or its mark on the speed strip), an added pin anywhere.';
+  }
+  addButton.onclick = () => { adding = !adding; mapEl.style.cursor = adding ? 'crosshair' : ''; buttons(); };
+
+  // --- The speed strip ------------------------------------------------------
+  let x = d3.scaleLinear().domain([all[0].tsi, all.at(-1).tsi]);
+  const y = d3.scaleLinear().domain([0, Math.max(10, d3.max(all, d => d.speed) ?? 10)]).range([H - 16, 4]).nice();
+  const path = strip.append('path').attr('fill', 'none').attr('stroke', KEPT_COLOR).attr('stroke-width', 1.5);
+  const axis = strip.append('g').attr('transform', `translate(0,${H - 14})`);
+  const marks = strip.append('g');
+  function drawStrip() {
+    const w = strip.node().getBoundingClientRect().width || 600;
+    x = x.range([6, w - 6]);
+    strip.attr('viewBox', `0 0 ${w} ${H}`);
+    path.attr('d', d3.line().x(d => x(d.tsi)).y(d => y(d.speed ?? 0))(all));
+    axis.call(d3.axisBottom(x).ticks(Math.max(2, Math.floor(w / 110)))
+      .tickFormat(t => fmt.clock(new Date(t * 1000))).tickSizeOuter(0))
+      .call(g => g.select('.domain').remove());
+    marks.selectAll('g').data(sorted().filter(p => !p.deleted), p => p.id).join(enter => {
+      const g = enter.append('g').style('cursor', 'ew-resize');
+      g.append('line').attr('y1', 2).attr('y2', H - 16).attr('stroke-width', 2);
+      g.append('rect').attr('x', -10).attr('width', 20).attr('height', H - 14).attr('fill', 'transparent');
+      g.call(d3.drag().on('drag', (event, p) => {
+        if (p.added) return; // an added pin goes by where it is, not when
+        moveAlong(p, all[at(x.invert(event.x))]);
+      }));
+      g.on('click', (_, p) => select(p.id));
+      return g;
+    }).attr('transform', p => `translate(${x(p.t)},0)`)
+      .select('line').attr('stroke', p => p.id === selected ? '#fa0' : PIN_COLOR)
+      .attr('stroke-dasharray', p => p.added ? '3 2' : null);
+  }
+
+  // --- The map ------------------------------------------------------------
+  let map = null;
+  const markers = new Map();
+  const nearestPoint = ({ lng, lat }) => {
+    const k = Math.cos((lat * Math.PI) / 180);
+    return d3.leastIndex(all, d => ((d.lon - lng) * k) ** 2 + (d.lat - lat) ** 2);
+  };
+  function drawMarkers() {
+    if (!map) return;
+    for (const [id, m] of markers) if (!pins.get(id) || pins.get(id).deleted) { m.remove(); markers.delete(id); }
+    for (const p of pins.values()) {
+      if (p.deleted) continue;
+      let m = markers.get(p.id);
+      if (!m) {
+        m = new mapboxgl.Marker({ element: pinMarker(false), draggable: true, anchor: 'bottom' });
+        m.on('dragstart', () => select(p.id, { map: false }));
+        m.on('drag', () => {
+          const ll = m.getLngLat();
+          const i = nearestPoint(ll);
+          if (p.added) Object.assign(p, { lat: ll.lat, lon: ll.lng, t: all[i].tsi });
+          else Object.assign(p, { t: all[i].tsi, lat: all[i].lat, lon: all[i].lon });
+          drawStrip();
+          buttons();
+        });
+        m.on('dragend', () => redraw());
+        m.getElement().addEventListener('click', e => { e.stopPropagation(); select(p.id); });
+        m.setLngLat([p.lon, p.lat]).addTo(map);
+        markers.set(p.id, m);
+      }
+      m.setLngLat([p.lon, p.lat]);
+      m.getElement().replaceChildren(...pinMarker(p.id === selected).childNodes);
+      m.getElement().style.filter = p.id === selected ? 'drop-shadow(0 0 4px #ff0) drop-shadow(0 0 2px #ff0)' : 'drop-shadow(0 1px 2px #0008)';
+    }
+  }
+  function startMap() {
+    setAccessToken();
+    map = new mapboxgl.Map({
+      container: mapEl,
+      style: mapStyle(),
+      bounds: pointBounds(all),
+      fitBoundsOptions: { padding: 30 },
+      attributionControl: false,
+      pitchWithRotate: false,
+      dragRotate: false,
+    });
+    map.addControl(new mapboxgl.AttributionControl({ compact: true }), 'bottom-left');
+    map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
+    whenStyleReady(map, () => {
+      map.addSource('pins-track', { type: 'geojson', tolerance: 0.2, data: {
+        type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: all.map(d => [d.lon, d.lat]) } } });
+      const layout = { 'line-cap': 'round', 'line-join': 'round' };
+      map.addLayer({ id: 'pins-casing', type: 'line', source: 'pins-track', layout, paint: { 'line-color': '#000', 'line-opacity': 0.35, 'line-width': 7 } });
+      map.addLayer({ id: 'pins-line', type: 'line', source: 'pins-track', layout, paint: { 'line-color': KEPT_COLOR, 'line-width': 4 } });
+    });
+    map.on('click', e => {
+      if (!adding) return;
+      const i = nearestPoint(e.lngLat);
+      const p = { id: crypto.randomUUID(), t: all[i].tsi, lat: e.lngLat.lat, lon: e.lngLat.lng, note: '', added: true, deleted: false };
+      pins.set(p.id, p);
+      adding = false;
+      mapEl.style.cursor = '';
+      select(p.id);
+      table.querySelector(`tr:nth-child(${sorted().indexOf(p) + 2}) input`)?.focus();
+    });
+    drawMarkers();
+  }
+
+  function moveAlong(p, d) {
+    Object.assign(p, { t: d.tsi, lat: d.lat, lon: d.lon });
+    markers.get(p.id)?.setLngLat([p.lon, p.lat]);
+    drawStrip();
+    buttons();
+  }
+  function select(id, { map: pan = true } = {}) {
+    if (selected === id) return;
+    selected = id;
+    const p = pins.get(id);
+    if (pan && p && map && !map.getBounds().contains([p.lon, p.lat])) map.panTo([p.lon, p.lat]);
+    redraw();
+  }
+  function redraw() {
+    const focused = document.activeElement;
+    const keep = table.contains(focused) ? [...table.querySelectorAll('input')].indexOf(focused) : -1;
+    drawTable();
+    if (keep >= 0) table.querySelectorAll('input')[keep]?.focus();
+    drawStrip();
+    drawMarkers();
+    buttons();
+  }
+
+  drawTable();
+  buttons();
+  requestAnimationFrame(() => {
+    drawStrip();
+    startMap();
+  });
+  const resize = new ResizeObserver(() => drawStrip());
+  resize.observe(strip.node());
+  el.dispose = () => {
+    resize.disconnect();
+    map?.remove();
+  };
+  return el;
+}

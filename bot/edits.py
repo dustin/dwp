@@ -16,6 +16,7 @@ published shortly after, once for a burst of edits.
 Only the Python standard library, like db/.
 """
 
+import re
 import threading
 import time
 
@@ -72,7 +73,7 @@ def run_of(rider, run, received=None):
 # "field:what" (gear:foil, glitch:<tsi>) or the name alone.
 FIELDS = {
     "activity": ("run", False), "downwind": ("run", False), "gear": ("run", True), "trim": ("run", False),
-    "glitch": ("run", True), "split": ("run", False), "join": ("run", False),
+    "glitch": ("run", True), "split": ("run", False), "join": ("run", False), "pin": ("run", True),
     "gear-item": ("gear", True),
     "name": ("rider", False),
 }
@@ -123,6 +124,8 @@ def settle(e):
             return compare_apply(e, glitch(dwid, seconds(of)), lambda to: set_glitch(dwid, rider, seconds(of), to))
         if name == "split":
             return split_edit(e, dwid)
+        if name == "pin":
+            return pin_edit(e, dwid, rider, of)
         return compare_apply(e, joined_with(dwid, rider), lambda to: join(dwid, rider, e.get("from"), to))
     except Refused as why:
         return {"state": "refused", "why": str(why)}
@@ -342,6 +345,124 @@ def join(dwid, rider, frm, to):
     if to is not None or not isinstance(frm, dict):
         raise Refused("a join is from {with} to null")
     change(unsplit_change(dwid, frm["with"], "app join by " + rider), [dwid])
+
+
+PIN_NOTE_MAX = 200  # characters in a pin's note
+PIN_ID = re.compile(r"[0-9]{1,16}|" + RUN_ID.pattern)  # a recorded pin's epoch ms, or an added pin's UUID
+
+
+def pin_now(dwid, pin):
+    """(recorded, row): run dwid's recorded pin pin ({at, lat, lon}, None
+    for an added pin or none), and its pin_edits row (None for none)."""
+    recorded = None
+    if pin.isdigit():
+        rows = run_edits.query(f"select epoch(ts) as at, lat, lon from run_pins "
+                               f"where dwid = '{dwid}' and epoch_ms(ts) = {int(pin)}")
+        if not rows:
+            raise Refused("the run has no such pin")
+        recorded = rows[0]
+    rows = run_edits.query(f"select epoch(ts) as t, lat, lon, note, coalesce(deleted, false) as deleted "
+                           f"from pin_edits where dwid = '{dwid}' and pin = {sql_str(pin)}")
+    return recorded, (rows[0] if rows else None)
+
+
+def pin_state(recorded, row):
+    """What a pin is now, as an edit says it: {t, lat, lon, note, deleted},
+    or None for an added pin not there yet."""
+    if recorded is None and row is None:
+        return None
+    row = row or {}
+    return {"t": row.get("t") if row.get("t") is not None else recorded["at"],
+            "lat": row.get("lat") if row.get("lat") is not None else recorded["lat"],
+            "lon": row.get("lon") if row.get("lon") is not None else recorded["lon"],
+            "note": row.get("note"), "deleted": bool(row.get("deleted"))}
+
+
+def pin_same(current, value, keys):
+    """Whether pin state current is value over keys: notes as written (case
+    and all, like a name), times within half a second, places within
+    about a meter."""
+    if current is None or value is None:
+        return current is value
+    for k in keys:
+        a, b = current.get(k), value.get(k)
+        if k == "note":
+            if (a or None) != (b or None):
+                return False
+        elif k in ("lat", "lon"):
+            if (a is None) != (b is None) or a is not None and abs(a - b) > 1e-5:
+                return False
+        elif not same(a, b):
+            return False
+    return True
+
+
+def pin_edit(e, dwid, rider, pin):
+    """A pin (dwp #192), of: a recorded pin's epoch ms or an added pin's
+    UUID. to has any of note (text, null for none), t (epoch seconds:
+    moves it along the track; with lat/lon too for an added pin, which
+    goes anywhere), deleted. An added pin is made by its first edit, with
+    t, lat and lon. from is the pin as the device saw it (null for a pin
+    it's adding); compared over to's keys."""
+    pin = pin.lower()  # a device's UUID may come in capitals
+    if not PIN_ID.fullmatch(pin):
+        raise Refused("a pin is its epoch milliseconds, or an added pin's id")
+    to = e.get("to")
+    if not isinstance(to, dict) or not to or not set(to) <= {"note", "t", "lat", "lon", "deleted"}:
+        raise Refused("a pin edit is {note, t, lat, lon, deleted}, any of them")
+    recorded, row = pin_now(dwid, pin)
+    current = pin_state(recorded, row)
+    to = dict(to)
+    if "note" in to:
+        if to["note"] is not None and not isinstance(to["note"], str):
+            raise Refused("a pin's note is text, or null for none")
+        to["note"] = (to["note"] or "").strip() or None
+        if to["note"] and len(to["note"]) > PIN_NOTE_MAX:
+            raise Refused(f"a pin's note is at most {PIN_NOTE_MAX} characters")
+    if "deleted" in to and not isinstance(to["deleted"], bool):
+        raise Refused("deleted is true or false")
+    for k in ("t", "lat", "lon"):
+        if k in to and (isinstance(to[k], bool) or not isinstance(to[k], (int, float))):
+            raise Refused(f"{k} is a number")
+    if recorded is not None and ("lat" in to or "lon" in to):
+        raise Refused("a recorded pin moves along the track: t, not lat/lon")
+    if ("lat" in to) != ("lon" in to) or ("lat" in to and "t" not in to):
+        raise Refused("an added pin's place is t, lat and lon together")
+    if "lat" in to and not (-90 <= to["lat"] <= 90 and -180 <= to["lon"] <= 180):
+        raise Refused("that isn't a place")
+    if current is None and "lat" not in to:
+        raise Refused("a new pin needs t, lat and lon")
+    if "t" in to:
+        span = raw_span(dwid)
+        if not span or not span[0] - 0.5 <= to["t"] <= span[1] + 0.5:
+            raise Refused("that time isn't in the run")
+    keys = list(to)
+    if current is not None and pin_same(current, to, keys):
+        return {"state": "same"}
+    if "from" in e:
+        frm = e.get("from")
+        if not (frm is None and current is None) and not (isinstance(frm, dict) and pin_same(current, frm, keys)):
+            return {"state": "conflict", "current": current}
+    new = dict(current or {"note": None, "deleted": False})
+    new.update(to)
+    lat, lon = new.get("lat"), new.get("lon")
+    if "t" in to and recorded is not None:  # snapped to the trackpoint nearest that time
+            near = run_edits.query(f"select lat, lon from dws where dwid = '{dwid}' and lat is not null "
+                                   f"and lon is not null order by abs(tsi - {float(to['t'])}) limit 1")
+            if not near:
+                raise Refused("the run has no track")
+            lat, lon = near[0]["lat"], near[0]["lon"]
+    moved = "t" in to or (row is not None and row.get("t") is not None)
+    num = lambda v: "null" if v is None else repr(float(v))  # noqa: E731
+    at = f"to_timestamp({recorded['at']})" if recorded is not None else "null"
+    ts = f"to_timestamp({float(new['t'])})" if moved else "null"
+    who = sql_str(f"app edit by {rider}")
+    change(f"delete from pin_edits where dwid = '{dwid}' and pin = {sql_str(pin)}; "
+           f"insert into pin_edits values ('{dwid}', {sql_str(pin)}, {at}, {ts}, "
+           f"{num(lat) if moved else 'null'}, {num(lon) if moved else 'null'}, "
+           f"{sql_str(new['note']) if new.get('note') else 'null'}, {'true' if new.get('deleted') else 'false'}, "
+           f"now(), {who}); ")
+    return {"state": "applied"}
 
 
 def ident(e):

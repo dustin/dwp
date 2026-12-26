@@ -43,6 +43,25 @@ class ExportTest(unittest.TestCase):
         # The run's activity, so re-importing reads it back (dwp #98).
         self.assertEqual(root.find(".//g:trk/g:type", ns).text, "sup_foil")
 
+    def test_pins_are_waypoints(self):
+        """Pins as shown go in as waypoints (dwp #192) that the importer reads back."""
+        import tempfile
+        import recorder
+        run = {"ts": T, "start_beach": "Maliko", "end_beach": "Kahului", "name": None, "activity": "sup_foil"}
+        pins = [{"t": T + 60, "lat": 20.91, "lon": -156.31, "name": "Marked 14:01:00", "note": "Big <set>", "added": False},
+                {"t": T + 90.5, "lat": 20.92, "lon": -156.32, "name": None, "note": None, "added": True}]
+        doc = ex.gpx_start(run, pins) + ex.trkpt(T + 60, 20.91, -156.31, None) + ex.GPX_END
+        ns = {"g": "http://www.topografix.com/GPX/1/1"}
+        root = ET.fromstring(doc.encode())
+        self.assertEqual([w.findtext("g:desc", None, ns) for w in root.findall("g:wpt", ns)], ["Big <set>", None])
+        with tempfile.NamedTemporaryFile("w", suffix=".gpx", delete=False) as f:
+            f.write(doc)
+        try:
+            self.assertEqual(recorder.pins(f.name), [("2025-11-03T00:01:00Z", 20.91, -156.31, "Marked 14:01:00"),
+                                                     ("2025-11-03T00:01:30.500Z", 20.92, -156.32, "Added pin")])
+        finally:
+            os.unlink(f.name)
+
     def test_optional_tables_left_out_when_missing(self):
         names = [n for n, _ in ex.tables_for({"dwlist", "run_recorder"})]
         self.assertIn("recorder", names)

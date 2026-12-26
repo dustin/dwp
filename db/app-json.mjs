@@ -31,13 +31,18 @@
 //    trim: {auto, start_tsi, end_tsi,
 //           head: {seconds, distance, points: [[tsi, lat, lon]]},
 //           tail: {...}} | null,
-//    dropped: [[tsi, speed]]}
+//    dropped: [[tsi, speed]],
+//    pins: [{id, tsi, lat, lon, name, note, moved, added, km, speed}]}
 // trim (dwp #142) is null for a run never trimmed. Its head and tail are
 // the recorded points it leaves off each end (not in data.csv), and how
 // long and far they go; an undone trim has neither end and nothing cut.
 // auto: trimmed on import (where it starts or ends on land), not by hand.
 // dropped (dwp #112): the readings left out of the top speed (!glitch),
 // in time order; [] when none.
+// pins (dwp #192): the run's pins as the rider wants them shown, in time
+// order, for the apps' Pins section and pin sheet: id is what a pin edit
+// names (pin:<id>), km how far into the run's kept track the reading
+// nearest it is, speed that reading's km/h (null outside the kept part).
 // Speeds are km/h, paces minutes per km, distances m, durations s, tsi
 // epoch seconds (data.csv's), HR bpm.
 //
@@ -203,7 +208,26 @@ function runJson(meta, rows, maxHr) {
     }),
     trim: trimJson(String(meta.id), recorded),
     dropped: dropped[String(meta.id)] ?? [],
+    pins: pinsJson(meta, recorded),
   };
+}
+
+// The run's pins (runs.csv pins, from run_pins_shown) with the km and
+// speed of the reading nearest each, when it's in the kept track.
+function pinsJson(meta, recorded) {
+  let pins = [];
+  try { pins = meta.pins ? JSON.parse(meta.pins) : []; } catch { pins = []; }
+  const pts = recorded.filter(d => d.tsi != null);
+  return pins.map(p => {
+    const i = pts.length ? d3.leastIndex(pts, d => Math.abs(d.tsi - p.t)) : -1;
+    const near = i >= 0 && Math.abs(pts[i].tsi - p.t) <= 30 ? pts[i] : null;
+    return {
+      id: String(p.id), tsi: p.t, lat: p.lat, lon: p.lon, name: p.name ?? null, note: p.note ?? null,
+      moved: !!p.moved, added: !!p.added,
+      km: near?.distance != null ? round(near.distance / 1000, 2) : null,
+      speed: near?.speed != null ? round(near.speed) : null,
+    };
+  });
 }
 
 // Runs, km, hours and Hawaii days of some downwinds.

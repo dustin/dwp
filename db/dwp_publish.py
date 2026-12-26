@@ -1099,7 +1099,7 @@ def gather(cutoff):
         # kind, through run_gear) count as a change.
         "runs": """select l.rider, l.id::varchar as id, l.date::varchar as date,
                           hash(l)::varchar || coalesce('/' || rg.gear, '')
-                            || coalesce('/' || m.seq, '') as h,
+                            || coalesce('/' || m.seq, '') || coalesce('/' || pe.h, '') as h,
                           b.region as region,
                           -- What experience (sec_before, the odometers)
                           -- a run.json's lifetime milestones need.
@@ -1112,6 +1112,9 @@ def gather(cutoff):
                               from run_gear rg join gear g on g.id = rg.gear_id
                               group by rg.dwid) rg
                         on rg.dwid = l.id
+                   -- The rider's pin edits (dwp #192) change runs.csv's pins.
+                   left join (select dwid, sum(hash(e))::varchar as h from pin_edits e group by dwid) pe
+                        on pe.dwid = l.id
                    where l.rider is not null""",
     }
     for t in TABLES:
@@ -1329,7 +1332,7 @@ ACTIVITIES_SELECT = """
 # v3: the trim and its trimmed-off points (#142).
 # v4: ups under 15 s folded into the downs around them.
 # v5: the readings dropped from the top speed (#112).
-APP_JSON = "v5"
+APP_JSON = "v6"
 # Besides those versions, the code itself is in the fingerprints (dwp #154):
 # app-json.mjs and every web component it loads, and export-lists.sql. A
 # change there remakes what it changes the next publish; bump a version only
