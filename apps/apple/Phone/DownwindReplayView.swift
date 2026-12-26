@@ -304,7 +304,7 @@ private struct FlowChips: View {
                     } label: {
                         HStack(spacing: 4) {
                             Circle().fill(color(r)).frame(width: 8, height: 8)
-                            Text("\(OtherRiders.shared.rider(r)?.name ?? r.capitalized) \(counts[r] ?? 0)").font(.caption)
+                            Text("\(OtherRiders.shared.rider(r)?.name ?? r) \(counts[r] ?? 0)").font(.caption)
                         }
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Capsule().fill(Color(.secondarySystemBackground).opacity(on ? 1 : 0.4)))

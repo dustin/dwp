@@ -172,7 +172,7 @@ import live_runs  # noqa: E402
 import phone_uploads  # noqa: E402
 import app_exports  # noqa: E402
 import edits  # noqa: E402
-from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, query, run, runs, sql_str, summary, tail  # noqa: E402
+from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, name_args, query, run, runs, sql_str, summary, tail  # noqa: E402
 from run_edits import GEAR, TRIM_AT, app_gear, app_gear_edit, app_glitch, app_split, app_trim, delete_run, gear_for, glitch, resolve_gear, set_activity, set_downwind, set_gear, split, trim, unsplit  # noqa: E402
 from diag import diag  # noqa: E402
 from importing import announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
@@ -237,6 +237,8 @@ HELP_RIDER = [
     ("!export", "a zip of all your data (database, a GPX per run, a summary) to download for 7 days"),
     ("!maxhr", "your max heart rate for the run pages' heart rate zones"),
     ("!maxhr 182", "set it (auto goes back to working it out from your runs)"),
+    ("!name", "your name, if you've set one (most places show your username)"),
+    ("!name Dustin Sallings", "set it, shown as written on the hub, compare and replays (none takes it away)"),
 ]
 HELP_ADMIN = [
     ("📎 a .gpx captioned walter 585", "import it as Walter's run (any rider, before the foil)"),
@@ -253,10 +255,12 @@ HELP_ADMIN = [
     ("!ask walter ...", "ask about (or change) another rider's runs"),
     ("!export walter", "a zip of another rider's data"),
     ("!maxhr walter 182", "set another rider's max heart rate"),
+    ("!name walter: Walter W", "set another rider's name (walter: none takes it away)"),
 ]
 # Commands only riders (riders.matrix) can run; anyone else gets a 🚫.
 USERS_EVERY = 300  # seconds between reads of riders.matrix
-RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!gear", "!gearfor", "!activity", "!downwind", "!glitch", "!diag", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr"}
+NAME_MAX = 60  # characters in a !name
+RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!gear", "!gearfor", "!activity", "!downwind", "!glitch", "!diag", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr", "!name"}
 # The apps' people (bot/app_people.py), room admins only. Full names only,
 # not in COMMANDS, so short forms like !l (last) and !p (publish) still work.
 PEOPLE_COMMANDS = {"!people", *app_people.ACTIONS, *app_people.LIVE_COMMANDS}
@@ -297,7 +301,7 @@ HELP_ROOMS = [
 ]
 # Any unambiguous start of a command works, since long commands are a pain
 # to type on a phone: "!c chart" is "!conditions chart", "!l" is "!last".
-COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "gear", "gearfor", "activity", "downwind", "glitch", "diag", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export", "maxhr"]
+COMMANDS = ["conditions", "forecast", "alerts", "help", "last", "foil", "board", "gear", "gearfor", "activity", "downwind", "glitch", "diag", "trim", "split", "unsplit", "delete", "sync", "ask", "publish", "room", "rooms", "retry", "import", "export", "maxhr", "name"]
 ROOM_SETTINGS = {"alerts": "run alerts", "sources": "data source alerts",
                  "runs": "new runs from scheduled syncs", "pinned": "pinned conditions",
                  "live": "riders starting and ending a run with live tracking, and going off course"}
@@ -1888,6 +1892,22 @@ class Bot:
                 self.mx.notice(room, "You can only change your own.", reply_to=eid)
             else:
                 self.max_hr(room, eid, whose, value, whose == rider)
+        elif text.split()[:1] == ["!name"]:
+            other, value = name_args(text[len("!name"):])
+            if other is not None and other not in self.riders():
+                self.mx.notice(room, f"{other} isn't a rider.", reply_to=eid)
+                return
+            whose = other or rider
+            clearing = value.lower() == "none"
+            if whose != rider and not self.room_admin(room, sender):
+                self.mx.notice(room, "You can only change your own.", reply_to=eid)
+            elif "\n" in value or len(value) > NAME_MAX:
+                self.mx.notice(room, f"!name takes a name on one line, up to {NAME_MAX} characters, "
+                                     "like !name Dustin Sallings (none goes back to your username)",
+                               reply_to=eid)
+            else:
+                # None says show it; "" clears it back to the username.
+                self.set_name(room, eid, whose, "" if clearing else (value or None))
         elif text.startswith("!publish"):
             words = text.split()[1:]
             if not self.room_admin(room, sender):
@@ -2152,12 +2172,39 @@ class Bot:
                 return
         rows = query(f"select max_hr from riders where rider = {sql_str(whose)}")
         got = rows[0]["max_hr"] if rows else None
-        name = "Your" if own else f"{whose.capitalize()}'s"
+        name = "Your" if own else f"{whose}'s"
         if got is None:
             msg = f"{name} max heart rate is worked out from runs (the highest of the past year). !maxhr 182 sets one."
         else:
             msg = f"{name} max heart rate is {got} bpm. !maxhr auto works it out from runs instead."
         self.mx.notice(room, ("✅ " if value is not None else "") + msg, reply_to=eid)
+
+    def set_name(self, room, eid, whose, value):
+        """!name: say what a rider's name is, or set it (riders.name, dwp
+        #213). It's shown as written where the site and apps show a name (the
+        hub, compare, replays); everywhere else shows the username as it is.
+        `value` None says show it; "" clears it back to the username."""
+        if value is not None:
+            sql = f"update riders set name = {'null' if not value else sql_str(value)} where rider = {sql_str(whose)}"
+            ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", "use dwp; " + sql], cwd=DWP_DB_DIR)
+            if ok:
+                try:
+                    dwp_publish.run()
+                except dwp_publish.PublishError as e:
+                    ok, out = False, str(e)
+            if not ok:
+                self.mx.notice(room, f"❌ couldn't change the name:\n{tail(out)}", reply_to=eid)
+                return
+        if value:
+            self.mx.notice(room, f"✅ {whose}'s name is now {value}.", reply_to=eid)
+            return
+        if value == "":
+            self.mx.notice(room, f"✅ {whose} has no name now: their username is shown.", reply_to=eid)
+            return
+        rows = query(f"select name from riders where rider = {sql_str(whose)}")
+        got = rows[0]["name"] if rows else None
+        how = f"{whose}'s name is {got}." if got else f"{whose} has no name, so their username is shown."
+        self.mx.notice(room, f"{how} !name Dustin Sallings sets yours; !name none takes it away.", reply_to=eid)
 
     def export_job(self, room, eid, rider):
         """!export: db/export the rider's zip, put it on copyparty, link it."""
@@ -2170,10 +2217,10 @@ class Bot:
             self.mx.notice(room, f"❌ export failed: {e}", reply_to=eid)
             return
         link, made = r["url"], r["made"]
-        self.mx.notice(room, f"📦 {rider.capitalize()}'s data: {link}\n{made}, ready in "
+        self.mx.notice(room, f"📦 {rider}'s data: {link}\n{made}, ready in "
                              f"{time.time() - t0:.0f} s. The link works for 7 days.",
                        reply_to=eid,
-                       html=f'📦 <a href="{escape(link)}">{escape(rider.capitalize())}\'s data</a><br>'
+                       html=f'📦 <a href="{escape(link)}">{escape(rider)}\'s data</a><br>'
                             f"{escape(made)}. The link works for 7 days.")
 
     def url_job(self, room, eid, url, foil, rider):

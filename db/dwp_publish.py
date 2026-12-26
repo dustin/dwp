@@ -944,9 +944,10 @@ HUB_JSON = "runs/hub.json"
 def hub_riders(riders_rows, runs):
     """[(rider, name)] on the hub front page: riders who take part (hub not
     false) with a downwind, in riders order, as the page's ridersWith('hub')
-    picks them."""
+    picks them. A rider with no name is shown by their username as it is (dwp
+    #213): nothing here changes its case."""
     downwinds = {r["rider"] for r in runs if r["downwind"] is not False}
-    return [(r["rider"], r.get("name") or r["rider"][:1].upper() + r["rider"][1:]) for r in riders_rows
+    return [(r["rider"], r.get("name") or r["rider"]) for r in riders_rows
             if r.get("hub") is not False and r["rider"] in downwinds and RIDER.fullmatch(r["rider"])]
 
 

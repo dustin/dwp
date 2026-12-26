@@ -285,7 +285,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     PhoneRunView(rec, ui.feeds) { outNow = Screen.Live }
                 } else {
                     BackHandler { outNow = if (o is Screen.Rider) Screen.Live else null }
-                    Framed(if (o is Screen.Rider) o.rider.replaceFirstChar { it.uppercase() } else "Out now", { outNow = if (o is Screen.Rider) Screen.Live else null }) {
+                    Framed(if (o is Screen.Rider) o.rider else "Out now", { outNow = if (o is Screen.Rider) Screen.Live else null }) {
                         if (o is Screen.Rider) RiderScreen(o.rider, o.session) else LiveMapScreen { r, s -> outNow = Screen.Rider(r, s) }
                     }
                 }
@@ -327,11 +327,11 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     is Screen.LiveOn -> Framed("Live", back) {
                         LiveMapScreen(focus = top.rider, openRun = { stack.add(Screen.LiveRun(it)) }) { r, s -> stack.add(Screen.Rider(r, s)) }
                     }
-                    is Screen.LiveRun -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) {
+                    is Screen.LiveRun -> Framed(top.rider, back) {
                         LiveRunScreen(top.rider) { stack.add(Screen.LiveRunMap(top.rider)) }
                     }
                     is Screen.LiveRunMap -> LiveRunMapScreen(top.rider, back)
-                    is Screen.Rider -> Framed(top.rider.replaceFirstChar { it.uppercase() }, back) { RiderScreen(top.rider, top.session) }
+                    is Screen.Rider -> Framed(top.rider, back) { RiderScreen(top.rider, top.session) }
                     is Screen.Run -> Framed("Run", back) {
                         RunPageScreen(top.id, { stack.add(Screen.RunMap(top.id)) },
                             openCompare = { r, t -> stack.add(Screen.Compare(r, t)) }, pickCompare = { stack.add(Screen.ComparePick(top.id)) })

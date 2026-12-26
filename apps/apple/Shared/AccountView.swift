@@ -20,15 +20,15 @@ struct AccountView: View {
         let account = runs.log.shownAccount
         VStack(alignment: .leading, spacing: 6) {
             if let account, account.status == "linked", let rider = account.name, !changing {
-                Text("You're \(rider.capitalized)").font(.headline)
-                Button("Not \(rider.capitalized)?") { confirming = true }
+                Text("You're \(rider)").font(.headline)
+                Button("Not \(rider)?") { confirming = true }
                     .font(.footnote)
                     .buttonStyle(.borderless)
                     .confirmationDialog("Ask for a different name?", isPresented: $confirming, titleVisibility: .visible) {
                         Button("Ask for a different name") { name = ""; changing = true }
                         Button("Cancel", role: .cancel) {}
                     } message: {
-                        Text("You stay \(rider.capitalized) until a different name is approved.")
+                        Text("You stay \(rider) until a different name is approved.")
                     }
             } else {
                 Text("Your name").font(.headline)

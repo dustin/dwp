@@ -61,14 +61,14 @@ fun LiveAlertsCard(openCrews: () -> Unit) {
     ) {
         Text("When they're nearly there", fontSize = 15.sp, modifier = Modifier.weight(1f))
         Text(
-            if (asked.isEmpty()) "Nobody" else asked.joinToString(", ") { a -> a.rider.replaceFirstChar { it.uppercase() } },
+            if (asked.isEmpty()) "Nobody" else asked.joinToString(", ") { a -> a.rider },
             fontSize = 15.sp, color = MaterialTheme.colorScheme.primary,
         )
     }
     if (nearly) {
         choices.forEach { r ->
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(r.replaceFirstChar { it.uppercase() }, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(r, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 asked.firstOrNull { it.rider == r }?.let {
                     Text(it.label, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(end = 8.dp))
                 }
@@ -180,7 +180,7 @@ fun CrewNotifications(id: String) {
         Text("That crew is gone.", fontSize = 15.sp, color = Secondary, modifier = Modifier.padding(16.dp))
         return
     }
-    val riders = crew.riders.joinToString(", ") { r -> r.replaceFirstChar { c -> c.uppercase() } }
+    val riders = crew.riders.joinToString(", ")
     // Read from and written to the one place, so a toggle doesn't snap back
     // while a real crew's request is in flight. Collecting crews and prefs
     // above is what recomposes this when either changes.

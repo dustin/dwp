@@ -78,7 +78,7 @@ fun EscortBar(trails: List<LiveTrails.Trail>) {
             Column(Modifier.weight(1f)) {
                 Text("Sharing as ${info.label ?: "an escort"}", fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val with = if (info.riders.isEmpty()) null else "with " + info.riders.joinToString(", ") { r -> r.replaceFirstChar { it.uppercase() } }
+                val with = if (info.riders.isEmpty()) null else "with " + info.riders.joinToString(", ")
                 val status = e.problem ?: e.failing?.let { "Not getting through ($it), retrying" }
                     ?: listOfNotNull(with, e.sentAt?.let { "sent ${OutText.age(System.currentTimeMillis() / 1000.0 - it)} ago" } ?: "starting…").joinToString(" · ")
                 Text(status, fontSize = 12.sp, color = if (e.failing != null) OldColor else Secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -118,7 +118,7 @@ fun SendBanner(mine: pro.downwind.wear.feed.Escort?, now: Double) {
     ) {
         Text(h.symbol, fontSize = 20.sp)
         Column(Modifier.weight(1f)) {
-            val to = h.to?.joinToString(", ") { r -> r.replaceFirstChar { it.uppercase() } } ?: "everyone"
+            val to = h.to?.joinToString(", ") ?: "everyone"
             Text("${h.title} → $to", fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ReceiptLine(h, rs, through)
         }
@@ -159,7 +159,7 @@ fun RiderStrip(with: List<LiveTrails.Trail>, here: OutRider.Pt?, now: Double) {
                     .then(if (t.offCourse) Modifier.border(2.dp, Color(0xFFFF9F0A), RoundedCornerShape(9.dp)) else Modifier)
                     .padding(horizontal = 8.dp, vertical = 5.dp),
             ) {
-                Text(t.rider.replaceFirstChar { it.uppercase() }, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(t.rider, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text(line, fontSize = 11.sp, color = if (t.offCourse) Color(0xFFFF9F0A) else Secondary, maxLines = 1)
             }
         }
@@ -172,12 +172,12 @@ private fun ToMenu(riders: List<String>, e: Escort.State) {
     var picking by remember { mutableStateOf(false) }
     val all = if (riders.size > 1) "everyone (${riders.size})" else "everyone"
     Box {
-        Text("To ${e.hintTo?.replaceFirstChar { it.uppercase() } ?: all} ▾", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+        Text("To ${e.hintTo ?: all} ▾", fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
             color = Color(0xFF0A84FF), modifier = Modifier.clickable { picking = true }.padding(vertical = 4.dp))
         DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
             DropdownMenuItem(text = { Text(all.replaceFirstChar { it.uppercase() }) }, onClick = { Escort.hintTo(null); picking = false })
             riders.forEach { r ->
-                DropdownMenuItem(text = { Text(r.replaceFirstChar { it.uppercase() }) }, onClick = { Escort.hintTo(r); picking = false })
+                DropdownMenuItem(text = { Text(r) }, onClick = { Escort.hintTo(r); picking = false })
             }
         }
     }
@@ -230,7 +230,7 @@ private fun ReceiptLine(h: EscortHint, receipts: List<HintReceipt>, through: Boo
     val text = buildAnnotatedString {
         receipts.forEachIndexed { i, r ->
             if (i > 0) append(" · ")
-            val name = r.rider.replaceFirstChar { it.uppercase() }
+            val name = r.rider
             val age = r.after?.let { " " + OutText.age(it) } ?: ""
             when (r.state) {
                 HintReceipt.State.SENDING -> withStyle(SpanStyle(color = OldColor)) { append("… $name sending") }
@@ -278,7 +278,7 @@ fun MessagesDialog(riders: List<String>, e: Escort.State, mine: pro.downwind.wea
                     item { Text("SENT", fontSize = 11.sp, color = Secondary, modifier = Modifier.padding(top = 8.dp)) }
                     items(e.sent, key = { "sent-" + it.id }) { h ->
                         Column {
-                            val to = h.to?.joinToString(", ") { r -> r.replaceFirstChar { it.uppercase() } } ?: "everyone"
+                            val to = h.to?.joinToString(", ") ?: "everyone"
                             Text("${h.symbol} ${h.title} → $to · ${HM.format(java.time.Instant.ofEpochSecond(h.t.toLong()))}", fontSize = 13.sp)
                             ReceiptLine(h, Escort.receipts(h, mine), h.id in e.through)
                         }
@@ -353,7 +353,7 @@ private fun ComposerDialog(start: EscortMessage?, editing: Boolean, done: (sent:
                     if (keep) Escort.saveMessage(m)
                     Escort.send(m)
                     done(true)
-                }) { Text(e.hintTo?.let { "Send to ${it.replaceFirstChar { c -> c.uppercase() }}" } ?: "Send to everyone") }
+                }) { Text(e.hintTo?.let { "Send to $it" } ?: "Send to everyone") }
             }
         },
         dismissButton = {
@@ -406,7 +406,7 @@ private fun EscortSetup(riders: List<String>, current: EscortInfo?, close: () ->
                     Row(Modifier.fillMaxWidth().clickable { with = if (r in with) with - r else with + r },
                         verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(r in with, { with = if (r in with) with - r else with + r })
-                        Text(r.replaceFirstChar { it.uppercase() })
+                        Text(r)
                     }
                 }
                 Text("Riders and followers see where you are on the live map and the radar until you stop, or for 4 hours.",

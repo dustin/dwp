@@ -29,7 +29,7 @@ public struct SiteRider: Sendable, Equatable, Identifiable {
         func flag(_ row: [String], _ k: String) -> Bool { col.text(row, k)?.lowercased() != "false" }
         return rows.dropFirst().compactMap { row in
             guard let r = col.text(row, "rider") else { return nil }
-            return SiteRider(rider: r, name: col.text(row, "name") ?? r.capitalized, versus: flag(row, "versus"),
+            return SiteRider(rider: r, name: col.text(row, "name") ?? r, versus: flag(row, "versus"),
                              compare: flag(row, "compare"), together: flag(row, "together"))
         }
     }

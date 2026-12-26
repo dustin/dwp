@@ -203,7 +203,7 @@ struct OutRowView: View {
             Pointer(bearing: row.bearing, heading: heading, color: row.needsHelp ? .red : RiderColor.of(row.rider))
                 .frame(width: 30, height: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(row.rider.capitalized).font(.system(size: 15, weight: .bold))
+                Text(row.rider).font(.system(size: 15, weight: .bold))
                 if let m = row.message {
                     Text(OutText.said(m)).font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(m.urgent ? .red : .primary).lineLimit(2)
@@ -242,7 +242,7 @@ struct RiderView: View {
                 ScrollView {
                     VStack(spacing: 4) {
                         HStack {
-                            Text(rider.capitalized).font(.headline)
+                            Text(rider).font(.headline)
                             Spacer()
                             Text(OutText.age(r.age) + " ago").font(.caption2)
                                 .foregroundStyle(r.age > 60 ? .yellow : .secondary)
@@ -274,7 +274,7 @@ struct RiderView: View {
                     }
                 }
             } else {
-                Text("\(rider.capitalized) isn't out any more.").font(.footnote)
+                Text("\(rider) isn't out any more.").font(.footnote)
             }
         }
     }

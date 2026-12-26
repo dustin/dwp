@@ -31,7 +31,7 @@ data class SiteRider(
             fun flag(row: List<String>, k: String) = col.text(row, k)?.lowercase() != "false"
             return rows.drop(1).mapNotNull { row ->
                 val r = col.text(row, "rider") ?: return@mapNotNull null
-                SiteRider(r, col.text(row, "name") ?: r.replaceFirstChar { it.uppercase() },
+                SiteRider(r, col.text(row, "name") ?: r,
                     flag(row, "versus"), flag(row, "compare"), flag(row, "together"))
             }
         }

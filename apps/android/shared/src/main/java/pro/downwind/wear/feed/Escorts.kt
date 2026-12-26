@@ -39,9 +39,9 @@ data class Escort(
     /** Its name ("Walter's boat"), else who's sharing it, as they're called (never re-capitalized, Dustin 2026-12-24): "Escort · swift-honu". */
     val title: String get() = label ?: "Escort · $name"
 
-    /** "with Dustin, Walter", or null. */
+    /** "with dustin, walter": their usernames as they are (dwp #213), or null. */
     val with: String?
-        get() = if (riders.isEmpty()) null else "with " + riders.joinToString(", ") { r -> r.replaceFirstChar { it.uppercase() } }
+        get() = if (riders.isEmpty()) null else "with " + riders.joinToString(", ")
 
     val pts: List<OutRider.Pt>
         get() = points.mapNotNull { p ->

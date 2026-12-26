@@ -109,7 +109,7 @@ private fun RiderRow(r: String, picks: Map<String, String>, isOpen: Boolean, tog
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.size(22.dp).background(RiderColor.of(r), CircleShape))
-            Text(r.replaceFirstChar { it.uppercase() }, fontSize = 16.sp, modifier = Modifier.weight(1f))
+            Text(r, fontSize = 16.sp, modifier = Modifier.weight(1f))
             Text(hue?.label ?: "Auto", fontSize = 14.sp, color = Secondary)
         }
         if (isOpen) Swatches(r, hue)

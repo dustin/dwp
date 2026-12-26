@@ -519,9 +519,9 @@ struct PhoneRiderView: View {
                 }
                 .padding()
             } else {
-                Text("\(rider.capitalized) isn't out any more.").foregroundStyle(.secondary)
+                Text("\(rider) isn't out any more.").foregroundStyle(.secondary)
             }
         }
-        .navigationTitle(rider.capitalized)
+        .navigationTitle(rider)
     }
 }

@@ -176,7 +176,7 @@ internal fun OutRowView(r: OutRow, heading: Double?, onClick: () -> Unit) {
     ) {
         Pointer(r.bearing, heading, riderColor(r.rider), 28.dp)
         Column(Modifier.weight(1f)) {
-            Text(r.rider.replaceFirstChar { it.uppercase() }, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(r.rider, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             Text(r.line, fontSize = 10.sp, color = Secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             r.heading?.let { Text(it, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         }
@@ -198,7 +198,7 @@ private fun RiderView(rider: String, r: OutRow?, heading: Double?, ask: () -> Un
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
     ) {
-        val name = rider.replaceFirstChar { it.uppercase() }
+        val name = rider
         if (r == null) {
             Text("$name isn't out any more.", fontSize = 13.sp, textAlign = TextAlign.Center)
             return@Column

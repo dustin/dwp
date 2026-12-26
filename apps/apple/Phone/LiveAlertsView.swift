@@ -45,7 +45,7 @@ struct NotificationsView: View {
                 } label: {
                     let asked = alerts.prefs.asks.filter { $0.every || $0.day == LiveAlerts.today }
                     LabeledContent("When they're nearly there",
-                                   value: asked.isEmpty ? "Nobody" : asked.map(\.rider.capitalized).joined(separator: ", "))
+                                   value: asked.isEmpty ? "Nobody" : asked.map(\.rider).joined(separator: ", "))
                 }
             }
             Section {
@@ -148,7 +148,7 @@ struct CrewNotifications: View {
 
     /// The crew's riders, or what a virtual crew stands for when it has none.
     private func roster(_ crew: LiveAlerts.Crew) -> String {
-        let names = crew.riders.map(\.capitalized).joined(separator: ", ")
+        let names = crew.riders.joined(separator: ", ")
         return names.isEmpty ? crew.standsFor : names
     }
 
@@ -175,7 +175,7 @@ private struct NearlyThere: View {
             Section {
                 ForEach(alerts.askChoices, id: \.self) { r in
                     HStack {
-                        Text(r.capitalized)
+                        Text(r)
                         Spacer()
                         if let a = alerts.ask(r) {
                             Text(ArrivalBell.label(a)).font(.subheadline).foregroundStyle(.tint)
@@ -220,7 +220,7 @@ struct ArrivalBell: View {
             }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(a == nil ? "Tell me when \(rider.capitalized)'s close" : "Nearly there: " + Self.label(a!))
+        .accessibilityLabel(a == nil ? "Tell me when \(rider)'s close" : "Nearly there: " + Self.label(a!))
         .sheet(isPresented: $editing) { ArrivalSheet(rider: rider) }
     }
 
@@ -238,7 +238,7 @@ private struct ArrivalSheet: View {
     var body: some View {
         let asked = alerts.ask(rider)
         VStack(alignment: .leading, spacing: 14) {
-            Text("Tell me when \(rider.capitalized)'s close").font(.title3.bold())
+            Text("Tell me when \(rider)'s close").font(.title3.bold())
             Text("Minutes from the destination set on the run, by its ETA. Pick any. Only you are told.")
                 .font(.subheadline).foregroundStyle(.secondary)
             HStack(spacing: 6) {

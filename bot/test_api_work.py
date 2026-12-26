@@ -79,7 +79,7 @@ class FindLostTest(unittest.TestCase):
             phone_uploads.find_lost(said.append)
         self.assertEqual(be.call_args_list[-1], mock.call("uploads/reimport?id=b", method="POST"))
         self.assertIn("'a', 'dustin', 'r1'::uuid", rn.call_args_list[-1].args[0][-1])
-        self.assertEqual(said, ["📱 The database lost an imported run; importing again: Dustin b.gpx"])
+        self.assertEqual(said, ["📱 The database lost an imported run; importing again: dustin b.gpx"])
 
 
 class UploadsTest(Work):
@@ -145,7 +145,7 @@ class UploadsTest(Work):
         u.on(stuck)
         u.on(stuck)
         self.assertEqual(self.commands, [])
-        self.assertEqual(handoff, ["📱 Dustin r.gpx did not import and I have stopped trying it: "
+        self.assertEqual(handoff, ["📱 dustin r.gpx did not import and I have stopped trying it: "
                                    "duckdb failed (exit 1). Send the file again, or have a look at "
                                    "why it did not work."])
         phone_uploads.Uploads(self.path(), self.command, self.posts.append, handoff.append).on(stuck)

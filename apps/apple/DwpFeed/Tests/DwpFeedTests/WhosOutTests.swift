@@ -275,7 +275,7 @@ extension LiveTrailsTests {
         XCTAssertEqual(b.after, 990)
         let rows = b.escortRows(from: (20.9, -156.45), now: 1000)
         XCTAssertEqual(rows.first?.escort.title, "Escort · swift-honu")
-        XCTAssertEqual(rows.first?.escort.with, "with Dustin")
+        XCTAssertEqual(rows.first?.escort.with, "with dustin")
         XCTAssertEqual(rows.first?.escort.icon, "🚤")
         XCTAssertEqual(rows.first?.age, 10)
         // Nothing new for it in the next poll: kept where it was.

@@ -152,7 +152,7 @@ private fun RadarDial(n: RunNow, modifier: Modifier) {
         val footer = when {
             n.nearbyFailing && n.nearbyAt != null -> "Can't update · ${OutText.age(n.now - n.nearbyAt!!)}"
             first?.meters != null -> Geo.distance(first.meters!!).let {
-                "${first.rider.replaceFirstChar { c -> c.uppercase() }} ${it.first} ${it.second} · ${OutText.age(first.age)}"
+                "${first.rider} ${it.first} ${it.second} · ${OutText.age(first.age)}"
             }
             n.nearbyAt == null -> if (n.nearbyFailing) "Can't update" else "Looking…"
             else -> "Nobody near"

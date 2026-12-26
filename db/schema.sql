@@ -97,7 +97,7 @@ CREATE TABLE route_edges(
 -- shared; db/export-lists.sql leaves the rider out of together.csv).
 CREATE TABLE riders(
   rider VARCHAR PRIMARY KEY, -- the list of riders: every dwlist.rider is one
-  "name" VARCHAR, -- as the site shows it; null capitalizes the slug
+  "name" VARCHAR, -- as it's shown (bot !name, dwp #213); null: the username as it is
   hub BOOLEAN,
   versus BOOLEAN,
   compare BOOLEAN,

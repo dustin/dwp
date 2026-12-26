@@ -69,7 +69,7 @@ struct LiveMapView: View {
                     }
                     if let p = t.points.last {
                         let urgent = t.message?.urgent == true
-                        Annotation(t.rider.capitalized + (t.isReplay ? " (replay)" : "")
+                        Annotation(t.rider + (t.isReplay ? " (replay)" : "")
                                    + (t.message.map { ": " + OutText.said($0) } ?? ""),
                                    coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon),
                                    anchor: .center) {
@@ -312,7 +312,7 @@ struct LiveMapView: View {
             RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 4)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text((t.emoji.map { $0 + " " } ?? "") + t.rider.capitalized).font(.headline)
+                    Text((t.emoji.map { $0 + " " } ?? "") + t.rider).font(.headline)
                     if watched {
                         Image(systemName: "eye.fill").font(.caption).foregroundStyle(color)
                             .accessibilityLabel("Watching")
@@ -358,7 +358,7 @@ struct LiveMapView: View {
                 NavigationLink(value: t.rider) {
                     Pointer(bearing: bearing, heading: out.heading, color: color).frame(width: 40, height: 40)
                 }
-                .accessibilityLabel("Which way to \(t.rider.capitalized)")
+                .accessibilityLabel("Which way to \(t.rider)")
                 if !t.isReplay { ArrivalBell(rider: t.rider, showMinutes: true) }  // #75
             }
         }

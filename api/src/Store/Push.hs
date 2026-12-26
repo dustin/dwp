@@ -341,7 +341,7 @@ startOf :: Text -> Text -> Maybe Timestamp
 startOf run clock =
   timestamp . localTimeToUTC hst <$> parseTimeM False defaultTimeLocale "%Y-%m-%dT%H:%M" (T.unpack (runDay run <> "T" <> clock))
 
--- | Who else is going to a run, for the body: "Dustin, Walter and 2 more".
+-- | Who else is going to a run, for the body: "dustin, walter and 2 more".
 -- Hidden devices never; a group's devices count once.
 alsoGoing :: Conn -> Text -> Rider -> Device -> IO (Maybe Text)
 alsoGoing c run rider device = do
@@ -357,7 +357,7 @@ alsoGoing c run rider device = do
     replaces old r
       | col "device" old == (col "device" r :: Text) && col "seq" old > (0 :: Int) && col "seq" r > (0 :: Int) = True
       | otherwise = isoUtc (col "ts" r) >= isoUtc (col "ts" old)
-    names rs = case sort [titleCase (col "who" r) | r <- rs, col "known" r] <> [tshow others <> " more" | others > 0] of
+    names rs = case sort [col "who" r | r <- rs, col "known" r] <> [tshow others <> " more" | others > 0] of
       []    -> Nothing
       [one] -> Just one
       ns    -> Just (T.intercalate ", " (init ns) <> " and " <> last ns)

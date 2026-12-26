@@ -31,7 +31,7 @@ async function state() {
   // riders.csv unreadable: say nothing rather than call anyone unknown.
   if (!riders.length) return {kind: 'runs'};
   const me = riders.find(r => r.rider === rider);
-  const name = me?.name ?? rider[0].toUpperCase() + rider.slice(1);
+  const name = me?.name ?? rider;
   if (me?.runs > 0) return {kind: 'runs'};
   // riders.csv counts downwinds (dwp #98), so 0 may still be a rider whose
   // runs are all other outings (a SUP, a wing session): runs.csv says.

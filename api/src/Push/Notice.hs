@@ -31,7 +31,6 @@ module Push.Notice
   , planDays
   , tickEvery
     -- * Text
-  , titleCase
   , fixed
   ) where
 
@@ -49,7 +48,6 @@ import           Data.Aeson           (Object, Value (..), encode, object, (.=))
 import qualified Data.Aeson.Key       as K
 import qualified Data.Aeson.KeyMap    as KM
 import qualified Data.ByteString.Lazy as LBS
-import           Data.Char            (isAlpha, toLower, toUpper)
 import           Data.List            (intercalate)
 import           Data.Maybe           (fromMaybe, isJust, isNothing)
 import           Data.Text            (Text)
@@ -111,7 +109,7 @@ data PlanNote = PlanNote
   , going  :: Bool -- ^ False: not going any more
   , clock  :: Text -- ^ HH:MM they're going at (or were, for not going)
   , moved  :: Bool -- ^ a going that changes the time
-  , also   :: Maybe Text -- ^ who else is going: "Dustin, Walter and 2 more"
+  , also   :: Maybe Text -- ^ who else is going: "dustin, walter and 2 more"
   }
 
 -- | The kind the data and push_sent's kind start with.
@@ -292,7 +290,7 @@ planAlert sid received p =
         , ("spot", String spot), ("run", String p.run), ("at", String p.clock) ]
     , urgent = False }
   where
-    who' = titleCase (riderText p.rider)
+    who' = riderText p.rider
     spot = runSpot p.run
     spotName = fromMaybe spot (lookup spot spotNames)
     day = runDay p.run
@@ -361,15 +359,6 @@ collapseKey a = T.take 40 (str "session") <> "-" <> str "kind"
 
 -- * Text
 
--- | Python's str.title: each run of letters capitalised.
-titleCase :: Text -> Text
-titleCase = T.pack . go False . T.unpack
-  where
-    go _ [] = []
-    go inWord (c : cs)
-      | isAlpha c = (if inWord then toLower c else toUpper c) : go True cs
-      | otherwise = c : go False cs
-
 -- | Python's @f"{x:.Nf}"@: the double's exact value, rounded half to even.
 fixed :: Int -> Double -> Text
 fixed n x = sign <> T.pack (show whole) <> (if n > 0 then "." <> T.justifyRight n '0' (T.pack (show frac)) else "")
@@ -391,8 +380,10 @@ tshow = T.pack . show
 riderText :: Rider -> Text
 riderText (Rider r) = r
 
+-- | Who a notice is about: their username as it is, never re-cased (dwp
+-- #213). A guest's generated name (swift-honu) is shown as it was made.
 who :: Session -> Text
-who s = titleCase (riderText s.rider)
+who s = riderText s.rider
 
 where_ :: Session -> Text
 where_ s = maybe "" (" at " <>) (s.spot >>= (`lookup` spotNames))

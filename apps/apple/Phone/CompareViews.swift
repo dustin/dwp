@@ -69,7 +69,7 @@ let compareColors: [Color] = ["#4c9bff", "#e8743b", "#3ca951", "#a463f2", "#eab3
 
 @MainActor
 private func shownName(_ rider: String, _ others: OtherRiders) -> String {
-    rider == RiderRuns.shared.rider ? "You" : others.rider(rider)?.name ?? rider.capitalized
+    rider == RiderRuns.shared.rider ? "You" : others.rider(rider)?.name ?? rider
 }
 
 /// Two or more runs: on the time of day when they rode together, from each

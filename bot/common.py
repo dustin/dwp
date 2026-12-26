@@ -62,6 +62,18 @@ def runs(rider):
         f"select id::varchar as id from dwlist where rider = '{rider}'")}
 
 
+def name_args(arg):
+    """!name's words (what follows the command) as (rider, name): rider is
+    the username before a colon ("walter: Walter W") or None for the
+    sender's own, lowercased to match; name is the rest as written, "" to
+    show it, "none" to take it away (dwp #213). Without a colon it's all
+    the name, so "Dustin Sallings" is a name even though dustin is a rider."""
+    first, colon, rest = arg.strip().partition(":")
+    if colon and first.strip() and " " not in first.strip():
+        return first.strip().lower(), rest.strip()
+    return None, arg.strip()
+
+
 DRY_LIMIT = 0.97  # dryLimit in web/lib/components/data.js
 
 

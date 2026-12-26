@@ -38,10 +38,10 @@ extension LiveFeed {
         /// Its name ("Walter's boat"), else who's sharing it, as they're
         /// called (never re-capitalized, Dustin 2026-12-24): "Escort · swift-honu".
         public var title: String { label ?? "Escort · \(name)" }
-        /// "with Dustin, Walter", or nil.
+        /// "with dustin, walter": their usernames as they are (dwp #213), or nil.
         public var with: String? {
             guard let r = riders, !r.isEmpty else { return nil }
-            return "with " + r.map(\.capitalized).joined(separator: ", ")
+            return "with " + r.joined(separator: ", ")
         }
 
         public var pts: [OutRider.Pt] {

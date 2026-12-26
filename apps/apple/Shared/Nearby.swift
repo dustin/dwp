@@ -364,7 +364,7 @@ struct RadarView: View {
             return now.nearbyAt == nil ? (now.nearbyFailing ? "Can't update" : "Looking…") : "Nobody near"
         }
         let (v, u) = Geo.distance(m)
-        return "\(r.rider.capitalized) \(v) \(u) · \(OutText.age(r.age))"
+        return "\(r.rider) \(v) \(u) · \(OutText.age(r.age))"
     }
 }
 

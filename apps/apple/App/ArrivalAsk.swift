@@ -37,7 +37,7 @@ private struct ArrivalAskSheet: View {
         let asked = alerts.ask(rider)
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                Text("\(rider.capitalized)'s close").font(.headline)
+                Text("\(rider)'s close").font(.headline)
                 Text(hasDestination ? "Minutes from the destination"
                      : "No destination on this run yet. Alerts start once one is set.")
                     .font(.caption2).foregroundStyle(.secondary)

@@ -318,7 +318,7 @@ fun Slot.shown(n: RunNow): FieldShown {
             else {
                 val (v, u) = Geo.distance(m)
                 FieldShown(v, u, dim = r.age > Radar.DIM_AFTER, arrow = r.bearing?.let { Radar.turn(it, n.heading) },
-                    note = "${r.rider.replaceFirstChar { it.uppercase() }} · ${RunText.age(r.age)}", rider = r.rider)
+                    note = "${r.rider} · ${RunText.age(r.age)}", rider = r.rider)
             }
         }
         Field.LAND -> {

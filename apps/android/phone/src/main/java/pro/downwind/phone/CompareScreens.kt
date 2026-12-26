@@ -126,7 +126,7 @@ object OtherRiders {
 
     fun name(rider: String): String =
         if (rider == RiderRuns.ui.value.rider) "You"
-        else ridersState.value.firstOrNull { it.rider == rider }?.name ?: rider.replaceFirstChar { it.uppercase() }
+        else ridersState.value.firstOrNull { it.rider == rider }?.name ?: rider
 }
 
 /** Blue for you, orange for the first other rider, as on the site; then more. */

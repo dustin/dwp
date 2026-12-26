@@ -525,7 +525,7 @@ extension Slot {
             let (v, u) = Geo.distance(m)
             var f = FieldShown(v, u, dim: r.age > Radar.dimAfter, warn: r.needsHelp,
                                arrow: r.bearing.map { Radar.turn($0, heading: n.heading) },
-                               note: "\(r.rider.capitalized) · \(Self.age(r.age))")
+                               note: "\(r.rider) · \(Self.age(r.age))")
             f.rider = r.rider
             return f
         case .land:

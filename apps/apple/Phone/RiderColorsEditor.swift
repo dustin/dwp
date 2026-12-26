@@ -70,7 +70,7 @@ struct RiderColorsEditor: View {
             } label: {
                 HStack {
                     Circle().fill(RiderColor.of(r)).frame(width: 22, height: 22)
-                    Text(r.capitalized).foregroundStyle(.primary)
+                    Text(r).foregroundStyle(.primary)
                     Spacer()
                     Text(store.hue(r)?.label ?? "Auto").foregroundStyle(.secondary)
                 }

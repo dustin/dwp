@@ -311,7 +311,7 @@ def new_runs(rider, dwids):
                      f"{SYNC_SUMMARIES}", None))
     for r in rows[-SYNC_SUMMARIES:]:
         text, html = summary(r, rider)
-        text, html = f"{rider.title()}: {text}", f"{escape(rider.title())}: {html}"
+        text, html = f"{rider}: {text}", f"{escape(rider)}: {html}"
         recs = achievements(rider, r["id"])
         if recs:
             text += "\n" + "\n".join(recs)

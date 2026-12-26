@@ -60,7 +60,7 @@ fun AccountPage() {
     // Asking for another name once linked takes two deliberate taps (Dustin, 2026-12-03).
     var changing by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
-    val linked = account?.takeIf { it.status == "linked" }?.name?.replaceFirstChar { it.uppercase() }
+    val linked = account?.takeIf { it.status == "linked" }?.name
     val save = { if (name.isNotBlank()) { runs.claim(name, via); changing = false } }
     val uploads by RunUploads.log.collectAsState()
     val notLinked by RunUploads.notLinkedUntil.collectAsState()

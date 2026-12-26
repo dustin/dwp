@@ -62,18 +62,21 @@ class AppFingerprintsTest(unittest.TestCase):
     def test_hub(self):
         runs = [run("a", "2026-01-01"), run("b", "2026-02-01", rider="walter")]
         base = self.fps(runs, [])
-        self.assertEqual(dp.hub_riders(RIDERS, runs), [("dustin", "Dustin"), ("walter", "Walter")])
+        # A rider with no name is shown by their username as it is (dwp #213).
+        self.assertEqual(dp.hub_riders(RIDERS, runs), [("dustin", "dustin"), ("walter", "walter")])
         # Who takes part, their names and their runs move it.
         out = [{**RIDERS[0]}, {**RIDERS[1], "hub": False}]
-        self.assertEqual(dp.hub_riders(out, runs), [("dustin", "Dustin")])
+        self.assertEqual(dp.hub_riders(out, runs), [("dustin", "dustin")])
         self.assertNotEqual(self.fps(runs, [], riders=out)[dp.HUB_JSON], base[dp.HUB_JSON])
-        named = [{**RIDERS[0], "name": "D"}, RIDERS[1]]
+        # A name of their own is shown as it's written, whatever its case.
+        named = [{**RIDERS[0], "name": "dustin s"}, RIDERS[1]]
+        self.assertEqual(dp.hub_riders(named, runs), [("dustin", "dustin s"), ("walter", "walter")])
         self.assertNotEqual(self.fps(runs, [], riders=named)[dp.HUB_JSON], base[dp.HUB_JSON])
         self.assertNotEqual(self.fps([runs[0], run("b", "2026-02-01", rider="walter", h="new")], [])[dp.HUB_JSON],
                             base[dp.HUB_JSON])
         # A rider with no downwind isn't on the hub; nobody: no file.
         self.assertEqual(dp.hub_riders(RIDERS, [runs[0], run("b", "2026-02-01", rider="walter", downwind=False)]),
-                         [("dustin", "Dustin")])
+                         [("dustin", "dustin")])
         self.assertNotIn(dp.HUB_JSON, self.fps([], []))
 
     def test_what_moves_a_run_json(self):

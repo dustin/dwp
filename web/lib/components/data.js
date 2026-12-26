@@ -141,7 +141,8 @@ export function fetchRiders() {
     .catch(() => [])
     .then(rows => rows.map(r => ({
       rider: r.rider,
-      name: r.name || r.rider[0].toUpperCase() + r.rider.slice(1),
+      // Their name as it's written, or their username as it is (dwp #213).
+      name: r.name || r.rider,
       // Older riders.csv files list only riders with runs and no count.
       runs: r.runs ?? null,
       maxHr: r.max_hr ?? null,

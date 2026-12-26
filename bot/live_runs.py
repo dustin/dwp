@@ -103,7 +103,7 @@ def replayed(s):
 
 
 def message(s):
-    who = s["rider"].title()
+    who = s["rider"]
     where = f" at {SPOTS[s['spot']]}" if s.get("spot") in SPOTS else ""
     url = f"{FOLLOW}?riders={s['rider']}"
     if s.get("replay"):
@@ -122,7 +122,7 @@ def distance(m):
 
 def strayed(s):
     """A rider gone off the route they picked: which, how far, which side."""
-    who = s["rider"].title()
+    who = s["rider"]
     r = s.get("route") or {}
     side = f" {r['side']}" if r.get("side") in ("left", "right") else ""
     far = f", {distance(r['edge_m'])}{side} of it" if r.get("edge_m") is not None else ""
@@ -137,12 +137,12 @@ def strayed(s):
 def back(s):
     r = s.get("route") or {}
     name = f" ({r['name']})" if r.get("name") else ""
-    return {"msgtype": "m.notice", "body": f"✅ {s['rider'].title()} is back on course{name}."}
+    return {"msgtype": "m.notice", "body": f"✅ {s['rider']} is back on course{name}."}
 
 
 def ended(s):
     """The end of a run: the watch stopped it, or its signal went quiet."""
-    who = s["rider"].title()
+    who = s["rider"]
     where = f" at {SPOTS[s['spot']]}" if s.get("spot") in SPOTS else ""
     end = s.get("ended") or s.get("last") or s["started"]
     mins = max(0, round((min(end, s.get("last") or end) - s["started"]) / 60))
@@ -159,7 +159,7 @@ def ended(s):
 
 def said(m):
     """A quick message from a live run; an urgent one with where they were."""
-    who = m["rider"].title()
+    who = m["rider"]
     url = f"{FOLLOW}?riders={m['rider']}"
     when = datetime.fromtimestamp(m["t"], HST).strftime("%H:%M")
     if m.get("urgent"):

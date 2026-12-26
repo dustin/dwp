@@ -631,7 +631,8 @@ def export(rider, out, workdir=None):
         if not runs:
             raise ExportError(f"{rider} has no runs")
         names = local(db, "select name from rider")
-        name = (names[0]["name"] if names and names[0]["name"] else rider.capitalize())
+        # Their name as it's written, or their username as it is (dwp #213).
+        name = (names[0]["name"] if names and names[0]["name"] else rider)
         one, years, gear, ends = summary(db, rider)
         lines = course_lines(rider) if "beach_lines" in server_tables() else None
         kept = originals(rider, tmp)

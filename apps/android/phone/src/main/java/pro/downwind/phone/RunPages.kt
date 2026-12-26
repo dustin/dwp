@@ -518,7 +518,7 @@ fun RunPageScreen(
                     }
                     others.forEach { o ->
                         Box(Modifier.fillMaxWidth().clickable { openCompare(listOf("${st.rider}/${run.id}", "${o.rider}/${o.runId}"), true) }) {
-                            Fact("${o.rider.replaceFirstChar { it.uppercase() }} ›", o.overlapSec?.let { "together ${RunText.duration(it)}" } ?: "")
+                            Fact("${OtherRiders.name(o.rider)} ›", o.overlapSec?.let { "together ${RunText.duration(it)}" } ?: "")
                         }
                     }
                 }

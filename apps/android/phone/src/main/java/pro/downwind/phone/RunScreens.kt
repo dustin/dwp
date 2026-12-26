@@ -754,9 +754,9 @@ fun RiderScreen(rider: String, session: String? = null) {
         rows.firstOrNull { it.rider == rider && it.session == session } ?: rows.firstOrNull { it.rider == rider }
     } }
     Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(rider.replaceFirstChar { it.uppercase() }, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        Text(rider, fontSize = 26.sp, fontWeight = FontWeight.Bold)
         if (r == null) {
-            Text("${rider.replaceFirstChar { it.uppercase() }} isn't out any more.", color = Secondary)
+            Text("$rider isn't out any more.", color = Secondary)
             return@Column
         }
         Pointer(r.bearing, out.heading, RiderColor.of(rider), Modifier.size(200.dp))
@@ -961,7 +961,7 @@ fun RunScreenEditor() {
         if (screen.trustedEscorts.isEmpty()) item { Text("None yet", fontSize = 15.sp, color = Secondary) }
         items(screen.trustedEscorts) { name ->
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(name.replaceFirstChar { it.uppercase() }, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Text(name, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 TextButton(onClick = { set(screen.copy(trustedEscorts = screen.trustedEscorts - name)) }) { Text("Remove") }
             }
         }
@@ -1013,7 +1013,7 @@ private fun SlotRow(slot: Slot, label: String, fields: List<Field>, set: (Slot) 
             val picks by RunPrefs.riderColors.collectAsState()
             LaunchedEffect(Unit) { LiveAlerts.loadRiders() }
             val names = (known.map { it.lowercase() } + picks.keys + listOfNotNull(slot.rider)).toSortedSet().toList()
-            Choice("Who", listOf("") + names, slot.rider.orEmpty(), { if (it.isEmpty()) "Pick a rider" else it.replaceFirstChar { c -> c.uppercase() } }) {
+            Choice("Who", listOf("") + names, slot.rider.orEmpty(), { if (it.isEmpty()) "Pick a rider" else it }) {
                 set(slot.copy(rider = it.ifEmpty { null }))
             }
         }

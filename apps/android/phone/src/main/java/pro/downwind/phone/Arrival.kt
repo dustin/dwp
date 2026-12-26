@@ -61,7 +61,7 @@ fun ArrivalBell(rider: String, showMinutes: Boolean = false) {
         ) {
             Icon(
                 Icons.Filled.Notifications,
-                contentDescription = if (a == null) "Tell me when ${rider.replaceFirstChar { it.uppercase() }}'s close" else "Nearly there: ${a.label}",
+                contentDescription = if (a == null) "Tell me when $rider's close" else "Nearly there: ${a.label}",
                 tint = if (a == null) Secondary else Color.White,
                 modifier = Modifier.size(20.dp),
             )
@@ -90,7 +90,7 @@ private fun ArrivalDialog(rider: String, asked: Asks.Ask?, close: () -> Unit, se
     var every by remember { mutableStateOf(asked?.every ?: false) }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text("Tell me when ${rider.replaceFirstChar { it.uppercase() }}'s close") },
+        title = { Text("Tell me when $rider's close") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Minutes from the destination set on the run, by its ETA. Pick any. Only you are told.", fontSize = 14.sp, color = Secondary)

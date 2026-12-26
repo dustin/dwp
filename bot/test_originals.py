@@ -122,7 +122,7 @@ class OriginalsTest(unittest.TestCase):
             asked = import_queue.pending(spool)
         self.assertEqual([(r["rider"], r["source"], r["sha"], r["foil"], r["board"]) for r in asked],
                          [("dustin", "lost", "s1", "Axis 1180", "unspecified")])
-        self.assertIn("Dustin x.gpx", said[0])
+        self.assertIn("dustin x.gpx", said[0])
 
     def test_find_lost_leaves_recorded_alone(self):
         fake = Fake({f"{ARCHIVE}/matrix/dustin/s1.json": b"{}"})

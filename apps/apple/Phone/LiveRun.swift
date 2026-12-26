@@ -24,7 +24,7 @@ struct LiveRunView: View {
             if let t = out.trails.riders[rider], let st = t.stats(now: now) {
                 page(t, st, now: now)
             } else {
-                ContentUnavailableView("\(rider.capitalized) isn't out any more", systemImage: "water.waves",
+                ContentUnavailableView("\(rider) isn't out any more", systemImage: "water.waves",
                                        description: Text("Their run shows on their page once it's imported."))
             }
         }
@@ -32,7 +32,7 @@ struct LiveRunView: View {
         .toolbar {
             ToolbarItem(placement: .principal) {
                 HStack(spacing: 6) {
-                    Text(rider.capitalized).font(.headline)
+                    Text(rider).font(.headline)
                     LiveBadge(trail: out.trails.riders[rider])
                 }
             }
@@ -53,10 +53,10 @@ struct LiveRunView: View {
             }
             if t.picked == true {
                 HStack(spacing: 4) {
-                    Text(t.ridersDestination.map { "\(t.rider.capitalized) set \($0.name)" }
-                         ?? "\(t.rider.capitalized) set none")
+                    Text(t.ridersDestination.map { "\(t.rider) set \($0.name)" }
+                         ?? "\(t.rider) set none")
                     Text("·")
-                    Button("Use \(t.rider.capitalized)'s") { out.pick(nil, for: t.rider) }
+                    Button("Use \(t.rider)'s") { out.pick(nil, for: t.rider) }
                 }
                 .font(.footnote).foregroundStyle(.secondary)
             }
@@ -116,7 +116,7 @@ struct LiveRunView: View {
                     }
                     if t.finished {
                         Text(t.isReplay ? "This replay has ended."
-                             : "This run has ended. It shows on \(t.rider.capitalized)'s pages once it's imported.")
+                             : "This run has ended. It shows on \(t.rider)'s pages once it's imported.")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -296,7 +296,7 @@ struct DestinationPickSheet: View {
     var body: some View {
         NavigationStack {
             if let t = out.trails.riders[rider] {
-                let name = rider.capitalized
+                let name = rider
                 let own = t.ridersDestination
                 let choices = DestinationOverrides.choices(t).filter { $0.beach.name != own?.name }
                 List {
@@ -333,7 +333,7 @@ struct DestinationPickSheet: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             } else {
-                ContentUnavailableView("\(rider.capitalized) isn't out any more", systemImage: "water.waves")
+                ContentUnavailableView("\(rider) isn't out any more", systemImage: "water.waves")
             }
         }
         .presentationDetents([.medium, .large])
@@ -390,7 +390,7 @@ enum LiveRunText {
     /// "Maliko → Kanahā", or the rider's name with neither known.
     static func title(_ t: LiveTrails.Trail) -> String {
         let parts = [t.spot.flatMap { Spot(rawValue: $0)?.label }, t.destination?.name].compactMap { $0 }
-        return parts.isEmpty ? t.rider.capitalized : parts.joined(separator: " → ")
+        return parts.isEmpty ? t.rider : parts.joined(separator: " → ")
     }
 
     /// "Started 13:31 · on the water 31:05 · F4 Hammerhead 593".

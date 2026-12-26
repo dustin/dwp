@@ -122,7 +122,7 @@ fun LiveRunScreen(rider: String, fullMap: () -> Unit) {
     val t = out.trails.riders[rider]
     val st = t?.stats(now)
     if (t == null || st == null) {
-        Text("${rider.replaceFirstChar { it.uppercase() }} isn't out any more. Their run shows on their page once it's imported.",
+        Text("$rider isn't out any more. Their run shows on their page once it's imported.",
             color = Secondary, modifier = Modifier.padding(24.dp))
         return
     }
@@ -164,7 +164,7 @@ fun LiveRunScreen(rider: String, fullMap: () -> Unit) {
             if (t.finished) {
                 Text(
                     if (t.isReplay) "This replay has ended."
-                    else "This run has ended. It shows on ${t.rider.replaceFirstChar { it.uppercase() }}'s pages once it's imported.",
+                    else "This run has ended. It shows on ${t.rider}'s pages once it's imported.",
                     color = Secondary, fontSize = 13.sp,
                 )
             }
@@ -185,7 +185,7 @@ fun LiveRunMapScreen(rider: String, back: () -> Unit) {
         Row(Modifier.align(Alignment.TopStart).fillMaxWidth().background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = back) { Text("‹", fontSize = 26.sp, color = Color.White) }
-            Text(t?.let { LiveRunText.title(it) } ?: rider.replaceFirstChar { it.uppercase() },
+            Text(t?.let { LiveRunText.title(it) } ?: rider,
                 fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = Modifier.weight(1f))
             t?.let { LiveBadge(it) }
             TextButton(onClick = { recenter++ }) { Text("Whole run") }
@@ -203,7 +203,6 @@ fun LiveRunMapScreen(rider: String, back: () -> Unit) {
 
 private val GuessColor = Color(0xFFFFD60A)
 
-private fun cap(s: String) = s.replaceFirstChar { it.uppercase() }
 
 /** YOUR GUESS beside a destination this phone picked (#136). */
 @Composable
@@ -223,8 +222,8 @@ private fun DestinationRow(t: LiveTrails.Trail, change: () -> Unit) {
         }
         if (t.picked) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("${cap(t.rider)} set ${t.ridersDestination?.name ?: "none"} · ", color = Secondary, fontSize = 13.sp)
-                TextButton(onClick = { OutNow.pick(null, t.rider) }) { Text("Use ${cap(t.rider)}'s", fontSize = 13.sp) }
+                Text("${t.rider} set ${t.ridersDestination?.name ?: "none"} · ", color = Secondary, fontSize = 13.sp)
+                TextButton(onClick = { OutNow.pick(null, t.rider) }) { Text("Use ${t.rider}'s", fontSize = 13.sp) }
             }
         }
     }
@@ -233,7 +232,7 @@ private fun DestinationRow(t: LiveTrails.Trail, change: () -> Unit) {
 /** Where's Walter going? This phone's own pick of a rider's destination for this run (#136): beaches the way they're heading first, the rider's own marked. Only this phone sees it. */
 @Composable
 private fun DestinationPickDialog(t: LiveTrails.Trail, close: () -> Unit) {
-    val name = cap(t.rider)
+    val name = t.rider
     val own = t.ridersDestination
     val choices = remember(t.session, t.points.size / 10) {
         DestinationOverrides.choices(t, OutNow.beaches).filter { it.beach.name != own?.name }
@@ -445,7 +444,7 @@ object LiveRunText {
     /** "Maliko → Kanahā", or the rider's name with neither known. */
     fun title(t: LiveTrails.Trail): String {
         val parts = listOfNotNull(t.spot?.let { s -> Spot.entries.firstOrNull { it.file == s }?.label }, t.destination?.name)
-        return if (parts.isEmpty()) t.rider.replaceFirstChar { it.uppercase() } else parts.joinToString(" → ")
+        return if (parts.isEmpty()) t.rider else parts.joinToString(" → ")
     }
 
     /** "Started 13:31 · on the water 31:05 · F4 Hammerhead 593". */

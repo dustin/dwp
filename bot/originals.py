@@ -218,5 +218,5 @@ def find_lost(say=None):
     if say and (asked or failed):
         say("💾 The database lost " + (f"{len(again)} runs" if len(again) > 1 else "a run")
             + " sent to the room; importing again from the archive: "
-            + (", ".join(f"{r.title()} {n}" for r, n in asked) or "none")
-            + "".join(f"\n❌ {r.title()} {n}: {why}" for r, n, why in failed))
+            + (", ".join(f"{r} {n}" for r, n in asked) or "none")
+            + "".join(f"\n❌ {r} {n}: {why}" for r, n, why in failed))

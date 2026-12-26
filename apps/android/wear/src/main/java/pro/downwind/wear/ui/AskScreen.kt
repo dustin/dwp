@@ -63,7 +63,7 @@ internal fun AskScreen(rider: String, hasDestination: Boolean, done: () -> Unit)
     var minutes by remember(rider) { mutableStateOf(asked?.minutes?.toSet() ?: setOf(15)) }
     var every by remember(rider) { mutableStateOf(asked?.every ?: false) }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
-    val name = rider.replaceFirstChar { it.uppercase() }
+    val name = rider
     fun set(ms: List<Int>) {
         Asks.set(rider, ms, every)
         if (ms.isNotEmpty() && Build.VERSION.SDK_INT >= 33 &&

@@ -201,7 +201,7 @@ struct RunPageView: View {
                                               together: true)
                 } label: {
                     HStack {
-                        Fact(label: o.rider.capitalized,
+                        Fact(label: OtherRiders.shared.rider(o.rider)?.name ?? o.rider,
                              value: o.overlapSec.map { "together \(RunText.duration($0))" } ?? "")
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
@@ -949,7 +949,7 @@ struct RunMapScreen: View {
                             } label: {
                                 HStack(spacing: 4) {
                                     Circle().fill(compareColors[(i + 1) % compareColors.count]).frame(width: 8, height: 8)
-                                    Text(OtherRiders.shared.rider(o.rider)?.name ?? o.rider.capitalized).font(.caption)
+                                    Text(OtherRiders.shared.rider(o.rider)?.name ?? o.rider).font(.caption)
                                 }
                                 .padding(.horizontal, 8).padding(.vertical, 4)
                                 .background(Capsule().fill(.white.opacity(on ? 0.25 : 0.08)))

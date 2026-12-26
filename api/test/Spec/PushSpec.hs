@@ -49,12 +49,12 @@ spec = do
       register w fan []
       register w secretA []
       live w secretA [-60, -30] []
-      ticks w now0 `shouldReturn` [(deviceFor fan, "Walter started a run at Maliko")]
+      ticks w now0 `shouldReturn` [(deviceFor fan, "walter started a run at Maliko")]
       ticks w now0 `shouldReturn` []
       live w secretA [-10] [("ended", Bool True)]
       -- waits to see whether he carries on
       ticks w now0 `shouldReturn` []
-      ticks w (later restart now0) `shouldReturn` [(deviceFor fan, "Walter finished a run at Maliko")]
+      ticks w (later restart now0) `shouldReturn` [(deviceFor fan, "walter finished a run at Maliko")]
 
     it "skips news older than half an hour" do
       w <- newWorld
@@ -70,7 +70,7 @@ spec = do
       register w fan [("started", Bool False), ("ended", Bool False), ("going", Bool True)]
       plan w "going" "14:30"
       ticks w (later 10 now0) `shouldReturn` []
-      ticks w (later 61 now0) `shouldReturn` [(deviceFor fan, "Walter is going to Kīhei at 14:30")]
+      ticks w (later 61 now0) `shouldReturn` [(deviceFor fan, "walter is going to Kīhei at 14:30")]
       ticks w (later 90 now0) `shouldReturn` []
 
     it "wakes the sender" do
@@ -88,7 +88,7 @@ spec = do
       register w fan [("started", Bool False), ("ended", Bool False)]
       live w secretA [-60] [("messages", toJSONList [object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .= ("Need help" :: Text), "urgent" .= True]])]
       alerts <- sending w (later 1 now0)
-      map (\(_, a) -> a.title) alerts `shouldBe` ["Walter: Need help"]
+      map (\(_, a) -> a.title) alerts `shouldBe` ["walter: Need help"]
       case alerts of
         [(_, a)] -> do
           a.urgent `shouldBe` True
@@ -105,11 +105,11 @@ spec = do
       let msg i t text urgent = object ["id" .= (i :: Text), "t" .= epoch t, "text" .= (text :: Text), "urgent" .= urgent]
       live w secretA [-60] [("messages", toJSONList [msg "m1-00000000" (-40) "Need help" True, msg "m2-00000000" (-40) "Need help" True])]
       live w secretA [-30] [("messages", toJSONList [msg "m3-00000000" (-30) "Need help" True])]
-      map (\(_, a) -> a.title) <$> sending w (later 1 now0) `shouldReturn` ["Walter: Need help"]
+      map (\(_, a) -> a.title) <$> sending w (later 1 now0) `shouldReturn` ["walter: Need help"]
       live w secretA [-20] [("messages", toJSONList [msg "m4-00000000" (-20) "I'm OK" False, msg "m5-00000000" (-10) "Need help" True])]
-      map (\(_, a) -> a.title) <$> sending w (later 2 now0) `shouldReturn` ["Walter: I'm OK", "Walter: Need help"]
+      map (\(_, a) -> a.title) <$> sending w (later 2 now0) `shouldReturn` ["walter: I'm OK", "walter: Need help"]
       live w secretA [-5] [("messages", toJSONList [msg "m6-00000000" (-8) "I'm OK" False, msg "m7-00000000" (-7) "I'm OK" False])]
-      map (\(_, a) -> a.title) <$> sending w (later 3 now0) `shouldReturn` ["Walter: I'm OK"]
+      map (\(_, a) -> a.title) <$> sending w (later 3 now0) `shouldReturn` ["walter: I'm OK"]
 
     it "sends a test run's messages only to the rider's other devices, marked as a test" do
       w <- newWorld
@@ -118,7 +118,7 @@ spec = do
       register w fan [("started", Bool True)]
       register w secretB []
       live w secretA [-60] [("test", Bool True), ("messages", toJSONList [object ["id" .= ("m1-00000000" :: Text), "t" .= epoch (-30), "text" .= ("Need help" :: Text), "urgent" .= True]])]
-      map (\(d, a) -> (d, a.title)) <$> sending w (later 1 now0) `shouldReturn` [(deviceFor secretB, "Test: Walter: Need help")]
+      map (\(d, a) -> (d, a.title)) <$> sending w (later 1 now0) `shouldReturn` [(deviceFor secretB, "Test: walter: Need help")]
 
   describe "crews" do
     it "tells the crew about each other's runs, never their own" do
@@ -129,7 +129,7 @@ spec = do
       nobody w secretB
       crew w "maui" [("walter", silent), ("jeff", (Ignore, Notify, Ignore, Ignore))]
       live w secretA [-60, -30] []
-      ticks w now0 `shouldReturn` [(deviceFor secretB, "Walter started a run at Maliko")]
+      ticks w now0 `shouldReturn` [(deviceFor secretB, "walter started a run at Maliko")]
 
     it "hears the any of the crews a rider is in" do
       w <- newWorld
@@ -141,9 +141,9 @@ spec = do
       crew w "one" [("walter", silent), ("jeff", (Ignore, Notify, Ignore, Ignore))]
       crew w "two" [("walter", silent), ("jeff", (Ignore, Ignore, Notify, Ignore))]
       live w secretA [-60, -30] []
-      ticks w now0 `shouldReturn` [(deviceFor secretB, "Walter started a run at Maliko")]
+      ticks w now0 `shouldReturn` [(deviceFor secretB, "walter started a run at Maliko")]
       live w secretA [-10] [("ended", Bool True)]
-      ticks w (later restart now0) `shouldReturn` [(deviceFor secretB, "Walter finished a run at Maliko")]
+      ticks w (later restart now0) `shouldReturn` [(deviceFor secretB, "walter finished a run at Maliko")]
 
     it "hears what each rider says, not what the crew says" do
       w <- newWorld
@@ -164,7 +164,7 @@ spec = do
         (target <> [("started", Bool True), ("ended", Bool False), ("messages", Bool False), ("going", Bool False)])
       crew w "maui" [("walter", silent), ("jeff", silent)]
       live w secretA [-60, -30] []
-      ticks w now0 `shouldReturn` [(deviceFor secretB, "Walter started a run at Maliko")]
+      ticks w now0 `shouldReturn` [(deviceFor secretB, "walter started a run at Maliko")]
 
     it "skips a crew row typed wrong rather than stopping everyone's news" do
       w <- newWorld
@@ -182,8 +182,8 @@ spec = do
       live w secretA [-60, -30] []
       got <- ticks w now0
       got `shouldMatchList`
-        [ (deviceFor fan, "Walter started a run at Maliko")
-        , (deviceFor secretB, "Walter started a run at Maliko") ]
+        [ (deviceFor fan, "walter started a run at Maliko")
+        , (deviceFor secretB, "walter started a run at Maliko") ]
 
     it "lets a crew's help reach a device that turned its own help off" do
       w <- newWorld
@@ -193,7 +193,7 @@ spec = do
       -- a membership made without a word about help has it on
       crew w "maui" [("walter", silent), ("jeff", silent)]
       live w secretA [-60] [("messages", toJSONList [needHelp])]
-      map (\(d, a) -> (d, a.title)) <$> sending w (later 1 now0) `shouldReturn` [(deviceFor secretB, "Walter: Need help")]
+      map (\(d, a) -> (d, a.title)) <$> sending w (later 1 now0) `shouldReturn` [(deviceFor secretB, "walter: Need help")]
 
     it "hears no help once it is off in every crew covering the rider" do
       w <- newWorld
@@ -261,10 +261,9 @@ spec = do
       runIn w (tellExports (collect got)) `shouldReturn` 0
 
   describe "text" do
-    it "rounds as Python formats, and title-cases names" do
+    it "rounds as Python formats" do
       map (fixed 1) [1.25, 1.35, 0.05, -0.04] `shouldBe` ["1.2", "1.4", "0.1", "0.0"]
       fixed 5 (-156.2) `shouldBe` "-156.20000"
-      titleCase "quiet-mahi" `shouldBe` "Quiet-Mahi"
 
     it "sends FCM data only, as strings" do
       fcmBody "tok" (Alert "T" "B" (KM.fromList [("kind", String "started"), ("session", String "s1"), ("replay", Bool False)]) False)

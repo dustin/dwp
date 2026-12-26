@@ -63,8 +63,9 @@ function pills(options, value, onPick) {
 }
 
 // The card: controls and the animated map. resize is Framework's; order is
-// the riders list (oldest first) for colors.
-export function replayCard(data, { resize, maxHeight, order = [] } = {}) {
+// the riders list (oldest first) for colors; names is {rider: name} from it,
+// and a rider without one is shown by their username as it is (dwp #213).
+export function replayCard(data, { resize, maxHeight, order = [], names = {} } = {}) {
   const runs = data.runs;
   const durs = runs.map(r => r.t[r.t.length - 1]).sort(d3.ascending);
   const median = d3.quantileSorted(durs, 0.5), longest = durs[durs.length - 1];
@@ -189,7 +190,7 @@ export function replayCard(data, { resize, maxHeight, order = [] } = {}) {
       st.hidden.has(r) ? st.hidden.delete(r) : st.hidden.add(r);
       e.currentTarget.setAttribute('aria-pressed', !st.hidden.has(r));
       if (!st.playing) draw();
-    }}><span class="replay-dot" style="background: ${colorOf(r)}"></span>${r[0].toUpperCase() + r.slice(1)} ${n}</button>`)}</div>`;
+    }}><span class="replay-dot" style="background: ${colorOf(r)}"></span>${names[r] ?? r} ${n}</button>`)}</div>`;
 
   return html`<div class="card replay">
     <style>

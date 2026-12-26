@@ -49,7 +49,7 @@ final class RadarTests: XCTestCase {
         let f = Slot(.near).shown(n)
         XCTAssertEqual(f.value, "420")
         XCTAssertEqual(f.unit, "m")
-        XCTAssertEqual(f.note, "Walter · 12s")
+        XCTAssertEqual(f.note, "walter · 12s")
         XCTAssertEqual(f.arrow ?? -1, 28, accuracy: 1e-9)
         XCTAssertFalse(f.dim)
         n.nearby = []

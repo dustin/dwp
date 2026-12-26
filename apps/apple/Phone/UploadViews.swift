@@ -195,7 +195,7 @@ struct UploadForm: View {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(UploadText.when(summary?.start) ?? file.name).font(.title2.bold())
-                    Text(([file.name] + UploadText.facts(summary) + [rider?.capitalized].compactMap { $0 })
+                    Text(([file.name] + UploadText.facts(summary) + [rider].compactMap { $0 })
                         .joined(separator: " · "))
                         .font(.footnote).foregroundStyle(.secondary)
                 }

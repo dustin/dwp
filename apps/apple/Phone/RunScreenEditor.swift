@@ -108,7 +108,7 @@ struct RunScreenEditor: View {
                     Text("None yet").foregroundStyle(.secondary)
                 }
                 ForEach(store.screen.trustedEscorts, id: \.self) { name in
-                    Text(name.capitalized)
+                    Text(name)
                 }
                 .onDelete { store.screen.trustedEscorts.remove(atOffsets: $0) }
             } header: {
@@ -233,7 +233,7 @@ private struct SlotRow: View {
             } else if slot.field == .rider {
                 Picker("Who", selection: Binding(get: { slot.rider ?? "" }, set: { slot.rider = $0.isEmpty ? nil : $0 })) {
                     Text("Pick a rider").tag("")
-                    ForEach(riders, id: \.self) { Text($0.capitalized).tag($0) }
+                    ForEach(riders, id: \.self) { Text($0).tag($0) }
                 }
                 .onAppear { LiveAlerts.shared.loadRiders() }
             }

@@ -137,6 +137,8 @@ site) first to work on another one.
 | `!export` | A zip of all your data: a database file, a GPX per run, and a summary. The link works for 7 days |
 | `!maxhr` | Your max heart rate, for the heart rate zones on your run pages. Without one set, it's the highest from your past year of runs |
 | `!maxhr 182` | Set it; `!maxhr auto` goes back to working it out from your runs |
+| `!name` | Your name, if you've set one. Most places show your username as it is; the hub, compare and replays show your name |
+| `!name Dustin Sallings` | Set it, shown exactly as you write it; `!name none` takes it away |
 
 ## Ask in plain English
 
@@ -168,6 +170,7 @@ Admins can do everything above for any rider by naming them first:
 | `!ask walter ...` | Ask about, or change, another rider's runs |
 | `!export walter` | A zip of another rider's data |
 | `!maxhr walter 182` | Set another rider's max heart rate |
+| `!name walter: Walter W` | Set another rider's name (`!name walter: none` takes it away) |
 | `!publish` | Publish whatever changed (`--dry-run` to just look) |
 
 ### The apps' people

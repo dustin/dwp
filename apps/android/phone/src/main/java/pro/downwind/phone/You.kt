@@ -103,7 +103,7 @@ fun AccountCard() {
     // Asking for another name once linked takes two deliberate taps (Dustin, 2026-12-03).
     var changing by rememberSaveable { mutableStateOf(false) }
     var confirming by remember { mutableStateOf(false) }
-    val linked = account?.takeIf { it.status == "linked" }?.name?.replaceFirstChar { it.uppercase() }
+    val linked = account?.takeIf { it.status == "linked" }?.name
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (linked != null && !changing) {
             Text("You're $linked", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
@@ -622,7 +622,7 @@ fun UploadForm(file: SharedFile, preset: Upload?, editName: () -> Unit, sent: (S
             Column {
                 Text(UploadText.whenOf(summary?.start) ?: file.name, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    (listOf(file.name) + UploadText.facts(summary) + listOfNotNull(rider?.replaceFirstChar { it.uppercase() })).joinToString(" · "),
+                    (listOf(file.name) + UploadText.facts(summary) + listOfNotNull(rider)).joinToString(" · "),
                     fontSize = 13.sp, color = Secondary,
                 )
             }

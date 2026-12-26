@@ -290,7 +290,7 @@ struct EscortSetupView: View {
                         if with.contains(r) { with.remove(r) } else { with.insert(r) }
                     } label: {
                         HStack {
-                            Text(r.capitalized).foregroundStyle(.primary)
+                            Text(r).foregroundStyle(.primary)
                             Spacer()
                             if with.contains(r) { Image(systemName: "checkmark").foregroundStyle(.tint) }
                         }
@@ -381,7 +381,7 @@ struct ReceiptLine: View {
                 .font(.caption2).foregroundStyle(through ? Color.secondary : Color.orange)
         } else {
             let parts = receipts.map { r -> Text in
-                let name = r.rider.capitalized
+                let name = r.rider
                 let age = r.after.map { " " + OutText.age($0) } ?? ""
                 switch r.state {
                 case .sending: return Text("… \(name) sending").foregroundColor(.orange)
@@ -454,7 +454,7 @@ struct EscortBar: View {
     private var status: String {
         if let p = escort.problem { return p }
         if let f = escort.failing { return "Not getting through (\(f)), retrying" }
-        let with = escort.info.flatMap { $0.riders.isEmpty ? nil : "with " + $0.riders.map(\.capitalized).joined(separator: ", ") }
+        let with = escort.info.flatMap { $0.riders.isEmpty ? nil : "with " + $0.riders.joined(separator: ", ") }
         let sent = escort.sentAt.map { "sent \(OutText.age(Date().timeIntervalSince($0))) ago" } ?? "starting…"
         return [with, sent].compactMap { $0 }.joined(separator: " · ")
     }
@@ -483,7 +483,7 @@ struct SendBanner: View {
                     HStack(alignment: .top, spacing: 8) {
                         Text(h.symbol).font(.title3)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(h.title) → \(h.to.map { $0.map(\.capitalized).joined(separator: ", ") } ?? "everyone")")
+                            Text("\(h.title) → \(h.to.map { $0.joined(separator: ", ") } ?? "everyone")")
                                 .font(.subheadline.bold()).foregroundStyle(.primary).lineLimit(1)
                             ReceiptLine(hint: h, receipts: rs, through: through)
                         }
@@ -523,7 +523,7 @@ struct RiderStrip: View {
             HStack(spacing: 6) {
                 ForEach(with) { t in
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(t.rider.capitalized).font(.caption.bold())
+                        Text(t.rider).font(.caption.bold())
                         Text(line(t)).font(.caption2).foregroundStyle(t.offCourse ? .orange : .secondary).lineLimit(1)
                     }
                     .padding(.horizontal, 8).padding(.vertical, 5)
@@ -555,9 +555,9 @@ struct ToMenu: View {
     var body: some View {
         Menu {
             Button(riders.count > 1 ? "Everyone (\(riders.count))" : "Everyone") { escort.hintTo = nil }
-            ForEach(riders, id: \.self) { r in Button(r.capitalized) { escort.hintTo = r } }
+            ForEach(riders, id: \.self) { r in Button(r) { escort.hintTo = r } }
         } label: {
-            Label("To \(escort.hintTo?.capitalized ?? (riders.count > 1 ? "everyone (\(riders.count))" : "everyone"))",
+            Label("To \(escort.hintTo ?? (riders.count > 1 ? "everyone (\(riders.count))" : "everyone"))",
                   systemImage: "chevron.down")
                 .font(.caption.bold())
         }
@@ -642,7 +642,7 @@ struct MessagesView: View {
                 Section("Sent") {
                     ForEach(escort.sent) { h in
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("\(h.symbol) \(h.title) → \(h.to.map { $0.map(\.capitalized).joined(separator: ", ") } ?? "everyone") · "
+                            Text("\(h.symbol) \(h.title) → \(h.to.map { $0.joined(separator: ", ") } ?? "everyone") · "
                                  + Self.hm.string(from: Date(timeIntervalSince1970: h.t)))
                                 .font(.subheadline)
                             ReceiptLine(hint: h, receipts: escort.receipts(h, mine: mine), through: escort.through[h.id] != nil)
@@ -720,7 +720,7 @@ struct ComposerView: View {
                         dismiss()
                     }
                 } else {
-                    Button(escort.hintTo.map { "Send to \($0.capitalized)" } ?? "Send to everyone") {
+                    Button(escort.hintTo.map { "Send to \($0)" } ?? "Send to everyone") {
                         let m = made
                         if keep { EscortMessages.shared.save(m) }
                         escort.send(m)

@@ -159,7 +159,7 @@ def find_lost(say=None):
         log(f"phone uploads: importing again {len(queued)} the database lost: " + ", ".join(u["id"] for u in queued))
         if say:
             say("📱 The database lost " + (f"{len(queued)} imported runs" if len(queued) > 1 else "an imported run")
-                + "; importing again: " + ", ".join(f"{u['rider'].title()} {u['name']}" for u in queued))
+                + "; importing again: " + ", ".join(f"{u['rider']} {u['name']}" for u in queued))
 
 
 def partners_sql(rider, start, end, uid):
@@ -240,8 +240,8 @@ def import_upload(u, tmp):
     report = {"text": "\n".join(lines + recs), "url": url, "run": row["id"], "published": bool(pub.get("ok"))}
     if not pub.get("ok"):
         report["publishError"] = pub.get("error")
-    room_text = f"📱 {rider.title()}: {text}" + ("\n" + "\n".join(recs) if recs else "")
-    room_html = f"📱 {escape(rider.title())}: {html}" + ("<br>" + "<br>".join(map(escape, recs)) if recs else "")
+    room_text = f"📱 {rider}: {text}" + ("\n" + "\n".join(recs) if recs else "")
+    room_html = f"📱 {escape(rider)}: {html}" + ("<br>" + "<br>".join(map(escape, recs)) if recs else "")
     return "done", report, (room_text, room_html)
 
 
@@ -316,7 +316,7 @@ class Uploads:
         self.save()
         if self.handoff:
             why = ((u.get("report") or {}).get("why") or "").strip().split("\n")[0]
-            self.handoff(f"📱 {u['rider'].title()} {u['name']} did not import and I have stopped "
+            self.handoff(f"📱 {u['rider']} {u['name']} did not import and I have stopped "
                          f"trying it: {why or 'no reason given'}. Send the file again, or have a "
                          f"look at why it did not work.")
 

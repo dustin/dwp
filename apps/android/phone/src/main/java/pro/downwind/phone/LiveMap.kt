@@ -674,7 +674,7 @@ private fun RiderCard(
         Box(Modifier.width(4.dp).size(width = 4.dp, height = 64.dp).background(color, RoundedCornerShape(2.dp)))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text((t.emoji?.let { "$it " } ?: "") + t.rider.replaceFirstChar { it.uppercase() }, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text((t.emoji?.let { "$it " } ?: "") + t.rider, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 // The foil last, so it's what gives way when the line is full (#60).
                 Text(
                     listOfNotNull(t.spot?.let { s -> Spot.entries.firstOrNull { it.file == s }?.label }, whenLine(t, st), t.foil).joinToString(" · "),
