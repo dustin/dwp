@@ -498,7 +498,7 @@ spec = do
       bot w "done" ["request" .= rid]
       later <- length <$> sentMessages w
       bot w "hello" []
-      filter ((== "trim") . apiKind) . drop later <$> sentMessages w `shouldReturn` []
+      map apiKind . filter ((== "trim") . apiKind) . drop later <$> sentMessages w `shouldReturn` []
 
     it "hands a trim's new ends to the bot (dwp #112)" do
       w <- newWorld
