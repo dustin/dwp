@@ -152,6 +152,13 @@ export function fetchRiders() {
   return ridersP;
 }
 
+// A rider's name for showing: the name they set, as written, else their
+// username as it is, never re-capitalized (dwp #213). nameOf(rider).
+export const riderNamer = () => fetchRiders().then(rs => {
+  const names = new Map(rs.map(r => [r.rider, r.name]));
+  return r => names.get(r) ?? r;
+});
+
 // The riders with runs who take part in `flag`, e.g. ridersWith('hub').
 export const ridersWith = flag => fetchRiders().then(rs => rs.filter(r => r[flag] && r.runs !== 0));
 

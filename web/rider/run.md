@@ -26,7 +26,7 @@ import * as tl from "./components/timeline.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {runRelevance} from "./components/relevance.js";
 import {courses, courseOf, courseHref, standing, clock as courseClock, diff as courseDiff} from "./components/courses.js";
-import {fetchMeta, fetchActivities, fetchRiders, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor, fetchRunJson} from "./components/data.js";
+import {fetchMeta, fetchActivities, fetchRiders, riderNamer, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor, fetchRunJson} from "./components/data.js";
 
 // Every run, downwind or not: any run's page opens (the lists elsewhere
 // show downwinds only).
@@ -48,6 +48,7 @@ const runMeta = runMetaMap[thisId] || d3.greatest(allRuns.filter(d => d.downwind
 const show = runRelevance(runMeta, await fetchActivities());
 // Other riders who did this run too, if any.
 const rodeWith = (await fetchTogether()).get(runMeta.id);
+const nameOf = await riderNamer();
 // Entered by hand (db/import-manual.sql): summary numbers only, and the map
 // shows an approximate route.
 const noTrack = !runMeta.has_track;
@@ -62,7 +63,7 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
     ${runMeta.foil ? `on the ${runMeta.foil}${runMeta.tail ? ` with the ${runMeta.tail}${/tail|stab/i.test(runMeta.tail) ? "" : " tail"}` : ""}` : runMeta.board ? `on the ${runMeta.board}` : ""}
     · ${html`<a href="track.html?id=${runMeta.id}">Open map</a>`}
     · ${editMenu}
-    ${rodeWith ? html`· <a href="together.html?id=${runMeta.id}">Compare with ${rodeWith.map(t => t.other_rider[0].toUpperCase() + t.other_rider.slice(1)).join(", ")}</a>` : ""}
+    ${rodeWith ? html`· <a href="together.html?id=${runMeta.id}">Compare with ${rodeWith.map(t => nameOf(t.other_rider)).join(", ")}</a>` : ""}
 </div>
 
 ```js

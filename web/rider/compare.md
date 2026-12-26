@@ -24,7 +24,7 @@ import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./c
 import * as fmt from "./components/formatters.js";
 import * as tl from "./components/timeline.js";
 import {foilingSpeed} from "./components/speeds.js";
-import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchSwell, toRelative, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
+import {fetchMeta, riderFile, rider, ridersWith, riderNamer, withRider, fetchRun, fetchWind, fetchSwell, toRelative, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
 import {primarySwell} from "./components/swell.js";
 import {fetchBuoySnapshot, hasBuoyData, buoySite, runMidpoint, BUOY_DATA_START} from "./components/data.js";
 import {buoyComparison} from "./components/buoy-snapshot.js";
@@ -47,9 +47,9 @@ const meta1 = byId(runs1)[id1], meta2 = byId(runs2 ?? runs1)[id2];
 const csvFetches = [meta1, meta2].map(fetchRun);
 // Two riders: name them; one rider: tell the runs apart by date.
 const together = r1 !== r2;
-const cap = s => s[0].toUpperCase() + s.slice(1);
-const label1 = together ? cap(r1) : fmt.timestamp(meta1.ts);
-const label2 = together ? cap(r2) : fmt.timestamp(meta2.ts);
+const nameOf = await riderNamer();
+const label1 = together ? nameOf(r1) : fmt.timestamp(meta1.ts);
+const label2 = together ? nameOf(r2) : fmt.timestamp(meta2.ts);
 const theFoil = (m, cls) => /^unknown/.test(m.foil)
   ? html`an <span class=${cls}>unknown foil</span>`
   : html`the <span class=${cls}>${m.foil}</span>`;

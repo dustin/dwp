@@ -6,7 +6,7 @@ title: Sign in
 import {rider, fetchRiders} from "./components/data.js";
 import {supported, deviceKey, linkCode, lastAccount, refresh, signIn, signOut, flush} from "./components/sign-in.js";
 
-const riderName = ((await fetchRiders()).find(r => r.rider === rider)?.name) ?? rider[0].toUpperCase() + rider.slice(1);
+const riderName = ((await fetchRiders()).find(r => r.rider === rider)?.name) ?? rider;
 // Where to go back to once signed in (the run page's link says).
 const back = (() => {
   const b = new URLSearchParams(location.search).get("back") ?? "";

@@ -12,7 +12,7 @@ import {createColorizer, FOIL_THRESHOLD_KPH} from "./components/color.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import * as fmt from "./components/formatters.js";
-import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchTogether, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
+import {fetchMeta, riderFile, rider, ridersWith, riderNamer, withRider, fetchRun, fetchWind, fetchTogether, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
 
 const urlParams = new URLSearchParams(window.location.search);
 
@@ -36,8 +36,8 @@ const courseLines = courseLinesForRuns(await fetchBeachLines(), metas);
 const HUES = [140, 30, 210, 280, 340, 55];
 const hue = i => HUES[i % HUES.length];
 const colorOf = i => `hsl(${hue(i)}, 80%, 48%)`;
-const cap = s => s[0].toUpperCase() + s.slice(1);
-const riders = metas.map((m, i) => ({meta: m, csv: csvs[i], name: cap(m.rider), color: colorOf(i)}));
+const nameOf = await riderNamer();
+const riders = metas.map((m, i) => ({meta: m, csv: csvs[i], name: nameOf(m.rider), color: colorOf(i)}));
 const colorizers = csvs.map((c, i) => createColorizer(c, hue(i)));
 const first = metas[0];
 // ?rider= shows another rider's run from any host.

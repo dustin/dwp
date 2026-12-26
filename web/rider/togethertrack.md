@@ -157,7 +157,7 @@ pager: false
 </style>
 
 ```js
-import {fetchMeta, riderFile, rider, ridersWith, withRider, fetchRun, fetchWind, fetchTogether, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
+import {fetchMeta, riderFile, rider, ridersWith, riderNamer, withRider, fetchRun, fetchWind, fetchTogether, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
 import {compareTrackViewer} from "./components/compare-track-viewer.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
@@ -190,8 +190,8 @@ const wind = windSpan ? await fetchWind(windSpan) : [];
 const HUES = [140, 30, 210, 280, 340, 55];
 const hue = i => HUES[i % HUES.length];
 const colors = metas.map((m, i) => `hsl(${hue(i)}, 80%, 55%)`);
-const cap = s => s[0].toUpperCase() + s.slice(1);
-const names = metas.map(m => cap(m.rider));
+const nameOf = await riderNamer();
+const names = metas.map(m => nameOf(m.rider));
 const colorizers = csvs.map((c, i) => createColorizer(c, hue(i)));
 const fastestSegments = csvs.map(fastestKm);
 const callouts = metas.flatMap((m, i) =>
