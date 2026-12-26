@@ -47,11 +47,25 @@ public enum EditValue: Codable, Sendable, Equatable, Hashable {
     public var object: [String: EditValue]? { if case .object(let o) = self { o } else { nil } }
 }
 
+/// What an edit is of: a run (with its id), the rider's gear, or the rider.
+public enum EditSubject: String, Codable, Sendable, Equatable {
+    case run, gear, rider
+
+    /// For an edit that doesn't say (one an older build kept, or a server's
+    /// from before edits said), as dwp-api's impliedSubject has it.
+    public static func implied(run: String?, field: String) -> EditSubject {
+        if run != nil { return .run }
+        return field.prefix { $0 != ":" } == "gear-item" ? .gear : .rider
+    }
+}
+
 /// One edit, as the device keeps and sends it.
 public struct Edit: Codable, Sendable, Equatable, Identifiable {
     /// Made when the rider asks: sending it again changes nothing.
     public var id: String
-    /// The run's id; nil for the rider's gear.
+    /// What it's of; a run's edit has the run's id, the others none.
+    public var subject: EditSubject
+    /// The run's id; nil unless subject is run.
     public var run: String?
     public var field: String
     /// What the field was. nil: the device can't know (a run's wing, which
@@ -61,9 +75,10 @@ public struct Edit: Codable, Sendable, Equatable, Identifiable {
     /// When the rider asked, epoch seconds.
     public var made: Double
 
-    public init(id: String = UUID().uuidString.lowercased(), run: String?, field: String, from: EditValue?,
-                to: EditValue, made: Double = Date().timeIntervalSince1970) {
+    public init(id: String = UUID().uuidString.lowercased(), subject: EditSubject, run: String?, field: String,
+                from: EditValue?, to: EditValue, made: Double = Date().timeIntervalSince1970) {
         self.id = id
+        self.subject = subject
         self.run = run
         self.field = field
         self.from = from
@@ -71,13 +86,15 @@ public struct Edit: Codable, Sendable, Equatable, Identifiable {
         self.made = made
     }
 
-    enum CodingKeys: String, CodingKey { case id, run, field, from, to, made }
+    enum CodingKeys: String, CodingKey { case id, subject, run, field, from, to, made }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         run = try c.decodeIfPresent(String.self, forKey: .run)
         field = try c.decode(String.self, forKey: .field)
+        // an outbox an older build kept doesn't say
+        subject = try c.decodeIfPresent(EditSubject.self, forKey: .subject) ?? .implied(run: run, field: field)
         // a from that's there and null is a value (no gear); one that isn't there is "can't know"
         from = try c.contains(.from) ? c.decode(EditValue.self, forKey: .from) : nil
         to = try c.decode(EditValue.self, forKey: .to)
@@ -87,6 +104,7 @@ public struct Edit: Codable, Sendable, Equatable, Identifiable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
+        try c.encode(subject, forKey: .subject)
         try c.encodeIfPresent(run, forKey: .run)
         try c.encode(field, forKey: .field)
         if let from { try c.encode(from, forKey: .from) }
@@ -98,27 +116,27 @@ public struct Edit: Codable, Sendable, Equatable, Identifiable {
 
     /// The run's activity (a slug) or downwind (true/false).
     public static func activity(run: String, from: String?, to: String) -> Edit {
-        Edit(run: run, field: "activity", from: from.map(EditValue.string), to: .string(to))
+        Edit(subject: .run, run: run, field: "activity", from: from.map(EditValue.string), to: .string(to))
     }
 
     public static func downwind(run: String, from: Bool, to: Bool) -> Edit {
-        Edit(run: run, field: "downwind", from: .bool(from), to: .bool(to))
+        Edit(subject: .run, run: run, field: "downwind", from: .bool(from), to: .bool(to))
     }
 
     /// The run's gear of a kind: a name, or nil for none. from nil when the
     /// published files don't say (kinds other than foil, board, tail).
     public static func gear(run: String, kind: String, from: EditValue?, to: String?) -> Edit {
-        Edit(run: run, field: "gear:\(kind)", from: from, to: .name(to))
+        Edit(subject: .run, run: run, field: "gear:\(kind)", from: from, to: .name(to))
     }
 
     /// The run's trim: its kept part's ends, nil for an end not trimmed.
     public static func trim(run: String, from: (start: Double?, end: Double?), to: (start: Double?, end: Double?)?) -> Edit {
-        Edit(run: run, field: "trim", from: ends(from), to: to.map(ends) ?? .null)
+        Edit(subject: .run, run: run, field: "trim", from: ends(from), to: to.map(ends) ?? .null)
     }
 
     /// Trimmed again where it starts or ends on land.
     public static func autoTrim(run: String, from: (start: Double?, end: Double?)) -> Edit {
-        Edit(run: run, field: "trim", from: ends(from), to: .string("auto"))
+        Edit(subject: .run, run: run, field: "trim", from: ends(from), to: .string("auto"))
     }
 
     private static func ends(_ e: (start: Double?, end: Double?)) -> EditValue {
@@ -127,7 +145,7 @@ public struct Edit: Codable, Sendable, Equatable, Identifiable {
 
     /// The reading at time at (epoch seconds) left out of the top speed, or put back.
     public static func glitch(run: String, at: Double, dropped: Bool) -> Edit {
-        Edit(run: run, field: "glitch:\(Int(at.rounded()))", from: .bool(!dropped), to: .bool(dropped))
+        Edit(subject: .run, run: run, field: "glitch:\(Int(at.rounded()))", from: .bool(!dropped), to: .bool(dropped))
     }
 
     /// Characters in a rider's name, as the bot keeps it (bot/common.py NAME_MAX).
@@ -140,7 +158,7 @@ public struct Edit: Codable, Sendable, Equatable, Identifiable {
         func clean(_ s: String?) -> EditValue {
             .name(s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 })
         }
-        return Edit(run: nil, field: "name", from: clean(from), to: clean(to))
+        return Edit(subject: .rider, run: nil, field: "name", from: clean(from), to: clean(to))
     }
 
     /// A piece of the rider's gear: from nil for a new one. Only the keys
@@ -160,7 +178,7 @@ public struct Edit: Codable, Sendable, Equatable, Identifiable {
             to["retired"] = to["retired"] ?? .bool(false)
             to["for"] = to["for"] ?? .array([])
         }
-        return Edit(run: nil, field: "gear-item:\(kind)", from: was, to: .object(to))
+        return Edit(subject: .gear, run: nil, field: "gear-item:\(kind)", from: was, to: .object(to))
     }
 }
 
@@ -257,7 +275,7 @@ public struct EditLog: Codable, Sendable, Equatable {
     /// One line per edit for the Edits list: waiting first, then dwp-api's.
     public var rows: [EditRow] {
         outbox.reversed().map { EditRow(edit: $0, state: "waiting", current: nil, why: refused[$0.id], mine: true) }
-            + sent.map { EditRow(edit: Edit(id: $0.id, run: $0.run, field: $0.field, from: $0.from, to: $0.to, made: $0.made),
+            + sent.map { EditRow(edit: Edit(id: $0.id, subject: .implied(run: $0.run, field: $0.field), run: $0.run, field: $0.field, from: $0.from, to: $0.to, made: $0.made),
                                  state: $0.state, current: $0.current, why: $0.why, mine: $0.mine) }
     }
 }
@@ -327,6 +345,6 @@ public struct EditRow: Sendable, Equatable, Identifiable {
     /// The edit to send for "Use mine" on a conflict: the same change, from what it is now.
     public var again: Edit? {
         guard state == "conflict" else { return nil }
-        return Edit(run: edit.run, field: edit.field, from: current ?? .null, to: edit.to)
+        return Edit(subject: edit.subject, run: edit.run, field: edit.field, from: current ?? .null, to: edit.to)
     }
 }

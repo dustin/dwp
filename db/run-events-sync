@@ -93,7 +93,7 @@ def save_health(workouts):
     return rows[-1][-1]
 
 
-EDIT_COLS = [("id", "UUID"), ("device", "VARCHAR"), ("rider", "VARCHAR"), ("run", "VARCHAR"),
+EDIT_COLS = [("id", "UUID"), ("device", "VARCHAR"), ("rider", "VARCHAR"), ("subject", "VARCHAR"), ("run", "VARCHAR"),
              ("field", "VARCHAR"), ("from_value", "VARCHAR"), ("to_value", "VARCHAR"),
              ("made", "TIMESTAMPTZ"), ("received", "TIMESTAMPTZ"), ("state", "VARCHAR"),
              ("current_value", "VARCHAR"), ("why", "VARCHAR"), ("done", "TIMESTAMPTZ"),
@@ -106,15 +106,17 @@ def stamp(t):
 
 
 def edit_row(e):
-    return (e["id"], e["device"], e["rider"], e.get("run"), e["field"], e.get("from_value"), e["to_value"],
+    return (e["id"], e["device"], e["rider"], e.get("subject"), e.get("run"), e["field"], e.get("from_value"), e["to_value"],
             stamp(e["made"]), stamp(e["received"]), e["state"], e.get("current_value"), e.get("why"),
             stamp(e.get("done")), stamp(e["changed"]))
 
 
-def save_edits(edits):
-    """Replace each edit's row with dwp-api's; the latest change seen, epoch seconds."""
-    duckdb(temp_table("new_edits", EDIT_COLS, [edit_row(e) for e in edits]) + """
-        insert or replace into app_edits by name select * from new_edits;
+def save_edits(edits, subject=True):
+    """Replace each edit's row with dwp-api's; the latest change seen, epoch
+    seconds. subject False: the database has no app_edits.subject yet
+    (migrate-edit-subject.sql), so it's left out."""
+    duckdb(temp_table("new_edits", EDIT_COLS, [edit_row(e) for e in edits]) + f"""
+        insert or replace into app_edits by name select * {'' if subject else 'exclude (subject) '}from new_edits;
         """, what="app_edits upsert")
     return max(e["changed"] for e in edits)
 
@@ -293,6 +295,9 @@ def main():
     seq = duckdb("select coalesce(max(seq), 0) as last from run_health;", json_out=True)[0]["last"]
     has_edits = duckdb("select count(*) as n from duckdb_tables() where database_name = current_database() "
                        "and table_name = 'app_edits';", json_out=True)[0]["n"] > 0
+    has_subject = has_edits and duckdb(
+        "select count(*) as n from duckdb_columns() where database_name = current_database() "
+        "and table_name = 'app_edits' and column_name = 'subject';", json_out=True)[0]["n"] > 0
     # at or after the latest change kept (a hair before, for the float's rounding): those come again, harmlessly
     since = duckdb("select coalesce(epoch(max(changed)), 0) as t from app_edits;",
                    json_out=True)[0]["t"] - 0.001 if has_edits else 0
@@ -308,7 +313,7 @@ def main():
         edits = got.get("edits", []) if has_edits else []
         more_edits = len(edits) >= got["limit"]
         if edits:
-            latest = save_edits(edits)
+            latest = save_edits(edits, has_subject)
             n_edits += len(edits)
             # a whole page changed at one moment can't be paged past by time
             more_edits = more_edits and latest > since

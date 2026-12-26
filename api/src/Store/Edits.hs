@@ -37,9 +37,9 @@ acceptEdits c who reqs now = riderOf c who >>= \case
         | otherwise -> pure (Accepted a.acked ((e.id, "that id is taken; make the edit again") : a.refused) a.new)
       Nothing -> do
         execute c
-          "INSERT INTO edits(id, device, rider, run, field, from_value, to_value, made, received, state)\
-          \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')"
-          [ toField e.id, toField who, toField rider, toField e.run, toField e.field
+          "INSERT INTO edits(id, device, rider, subject, run, field, from_value, to_value, made, received, state)\
+          \ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued')"
+          [ toField e.id, toField who, toField rider, toField (subjectText e.subject), toField e.run, toField e.field
           , toField (jsonText <$> e.from), toField (jsonText e.to), toField e.made, toField now ]
         row <- fromMaybe (dbError "edit missing after a write") <$> editRow c e.id
         pure (Accepted (e.id : a.acked) a.refused (row : a.new))
@@ -91,8 +91,9 @@ rowOf r =
     { id = col "id" r
     , device = col "device" r
     , rider = col "rider" r
-    , run = col "run" r
-    , field = col "field" r
+    , subject = fromMaybe (impliedSubject runId fieldName) (col "subject" r >>= parseSubject)
+    , run = runId
+    , field = fieldName
     , from = valueOf <$> col "from_value" r
     , to = valueOf (col "to_value" r)
     , made = col "made" r
@@ -104,3 +105,5 @@ rowOf r =
     }
   where
     st = col "state" r :: Text
+    runId = col "run" r
+    fieldName = col "field" r

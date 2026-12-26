@@ -269,7 +269,8 @@ tables =
   , "  id TEXT PRIMARY KEY,                     -- the device's id for it: sending it again changes nothing"
   , "  device TEXT NOT NULL,                    -- the device that sent it"
   , "  rider TEXT NOT NULL,"
-  , "  run TEXT,                                -- the run's id; null for the rider's gear"
+  , "  subject TEXT,                            -- run | gear | rider: what it's of (null: before it was kept, see impliedSubject)"
+  , "  run TEXT,                                -- the run's id; null unless it's a run's"
   , "  field TEXT NOT NULL,                     -- activity, downwind, gear:<kind>, trim, glitch:<tsi>, split, join, gear-item:<kind>"
   , "  from_value TEXT,                         -- JSON: what the device saw; null when it can't know"
   , "  to_value TEXT NOT NULL,                  -- JSON: what it's to be"
@@ -366,6 +367,7 @@ added =
                     , ("unregistered_ended", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_messages", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_help", "INTEGER")]) -- null: as help, for a device an older app registered
   , ("crew_members", [("help", "TEXT NOT NULL DEFAULT 'notify'")]) -- see keepHelpOff
+  , ("edits", [("subject", "TEXT")]) -- what an edit is of (dwp #175)
   , ("devices", [("rider", "TEXT"), ("claim", "TEXT"), ("refused", "TEXT"), ("vouched_by", "TEXT"), ("claimed", "TEXT"), ("why", "TEXT")
                 , ("quiet", "INTEGER NOT NULL DEFAULT 0")
                 , ("via", "TEXT"), ("model", "TEXT"), ("os", "TEXT"), ("ver", "TEXT"), ("ip", "TEXT")

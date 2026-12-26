@@ -28,6 +28,19 @@ class EditsTest {
         assertEquals(JsonNull, back.outbox[1].from)
     }
 
+    @Test fun eachEditSaysWhatItsOf() {
+        assertEquals(JsonPrimitive("run"), Edit.activity("r", "sup", "wing").json()["subject"])
+        val item = Edit.gearItem("foil", null, "Orca 685", null, null)
+        assertEquals(JsonPrimitive("gear"), item.json()["subject"])
+        assertNull(item.json()["run"])
+        assertEquals(JsonPrimitive("rider"), Edit.riderName(null, "D").json()["subject"])
+        // an outbox an older build saved, without one: as dwp-api implies it
+        val old = kotlinx.serialization.json.Json.parseToJsonElement(
+            """[{"id":"a","field":"gear-item:board","to":null,"made":1},{"id":"b","run":"r","field":"trim","to":null,"made":1},{"id":"c","field":"name","to":null,"made":1}]""")
+        assertEquals(listOf(EditSubject.GEAR, EditSubject.RUN, EditSubject.RIDER),
+            (old as JsonArray).map { Edit.of(it.jsonObject)!!.subject })
+    }
+
     @Test fun fields() {
         assertEquals("glitch:1766401234", Edit.glitch("r", 1766401234.4, true).field)
         assertEquals(JsonPrimitive("auto"), Edit.autoTrim("r", 10.0 to null).to)

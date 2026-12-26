@@ -68,39 +68,62 @@ def run_of(rider, run, received=None):
     raise Waiting()
 
 
+# What each field is of (its edit's subject), and whether it's
+# "field:what" (gear:foil, glitch:<tsi>) or the name alone.
+FIELDS = {
+    "activity": ("run", False), "downwind": ("run", False), "gear": ("run", True), "trim": ("run", False),
+    "glitch": ("run", True), "split": ("run", False), "join": ("run", False),
+    "gear-item": ("gear", True),
+    "name": ("rider", False),
+}
+SUBJECTS = {"run": "a run's", "gear": "the rider's gear", "rider": "the rider's"}
+
+
+def subject_of(e):
+    """What edit e is of, as dwp-api says; for a row from before it said,
+    as dwp-api's impliedSubject has it."""
+    s = e.get("subject")
+    if s:
+        return s
+    if e.get("run") is not None:
+        return "run"
+    return "gear" if str(e.get("field") or "").partition(":")[0] == "gear-item" else "rider"
+
+
 def settle(e):
     """How edit e (dwp-api's row) goes, done: {state, current?, why?}."""
     field, rider, dwid = str(e.get("field") or ""), e.get("rider"), e.get("run")
-    name, _, of = field.partition(":")
+    name, colon, of = field.partition(":")
+    subject = subject_of(e)
     try:
         if not rider:
             raise Refused("no rider")
+        if name not in FIELDS or FIELDS[name][1] != bool(colon and of):
+            raise Refused(f"unknown field: {field}")
+        if FIELDS[name][0] != subject:
+            raise Refused(f"{name} is {SUBJECTS[FIELDS[name][0]]}, not {SUBJECTS.get(subject, subject)}")
+        if subject != "run" and dwid is not None:
+            raise Refused(f"a {subject} edit has no run")
         if name == "gear-item":
-            if dwid is not None:
-                raise Refused("gear-item is the rider's gear, not a run's")
             kind = gear_kind(of)
             return compare_apply(e, gear_item(rider, kind, ident(e)), lambda to: set_gear_item(rider, kind, ident(e), to))
-        if name == "name" and not of:
-            if dwid is not None:
-                raise Refused("name is the rider's, not a run's")
+        if name == "name":
             return name_edit(e, rider)
         dwid = run_of(rider, dwid, e.get("received"))
-        if name == "activity" and not of:
+        if name == "activity":
             return compare_apply(e, run_value(dwid, "activity"), lambda to: set_activity(dwid, to))
-        if name == "downwind" and not of:
+        if name == "downwind":
             return compare_apply(e, run_value(dwid, "downwind"), lambda to: set_downwind(dwid, to))
-        if name == "gear" and of:
+        if name == "gear":
             kind = gear_kind(of)
             return compare_apply(e, run_gear(dwid, kind), lambda to: set_run_gear(dwid, rider, kind, to))
-        if name == "trim" and not of:
+        if name == "trim":
             return trim_edit(e, dwid, rider)
-        if name == "glitch" and of:
+        if name == "glitch":
             return compare_apply(e, glitch(dwid, seconds(of)), lambda to: set_glitch(dwid, rider, seconds(of), to))
-        if name == "split" and not of:
+        if name == "split":
             return split_edit(e, dwid)
-        if name == "join" and not of:
-            return compare_apply(e, joined_with(dwid, rider), lambda to: join(dwid, rider, e.get("from"), to))
-        raise Refused(f"no such field {field}")
+        return compare_apply(e, joined_with(dwid, rider), lambda to: join(dwid, rider, e.get("from"), to))
     except Refused as why:
         return {"state": "refused", "why": str(why)}
     except Failed as why:

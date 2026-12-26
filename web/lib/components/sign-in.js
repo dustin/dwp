@@ -225,13 +225,15 @@ export function flush(onRefused = () => {}) {
   return flushing;
 }
 
-// Queue edits ({run?, field, from?, to}; from left out when this page can't
-// know it) and try to send them now. Their ids, as kept.
+// Queue edits ({subject?, run?, field, from?, to}; from left out when this
+// page can't know it) and try to send them now. Their ids, as kept. The
+// subject (what it's of: run, gear or rider) is the run's when there's a run.
 export function sendEdits(edits, onRefused) {
   const made = Date.now() / 1000;
   const items = edits.map(e => {
     const id = crypto.randomUUID();
-    return { id, edit: { id, ...e, made }, at: Date.now() };
+    const subject = e.subject ?? (e.run ? 'run' : e.field.split(':')[0] === 'gear-item' ? 'gear' : 'rider');
+    return { id, edit: { id, subject, ...e, made }, at: Date.now() };
   });
   localStorage.setItem(OUTBOX, JSON.stringify([...outbox(), ...items]));
   if (onRefused) for (const i of items) refusedBy.set(i.id, onRefused);

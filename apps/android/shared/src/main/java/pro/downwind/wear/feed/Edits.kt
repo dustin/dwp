@@ -27,8 +27,26 @@ private val JsonElement?.bool: Boolean? get() = (this as? JsonPrimitive)?.takeIf
 private val JsonElement?.num: Double? get() = (this as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull
 private val JsonElement?.obj: JsonObject? get() = this as? JsonObject
 
+/** What an edit is of: a run (with its id), the rider's gear, or the rider. */
+enum class EditSubject(val json: String) {
+    RUN("run"), GEAR("gear"), RIDER("rider");
+
+    companion object {
+        fun of(s: String?): EditSubject? = entries.firstOrNull { it.json == s }
+
+        /** For an edit that doesn't say (an older build's outbox, a server's from before), as dwp-api's impliedSubject. */
+        fun implied(run: String?, field: String): EditSubject = when {
+            run != null -> RUN
+            field.substringBefore(':') == "gear-item" -> GEAR
+            else -> RIDER
+        }
+    }
+}
+
 /** One edit, as the device keeps and sends it. */
 data class Edit(
+    /** What it's of; a run's edit has the run's id, the others none. */
+    val subject: EditSubject,
     val run: String?,
     val field: String,
     /** What the field was. null: the device can't know (a run's wing, which runs.csv doesn't carry), so it applies whatever it is. */
@@ -41,6 +59,7 @@ data class Edit(
 ) {
     fun json(): JsonObject = JsonObject(buildMap {
         put("id", JsonPrimitive(id))
+        put("subject", JsonPrimitive(subject.json))
         run?.let { put("run", JsonPrimitive(it)) }
         put("field", JsonPrimitive(field))
         from?.let { put("from", it) }
@@ -51,6 +70,7 @@ data class Edit(
     companion object {
         fun of(o: JsonObject): Edit? = runCatching {
             Edit(
+                subject = EditSubject.of(o["subject"].str) ?: EditSubject.implied(o["run"].str, o["field"].str!!),
                 run = o["run"].str,
                 field = o["field"].str!!,
                 from = o["from"],
@@ -61,25 +81,25 @@ data class Edit(
         }.getOrNull()
 
         /** The run's activity (a slug). */
-        fun activity(run: String, from: String?, to: String) = Edit(run, "activity", from?.let(::JsonPrimitive), JsonPrimitive(to))
+        fun activity(run: String, from: String?, to: String) = Edit(EditSubject.RUN, run, "activity", from?.let(::JsonPrimitive), JsonPrimitive(to))
 
-        fun downwind(run: String, from: Boolean, to: Boolean) = Edit(run, "downwind", JsonPrimitive(from), JsonPrimitive(to))
+        fun downwind(run: String, from: Boolean, to: Boolean) = Edit(EditSubject.RUN, run, "downwind", JsonPrimitive(from), JsonPrimitive(to))
 
         /** The run's gear of a kind: a name, or null for none. from null when the published files don't say (kinds other than foil, board, tail). */
-        fun gear(run: String, kind: String, from: JsonElement?, to: String?) = Edit(run, "gear:$kind", from, editName(to))
+        fun gear(run: String, kind: String, from: JsonElement?, to: String?) = Edit(EditSubject.RUN, run, "gear:$kind", from, editName(to))
 
         /** The run's trim: its kept part's ends (null for an end not trimmed); to null to undo it. */
         fun trim(run: String, from: Pair<Double?, Double?>, to: Pair<Double?, Double?>?) =
-            Edit(run, "trim", ends(from), to?.let(::ends) ?: JsonNull)
+            Edit(EditSubject.RUN, run, "trim", ends(from), to?.let(::ends) ?: JsonNull)
 
         /** Trimmed again where it starts or ends on land. */
-        fun autoTrim(run: String, from: Pair<Double?, Double?>) = Edit(run, "trim", ends(from), JsonPrimitive("auto"))
+        fun autoTrim(run: String, from: Pair<Double?, Double?>) = Edit(EditSubject.RUN, run, "trim", ends(from), JsonPrimitive("auto"))
 
         private fun ends(e: Pair<Double?, Double?>) = JsonObject(mapOf("start" to JsonPrimitive(e.first), "end" to JsonPrimitive(e.second)))
 
         /** The reading at time at (epoch seconds) left out of the top speed, or put back. */
         fun glitch(run: String, at: Double, dropped: Boolean) =
-            Edit(run, "glitch:${Math.round(at)}", JsonPrimitive(!dropped), JsonPrimitive(dropped))
+            Edit(EditSubject.RUN, run, "glitch:${Math.round(at)}", JsonPrimitive(!dropped), JsonPrimitive(dropped))
 
         /** A piece of the rider's gear: from null for a new one. Only the keys that change go in to (and name in from, which says which it is). */
         /** Characters in a rider's name, as the bot keeps it (bot/common.py NAME_MAX). */
@@ -89,7 +109,7 @@ data class Edit(
          *  to the one asked for; null or blank for none, so the username is shown. Trimmed, nothing else changed. */
         fun riderName(from: String?, to: String?): Edit {
             fun clean(s: String?) = editName(s?.trim()?.ifEmpty { null })
-            return Edit(null, "name", clean(from), clean(to))
+            return Edit(EditSubject.RIDER, null, "name", clean(from), clean(to))
         }
 
         fun gearItem(kind: String, from: GearItem?, name: String?, retired: Boolean?, only: List<String>?): Edit {
@@ -109,7 +129,7 @@ data class Edit(
                     if (only != null) put("for", JsonArray(g.only.map(::JsonPrimitive)))
                 })
             } ?: JsonNull
-            return Edit(null, "gear-item:$kind", was, JsonObject(to))
+            return Edit(EditSubject.GEAR, null, "gear-item:$kind", was, JsonObject(to))
         }
     }
 }
@@ -276,7 +296,7 @@ data class EditRow(
 
     /** The edit to send for "Use mine" on a conflict: the same change, from what it is now. */
     val again: Edit?
-        get() = if (state != "conflict") null else Edit(edit.run, edit.field, current ?: JsonNull, edit.to)
+        get() = if (state != "conflict") null else Edit(edit.subject, edit.run, edit.field, current ?: JsonNull, edit.to)
 
     private fun text(v: JsonElement?): String = when (v) {
         null -> "?"

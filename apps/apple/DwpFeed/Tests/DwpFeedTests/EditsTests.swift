@@ -20,6 +20,17 @@ final class EditsTests: XCTestCase {
         XCTAssertEqual(back[1].from, .null)
     }
 
+    func testEachEditSaysWhatItsOf() throws {
+        XCTAssertEqual(try json(Edit.activity(run: "r", from: "sup", to: "wing"))["subject"] as? String, "run")
+        let item = Edit.gearItem(kind: "foil", from: nil, name: "Orca 685", retired: nil, only: nil)
+        XCTAssertEqual(try json(item)["subject"] as? String, "gear")
+        XCTAssertNil(try json(item)["run"])
+        XCTAssertEqual(try json(Edit.riderName(from: nil, to: "D"))["subject"] as? String, "rider")
+        // an outbox an older build saved, without one: as dwp-api implies it
+        let old = #"[{"id":"a","field":"gear-item:board","to":null,"made":1},{"id":"b","run":"r","field":"trim","to":null,"made":1},{"id":"c","field":"name","to":null,"made":1}]"#
+        XCTAssertEqual(try JSONDecoder().decode([Edit].self, from: Data(old.utf8)).map(\.subject), [.gear, .run, .rider])
+    }
+
     func testFields() {
         XCTAssertEqual(Edit.glitch(run: "r", at: 1766401234.4, dropped: true).field, "glitch:1766401234")
         XCTAssertEqual(Edit.autoTrim(run: "r", from: (start: 10, end: nil)).to, .string("auto"))

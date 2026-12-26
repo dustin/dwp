@@ -609,8 +609,8 @@ CREATE TABLE app_edits(
   id UUID PRIMARY KEY,         -- made by the device when the rider asked
   device VARCHAR,              -- the device that sent it
   rider VARCHAR,
-  run VARCHAR,                 -- the run's id (dwid); empty for a gear-item edit
-  field VARCHAR,               -- activity, downwind, gear:<kind>, trim, glitch:<tsi>, split, join, gear-item:<kind>
+  run VARCHAR,                 -- the run's id (dwid); empty unless subject is run
+  field VARCHAR,               -- activity, downwind, gear:<kind>, trim, glitch:<tsi>, split, join (a run's); gear-item:<kind> (gear); name (rider)
   from_value VARCHAR,          -- JSON: what it was when asked; empty when the device couldn't know
   to_value VARCHAR,            -- JSON: what it's to be
   made TIMESTAMP WITH TIME ZONE,      -- when the rider asked (the device's clock)
@@ -619,7 +619,8 @@ CREATE TABLE app_edits(
   current_value VARCHAR,       -- JSON: for a conflict, what the field was instead
   why VARCHAR,                 -- for refused or failed
   done TIMESTAMP WITH TIME ZONE,      -- when the bot settled it
-  changed TIMESTAMP WITH TIME ZONE    -- the latest of received and done; the sync reads from its max
+  changed TIMESTAMP WITH TIME ZONE,   -- the latest of received and done; the sync reads from its max
+  subject VARCHAR              -- what it's of: run, gear or rider
 );
 
 -- App uploads (dwp-api's /app/uploads) this database has imported, one row

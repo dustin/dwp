@@ -160,6 +160,24 @@ class SettleTest(EditTest):
         self.assertEqual(edits.settle({"id": "e", "rider": "nobody", "run": None, "field": "name", "to": "N"})["state"],
                          "refused")
 
+    def test_a_field_must_be_its_subjects(self):
+        def settle(field, subject, run=None):
+            e = {"id": "e", "rider": "dustin", "run": run, "field": field, "to": "x"}
+            if subject:
+                e["subject"] = subject
+            return edits.settle(e)
+        self.assertEqual(settle("nickname", "rider"), {"state": "refused", "why": "unknown field: nickname"})
+        self.assertEqual(settle("gear", "run", RUN), {"state": "refused", "why": "unknown field: gear"})
+        self.assertEqual(settle("activity:sup", "run", RUN), {"state": "refused", "why": "unknown field: activity:sup"})
+        self.assertEqual(settle("name", "gear"), {"state": "refused", "why": "name is the rider's, not the rider's gear"})
+        self.assertEqual(settle("activity", "rider"), {"state": "refused", "why": "activity is a run's, not the rider's"})
+        self.assertEqual(settle("gear-item:foil", "run", RUN),
+                         {"state": "refused", "why": "gear-item is the rider's gear, not a run's"})
+        # a row from before edits said: implied, as dwp-api has it
+        self.assertEqual(edits.subject_of({"field": "gear-item:foil", "run": None}), "gear")
+        self.assertEqual(edits.subject_of({"field": "name", "run": None}), "rider")
+        self.assertEqual(edits.subject_of({"field": "activity", "run": RUN}), "run")
+
     def test_the_bot_answers_and_publishes_once(self):
         sent, said, published = [], [], []
         e = edits.Edits(lambda eid, out: sent.append((eid, out)), said.append, lambda: published.append(1))

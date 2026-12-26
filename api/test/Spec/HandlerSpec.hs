@@ -596,6 +596,27 @@ spec = do
       afterAll <- jsonBody <$> getAuth w "/backend/sync?edits=4102444800"
       at ["edits"] afterAll `shouldBe` Just (Array mempty)
 
+    it "says what each edit is of, a run, the rider's gear or the rider, and the run id goes with it" do
+      w <- newWorld
+      link w secretA
+      let run = "919757cb-899e-49de-afa8-300280171ef9" :: Text
+          edit i subj r f = object $ ["id" .= (i :: Text), "field" .= (f :: Text), "to" .= String "x", "made" .= (1766401234 :: Int)]
+            <> ["subject" .= (s' :: Text) | Just s' <- [subj]] <> ["run" .= run | r]
+          refusal e = at ["error"] . jsonBody <$> signedPost w secretA "/app/edits" [("edits", toJSONList [e])]
+      refusal (edit "aaaaaaaa-2222-4222-8222-000000000001" (Just "run") False "activity") `shouldReturn` Just (String "edits[0]: a run's edit has the run's id")
+      refusal (edit "aaaaaaaa-2222-4222-8222-000000000002" (Just "rider") True "name") `shouldReturn` Just (String "edits[0]: a rider edit has no run")
+      refusal (edit "aaaaaaaa-2222-4222-8222-000000000003" (Just "boat") False "name") `shouldReturn` Just (String "edits[0]: subject is run, gear or rider")
+      _ <- signedPost w secretA "/app/edits" [("edits", toJSONList
+        [ edit "aaaaaaaa-2222-4222-8222-000000000004" (Just "rider") False "name"
+        , edit "aaaaaaaa-2222-4222-8222-000000000005" Nothing True "activity"  -- an older build: implied
+        , edit "aaaaaaaa-2222-4222-8222-000000000006" Nothing False "gear-item:foil"
+        , edit "aaaaaaaa-2222-4222-8222-000000000007" Nothing False "name" ])]
+      sent <- filter ((== "edit") . apiKind) <$> sentMessages w
+      map (\m -> at ["edit", "subject"] (toJSON m)) sent `shouldBe` map (Just . String) ["rider", "run", "gear", "rider"]
+      st <- jsonBody <$> signedPost w secretA "/app/events" [("events", toJSONList [])]
+      sortOn fst [(at ["id"] e, at ["subject"] e) | Just (Array es) <- [at ["state", "edits"] st], e <- toList es]
+        `shouldBe` [ (Just (String ("aaaaaaaa-2222-4222-8222-00000000000" <> T.pack (show n))), Just (String s')) | (n, s') <- zip [4 :: Int ..] ["rider", "run", "gear", "rider"] ]
+
     it "hands a run's gear change to the bot for the device's rider (dwp #97)" do
       w <- newWorld
       let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text

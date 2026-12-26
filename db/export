@@ -567,9 +567,10 @@ when it was pressed (UTC), <code>lat</code> and <code>lon</code> where the track
 <code>course-lines.geojson</code>.</dd>
 <dt>app_uploads, room_imports</dt><dd>The GPX files the apps uploaded and the files sent to the chat
 room that were imported, with the run each made (<code>dwid</code>).</dd>
-<dt>edits</dt><dd>Every change made to the runs and gear from the apps or the site: <code>field</code>
+<dt>edits</dt><dd>Every change made to the runs, gear and name from the apps or the site:
+<code>subject</code> (what it's of: run, gear or rider), <code>field</code>
 (what it changed: activity, downwind, <code>gear:</code> a kind, trim, <code>glitch:</code> a reading's
-time, split, join, or <code>gear-item:</code> a kind for the gear itself), <code>from_value</code> and
+time, split, join, or <code>gear-item:</code> a kind for the gear itself, or name), <code>from_value</code> and
 <code>to_value</code> (JSON: what it was when asked, empty when the device couldn't know, and what it was
 to be), when it was <code>made</code> and <code>received</code>, and how it went (<code>state</code>:
 applied, same (already so), conflict (it had changed meanwhile, to <code>current_value</code>), refused

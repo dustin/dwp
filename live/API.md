@@ -82,7 +82,7 @@ state: {
 | `POST /app/glitch` *linked* | `{key, run (the run's id), action: drop \| restore}`; `drop` also takes `at`, the top-speed reading's time in epoch seconds (dwp #112) | `{glitch: {run, action}}`; the bot does it, and the run's run.json shows it | outbox |
 | `POST /app/gear` *linked* | `{key, kind, name, to?, retired?, activities?}`: the rider's gear of that kind by that name (made if they have none), renamed to `to`, retired or not, and for those activities (`[]`: everything) (dwp #107) | `{gear: {kind, name}}`; the bot does it, and the rider's gear.csv shows it | outbox |
 | `POST /app/split` *linked* | `{key, run (the run's id), action: split \| join}`; `split` also takes `at`, where to split in epoch seconds; `join` takes the first part (dwp #148) | `{split: {run, action}}`; the bot does it, and the rider's runs.csv shows it | outbox |
-| `POST /app/edits` *linked* | `{key, edits: [{id (UUID, the device's), run?, field, from?, to, made}]}`, 1 to 50 (dwp #175; see **Edits** below) | `{acked: [ids kept, now or before], refused: [{id, error}]}`: an acked edit may leave the outbox, a refused one isn't sent again | disk |
+| `POST /app/edits` *linked* | `{key, edits: [{id (UUID, the device's), subject, run?, field, from?, to, made}]}`, 1 to 50 (dwp #175; see **Edits** below) | `{acked: [ids kept, now or before], refused: [{id, error}]}`: an acked edit may leave the outbox, a refused one isn't sent again | disk |
 | `POST /app/run-checks` *linked* | `{key, checks: [{upload (UUID), rules (≥ 1), app, stats}]}`, 1 to 50 (dwp #195): the stats the phone worked out for an upload's run with run-rules.json version `rules`, keyed as testcases/runs/runs.json | `{acked: [uploads]}`: the ones the phone can forget, kept (stored under the upload's own id) or another rider's (never kept); an unlinked device, or an upload not here yet, gets nothing acked and sends again (dwp #200). One per upload, device, rules and build, so a resend changes nothing | disk |
 | `POST /app/run-gear` *linked* | `{key, run (the run's id), kind (a gear kind), name}`; `name` as `!gear` takes it: a piece of a name, `new <name>`, or `unspecified` (dwp #97) | `{gear: {run, kind, name}}`; the bot does it, and the run's runs.csv shows it | outbox |
 | `POST /app/admin` *admin* | `{key, days?}`: only a device linked to a rider in `admins` (otherwise 403 `admins only`) | `{push: {off, since}, requests: [devices with an open claim], devices: [heard from in the last `days`, default 7, as `/backend/devices`], bans: [{who, until}], admins: [{rider, added_by, added_at}], crews: [{id, name, riders}] (every real crew), days}`. The state's `admin` says whether a device is one | none |
@@ -107,19 +107,26 @@ asked (`from`) and what it's to be (`to`), and the bot settles it:
 An object value is compared key by key, only the keys `to` has. Text values
 are compared without regard to case. An edit with no `from` at all is from a
 device that can't know the field (a run's wing, which runs.csv doesn't carry):
-it applies whatever the field is, unless it's already `to`. The fields:
+it applies whatever the field is, unless it's already `to`.
 
-| Field | Run? | Value |
-|-------|------|-------|
-| `activity` | yes | the activity's slug |
-| `downwind` | yes | `true` or `false` |
-| `gear:<kind>` | yes | the name of the rider's gear of that kind on the run (made if they have none by that name), or `null` for none |
-| `trim` | yes | `{start, end}`: the kept part's first and last times in epoch seconds, `null` for an end not trimmed; `to` may be `"auto"`, trimmed again where it starts or ends on land |
-| `glitch:<tsi>` | yes | `true` when the reading at that time (epoch seconds, as run.json's `dropped`) is left out of the top speed |
-| `split` | yes | `null`, or `{at, run}`: split at `at` (epoch seconds), the second part getting the id `run`, which the device makes |
-| `join` | yes | `{with}`: the run that starts where this one ends, joined back on; `null` once joined |
-| `gear-item:<kind>` | no | `{name, retired, for}` of one of the rider's gear (`for`: activity slugs, `[]` for everything); `from` `null` makes it, and `from`'s `name` says which it is |
-| `name` | no | the rider's name as it's written (`riders.name`, at most 60 characters on one line), or `null` for none; shown on the hub, compare and replays, where the username is shown without one (dwp #213). Compared case and all |
+Each edit says what it's of, its `subject`: `run` (with the run's id as `run`),
+`gear` (the rider's gear) or `rider`. dwp-api refuses a run's edit without a
+run, and any other with one; the bot refuses a field that isn't the subject's,
+and one it doesn't know (`unknown field: …`). An edit with no `subject` (a build
+from before) is a run's if it has a run, the gear's for `gear-item`, else the
+rider's. The fields:
+
+| Field | Subject | Value |
+|-------|---------|-------|
+| `activity` | run | the activity's slug |
+| `downwind` | run | `true` or `false` |
+| `gear:<kind>` | run | the name of the rider's gear of that kind on the run (made if they have none by that name), or `null` for none |
+| `trim` | run | `{start, end}`: the kept part's first and last times in epoch seconds, `null` for an end not trimmed; `to` may be `"auto"`, trimmed again where it starts or ends on land |
+| `glitch:<tsi>` | run | `true` when the reading at that time (epoch seconds, as run.json's `dropped`) is left out of the top speed |
+| `split` | run | `null`, or `{at, run}`: split at `at` (epoch seconds), the second part getting the id `run`, which the device makes |
+| `join` | run | `{with}`: the run that starts where this one ends, joined back on; `null` once joined |
+| `gear-item:<kind>` | gear | `{name, retired, for}` of one of the rider's gear (`for`: activity slugs, `[]` for everything); `from` `null` makes it, and `from`'s `name` says which it is |
+| `name` | rider | the rider's name as it's written (`riders.name`, at most 60 characters on one line), or `null` for none; shown on the hub, compare and replays, where the username is shown without one (dwp #213). Compared case and all |
 
 A run the phone has but the server hasn't imported yet (dwp #176) is edited
 by its upload's id as `run`: the bot holds the edit, unanswered and queued,

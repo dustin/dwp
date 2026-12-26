@@ -20,11 +20,18 @@
 -- An object value is compared key by key, only the keys @to@ has, so an
 -- edit of one key of a piece of gear leaves the others alone.
 --
--- The fields (the bot's, live/API.md): @activity@, @downwind@,
--- @gear:\<kind\>@, @trim@, @glitch:\<tsi\>@, @split@, @join@ on a run;
--- @gear-item:\<kind\>@ on the rider's gear; @name@, the rider's name.
+-- Each edit says what it's of, its subject: a run (with the run's id),
+-- the rider's gear, or the rider. dwp-api checks the run id goes with the
+-- subject; the bot, which knows the fields, that the field is one of the
+-- subject's. The fields (the bot's, live/API.md): @activity@, @downwind@,
+-- @gear:\<kind\>@, @trim@, @glitch:\<tsi\>@, @split@, @join@ of a run;
+-- @gear-item:\<kind\>@ of the rider's gear; @name@ of the rider.
 module API.Edits
   ( EditReq (..)
+  , Subject (..)
+  , subjectText
+  , parseSubject
+  , impliedSubject
   , EditState (..)
   , editStateText
   , parseEditState
@@ -82,14 +89,40 @@ recentCount = 50
 -- what the field is (a run's wing, which the published files don't carry):
 -- the edit applies whatever it is.
 data EditReq = EditReq
-  { id    :: Text -- ^ the device's, lower case
-  , run   :: Maybe Text -- ^ the run's id (dwid), lower case; none for gear
+  { id      :: Text -- ^ the device's, lower case
+  , subject :: Subject
+  , run     :: Maybe Text -- ^ the run's id (dwid), lower case; only for a run's edit
   , field :: Text
   , from  :: Maybe Value -- ^ Nothing: not said
   , to    :: Value
   , made  :: Timestamp -- ^ when the rider asked, the device's clock
   }
   deriving stock (Eq, Show)
+
+-- | What an edit is of.
+data Subject = OfRun | OfGear | OfRider
+  deriving stock (Eq, Show, Enum, Bounded)
+
+subjectText :: Subject -> Text
+subjectText = \case
+  OfRun -> "run"
+  OfGear -> "gear"
+  OfRider -> "rider"
+
+parseSubject :: Text -> Maybe Subject
+parseSubject t = lookup t [(subjectText s, s) | s <- [minBound ..]]
+
+instance ToJSON Subject where
+  toJSON = toJSON . subjectText
+
+-- | The subject of an edit that doesn't say (builds from before it was
+-- said, rows from before it was kept): a run's if it names one, the
+-- rider's gear for @gear-item@, else the rider's.
+impliedSubject :: Maybe Text -> Text -> Subject
+impliedSubject (Just _) _ = OfRun
+impliedSubject Nothing f
+  | T.takeWhile (/= ':') f == "gear-item" = OfGear
+  | otherwise = OfRider
 
 data EditState = EdQueued | EdApplied | EdSame | EdConflict | EdRefused | EdFailed
   deriving stock (Eq, Show, Enum, Bounded)
@@ -115,6 +148,7 @@ data EditRow = EditRow
   { id       :: Text
   , device   :: Device -- ^ the one that sent it
   , rider    :: Rider
+  , subject  :: Subject
   , run      :: Maybe Text
   , field    :: Text
   , from     :: Maybe Value -- ^ Nothing: not said
@@ -130,8 +164,8 @@ data EditRow = EditRow
 
 instance ToJSON EditRow where
   toJSON e = object $
-    [ "id" .= e.id, "device" .= e.device, "rider" .= e.rider, "run" .= e.run, "field" .= e.field
-    , "to" .= e.to, "made" .= e.made, "received" .= e.received, "state" .= e.state ]
+    [ "id" .= e.id, "device" .= e.device, "rider" .= e.rider, "subject" .= e.subject, "run" .= e.run
+    , "field" .= e.field, "to" .= e.to, "made" .= e.made, "received" .= e.received, "state" .= e.state ]
     <> ["from" .= f | Just f <- [e.from]]
 
 -- | What a device sees of an edit: @mine@ if it sent it.
@@ -139,7 +173,7 @@ data EditView = EditView Device EditRow
 
 instance ToJSON EditView where
   toJSON (EditView viewer e) = object $
-    [ "id" .= e.id, "run" .= e.run, "field" .= e.field, "to" .= e.to
+    [ "id" .= e.id, "subject" .= e.subject, "run" .= e.run, "field" .= e.field, "to" .= e.to
     , "made" .= e.made, "received" .= e.received, "state" .= e.state, "current" .= e.current
     , "why" .= e.why, "done" .= e.done, "mine" .= (e.device == viewer) ]
     <> ["from" .= f | Just f <- [e.from]]
@@ -151,8 +185,8 @@ newtype SyncedEdit = SyncedEdit EditRow
 
 instance ToJSON SyncedEdit where
   toJSON (SyncedEdit e) = object
-    [ "id" .= e.id, "device" .= e.device, "rider" .= e.rider, "run" .= e.run, "field" .= e.field
-    , "from_value" .= (asJsonText <$> e.from), "to_value" .= asJsonText e.to, "made" .= e.made
+    [ "id" .= e.id, "device" .= e.device, "rider" .= e.rider, "subject" .= e.subject, "run" .= e.run
+    , "field" .= e.field, "from_value" .= (asJsonText <$> e.from), "to_value" .= asJsonText e.to, "made" .= e.made
     , "received" .= e.received, "state" .= e.state, "current_value" .= (asJsonText <$> e.current)
     , "why" .= e.why, "done" .= e.done, "changed" .= editChanged e ]
     where
@@ -167,7 +201,7 @@ editChanged e = fromMaybe e.received e.done
 -- those it may not send again and why, and the new rows for the bot.
 data Accepted = Accepted {acked :: [Text], refused :: [(Text, Text)], new :: [EditRow]}
 
--- | The edits in a signed body: {edits: [{id, run?, field, from?, to, made}]}.
+-- | The edits in a signed body: {edits: [{id, subject?, run?, field, from?, to, made}]}.
 -- A bad edit refuses the whole batch, as a bad event does: the device's
 -- code is at fault, and sending it again won't help.
 parseEdits :: Object -> Check [EditReq]
@@ -188,11 +222,19 @@ editOf v = do
     Just Null -> Right Nothing
     Just x -> maybe (Left "run is a run's id") (Right . Just) (asText x >>= keep runShaped)
   f <- maybe (Left "field is a field's name") Right (field "field" e >>= asText >>= keep fieldShaped)
+  s <- case KM.lookup "subject" e of
+    Nothing -> Right (impliedSubject r f)  -- a build from before edits said
+    Just x -> maybe (Left "subject is run, gear or rider") Right (asText x >>= parseSubject)
+  _ <- case (s, r) of
+    (OfRun, Nothing) -> Left "a run's edit has the run's id"
+    (OfRun, Just _) -> Right ()
+    (_, Just _) -> Left ("a " <> subjectText s <> " edit has no run")
+    (_, Nothing) -> Right ()
   t <- maybe (Left "to is the value it's changed to (null for none)") Right (KM.lookup "to" e)
   fr <- pure (KM.lookup "from" e)
   _ <- if all small fr && small t then Right () else Left ("from and to are at most " <> tshow maxValue <> " bytes")
   m <- maybe (Left "made is when it was asked for (epoch seconds)") Right (field "made" e >>= asNumber)
-  Right EditReq {id = T.toLower i, run = T.toLower <$> r, field = f, from = fr, to = t, made = Timestamp m}
+  Right EditReq {id = T.toLower i, subject = s, run = T.toLower <$> r, field = f, from = fr, to = t, made = Timestamp m}
   where
     small x = LBS.length (A.encode x) <= fromIntegral maxValue
 
