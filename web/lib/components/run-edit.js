@@ -8,6 +8,7 @@ import * as d3 from 'npm:d3';
 import { html } from 'npm:htl';
 import * as fmt from './formatters.js';
 import { PIN_ICON, PIN_ICONS, pinIcon } from './pin-icon.js';
+import { timeDay } from './hst.js';
 import { mapboxgl, mapStyle, setAccessToken, pointBounds, whenStyleReady, START_COLOR, END_COLOR } from './gl-map.js';
 
 const KEPT_COLOR = '#4aa3ff';
@@ -35,6 +36,17 @@ function wholeRecording(recorded, trim) {
     d.speed = dt > 0 ? Math.min(60, (metres(a, b) / dt) * 3.6) : 0;
   });
   return { all, lo: head.length, hi: head.length + kept.length - 1 };
+}
+
+// "14:20:32" (or "14:20") as a time within [t0, t1] (epoch seconds; the
+// run's day, Hawaii time, or the next for a run past midnight), or null.
+export function parseRunTime(text, t0, t1) {
+  const m = /^\s*(\d{1,2}):(\d{2})(?::(\d{2}(?:\.\d*)?))?\s*$/.exec(text ?? '');
+  if (!m || +m[1] > 23 || +m[2] > 59 || +(m[3] ?? 0) >= 60) return null;
+  const midnight = timeDay(new Date(t0 * 1000)).getTime() / 1000;
+  let t = midnight + m[1] * 3600 + m[2] * 60 + +(m[3] ?? 0);
+  if (t < t0 - 0.5) t += 86400;
+  return t >= t0 - 0.5 && t <= t1 + 0.5 ? t : null;
 }
 
 // The point nearest time tsi.
@@ -605,6 +617,26 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     return b;
   }
 
+  // An added pin's time, typed: it starts at the point nearest where it was
+  // put, which may not be when it happened.
+  function timeInput(p) {
+    const t0 = all[0].tsi;
+    const t1 = all.at(-1).tsi;
+    const box = html`<input type="text" inputmode="numeric" size="8" title="When it happened (HH:MM:SS), within the run"
+      style="width: 6.5em; font: inherit" disabled=${p.deleted}>`;
+    box.value = fmt.time(new Date(p.t * 1000));
+    box.onfocus = () => select(p.id);
+    box.oninput = () => { box.style.outline = parseRunTime(box.value, t0, t1) == null ? '2px solid #e33' : ''; };
+    box.onchange = () => {
+      const t = parseRunTime(box.value, t0, t1);
+      if (t == null) { box.value = fmt.time(new Date(p.t * 1000)); box.style.outline = ''; return; }
+      Object.assign(p, { t, timed: true });
+      redraw();
+    };
+    box.onclick = e => e.stopPropagation();
+    return box;
+  }
+
   // --- The table ----------------------------------------------------------
   function drawTable() {
     const rows = sorted();
@@ -627,7 +659,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
       return html`<tr style=${`cursor: pointer; ${p.id === selected ? 'background: #8882' : ''}`} onclick=${() => select(p.id)}>
         <td style=${gone}>${n + 1}</td>
         <td>${iconButton(p)}</td>
-        <td style=${gone}>${fmt.time(new Date(p.t * 1000))}${moved ? html` <span class="muted">${moved}</span>` : ''}</td>
+        <td style=${gone}>${p.added ? timeInput(p) : fmt.time(new Date(p.t * 1000))}${moved ? html` <span class="muted">${moved}</span>` : ''}</td>
         <td style=${gone}>${km[i].toFixed(1)}</td>
         <td style=${gone}>${all[i].speed != null ? fmt.speed(all[i].speed) : ''}</td>
         <td>${note}${desc}</td>
@@ -640,7 +672,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     save.disabled = !edits().length;
     addButton.textContent = adding ? 'Click the map…' : 'Add pin';
     hint.textContent = adding ? `Click where the pin goes on the map${host ? ' above' : ''}; it can be anywhere.`
-      : `Drag a 📍${host ? ' on the map above' : ''} to move it: a recorded pin along the track (or its mark on the speed strip), an added pin anywhere.`;
+      : `Drag a 📍${host ? ' on the map above' : ''} to move it: a recorded pin along the track (or its mark on the speed strip), an added pin anywhere. An added pin's time starts at the nearest point: type it, or drag its dashed mark on the speed strip.`;
   }
   const cursorEl = () => (host ? host.getCanvas() : mapEl);
   addButton.onclick = () => { adding = !adding; cursorEl().style.cursor = adding ? 'crosshair' : ''; buttons(); };
@@ -664,8 +696,10 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
       g.append('line').attr('y1', 2).attr('y2', H - 16).attr('stroke-width', 2);
       g.append('rect').attr('x', -10).attr('width', 20).attr('height', H - 14).attr('fill', 'transparent');
       g.call(d3.drag().on('drag', (event, p) => {
-        if (p.added) return; // an added pin goes by where it is, not when
-        moveAlong(p, all[at(x.invert(event.x))]);
+        // An added pin keeps its place: only its time moves.
+        if (p.added) Object.assign(p, { t: all[at(x.invert(event.x))].tsi, timed: true });
+        else moveAlong(p, all[at(x.invert(event.x))]);
+        if (p.added) redraw();
       }));
       g.on('click', (_, p) => select(p.id));
       return g;
@@ -693,7 +727,9 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
         m.on('drag', () => {
           const ll = m.getLngLat();
           const i = nearestPoint(ll);
-          if (p.added) Object.assign(p, { lat: ll.lat, lon: ll.lng, t: all[i].tsi });
+          // A new added pin's time follows the nearest point until it's set;
+          // a saved one's stays (it may have been set).
+          if (p.added) Object.assign(p, { lat: ll.lat, lon: ll.lng, ...(p.timed || was.get(p.id) ? {} : { t: all[i].tsi }) });
           else Object.assign(p, { t: all[i].tsi, lat: all[i].lat, lon: all[i].lon });
           drawStrip();
           buttons();
