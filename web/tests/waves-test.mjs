@@ -1,0 +1,44 @@
+#!/usr/bin/env node
+// waves.js (dwp #215): rides found on a paddle as bursts well over the
+// pace around them.
+//
+//   node tests/waves-test.mjs
+
+import assert from 'node:assert';
+import {findWaves, wavesSummary} from '../lib/components/waves.js';
+
+// Ten minutes paddling at 6 km/h, one sample a second, with bursts.
+function track(bursts) {
+  let distance = 0;
+  return Array.from({length: 600}, (_, t) => {
+    const b = bursts.find(b => t >= b.at && t < b.at + b.sec);
+    const speed = b ? b.speed : 6 + (t % 7 === 0 ? 1.5 : 0);  // a little noise, never a wave
+    distance += speed / 3.6;
+    return {tsi: 1000 + t, speed, distance};
+  });
+}
+
+const w = findWaves(track([{at: 100, sec: 8, speed: 15}, {at: 300, sec: 2, speed: 20}, {at: 400, sec: 12, speed: 18}]));
+assert.equal(w.length, 2, 'two rides; a 2 s burst is not one');
+assert.equal(w[0].t, 1100);
+assert.equal(w[0].sec, 7);
+assert.equal(w[0].top, 15);
+assert.equal(w[0].pace, 6);
+assert.equal(w[0].times, 2.5);
+assert.equal(w[1].sec, 11);
+assert.equal(w[1].top, 18);
+
+// A short dip inside a ride doesn't split it.
+const dip = findWaves(track([{at: 100, sec: 4, speed: 14}, {at: 106, sec: 5, speed: 14}]));
+assert.equal(dip.length, 1);
+assert.equal(dip[0].sec, 10);
+
+// Steady paddling, synthetic stretches and approximate routes: none.
+assert.deepEqual(findWaves(track([])), []);
+assert.deepEqual(findWaves(track([{at: 100, sec: 8, speed: 15}]).map(d => ({...d, synthetic: true}))), []);
+assert.deepEqual(findWaves([{tsi: 0, speed: 0, approximate: true}, {tsi: 1, speed: 20}, {tsi: 2, speed: 0}, {tsi: 3, speed: 0}]), []);
+
+assert.equal(wavesSummary([]), 'No waves');
+assert.match(wavesSummary(w), /^2 waves · longest 11 s, \d+ m · fastest 18\.0 km\/h$/);
+
+console.log('waves: ok');

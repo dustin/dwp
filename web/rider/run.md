@@ -8,6 +8,7 @@ toc: true
 import {renderRun, createBuoySwellMarker} from "./components/map.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
+import {findWaves, wavesSummary} from "./components/waves.js";
 import {beachColorScale} from "./components/beaches.js";
 import {responsiveRunsTable} from "./components/runs-table.js";
 import {responsiveSplitsTable} from "./components/splits-table.js";
@@ -308,6 +309,8 @@ const midRunSpectrumReading = readingNear(swellSpectrum, runMidpoint(runMeta));
 const midRunPartitions = partitionReading(midRunSpectrumReading);
 
 const fastestSegment = fastestKm(runCsv);
+// Waves ridden, on a run not on a foil (dwp #215).
+const waves = show.foil || noTrack ? [] : findWaves(runCsv);
 // The start and finish lines the run is timed on (dwp #143).
 const courseLines = courseLinesFor(await fetchBeachLines(), runMeta);
 // How it did against the rider's other times on the course, same
@@ -479,6 +482,11 @@ const pinsSaved = pins => { savedPins.value = pins; };
         ${known(runMeta.longest_segment_distance, d => `${(d / 1000).toFixed(2)} km / ${fmt.timeDiff(runMeta.longest_segment_start, runMeta.longest_segment_end)}`)}
     </span>
   </div>` : ""}
+  ${waves.length ? html`<div class="card">
+    <h2>Waves</h2>
+    <span class="big">${waves.length}</span>
+    <div class="muted">${wavesSummary(waves).replace(/^[^·]*· /, "")}</div>
+  </div>` : ""}
   <div class="card">
     <h2>Furthest From Land</h2>
     <span class="big">${known(runMeta.max_distance, d => `${(d / 1000).toFixed(2)} km`)}</span>
@@ -502,6 +510,24 @@ const pinsSaved = pins => { savedPins.value = pins; };
     <div class="muted">${fmt.hours(runMeta.foil_sec_before)} on foil · ${fmt.comma(Math.round(runMeta.odometer_km))} km (${fmt.comma(Math.round(runMeta.foil_km_before))} on foil) · run #${fmt.comma(runMeta.runs_before + 1)}</div>
   </div>` : ""}
 </div>
+
+${waves.length ? html`<h2 id="waves">Waves</h2>
+<p class="muted">Rides well over the pace you were paddling around them (at least 1.5 times it), held 3 seconds or more.</p>
+${Inputs.table(waves.map((w, i) => ({
+  n: i + 1,
+  time: fmt.time(new Date(w.t * 1000)),
+  sec: w.sec,
+  meters: Math.round(w.meters),
+  top: w.top,
+  avg: w.avg,
+  times: w.times,
+  ride: `${w.sec} s and ${Math.round(w.meters)} m, up to ${w.top.toFixed(1)} km/h from ${w.pace.toFixed(1)} paddling (${w.times.toFixed(1)}×)`,
+})), {
+  columns: ["n", "time", "sec", "meters", "top", "times", "ride"],
+  header: {n: "#", time: "Time", sec: "Seconds", meters: "Meters", top: "Top km/h", times: "× pace", ride: "The ride"},
+  format: {top: d => d.toFixed(1), times: d => d.toFixed(1) + "×"},
+  sort: "n", select: false, rows: 12,
+})}` : ""}
 
 ## Speed
 

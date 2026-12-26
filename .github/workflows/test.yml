@@ -85,6 +85,10 @@ jobs:
       - name: Test rider page scope
         run: node tests/scope-test.mjs
 
+      # waves.js (dwp #215): rides found on a paddle.
+      - name: Test wave finding
+        run: node tests/waves-test.mjs
+
       # achievements.js (dwp #122): records per activity, categories by
       # relevance group, All on totals and streaks only.
       - name: Test achievements per activity
