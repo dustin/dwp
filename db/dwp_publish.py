@@ -922,9 +922,11 @@ def experience(runs):
     """run id -> the experience going into it, as web/lib/components/data.js
     works it out (addExperience, and runs.csv's odometer_km): downwinds
     before it, their seconds, on-foil seconds and km, and km. The run.json
-    milestones (findCallouts) move when these do."""
-    out, before = {}, [0, 0.0, 0.0, 0.0, 0.0]
+    milestones (findCallouts) move when these do. Each activity counts
+    its own (#156)."""
+    out, by = {}, {}
     for r in sorted(runs, key=lambda r: r["ts"] or 0):
+        before = by.setdefault(r.get("activity") or "sup_foil", [0, 0.0, 0.0, 0.0, 0.0])
         out[r["id"]] = ":".join(f"{v:.3f}" for v in before)
         if r["downwind"] is False:
             continue
@@ -1103,7 +1105,7 @@ def gather(cutoff):
                           b.region as region,
                           -- What experience (sec_before, the odometers)
                           -- a run.json's lifetime milestones need.
-                          l.ts, l.downwind, l.distance_km, l.duration_sec,
+                          l.ts, l.downwind, l.activity, l.distance_km, l.duration_sec,
                           l.distance_on_foil, l.duration_on_foil
                    from dwlist l left join beaches b on b.id = l.start_pos
                    left join run_health_match m on m.dwid = l.id

@@ -28,19 +28,24 @@ function isDry(d) {
 // Experience going into each run: how many runs, and how much time (in
 // total and on foil) the rider had before it, not counting the run itself.
 // The distance counterpart is runs.csv's odometer_km; foil_km_before is
-// the on-foil odometer (distance_on_foil summed over earlier runs).
+// the on-foil odometer (distance_on_foil summed over earlier runs). Each
+// activity counts its own (Dustin 2026-12-26, #156): a SUP run's
+// experience is the SUP downwinds before it.
 function addExperience(runs) {
-  let runsBefore = 0, secBefore = 0, foilSecBefore = 0, foilKmBefore = 0;
+  const by = new Map();
   for (const r of d3.sort(runs, r => r.ts)) {
-    Object.assign(r, { runs_before: runsBefore, sec_before: secBefore, foil_sec_before: foilSecBefore,
-                       foil_km_before: foilKmBefore });
+    const a = r.activity ?? 'sup_foil';
+    if (!by.has(a)) by.set(a, { runsBefore: 0, secBefore: 0, foilSecBefore: 0, foilKmBefore: 0 });
+    const e = by.get(a);
+    Object.assign(r, { runs_before: e.runsBefore, sec_before: e.secBefore, foil_sec_before: e.foilSecBefore,
+                       foil_km_before: e.foilKmBefore });
     // Experience is downwinds' (dwp #98): a list with every run in it
     // ({all: true}) gives the others the same numbers without adding theirs.
     if (r.downwind === false) continue;
-    runsBefore++;
-    secBefore += r.duration_sec || 0;
-    foilSecBefore += r.duration_on_foil || 0;
-    foilKmBefore += (r.distance_on_foil || 0) / 1000;
+    e.runsBefore++;
+    e.secBefore += r.duration_sec || 0;
+    e.foilSecBefore += r.duration_on_foil || 0;
+    e.foilKmBefore += (r.distance_on_foil || 0) / 1000;
   }
   return runs;
 }

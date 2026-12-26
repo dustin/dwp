@@ -42,6 +42,11 @@ assert.equal(all.find(r => r.id === 'r3').runs_before, 1);
 
 // A runs.csv with no downwind column (published before the migration):
 // every run in it is a downwind, so all of them count.
+// Each activity counts its own experience (#156).
+const mixed = 'id,ts,activity,downwind,distance_km,duration_sec\nr1,1762128000,sup_foil,true,10,3600\nr2,1762214400,sup,true,4,1800\nr3,1762300800,sup,true,5,1800\nr4,1762387200,sup_foil,true,12,3600\n';
+const mixedRuns = await fetchMeta(() => ({ csv: ({ typed } = {}) => Promise.resolve(d3.csvParse(mixed, typed ? d3.autoType : undefined)) }));
+assert.deepEqual(mixedRuns.map(r => [r.id, r.runs_before, r.sec_before]), [['r1', 0, 0], ['r2', 0, 0], ['r3', 1, 1800], ['r4', 1, 3600]]);
+
 const old = 'id,ts,foil,distance_km,duration_sec\nr1,1762128000,ART 999,10,3600\nr2,1762214400,ART 999,5,1800\n';
 const oldFile = () => ({ csv: ({ typed } = {}) => Promise.resolve(d3.csvParse(old, typed ? d3.autoType : undefined)) });
 assert.equal((await fetchMeta(oldFile)).length, 2);

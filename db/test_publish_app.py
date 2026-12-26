@@ -46,6 +46,13 @@ class ExperienceTest(unittest.TestCase):
         self.assertEqual(exp["b"], exp["c"])  # the wing run in between adds nothing
         self.assertEqual(exp["c"], "1.000:3600.000:2400.000:8.000:10.000")
 
+    def test_each_activity_counts_its_own(self):  # dwp #156
+        exp = dp.experience([run("a", "2026-01-01"), dict(run("b", "2026-02-01"), activity="sup"),
+                             dict(run("c", "2026-03-01"), activity="sup"), run("d", "2026-04-01")])
+        self.assertEqual(exp["b"], "0.000:0.000:0.000:0.000:0.000")  # the first SUP downwind
+        self.assertEqual(exp["c"], "1.000:3600.000:2400.000:8.000:10.000")
+        self.assertEqual(exp["d"], exp["c"])  # one foil downwind before it, not three runs
+
 
 class AppFingerprintsTest(unittest.TestCase):
     def fps(self, runs, tracks, riders=RIDERS, acts=()):

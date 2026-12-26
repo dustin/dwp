@@ -189,8 +189,10 @@ ORDER BY
     -- Lifetime distance *before* this run (0 for the first one), not
     -- including it -- so a run's own distance_km carries it from this
     -- reading up to the next run's odometer_km. Downwinds only: a run that
-    -- wasn't one adds nothing (dwp #98).
+    -- wasn't one adds nothing (dwp #98). Each activity has its own
+    -- (Dustin 2026-12-26, #156), as the achievements' Total distance does.
     COALESCE(SUM(CASE WHEN dr.downwind THEN dr.distance_km ELSE 0 END) OVER (
+      PARTITION BY coalesce(dr.activity, 'sup_foil')
       ORDER BY dr.ts
       ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
     ), 0) AS odometer_km,

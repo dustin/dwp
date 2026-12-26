@@ -142,8 +142,10 @@ function activityAchievements(allRuns, activities, all) {
     streak: streaks(all ? allRuns : downwinds), dryStreak: streaks(dry),
     dryMonth: monthCounts(dry),
     hours: cumulative(allRuns, d => (d.duration_sec || 0) / 3600),
-    km: cumulative(allRuns, d => d.distance_km || 0),
-    foilKm: cumulative(allRuns, d => (d.distance_on_foil || 0) / 1000),
+    // The odometers count downwinds, as runs.csv's odometer_km and the run
+    // page's do (#156); a run that wasn't one passes no milestone.
+    km: cumulative(downwinds, d => d.distance_km || 0),
+    foilKm: cumulative(downwinds, d => (d.distance_on_foil || 0) / 1000),
     first: d3.min(allRuns, d => d.ts), firstDry: d3.min(dry, d => d.ts),
     activityName: activities.find(a => a.slug === allRuns[0]?.activity)?.name ?? allRuns[0]?.activity ?? "riding",
   };
