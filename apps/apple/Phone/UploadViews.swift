@@ -509,12 +509,15 @@ struct StatLink: View {
     }
 }
 
-/// One upload in a list: when, gear and device, and how it went.
+/// One upload in a list: when, gear and device, and how it went. A
+/// destination link, not a value one: the Uploads list is itself pushed by a
+/// destination link, and a value pushed onto the You page's path would land
+/// beneath it (tap showed the list again, Back then showed the upload).
 struct UploadRow: View {
     let u: Upload
 
     var body: some View {
-        NavigationLink(value: u.id) {
+        NavigationLink { UploadDetail(id: u.id) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(UploadText.when(u.summary?.start) ?? u.fileName).font(.headline)
                 Text(([UploadText.gear(u)] + (u.fromWatch ? ["⌚︎"] : u.fromPhone ? ["📱"] : [])).joined(separator: " · "))
