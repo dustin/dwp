@@ -207,6 +207,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
         val yourData: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
             item { Heading("YOUR DATA") }
             item { Panel { AccountCard() } }
+            if (rider != null) item { Panel { NameCard(rider) } }
             item {
                 Panel {
                     if (edits.rows.isNotEmpty()) Text(

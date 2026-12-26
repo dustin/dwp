@@ -130,6 +130,19 @@ public struct Edit: Codable, Sendable, Equatable, Identifiable {
         Edit(run: run, field: "glitch:\(Int(at.rounded()))", from: .bool(!dropped), to: .bool(dropped))
     }
 
+    /// Characters in a rider's name, as the bot keeps it (bot/common.py NAME_MAX).
+    public static let nameMax = 60
+
+    /// The rider's name (dwp #213), as written: from is the one the site
+    /// has now (SiteRider.named), to the one asked for; nil or blank for
+    /// none, so the username is shown. Trimmed, nothing else changed.
+    public static func riderName(from: String?, to: String?) -> Edit {
+        func clean(_ s: String?) -> EditValue {
+            .name(s.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 })
+        }
+        return Edit(run: nil, field: "name", from: clean(from), to: clean(to))
+    }
+
     /// A piece of the rider's gear: from nil for a new one. Only the keys
     /// that change go in to (and name in from, which says which it is).
     public static func gearItem(kind: String, from: GearItem?, name: String?, retired: Bool?, only: [String]?) -> Edit {
@@ -231,6 +244,16 @@ public struct EditLog: Codable, Sendable, Equatable {
         return refused[id] != nil || sent.first { $0.id == id }?.undone == true
     }
 
+    /// The name the rider asked for that the server hasn't settled yet (dwp
+    /// #213), to show over the site's until it has: .some(nil) for none;
+    /// nil when no name edit is open.
+    public var askedName: String?? {
+        let open = outbox.last { $0.field == "name" }?.to
+            ?? sent.first { $0.field == "name" && $0.state == "queued" }?.to
+        guard let open else { return nil }
+        return .some(open.string)
+    }
+
     /// One line per edit for the Edits list: waiting first, then dwp-api's.
     public var rows: [EditRow] {
         outbox.reversed().map { EditRow(edit: $0, state: "waiting", current: nil, why: refused[$0.id], mine: true) }
@@ -261,6 +284,7 @@ public struct EditRow: Sendable, Equatable, Identifiable {
         case "glitch": return edit.to.bool == true ? "Drop a top speed reading" : "Put back a top speed reading"
         case "split": return "Split"
         case "join": return "Join"
+        case "name": return "Name: \(Self.text(edit.from)) → \(Self.text(edit.to))"
         case "gear-item":
             let to = edit.to.object ?? [:]
             let was = edit.from?.object?["name"]?.string

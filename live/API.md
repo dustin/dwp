@@ -119,6 +119,7 @@ it applies whatever the field is, unless it's already `to`. The fields:
 | `split` | yes | `null`, or `{at, run}`: split at `at` (epoch seconds), the second part getting the id `run`, which the device makes |
 | `join` | yes | `{with}`: the run that starts where this one ends, joined back on; `null` once joined |
 | `gear-item:<kind>` | no | `{name, retired, for}` of one of the rider's gear (`for`: activity slugs, `[]` for everything); `from` `null` makes it, and `from`'s `name` says which it is |
+| `name` | no | the rider's name as it's written (`riders.name`, at most 60 characters on one line), or `null` for none; shown on the hub, compare and replays, where the username is shown without one (dwp #213). Compared case and all |
 
 A run the phone has but the server hasn't imported yet (dwp #176) is edited
 by its upload's id as `run`: the bot holds the edit, unanswered and queued,

@@ -22,7 +22,7 @@
 --
 -- The fields (the bot's, live/API.md): @activity@, @downwind@,
 -- @gear:\<kind\>@, @trim@, @glitch:\<tsi\>@, @split@, @join@ on a run;
--- @gear-item:\<kind\>@ on the rider's gear.
+-- @gear-item:\<kind\>@ on the rider's gear; @name@, the rider's name.
 module API.Edits
   ( EditReq (..)
   , EditState (..)

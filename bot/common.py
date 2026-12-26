@@ -62,6 +62,25 @@ def runs(rider):
         f"select id::varchar as id from dwlist where rider = '{rider}'")}
 
 
+NAME_MAX = 60  # characters in a rider's name (riders.name)
+
+
+def rider_name_value(v):
+    """A name as riders.name keeps it (dwp #213): stripped and as written,
+    None for none (None or blank). Not a string, over NAME_MAX, or more
+    than one line: ValueError, saying what a name is."""
+    if v is None:
+        return None
+    if not isinstance(v, str) or any(c in v for c in "\n\r\t") or len(v.strip()) > NAME_MAX:
+        raise ValueError(f"a name is text on one line, at most {NAME_MAX} characters (null for none)")
+    return v.strip() or None
+
+
+def rider_name_sql(rider, name):
+    """Set a rider's name (None: none, so their username is shown)."""
+    return f"update riders set name = {'null' if name is None else sql_str(name)} where rider = {sql_str(rider)};"
+
+
 def name_args(arg):
     """!name's words (what follows the command) as (rider, name): rider is
     the username before a colon ("walter: Walter W") or None for the

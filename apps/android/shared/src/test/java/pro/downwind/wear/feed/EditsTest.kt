@@ -42,6 +42,31 @@ class EditsTest {
         assertEquals(JsonObject(mapOf("name" to JsonPrimitive("Orca 685"), "retired" to JsonPrimitive(false), "for" to JsonArray(emptyList()))), new.to)
     }
 
+    @Test fun riderName() {
+        // As written, trimmed; blank is none (dwp #213).
+        val set = Edit.riderName(null, "  dustin SALLINGS ")
+        assertNull(set.run)
+        assertEquals("name", set.field)
+        assertEquals(JsonNull, set.from)
+        assertEquals(JsonPrimitive("dustin SALLINGS"), set.to)
+        assertEquals(JsonNull, Edit.riderName("Dusty", " ").to)
+        var log = EditLog()
+        assertNull(log.askedName)
+        log = log.add(listOf(set))
+        assertEquals(EditLog.Asked("dustin SALLINGS"), log.askedName)
+        assertEquals("Name: none → dustin SALLINGS", log.rows.first().what)
+        val clear = Edit.riderName("dustin SALLINGS", null)
+        log = log.add(listOf(clear))
+        assertEquals("the newest asked: none", EditLog.Asked(null), log.askedName)
+        // Settled: the site's name is what's shown again.
+        val state = runJson.parseToJsonElement("""
+            [{"id": "${clear.id}", "field": "name", "from": "dustin SALLINGS", "to": null, "made": 1, "received": 2,
+              "state": "applied", "mine": true}]
+        """)
+        log = log.took(listOf(set.id, clear.id), emptyList(), SentEdit.list(state))
+        assertNull(log.askedName)
+    }
+
     @Test fun outboxAndState() {
         val a = Edit.activity("r", "sup_foil", "wing")
         val b = Edit.downwind("r", true, false)

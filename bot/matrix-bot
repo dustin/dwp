@@ -172,7 +172,7 @@ import live_runs  # noqa: E402
 import phone_uploads  # noqa: E402
 import app_exports  # noqa: E402
 import edits  # noqa: E402
-from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, name_args, query, run, runs, sql_str, summary, tail  # noqa: E402
+from common import HST, DWP_DB_DIR, RUN_ID, escape, last_line, latest, log, NAME_MAX, name_args, query, rider_name_sql, rider_name_value, run, runs, sql_str, summary, tail  # noqa: E402
 from run_edits import GEAR, TRIM_AT, app_gear, app_gear_edit, app_glitch, app_split, app_trim, delete_run, gear_for, glitch, resolve_gear, set_activity, set_downwind, set_gear, split, trim, unsplit  # noqa: E402
 from diag import diag  # noqa: E402
 from importing import announce, download_url, import_gpx, import_zip, new_runs  # noqa: E402
@@ -259,7 +259,6 @@ HELP_ADMIN = [
 ]
 # Commands only riders (riders.matrix) can run; anyone else gets a 🚫.
 USERS_EVERY = 300  # seconds between reads of riders.matrix
-NAME_MAX = 60  # characters in a !name
 RIDER_COMMANDS = {"!sync", "!import", "!retry", "!last", "!foil", "!board", "!gear", "!gearfor", "!activity", "!downwind", "!glitch", "!diag", "!trim", "!split", "!unsplit", "!delete", "!ask", "!publish", "!export", "!maxhr", "!name"}
 # The apps' people (bot/app_people.py), room admins only. Full names only,
 # not in COMMANDS, so short forms like !l (last) and !p (publish) still work.
@@ -315,6 +314,15 @@ HELP_ROOM_ADMIN = [
     ("!publish orphans", "list objects nothing makes any more"),
     ("!publish orphans --delete", "delete them (--force if over 5% of the bucket)"),
 ]
+
+
+def ok_name(value):
+    """Whether !name's words make a name riders.name can keep."""
+    try:
+        rider_name_value(value)
+        return True
+    except ValueError:
+        return False
 
 
 def unalias(text):
@@ -1901,7 +1909,7 @@ class Bot:
             clearing = value.lower() == "none"
             if whose != rider and not self.room_admin(room, sender):
                 self.mx.notice(room, "You can only change your own.", reply_to=eid)
-            elif "\n" in value or len(value) > NAME_MAX:
+            elif not clearing and not ok_name(value):
                 self.mx.notice(room, f"!name takes a name on one line, up to {NAME_MAX} characters, "
                                      "like !name Dustin Sallings (none goes back to your username)",
                                reply_to=eid)
@@ -2185,7 +2193,7 @@ class Bot:
         hub, compare, replays); everywhere else shows the username as it is.
         `value` None says show it; "" clears it back to the username."""
         if value is not None:
-            sql = f"update riders set name = {'null' if not value else sql_str(value)} where rider = {sql_str(whose)}"
+            sql = rider_name_sql(whose, value or None)
             ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", "use dwp; " + sql], cwd=DWP_DB_DIR)
             if ok:
                 try:

@@ -17,6 +17,7 @@ class VersusTest {
         assertTrue(rs[1].together)
         assertFalse(rs[2].compare || rs[2].together)
         assertEquals("no name: the username as it is (dwp #213)", "marie", rs[2].name)
+        assertNull(rs[2].named)
     }
 
     @Test

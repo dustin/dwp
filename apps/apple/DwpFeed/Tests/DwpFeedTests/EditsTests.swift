@@ -35,6 +35,31 @@ final class EditsTests: XCTestCase {
         XCTAssertEqual(new.to, .object(["name": .string("Orca 685"), "retired": .bool(false), "for": .array([])]))
     }
 
+    func testRiderName() throws {
+        // As written, trimmed; blank is none (dwp #213).
+        let set = Edit.riderName(from: nil, to: "  dustin SALLINGS ")
+        XCTAssertNil(set.run)
+        XCTAssertEqual(set.field, "name")
+        XCTAssertEqual(set.from, .null)
+        XCTAssertEqual(set.to, .string("dustin SALLINGS"))
+        XCTAssertEqual(Edit.riderName(from: "Dusty", to: " ").to, .null)
+        var log = EditLog()
+        XCTAssertNil(log.askedName)
+        log.add([set])
+        XCTAssertEqual(log.askedName, .some("dustin SALLINGS"))
+        XCTAssertEqual(log.rows.first?.what, "Name: none → dustin SALLINGS")
+        let clear = Edit.riderName(from: "dustin SALLINGS", to: nil)
+        log.add([clear])
+        XCTAssertEqual(log.askedName, .some(nil), "the newest asked: none")
+        // Settled: the site's name is what's shown again.
+        let state = """
+        [{"id": "\(clear.id)", "field": "name", "from": "dustin SALLINGS", "to": null, "made": 1, "received": 2,
+          "state": "applied", "mine": true}]
+        """
+        log.took(acked: [set.id, clear.id], refused: [], sent: try JSONDecoder().decode([SentEdit].self, from: Data(state.utf8)))
+        XCTAssertNil(log.askedName)
+    }
+
     func testOutboxAndState() throws {
         var log = EditLog()
         let a = Edit.activity(run: "r", from: "sup_foil", to: "wing")

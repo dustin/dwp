@@ -568,6 +568,9 @@ struct YouView: View {
     @ViewBuilder private var yourData: some View {
         Section("Your data") {
             AccountView()
+            if let rider = linkedRider {
+                NameRow(rider: rider)
+            }
             if !editQueue.log.rows.isEmpty {
                 NavigationLink("Edits") { EditsView() }
             }

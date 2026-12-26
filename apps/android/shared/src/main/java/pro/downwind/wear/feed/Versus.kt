@@ -18,10 +18,13 @@ import kotlin.math.roundToInt
 /** One rider in runs/riders.csv and what they allow; an empty flag is yes. */
 data class SiteRider(
     val rider: String,
+    /** How they're shown where a name is: theirs, else their username as it is. */
     val name: String,
     val versus: Boolean = true,
     val compare: Boolean = true,
     val together: Boolean = true,
+    /** The name they set (riders.name, bot !name or the app, dwp #213), null for none. */
+    val named: String? = null,
 ) {
     companion object {
         fun list(csv: String): List<SiteRider> {
@@ -31,8 +34,9 @@ data class SiteRider(
             fun flag(row: List<String>, k: String) = col.text(row, k)?.lowercase() != "false"
             return rows.drop(1).mapNotNull { row ->
                 val r = col.text(row, "rider") ?: return@mapNotNull null
-                SiteRider(r, col.text(row, "name") ?: r,
-                    flag(row, "versus"), flag(row, "compare"), flag(row, "together"))
+                val named = col.text(row, "name")
+                SiteRider(r, named ?: r,
+                    flag(row, "versus"), flag(row, "compare"), flag(row, "together"), named)
             }
         }
     }

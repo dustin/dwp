@@ -138,7 +138,7 @@ site) first to work on another one.
 | `!maxhr` | Your max heart rate, for the heart rate zones on your run pages. Without one set, it's the highest from your past year of runs |
 | `!maxhr 182` | Set it; `!maxhr auto` goes back to working it out from your runs |
 | `!name` | Your name, if you've set one. Most places show your username as it is; the hub, compare and replays show your name |
-| `!name Dustin Sallings` | Set it, shown exactly as you write it; `!name none` takes it away |
+| `!name Dustin Sallings` | Set it, shown exactly as you write it; `!name none` takes it away. The phone app's You page sets it too |
 
 ## Ask in plain English
 

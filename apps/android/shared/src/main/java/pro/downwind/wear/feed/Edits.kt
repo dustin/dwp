@@ -82,6 +82,16 @@ data class Edit(
             Edit(run, "glitch:${Math.round(at)}", JsonPrimitive(!dropped), JsonPrimitive(dropped))
 
         /** A piece of the rider's gear: from null for a new one. Only the keys that change go in to (and name in from, which says which it is). */
+        /** Characters in a rider's name, as the bot keeps it (bot/common.py NAME_MAX). */
+        const val NAME_MAX = 60
+
+        /** The rider's name (dwp #213), as written: from is the one the site has now (SiteRider.named),
+         *  to the one asked for; null or blank for none, so the username is shown. Trimmed, nothing else changed. */
+        fun riderName(from: String?, to: String?): Edit {
+            fun clean(s: String?) = editName(s?.trim()?.ifEmpty { null })
+            return Edit(null, "name", clean(from), clean(to))
+        }
+
         fun gearItem(kind: String, from: GearItem?, name: String?, retired: Boolean?, only: List<String>?): Edit {
             val to = buildMap<String, JsonElement> {
                 name?.let { put("name", JsonPrimitive(it)) }
@@ -168,6 +178,19 @@ data class EditLog(
     /** Whether an edit came to nothing, so what it changes shouldn't be shown. */
     fun undone(id: String?): Boolean = id != null && (id in refused || sent.firstOrNull { it.edit.id == id }?.undone == true)
 
+    /** The name the rider asked for that the server hasn't settled yet (dwp #213), to show over the
+     *  site's until it has: Asked(null) for none; null when no name edit is open. */
+    val askedName: Asked?
+        get() {
+            val open = outbox.lastOrNull { it.field == "name" }?.to
+                ?: sent.firstOrNull { it.edit.field == "name" && it.state == "queued" }?.edit?.to
+                ?: return null
+            return Asked(open.str)
+        }
+
+    /** A name asked for: the name, or null for none. */
+    data class Asked(val name: String?)
+
     /** One line per edit for the Edits list: waiting first, then dwp-api's. */
     val rows: List<EditRow>
         get() = outbox.reversed().map { EditRow(it, "waiting", null, refused[it.id], true) } +
@@ -220,6 +243,7 @@ data class EditRow(
                 "glitch" -> if (edit.to.bool == true) "Drop a top speed reading" else "Put back a top speed reading"
                 "split" -> "Split"
                 "join" -> "Join"
+                "name" -> "Name: ${text(edit.from)} → ${text(edit.to)}"
                 "gear-item" -> {
                     val to = edit.to.obj ?: JsonObject(emptyMap())
                     val was = edit.from.obj?.get("name").str

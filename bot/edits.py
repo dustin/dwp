@@ -21,7 +21,7 @@ import time
 
 import run_edits
 from run_edits import RUN_ID, GEAR_KIND, GEAR_NAME_MAX, kept_span, raw_span, split_change, split_off, unsplit_change
-from common import DWP_DB_DIR, sql_str, tail
+from common import DWP_DB_DIR, rider_name_sql, rider_name_value, sql_str, tail
 import dwp_publish  # db/, which common puts on the path
 
 
@@ -80,6 +80,10 @@ def settle(e):
                 raise Refused("gear-item is the rider's gear, not a run's")
             kind = gear_kind(of)
             return compare_apply(e, gear_item(rider, kind, ident(e)), lambda to: set_gear_item(rider, kind, ident(e), to))
+        if name == "name" and not of:
+            if dwid is not None:
+                raise Refused("name is the rider's, not a run's")
+            return name_edit(e, rider)
         dwid = run_of(rider, dwid, e.get("received"))
         if name == "activity" and not of:
             return compare_apply(e, run_value(dwid, "activity"), lambda to: set_activity(dwid, to))
@@ -346,6 +350,27 @@ def set_gear_item(rider, kind, name, to):
         raise Refused(why)
     if sql:
         change("".join(sql))
+
+
+def name_edit(e, rider):
+    """The rider's name (riders.name, dwp #213): text as written, or null
+    for none. Unlike other text it's compared case and all: a name is how
+    it's written, so "dustin s" to "Dustin S" is a change."""
+    try:
+        to = rider_name_value(e.get("to"))
+        frm = rider_name_value(e.get("from")) if "from" in e else None
+    except ValueError as why:
+        raise Refused(str(why)) from None
+    rows = run_edits.query(f"select name from riders where rider = {sql_str(rider)}")
+    if not rows:
+        raise Refused("no such rider")
+    current = rows[0]["name"]
+    if current == to:
+        return {"state": "same"}
+    if "from" in e and current != frm:
+        return {"state": "conflict", "current": current}
+    change(rider_name_sql(rider, to))
+    return {"state": "applied"}
 
 
 # The bot's side.

@@ -11,6 +11,7 @@ final class VersusTests: XCTestCase {
         XCTAssertTrue(rs[1].together)
         XCTAssertFalse(rs[2].compare || rs[2].together)
         XCTAssertEqual(rs[2].name, "marie", "no name: the username as it is (dwp #213)")
+        XCTAssertNil(rs[2].named)
     }
 
     func testVersusSideFromSummary() throws {

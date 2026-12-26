@@ -8,15 +8,19 @@ import Foundation
 /** One rider in runs/riders.csv and what they allow; an empty flag is yes. */
 public struct SiteRider: Sendable, Equatable, Identifiable {
     public var rider: String
+    /// How they're shown where a name is: theirs, else their username as it is.
     public var name: String
+    /// The name they set (riders.name, bot !name or the app, dwp #213), nil for none.
+    public var named: String?
     public var versus = true
     public var compare = true
     public var together = true
     public var id: String { rider }
 
-    public init(rider: String, name: String, versus: Bool = true, compare: Bool = true, together: Bool = true) {
+    public init(rider: String, name: String, named: String? = nil, versus: Bool = true, compare: Bool = true, together: Bool = true) {
         self.rider = rider
         self.name = name
+        self.named = named
         self.versus = versus
         self.compare = compare
         self.together = together
@@ -29,7 +33,8 @@ public struct SiteRider: Sendable, Equatable, Identifiable {
         func flag(_ row: [String], _ k: String) -> Bool { col.text(row, k)?.lowercased() != "false" }
         return rows.dropFirst().compactMap { row in
             guard let r = col.text(row, "rider") else { return nil }
-            return SiteRider(rider: r, name: col.text(row, "name") ?? r, versus: flag(row, "versus"),
+            let named = col.text(row, "name")
+            return SiteRider(rider: r, name: named ?? r, named: named, versus: flag(row, "versus"),
                              compare: flag(row, "compare"), together: flag(row, "together"))
         }
     }

@@ -133,6 +133,33 @@ class SettleTest(EditTest):
         self.assertEqual(item(None, {"name": "Axis Spitfire 1180", "retired": False, "for": []}), {"state": "same"})
         self.assertEqual(item({"name": "Axis Spitfire 1180"}, {"name": "gator"})["state"], "refused")
 
+    def test_name(self):
+        # The rider's name (dwp #213): as written, compared case and all.
+        def name(frm, to, **kw):
+            e = {"id": "e", "rider": "dustin", "run": None, "field": "name", "to": to, **kw}
+            if frm is not ...:
+                e["from"] = frm
+            return edits.settle(e)
+        self.sql("insert into riders (rider) values ('dustin');")
+        shown = lambda: self.query("select name from riders where rider = 'dustin'")[0]["name"]  # noqa: E731
+        self.assertEqual(name(None, " dustin s "), {"state": "applied"})
+        self.assertEqual(shown(), "dustin s")
+        self.assertEqual(name(None, "dustin s"), {"state": "same"})
+        # A change of case is a change, not the same name.
+        self.assertEqual(name("dustin s", "Dustin S"), {"state": "applied"})
+        self.assertEqual(shown(), "Dustin S")
+        self.assertEqual(name("dustin s", "Dusty"), {"state": "conflict", "current": "Dustin S"})
+        self.assertEqual(name(..., "Dusty"), {"state": "applied"}, "no from: whatever it is")
+        # Blank or null: no name, so the username is shown.
+        self.assertEqual(name("Dusty", "  "), {"state": "applied"})
+        self.assertIsNone(shown())
+        self.assertEqual(name(None, "x" * 61)["state"], "refused")
+        self.assertEqual(name(None, "two\nlines")["state"], "refused")
+        self.assertEqual(name(None, 7)["state"], "refused")
+        self.assertEqual(name(None, "Dusty", run=RUN)["state"], "refused")
+        self.assertEqual(edits.settle({"id": "e", "rider": "nobody", "run": None, "field": "name", "to": "N"})["state"],
+                         "refused")
+
     def test_the_bot_answers_and_publishes_once(self):
         sent, said, published = [], [], []
         e = edits.Edits(lambda eid, out: sent.append((eid, out)), said.append, lambda: published.append(1))
