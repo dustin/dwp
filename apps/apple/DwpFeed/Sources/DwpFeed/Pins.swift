@@ -22,11 +22,13 @@ extension RunDetail {
         public var added: Bool?
         /// One emoji, nil for 📍.
         public var icon: String?
+        /// More than the title (note): nil for none.
+        public var description: String?
         public var km: Double?
         public var speed: Double?
 
         public init(id: String, t: Double, lat: Double, lon: Double, name: String? = nil, note: String? = nil,
-                    moved: Bool? = nil, added: Bool? = nil, icon: String? = nil, km: Double? = nil, speed: Double? = nil) {
+                    moved: Bool? = nil, added: Bool? = nil, icon: String? = nil, description: String? = nil, km: Double? = nil, speed: Double? = nil) {
             self.id = id
             self.t = t
             self.lat = lat
@@ -36,12 +38,13 @@ extension RunDetail {
             self.moved = moved
             self.added = added
             self.icon = icon
+            self.description = description
             self.km = km
             self.speed = speed
         }
 
         enum CodingKeys: String, CodingKey {
-            case id, lat, lon, name, note, moved, added, icon, km, speed
+            case id, lat, lon, name, note, moved, added, icon, description, km, speed
             case t = "tsi"
         }
 
@@ -59,6 +62,20 @@ public enum PinEdits {
     public static func clean(_ note: String?) -> String? {
         let s = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty ? nil : String(s.prefix(noteMax))
+    }
+
+    /// Characters in a pin's description (edits.PIN_DESCRIPTION_MAX).
+    public static let descriptionMax = 1000
+
+    /// A description as it's sent: trimmed, blank for none, at most descriptionMax.
+    public static func cleanDescription(_ s: String?) -> String? {
+        let v = (s ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return v.isEmpty ? nil : String(v.prefix(descriptionMax))
+    }
+
+    /// The pin's description.
+    public static func description(run: String, pin: RunDetail.Pin, to text: String?) -> Edit {
+        edit(run, pin.id, from: ["description": .name(pin.description)], to: ["description": .name(cleanDescription(text))])
     }
 
     /// A pin with no icon of its own shows this.
@@ -164,6 +181,7 @@ public enum PinEdits {
             guard var pin = p else { continue }
             if let n = to["note"] { pin.note = n.string }
             if let i = to["icon"] { pin.icon = i.string }
+            if let d = to["description"] { pin.description = d.string }
             if let t = to["t"]?.number {
                 pin.t = t
                 if let lat = to["lat"]?.number, let lon = to["lon"]?.number {
@@ -202,8 +220,9 @@ public enum PinEdits {
         if let d = to["deleted"]?.bool { return d ? "Delete a pin" : "Put a pin back" }
         var parts: [String] = []
         if let t = to["t"]?.number { parts.append("Move a pin to \(clock(t))") }
-        if let n = to["note"] { parts.append(n.string.map { "Pin note: \($0)" } ?? "Pin note removed") }
+        if let n = to["note"] { parts.append(n.string.map { "Pin title: \($0)" } ?? "Pin title removed") }
         if let i = to["icon"] { parts.append("Pin icon \(i.string ?? defaultIcon)") }
+        if let d = to["description"] { parts.append(d.string == nil ? "Pin description removed" : "Pin description") }
         return parts.isEmpty ? "Pin" : parts.joined(separator: ", ")
     }
 }

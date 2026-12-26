@@ -282,8 +282,9 @@ function what(e) {
       if (to.deleted === false) return 'Put a pin back';
       const parts = [];
       if ('t' in to) parts.push(`move a pin to ${clock(to.t)}`);
-      if ('note' in to) parts.push(to.note ? `note "${to.note}"` : 'no note');
+      if ('note' in to) parts.push(to.note ? `title "${to.note}"` : 'no title');
       if ('icon' in to) parts.push(`icon ${to.icon || '📍'}`);
+      if ('description' in to) parts.push(to.description ? 'new description' : 'no description');
       return cap(parts.join(', ') || 'Pin');
     }
     case 'gear-item': {

@@ -364,7 +364,9 @@ final class SharedCasesTests: XCTestCase {
             let id = c["pin"] as! String
             let pin = pins.first { $0.id == id }
             let edit: Edit
-            if let p = pin, let icon = change["icon"] {
+            if let p = pin, let text = change["description"] {
+                edit = PinEdits.description(run: run, pin: p, to: text as? String)
+            } else if let p = pin, let icon = change["icon"] {
                 edit = PinEdits.icon(run: run, pin: p, to: icon as? String)
             } else if let p = pin, let note = change["note"] {
                 edit = PinEdits.note(run: run, pin: p, to: note as? String)
@@ -396,10 +398,12 @@ final class SharedCasesTests: XCTestCase {
                 XCTAssertEqual(g.lon, (w["lon"] as! NSNumber).doubleValue, accuracy: 1e-9, name)
                 XCTAssertEqual(g.note, w["note"] as? String, name)
                 if w.keys.contains("icon") { XCTAssertEqual(g.icon, w["icon"] as? String, name) }
+                if w.keys.contains("description") { XCTAssertEqual(g.description, w["description"] as? String, name) }
             }
         }
         let rule = doc["rule"] as! [String: Any]
         XCTAssertEqual(rule["default_icon"] as? String, PinEdits.defaultIcon)
+        XCTAssertEqual((rule["description_max"] as? NSNumber)?.intValue, PinEdits.descriptionMax)
         XCTAssertEqual((rule["icon_max_code_points"] as? NSNumber)?.intValue, PinEdits.iconMax)
         for c in doc["icons"] as! [[String: Any]] {
             let s = c["icon"] as! String

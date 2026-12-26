@@ -1,9 +1,10 @@
 {
- "about": "Pins on the phone's run page (#192). pins is run.json's pins. make: the edit each change sends (field, from, to; from null adds a pin): a note is trimmed (blank is none), a recorded pin's t snaps to the nearest track reading's time, an added pin goes where it's put and takes the time of the track reading nearest that place. An icon is one emoji, sent trimmed, 📍 (or blank) as none; icons lists what counts as one (ok: what's sent, refused: not one). shown: the pins with this device's unsettled pin edits (in the order made) on top: a note, a move (t, and lat/lon for an added pin), a delete hides it, an added pin appears; in time order. A recorded pin moved along the track takes the place of the reading nearest its new time, as track gives it ([t, lat, lon]). Each pin's icon is checked when expect gives one.",
+ "about": "Pins on the phone's run page (#192). pins is run.json's pins. make: the edit each change sends (field, from, to; from null adds a pin): a note is trimmed (blank is none), a recorded pin's t snaps to the nearest track reading's time, an added pin goes where it's put and takes the time of the track reading nearest that place. An icon is one emoji, sent trimmed, 📍 (or blank) as none; icons lists what counts as one (ok: what's sent, refused: not one). shown: the pins with this device's unsettled pin edits (in the order made) on top: a note, a move (t, and lat/lon for an added pin), a delete hides it, an added pin appears; in time order. A recorded pin moved along the track takes the place of the reading nearest its new time, as track gives it ([t, lat, lon]). Each pin's icon is checked when expect gives one. note is the pin's title; description is more text, trimmed, blank is none, at most description_max.",
  "rule": {
   "note_max": 200,
   "default_icon": "📍",
-  "icon_max_code_points": 8
+  "icon_max_code_points": 8,
+  "description_max": 1000
  },
  "track": [
   [
@@ -167,6 +168,22 @@
     },
     "to": {
      "icon": null
+    }
+   }
+  },
+  {
+   "name": "a description",
+   "pin": "1030000",
+   "change": {
+    "description": "  Two humpbacks, mother and calf "
+   },
+   "edit": {
+    "field": "pin:1030000",
+    "from": {
+     "description": null
+    },
+    "to": {
+     "description": "Two humpbacks, mother and calf"
     }
    }
   }
@@ -376,6 +393,35 @@
      "lon": -156.43,
      "note": "Big set",
      "icon": null
+    }
+   ]
+  },
+  {
+   "name": "a description",
+   "edits": [
+    {
+     "field": "pin:1010000",
+     "to": {
+      "description": "Turtle surfaced"
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "1010000",
+     "tsi": 1010,
+     "lat": 20.91,
+     "lon": -156.41,
+     "note": null,
+     "description": "Turtle surfaced"
+    },
+    {
+     "id": "1030000",
+     "tsi": 1030,
+     "lat": 20.93,
+     "lon": -156.43,
+     "note": "Big set",
+     "description": null
     }
    ]
   }

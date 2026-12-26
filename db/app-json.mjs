@@ -224,7 +224,7 @@ function pinsJson(meta, recorded) {
     return {
       // none in a runs.csv from before pins had ids: a recorded pin's time in ms
       id: p.id != null ? String(p.id) : String(Math.round(p.t * 1000)), tsi: p.t, lat: p.lat, lon: p.lon, name: p.name ?? null, note: p.note ?? null,
-      moved: !!p.moved, added: !!p.added, icon: p.icon ?? null,
+      moved: !!p.moved, added: !!p.added, icon: p.icon ?? null, description: p.description ?? null,
       km: near?.distance != null ? round(near.distance / 1000, 2) : null,
       speed: near?.speed != null ? round(near.speed) : null,
     };

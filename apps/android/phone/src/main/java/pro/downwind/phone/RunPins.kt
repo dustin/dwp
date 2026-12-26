@@ -87,7 +87,7 @@ fun PinsSection(run: RunSummary, pins: List<RunPin>, track: List<TrackPoint>) {
         Row(Modifier.fillMaxWidth().clickable { open = p }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(p.shownIcon + " " + pinWhen(p), fontSize = 14.sp)
             Spacer(Modifier.width(12.dp))
-            Text(p.note ?: "Add a note", color = if (p.note == null) Secondary.copy(alpha = 0.6f) else Secondary, fontSize = 14.sp,
+            Text(p.note ?: "Add a title", color = if (p.note == null) Secondary.copy(alpha = 0.6f) else Secondary, fontSize = 14.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text("›", color = Secondary)
         }
@@ -108,6 +108,7 @@ private const val REACH = 120.0
 private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, close: () -> Unit) {
     val recorded = remember(track) { track.filter { !it.synthetic } }
     var note by remember(pin.id) { mutableStateOf(pin.note ?: "") }
+    var details by remember(pin.id) { mutableStateOf(pin.description ?: "") }
     // The icon picked (null: 📍), and the field for any other emoji.
     var icon by remember(pin.id) { mutableStateOf(pin.icon) }
     var otherIcon by remember(pin.id) { mutableStateOf(pin.icon?.takeUnless { it in PinEdits.ICON_CHOICES } ?: "") }
@@ -122,8 +123,10 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text((icon ?: PinEdits.DEFAULT_ICON) + " " + pinWhen(pin), fontSize = 18.sp, fontWeight = FontWeight.Bold)
             PinMap(recorded, here, Modifier.fillMaxWidth().height(200.dp))
-            OutlinedTextField(note, { note = it.take(PinEdits.NOTE_MAX) }, label = { Text("Note") },
-                placeholder = { Text("What happened here?") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(note, { note = it.take(PinEdits.NOTE_MAX) }, label = { Text("Title") },
+                placeholder = { Text("Whale") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(details, { details = it.take(PinEdits.DESCRIPTION_MAX) }, label = { Text("Description") },
+                placeholder = { Text("What happened") }, minLines = 2, maxLines = 6, modifier = Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 PinEdits.ICON_CHOICES.forEach { c ->
                     val on = (icon ?: PinEdits.DEFAULT_ICON) == c
@@ -168,6 +171,7 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
                     val points = pinTrack(track)
                     val edits = buildList {
                         if (PinEdits.clean(note) != PinEdits.clean(pin.note)) add(PinEdits.note(run.id, pin, note))
+                        if (PinEdits.cleanDescription(details) != PinEdits.cleanDescription(pin.description)) add(PinEdits.description(run.id, pin, details))
                         if (icon != pin.icon) add(PinEdits.icon(run.id, pin, icon))
                         val p = placed
                         if (p != null) add(PinEdits.place(run.id, pin, p.first, p.second, points))

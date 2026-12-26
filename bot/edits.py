@@ -347,7 +347,8 @@ def join(dwid, rider, frm, to):
     change(unsplit_change(dwid, frm["with"], "app join by " + rider), [dwid])
 
 
-PIN_NOTE_MAX = 200  # characters in a pin's note
+PIN_NOTE_MAX = 200  # characters in a pin's note (its title)
+PIN_DESCRIPTION_MAX = 1000  # characters in its description
 PIN_ICON = "📍"  # a pin with no icon of its own shows this
 PIN_ICON_MAX = 8  # code points in one: a family emoji's ZWJ sequence fits, a row of them doesn't
 
@@ -381,7 +382,7 @@ def pin_now(dwid, pin):
         if not rows:
             raise Refused("the run has no such pin")
         recorded = rows[0]
-    rows = run_edits.query(f"select epoch(ts) as t, lat, lon, note, coalesce(deleted, false) as deleted, icon "
+    rows = run_edits.query(f"select epoch(ts) as t, lat, lon, note, coalesce(deleted, false) as deleted, icon, description "
                            f"from pin_edits where dwid = '{dwid}' and pin = {sql_str(pin)}")
     return recorded, (rows[0] if rows else None)
 
@@ -395,7 +396,8 @@ def pin_state(recorded, row):
     return {"t": row.get("t") if row.get("t") is not None else recorded["at"],
             "lat": row.get("lat") if row.get("lat") is not None else recorded["lat"],
             "lon": row.get("lon") if row.get("lon") is not None else recorded["lon"],
-            "note": row.get("note"), "deleted": bool(row.get("deleted")), "icon": row.get("icon")}
+            "note": row.get("note"), "deleted": bool(row.get("deleted")), "icon": row.get("icon"),
+            "description": row.get("description")}
 
 
 def pin_same(current, value, keys):
@@ -406,7 +408,7 @@ def pin_same(current, value, keys):
         return current is value
     for k in keys:
         a, b = current.get(k), value.get(k)
-        if k in ("note", "icon"):
+        if k in ("note", "icon", "description"):
             if (a or None) != (b or None):
                 return False
         elif k in ("lat", "lon"):
@@ -419,7 +421,8 @@ def pin_same(current, value, keys):
 
 def pin_edit(e, dwid, rider, pin):
     """A pin (dwp #192), of: a recorded pin's epoch ms or an added pin's
-    UUID. to has any of note (text, null for none), icon (one emoji, null
+    UUID. to has any of note (its title: text, null for none), description
+    (more text, null for none), icon (one emoji, null
     for 📍), t (epoch seconds:
     moves it along the track; with lat/lon too for an added pin, which
     goes anywhere), deleted. An added pin is made by its first edit, with
@@ -429,8 +432,8 @@ def pin_edit(e, dwid, rider, pin):
     if not PIN_ID.fullmatch(pin):
         raise Refused("a pin is its epoch milliseconds, or an added pin's id")
     to = e.get("to")
-    if not isinstance(to, dict) or not to or not set(to) <= {"note", "icon", "t", "lat", "lon", "deleted"}:
-        raise Refused("a pin edit is {note, icon, t, lat, lon, deleted}, any of them")
+    if not isinstance(to, dict) or not to or not set(to) <= {"note", "description", "icon", "t", "lat", "lon", "deleted"}:
+        raise Refused("a pin edit is {note, description, icon, t, lat, lon, deleted}, any of them")
     recorded, row = pin_now(dwid, pin)
     current = pin_state(recorded, row)
     to = dict(to)
@@ -440,6 +443,12 @@ def pin_edit(e, dwid, rider, pin):
         to["note"] = (to["note"] or "").strip() or None
         if to["note"] and len(to["note"]) > PIN_NOTE_MAX:
             raise Refused(f"a pin's note is at most {PIN_NOTE_MAX} characters")
+    if "description" in to:
+        if to["description"] is not None and not isinstance(to["description"], str):
+            raise Refused("a pin's description is text, or null for none")
+        to["description"] = (to["description"] or "").strip() or None
+        if to["description"] and len(to["description"]) > PIN_DESCRIPTION_MAX:
+            raise Refused(f"a pin's description is at most {PIN_DESCRIPTION_MAX} characters")
     if "icon" in to:
         to["icon"] = pin_icon(to["icon"])
     if "deleted" in to and not isinstance(to["deleted"], bool):
@@ -466,7 +475,7 @@ def pin_edit(e, dwid, rider, pin):
         frm = e.get("from")
         if not (frm is None and current is None) and not (isinstance(frm, dict) and pin_same(current, frm, keys)):
             return {"state": "conflict", "current": current}
-    new = dict(current or {"note": None, "deleted": False, "icon": None})
+    new = dict(current or {"note": None, "deleted": False, "icon": None, "description": None})
     new.update(to)
     lat, lon = new.get("lat"), new.get("lon")
     if "t" in to and recorded is not None:  # snapped to the trackpoint nearest that time
@@ -484,7 +493,8 @@ def pin_edit(e, dwid, rider, pin):
            f"insert into pin_edits values ('{dwid}', {sql_str(pin)}, {at}, {ts}, "
            f"{num(lat) if moved else 'null'}, {num(lon) if moved else 'null'}, "
            f"{sql_str(new['note']) if new.get('note') else 'null'}, {'true' if new.get('deleted') else 'false'}, "
-           f"now(), {who}, {sql_str(new['icon']) if new.get('icon') else 'null'}); ")
+           f"now(), {who}, {sql_str(new['icon']) if new.get('icon') else 'null'}, "
+           f"{sql_str(new['description']) if new.get('description') else 'null'}); ")
     return {"state": "applied"}
 
 

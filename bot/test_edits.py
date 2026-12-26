@@ -128,7 +128,7 @@ class SettleTest(EditTest):
         pin = str((T0 + 100) * 1000)
         shown = lambda: self.query(  # noqa: E731
             f"select pin, epoch(ts) as t, note, moved, added from run_pins_shown where dwid = '{RUN}' order by ts")
-        was = {"t": T0 + 100, "lat": 20.91, "lon": -156.4, "note": None, "deleted": False, "icon": None}
+        was = {"t": T0 + 100, "lat": 20.91, "lon": -156.4, "note": None, "deleted": False, "icon": None, "description": None}
         self.assertEqual(self.edit(f"pin:{pin}", {"note": None}, {"note": "Big set"}), {"state": "applied"})
         self.assertEqual(self.edit(f"pin:{pin}", {"note": None}, {"note": "Big set"}), {"state": "same"})
         # a note is as written: a change of case is a change
@@ -157,6 +157,11 @@ class SettleTest(EditTest):
         self.assertEqual(self.edit(f"pin:{new}", None, {"icon": "turtle"})["state"], "refused")
         self.assertEqual(self.edit(f"pin:{pin}", {"icon": None}, {"icon": "📍"}), {"state": "same"})
         self.assertEqual(self.query(f"select icon from run_pins_shown where pin = '{new.lower()}'"), [{"icon": "🐢"}])
+        # a description beside the title
+        self.assertEqual(self.edit(f"pin:{new}", {"description": None}, {"description": " Two humpbacks "}), {"state": "applied"})
+        self.assertEqual(self.query(f"select note, description from run_pins_shown where pin = '{new.lower()}'"),
+                         [{"note": "Turtle", "description": "Two humpbacks"}])
+        self.assertEqual(self.edit(f"pin:{new}", None, {"description": "x" * 1001})["state"], "refused")
         # the shared cases' icons (testcases/pin-edits.json)
         cases = json.load(open(Path(__file__).resolve().parents[1] / "testcases" / "pin-edits.json"))
         self.assertEqual(cases["rule"]["icon_max_code_points"], edits.PIN_ICON_MAX)

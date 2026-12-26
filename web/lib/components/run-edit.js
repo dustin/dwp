@@ -492,7 +492,8 @@ export function splitPanel({ meta, recorded, prev, next, pending, on }) {
 // --- Pins (dwp #192) -------------------------------------------------------
 
 const PIN_COLOR = '#e5484d';
-const PIN_NOTE_MAX = 200; // as the bot has it (edits.PIN_NOTE_MAX)
+const PIN_NOTE_MAX = 200; // as the bot has it (edits.PIN_NOTE_MAX): the title
+const PIN_DESCRIPTION_MAX = 1000; // edits.PIN_DESCRIPTION_MAX
 const PIN_ID = /^(\d{1,16}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i; // edits.PIN_ID
 
 function pinMarker(selected, icon) {
@@ -556,13 +557,15 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
       const w = was.get(id);
       if (!w) {
         if (!p.deleted) out.push({ field: `pin:${id}`, from: null,
-          to: { t: p.t, lat: p.lat, lon: p.lon, note: p.note || null, ...(p.icon ? { icon: p.icon } : {}) } });
+          to: { t: p.t, lat: p.lat, lon: p.lon, note: p.note || null, ...(p.icon ? { icon: p.icon } : {}),
+            ...(p.description?.trim() ? { description: p.description.trim() } : {}) } });
         continue;
       }
       const to = {};
       const from = {};
       if (!sameNote(p.note, w.note)) [to.note, from.note] = [p.note || null, w.note || null];
       if (!sameNote(p.icon, w.icon)) [to.icon, from.icon] = [p.icon || null, w.icon || null];
+      if (!sameNote(p.description?.trim(), w.description)) [to.description, from.description] = [p.description?.trim() || null, w.description || null];
       if (Math.abs(p.t - w.t) >= 0.5) [to.t, from.t] = [p.t, w.t];
       if (p.added && (p.lat !== w.lat || p.lon !== w.lon)) {
         Object.assign(to, { t: p.t, lat: p.lat, lon: p.lon });
@@ -573,8 +576,8 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     }
     return out;
   }
-  save.onclick = () => on.save(edits(), sorted().map(({ id, t, lat, lon, note, icon, added, deleted }) =>
-    ({ id, t, lat, lon, note: note || null, icon: icon || null, added: !!added, deleted: !!deleted })));
+  save.onclick = () => on.save(edits(), sorted().map(({ id, t, lat, lon, note, description, icon, added, deleted }) =>
+    ({ id, t, lat, lon, note: note || null, description: description?.trim() || null, icon: icon || null, added: !!added, deleted: !!deleted })));
 
   // The icon button and its picker: the quick picks, or any emoji typed.
   function iconButton(p) {
@@ -606,14 +609,19 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
   function drawTable() {
     const rows = sorted();
     table.replaceChildren(html`<tr class="muted" style="text-align: left">
-      <th>Pin</th><th></th><th>Time</th><th>km</th><th>Speed</th><th style="width: 45%">Note</th><th></th></tr>`,
+      <th>Pin</th><th></th><th>Time</th><th>km</th><th>Speed</th><th style="width: 45%">Title and description</th><th></th></tr>`,
     ...rows.map((p, n) => {
       const i = at(p.t);
-      const note = html`<input type="text" maxlength=${PIN_NOTE_MAX} placeholder="What happened here?"
+      const note = html`<input type="text" maxlength=${PIN_NOTE_MAX} placeholder="Title (Whale)"
         style="width: 100%; box-sizing: border-box" disabled=${p.deleted}>`;
       note.value = p.note ?? '';
       note.oninput = () => { p.note = note.value; buttons(); };
       note.onfocus = () => select(p.id);
+      const desc = html`<textarea rows="1" maxlength=${PIN_DESCRIPTION_MAX} placeholder="Description (what happened)"
+        style="width: 100%; box-sizing: border-box; margin-top: 2px; resize: vertical; font: inherit" disabled=${p.deleted}></textarea>`;
+      desc.value = p.description ?? '';
+      desc.oninput = () => { p.description = desc.value; buttons(); };
+      desc.onfocus = () => select(p.id);
       const moved = p.added ? 'added' : Math.abs(p.t - (was.get(p.id)?.t ?? p.t)) >= 0.5 || p.moved ? 'moved' : '';
       const gone = p.deleted ? 'text-decoration: line-through; opacity: 0.5' : '';
       return html`<tr style=${`cursor: pointer; ${p.id === selected ? 'background: #8882' : ''}`} onclick=${() => select(p.id)}>
@@ -622,7 +630,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
         <td style=${gone}>${fmt.time(new Date(p.t * 1000))}${moved ? html` <span class="muted">${moved}</span>` : ''}</td>
         <td style=${gone}>${km[i].toFixed(1)}</td>
         <td style=${gone}>${all[i].speed != null ? fmt.speed(all[i].speed) : ''}</td>
-        <td>${note}</td>
+        <td>${note}${desc}</td>
         <td><button class="dwp-edit-inline" onclick=${e => { e.stopPropagation(); p.deleted = !p.deleted; redraw(); }}>
           ${p.deleted ? 'Undo' : 'Delete'}</button></td></tr>`;
     }));

@@ -495,6 +495,7 @@ class SharedCasesTest {
             val id = c["pin"]!!.jsonPrimitive.content
             val pin = pins.firstOrNull { it.id == id }
             val edit = when {
+                pin != null && "description" in change -> PinEdits.description(run, pin, change["description"]!!.jsonPrimitive.contentOrNull)
                 pin != null && "icon" in change -> PinEdits.icon(run, pin, change["icon"]!!.jsonPrimitive.contentOrNull)
                 pin != null && "note" in change -> PinEdits.note(run, pin, change["note"]!!.jsonPrimitive.contentOrNull)
                 pin != null && "t" in change -> PinEdits.move(run, pin, change["t"]!!.jsonPrimitive.double, track)
@@ -519,10 +520,12 @@ class SharedCasesTest {
                 assertEquals(name, w["lon"]!!.jsonPrimitive.double, g.lon, 1e-9)
                 assertEquals(name, w["note"]!!.jsonPrimitive.contentOrNull, g.note)
                 if ("icon" in w) assertEquals(name, w["icon"]!!.jsonPrimitive.contentOrNull, g.icon)
+                if ("description" in w) assertEquals(name, w["description"]!!.jsonPrimitive.contentOrNull, g.description)
             }
         }
         val rule = doc["rule"]!!.jsonObject
         assertEquals(rule["default_icon"]!!.jsonPrimitive.content, PinEdits.DEFAULT_ICON)
+        assertEquals(rule["description_max"]!!.jsonPrimitive.int, PinEdits.DESCRIPTION_MAX)
         assertEquals(rule["icon_max_code_points"]!!.jsonPrimitive.int, PinEdits.ICON_MAX)
         for (c in doc["icons"]!!.jsonArray.map { it.jsonObject }) {
             val s = c["icon"]!!.jsonPrimitive.content

@@ -361,7 +361,10 @@ CREATE TABLE pin_edits(
   edited_by VARCHAR,
   -- The pin's icon (one emoji), null for 📍 (the coordinator offered
   -- this 2026-12-26, Dustin 👍).
-  icon VARCHAR
+  icon VARCHAR,
+  -- More about it than its title (note): what a map app shows on a tap
+  -- (Dustin chose title + description, 2026-12-26).
+  description VARCHAR
 );
 
 -- A run's pins as the rider wants them shown (dwp #192): the recorded ones
@@ -369,12 +372,12 @@ CREATE TABLE pin_edits(
 CREATE VIEW run_pins_shown AS
 SELECT p.dwid, epoch_ms(p.ts)::VARCHAR AS pin, coalesce(e.ts, p.ts) AS ts,
        coalesce(e.lat, p.lat) AS lat, coalesce(e.lon, p.lon) AS lon, p."name", e.note,
-       coalesce(e.ts <> p.ts, false) AS moved, false AS added, e.icon
+       coalesce(e.ts <> p.ts, false) AS moved, false AS added, e.icon, e.description
 FROM run_pins p
 LEFT JOIN pin_edits e ON e.dwid = p.dwid AND e.pin = epoch_ms(p.ts)::VARCHAR
 WHERE NOT coalesce(e.deleted, false)
 UNION ALL
-SELECT e.dwid, e.pin, e.ts, e.lat, e.lon, NULL::VARCHAR AS "name", e.note, false AS moved, true AS added, e.icon
+SELECT e.dwid, e.pin, e.ts, e.lat, e.lon, NULL::VARCHAR AS "name", e.note, false AS moved, true AS added, e.icon, e.description
 FROM pin_edits e
 WHERE e."at" IS NULL AND NOT coalesce(e.deleted, false);
 

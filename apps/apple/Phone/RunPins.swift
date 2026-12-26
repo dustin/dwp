@@ -43,7 +43,7 @@ struct PinsSection: View {
                     HStack(spacing: 8) {
                         Text(p.shownIcon + " " + PinRow.when(p)).font(.subheadline.monospacedDigit())
                         Spacer()
-                        Text(p.note ?? "Add a note").lineLimit(1).font(.subheadline)
+                        Text(p.note ?? "Add a title").lineLimit(1).font(.subheadline)
                             .foregroundStyle(p.note == nil ? HierarchicalShapeStyle.tertiary : .secondary)
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
@@ -79,6 +79,7 @@ struct PinSheet: View {
     let pin: RunDetail.Pin
     let track: [TrackPoint]
     @State private var note = ""
+    @State private var details = ""
     /// The icon picked (nil: 📍), and the field for any other emoji.
     @State private var icon: String?
     @State private var otherIcon = ""
@@ -117,10 +118,14 @@ struct PinSheet: View {
                     .listRowInsets(EdgeInsets())
                 }
                 Section {
-                    TextField("What happened here?", text: $note, axis: .vertical)
-                        .lineLimit(2...5)
+                    TextField("Title (Whale)", text: $note)
                         .onChange(of: note) { _, v in if v.count > PinEdits.noteMax { note = String(v.prefix(PinEdits.noteMax)) } }
-                } header: { Text("Note") }
+                    TextField("Description (what happened)", text: $details, axis: .vertical)
+                        .lineLimit(2...6)
+                        .onChange(of: details) { _, v in
+                            if v.count > PinEdits.descriptionMax { details = String(v.prefix(PinEdits.descriptionMax)) }
+                        }
+                } header: { Text("Title and description") }
                 Section {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -186,6 +191,7 @@ struct PinSheet: View {
         }
         .onAppear {
             note = pin.note ?? ""
+            details = pin.description ?? ""
             icon = pin.icon
             if let i = pin.icon, !PinEdits.iconChoices.contains(i) { otherIcon = i }
             camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon),
@@ -212,6 +218,9 @@ struct PinSheet: View {
         var edits: [Edit] = []
         if PinEdits.clean(note) != PinEdits.clean(pin.note) {
             edits.append(PinEdits.note(run: run.id, pin: pin, to: note))
+        }
+        if PinEdits.cleanDescription(details) != PinEdits.cleanDescription(pin.description) {
+            edits.append(PinEdits.description(run: run.id, pin: pin, to: details))
         }
         if icon != pin.icon {
             edits.append(PinEdits.icon(run: run.id, pin: pin, to: icon))

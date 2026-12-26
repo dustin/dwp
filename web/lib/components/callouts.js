@@ -114,7 +114,8 @@ export function findCallouts(runMeta, data, fastestSegments = [], {foiling = tru
       lat: p.lat,
       lon: p.lon,
       icon: p.icon || '📍',
-      text: p.note ? `${p.note} (${fmt.time(new Date(p.t * 1000))})` : `Marked at ${fmt.time(new Date(p.t * 1000))}`,
+      text: (p.note ? `${p.note} (${fmt.time(new Date(p.t * 1000))})` : `Marked at ${fmt.time(new Date(p.t * 1000))}`)
+        + (p.description ? `: ${p.description}` : ''),
     });
   }
 

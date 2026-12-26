@@ -39,6 +39,8 @@ data class RunPin(
     val added: Boolean = false,
     /** One emoji, null for 📍. */
     val icon: String? = null,
+    /** More than the title (note): null for none. */
+    val description: String? = null,
     val km: Double? = null,
     val speed: Double? = null,
 ) {
@@ -60,6 +62,16 @@ object PinEdits {
 
     private fun edit(run: String, id: String, from: Map<String, JsonElement>, to: Map<String, JsonElement>) =
         Edit(EditSubject.RUN, run, "pin:$id", JsonObject(from), JsonObject(to))
+
+    /** Characters in a pin's description (edits.PIN_DESCRIPTION_MAX). */
+    const val DESCRIPTION_MAX = 1000
+
+    /** A description as it's sent: trimmed, blank for none, at most DESCRIPTION_MAX. */
+    fun cleanDescription(s: String?): String? = s?.trim()?.ifEmpty { null }?.take(DESCRIPTION_MAX)
+
+    /** The pin's description. */
+    fun description(run: String, pin: RunPin, to: String?) =
+        edit(run, pin.id, mapOf("description" to editName(pin.description)), mapOf("description" to editName(cleanDescription(to))))
 
     /** A pin with no icon of its own shows this. */
     const val DEFAULT_ICON = "📍"
@@ -146,6 +158,7 @@ object PinEdits {
             } ?: continue
             if ("note" in to) pin = pin.copy(note = to["note"].s)
             if ("icon" in to) pin = pin.copy(icon = to["icon"].s)
+            if ("description" in to) pin = pin.copy(description = to["description"].s)
             to["t"].n?.let { t ->
                 val lat = to["lat"].n
                 val lon = to["lon"].n
@@ -172,8 +185,9 @@ object PinEdits {
         to["deleted"].b?.let { return if (it) "Delete a pin" else "Put a pin back" }
         val parts = buildList {
             to["t"].n?.let { add("Move a pin to ${at(it)}") }
-            if ("note" in to) add(to["note"].s?.let { "Pin note: $it" } ?: "Pin note removed")
+            if ("note" in to) add(to["note"].s?.let { "Pin title: $it" } ?: "Pin title removed")
             if ("icon" in to) add("Pin icon ${to["icon"].s ?: DEFAULT_ICON}")
+            if ("description" in to) add(if (to["description"].s == null) "Pin description removed" else "Pin description")
         }
         return if (parts.isEmpty()) "Pin" else parts.joinToString(", ")
     }
