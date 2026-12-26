@@ -26,13 +26,40 @@ export function runGpx(meta, points, pins = []) {
     `  <trk><name>${esc(title)}</name><type>${esc(meta.activity || 'foil')}</type><trkseg>\n${trkpts}  </trkseg></trk>\n</gpx>\n`;
 }
 
-// Save it as a file: <yyyy-mm-dd>-<start beach>.gpx.
-export function downloadGpx(meta, points, pins) {
-  const blob = new Blob([runGpx(meta, points, pins)], { type: 'application/gpx+xml' });
+// The same as KML, for map apps that show a point's own icon (Google My
+// Maps, Google Earth): each pin's icon is its emoji as a picture (Twemoji,
+// from the CDN the site already uses), named and described as in the GPX.
+const TWEMOJI = 'https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/72x72/';
+export const emojiImage = e => TWEMOJI + [...e].map(c => c.codePointAt(0))
+  // Twemoji's files leave out the emoji presentation selector, except in ZWJ sequences.
+  .filter((c, _, all) => c !== 0xfe0f || all.includes(0x200d)).map(c => c.toString(16)).join('-') + '.png';
+
+export function runKml(meta, points, pins = []) {
+  const title = `${meta.start_beach ?? 'Unknown'} → ${meta.end_beach ?? 'Unknown'}`;
+  const shown = pins.filter(p => !p.deleted && Number.isFinite(p.lat) && Number.isFinite(p.lon));
+  const icons = [...new Set(shown.map(p => p.icon || '📍'))];
+  const styles = icons.map((e, i) => `  <Style id="pin${i}"><IconStyle><scale>1.2</scale><Icon><href>${esc(emojiImage(e))}</href></Icon>` +
+    '<hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/></IconStyle></Style>\n').join('');
+  const marks = shown.map(p => `  <Placemark><name>${esc(pinTitle(p))}</name>` +
+    `${p.note ? `<description>${esc(p.note)}</description>` : ''}<styleUrl>#pin${icons.indexOf(p.icon || '📍')}</styleUrl>` +
+    `<TimeStamp><when>${iso(p.t)}</when></TimeStamp><Point><coordinates>${p.lon},${p.lat}</coordinates></Point></Placemark>\n`).join('');
+  const coords = points.filter(d => d.lat != null && d.lon != null).map(d => `${d.lon},${d.lat}`).join(' ');
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document>\n' +
+    `  <name>${esc(title)}</name>\n` +
+    '  <Style id="track"><LineStyle><color>ffd28a1f</color><width>4</width></LineStyle></Style>\n' + styles +
+    `  <Placemark><name>${esc(title)}</name><styleUrl>#track</styleUrl><LineString><tessellate>1</tessellate>` +
+    `<coordinates>${coords}</coordinates></LineString></Placemark>\n` + marks + '</Document></kml>\n';
+}
+
+// Save it as a file: <yyyy-mm-dd>-<start beach>.gpx (or .kml).
+export function downloadGpx(meta, points, pins, kind = 'gpx') {
+  const blob = kind === 'kml'
+    ? new Blob([runKml(meta, points, pins)], { type: 'application/vnd.google-earth.kml+xml' })
+    : new Blob([runGpx(meta, points, pins)], { type: 'application/gpx+xml' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   const day = new Date(+meta.ts).toLocaleDateString('sv-SE', { timeZone: 'Pacific/Honolulu' });
-  a.download = `${day}-${String(meta.start_beach ?? 'run').normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '')}.gpx`;
+  a.download = `${day}-${String(meta.start_beach ?? 'run').normalize('NFKD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '')}.${kind}`;
   document.body.append(a);
   a.click();
   a.remove();

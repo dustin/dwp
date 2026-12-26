@@ -62,13 +62,15 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
 <div>
     ${fmt.date(runMeta.ts)} at ${fmt.time(runMeta.ts)}
     ${runMeta.foil ? `on the ${runMeta.foil}${runMeta.tail ? ` with the ${runMeta.tail}${/tail|stab/i.test(runMeta.tail) ? "" : " tail"}` : ""}` : runMeta.board ? `on the ${runMeta.board}` : ""}
-    · ${html`<a href="track.html?id=${runMeta.id}">Open map</a>`}
-    ${runMeta.has_track ? html`· <a href="#" title="This run's track and pins as a GPX file" onclick=${e => {
-      e.preventDefault();
+    · ${html`<a href="track.html?id=${runMeta.id}">Open map</a>`}${runMeta.has_track ? (() => {
+      // A quiet ▾ after Open map: the track and pins as a file.
       let pins = [];
       try { pins = runMeta.pins ? JSON.parse(runMeta.pins) : []; } catch {}
-      downloadGpx(runMeta, runCsv, savedPins ?? pins);
-    }}>GPX</a>` : ""}
+      const get = kind => e => { e.preventDefault(); e.target.closest("details").open = false; downloadGpx(runMeta, runCsv, savedPins ?? pins, kind); };
+      return html`<details class="dwp-download"><summary title="Download the track and pins">▾</summary><div>
+        <a href="#" onclick=${get("gpx")}>GPX</a>
+        <a href="#" onclick=${get("kml")} title="Shows each pin's icon in Google My Maps and Google Earth">KML</a></div></details>`;
+    })() : ""}
     · ${editMenu}
     ${rodeWith ? html`· <a href="together.html?id=${runMeta.id}">Compare with ${rodeWith.map(t => nameOf(t.other_rider)).join(", ")}</a>` : ""}
 </div>
@@ -421,6 +423,12 @@ const pinsSaved = pins => { savedPins.value = pins; };
 /* Hold the map's space while the track loads, so the page doesn't jump when
    it appears. Mirrors mapHeight() in components/map.js. */
 .run-map-card { container-type: inline-size; }
+.dwp-download { display: inline-block; position: relative; }
+.dwp-download summary { list-style: none; cursor: pointer; color: var(--theme-foreground-muted); padding: 0 0.2em; }
+.dwp-download summary::-webkit-details-marker { display: none; }
+.dwp-download > div { position: absolute; z-index: 10; left: 0; top: 1.4em; background: var(--theme-background); border: 1px solid var(--theme-foreground-faintest);
+  border-radius: 6px; padding: 4px 0; box-shadow: 0 2px 8px #0003; white-space: nowrap; }
+.dwp-download > div a { display: block; padding: 2px 12px; }
 .run-map-slot {
   min-height: 360px;
   min-height: min(max(50cqw, min(100cqw, 360px)), max(320px, 75vh));
