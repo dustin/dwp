@@ -14,7 +14,8 @@ module Live.Effects
   , pruneEvery
   ) where
 
-import           API.Bus                (ApiMessage (..))
+import           API.Bus                (ApiMessage (..), Change (..),
+                                         changeMessage)
 import           API.Units              (Timestamp, elapsed, timestamp)
 import           Control.Concurrent.STM (atomically, flushTQueue, readTQueue,
                                          readTVar, readTVarIO, registerDelay,
@@ -31,7 +32,8 @@ import           FX.Bus                 (Bus, send)
 import           FX.Clock               (Clock, now)
 import           FX.Live                (FeedHandle (..))
 import           FX.Logging             (LogFX, logErrorL, tshow)
-import           FX.Store               (Store, addWent, pruneLog, writeSession)
+import           FX.Store               (Store, addWent, forgetStaleTests,
+                                         linkedRiders, pruneLog, writeSession)
 import           FX.Wake                (Wake, wakePush)
 import           Live.Feed              (Edge (..), EdgeKind (..), Feed (..),
                                          Session (..), due, facts, markWent,
@@ -66,10 +68,21 @@ tick h secs pruned = do
   t <- timestamp <$> now
   mapM_ (act h) =<< liftIO (atomically (stateTVar h.feed (due t)))
   pruneNow <- if elapsed pruned t >= pruneEvery
-    then True <$ (liftIO (atomically (STM.modifyTVar' h.feed (prune t))) >> pruneLog t)
+    then True <$ (liftIO (atomically (STM.modifyTVar' h.feed (prune t))) >> pruneLog t >> forgetTests h)
     else pure False
   flush h
   pure (if pruneNow then t else pruned)
+
+-- | Forget the test devices nobody has used for a while: the bot hears
+-- of each (an open request of one is settled), and the feed stops taking
+-- them as their riders.
+forgetTests :: (Store :> es, Bus :> es, Clock :> es, IOE :> es) => FeedHandle -> Eff es ()
+forgetTests h = do
+  gone <- forgetStaleTests =<< now
+  unless (null gone) do
+    mapM_ (send . changeMessage . DeviceChanged) gone
+    rs <- linkedRiders
+    liftIO (atomically (STM.modifyTVar' h.feed \f -> f {riders = rs}))
 
 -- | Write what's pending. A failed write puts back what it took, so the
 -- next tick tries it again.

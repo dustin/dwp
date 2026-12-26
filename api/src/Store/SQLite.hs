@@ -89,6 +89,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   LoadFeed now -> reading db \c -> Live.loadFeed c now
   WriteSession s p -> writing db \c -> Live.writeSession c s p
   PruneLog now -> writing db \c -> Live.pruneLog c now
+  ForgetStaleTests now -> writing db \c -> Events.forgetStaleTests c now
   AddWent s -> writing db \c -> Live.addWent c s
   SetBan who till -> writing db \c -> Live.setBan c who till
   PushDue now -> reading db \c -> Push.pushDue c now

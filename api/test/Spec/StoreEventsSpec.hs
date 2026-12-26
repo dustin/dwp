@@ -12,6 +12,7 @@ import           API.Units             (Timestamp (..))
 import           Data.Aeson            (Value (..), object, toJSON, (.=))
 import qualified Data.Aeson.Key        as K
 import           Data.Either           (isRight)
+import           Data.List             (sort)
 import           Data.Text             (Text)
 import           Data.Time             (NominalDiffTime, UTCTime (..),
                                         addUTCTime, fromGregorian,
@@ -241,6 +242,27 @@ spec = do
     reading db (\c -> length <$> query c "SELECT 1 FROM events WHERE device = ?" [toField phone]) `shouldReturn` 1
     -- it can ask again
     claimAs db phone "walter" `shouldReturn` waiting "walter"
+
+  it "forgets test devices unused for two weeks, and nobody else's" do
+    db <- newDb
+    _ <- claimAs db phone "dustin"
+    _ <- admin db (hex phone) Link (Just "dustin")
+    write db \c -> noteCall c phone "/app/state" "DownwindPro-phone/1.0.57 (iOS 26.1; iPhone18,1)" now
+    -- a simulator linked to a real rider, and a device asking for a test rider
+    _ <- claimAs db other "dustin"
+    _ <- admin db (hex other) Link (Just "dustin")
+    write db \c -> noteCall c other "/app/state" "DownwindPro-phone/1.0.57 (iOS 26.1; arm64)" now
+    _ <- claimAs db watch "test-user7"
+    sort . map (\p -> (p.device, testDevice p)) <$> reading db (`devices` Nothing)
+      `shouldReturn` [(phone, False), (watch, True), (other, True)]
+    write db (`forgetStaleTests` addUTCTime (13 * 86400) now) `shouldReturn` []
+    gone <- write db (`forgetStaleTests` addUTCTime (15 * 86400) now)
+    sort (map (\p -> (p.device, p.rider, p.claim)) gone) `shouldBe` [(watch, Nothing, Nothing), (other, Nothing, Nothing)]
+    accountOf db phone `shouldReturn` linked "dustin"
+    accountOf db other `shouldReturn` Nothing
+    accountOf db watch `shouldReturn` Nothing
+    -- nothing left to forget: the next sweep finds nothing
+    write db (`forgetStaleTests` addUTCTime (16 * 86400) now) `shouldReturn` []
 
   it "links a watch at once when the phone already is" do
     db <- newDb

@@ -254,6 +254,8 @@ def describe(p):
         bits.append("hidden")
     if p.get("quiet"):
         bits.append("quiet")
+    if p.get("test"):
+        bits.append("🧪 test, forgotten after 14 days unused")
     if p.get("n") is not None:
         bits.append(f"{p['n']} events" + (f", last {p['last'][5:16].replace('T', ' ')}" if p.get("last") else ""))
     if p.get("seen"):

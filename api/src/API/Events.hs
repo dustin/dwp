@@ -50,6 +50,11 @@ module API.Events
   , PeopleAction (..)
   , parseAction
   , claimTtl
+    -- * Test devices
+  , testDevice
+  , staleTest
+  , forgotten
+  , testKeep
   ) where
 
 import           API.Check
@@ -57,7 +62,7 @@ import           API.Time   (IsoProblem (..), isoSeconds, parseIso)
 import           API.Types  (Device (..), Rider (..))
 import           Data.Aeson (Object, ToJSON (..), Value, object, (.=))
 import           Data.Char  (isAsciiLower, isDigit)
-import           Data.Maybe (catMaybes, fromMaybe)
+import           Data.Maybe (catMaybes, fromMaybe, isJust)
 import           Data.Text  (Text)
 import qualified Data.Text  as T
 import           Data.Time  (NominalDiffTime, UTCTime, addUTCTime, nominalDay,
@@ -400,7 +405,55 @@ instance ToJSON DeviceRow where
     , "hidden" .= p.hidden, "quiet" .= p.quiet, "note" .= p.note, "rider" .= p.rider, "claim" .= p.claim, "refused" .= p.refused
     , "vouched_by" .= p.vouchedBy, "claimed" .= p.claimed, "why" .= p.why, "changed" .= p.changed
     , "via" .= p.via, "model" .= p.model, "os" .= p.os, "ver" .= p.ver, "ip" .= p.ip, "kind" .= p.kind
-    , "seen" .= p.seen, "agent" .= p.agent, "calls" .= p.calls ]
+    , "seen" .= p.seen, "agent" .= p.agent, "calls" .= p.calls, "test" .= testDevice p ]
+
+-- * Test devices
+
+-- | A device for trying the apps, not a rider's own phone or watch: one
+-- linked to (or asking for) a test rider, or a simulator or emulator by
+-- its model or any User-Agent it called with. Old installs that gave
+-- neither can't be told from a real device, so they never are.
+testDevice :: DeviceRow -> Bool
+testDevice p = any testRider (catMaybes [riderName <$> p.rider, p.claim])
+  || any simulated (catMaybes [p.model, p.agent] <> map (\c -> c.agent) p.calls)
+  where
+    riderName (Rider r) = r
+
+-- | The bot's test riders (app_people.TEST_RIDERS: test-user*, testrider*).
+testRider :: Text -> Bool
+testRider r = any (`T.isPrefixOf` r) ["test-user", "testrider"]
+
+-- | A model or User-Agent that says simulator or emulator: Apple's
+-- simulators give the Mac's CPU where a device gives "iPhone18,1", and
+-- Android's emulators are "sdk_gphone64_arm64", "sdk_gwear_x86_64",
+-- "Android SDK built for x86" and the like.
+simulated :: Text -> Bool
+simulated t = l `elem` ["arm64", "x86_64", "i386"]
+  || any (`T.isInfixOf` l) ["; arm64)", "; x86_64)", "; i386)", "sdk_g", "google_sdk", "android sdk built for", "emulator"]
+  where
+    l = T.toLower (T.strip t)
+
+-- | How long a test device may sit unused before it's forgotten (Dustin
+-- 2026-12-26). Everyone else's devices are never forgotten by themselves:
+-- a rider's only device may sit idle for months.
+testKeep :: NominalDiffTime
+testKeep = 14 * nominalDay
+
+-- | A test device with a devices row (something to forget) whose latest
+-- event, call, claim or change is before the time (HST ISO, as they are).
+staleTest :: Text -> DeviceRow -> Bool
+staleTest before p = testDevice p && isJust p.changed
+  && maximum (catMaybes [p.last, p.seen, p.claimed, p.changed]) < before
+
+-- | A device as it is once forgotten: its events and calls stay, its
+-- devices row (name, claim, note, what it said about itself) is gone.
+forgotten :: DeviceRow -> DeviceRow
+forgotten p = DeviceRow
+  { device = p.device, first = p.first, last = p.last, n = p.n, runs = p.runs
+  , hidden = 0, quiet = 0, note = Nothing, rider = Nothing, claim = Nothing, refused = Nothing
+  , vouchedBy = Nothing, claimed = Nothing, why = Nothing, changed = Nothing, via = Nothing
+  , model = Nothing, os = Nothing, ver = Nothing, ip = Nothing, kind = Nothing
+  , seen = p.seen, agent = p.agent, calls = p.calls }
 
 -- | What a room admin can do to a device (the bot's devices command).
 data PeopleAction = Hide | Unhide | Quiet | Unquiet | Link | Unlink | Refuse | Forget

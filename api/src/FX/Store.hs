@@ -48,6 +48,7 @@ module FX.Store
   , loadFeed
   , writeSession
   , pruneLog
+  , forgetStaleTests
   , addWent
   , setBan
   , pushDue
@@ -177,6 +178,8 @@ data Store :: Effect where
   WriteSession :: Session -> Pending -> Store m ()
   -- | Forget live sessions nobody has heard from for a while.
   PruneLog :: Timestamp -> Store m ()
+  -- | Forget the test devices unused for a while: each, as it is now.
+  ForgetStaleTests :: UTCTime -> Store m [DeviceRow]
   -- | The went a recorded run adds: its event's id, 0 if there was one.
   AddWent :: Session -> Store m Int64
   -- | A rider's live sharing off until a time, or back on (Nothing).

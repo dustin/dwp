@@ -261,7 +261,7 @@ spec = do
         [ "device" .= ("abcd" :: Text), "first" .= Null, "last" .= Null, "n" .= (0 :: Int), "runs" .= Null, "hidden" .= (0 :: Int)
         , "quiet" .= (0 :: Int), "note" .= Null, "rider" .= Null, "claim" .= ("walter" :: Text), "refused" .= Null, "vouched_by" .= ("ef01" :: Text)
         , "claimed" .= Null, "why" .= Null, "changed" .= Null, "via" .= Null, "model" .= Null, "os" .= Null
-        , "ver" .= Null, "ip" .= Null, "kind" .= Null, "seen" .= Null, "agent" .= Null, "calls" .= ([] :: [Value]) ] ]
+        , "ver" .= Null, "ip" .= Null, "kind" .= Null, "seen" .= Null, "agent" .= Null, "calls" .= ([] :: [Value]), "test" .= False ] ]
 
   it "sends a live point as an array" do
     toJSON (LivePoint (Timestamp 1) (Latitude 20.5) (Longitude (-156.4)) (Just (Speed 3)) Nothing) `shouldBe` toJSON [Number 1, Number 20.5, Number (-156.4), Number 3, Null]
