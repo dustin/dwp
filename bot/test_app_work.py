@@ -35,15 +35,14 @@ class RequestsTest(unittest.TestCase):
         self.requests().once(self.handled.append)({"trim": {}})
         self.assertEqual((len(self.handled), self.commands), (1, []))
 
-    def test_a_failure_is_not_done(self):
+    def test_a_failure_is_answered_and_said(self):
+        said = []
+
         def broke(msg):
             raise RuntimeError("no")
-        with self.assertRaises(RuntimeError):
-            self.requests().once(broke)({"request": "r2"})
-        self.assertEqual(self.commands, [])
-        self.requests().once(self.handled.append)({"request": "r2"})
-        self.assertEqual(len(self.handled), 1)
-
+        app_work.Requests(self.path, lambda kind, body: self.commands.append((kind, body)), said.append).once(broke)({"request": "r2"})
+        self.assertEqual(self.commands, [("done", {"request": "r2"})])
+        self.assertEqual(len(said), 1)
 
 if __name__ == "__main__":
     unittest.main()

@@ -40,8 +40,8 @@ class Requests:
 
     KEEP = 1000
 
-    def __init__(self, path, command):
-        self.path, self.command = path, command
+    def __init__(self, path, command, say=None):
+        self.path, self.command, self.say = path, command, say or (lambda text: None)
         self.lock = threading.Lock()
         try:
             with open(path) as f:
@@ -63,7 +63,11 @@ class Requests:
             with self.lock:
                 seen = rid in self.done
             if not seen:
-                handle(msg)  # one that raises isn't done: it comes again on the next hello
+                try:
+                    handle(msg)
+                except Exception as e:  # noqa: BLE001 - answered anyway, or it would come back forever
+                    log(f"app work: request {rid}: {e!r}")
+                    self.say(f"⚠️ A request from the apps failed and won't be tried again: {e!r}")
                 if rid:
                     with self.lock:
                         self.done[rid] = None
@@ -86,7 +90,7 @@ def start(host, port, state_dir, export_upload=None, export_link=None, tmp_dir=N
 
     uploads = phone_uploads.Uploads(os.path.join(state_dir, "app-uploads.json"), link.command,
                                     lambda body: link.event("imported", body), notice)
-    once = Requests(os.path.join(state_dir, "requests-done.json"), link.command).once
+    once = Requests(os.path.join(state_dir, "requests-done.json"), link.command, notice).once
     handlers = {
         "upload": uploads.on,
         "trim": once(lambda msg: app_trim(msg, notice)),  # undo / auto trim from the apps' run page (#142)

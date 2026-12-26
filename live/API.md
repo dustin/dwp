@@ -216,7 +216,7 @@ item's new state message.
 | `upload` | `{id, upload, state: importing|done|failed, report?}` or `{id, upload, gear: seq, why?}`; a `failed` report may say `"final": true` when the file itself is at fault |
 | `export` | `{id, export, state: building|done|failed, url?, expires?, runs?, size?, why?}` |
 | `edit` | `{id, edit, state: applied|same|conflict|refused|failed, current?, why?}`; only a queued edit moves, and the same word again is answered as done |
-| `done` | `{id, request}`: a `trim`, `run-gear`, `glitch`, `split` or `gear` request carried out (or refused); dwp-api stops sending it. Unanswered ones stop being sent after 7 days |
+| `done` | `{id, request}`: a `trim`, `run-gear`, `glitch`, `split` or `gear` request carried out (or refused); dwp-api stops sending it. The importer answers every one it hears, even one it couldn't do (it says why in the admin room), so none is sent forever |
 | `hello` | `{id}`: sent by the bot on every connect; dwp-api sends everything still open again, as at its startup. The broker's session only holds what came after the bot's first subscribe, so this covers a bot that was never (or no longer) subscribed. |
 
 A phone upload whose import failed is tried again by dwp-api every 60s while

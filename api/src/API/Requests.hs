@@ -7,7 +7,6 @@
 module API.Requests
   ( RequestRow (..)
   , bodyKey
-  , resendDays
   ) where
 
 import           Data.Aeson (Value)
@@ -28,7 +27,3 @@ bodyKey :: Text -> Text
 bodyKey = \case
   "run-gear" -> "gear"
   k -> k
-
--- | A request nobody answered in this many days isn't sent again.
-resendDays :: Double
-resendDays = 7

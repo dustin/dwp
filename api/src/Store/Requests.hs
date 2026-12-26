@@ -29,12 +29,9 @@ openRequest c k v now = do
     [toField rid, toField k, toField (jsonText v), toField (seconds now)]
   pure RequestRow {id = rid, kind = k, body = v}
 
--- | Requests not yet done and not too old to send again, oldest first.
+-- | Requests not yet done, oldest first.
 openRequests :: Conn -> IO [RequestRow]
-openRequests c = map rowOf <$> query c
-  "SELECT id, kind, body FROM bot_requests WHERE done IS NULL\
-  \ AND made > (julianday('now') - 2440587.5) * 86400.0 - ? * 86400.0 ORDER BY made"
-  [toField resendDays]
+openRequests c = map rowOf <$> query c "SELECT id, kind, body FROM bot_requests WHERE done IS NULL ORDER BY made" []
 
 -- | The importer has done one. Done again is fine (an answer resent).
 closeRequest :: Conn -> Text -> UTCTime -> IO (Check Text)
