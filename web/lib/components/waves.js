@@ -14,6 +14,11 @@ export const LIFT = 3;        // km/h over it, at least
 export const MIN_SEC = 3;     // a ride lasts this long at least
 export const GAP = 2;         // s below the line inside one ride
 export const MIN_PACE = 1;    // km/h: below this the rider is stopped, no wave to catch
+// And a ride has to be a ride, not a few strong strokes (Dustin
+// 2026-12-26: 7.6 km/h from 2.8 for 5 s isn't a wave): its top speed at
+// least TOP_TIMES its pace and at least TOP_KMH.
+export const TOP_TIMES = 2;
+export const TOP_KMH = 10;
 
 const median = xs => {
   const s = [...xs].sort((a, b) => a - b);
@@ -66,13 +71,5 @@ export function findWaves(data) {
       avg: sec > 0 && Number.isFinite(meters) ? 3.6 * meters / sec : top,
       pace: around, times: top / around,
     };
-  }).filter(w => w.sec >= MIN_SEC);
-}
-
-/** A run's waves in one line: "7 waves · longest 14 s, 62 m · fastest 19.3 km/h". */
-export function wavesSummary(waves) {
-  if (!waves.length) return 'No waves';
-  const longest = waves.reduce((a, b) => (b.sec > a.sec ? b : a));
-  const fastest = waves.reduce((a, b) => (b.top > a.top ? b : a));
-  return `${waves.length} wave${waves.length === 1 ? '' : 's'} · longest ${longest.sec} s, ${Math.round(longest.meters)} m · fastest ${fastest.top.toFixed(1)} km/h`;
+  }).filter(w => w.sec >= MIN_SEC && w.top >= TOP_KMH && w.top >= TOP_TIMES * w.pace);
 }

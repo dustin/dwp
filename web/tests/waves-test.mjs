@@ -5,7 +5,7 @@
 //   node tests/waves-test.mjs
 
 import assert from 'node:assert';
-import {findWaves, wavesSummary} from '../lib/components/waves.js';
+import {findWaves} from '../lib/components/waves.js';
 
 // Ten minutes paddling at 6 km/h, one sample a second, with bursts.
 function track(bursts) {
@@ -38,7 +38,9 @@ assert.deepEqual(findWaves(track([])), []);
 assert.deepEqual(findWaves(track([{at: 100, sec: 8, speed: 15}]).map(d => ({...d, synthetic: true}))), []);
 assert.deepEqual(findWaves([{tsi: 0, speed: 0, approximate: true}, {tsi: 1, speed: 20}, {tsi: 2, speed: 0}, {tsi: 3, speed: 0}]), []);
 
-assert.equal(wavesSummary([]), 'No waves');
-assert.match(wavesSummary(w), /^2 waves · longest 11 s, \d+ m · fastest 18\.0 km\/h$/);
+// A few strong strokes aren't a wave (Dustin 2026-12-26): 7.6 km/h from 2.8 for 5 s.
+const slow = track([]).map(d => ({...d, speed: d.speed / 2}));
+for (let t = 300; t < 305; t++) slow[t].speed = 7.6;
+assert.deepEqual(findWaves(slow), []);
 
 console.log('waves: ok');

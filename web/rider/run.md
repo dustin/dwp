@@ -8,7 +8,7 @@ toc: true
 import {renderRun, createBuoySwellMarker} from "./components/map.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
-import {findWaves, wavesSummary} from "./components/waves.js";
+import {findWaves} from "./components/waves.js";
 import {beachColorScale} from "./components/beaches.js";
 import {responsiveRunsTable} from "./components/runs-table.js";
 import {responsiveSplitsTable} from "./components/splits-table.js";
@@ -485,7 +485,7 @@ const pinsSaved = pins => { savedPins.value = pins; };
   ${waves.length ? html`<div class="card">
     <h2>Waves</h2>
     <span class="big">${waves.length}</span>
-    <div class="muted">${wavesSummary(waves).replace(/^[^·]*· /, "")}</div>
+    <div class="muted">longest ${fmt.seconds(d3.max(waves, w => w.sec))} · fastest ${fmt.speed(d3.max(waves, w => w.top))}</div>
   </div>` : ""}
   <div class="card">
     <h2>Furthest From Land</h2>
@@ -512,22 +512,12 @@ const pinsSaved = pins => { savedPins.value = pins; };
 </div>
 
 ${waves.length ? html`<h2 id="waves">Waves</h2>
-<p class="muted">Rides well over the pace you were paddling around them (at least 1.5 times it), held 3 seconds or more.</p>
-${Inputs.table(waves.map((w, i) => ({
-  n: i + 1,
-  time: fmt.time(new Date(w.t * 1000)),
-  sec: w.sec,
-  meters: Math.round(w.meters),
-  top: w.top,
-  avg: w.avg,
-  times: w.times,
-  ride: `${w.sec} s and ${Math.round(w.meters)} m, up to ${w.top.toFixed(1)} km/h from ${w.pace.toFixed(1)} paddling (${w.times.toFixed(1)}×)`,
-})), {
-  columns: ["n", "time", "sec", "meters", "top", "times", "ride"],
-  header: {n: "#", time: "Time", sec: "Seconds", meters: "Meters", top: "Top km/h", times: "× pace", ride: "The ride"},
-  format: {top: d => d.toFixed(1), times: d => d.toFixed(1) + "×"},
-  sort: "n", select: false, rows: 12,
-})}` : ""}
+<p class="muted">Rides at least twice the pace you were paddling around them and 10 km/h or faster.</p>
+<ol class="wave-list">${waves.map(w => html`<li>
+  <b>${fmt.time(new Date(w.t * 1000))}</b> · ${fmt.seconds(w.sec)} · ${fmt.distanceM(w.meters)} ·
+  up to <b>${fmt.speed(w.top)}</b> <span class="muted">(${w.times.toFixed(1)}× your ${fmt.speed(w.pace)} paddling)</span>
+</li>`)}</ol>
+<style>.wave-list { padding-left: 1.6em; max-width: 40em; } .wave-list li { margin: 0.25em 0; }</style>` : ""}
 
 ## Speed
 
