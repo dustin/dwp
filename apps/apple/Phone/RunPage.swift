@@ -849,6 +849,9 @@ private struct CalloutBadge: View {
     let tap: () -> Void
     @State private var open = false
 
+    /// Long enough to wrap at the popover's width.
+    private var wraps: Bool { callout.text.count + (callout.detail?.count ?? 0) > 40 }
+
     var body: some View {
         Button {
             open.toggle()
@@ -867,10 +870,29 @@ private struct CalloutBadge: View {
                 Text(callout.text).font(.footnote).fontWeight(callout.detail == nil ? .regular : .semibold)
                 if let d = callout.detail { Text(d).font(.footnote) }
             }
+            // A popover takes its content's ideal size, and wrapped text's
+            // ideal height is measured at its one-line width: give long text
+            // a fixed width so its height is measured wrapped, and scroll
+            // past a screenful.
+            .frame(width: wraps ? 280 : nil, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 280, alignment: .leading)
             .padding()
+            .modifier(ScrollsPast(height: 400, on: (callout.detail?.count ?? 0) > 500))
             .presentationCompactAdaptation(.popover)
+        }
+    }
+}
+
+/// Its content in a scroll view of at most this height, when on.
+private struct ScrollsPast: ViewModifier {
+    let height: CGFloat
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        if on {
+            ScrollView { content }.frame(height: height)
+        } else {
+            content
         }
     }
 }
