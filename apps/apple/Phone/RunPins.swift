@@ -1,0 +1,202 @@
+import DwpFeed
+import MapKit
+import SwiftUI
+
+// The run page's pins (dwp #192): the ones the watch's Action button
+// dropped and the ones added here, with notes. Tap one for its sheet (a
+// note, a move along the track or, for an added pin, on the map, delete);
+// Add pin places a new one anywhere on the map. Changes go through the
+// edit queue and show at once (PinEdits.shown).
+// Android: phone/.../RunPins.kt.
+
+/// The run's readings as PinEdits takes them.
+private func pinTrack(_ track: [TrackPoint]) -> [(t: Double, lat: Double, lon: Double)] {
+    track.filter { !$0.synthetic }.map { (t: $0.t, lat: $0.lat, lon: $0.lon) }
+}
+
+struct PinsSection: View {
+    let run: RunSummary
+    /// run.json's pins, as published.
+    let pins: [RunDetail.Pin]
+    let track: [TrackPoint]
+    @ObservedObject private var queue = EditQueue.shared
+    @State private var open: RunDetail.Pin?
+    @State private var adding = false
+
+    var body: some View {
+        let shown = PinEdits.shown(pins, run: run.id, log: queue.log, track: pinTrack(track))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Heading("Pins")
+                Spacer()
+                if !track.isEmpty {
+                    Button { adding = true } label: { Label("Add pin", systemImage: "mappin.and.ellipse") }
+                        .font(.subheadline)
+                }
+            }
+            if shown.isEmpty {
+                Text("No pins on this run. The watch's Action button drops one; Add pin puts one anywhere.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            ForEach(shown) { p in
+                Button { open = p } label: {
+                    HStack(spacing: 8) {
+                        Text("📍 " + PinRow.when(p)).font(.subheadline.monospacedDigit())
+                        Spacer()
+                        Text(p.note ?? "Add a note").lineLimit(1).font(.subheadline)
+                            .foregroundStyle(p.note == nil ? HierarchicalShapeStyle.tertiary : .secondary)
+                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .sheet(item: $open) { p in
+            PinSheet(run: run, pin: p, track: track)
+                .presentationDetents([.medium, .large])
+        }
+        .fullScreenCover(isPresented: $adding) {
+            PinPlacer(title: "Add a pin", track: track, start: nil) { place in
+                queue.add([PinEdits.add(run: run.id, lat: place.latitude, lon: place.longitude, note: nil,
+                                        track: pinTrack(track))])
+            }
+        }
+    }
+}
+
+enum PinRow {
+    /// "10:51:03 · 6.8 km", or the time alone when the km isn't known.
+    static func when(_ p: RunDetail.Pin) -> String {
+        RunText.clockSeconds(Date(timeIntervalSince1970: p.t)) + (p.km.map { String(format: " · %.1f km", $0) } ?? "")
+    }
+}
+
+/// One pin: its note, moving it, deleting it.
+struct PinSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let run: RunSummary
+    let pin: RunDetail.Pin
+    let track: [TrackPoint]
+    @State private var note = ""
+    /// Seconds from the pin's time, for a recorded pin's move along the track.
+    @State private var shift = 0.0
+    @State private var placing = false
+    @State private var placed: CLLocationCoordinate2D?
+
+    /// How far the slider moves a recorded pin either way.
+    static let reach = 120.0
+
+    var body: some View {
+        let points = track.filter { !$0.synthetic }
+        let lo = max(-Self.reach, (points.first?.t ?? pin.t) - pin.t)
+        let hi = min(Self.reach, (points.last?.t ?? pin.t) - pin.t)
+        let at = points.min { abs($0.t - (pin.t + shift)) < abs($1.t - (pin.t + shift)) }
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("What happened here?", text: $note, axis: .vertical)
+                        .lineLimit(2...5)
+                        .onChange(of: note) { _, v in if v.count > PinEdits.noteMax { note = String(v.prefix(PinEdits.noteMax)) } }
+                } header: { Text("Note") }
+                if pin.isAdded {
+                    Section {
+                        Button("Move on the map…") { placing = true }
+                        if placed != nil { Text("Moved; saved with Save.").font(.footnote).foregroundStyle(.secondary) }
+                    } header: { Text("Place") } footer: { Text("An added pin can go anywhere.") }
+                } else if lo < hi {
+                    Section {
+                        Slider(value: $shift, in: lo...hi, step: 1)
+                        HStack {
+                            Text(at.map { RunText.clockSeconds(Date(timeIntervalSince1970: $0.t)) } ?? "")
+                            Spacer()
+                            Text(at.map { String(format: "%.1f km · ", $0.distance / 1000) + RunText.speed($0.speed) } ?? "")
+                        }
+                        .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
+                    } header: { Text("Move along the track") } footer: { Text("Up to 2 minutes either way.") }
+                }
+                Section {
+                    Button("Delete pin", role: .destructive) {
+                        EditQueue.shared.add([PinEdits.delete(run: run.id, pin: pin, deleted: true)])
+                        dismiss()
+                    }
+                }
+            }
+            .navigationTitle("📍 " + PinRow.when(pin))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save(at) }.bold() }
+            }
+        }
+        .onAppear { note = pin.note ?? "" }
+        .fullScreenCover(isPresented: $placing) {
+            PinPlacer(title: "Move the pin", track: track,
+                      start: placed ?? CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon)) { placed = $0 }
+        }
+    }
+
+    private func save(_ at: TrackPoint?) {
+        var edits: [Edit] = []
+        if PinEdits.clean(note) != PinEdits.clean(pin.note) {
+            edits.append(PinEdits.note(run: run.id, pin: pin, to: note))
+        }
+        let points = pinTrack(track)
+        if let p = placed {
+            edits.append(PinEdits.place(run: run.id, pin: pin, lat: p.latitude, lon: p.longitude, track: points))
+        } else if !pin.isAdded, let at, abs(at.t - pin.t) >= 0.5 {
+            edits.append(PinEdits.move(run: run.id, pin: pin, to: at.t, track: points))
+        }
+        EditQueue.shared.add(edits)
+        dismiss()
+    }
+}
+
+/// A map with the run's track and a crosshair: pan it to where the pin goes.
+struct PinPlacer: View {
+    @Environment(\.dismiss) private var dismiss
+    let title: String
+    let track: [TrackPoint]
+    /// Where to start: the pin's place, or nil for the whole run.
+    let start: CLLocationCoordinate2D?
+    let onPlace: (CLLocationCoordinate2D) -> Void
+    @State private var camera: MapCameraPosition = .automatic
+    @State private var center: CLLocationCoordinate2D?
+
+    var body: some View {
+        let line = track.filter { !$0.synthetic }.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
+        NavigationStack {
+            Map(position: $camera) {
+                if line.count > 1 { MapPolyline(coordinates: line).stroke(.blue, lineWidth: 3) }
+            }
+            .mapStyle(.hybrid)
+            .onMapCameraChange(frequency: .continuous) { ctx in center = ctx.region.center }
+            .overlay {
+                Text("📍").font(.system(size: 34)).offset(y: -17).allowsHitTesting(false)
+            }
+            .overlay(alignment: .top) {
+                Text("Move the map so the pin is where it goes.")
+                    .font(.footnote).padding(8).background(.thinMaterial, in: Capsule()).padding(.top, 8)
+            }
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Put it here") {
+                        if let c = center { onPlace(c) }
+                        dismiss()
+                    }
+                    .bold()
+                    .disabled(center == nil)
+                }
+            }
+        }
+        .onAppear {
+            if let s = start {
+                camera = .region(MKCoordinateRegion(center: s, latitudinalMeters: 600, longitudinalMeters: 600))
+                center = s
+            }
+        }
+    }
+}

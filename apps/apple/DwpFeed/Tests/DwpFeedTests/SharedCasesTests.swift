@@ -351,6 +351,52 @@ final class SharedCasesTests: XCTestCase {
         }
     }
 
+    func testPinEdits() throws {
+        let doc = try testcase("pin-edits.json")
+        XCTAssertEqual(((doc["rule"] as? [String: Any])?["note_max"] as? NSNumber)?.intValue, PinEdits.noteMax)
+        func json(_ v: Any?) throws -> Data { try JSONSerialization.data(withJSONObject: v ?? NSNull(), options: .fragmentsAllowed) }
+        let track = (doc["track"] as! [[Double]]).map { (t: $0[0], lat: $0[1], lon: $0[2]) }
+        let pins = try JSONDecoder().decode([RunDetail.Pin].self, from: json(doc["pins"]))
+        let run = "00000000-0000-0000-0000-000000000001"
+        for c in doc["make"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let change = c["change"] as! [String: Any]
+            let id = c["pin"] as! String
+            let pin = pins.first { $0.id == id }
+            let edit: Edit
+            if let p = pin, let note = change["note"] {
+                edit = PinEdits.note(run: run, pin: p, to: note as? String)
+            } else if let p = pin, let t = change["t"] as? NSNumber {
+                edit = PinEdits.move(run: run, pin: p, to: t.doubleValue, track: track)
+            } else if let p = pin, let d = change["deleted"] as? NSNumber {
+                edit = PinEdits.delete(run: run, pin: p, deleted: d.boolValue)
+            } else {
+                edit = PinEdits.add(run: run, id: id, lat: (change["lat"] as! NSNumber).doubleValue,
+                                    lon: (change["lon"] as! NSNumber).doubleValue,
+                                    note: change["note"] as? String, track: track)
+            }
+            let want = c["edit"] as! [String: Any]
+            XCTAssertEqual(edit.field, want["field"] as? String, name)
+            XCTAssertEqual(edit.from, try JSONDecoder().decode(EditValue.self, from: json(want["from"])), name)
+            XCTAssertEqual(edit.to, try JSONDecoder().decode(EditValue.self, from: json(want["to"])), name)
+        }
+        for c in doc["shown"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            let edits = try (c["edits"] as! [[String: Any]]).map {
+                (field: $0["field"] as! String, to: try JSONDecoder().decode(EditValue.self, from: json($0["to"])))
+            }
+            let got = PinEdits.apply(pins, edits: edits, track: track)
+            let want = c["expect"] as! [[String: Any]]
+            XCTAssertEqual(got.map(\.id), want.map { $0["id"] as! String }, name)
+            for (g, w) in zip(got, want) {
+                XCTAssertEqual(g.t, (w["tsi"] as! NSNumber).doubleValue, accuracy: 1e-9, name)
+                XCTAssertEqual(g.lat, (w["lat"] as! NSNumber).doubleValue, accuracy: 1e-9, name)
+                XCTAssertEqual(g.lon, (w["lon"] as! NSNumber).doubleValue, accuracy: 1e-9, name)
+                XCTAssertEqual(g.note, w["note"] as? String, name)
+            }
+        }
+    }
+
     func testTideCurve() throws {
         let doc = try testcase("tide-curve.json")
         let spots = try XCTUnwrap(doc["spots"] as? [[String: Any]])

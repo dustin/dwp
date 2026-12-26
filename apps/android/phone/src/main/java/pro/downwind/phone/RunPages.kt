@@ -500,6 +500,7 @@ fun RunPageScreen(
                     SectionHeading("Segments")
                     SegmentList(segments) { scrub = it }
                 }
+                if (run.hasTrack || !detail?.pins.isNullOrEmpty()) PinsSection(run, detail?.pins ?: emptyList(), track)
                 val wind = RunText.wind(run)
                 val buoy = st.buoys[run.id]
                 if (wind != null || buoy != null) {

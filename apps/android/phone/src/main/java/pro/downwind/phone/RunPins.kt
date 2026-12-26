@@ -1,0 +1,189 @@
+package pro.downwind.phone
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
+import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.layers.Property
+import org.maplibre.android.style.layers.PropertyFactory
+import org.maplibre.android.style.sources.GeoJsonSource
+import pro.downwind.wear.feed.Pin
+import pro.downwind.wear.feed.PinEdits
+import pro.downwind.wear.feed.PinPoint
+import pro.downwind.wear.feed.RunSummary
+import pro.downwind.wear.feed.TrackPoint
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+// The run page's pins (dwp #192): the ones the watch dropped and the ones
+// added here, with notes. Tap one for its sheet (a note, a move along the
+// track or, for an added pin, on the map, delete); Add pin places a new one
+// anywhere on the map. Changes go through the edit queue (Edits.kt) and
+// show at once (PinEdits.shown). As apps/apple/Phone/RunPins.swift.
+
+private fun pinTrack(track: List<TrackPoint>) = track.filter { !it.synthetic }.map { PinPoint(it.t, it.lat, it.lon) }
+
+/** "10:51:03 · 6.8 km", or the time alone when the km isn't known. */
+private fun pinWhen(p: Pin) = RunText.clockSeconds(p.t) + (p.km?.let { String.format(Locale.US, " · %.1f km", it) } ?: "")
+
+@Composable
+fun PinsSection(run: RunSummary, pins: List<Pin>, track: List<TrackPoint>) {
+    val log by EditQueue.log.collectAsState()
+    val points = remember(track) { pinTrack(track) }
+    val shown = PinEdits.shown(pins, run.id, log, points)
+    var open by remember(run.id) { mutableStateOf<Pin?>(null) }
+    var adding by remember(run.id) { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { SectionHeading("Pins") }
+        if (track.isNotEmpty()) TextButton(onClick = { adding = true }) { Text("📍 Add pin") }
+    }
+    if (shown.isEmpty()) {
+        Text("No pins on this run. The watch's button drops one; Add pin puts one anywhere.", color = Secondary, fontSize = 13.sp)
+    }
+    shown.forEach { p ->
+        Row(Modifier.fillMaxWidth().clickable { open = p }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("📍 " + pinWhen(p), fontSize = 14.sp)
+            Spacer(Modifier.width(12.dp))
+            Text(p.note ?: "Add a note", color = if (p.note == null) Secondary.copy(alpha = 0.6f) else Secondary, fontSize = 14.sp,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("›", color = Secondary)
+        }
+    }
+    open?.let { p -> PinSheet(run, p, track) { open = null } }
+    if (adding) {
+        PinPlacer("Add a pin", track, null, close = { adding = false }) { lat, lon ->
+            EditQueue.add(listOf(PinEdits.add(run.id, lat, lon, null, points)))
+        }
+    }
+}
+
+/** How far the slider moves a recorded pin either way, seconds. */
+private const val REACH = 120.0
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PinSheet(run: RunSummary, pin: Pin, track: List<TrackPoint>, close: () -> Unit) {
+    val recorded = remember(track) { track.filter { !it.synthetic } }
+    var note by remember(pin.id) { mutableStateOf(pin.note ?: "") }
+    var shift by remember(pin.id) { mutableStateOf(0f) }
+    var placing by remember(pin.id) { mutableStateOf(false) }
+    var placed by remember(pin.id) { mutableStateOf<Pair<Double, Double>?>(null) }
+    val lo = maxOf(-REACH, (recorded.firstOrNull()?.t ?: pin.t) - pin.t)
+    val hi = minOf(REACH, (recorded.lastOrNull()?.t ?: pin.t) - pin.t)
+    val at = recorded.minByOrNull { abs(it.t - (pin.t + shift)) }
+    ModalBottomSheet(onDismissRequest = close) {
+        Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("📍 " + pinWhen(pin), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            OutlinedTextField(note, { note = it.take(PinEdits.NOTE_MAX) }, label = { Text("Note") },
+                placeholder = { Text("What happened here?") }, minLines = 2, maxLines = 5, modifier = Modifier.fillMaxWidth())
+            if (pin.added) {
+                TextButton(onClick = { placing = true }) { Text(if (placed == null) "Move on the map…" else "Moved; saved with Save") }
+            } else if (lo < hi) {
+                Text("Move along the track (up to 2 minutes either way)", color = Secondary, fontSize = 13.sp)
+                Slider(shift, { shift = it.roundToInt().toFloat() }, valueRange = lo.toFloat()..hi.toFloat())
+                at?.let { a ->
+                    Text(RunText.clockSeconds(a.t) + String.format(Locale.US, " · %.1f km · ", a.distance / 1000) + RunText.speed(a.speed),
+                        color = Secondary, fontSize = 13.sp)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = {
+                    EditQueue.add(listOf(PinEdits.delete(run.id, pin, true)))
+                    close()
+                }) { Text("Delete pin", color = Color(0xFFE5484D)) }
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = close) { Text("Cancel") }
+                Button(onClick = {
+                    val points = pinTrack(track)
+                    val edits = buildList {
+                        if (PinEdits.clean(note) != PinEdits.clean(pin.note)) add(PinEdits.note(run.id, pin, note))
+                        val p = placed
+                        if (p != null) add(PinEdits.place(run.id, pin, p.first, p.second, points))
+                        else if (!pin.added && at != null && abs(at.t - pin.t) >= 0.5) add(PinEdits.move(run.id, pin, at.t, points))
+                    }
+                    EditQueue.add(edits)
+                    close()
+                }) { Text("Save") }
+            }
+        }
+    }
+    if (placing) {
+        PinPlacer("Move the pin", track, placed ?: (pin.lat to pin.lon), close = { placing = false }) { lat, lon -> placed = lat to lon }
+    }
+}
+
+/** A map with the run's track and a pin in the middle: pan it to where the pin goes. */
+@Composable
+private fun PinPlacer(title: String, track: List<TrackPoint>, start: Pair<Double, Double>?, close: () -> Unit,
+                      place: (Double, Double) -> Unit) {
+    var center by remember { mutableStateOf(start) }
+    Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            SatelliteMap(Modifier.fillMaxSize()) { m, style ->
+                val pts = track.filter { !it.synthetic }
+                val coords = pts.joinToString(",") { "[${it.lon},${it.lat}]" }
+                style.addSource(GeoJsonSource("pin-track",
+                    """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[$coords]}}"""))
+                style.addLayer(LineLayer("pin-track-line", "pin-track").withProperties(
+                    PropertyFactory.lineColor("#4AA3FF"), PropertyFactory.lineWidth(3f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
+                if (start != null) {
+                    m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(start.first, start.second), 15.5))
+                } else if (pts.size > 1) {
+                    val b = LatLngBounds.Builder().apply { pts.forEach { include(LatLng(it.lat, it.lon)) } }.build()
+                    m.moveCamera(CameraUpdateFactory.newLatLngBounds(b, 80))
+                }
+                center = m.cameraPosition.target?.let { it.latitude to it.longitude }
+                m.addOnCameraMoveListener { center = m.cameraPosition.target?.let { it.latitude to it.longitude } }
+            }
+            Text("📍", fontSize = 34.sp, modifier = Modifier.align(Alignment.Center).padding(bottom = 40.dp))
+            Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.7f)).padding(12.dp)) {
+                Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text("Move the map so the pin is where it goes.", color = Secondary, fontSize = 13.sp)
+            }
+            Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = 0.7f)).padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = close) { Text("Cancel") }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = {
+                    center?.let { (lat, lon) -> place(lat, lon) }
+                    close()
+                }, enabled = center != null) { Text("Put it here") }
+            }
+        }
+    }
+}

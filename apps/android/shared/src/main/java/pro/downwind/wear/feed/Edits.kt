@@ -264,6 +264,7 @@ data class EditRow(
                 "split" -> "Split"
                 "join" -> "Join"
                 "name" -> "Name: ${text(edit.from)} → ${text(edit.to)}"
+                "pin" -> PinEdits.what(edit)
                 "gear-item" -> {
                     val to = edit.to.obj ?: JsonObject(emptyMap())
                     val was = edit.from.obj?.get("name").str

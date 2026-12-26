@@ -301,9 +301,12 @@ public struct RunDetail: Codable, Sendable, Equatable {
     /// Readings left out of the top speed as GPS glitches (dwp #112,
     /// #130): [epoch seconds, km/h] each; nil in an older run.json.
     public var dropped: [[Double]]?
+    /// The run's pins as the rider wants them shown (dwp #192, Pins.swift);
+    /// nil in an older run.json.
+    public var pins: [Pin]?
 
     enum CodingKeys: String, CodingKey {
-        case v, id, show, zones, splits, segments, callouts, trim, dropped
+        case v, id, show, zones, splits, segments, callouts, trim, dropped, pins
         case fastestKm = "fastest_km"
     }
 

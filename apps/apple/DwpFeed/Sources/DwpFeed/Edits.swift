@@ -45,6 +45,7 @@ public enum EditValue: Codable, Sendable, Equatable, Hashable {
     public var string: String? { if case .string(let s) = self { s } else { nil } }
     public var bool: Bool? { if case .bool(let b) = self { b } else { nil } }
     public var object: [String: EditValue]? { if case .object(let o) = self { o } else { nil } }
+    public var number: Double? { if case .number(let n) = self { n } else { nil } }
 }
 
 /// What an edit is of: a run (with its id), the rider's gear, or the rider.
@@ -303,6 +304,7 @@ public struct EditRow: Sendable, Equatable, Identifiable {
         case "split": return "Split"
         case "join": return "Join"
         case "name": return "Name: \(Self.text(edit.from)) → \(Self.text(edit.to))"
+        case "pin": return PinEdits.what(edit)
         case "gear-item":
             let to = edit.to.object ?? [:]
             let was = edit.from?.object?["name"]?.string

@@ -481,4 +481,50 @@ class SharedCasesTest {
             assertEquals("speech step $i", step["start"]?.jsonPrimitive?.contentOrNull, started?.words)
         }
     }
+    @Test
+    fun pinEdits() {
+        val doc = testcase("pin-edits.json")
+        assertEquals(doc["rule"]!!.jsonObject["note_max"]!!.jsonPrimitive.int, PinEdits.NOTE_MAX)
+        val json = Json { ignoreUnknownKeys = true }
+        val track = doc["track"]!!.jsonArray.map { p -> p.jsonArray.map { it.jsonPrimitive.double }.let { PinPoint(it[0], it[1], it[2]) } }
+        val pins = doc["pins"]!!.jsonArray.map { json.decodeFromJsonElement(Pin.serializer(), it) }
+        val run = "00000000-0000-0000-0000-000000000001"
+        for (c in doc["make"]!!.jsonArray.map { it.jsonObject }) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val change = c["change"]!!.jsonObject
+            val id = c["pin"]!!.jsonPrimitive.content
+            val pin = pins.firstOrNull { it.id == id }
+            val edit = when {
+                pin != null && "note" in change -> PinEdits.note(run, pin, change["note"]!!.jsonPrimitive.contentOrNull)
+                pin != null && "t" in change -> PinEdits.move(run, pin, change["t"]!!.jsonPrimitive.double, track)
+                pin != null && "deleted" in change -> PinEdits.delete(run, pin, change["deleted"]!!.jsonPrimitive.boolean)
+                else -> PinEdits.add(run, change["lat"]!!.jsonPrimitive.double, change["lon"]!!.jsonPrimitive.double,
+                    change["note"]?.jsonPrimitive?.contentOrNull, track, id)
+            }
+            val want = c["edit"]!!.jsonObject
+            assertEquals(name, want["field"]!!.jsonPrimitive.content, edit.field)
+            assertEquals(name, norm(want["from"]!!), norm(edit.from!!))
+            assertEquals(name, norm(want["to"]!!), norm(edit.to))
+        }
+        for (c in doc["shown"]!!.jsonArray.map { it.jsonObject }) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val edits = c["edits"]!!.jsonArray.map { it.jsonObject["field"]!!.jsonPrimitive.content to it.jsonObject["to"]!! }
+            val got = PinEdits.apply(pins, edits, track)
+            val want = c["expect"]!!.jsonArray.map { it.jsonObject }
+            assertEquals(name, want.map { it["id"]!!.jsonPrimitive.content }, got.map { it.id })
+            for ((g, w) in got.zip(want)) {
+                assertEquals(name, w["tsi"]!!.jsonPrimitive.double, g.t, 1e-9)
+                assertEquals(name, w["lat"]!!.jsonPrimitive.double, g.lat, 1e-9)
+                assertEquals(name, w["lon"]!!.jsonPrimitive.double, g.lon, 1e-9)
+                assertEquals(name, w["note"]!!.jsonPrimitive.contentOrNull, g.note)
+            }
+        }
+    }
+
+    /** JSON with every number as a double, so 1020 and 1020.0 compare equal. */
+    private fun norm(e: JsonElement): JsonElement = when (e) {
+        is JsonObject -> JsonObject(e.mapValues { norm(it.value) })
+        is JsonPrimitive -> if (!e.isString) e.doubleOrNull?.let(::JsonPrimitive) ?: e else e
+        else -> e
+    }
 }

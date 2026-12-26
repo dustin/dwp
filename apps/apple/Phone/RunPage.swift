@@ -115,6 +115,9 @@ struct RunPageView: View {
                         Heading("Segments")
                         SegmentList(segments: segments, scrub: $scrub)
                     }
+                    if run.hasTrack || !(detail?.pins ?? []).isEmpty {
+                        PinsSection(run: run, pins: detail?.pins ?? [], track: track)
+                    }
                     conditions(run)
                     rodeWith(run)
                 }

@@ -1,0 +1,177 @@
+import Foundation
+
+// Pins on a run (dwp #192): the ones the watch's Action button dropped and
+// the ones the rider added afterwards, with notes. run.json's pins are the
+// published ones; the rider's changes go as pin:<id> edits through the
+// edit queue (Edits.swift, live/API.md "Edits"), and show at once over the
+// published pins until they're settled (PinEdits.shown).
+// Held to testcases/pin-edits.json. Android: feed/Pins.kt.
+
+extension RunDetail {
+    /// A pin as run.json has it: id is what an edit names (a recorded pin's
+    /// epoch milliseconds, or an added pin's UUID); km and speed are the
+    /// nearest reading's, nil outside the kept track.
+    public struct Pin: Codable, Sendable, Equatable, Identifiable {
+        public var id: String
+        public var t: Double
+        public var lat: Double
+        public var lon: Double
+        public var name: String?
+        public var note: String?
+        public var moved: Bool?
+        public var added: Bool?
+        public var km: Double?
+        public var speed: Double?
+
+        public init(id: String, t: Double, lat: Double, lon: Double, name: String? = nil, note: String? = nil,
+                    moved: Bool? = nil, added: Bool? = nil, km: Double? = nil, speed: Double? = nil) {
+            self.id = id
+            self.t = t
+            self.lat = lat
+            self.lon = lon
+            self.name = name
+            self.note = note
+            self.moved = moved
+            self.added = added
+            self.km = km
+            self.speed = speed
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case id, lat, lon, name, note, moved, added, km, speed
+            case t = "tsi"
+        }
+
+        public var isAdded: Bool { added ?? false }
+    }
+}
+
+public enum PinEdits {
+    /// Characters in a pin's note, as the bot keeps it (edits.PIN_NOTE_MAX).
+    public static let noteMax = 200
+
+    /// A note as it's sent: trimmed, blank for none, at most noteMax.
+    public static func clean(_ note: String?) -> String? {
+        let s = (note ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : String(s.prefix(noteMax))
+    }
+
+    /// The pin's note.
+    public static func note(run: String, pin: RunDetail.Pin, to note: String?) -> Edit {
+        edit(run, pin.id, from: ["note": .name(pin.note)], to: ["note": .name(clean(note))])
+    }
+
+    /// A recorded pin moved along the track: to the time of the reading
+    /// nearest t. track: the run's readings, [(t, lat, lon)].
+    public static func move(run: String, pin: RunDetail.Pin, to t: Double, track: [(t: Double, lat: Double, lon: Double)]) -> Edit {
+        let at = track.min { abs($0.t - t) < abs($1.t - t) }?.t ?? t
+        return edit(run, pin.id, from: ["t": .number(pin.t)], to: ["t": .number(at)])
+    }
+
+    /// An added pin moved anywhere: its time is the reading nearest the place.
+    public static func place(run: String, pin: RunDetail.Pin, lat: Double, lon: Double,
+                             track: [(t: Double, lat: Double, lon: Double)]) -> Edit {
+        edit(run, pin.id, from: ["t": .number(pin.t), "lat": .number(pin.lat), "lon": .number(pin.lon)],
+             to: ["t": .number(nearest(lat, lon, track) ?? pin.t), "lat": .number(lat), "lon": .number(lon)])
+    }
+
+    /// Deleted, or put back.
+    public static func delete(run: String, pin: RunDetail.Pin, deleted: Bool) -> Edit {
+        edit(run, pin.id, from: ["deleted": .bool(!deleted)], to: ["deleted": .bool(deleted)])
+    }
+
+    /// A pin added where the rider put it, with a new id; its time is the
+    /// reading nearest the place.
+    public static func add(run: String, id: String = UUID().uuidString.lowercased(), lat: Double, lon: Double,
+                           note: String?, track: [(t: Double, lat: Double, lon: Double)]) -> Edit {
+        var to: [String: EditValue] = ["t": .number(nearest(lat, lon, track) ?? track.first?.t ?? 0),
+                                       "lat": .number(lat), "lon": .number(lon)]
+        if let n = clean(note) { to["note"] = .string(n) }
+        return Edit(subject: .run, run: run, field: "pin:\(id)", from: .null, to: .object(to))
+    }
+
+    private static func edit(_ run: String, _ id: String, from: [String: EditValue], to: [String: EditValue]) -> Edit {
+        Edit(subject: .run, run: run, field: "pin:\(id)", from: .object(from), to: .object(to))
+    }
+
+    /// The time of the reading nearest a place (flat, scaled by latitude).
+    static func nearest(_ lat: Double, _ lon: Double, _ track: [(t: Double, lat: Double, lon: Double)]) -> Double? {
+        let k = cos(lat * .pi / 180)
+        return track.min { a, b in
+            pow((a.lon - lon) * k, 2) + pow(a.lat - lat, 2) < pow((b.lon - lon) * k, 2) + pow(b.lat - lat, 2)
+        }?.t
+    }
+
+    /// The run's pins with this device's unsettled pin edits on top, in
+    /// the order they were made: what the run page shows.
+    public static func shown(_ pins: [RunDetail.Pin], run: String, log: EditLog,
+                             track: [(t: Double, lat: Double, lon: Double)]) -> [RunDetail.Pin] {
+        let queued = log.sent.filter { $0.state == "queued" && $0.run == run }.reversed()
+            .map { ($0.field, $0.to) }
+        let waiting = log.outbox.filter { $0.run == run }.map { ($0.field, $0.to) }
+        return apply(pins, edits: queued + waiting, track: track)
+    }
+
+    /// pins with edits (field, to) applied in order.
+    public static func apply(_ pins: [RunDetail.Pin], edits: [(field: String, to: EditValue)],
+                             track: [(t: Double, lat: Double, lon: Double)]) -> [RunDetail.Pin] {
+        var byId: [String: RunDetail.Pin] = [:]
+        var order: [String] = []
+        var gone: Set<String> = []
+        for p in pins {
+            byId[p.id] = p
+            order.append(p.id)
+        }
+        for (field, value) in edits where field.hasPrefix("pin:") {
+            let id = String(field.dropFirst(4)).lowercased()
+            guard let to = value.object else { continue }
+            var p = byId[id]
+            if p == nil {
+                guard let t = to["t"]?.number, let lat = to["lat"]?.number, let lon = to["lon"]?.number else { continue }
+                p = RunDetail.Pin(id: id, t: t, lat: lat, lon: lon, added: true)
+                order.append(id)
+            }
+            guard var pin = p else { continue }
+            if let n = to["note"] { pin.note = n.string }
+            if let t = to["t"]?.number {
+                pin.t = t
+                if let lat = to["lat"]?.number, let lon = to["lon"]?.number {
+                    pin.lat = lat
+                    pin.lon = lon
+                } else if let r = track.min(by: { abs($0.t - t) < abs($1.t - t) }) {
+                    pin.lat = r.lat
+                    pin.lon = r.lon
+                    pin.moved = true
+                }
+                pin.km = nil
+                pin.speed = nil
+            }
+            if let d = to["deleted"]?.bool {
+                if d { gone.insert(id) } else { gone.remove(id) }
+            }
+            byId[id] = pin
+        }
+        return order.compactMap { gone.contains($0) ? nil : byId[$0] }
+            .enumerated().sorted { ($0.element.t, $0.offset) < ($1.element.t, $1.offset) }.map(\.element)
+    }
+
+    /// An edit in words, for the Edits list.
+    public static func what(_ e: Edit) -> String {
+        let to = e.to.object ?? [:]
+        let clock: (Double) -> String = { t in
+            let f = DateFormatter()
+            f.dateFormat = "HH:mm:ss"
+            f.timeZone = TimeZone(identifier: "Pacific/Honolulu")
+            return f.string(from: Date(timeIntervalSince1970: t))
+        }
+        if e.from == nil || e.from == .null {
+            let at = to["t"]?.number.map { " at \(clock($0))" } ?? ""
+            return "Add a pin\(at)" + (to["note"]?.string.map { ": \($0)" } ?? "")
+        }
+        if let d = to["deleted"]?.bool { return d ? "Delete a pin" : "Put a pin back" }
+        var parts: [String] = []
+        if let t = to["t"]?.number { parts.append("Move a pin to \(clock(t))") }
+        if let n = to["note"] { parts.append(n.string.map { "Pin note: \($0)" } ?? "Pin note removed") }
+        return parts.isEmpty ? "Pin" : parts.joined(separator: ", ")
+    }
+}
