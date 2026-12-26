@@ -546,6 +546,11 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
   for (let i = 1; i < all.length; i++) km.push(km[i - 1] + metres(all[i - 1], all[i]) / 1000);
   const at = t => nearestTime(all, t);
   const sorted = () => [...pins.values()].sort((a, b) => a.t - b.t);
+  // An added pin put on the track stays on it, moving along it as a
+  // recorded pin does: one that sits on its time's point (within 2 m).
+  const ON_TRACK_M = 2;
+  for (const p of pins.values()) if (p.added && metres(p, all[at(p.t)]) <= ON_TRACK_M) p.onTrack = true;
+  const along = p => !p.added || p.onTrack;
 
   const mapEl = host ? html`<span></span>` : html`<div style="height: 340px; border-radius: 6px; overflow: hidden"></div>`;
   const H = 70;
@@ -630,7 +635,8 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     box.onchange = () => {
       const t = parseRunTime(box.value, t0, t1);
       if (t == null) { box.value = fmt.time(new Date(p.t * 1000)); box.style.outline = ''; return; }
-      Object.assign(p, { t, timed: true });
+      if (along(p)) moveAlong(p, all[at(t)]);
+      else Object.assign(p, { t, timed: true });
       redraw();
     };
     box.onclick = e => e.stopPropagation();
@@ -670,9 +676,9 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
   }
   function buttons() {
     save.disabled = !edits().length;
-    addButton.textContent = adding ? 'Click the map…' : 'Add pin';
-    hint.textContent = adding ? `Click where the pin goes on the map${host ? ' above' : ''}; it can be anywhere.`
-      : `Drag a 📍${host ? ' on the map above' : ''} to move it: a recorded pin along the track (or its mark on the speed strip), an added pin anywhere. An added pin's time starts at the nearest point: type it, or drag its dashed mark on the speed strip.`;
+    addButton.textContent = adding ? 'Click the track…' : 'Add pin';
+    hint.textContent = adding ? `Click the track (or the speed strip) to put the pin on it, or anywhere else on the map${host ? ' above' : ''} for a pin off it.`
+      : `Drag a 📍${host ? ' on the map above' : ''} to move it: one on the track along it (or its mark on the speed strip), one off it anywhere. An off-track pin's time starts at the nearest point: type it, or drag its dashed mark on the speed strip.`;
   }
   const cursorEl = () => (host ? host.getCanvas() : mapEl);
   addButton.onclick = () => { adding = !adding; cursorEl().style.cursor = adding ? 'crosshair' : ''; buttons(); };
@@ -683,6 +689,12 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
   const path = strip.append('path').attr('fill', 'none').attr('stroke', KEPT_COLOR).attr('stroke-width', 1.5);
   const axis = strip.append('g').attr('transform', `translate(0,${H - 14})`);
   const marks = strip.append('g');
+  // Adding: a click on the strip puts the pin on the track at that time.
+  strip.on('click', event => {
+    if (!adding) return;
+    const d = all[at(x.invert(d3.pointer(event)[0]))];
+    addPin({ t: d.tsi, lat: d.lat, lon: d.lon, onTrack: true });
+  });
   function drawStrip() {
     const w = strip.node().getBoundingClientRect().width || 600;
     x = x.range([6, w - 6]);
@@ -697,15 +709,14 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
       g.append('rect').attr('x', -10).attr('width', 20).attr('height', H - 14).attr('fill', 'transparent');
       g.call(d3.drag().on('drag', (event, p) => {
         // An added pin keeps its place: only its time moves.
-        if (p.added) Object.assign(p, { t: all[at(x.invert(event.x))].tsi, timed: true });
-        else moveAlong(p, all[at(x.invert(event.x))]);
-        if (p.added) redraw();
+        if (along(p)) moveAlong(p, all[at(x.invert(event.x))]);
+        else { Object.assign(p, { t: all[at(x.invert(event.x))].tsi, timed: true }); redraw(); }
       }));
       g.on('click', (_, p) => select(p.id));
       return g;
     }).attr('transform', p => `translate(${x(p.t)},0)`)
       .select('line').attr('stroke', p => p.id === selected ? '#fa0' : PIN_COLOR)
-      .attr('stroke-dasharray', p => p.added ? '3 2' : null);
+      .attr('stroke-dasharray', p => along(p) ? null : '3 2');
   }
 
   // --- The map ------------------------------------------------------------
@@ -729,7 +740,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
           const i = nearestPoint(ll);
           // A new added pin's time follows the nearest point until it's set;
           // a saved one's stays (it may have been set).
-          if (p.added) Object.assign(p, { lat: ll.lat, lon: ll.lng, ...(p.timed || was.get(p.id) ? {} : { t: all[i].tsi }) });
+          if (!along(p)) Object.assign(p, { lat: ll.lat, lon: ll.lng, ...(p.timed || was.get(p.id) ? {} : { t: all[i].tsi }) });
           else Object.assign(p, { t: all[i].tsi, lat: all[i].lat, lon: all[i].lon });
           drawStrip();
           buttons();
@@ -744,16 +755,24 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
       m.getElement().style.filter = p.id === selected ? 'drop-shadow(0 0 4px #ff0) drop-shadow(0 0 2px #ff0)' : 'drop-shadow(0 1px 2px #0008)';
     }
   }
+  // A click within SNAP_PX of the track puts the pin on it; farther, where clicked.
+  const SNAP_PX = 16;
   const onMapClick = e => {
     if (!adding) return;
     const i = nearestPoint(e.lngLat);
-    const p = { id: crypto.randomUUID(), t: all[i].tsi, lat: e.lngLat.lat, lon: e.lngLat.lng, note: '', added: true, deleted: false };
+    const near = map.project([all[i].lon, all[i].lat]);
+    const onTrack = Math.hypot(near.x - e.point.x, near.y - e.point.y) <= SNAP_PX;
+    addPin(onTrack ? { t: all[i].tsi, lat: all[i].lat, lon: all[i].lon, onTrack }
+      : { t: all[i].tsi, lat: e.lngLat.lat, lon: e.lngLat.lng });
+  };
+  function addPin(place) {
+    const p = { id: crypto.randomUUID(), ...place, note: '', added: true, deleted: false };
     pins.set(p.id, p);
     adding = false;
     cursorEl().style.cursor = '';
     select(p.id);
-    table.querySelector(`tr:nth-child(${sorted().indexOf(p) + 2}) input`)?.focus();
-  };
+    table.querySelector(`tr:nth-child(${sorted().indexOf(p) + 2}) input[maxlength]`)?.focus();
+  }
   // On the page's map: its other annotations (the published 📍 among them)
   // hidden while the panel is open, as its 💬 button hides them.
   const hostRoot = host?.dwpRoot;
