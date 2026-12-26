@@ -21,7 +21,9 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate {
 struct NotificationsView: View {
     @ObservedObject private var alerts = LiveAlerts.shared
 
-    var body: some View {
+    var body: some View { screenBody.screenName("notifications") }
+
+    @ViewBuilder private var screenBody: some View {
         List {
             Section("Crews") {
                 ForEach(alerts.crews) { crew in

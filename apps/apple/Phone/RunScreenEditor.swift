@@ -45,7 +45,9 @@ struct RunScreenEditor: View {
     /// The activity whose pages are shown; nil: Default.
     @State private var editing: String?
 
-    var body: some View {
+    var body: some View { screenBody.screenName("run-screen") }
+
+    @ViewBuilder private var screenBody: some View {
         Form {
             Section {
                 ActivityPills(activities: choice.activities, custom: Set(store.screen.byActivity.keys),

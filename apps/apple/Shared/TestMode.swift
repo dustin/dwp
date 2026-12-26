@@ -30,3 +30,21 @@ struct TestFrame: ViewModifier {
         }
     }
 }
+
+/// The navigation walk (PhoneUITests/WalkTests.swift, Phone/Walk.swift):
+/// the test launches the app with DWP_WALK set. Simulator only. The app then
+/// refuses every request to dwp-api, keeps its runs and uploads in a
+/// throwaway folder, and shows itself as linked to DWP_WALK_RIDER, so a
+/// walk reads the real published data but can't change anything on the
+/// server or in the simulator's own state.
+enum Walk {
+    static let on: Bool = TestMode.on && ProcessInfo.processInfo.environment["DWP_WALK"] != nil
+
+    /// Emptied at the first use in each launch.
+    static let storage: URL = {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("walk", isDirectory: true)
+        try? FileManager.default.removeItem(at: d)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }()
+}

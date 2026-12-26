@@ -19,6 +19,7 @@ struct DwpPhoneApp: App {
     @Environment(\.scenePhase) private var phase
 
     init() {
+        Walk.start()  // the navigation walk only (PhoneUITests/WalkTests.swift)
         UNUserNotificationCenter.current().delegate = NotificationRelay.shared
         Pairing.shared.start() // hear the paired watch's id and vouch for it
         // A run the app was ended in the middle of carries on; after the first

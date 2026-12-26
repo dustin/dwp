@@ -147,7 +147,9 @@ final class EditQueue: ObservableObject {
 /// The You page's "Edits" section: what's waiting, and how the latest went.
 /// You → Edits: the edit log on its own page.
 struct EditsView: View {
-    var body: some View {
+    var body: some View { screenBody.screenName("edits") }
+
+    @ViewBuilder private var screenBody: some View {
         List { EditsSection() }.navigationTitle("Edits")
     }
 }

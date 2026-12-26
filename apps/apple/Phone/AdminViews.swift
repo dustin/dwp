@@ -216,7 +216,9 @@ struct PushOffBanner: View {
 struct AdminView: View {
     @ObservedObject private var store = AdminStore.shared
 
-    var body: some View {
+    var body: some View { screenBody.screenName("admin") }
+
+    @ViewBuilder private var screenBody: some View {
         List {
             if store.pushOff {
                 Section { PushOffBanner(since: store.data?.push.since) }

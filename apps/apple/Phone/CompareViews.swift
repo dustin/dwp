@@ -309,7 +309,9 @@ struct VersusView: View {
     @AppStorage("versus-rider") private var picked = ""
     @State private var allTime = false
 
-    var body: some View {
+    var body: some View { screenBody.screenName("versus") }
+
+    @ViewBuilder private var screenBody: some View {
         let me = store.rider ?? ""
         let choices = others.riders.filter { $0.versus && $0.rider != me }
         let them = choices.first { $0.rider == picked } ?? choices.first

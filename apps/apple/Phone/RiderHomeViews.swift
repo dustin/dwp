@@ -37,7 +37,7 @@ struct RiderHomeSections: View {
                 NavigationLink { HomeCalendarView() } label: {
                     HeatGrid(weeks: RiderHome.recentWeeks(26, days: store.summary.days))
                         .padding(.vertical, 4)
-                }
+                }.opens("calendar")
             } header: { Text("Calendar") }
             Section {
                 DistanceBars(summary: store.summary, year: shown)
@@ -53,9 +53,9 @@ struct RiderHomeSections: View {
                                 Text(([RunText.day(ar.0.start)] + [ar.1.was].compactMap { $0 }).joined(separator: " · "))
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
-                        }
+                        }.opens("run:\(ar.0.runId)")
                     }
-                    NavigationLink("All achievements") { AchievementsView() }
+                    NavigationLink("All achievements") { AchievementsView() }.opens("achievements")
                 } header: { Text("Latest achievements") }
             }
         }
@@ -169,7 +169,9 @@ struct HomeCalendarView: View {
     @ObservedObject private var store = RiderRuns.shared
     @State private var selected: String?
 
-    var body: some View {
+    var body: some View { screenBody.screenName("calendar") }
+
+    @ViewBuilder private var screenBody: some View {
         let days = store.summary.days
         List {
             if let selected {
@@ -186,7 +188,7 @@ struct HomeCalendarView: View {
                                     .joined(separator: " · "))
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
-                        }
+                        }.opens("run:\(r.id)")
                     }
                 }
             }
@@ -221,7 +223,9 @@ struct AchievementsView: View {
     @ObservedObject private var store = RiderRuns.shared
     @State private var activity: String?
 
-    var body: some View {
+    var body: some View { screenBody.screenName("achievements") }
+
+    @ViewBuilder private var screenBody: some View {
         let byId = Dictionary(store.runs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let slug: (AchievementRun) -> String = { byId[$0.runId]?.activity ?? Activity.defaultSlug }
         let slugs = store.achievements.reduce(into: [String]()) { out, a in
@@ -263,7 +267,7 @@ struct AchievementsView: View {
                                 }
                             }
                         }
-                    }
+                    }.opens("run:\(a.runId)")
                 }
             }
             if store.achievements.isEmpty {

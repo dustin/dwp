@@ -63,7 +63,9 @@ struct EquipmentView: View {
     @State private var editing = false
     @State private var opened: GearOpen?
 
-    var body: some View {
+    var body: some View { screenBody.screenName("equipment") }
+
+    @ViewBuilder private var screenBody: some View {
         let scopes = store.summary.gear
         let scope = scopes.first { $0.activity == activity } ?? scopes.first
         let colors = gearColors(scopes)

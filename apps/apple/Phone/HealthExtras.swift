@@ -77,7 +77,8 @@ final class HealthExtras: ObservableObject {
     /// once), watch for new workouts, and send. Called when the app comes
     /// to the front; never before the first frame.
     func start() {
-        guard HKHealthStore.isHealthDataAvailable() else { return }
+        // No Health sheet in the navigation walk: it would cover the screens.
+        guard !Walk.on, HKHealthStore.isHealthDataAvailable() else { return }
         Task {
             guard (try? await health.requestAuthorization(toShare: [], read: Self.readTypes)) != nil else { return }
             asked = true

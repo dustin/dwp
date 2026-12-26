@@ -15,7 +15,9 @@ struct LinkBrowserView: View {
     @State private var result: (ok: Bool, text: String)?
     @FocusState private var focused: Bool
 
-    var body: some View {
+    var body: some View { screenBody.screenName("link-browser") }
+
+    @ViewBuilder private var screenBody: some View {
         Form {
             Section {
                 Text("On \(rider).downwind.pro, tap Sign in at the bottom of any page. Enter the code the page shows to let that browser change your runs.")

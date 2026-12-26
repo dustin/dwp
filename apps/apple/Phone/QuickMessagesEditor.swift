@@ -32,7 +32,9 @@ struct QuickMessagesEditor: View {
     private var plain: [QuickMessage] { store.list.filter { !$0.urgent } }
     private var urgent: [QuickMessage] { store.list.filter(\.urgent) }
 
-    var body: some View {
+    var body: some View { screenBody.screenName("messages") }
+
+    @ViewBuilder private var screenBody: some View {
         Form {
             Section {
                 ForEach(plain) { m in field(m) }

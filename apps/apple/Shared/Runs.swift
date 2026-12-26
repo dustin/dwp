@@ -27,10 +27,18 @@ final class Runs: ObservableObject {
     private let file: URL
 
     init() {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = Walk.on ? Walk.storage : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = dir.appendingPathComponent("runs.json")
         log = (try? JSONDecoder().decode(RunLog.self, from: Data(contentsOf: file))) ?? RunLog()
+    }
+
+    /// The navigation walk only (Walk.start): show the app as `rider`'s
+    /// without asking dwp-api. Its log lives in Walk.storage, thrown away.
+    func pretendLinked(_ rider: String) {
+        guard Walk.on else { return }
+        log.account = Account(name: rider, status: "linked")
+        save()
     }
 
     func mine(spot: Spot, now: Date) -> [MyRun] { log.mine(spot: spot, day: RunClock.day(now)) }

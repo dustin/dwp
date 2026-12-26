@@ -34,7 +34,9 @@ struct RiderColorsEditor: View {
     @State private var added: [String] = []
     @State private var name = ""
 
-    var body: some View {
+    var body: some View { screenBody.screenName("rider-colors") }
+
+    @ViewBuilder private var screenBody: some View {
         List {
             if !crewRiders.isEmpty {
                 Section("Your crews") {

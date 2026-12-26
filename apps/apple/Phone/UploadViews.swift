@@ -369,7 +369,9 @@ struct UploadDetail: View {
     @ObservedObject private var localRuns = LocalRuns.shared
     @Environment(\.dismiss) private var dismiss
 
-    var body: some View {
+    var body: some View { screenBody.screenName("upload:\(id)") }
+
+    @ViewBuilder private var screenBody: some View {
         detail
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
@@ -530,7 +532,7 @@ struct UploadRow: View {
                     .font(.footnote)
                 if let g = UploadText.gearState(u) { Text(g).font(.footnote) }
             }
-        }
+        }.opens("upload:\(u.id)")
     }
 }
 
@@ -538,7 +540,9 @@ struct UploadRow: View {
 struct AllUploadsView: View {
     @EnvironmentObject var uploads: Uploads
 
-    var body: some View {
+    var body: some View { screenBody.screenName("uploads") }
+
+    @ViewBuilder private var screenBody: some View {
         List {
             if uploads.log.uploads.isEmpty {
                 Text("Record a run on the watch, or share a GPX file to Downwind Pro, to upload a run.")
@@ -575,14 +579,14 @@ struct YouView: View {
                 NameRow(rider: rider)
             }
             if !editQueue.log.rows.isEmpty {
-                NavigationLink("Edits") { EditsView() }
+                NavigationLink("Edits") { EditsView() }.opens("edits")
             }
-            NavigationLink("Uploads") { AllUploadsView() }
+            NavigationLink("Uploads") { AllUploadsView() }.opens("uploads")
             if let rider = linkedRider {
                 if let site = URL(string: "https://\(rider).downwind.pro/") {
                     Link("\(rider).downwind.pro", destination: site)
                 }
-                NavigationLink("Link a browser") { LinkBrowserView(rider: rider) }
+                NavigationLink("Link a browser") { LinkBrowserView(rider: rider) }.opens("link-browser")
                 DataExportView()
             }
         }
@@ -594,7 +598,7 @@ struct YouView: View {
                 // Off silences Need help too, so an admin can't miss it.
                 if runs.isAdmin && admin.pushOff {
                     Section {
-                        NavigationLink { AdminView() } label: { PushOffBanner(since: admin.data?.push.since) }
+                        NavigationLink { AdminView() } label: { PushOffBanner(since: admin.data?.push.since) }.opens("admin")
                     }
                 }
                 if linkedRider != nil {
@@ -602,29 +606,29 @@ struct YouView: View {
                     Section("Your stats") {
                         NavigationLink { EquipmentView() } label: {
                             StatLink(title: "Equipment", detail: "Your foils and boards: stats, and add, rename or retire gear.")
-                        }
+                        }.opens("equipment")
                         NavigationLink { CoursesView() } label: {
                             StatLink(title: "Courses", detail: "Your times from start line to finish line, best and median.")
-                        }
+                        }.opens("courses")
                         NavigationLink { VersusView() } label: {
                             StatLink(title: "Versus", detail: "You against another rider, as on downwind.pro/versus.")
-                        }
+                        }.opens("versus")
                     }
                 } else {
                     yourData
                 }
                 Section("Settings") {
-                    NavigationLink("Run screen") { RunScreenEditor() }
-                    NavigationLink("Rider colors") { RiderColorsEditor() }
-                    NavigationLink("Map emoji") { MapEmojiEditor(rider: linkedRider) }
-                    NavigationLink("Messages") { QuickMessagesEditor() }
-                    NavigationLink("Notifications") { NotificationsView() }
+                    NavigationLink("Run screen") { RunScreenEditor() }.opens("run-screen")
+                    NavigationLink("Rider colors") { RiderColorsEditor() }.opens("rider-colors")
+                    NavigationLink("Map emoji") { MapEmojiEditor(rider: linkedRider) }.opens("map-emoji")
+                    NavigationLink("Messages") { QuickMessagesEditor() }.opens("messages")
+                    NavigationLink("Notifications") { NotificationsView() }.opens("notifications")
                 }
                 if runs.isAdmin {
                     Section("Admin") {
                         NavigationLink { AdminView() } label: {
                             StatLink(title: "Admin", detail: "Notifications for everyone, requests, quiet and bans, admins.")
-                        }
+                        }.opens("admin")
                     }
                 }
                 if linkedRider != nil {
@@ -633,6 +637,7 @@ struct YouView: View {
                 }
             }
             .navigationTitle("You")
+            .screenName("you")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .topBarTrailing) { record } }
             .navigationDestination(for: String.self) { UploadDetail(id: $0) }

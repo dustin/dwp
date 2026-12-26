@@ -31,7 +31,9 @@ struct RunPageView: View {
     @State private var picking = false
     @State private var comparing: CompareTarget?
 
-    var body: some View {
+    var body: some View { screenBody.screenName("run:\(id)") }
+
+    @ViewBuilder private var screenBody: some View {
         Group {
             if let run = store.run(id) {
                 page(edits.shown(run))

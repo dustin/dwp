@@ -43,7 +43,7 @@ struct HealthSections: View {
                         Button("All of them") { health.sendOlder(days: nil) }
                     }
             }
-            NavigationLink("Workouts (\(health.log.items.count))") { WorkoutsView() }
+            NavigationLink("Workouts (\(health.log.items.count))") { WorkoutsView() }.opens("workouts")
         } header: {
             Text("Health")
         } footer: {
@@ -110,7 +110,9 @@ struct WorkoutsView: View {
     @State private var open: Set<String>?
     @State private var notOnRun = false
 
-    var body: some View {
+    var body: some View { screenBody.screenName("workouts") }
+
+    @ViewBuilder private var screenBody: some View {
         let months = health.log.months(runs: health.runs)
         let shown = { (items: [HealthLog.Item]) in
             notOnRun ? items.filter { HealthLog.state($0, runs: health.runs) != .onRun } : items

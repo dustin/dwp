@@ -354,7 +354,9 @@ enum RunText {
 struct CoursesView: View {
     @ObservedObject private var store = RiderRuns.shared
 
-    var body: some View {
+    var body: some View { screenBody.screenName("courses") }
+
+    @ViewBuilder private var screenBody: some View {
         let courses = Courses.from(store.summary, runs: store.runs)
         Group {
             if courses.isEmpty {

@@ -15,7 +15,9 @@ struct MapEmojiEditor: View {
 
     init(rider: String?) { self.rider = rider }
 
-    var body: some View {
+    var body: some View { screenBody.screenName("map-emoji") }
+
+    @ViewBuilder private var screenBody: some View {
         List {
             Section {
                 HStack(spacing: 12) {

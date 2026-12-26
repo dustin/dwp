@@ -31,7 +31,9 @@ final class Uploads: ObservableObject {
     private var later: Task<Void, Never>?
 
     init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        // The navigation walk keeps its uploads apart and throws them away,
+        // so a later normal launch never sends them.
+        let base = Walk.on ? Walk.storage : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         dir = base.appendingPathComponent("uploads", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         file = base.appendingPathComponent("uploads.json")
@@ -67,6 +69,17 @@ final class Uploads: ObservableObject {
     func gpx(_ id: String) -> Data? { try? Data(contentsOf: path(id)) }
 
     private func path(_ id: String) -> URL { dir.appendingPathComponent("\(id).gpx") }
+
+    /// The navigation walk only (Walk.start): one upload in the list, so a
+    /// row can be opened. Never sent (dwp-api is refused, and the list lives
+    /// in Walk.storage) and asks for no notification permission.
+    func seedForWalk(_ data: Data) {
+        guard Walk.on, log.uploads.isEmpty else { return }
+        let u = Upload(fileName: "walk.gpx", foil: "unspecified", board: nil, summary: GPXSummary.read(data))
+        guard (try? data.write(to: path(u.id), options: .atomic)) != nil else { return }
+        log.accept(u)
+        save()
+    }
 
     /// Save the file and the picks; returns the new upload's id.
     func accept(_ data: Data, fileName: String, foil: String, board: String?) -> String? {
