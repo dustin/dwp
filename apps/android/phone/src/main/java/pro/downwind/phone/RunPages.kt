@@ -640,7 +640,7 @@ private fun readoutText(track: List<TrackPoint>, scrub: Double?): String? {
 }
 
 /** Every nth point, so a long run stays quick to draw. */
-private fun thin(p: List<TrackPoint>, n: Int): List<TrackPoint> =
+internal fun thin(p: List<TrackPoint>, n: Int): List<TrackPoint> =
     if (p.size <= n) p else List(n) { p[(it.toDouble() * p.size / n).toInt()] }
 
 /** Speed over time with the scrub's line; a drag or tap across it moves the scrub. */
@@ -841,7 +841,7 @@ private fun feature(geometry: JsonObject, props: Map<String, String> = emptyMap(
     put("geometry", geometry)
 }
 
-private fun collection(features: List<JsonObject>): String = buildJsonObject {
+internal fun collection(features: List<JsonObject>): String = buildJsonObject {
     put("type", "FeatureCollection")
     put("features", JsonArray(features))
 }.toString()
@@ -852,7 +852,7 @@ private fun collection(features: List<JsonObject>): String = buildJsonObject {
  * green, so a wave or a sprint stands out on a slow run. The track is cut
  * wherever its color changes, one point of overlap so the pieces join up.
  */
-private fun speedLines(pts: List<TrackPoint>): List<JsonObject> {
+internal fun speedLines(pts: List<TrackPoint>): List<JsonObject> {
     val fast = pts.mapNotNull { it.speed }.filter { it > FOIL_THRESHOLD_KPH }.sorted()
     // d3.scaleQuantile's thresholds: the 1/6 ... 5/6 quantiles.
     val cuts = if (fast.isEmpty()) emptyList() else (1 until SPEED_BANDS.size).map { i ->

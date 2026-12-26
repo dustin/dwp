@@ -106,8 +106,7 @@ struct PinSheet: View {
                 // Where the pin is now on the track, following the slider.
                 Section {
                     Map(position: $camera, interactionModes: [.pan, .zoom]) {
-                        MapPolyline(coordinates: points.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
-                            .stroke(.blue, lineWidth: 3)
+                        SpeedTrack(points: points)
                         Annotation("", coordinate: here, anchor: .bottom) {
                             Text(icon ?? PinEdits.defaultIcon).font(.system(size: 30))
                         }
@@ -236,6 +235,17 @@ struct PinSheet: View {
     }
 }
 
+/// The track in the run map's speed colors, so a point can be told by its color.
+struct SpeedTrack: MapContent {
+    let points: [TrackPoint]
+
+    var body: some MapContent {
+        ForEach(Array(RunMap.speedLines(SpeedChart.thin(points, to: 2000)).enumerated()), id: \.offset) { _, line in
+            MapPolyline(coordinates: line.coords).stroke(line.color, lineWidth: 3)
+        }
+    }
+}
+
 /// A map with the run's track and a crosshair: pan it to where the pin goes.
 struct PinPlacer: View {
     @Environment(\.dismiss) private var dismiss
@@ -248,10 +258,9 @@ struct PinPlacer: View {
     @State private var center: CLLocationCoordinate2D?
 
     var body: some View {
-        let line = track.filter { !$0.synthetic }.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
         NavigationStack {
             Map(position: $camera) {
-                if line.count > 1 { MapPolyline(coordinates: line).stroke(.blue, lineWidth: 3) }
+                SpeedTrack(points: track.filter { !$0.synthetic })
             }
             .mapStyle(.hybrid)
             .onMapCameraChange(frequency: .continuous) { ctx in center = ctx.region.center }

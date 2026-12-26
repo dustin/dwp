@@ -45,6 +45,7 @@ import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.style.layers.CircleLayer
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -191,18 +192,15 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
 private fun pointJson(p: Pair<Double, Double>) =
     """{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[${p.second},${p.first}]}}"""
 
-private fun lineJson(pts: List<TrackPoint>) =
-    """{"type":"Feature","properties":{},"geometry":{"type":"LineString","coordinates":[${pts.joinToString(",") { "[${it.lon},${it.lat}]" }}]}}"""
-
 /** The pin sheet's little map: the track and where the pin is now, kept in the middle as it moves. It takes no touches (the sheet's drag does). */
 @Composable
 private fun PinMap(track: List<TrackPoint>, here: Pair<Double, Double>, modifier: Modifier) {
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     SatelliteMap(modifier, gestures = false) { m, style ->
-        style.addSource(GeoJsonSource("pin-track", lineJson(track)))
+        style.addSource(GeoJsonSource("pin-track", speedJson(track)))
         style.addSource(GeoJsonSource("pin-here", pointJson(here)))
         style.addLayer(LineLayer("pin-track-line", "pin-track").withProperties(
-            PropertyFactory.lineColor("#4AA3FF"), PropertyFactory.lineWidth(3f),
+            PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
         style.addLayer(CircleLayer("pin-here-dot", "pin-here").withProperties(
             PropertyFactory.circleColor("#E5484D"), PropertyFactory.circleRadius(7f),
@@ -217,6 +215,9 @@ private fun PinMap(track: List<TrackPoint>, here: Pair<Double, Double>, modifier
     }
 }
 
+/** The track in the run map's speed colors, so a point can be told by its color. */
+private fun speedJson(track: List<TrackPoint>): String = collection(speedLines(thin(track, 2000)))
+
 /** A map with the run's track and a pin in the middle: pan it to where the pin goes. */
 @Composable
 private fun PinPlacer(title: String, track: List<TrackPoint>, start: Pair<Double, Double>?, close: () -> Unit,
@@ -226,9 +227,9 @@ private fun PinPlacer(title: String, track: List<TrackPoint>, start: Pair<Double
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             SatelliteMap(Modifier.fillMaxSize()) { m, style ->
                 val pts = track.filter { !it.synthetic }
-                style.addSource(GeoJsonSource("pin-track", lineJson(pts)))
+                style.addSource(GeoJsonSource("pin-track", speedJson(pts)))
                 style.addLayer(LineLayer("pin-track-line", "pin-track").withProperties(
-                    PropertyFactory.lineColor("#4AA3FF"), PropertyFactory.lineWidth(3f),
+                    PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3f),
                     PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
                 if (start != null) {
                     m.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(start.first, start.second), 15.5))
