@@ -19,13 +19,15 @@ import           Store.Db
 import           Store.Edits    (moveEdit, openEdits)
 import           Store.Events   (change, deviceRow, devices)
 import           Store.Exports  (moveExport, openExports)
+import           Store.Requests (closeRequest, openRequests)
 import           Store.Uploads  (gearDone, moveUpload, openUploads)
 
 -- | One command, as one transaction: a refusal changes nothing.
 --
 -- @devices {device, action, rider?, note?}@, @upload {upload, state,
 -- report?}@ or @{upload, gear, why?}@, @export {export, state, ...}@,
--- @edit {edit, state, current?, why?}@ (dwp #175), and
+-- @edit {edit, state, current?, why?}@ (dwp #175), @done {request}@ (a
+-- trim, gear, glitch or split carried out: dwp #214), and
 -- @hello@: the bot (re)connected, so everything still open is sent again.
 applyCommand :: Conn -> BotCommand -> UTCTime -> IO (Check (Value, [Change]))
 applyCommand c cmd now = case cmd.kind of
@@ -45,6 +47,7 @@ applyCommand c cmd now = case cmd.kind of
   "edit" -> case parseOutcome o of
     Left why -> pure (Left why)
     Right out -> fmap (done "edit" out.edit . EditChanged) <$> moveEdit c out (timestamp now)
+  "done" -> fmap (\r -> (object ["request" .= r], [])) <$> closeRequest c (text "request") now
   "hello" -> Right . (object [],) <$> resync c
   k -> pure (refuse ("no such command " <> k))
   where
@@ -61,11 +64,13 @@ applyCommand c cmd now = case cmd.kind of
 
 -- | Everything still open, for the bot to hear again: open claims, uploads
 -- not yet imported or with gear pending, exports not yet finished, edits
--- not yet settled.
+-- not yet settled, requests not yet done.
 resync :: Conn -> IO [Change]
 resync c = do
   claims <- filter (\p -> p.claim /= Nothing) <$> devices c Nothing
   uploads <- openUploads c
   exports <- openExports c
   edits <- openEdits c
-  pure (map DeviceChanged claims <> map UploadChanged uploads <> map ExportChanged exports <> map EditChanged edits)
+  requests <- openRequests c
+  pure (map DeviceChanged claims <> map UploadChanged uploads <> map ExportChanged exports <> map EditChanged edits
+        <> map RequestOpen requests)

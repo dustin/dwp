@@ -36,8 +36,10 @@ bot answers in the room.
 import lock) → publish.
 
 **Edits from apps and sites (from/to edits, trim, gear, glitch, split).**
-App or site → dwp-api → MQTT → dwp-importer (applies, publishes, answers
-`edit`) → event `notice` only when a person should look.
+App or site → dwp-api (keeps each until it's answered: edits until settled,
+the others in `bot_requests` until `done`, resent at startup and on `hello`)
+→ MQTT → dwp-importer (applies each once, publishes, answers `edit` or
+`done`) → event `notice` only when a person should look.
 
 **Exports (app).** dwp-api → MQTT `dwp/api/export` → dwp-importer builds the
 zip and reports. `!export` in a room is the bot's own.

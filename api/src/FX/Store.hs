@@ -42,6 +42,7 @@ module FX.Store
   , reimportUpload
   , dropOldGpx
   , applyCommand
+  , openRequest
   , resync
   , linkedRiders
   , publicDay
@@ -80,6 +81,7 @@ import           API.Events      (DeviceRow, EventBatch, StoredEvent)
 import           API.Exports     (ExportRow)
 import           API.Health      (WorkoutReq, WorkoutRow)
 import           API.Push        (Ask, Registration, Target)
+import           API.Requests    (RequestRow)
 import           API.RunChecks   (CheckReq)
 import           API.State       (DeviceState)
 import           API.Types       (Device, Rider)
@@ -166,6 +168,9 @@ data Store :: Effect where
   -- | Drop the GPX of uploads imported long enough ago: how many.
   DropOldGpx :: UTCTime -> Store m Int
   ApplyCommand :: BotCommand -> UTCTime -> Store m (Check (Value, [Change]))
+  -- | A request for the importer (its kind and body), kept until it's
+  -- done (dwp #214).
+  OpenRequest :: Text -> Value -> UTCTime -> Store m RequestRow
   -- | Everything still open, for the bot to hear again.
   Resync :: Store m [Change]
   -- | Everyone's latest word on a day's runs, for the public counts.

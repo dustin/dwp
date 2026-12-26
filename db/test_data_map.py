@@ -18,6 +18,7 @@ SYNC_PAGE = {"events", "devices", "workout_health", "edits", "crews", "crew_memb
 # dwp-api tables that stay out of the database, and why.
 EXCEPTIONS = {
     "mqtt_outbox": "a queue: messages held until the broker acks them",
+    "bot_requests": "a queue: trims, gear, glitches, splits until dwp-importer has done them; what they change is in the database",
     "synced": "the sync's own bookkeeping: how far the database has each table",
     "live_bans": "moderation state that lasts hours at most (!ban): who can't share live until when; no rider data",
     "push_switch": "an admin's switch (!push off): whether notifications go out right now; no rider data",

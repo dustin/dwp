@@ -14,7 +14,7 @@ module API.Handler
 import           API.Admin                 (AdminNote (..), AdminOp (..),
                                             crewNote, opArgs, opName, parseAdminOp)
 import qualified API.Admin                 as Admin
-import           API.Bus                   (ApiMessage (AdminMsg, GearMsg, GlitchMsg, RunGearMsg, SplitMsg, TrimMsg),
+import           API.Bus                   (ApiMessage (AdminMsg),
                                             BotCommand (..), Change (..),
                                             changeMessage)
 import           API.Edits                 (Accepted (..), parseEdits)
@@ -251,6 +251,11 @@ withState who pairs = do
 tell :: Bus :> es => Change -> Eff es ()
 tell = send . changeMessage
 
+-- | A request for the importer (a trim, a run's gear, a glitch, a split, a
+-- gear change), kept and sent until it says it's done (dwp #214).
+askImporter :: (Store :> es, Bus :> es) => Text -> Value -> UTCTime -> Eff es ()
+askImporter k v t = openRequest k v t >>= tell . RequestOpen
+
 -- * /public
 
 liveSnapshot :: Api es => Action es ()
@@ -375,7 +380,7 @@ trimPost = do
   (run, action) <- checked (parseTrim o)
   rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
   t <- lift now
-  lift (send (`TrimMsg` TrimRequest {rider, run, action, device = who, requested = timestamp t}))
+  lift (askImporter "trim" (toJSON TrimRequest {rider, run, action, device = who, requested = timestamp t}) t)
   withState who ["trim" .= object ["run" .= run, "action" .= action]]
 
 -- | A linked device (the rider's phone) links the browser or command line
@@ -399,7 +404,7 @@ runGearPost = do
   (run, kind, name) <- checked (parseRunGear o)
   rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
   t <- lift now
-  lift (send (`RunGearMsg` RunGearRequest {rider, run, kind, name, device = who, requested = timestamp t}))
+  lift (askImporter "run-gear" (toJSON RunGearRequest {rider, run, kind, name, device = who, requested = timestamp t}) t)
   withState who ["gear" .= object ["run" .= run, "kind" .= kind, "name" .= name]]
 
 -- | Drop a run's top-speed glitch, or put the dropped readings back, from
@@ -410,7 +415,7 @@ glitchPost = do
   (run, action) <- checked (parseGlitch o)
   rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
   t <- lift now
-  lift (send (`GlitchMsg` GlitchRequest {rider, run, action, device = who, requested = timestamp t}))
+  lift (askImporter "glitch" (toJSON GlitchRequest {rider, run, action, device = who, requested = timestamp t}) t)
   withState who ["glitch" .= object ["run" .= run, "action" .= action]]
 
 -- | Add, rename or retire a rider's gear, or say what it's for, from the
@@ -421,7 +426,7 @@ gearEditPost = do
   (kind, name, change) <- checked (parseGearEdit o)
   rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
   t <- lift now
-  lift (send (`GearMsg` GearRequest {rider, kind, name, change, device = who, requested = timestamp t}))
+  lift (askImporter "gear" (toJSON GearRequest {rider, kind, name, change, device = who, requested = timestamp t}) t)
   withState who ["gear" .= object ["kind" .= kind, "name" .= name]]
 
 -- | Split a run in two, or join a split run back up, from the rider's site
@@ -432,7 +437,7 @@ splitPost = do
   (run, action) <- checked (parseSplit o)
   rider <- lift (riderOf who) >>= checked . maybe (Left (Refusal "this device isn't linked to a rider yet")) Right
   t <- lift now
-  lift (send (`SplitMsg` SplitRequest {rider, run, action, device = who, requested = timestamp t}))
+  lift (askImporter "split" (toJSON SplitRequest {rider, run, action, device = who, requested = timestamp t}) t)
   withState who ["split" .= object ["run" .= run, "action" .= action]]
 
 -- | Run and gear edits, queued on the device and sent until they're

@@ -27,6 +27,7 @@ import qualified Store.Health               as Health
 import qualified Store.Live                 as Live
 import qualified Store.Push                 as Push
 import qualified Store.Records              as Records
+import qualified Store.Requests             as Requests
 import qualified Store.RunChecks            as RunChecks
 import           Store.Schema               (migrate)
 import qualified Store.Snapshot             as Snap
@@ -83,6 +84,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   ReimportUpload uid -> transaction db \c -> Uploads.reimportDone c uid
   DropOldGpx now -> writing db \c -> Uploads.dropOldGpx c now
   ApplyCommand cmd now -> transaction db \c -> Commands.applyCommand c cmd now
+  OpenRequest kind body now -> transaction db \c -> Requests.openRequest c kind body now
   Resync -> reading db Commands.resync
   LinkedRiders -> reading db Events.linkedRiders
   PublicDay d -> reading db \c -> Events.publicDay c d

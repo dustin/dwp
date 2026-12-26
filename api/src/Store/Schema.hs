@@ -348,6 +348,14 @@ tables =
   , "  body BLOB NOT NULL,"
   , "  created REAL NOT NULL"
   , ");"
+  , "CREATE TABLE IF NOT EXISTS bot_requests(  -- trims, gear, glitches, splits until dwp-importer has done them (dwp #214)"
+  , "  id TEXT PRIMARY KEY,                    -- the importer's done names it"
+  , "  kind TEXT NOT NULL,                     -- trim | run-gear | glitch | split | gear"
+  , "  body TEXT NOT NULL,                     -- what the importer hears (JSON)"
+  , "  made REAL NOT NULL,                     -- unix seconds"
+  , "  done REAL                               -- unix seconds, once the importer says so"
+  , ");"
+  , "CREATE INDEX IF NOT EXISTS bot_requests_open ON bot_requests(done, made);"
   ]
 
 -- | Columns added after a table first shipped, by table.

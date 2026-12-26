@@ -484,6 +484,22 @@ spec = do
       map (at ["trim", "run"] . toJSON) trims `shouldBe` [Just (String (T.toLower run))]
       map (at ["trim", "action"] . toJSON) trims `shouldBe` [Just (String "auto")]
 
+    it "sends a trim again on hello until the importer says it's done (dwp #214)" do
+      w <- newWorld
+      let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text
+      link w secretA
+      _ <- signedPost w secretA "/app/trim" [("run", String run), ("action", "undo")]
+      [rid] <- map (at ["request"] . toJSON) . filter ((== "trim") . apiKind) <$> sentMessages w
+      earlier <- length <$> sentMessages w
+      bot w "hello" []
+      again <- filter ((== "trim") . apiKind) . drop earlier <$> sentMessages w
+      map (at ["request"] . toJSON) again `shouldBe` [rid]
+      map (at ["trim", "action"] . toJSON) again `shouldBe` [Just (String "undo")]
+      bot w "done" ["request" .= rid]
+      later <- length <$> sentMessages w
+      bot w "hello" []
+      filter ((== "trim") . apiKind) . drop later <$> sentMessages w `shouldReturn` []
+
     it "hands a trim's new ends to the bot (dwp #112)" do
       w <- newWorld
       let run = "919757CB-899E-49DE-AFA8-300280171EF9" :: Text

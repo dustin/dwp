@@ -33,6 +33,7 @@ library
       API.Live
       API.Push
       API.RunChecks
+      API.Requests
       API.RunGear
       API.Signed
       API.Splits
@@ -74,6 +75,7 @@ library
       Store.Live
       Store.Push
       Store.Records
+      Store.Requests
       Store.RunChecks
       Store.Snapshot
       Store.Schema
