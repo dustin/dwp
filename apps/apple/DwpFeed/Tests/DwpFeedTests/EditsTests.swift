@@ -55,7 +55,7 @@ final class EditsTests: XCTestCase {
         XCTAssertEqual(set.to, .string("dustin SALLINGS"))
         XCTAssertEqual(Edit.riderName(from: "Dusty", to: " ").to, .null)
         var log = EditLog()
-        XCTAssertNil(log.askedName)
+        XCTAssertEqual(log.askedName, .none, "nothing asked")
         log.add([set])
         XCTAssertEqual(log.askedName, .some("dustin SALLINGS"))
         XCTAssertEqual(log.rows.first?.what, "Name: none → dustin SALLINGS")
@@ -68,7 +68,7 @@ final class EditsTests: XCTestCase {
           "state": "applied", "mine": true}]
         """
         log.took(acked: [set.id, clear.id], refused: [], sent: try JSONDecoder().decode([SentEdit].self, from: Data(state.utf8)))
-        XCTAssertNil(log.askedName)
+        XCTAssertEqual(log.askedName, .none, "nothing asked")
     }
 
     func testOutboxAndState() throws {

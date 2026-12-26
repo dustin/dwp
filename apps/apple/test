@@ -6,47 +6,112 @@
 # then the watch's swipe test (WatchUITests/): every page lands within a
 # time limit. apps/apple/profile records the swipe test under Instruments.
 # Same as the "iPhone app" GitHub workflow. In Xcode: DwpPhone scheme, ⌘U.
-set -euo pipefail
+#
+# Prints one line per step and a summary; each step's full output is in
+# build/logs/<step>.log. Every step runs even if an earlier one fails; the
+# exit status is 1 if any failed.
+set -uo pipefail
 cd "$(dirname "$0")"
-(cd DwpFeed && swift test)
-./gen
-# By id, not name: a name like "iPhone 17 Pro Max" may only exist on an older
-# runtime, and xcodebuild then looks for it on the latest one and fails.
-# DWP_SIM can be a simulator name or id.
-sim="${DWP_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *iPhone .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
-case "$sim" in
-  *-*-*-*-*) dest="id=$sim" ;;
-  *) dest="platform=iOS Simulator,name=$sim" ;;
-esac
-echo "test: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
-# Results in build/smoke.xcresult (open it in Xcode for screenshots); on a
-# failure, say which step failed and why.
-# Wait for a full boot: a half-booted simulator refuses the test runner
-# ("Busy … failed preflight checks").
-xcrun simctl bootstatus "$sim" -b
-rm -rf build/smoke.xcresult
-mkdir -p build
-if ! xcodebuild test -project DwpWatch.xcodeproj -scheme DwpPhone \
-  -destination "$dest" CODE_SIGNING_ALLOWED=NO -quiet -resultBundlePath build/smoke.xcresult; then
-  xcrun xcresulttool get test-results summary --path build/smoke.xcresult \
-    | python3 -c 'import json,sys
-for f in json.load(sys.stdin).get("testFailures", []):
-    print("FAILED", f.get("testName"), "-", f.get("failureText"))' || true
-  echo "details: open $(pwd)/build/smoke.xcresult"
-  exit 1
-fi
+logs=build/logs
+rm -rf "$logs"
+mkdir -p "$logs"
+failed=0
+total=0
 
-# The watch: swipe through the pages and back, each within a time limit.
+ok() { printf '\033[32m✔\033[0m %s\n' "$*"; }
+bad() { printf '\033[31m✘\033[0m %s\n' "$*"; failed=1; }
+
+# Compiler warnings in our own files, once each, as file:line: message.
+warnings() {
+  grep -E "^$(pwd)/[^ ]+:[0-9]+:[0-9]+: warning: " "$1" | sed "s|^$(pwd)/||" | sort -u | sed 's/^/    warning: /'
+}
+
+# --- DwpFeed (swift test) ---------------------------------------------------
+start=$SECONDS
+(cd DwpFeed && swift test) > "$logs/dwpfeed.log" 2>&1
+status=$?
+log="$logs/dwpfeed.log"
+passed=$(grep -c "^Test Case '.*' passed" "$log")
+nfail=$(grep -c "^Test Case '.*' failed" "$log")
+total=$((total + passed + nfail))
+slowest=$(sed -n "s/^Test Case '-\[[A-Za-z]*\.\([A-Za-z]*\) \([A-Za-z0-9_]*\)\]' passed (\([0-9.]*\) seconds)./\3 \1.\2/p" "$log" \
+  | sort -rn | head -1 | awk '{ printf "slowest: %s %.1f s", $2, $1 }')
+if [ "$status" -eq 0 ]; then
+  ok "$(printf 'DwpFeed  %4d passed  (%d s)  %s' "$passed" $((SECONDS - start)) "$slowest")"
+elif [ $((passed + nfail)) -eq 0 ]; then
+  bad "DwpFeed  didn't build  (see $log)"
+  grep -E ": error: " "$log" | sed "s|^$(pwd)/||" | sort -u | head -20 | sed 's/^/    /'
+else
+  bad "$(printf 'DwpFeed  %4d passed, %d failed  (%d s)' "$passed" "$nfail" $((SECONDS - start)))"
+  # XCTest failures: path:line: error: -[Suite test] : message
+  grep -E ": error: -\[" "$log" | sed "s|^$(pwd)/||; s/: error: -\[[A-Za-z]*\.\([^]]*\)\] : /: \1: /" | sed 's/^/    /'
+fi
+warnings "$log"
+
+./gen > "$logs/gen.log" 2>&1 || bad "xcodegen failed  (see $logs/gen.log)"
+
+# --- One simulator scheme: name, scheme, platform, simulator, log name ----
+# Counts and failures come from the result bundle (open it in Xcode for
+# screenshots).
+sim_step() {
+  local name=$1 scheme=$2 platform=$3 sim=$4 out=$5 dest
+  # By id, not name: a name like "iPhone 17 Pro Max" may only exist on an
+  # older runtime, and xcodebuild then looks for it on the latest one and fails.
+  case "$sim" in
+    *-*-*-*-*) dest="id=$sim" ;;
+    *) dest="platform=$platform Simulator,name=$sim" ;;
+  esac
+  local log="$logs/$out.log" result="build/$out.xcresult" start=$SECONDS status
+  # Wait for a full boot: a half-booted simulator refuses the test runner
+  # ("Busy … failed preflight checks").
+  {
+    echo "simulator: $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
+    xcrun simctl bootstatus "$sim" -b
+  } > "$log" 2>&1
+  rm -rf "$result"
+  xcodebuild test -project DwpWatch.xcodeproj -scheme "$scheme" \
+    -destination "$dest" CODE_SIGNING_ALLOWED=NO -quiet -resultBundlePath "$result" >> "$log" 2>&1
+  status=$?
+  local summary
+  summary=$(xcrun xcresulttool get test-results summary --path "$result" 2>/dev/null | python3 -c 'import json,sys
+try:
+    s = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+print(s.get("passedTests", 0), s.get("failedTests", 0), s.get("skippedTests", 0))
+for f in s.get("testFailures", []):
+    print("    %s: %s" % (f.get("testName"), f.get("failureText")))')
+  local p f sk
+  read -r p f sk <<< "$(head -1 <<< "$summary")"
+  p=${p:-0}; f=${f:-0}; sk=${sk:-0}
+  total=$((total + p + f))
+  local skipped=""
+  [ "$sk" -gt 0 ] && skipped=", $sk skipped"
+  if [ "$status" -eq 0 ]; then
+    ok "$(printf '%-7s  %4d passed%s  (%d s)' "$name" "$p" "$skipped" $((SECONDS - start)))"
+  elif [ $((p + f)) -eq 0 ]; then
+    bad "$(printf '%-7s  didn'"'"'t build or run  (see %s)' "$name" "$log")"
+    grep -E "(error|warning: .*will be an error):" "$log" | sed "s|^$(pwd)/||" | sort -u | head -20 | sed 's/^/    /'
+  else
+    bad "$(printf '%-7s  %4d passed, %d failed%s  (%d s)' "$name" "$p" "$f" "$skipped" $((SECONDS - start)))"
+    tail -n +2 <<< "$summary"
+    echo "    details: open $(pwd)/$result"
+  fi
+  warnings "$log"
+}
+
+# DWP_SIM / DWP_WATCH_SIM can be a simulator name or id.
+sim="${DWP_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *iPhone .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
 wsim="${DWP_WATCH_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *Apple Watch .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
-echo "test: watch simulator $(xcrun simctl list devices | grep -m1 -- "$wsim" | sed 's/^ *//')"
-xcrun simctl bootstatus "$wsim" -b
-rm -rf build/watch.xcresult
-if ! xcodebuild test -project DwpWatch.xcodeproj -scheme DwpWatch \
-  -destination "id=$wsim" CODE_SIGNING_ALLOWED=NO -quiet -resultBundlePath build/watch.xcresult; then
-  xcrun xcresulttool get test-results summary --path build/watch.xcresult \
-    | python3 -c 'import json,sys
-for f in json.load(sys.stdin).get("testFailures", []):
-    print("FAILED", f.get("testName"), "-", f.get("failureText"))' || true
-  echo "details: open $(pwd)/build/watch.xcresult"
+
+sim_step iPhone DwpPhone iOS "$sim" smoke
+# The watch: swipe through the pages and back, each within a time limit.
+sim_step watch DwpWatch watchOS "$wsim" watch
+
+echo
+if [ "$failed" -eq 0 ]; then
+  ok "all $total passed  (logs: $logs/)"
+else
+  bad "some failed  (logs: $logs/)"
   exit 1
 fi
