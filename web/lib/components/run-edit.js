@@ -643,6 +643,34 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     return box;
   }
 
+  // A pin on the track, n points along it (shift: ten); and an off-track
+  // added pin put onto the track's point at its time.
+  function step(p, n) {
+    const i = Math.max(0, Math.min(all.length - 1, at(p.t) + n));
+    moveAlong(p, all[i]);
+    redraw();
+  }
+  function nudge(p, n) {
+    return html`<button class="dwp-edit-inline" style="padding: 0 4px" title=${`${n < 0 ? 'Back' : 'Forward'} a point (shift: ten; or ${n < 0 ? '←' : '→'} with the pin picked)`}
+      onclick=${e => { e.stopPropagation(); select(p.id, { map: false }); step(p, n * (e.shiftKey ? 10 : 1)); }}>${n < 0 ? '‹' : '›'}</button>`;
+  }
+  function onTrackAt(p) {
+    p.onTrack = true;
+    moveAlong(p, all[at(p.t)]);
+    select(p.id);
+    redraw();
+  }
+  // ← and → nudge the picked pin when it's on the track and no box has focus.
+  const onKey = e => {
+    if (!el.isConnected) { document.removeEventListener('keydown', onKey); return; }
+    if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) return;
+    const p = pins.get(selected);
+    if (!p || p.deleted || !along(p)) return;
+    e.preventDefault();
+    step(p, (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 10 : 1));
+  };
+  setTimeout(() => document.addEventListener('keydown', onKey));
+
   // --- The table ----------------------------------------------------------
   function drawTable() {
     const rows = sorted();
@@ -665,11 +693,12 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
       return html`<tr style=${`cursor: pointer; ${p.id === selected ? 'background: #8882' : ''}`} onclick=${() => select(p.id)}>
         <td style=${gone}>${n + 1}</td>
         <td>${iconButton(p)}</td>
-        <td style=${gone}>${p.added ? timeInput(p) : fmt.time(new Date(p.t * 1000))}${moved ? html` <span class="muted">${moved}</span>` : ''}</td>
+        <td style=${`white-space: nowrap; ${gone}`}>${along(p) && !p.deleted ? nudge(p, -1) : ''}${p.added ? timeInput(p) : fmt.time(new Date(p.t * 1000))}${along(p) && !p.deleted ? nudge(p, 1) : ''}${moved ? html` <span class="muted">${moved}</span>` : ''}</td>
         <td style=${gone}>${km[i].toFixed(1)}</td>
         <td style=${gone}>${all[i].speed != null ? fmt.speed(all[i].speed) : ''}</td>
         <td>${note}${desc}</td>
-        <td><button class="dwp-edit-inline" onclick=${e => { e.stopPropagation(); p.deleted = !p.deleted; redraw(); }}>
+        <td style="white-space: nowrap">${p.added && !along(p) && !p.deleted ? html`<button class="dwp-edit-inline"
+            title="Onto the track's point at its time" onclick=${e => { e.stopPropagation(); onTrackAt(p); }}>On track</button> ` : ''}<button class="dwp-edit-inline" onclick=${e => { e.stopPropagation(); p.deleted = !p.deleted; redraw(); }}>
           ${p.deleted ? 'Undo' : 'Delete'}</button></td></tr>`;
     }));
     if (!rows.length) table.replaceChildren(html`<tr><td class="muted">No pins on this run. Add one with Add pin.</td></tr>`);
@@ -678,7 +707,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     save.disabled = !edits().length;
     addButton.textContent = adding ? 'Click the track…' : 'Add pin';
     hint.textContent = adding ? `Click the track (or the speed strip) to put the pin on it, or anywhere else on the map${host ? ' above' : ''} for a pin off it.`
-      : `Drag a 📍${host ? ' on the map above' : ''} to move it: a recorded one along the track (or its mark on the speed strip); an added one snaps onto the track near it and comes off when dragged away. An off-track pin's time starts at the nearest point: type it, or drag its dashed mark on the speed strip.`;
+      : `Drag a 📍${host ? ' on the map above' : ''} to move it: a recorded one along the track (or its mark on the speed strip); an added one snaps onto the track near it and comes off when dragged away. ‹ › (or ← →) nudge one on the track a point at a time. An off-track pin's time starts at the nearest point: type it, or drag its dashed mark on the speed strip.`;
   }
   const cursorEl = () => (host ? host.getCanvas() : mapEl);
   addButton.onclick = () => { adding = !adding; cursorEl().style.cursor = adding ? 'crosshair' : ''; buttons(); };
@@ -760,7 +789,7 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     }
   }
   // A click within SNAP_PX of the track puts the pin on it; farther, where clicked.
-  const SNAP_PX = 16;
+  const SNAP_PX = 24;
   function nearTrack(i, point) {
     const near = map.project([all[i].lon, all[i].lat]);
     return Math.hypot(near.x - point.x, near.y - point.y) <= SNAP_PX;
