@@ -514,11 +514,12 @@ function pinMarker(selected, icon) {
 }
 
 // meta: the run's runs.csv row (pins: JSON [{id, t, lat, lon, name, note,
-// moved, added, icon}]); recorded: its data.csv points without synthesized ones;
-// trim: run.json's, so a pin can go in a trimmed-off part too; pending: the
-// pins as last saved and not yet published ([{id, t, lat, lon, note,
-// icon, added, deleted}]). A recorded pin moves along the track; an added one
-// goes anywhere, its time that of the nearest point.
+// moved, added, icon, description, on_track}]); recorded: its data.csv points
+// without synthesized ones; trim: run.json's, so a pin can go in a trimmed-off
+// part too; pending: the pins as last saved and not yet published ([{id, t,
+// lat, lon, note, icon, added, deleted, on_track}]). A recorded pin, and an
+// added one on the track, move along the track; an added one off it goes
+// anywhere, its time set apart.
 // on.save(edits, pins): [{field, from, to}] for the pins changed, and every
 // pin as the panel has it now; on.cancel().
 // host: the run page's own map (map.js renderRun's, with the track on it),
@@ -546,10 +547,9 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
   for (let i = 1; i < all.length; i++) km.push(km[i - 1] + metres(all[i - 1], all[i]) / 1000);
   const at = t => nearestTime(all, t);
   const sorted = () => [...pins.values()].sort((a, b) => a.t - b.t);
-  // An added pin put on the track stays on it, moving along it as a
-  // recorded pin does: one that sits on its time's point (within 2 m).
-  const ON_TRACK_M = 2;
-  for (const p of pins.values()) if (p.added && metres(p, all[at(p.t)]) <= ON_TRACK_M) p.onTrack = true;
+  // An added pin on the track (on_track, as published or saved) stays on
+  // it, moving along it as a recorded pin does; one off it goes anywhere.
+  for (const p of [...pins.values(), ...[...was.values()].filter(Boolean)]) p.onTrack = !p.added || !!(p.on_track ?? p.onTrack);
   const along = p => !p.added || p.onTrack;
 
   const mapEl = host ? html`<span></span>` : html`<div style="height: 340px; border-radius: 6px; overflow: hidden"></div>`;
@@ -573,8 +573,9 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     for (const [id, p] of pins) {
       const w = was.get(id);
       if (!w) {
+        // On the track: its time (the server finds the place); off it: all three.
         if (!p.deleted) out.push({ field: `pin:${id}`, from: null,
-          to: { t: p.t, lat: p.lat, lon: p.lon, note: p.note || null, ...(p.icon ? { icon: p.icon } : {}),
+          to: { t: p.t, ...(p.onTrack ? { on_track: true } : { lat: p.lat, lon: p.lon }), note: p.note || null, ...(p.icon ? { icon: p.icon } : {}),
             ...(p.description?.trim() ? { description: p.description.trim() } : {}) } });
         continue;
       }
@@ -584,7 +585,8 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
       if (!sameNote(p.icon, w.icon)) [to.icon, from.icon] = [p.icon || null, w.icon || null];
       if (!sameNote(p.description?.trim(), w.description)) [to.description, from.description] = [p.description?.trim() || null, w.description || null];
       if (Math.abs(p.t - w.t) >= 0.5) [to.t, from.t] = [p.t, w.t];
-      if (p.added && (p.lat !== w.lat || p.lon !== w.lon)) {
+      if (p.added && p.onTrack !== w.onTrack) [to.on_track, from.on_track] = [p.onTrack, w.onTrack];
+      if (p.added && !p.onTrack && (p.lat !== w.lat || p.lon !== w.lon)) {
         Object.assign(to, { t: p.t, lat: p.lat, lon: p.lon });
         Object.assign(from, { t: w.t, lat: w.lat, lon: w.lon });
       }
@@ -593,8 +595,9 @@ export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
     }
     return out;
   }
-  save.onclick = () => on.save(edits(), sorted().map(({ id, t, lat, lon, note, description, icon, added, deleted }) =>
-    ({ id, t, lat, lon, note: note || null, description: description?.trim() || null, icon: icon || null, added: !!added, deleted: !!deleted })));
+  save.onclick = () => on.save(edits(), sorted().map(({ id, t, lat, lon, note, description, icon, added, deleted, onTrack }) =>
+    ({ id, t, lat, lon, note: note || null, description: description?.trim() || null, icon: icon || null, added: !!added, deleted: !!deleted,
+      on_track: !added || !!onTrack })));
 
   // The icon button and its picker: the quick picks, or any emoji typed.
   function iconButton(p) {

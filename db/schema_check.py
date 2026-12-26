@@ -22,6 +22,8 @@ REQUIRED = [
     ("migrate-pin-edits.sql", "run_pins_shown", "icon"),
     ("migrate-pin-edits.sql", "pin_edits", "description"),
     ("migrate-pin-edits.sql", "run_pins_shown", "description"),
+    ("migrate-pin-edits.sql", "pin_edits", "on_track"),
+    ("migrate-pin-edits.sql", "run_pins_shown", "on_track"),
 ]
 
 

@@ -22,6 +22,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -96,7 +97,8 @@ fun PinsSection(run: RunSummary, pins: List<RunPin>, track: List<TrackPoint>) {
     open?.let { p -> PinSheet(run, p, track) { open = null } }
     if (adding) {
         PinPlacer("Add a pin", track, null, close = { adding = false }) { lat, lon ->
-            EditQueue.add(listOf(PinEdits.add(run.id, lat, lon, null, points)))
+            // Put near the track: on it.
+            EditQueue.add(listOf(PinEdits.add(run.id, lat, lon, null, points, onTrack = PinEdits.snap(lat, lon, points) != null)))
         }
     }
 }
@@ -116,10 +118,12 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
     var shift by remember(pin.id) { mutableStateOf(0f) }
     var placing by remember(pin.id) { mutableStateOf(false) }
     var placed by remember(pin.id) { mutableStateOf<Pair<Double, Double>?>(null) }
+    // On the track (always, for a recorded pin).
+    var onTrack by remember(pin.id) { mutableStateOf(pin.isOnTrack) }
     val lo = maxOf(-REACH, (recorded.firstOrNull()?.t ?: pin.t) - pin.t)
     val hi = minOf(REACH, (recorded.lastOrNull()?.t ?: pin.t) - pin.t)
     val at = recorded.minByOrNull { abs(it.t - (pin.t + shift)) }
-    val here = placed ?: at?.let { it.lat to it.lon } ?: (pin.lat to pin.lon)
+    val here = (if (onTrack) at?.let { it.lat to it.lon } else null) ?: placed ?: (pin.lat to pin.lon)
     ModalBottomSheet(onDismissRequest = close) {
         Column(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text((icon ?: PinEdits.DEFAULT_ICON) + " " + pinWhen(pin), fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -139,9 +143,17 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
             OutlinedTextField(otherIcon, { v -> otherIcon = v; if (v.isNotBlank() && PinEdits.isIcon(v)) icon = PinEdits.cleanIcon(v) },
                 label = { Text("Any emoji") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             if (pin.added) {
-                TextButton(onClick = { placing = true }) { Text(if (placed == null) "Move on the map…" else "Moved; saved with Save") }
-            } else if (lo < hi) {
-                Text("Move along the track (up to 2 minutes either way)", color = Secondary, fontSize = 13.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("On the track", modifier = Modifier.weight(1f))
+                    Switch(onTrack, { onTrack = it })
+                }
+                Text(if (onTrack) "On the track it's where you were at its time, and moves along the track."
+                     else "Off the track it can go anywhere, with its time set apart.", color = Secondary, fontSize = 12.sp)
+                if (!onTrack) TextButton(onClick = { placing = true }) { Text(if (placed == null) "Move on the map…" else "Moved; saved with Save") }
+            }
+            if (lo < hi) {
+                Text(if (onTrack) "Move along the track (up to 2 minutes either way)" else "Time (up to 2 minutes either way)",
+                    color = Secondary, fontSize = 13.sp)
                 Box(Modifier.fillMaxWidth()) {
                     Slider(shift, { shift = it.roundToInt().toFloat() }, valueRange = lo.toFloat()..hi.toFloat())
                     // Where it was: a mark under the slider (the track runs a thumb's half width in from each end).
@@ -153,10 +165,10 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    at?.let { a ->
+                    if (onTrack) at?.let { a ->
                         Text(RunText.clockSeconds(a.t) + String.format(Locale.US, " · %.1f km · ", a.distance / 1000) + RunText.speed(a.speed),
                             color = Secondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    }
+                    } else Text(RunText.clockSeconds(pin.t + shift), color = Secondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     if (shift != 0f) TextButton(onClick = { shift = 0f }) { Text("Reset") }
                 }
                 Text("The orange mark is where it was.", color = Secondary, fontSize = 12.sp)
@@ -174,9 +186,13 @@ private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, clos
                         if (PinEdits.clean(note) != PinEdits.clean(pin.note)) add(PinEdits.note(run.id, pin, note))
                         if (PinEdits.cleanDescription(details) != PinEdits.cleanDescription(pin.description)) add(PinEdits.description(run.id, pin, details))
                         if (icon != pin.icon) add(PinEdits.icon(run.id, pin, icon))
+                        if (pin.added && onTrack != pin.isOnTrack) add(PinEdits.onTrack(run.id, pin, onTrack))
                         val p = placed
-                        if (p != null) add(PinEdits.place(run.id, pin, p.first, p.second, points))
-                        else if (!pin.added && at != null && abs(at.t - pin.t) >= 0.5) add(PinEdits.move(run.id, pin, at.t, points))
+                        when {
+                            onTrack -> if (at != null && abs(at.t - pin.t) >= 0.5) add(PinEdits.move(run.id, pin, at.t, points))
+                            p != null -> add(PinEdits.place(run.id, pin, p.first, p.second, pin.t + shift))
+                            abs(shift) >= 0.5f -> add(PinEdits.time(run.id, pin, pin.t + shift))
+                        }
                     }
                     EditQueue.add(edits)
                     close()

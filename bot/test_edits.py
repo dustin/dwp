@@ -128,7 +128,7 @@ class SettleTest(EditTest):
         pin = str((T0 + 100) * 1000)
         shown = lambda: self.query(  # noqa: E731
             f"select pin, epoch(ts) as t, note, moved, added from run_pins_shown where dwid = '{RUN}' order by ts")
-        was = {"t": T0 + 100, "lat": 20.91, "lon": -156.4, "note": None, "deleted": False, "icon": None, "description": None}
+        was = {"t": T0 + 100, "lat": 20.91, "lon": -156.4, "note": None, "deleted": False, "icon": None, "description": None, "on_track": True}
         self.assertEqual(self.edit(f"pin:{pin}", {"note": None}, {"note": "Big set"}), {"state": "applied"})
         self.assertEqual(self.edit(f"pin:{pin}", {"note": None}, {"note": "Big set"}), {"state": "same"})
         # a note is as written: a change of case is a change
@@ -170,6 +170,27 @@ class SettleTest(EditTest):
                 self.assertRaises(edits.Refused, edits.pin_icon, c["icon"])
             else:
                 self.assertEqual(edits.pin_icon(c["icon"]), c["ok"], c["icon"])
+        # on the track (Dustin 2026-12-26: explicit): an added pin at the
+        # trackpoint nearest its time, whatever lat/lon came; off it, anywhere
+        track = "00000000-0000-0000-0000-00000000aaaa"
+        place = lambda: self.query(  # noqa: E731
+            f"select epoch(ts) as t, lat, lon, on_track from run_pins_shown where pin = '{track}'")[0]
+        self.assertEqual(self.edit(f"pin:{track}", None, {"on_track": True})["state"], "refused")  # no t
+        self.assertEqual(self.edit(f"pin:{track}", None, {"t": T0 + 201, "on_track": True, "lat": 1, "lon": 2}),
+                         {"state": "applied"})
+        self.assertEqual(place(), {"t": T0 + 201, "lat": 20.91, "lon": -156.4, "on_track": True})
+        self.assertEqual(self.edit(f"pin:{track}", {"t": T0 + 201}, {"t": T0 + 20}), {"state": "applied"})
+        self.assertEqual(place(), {"t": T0 + 20, "lat": 20.9, "lon": -156.4, "on_track": True})
+        self.assertEqual(self.edit(f"pin:{track}", {"on_track": True, "t": T0 + 20, "lat": 20.9, "lon": -156.4},
+                                   {"on_track": False, "t": T0 + 30, "lat": 20.95, "lon": -156.45}),
+                         {"state": "applied"})
+        self.assertEqual(place(), {"t": T0 + 30, "lat": 20.95, "lon": -156.45, "on_track": False})
+        self.assertEqual(self.edit(f"pin:{track}", {"on_track": False}, {"on_track": True}), {"state": "applied"})
+        self.assertEqual(place(), {"t": T0 + 30, "lat": 20.91, "lon": -156.4, "on_track": True})
+        self.assertEqual(self.edit(f"pin:{track}", {"on_track": False}, {"on_track": True}), {"state": "same"})
+        self.assertEqual(self.edit(f"pin:{pin}", None, {"on_track": False})["state"], "refused")
+        self.assertEqual(self.edit(f"pin:{pin}", {"on_track": True}, {"on_track": True}), {"state": "same"})
+        self.assertEqual(self.edit(f"pin:{track}", {"deleted": False}, {"deleted": True}), {"state": "applied"})
         # deleted: gone from the view, and back
         later = str((T0 + 250) * 1000)
         self.assertEqual(self.edit(f"pin:{later}", {"deleted": False}, {"deleted": True}), {"state": "applied"})

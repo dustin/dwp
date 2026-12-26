@@ -32,7 +32,7 @@
 //           head: {seconds, distance, points: [[tsi, lat, lon]]},
 //           tail: {...}} | null,
 //    dropped: [[tsi, speed]],
-//    pins: [{id, tsi, lat, lon, name, note, moved, added, km, speed}]}
+//    pins: [{id, tsi, lat, lon, name, note, moved, added, icon, description, on_track, km, speed}]}
 // trim (dwp #142) is null for a run never trimmed. Its head and tail are
 // the recorded points it leaves off each end (not in data.csv), and how
 // long and far they go; an undone trim has neither end and nothing cut.
@@ -225,6 +225,8 @@ function pinsJson(meta, recorded) {
       // none in a runs.csv from before pins had ids: a recorded pin's time in ms
       id: p.id != null ? String(p.id) : String(Math.round(p.t * 1000)), tsi: p.t, lat: p.lat, lon: p.lon, name: p.name ?? null, note: p.note ?? null,
       moved: !!p.moved, added: !!p.added, icon: p.icon ?? null, description: p.description ?? null,
+      // older runs.csv: none (an added pin was then off the track)
+      on_track: p.on_track ?? !p.added,
       km: near?.distance != null ? round(near.distance / 1000, 2) : null,
       speed: near?.speed != null ? round(near.speed) : null,
     };

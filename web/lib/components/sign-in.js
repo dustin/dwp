@@ -277,10 +277,11 @@ function what(e) {
     case 'join': return 'Join the next part back on';
     case 'pin': {
       const to = e.to ?? {};
-      if (!e.from) return `Add a ${to.icon ?? 'pin'} at ${clock(to.t)}${to.note ? `: ${to.note}` : ''}`;
+      if (!e.from) return `Add a ${to.icon ?? 'pin'}${to.on_track ? ' on the track' : ''} at ${clock(to.t)}${to.note ? `: ${to.note}` : ''}`;
       if (to.deleted === true) return 'Delete a pin';
       if (to.deleted === false) return 'Put a pin back';
       const parts = [];
+      if ('on_track' in to) parts.push(to.on_track ? 'put a pin on the track' : 'take a pin off the track');
       if ('t' in to) parts.push(`move a pin to ${clock(to.t)}`);
       if ('note' in to) parts.push(to.note ? `title "${to.note}"` : 'no title');
       if ('icon' in to) parts.push(`icon ${to.icon || '📍'}`);

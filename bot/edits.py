@@ -382,8 +382,8 @@ def pin_now(dwid, pin):
         if not rows:
             raise Refused("the run has no such pin")
         recorded = rows[0]
-    rows = run_edits.query(f"select epoch(ts) as t, lat, lon, note, coalesce(deleted, false) as deleted, icon, description "
-                           f"from pin_edits where dwid = '{dwid}' and pin = {sql_str(pin)}")
+    rows = run_edits.query(f"select epoch(ts) as t, lat, lon, note, coalesce(deleted, false) as deleted, icon, description, "
+                           f"coalesce(on_track, false) as on_track from pin_edits where dwid = '{dwid}' and pin = {sql_str(pin)}")
     return recorded, (rows[0] if rows else None)
 
 
@@ -397,7 +397,8 @@ def pin_state(recorded, row):
             "lat": row.get("lat") if row.get("lat") is not None else recorded["lat"],
             "lon": row.get("lon") if row.get("lon") is not None else recorded["lon"],
             "note": row.get("note"), "deleted": bool(row.get("deleted")), "icon": row.get("icon"),
-            "description": row.get("description")}
+            "description": row.get("description"),
+            "on_track": recorded is not None or bool(row.get("on_track"))}
 
 
 def pin_same(current, value, keys):
@@ -410,6 +411,9 @@ def pin_same(current, value, keys):
         a, b = current.get(k), value.get(k)
         if k in ("note", "icon", "description"):
             if (a or None) != (b or None):
+                return False
+        elif k == "on_track":
+            if bool(a) != bool(b):
                 return False
         elif k in ("lat", "lon"):
             if (a is None) != (b is None) or a is not None and abs(a - b) > 1e-5:
@@ -424,16 +428,18 @@ def pin_edit(e, dwid, rider, pin):
     UUID. to has any of note (its title: text, null for none), description
     (more text, null for none), icon (one emoji, null
     for 📍), t (epoch seconds:
-    moves it along the track; with lat/lon too for an added pin, which
-    goes anywhere), deleted. An added pin is made by its first edit, with
-    t, lat and lon. from is the pin as the device saw it (null for a pin
+    moves it along the track; with lat/lon too for an added pin off the
+    track, which goes anywhere), on_track (an added pin's: true keeps it
+    on the trackpoint nearest t, as a recorded pin is; false lets it go
+    anywhere), deleted. An added pin is made by its first edit, with t,
+    lat and lon, or t and on_track true. from is the pin as the device saw it (null for a pin
     it's adding); compared over to's keys."""
     pin = pin.lower()  # a device's UUID may come in capitals
     if not PIN_ID.fullmatch(pin):
         raise Refused("a pin is its epoch milliseconds, or an added pin's id")
     to = e.get("to")
-    if not isinstance(to, dict) or not to or not set(to) <= {"note", "description", "icon", "t", "lat", "lon", "deleted"}:
-        raise Refused("a pin edit is {note, description, icon, t, lat, lon, deleted}, any of them")
+    if not isinstance(to, dict) or not to or not set(to) <= {"note", "description", "icon", "t", "lat", "lon", "deleted", "on_track"}:
+        raise Refused("a pin edit is {note, description, icon, t, lat, lon, deleted, on_track}, any of them")
     recorded, row = pin_now(dwid, pin)
     current = pin_state(recorded, row)
     to = dict(to)
@@ -456,14 +462,26 @@ def pin_edit(e, dwid, rider, pin):
     for k in ("t", "lat", "lon"):
         if k in to and (isinstance(to[k], bool) or not isinstance(to[k], (int, float))):
             raise Refused(f"{k} is a number")
+    if "on_track" in to and not isinstance(to["on_track"], bool):
+        raise Refused("on_track is true or false")
+    if recorded is not None and to.get("on_track") is False:
+        raise Refused("a recorded pin stays on the track")
     if recorded is not None and ("lat" in to or "lon" in to):
         raise Refused("a recorded pin moves along the track: t, not lat/lon")
+    # An added pin on the track (as it is, or as this makes it) takes its
+    # place from the track: its lat/lon, if sent, are the device's guess.
+    on_track = to.get("on_track", bool(current and current.get("on_track")))
+    if recorded is None and on_track:
+        to.pop("lat", None)
+        to.pop("lon", None)
+        if current is None and "t" not in to:
+            raise Refused("a new pin on the track needs t")
     if ("lat" in to) != ("lon" in to) or ("lat" in to and "t" not in to):
         raise Refused("an added pin's place is t, lat and lon together")
     if "lat" in to and not (-90 <= to["lat"] <= 90 and -180 <= to["lon"] <= 180):
         raise Refused("that isn't a place")
-    if current is None and "lat" not in to:
-        raise Refused("a new pin needs t, lat and lon")
+    if current is None and "lat" not in to and not on_track:
+        raise Refused("a new pin needs t, lat and lon (or t and on_track)")
     if "t" in to:
         span = raw_span(dwid)
         if not span or not span[0] - 0.5 <= to["t"] <= span[1] + 0.5:
@@ -475,12 +493,13 @@ def pin_edit(e, dwid, rider, pin):
         frm = e.get("from")
         if not (frm is None and current is None) and not (isinstance(frm, dict) and pin_same(current, frm, keys)):
             return {"state": "conflict", "current": current}
-    new = dict(current or {"note": None, "deleted": False, "icon": None, "description": None})
+    new = dict(current or {"note": None, "deleted": False, "icon": None, "description": None, "on_track": False})
     new.update(to)
     lat, lon = new.get("lat"), new.get("lon")
-    if "t" in to and recorded is not None:  # snapped to the trackpoint nearest that time
+    snap = recorded is not None or new["on_track"]
+    if snap and ("t" in to or "on_track" in to):  # snapped to the trackpoint nearest that time
             near = run_edits.query(f"select lat, lon from dws where dwid = '{dwid}' and lat is not null "
-                                   f"and lon is not null order by abs(tsi - {float(to['t'])}) limit 1")
+                                   f"and lon is not null order by abs(tsi - {float(new['t'])}) limit 1")
             if not near:
                 raise Refused("the run has no track")
             lat, lon = near[0]["lat"], near[0]["lon"]
@@ -494,7 +513,8 @@ def pin_edit(e, dwid, rider, pin):
            f"{num(lat) if moved else 'null'}, {num(lon) if moved else 'null'}, "
            f"{sql_str(new['note']) if new.get('note') else 'null'}, {'true' if new.get('deleted') else 'false'}, "
            f"now(), {who}, {sql_str(new['icon']) if new.get('icon') else 'null'}, "
-           f"{sql_str(new['description']) if new.get('description') else 'null'}); ")
+           f"{sql_str(new['description']) if new.get('description') else 'null'}, "
+           f"{'null' if recorded is not None else ('true' if new['on_track'] else 'false')}); ")
     return {"state": "applied"}
 
 

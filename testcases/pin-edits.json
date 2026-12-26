@@ -1,5 +1,5 @@
 {
- "about": "Pins on the phone's run page (#192). pins is run.json's pins. make: the edit each change sends (field, from, to; from null adds a pin): a note is trimmed (blank is none), a recorded pin's t snaps to the nearest track reading's time, an added pin goes where it's put and takes the time of the track reading nearest that place. An icon is one emoji, sent trimmed, 📍 (or blank) as none; icons lists what counts as one (ok: what's sent, refused: not one). shown: the pins with this device's unsettled pin edits (in the order made) on top: a note, a move (t, and lat/lon for an added pin), a delete hides it, an added pin appears; in time order. A recorded pin moved along the track takes the place of the reading nearest its new time, as track gives it ([t, lat, lon]). Each pin's icon is checked when expect gives one. note is the pin's title; description is more text, trimmed, blank is none, at most description_max.",
+ "about": "Pins on the phone's run page (#192). pins is run.json's pins. make: the edit each change sends (field, from, to; from null adds a pin): a note is trimmed (blank is none), a recorded pin's t snaps to the nearest track reading's time, an added pin goes where it's put and takes the time of the track reading nearest that place. An icon is one emoji, sent trimmed, 📍 (or blank) as none; icons lists what counts as one (ok: what's sent, refused: not one). shown: the pins with this device's unsettled pin edits (in the order made) on top: a note, a move (t, and lat/lon for an added pin), a delete hides it, an added pin appears; in time order. A recorded pin moved along the track takes the place of the reading nearest its new time, as track gives it ([t, lat, lon]). Each pin's icon is checked when expect gives one. note is the pin's title; description is more text, trimmed, blank is none, at most description_max. An added pin with on_track true is on the track: at the reading nearest its time (t alone moves it along the track; on_track true puts it on at its time), as a recorded pin is; off it (on_track false or none), t alone sets its time and it stays where it is. on_track false takes it off where it is.",
  "rule": {
   "note_max": 200,
   "default_icon": "📍",
@@ -422,6 +422,140 @@
      "lon": -156.43,
      "note": "Big set",
      "description": null
+    }
+   ]
+  },
+  {
+   "name": "an added pin put on the track: at its time's reading",
+   "edits": [
+    {
+     "field": "pin:0000000a-0000-0000-0000-00000000000b",
+     "to": {
+      "t": 1000,
+      "lat": 20.95,
+      "lon": -156.45
+     }
+    },
+    {
+     "field": "pin:0000000a-0000-0000-0000-00000000000b",
+     "to": {
+      "on_track": true
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "0000000a-0000-0000-0000-00000000000b",
+     "tsi": 1000,
+     "lat": 20.9,
+     "lon": -156.4,
+     "note": null
+    },
+    {
+     "id": "1010000",
+     "tsi": 1010,
+     "lat": 20.91,
+     "lon": -156.41,
+     "note": null
+    },
+    {
+     "id": "1030000",
+     "tsi": 1030,
+     "lat": 20.93,
+     "lon": -156.43,
+     "note": "Big set"
+    }
+   ]
+  },
+  {
+   "name": "an added pin on the track moves along it",
+   "edits": [
+    {
+     "field": "pin:0000000a-0000-0000-0000-00000000000b",
+     "to": {
+      "t": 1000,
+      "lat": 20.9,
+      "lon": -156.4,
+      "on_track": true
+     }
+    },
+    {
+     "field": "pin:0000000a-0000-0000-0000-00000000000b",
+     "to": {
+      "t": 1021
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "1010000",
+     "tsi": 1010,
+     "lat": 20.91,
+     "lon": -156.41,
+     "note": null
+    },
+    {
+     "id": "0000000a-0000-0000-0000-00000000000b",
+     "tsi": 1021,
+     "lat": 20.92,
+     "lon": -156.42,
+     "note": null
+    },
+    {
+     "id": "1030000",
+     "tsi": 1030,
+     "lat": 20.93,
+     "lon": -156.43,
+     "note": "Big set"
+    }
+   ]
+  },
+  {
+   "name": "an added pin off the track: a new time, same place; taken off, it stays",
+   "edits": [
+    {
+     "field": "pin:0000000a-0000-0000-0000-00000000000b",
+     "to": {
+      "t": 1000,
+      "lat": 20.9,
+      "lon": -156.4,
+      "on_track": true
+     }
+    },
+    {
+     "field": "pin:0000000a-0000-0000-0000-00000000000b",
+     "to": {
+      "on_track": false
+     }
+    },
+    {
+     "field": "pin:0000000a-0000-0000-0000-00000000000b",
+     "to": {
+      "t": 1025
+     }
+    }
+   ],
+   "expect": [
+    {
+     "id": "1010000",
+     "tsi": 1010,
+     "lat": 20.91,
+     "lon": -156.41,
+     "note": null
+    },
+    {
+     "id": "0000000a-0000-0000-0000-00000000000b",
+     "tsi": 1025,
+     "lat": 20.9,
+     "lon": -156.4,
+     "note": null
+    },
+    {
+     "id": "1030000",
+     "tsi": 1030,
+     "lat": 20.93,
+     "lon": -156.43,
+     "note": "Big set"
     }
    ]
   }

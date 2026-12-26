@@ -249,13 +249,13 @@ ORDER BY
     HAVING bool_or(kind = 'gap')
   ) rr ON rr.dwid = dr.id
   -- The run's pins as the rider wants them (run_pins_shown, dwp #192):
-  -- JSON [{id, t, lat, lon, name, note, moved, added, icon, description}],
+  -- JSON [{id, t, lat, lon, name, note, moved, added, icon, description, on_track}],
   -- t epoch seconds, note the title,
   -- for the run page's map and its Pins editor.
   LEFT JOIN (
     SELECT dwid, to_json(list({'id': pin, 't': epoch(ts), 'lat': lat, 'lon': lon, 'name': "name",
                                'note': note, 'moved': moved, 'added': added, 'icon': icon,
-                               'description': description} ORDER BY ts))::VARCHAR AS pins
+                               'description': description, 'on_track': on_track} ORDER BY ts))::VARCHAR AS pins
     FROM run_pins_shown
     WHERE dwid IN (SELECT id FROM dwlist WHERE rider = getvariable('rider'))
     GROUP BY dwid

@@ -58,8 +58,10 @@ struct PinsSection: View {
         }
         .fullScreenCover(isPresented: $adding) {
             PinPlacer(title: "Add a pin", track: track, start: nil) { place in
-                queue.add([PinEdits.add(run: run.id, lat: place.latitude, lon: place.longitude, note: nil,
-                                        track: pinTrack(track))])
+                // Put near the track: on it.
+                let pts = pinTrack(track)
+                queue.add([PinEdits.add(run: run.id, lat: place.latitude, lon: place.longitude, note: nil, track: pts,
+                                        onTrack: PinEdits.snap(place.latitude, place.longitude, pts) != nil)])
             }
         }
     }
@@ -83,8 +85,10 @@ struct PinSheet: View {
     /// The icon picked (nil: 📍), and the field for any other emoji.
     @State private var icon: String?
     @State private var otherIcon = ""
-    /// Seconds from the pin's time, for a recorded pin's move along the track.
+    /// Seconds from the pin's time: a move along the track, or (off it) a new time.
     @State private var shift = 0.0
+    /// On the track (always, for a recorded pin).
+    @State private var onTrack = true
     @State private var placing = false
     @State private var placed: CLLocationCoordinate2D?
     /// The little map's camera, kept at the rider's zoom as the pin moves.
@@ -99,8 +103,7 @@ struct PinSheet: View {
         let lo = max(-Self.reach, (points.first?.t ?? pin.t) - pin.t)
         let hi = min(Self.reach, (points.last?.t ?? pin.t) - pin.t)
         let at = points.min { abs($0.t - (pin.t + shift)) < abs($1.t - (pin.t + shift)) }
-        let here = placed ?? at.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
-            ?? CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon)
+        let here = spot(at)
         NavigationStack {
             Form {
                 // Where the pin is now on the track, following the slider.
@@ -145,10 +148,17 @@ struct PinSheet: View {
                 } header: { Text("Icon") }
                 if pin.isAdded {
                     Section {
-                        Button("Move on the map…") { placing = true }
-                        if placed != nil { Text("Moved; saved with Save.").font(.footnote).foregroundStyle(.secondary) }
-                    } header: { Text("Place") } footer: { Text("An added pin can go anywhere.") }
-                } else if lo < hi {
+                        Toggle("On the track", isOn: $onTrack)
+                        if !onTrack {
+                            Button("Move on the map…") { placing = true }
+                            if placed != nil { Text("Moved; saved with Save.").font(.footnote).foregroundStyle(.secondary) }
+                        }
+                    } header: { Text("Place") } footer: {
+                        Text(onTrack ? "On the track it's where you were at its time, and moves along the track."
+                             : "Off the track it can go anywhere, with its time set apart.")
+                    }
+                }
+                if lo < hi {
                     Section {
                         Slider(value: $shift, in: lo...hi, step: 1)
                             // A double tap puts it back where it was.
@@ -164,7 +174,8 @@ struct PinSheet: View {
                                 .allowsHitTesting(false)
                             }
                         HStack {
-                            Text(at.map { RunText.clockSeconds(Date(timeIntervalSince1970: $0.t)) } ?? "")
+                            Text(onTrack ? at.map { RunText.clockSeconds(Date(timeIntervalSince1970: $0.t)) } ?? ""
+                                 : RunText.clockSeconds(Date(timeIntervalSince1970: pin.t + shift)))
                             if shift != 0 {
                                 Button("Reset") { shift = 0 }.font(.footnote.bold()).buttonStyle(.borderless)
                             }
@@ -172,7 +183,9 @@ struct PinSheet: View {
                             Text(at.map { String(format: "%.1f km · ", $0.distance / 1000) + RunText.speed($0.speed) } ?? "")
                         }
                         .font(.footnote.monospacedDigit()).foregroundStyle(.secondary)
-                    } header: { Text("Move along the track") } footer: { Text("Up to 2 minutes either way. The orange mark is where it was; double-tap the slider or Reset to put it back.") }
+                    } header: { Text(onTrack ? "Move along the track" : "Time") } footer: {
+                        Text("Up to 2 minutes either way. The orange mark is where it was; double-tap the slider or Reset to put it back.")
+                    }
                 }
                 Section {
                     Button("Delete pin", role: .destructive) {
@@ -191,6 +204,7 @@ struct PinSheet: View {
         .onAppear {
             note = pin.note ?? ""
             details = pin.description ?? ""
+            onTrack = pin.isOnTrack
             icon = pin.icon
             if let i = pin.icon, !PinEdits.iconChoices.contains(i) { otherIcon = i }
             camera = .camera(MapCamera(centerCoordinate: CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon),
@@ -198,19 +212,25 @@ struct PinSheet: View {
         }
         .onChange(of: shift) { _, _ in follow() }
         .onChange(of: placed?.latitude) { _, _ in follow() }
+        .onChange(of: onTrack) { _, _ in follow() }
         .fullScreenCover(isPresented: $placing) {
             PinPlacer(title: "Move the pin", track: track,
                       start: placed ?? CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon)) { placed = $0 }
         }
     }
 
+    /// Where the pin is now: on the track, the reading at; off it, where
+    /// it was put.
+    private func spot(_ at: TrackPoint?) -> CLLocationCoordinate2D {
+        if onTrack, let at { return CLLocationCoordinate2D(latitude: at.lat, longitude: at.lon) }
+        return placed ?? CLLocationCoordinate2D(latitude: pin.lat, longitude: pin.lon)
+    }
+
     /// Keep the pin in the middle of the little map, at the zoom the rider left it.
     private func follow() {
         let points = track.filter { !$0.synthetic }
-        let c = placed ?? points.min { abs($0.t - (pin.t + shift)) < abs($1.t - (pin.t + shift)) }
-            .map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }
-        guard let c else { return }
-        camera = .camera(MapCamera(centerCoordinate: c, distance: distance))
+        let at = points.min { abs($0.t - (pin.t + shift)) < abs($1.t - (pin.t + shift)) }
+        camera = .camera(MapCamera(centerCoordinate: spot(at), distance: distance))
     }
 
     private func save(_ at: TrackPoint?) {
@@ -225,10 +245,15 @@ struct PinSheet: View {
             edits.append(PinEdits.icon(run: run.id, pin: pin, to: icon))
         }
         let points = pinTrack(track)
-        if let p = placed {
-            edits.append(PinEdits.place(run: run.id, pin: pin, lat: p.latitude, lon: p.longitude, track: points))
-        } else if !pin.isAdded, let at, abs(at.t - pin.t) >= 0.5 {
-            edits.append(PinEdits.move(run: run.id, pin: pin, to: at.t, track: points))
+        if pin.isAdded, onTrack != pin.isOnTrack {
+            edits.append(PinEdits.onTrack(run: run.id, pin: pin, onTrack))
+        }
+        if onTrack {
+            if let at, abs(at.t - pin.t) >= 0.5 { edits.append(PinEdits.move(run: run.id, pin: pin, to: at.t, track: points)) }
+        } else if let p = placed {
+            edits.append(PinEdits.place(run: run.id, pin: pin, lat: p.latitude, lon: p.longitude, t: pin.t + shift))
+        } else if abs(shift) >= 0.5 {
+            edits.append(PinEdits.time(run: run.id, pin: pin, to: pin.t + shift))
         }
         EditQueue.shared.add(edits)
         dismiss()
