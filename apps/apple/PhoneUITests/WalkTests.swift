@@ -192,7 +192,7 @@ final class WalkTests: XCTestCase {
                 seen.append(id)
             }
             if seen.count == before { break }
-            app.swipeUp()
+            scroll(up: true)
             swipes += 1
         }
         toTop(swipes)
@@ -204,19 +204,32 @@ final class WalkTests: XCTestCase {
         let e = app.descendants(matching: .any)[id].firstMatch
         if e.exists && e.isHittable { return true }
         for _ in 0...Self.maxSwipes {
-            app.swipeUp()
+            scroll(up: true)
             if e.exists && e.isHittable { return true }
         }
         toTop(Self.maxSwipes + 1)
         for _ in 0...Self.maxSwipes {
             if e.exists && e.isHittable { return true }
-            app.swipeUp()
+            scroll(up: true)
         }
         return false
     }
 
     private func toTop(_ swipes: Int) {
-        for _ in 0..<swipes { app.swipeDown() }
+        for _ in 0..<swipes { scroll(up: false) }
+    }
+
+    /// Drag in the lower part of the screen: app.swipeUp() swipes the
+    /// middle, which on Conditions is today's pick, which doesn't scroll, so
+    /// the spot page's links below never came into view.
+    private func scroll(up: Bool) {
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
+        if up {
+            low.press(forDuration: 0.05, thenDragTo: high)
+        } else {
+            high.press(forDuration: 0.05, thenDragTo: low)
+        }
     }
 
     private func back() {
