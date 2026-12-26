@@ -487,7 +487,7 @@ class SharedCasesTest {
         assertEquals(doc["rule"]!!.jsonObject["note_max"]!!.jsonPrimitive.int, PinEdits.NOTE_MAX)
         val json = Json { ignoreUnknownKeys = true }
         val track = doc["track"]!!.jsonArray.map { p -> p.jsonArray.map { it.jsonPrimitive.double }.let { PinPoint(it[0], it[1], it[2]) } }
-        val pins = doc["pins"]!!.jsonArray.map { json.decodeFromJsonElement(Pin.serializer(), it) }
+        val pins = doc["pins"]!!.jsonArray.map { json.decodeFromJsonElement(RunPin.serializer(), it) }
         val run = "00000000-0000-0000-0000-000000000001"
         for (c in doc["make"]!!.jsonArray.map { it.jsonObject }) {
             val name = c["name"]!!.jsonPrimitive.content

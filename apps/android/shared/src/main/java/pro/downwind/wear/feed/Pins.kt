@@ -28,7 +28,7 @@ import kotlin.math.cos
  * reading's, null outside the kept track.
  */
 @Serializable
-data class Pin(
+data class RunPin(
     val id: String,
     @SerialName("tsi") val t: Double,
     val lat: Double,
@@ -57,22 +57,22 @@ object PinEdits {
         Edit(EditSubject.RUN, run, "pin:$id", JsonObject(from), JsonObject(to))
 
     /** The pin's note. */
-    fun note(run: String, pin: Pin, to: String?) =
+    fun note(run: String, pin: RunPin, to: String?) =
         edit(run, pin.id, mapOf("note" to editName(pin.note)), mapOf("note" to editName(clean(to))))
 
     /** A recorded pin moved along the track: to the time of the reading nearest t. */
-    fun move(run: String, pin: Pin, t: Double, track: List<PinPoint>): Edit {
+    fun move(run: String, pin: RunPin, t: Double, track: List<PinPoint>): Edit {
         val at = track.minByOrNull { abs(it.t - t) }?.t ?: t
         return edit(run, pin.id, mapOf("t" to num(pin.t)), mapOf("t" to num(at)))
     }
 
     /** An added pin moved anywhere: its time is the reading nearest the place. */
-    fun place(run: String, pin: Pin, lat: Double, lon: Double, track: List<PinPoint>) =
+    fun place(run: String, pin: RunPin, lat: Double, lon: Double, track: List<PinPoint>) =
         edit(run, pin.id, mapOf("t" to num(pin.t), "lat" to num(pin.lat), "lon" to num(pin.lon)),
             mapOf("t" to num(nearest(lat, lon, track) ?: pin.t), "lat" to num(lat), "lon" to num(lon)))
 
     /** Deleted, or put back. */
-    fun delete(run: String, pin: Pin, deleted: Boolean) =
+    fun delete(run: String, pin: RunPin, deleted: Boolean) =
         edit(run, pin.id, mapOf("deleted" to JsonPrimitive(!deleted)), mapOf("deleted" to JsonPrimitive(deleted)))
 
     /** A pin added where the rider put it, with a new id; its time is the reading nearest the place. */
@@ -94,7 +94,7 @@ object PinEdits {
     }
 
     /** The run's pins with this device's unsettled pin edits on top, in the order they were made: what the run page shows. */
-    fun shown(pins: List<Pin>, run: String, log: EditLog, track: List<PinPoint>): List<Pin> {
+    fun shown(pins: List<RunPin>, run: String, log: EditLog, track: List<PinPoint>): List<RunPin> {
         val queued = log.sent.filter { it.state == "queued" && it.edit.run == run }.reversed().map { it.edit.field to it.edit.to }
         val waiting = log.outbox.filter { it.run == run }.map { it.field to it.to }
         return apply(pins, queued + waiting, track)
@@ -105,8 +105,8 @@ object PinEdits {
     private val JsonElement?.s: String? get() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 
     /** pins with edits (field, to) applied in order. */
-    fun apply(pins: List<Pin>, edits: List<Pair<String, JsonElement>>, track: List<PinPoint>): List<Pin> {
-        val byId = LinkedHashMap<String, Pin>()
+    fun apply(pins: List<RunPin>, edits: List<Pair<String, JsonElement>>, track: List<PinPoint>): List<RunPin> {
+        val byId = LinkedHashMap<String, RunPin>()
         pins.forEach { byId[it.id] = it }
         val gone = mutableSetOf<String>()
         for ((field, value) in edits) {
@@ -117,7 +117,7 @@ object PinEdits {
                 val t = to["t"].n ?: return@run null
                 val lat = to["lat"].n ?: return@run null
                 val lon = to["lon"].n ?: return@run null
-                Pin(id, t, lat, lon, added = true)
+                RunPin(id, t, lat, lon, added = true)
             } ?: continue
             if ("note" in to) pin = pin.copy(note = to["note"].s)
             to["t"].n?.let { t ->

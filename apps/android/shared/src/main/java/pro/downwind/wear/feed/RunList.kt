@@ -259,7 +259,7 @@ data class RunDetail(
     /** Readings left out of the top speed as GPS glitches (dwp #112, #130): [epoch seconds, km/h] each. */
     val dropped: List<List<Double>> = emptyList(),
     /** The run's pins as the rider wants them shown (dwp #192, Pins.kt). */
-    val pins: List<Pin> = emptyList(),
+    val pins: List<RunPin> = emptyList(),
 ) {
     /**
      * What a trim left off the run's ends (not in its track), and whether it

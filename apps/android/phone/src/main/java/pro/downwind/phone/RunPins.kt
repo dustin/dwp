@@ -40,7 +40,7 @@ import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
-import pro.downwind.wear.feed.Pin
+import pro.downwind.wear.feed.RunPin
 import pro.downwind.wear.feed.PinEdits
 import pro.downwind.wear.feed.PinPoint
 import pro.downwind.wear.feed.RunSummary
@@ -58,14 +58,14 @@ import kotlin.math.roundToInt
 private fun pinTrack(track: List<TrackPoint>) = track.filter { !it.synthetic }.map { PinPoint(it.t, it.lat, it.lon) }
 
 /** "10:51:03 · 6.8 km", or the time alone when the km isn't known. */
-private fun pinWhen(p: Pin) = RunText.clockSeconds(p.t) + (p.km?.let { String.format(Locale.US, " · %.1f km", it) } ?: "")
+private fun pinWhen(p: RunPin) = RunText.clockSeconds(p.t) + (p.km?.let { String.format(Locale.US, " · %.1f km", it) } ?: "")
 
 @Composable
-fun PinsSection(run: RunSummary, pins: List<Pin>, track: List<TrackPoint>) {
+fun PinsSection(run: RunSummary, pins: List<RunPin>, track: List<TrackPoint>) {
     val log by EditQueue.log.collectAsState()
     val points = remember(track) { pinTrack(track) }
     val shown = PinEdits.shown(pins, run.id, log, points)
-    var open by remember(run.id) { mutableStateOf<Pin?>(null) }
+    var open by remember(run.id) { mutableStateOf<RunPin?>(null) }
     var adding by remember(run.id) { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { SectionHeading("Pins") }
@@ -96,7 +96,7 @@ private const val REACH = 120.0
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun PinSheet(run: RunSummary, pin: Pin, track: List<TrackPoint>, close: () -> Unit) {
+private fun PinSheet(run: RunSummary, pin: RunPin, track: List<TrackPoint>, close: () -> Unit) {
     val recorded = remember(track) { track.filter { !it.synthetic } }
     var note by remember(pin.id) { mutableStateOf(pin.note ?: "") }
     var shift by remember(pin.id) { mutableStateOf(0f) }
