@@ -264,6 +264,21 @@ spec = do
     -- nothing left to forget: the next sweep finds nothing
     write db (`forgetStaleTests` addUTCTime (16 * 86400) now) `shouldReturn` []
 
+  it "keeps what a forgotten test device linked: a simulator's browser stays signed in" do
+    db <- newDb
+    -- a simulator linked to a real rider links a real browser by its code
+    _ <- claimAs db other "dustin"
+    _ <- admin db (hex other) Link (Just "dustin")
+    write db \c -> noteCall c other "/app/state" "DownwindPro-phone/1.0.57 (iOS 26.1; arm64)" now
+    _ <- send db other [] [("devices", toJSON [hex watch])]
+    write db \c -> noteCall c watch "/app/events" "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15" (addUTCTime (20 * 86400) now)
+    accountOf db watch `shouldReturn` linked "dustin"
+    gone <- write db (`forgetStaleTests` addUTCTime (15 * 86400) now)
+    map (\p -> p.device) gone `shouldBe` [other]
+    accountOf db other `shouldReturn` Nothing
+    accountOf db watch `shouldReturn` linked "dustin"
+    reading db (`riderOf` watch) `shouldReturn` Just (Rider "dustin")
+
   it "links a watch at once when the phone already is" do
     db <- newDb
     _ <- send db phone [] [("claim", "dustin")]

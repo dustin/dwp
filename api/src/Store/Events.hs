@@ -299,18 +299,29 @@ change c prefix action rider note now
 -- their own. @at@ is the time, HST ISO.
 forgetDevice :: Conn -> Device -> Text -> IO ()
 forgetDevice c who at = do
-  execute c "DELETE FROM devices WHERE device = ?" [toField who]
+  dropDevice c who
   execute c "UPDATE devices SET vouched_by = NULL, rider = NULL, changed = ? WHERE vouched_by = ?" [toField at, toField who]
+
+-- | The device's own rows go (its events stay in the log); what it vouched
+-- for is left as it is.
+dropDevice :: Conn -> Device -> IO ()
+dropDevice c who = do
+  execute c "DELETE FROM devices WHERE device = ?" [toField who]
   execute c "DELETE FROM push_devices WHERE device = ?" [toField who]
   execute c "DELETE FROM push_asks WHERE device = ?" [toField who]
 
 -- | Forget every test device unused for 'testKeep' ('staleTest'): each as
 -- it is now. One that comes back asks for a name again, and a test
--- rider's is accepted by itself.
+-- rider's is accepted by itself. What one linked (a browser by its code, a
+-- watch) keeps its rider: a simulator may have linked a rider's real
+-- browser, and that browser must not be signed out by the sweep. Those
+-- that are test devices themselves go in their own sweep.
 forgetStaleTests :: Conn -> UTCTime -> IO [DeviceRow]
 forgetStaleTests c now = do
   gone <- filter (staleTest (hstIso (addUTCTime (negate testKeep) now))) <$> devices c Nothing
-  for_ gone \p -> forgetDevice c p.device (hstIso now)
+  for_ gone \p -> do
+    dropDevice c p.device
+    execute c "UPDATE devices SET vouched_by = NULL WHERE vouched_by = ?" [toField p.device]
   pure (map forgotten gone)
 
 -- * Reads
