@@ -512,11 +512,35 @@ const pinsSaved = pins => { savedPins.value = pins; };
 </div>
 
 ```js
-// Waves ridden (dwp #215), one line each so it wraps on a phone.
+// Waves ridden (dwp #215), one line each so it wraps on a phone. Each
+// links to itself (#wave-2): the run's map zooms to it and draws it.
+function showWave(i, scroll = true) {
+  const w = waves[i];
+  const map = document.querySelector(".run-map-slot [data-run-map]")?.glMap;
+  if (!w || !map) return;
+  const coords = runCsv.slice(w.start, w.end + 1).filter(d => d.lat != null).map(d => [d.lon, d.lat]);
+  if (!coords.length) return;
+  const draw = () => {
+    const data = {type: "Feature", geometry: {type: "LineString", coordinates: coords}};
+    if (map.getSource("dwp-wave")) map.getSource("dwp-wave").setData(data);
+    else {
+      map.addSource("dwp-wave", {type: "geojson", data});
+      map.addLayer({id: "dwp-wave", type: "line", source: "dwp-wave",
+        paint: {"line-color": "#ff00c8", "line-width": 6, "line-opacity": 0.85}});
+    }
+    const lons = coords.map(c => c[0]), lats = coords.map(c => c[1]);
+    map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]],
+      {padding: 80, maxZoom: 17});
+  };
+  if (map.isStyleLoaded()) draw(); else map.once("idle", draw);
+  if (scroll) document.querySelector(".run-map-card")?.scrollIntoView({behavior: "smooth", block: "start"});
+}
+const waveAt = /^#wave-(\d+)$/.exec(location.hash);
+if (waveAt) setTimeout(() => showWave(+waveAt[1] - 1), 500);
 if (waves.length) display(html`<h2 id="waves">Waves</h2>
-<p class="muted">Rides at least twice the pace you were paddling around them and 10 km/h or faster.</p>
-<ol style="padding-left: 1.6em; max-width: 40em">${waves.map(w => html`<li style="margin: 0.25em 0">
-  <b>${fmt.time(new Date(w.t * 1000))}</b> · ${fmt.seconds(w.sec)} · ${fmt.distanceM(w.meters)} ·
+<p class="muted">Rides at least twice the pace you were paddling around them and 10 km/h or faster. Tap one to see it on the map.</p>
+<ol style="padding-left: 1.6em; max-width: 40em">${waves.map((w, i) => html`<li style="margin: 0.25em 0">
+  <a href="#wave-${i + 1}" onclick=${e => { e.preventDefault(); history.replaceState(null, "", `#wave-${i + 1}`); showWave(i); }}><b>${fmt.time(new Date(w.t * 1000))}</b></a> · ${fmt.seconds(w.sec)} · ${fmt.distanceM(w.meters)} ·
   up to <b>${fmt.speed(w.top)}</b> <span class="muted">(${w.times.toFixed(1)}× your ${fmt.speed(w.pace)} paddling)</span>
 </li>`)}</ol>`);
 ```
