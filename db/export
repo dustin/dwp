@@ -352,7 +352,11 @@ def wpt(pin):
     """A pin as shown (run_pins_shown, dwp #192) as a GPX waypoint of type
     pin, as the watch writes them, with the rider's note as its desc and
     its icon (an emoji) as its sym."""
-    name = pin.get("name") or ("Added pin" if pin.get("added") else "Pin")
+    # Map apps label a waypoint with its name and draw their own marker
+    # (sym ignored): the icon and note when the rider gave them, as the run
+    # page's GPX link does (web/lib/components/gpx.js pinTitle).
+    name = " ".join(x for x in (pin.get("icon"), pin.get("note") or pin.get("name")
+                                or ("Added pin" if pin.get("added") else "Pin")) if x)
     desc = f"<desc>{escape(pin['note'])}</desc>" if pin.get("note") else ""
     sym = f"<sym>{escape(pin['icon'])}</sym>" if pin.get("icon") else ""
     return (f"  <wpt lat={quoteattr(str(pin['lat']))} lon={quoteattr(str(pin['lon']))}>"

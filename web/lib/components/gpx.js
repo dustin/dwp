@@ -6,10 +6,15 @@
 const esc = s => String(s).replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]);
 const iso = t => new Date(t * 1000).toISOString().replace('.000Z', 'Z');
 
+// A waypoint's name: what map apps (Google My Maps, Gaia, ...) label it with,
+// as they draw their own marker and ignore sym: its icon and note when the
+// rider gave them ("🐋 Whale"), else the watch's name or "Pin".
+export const pinTitle = p => [p.icon, p.note || p.name || (p.added ? 'Added pin' : 'Pin')].filter(Boolean).join(' ');
+
 export function runGpx(meta, points, pins = []) {
   const title = `${meta.start_beach ?? 'Unknown'} → ${meta.end_beach ?? 'Unknown'}`;
   const wpts = pins.filter(p => !p.deleted && Number.isFinite(p.lat) && Number.isFinite(p.lon)).map(p =>
-    `  <wpt lat="${p.lat}" lon="${p.lon}"><time>${iso(p.t)}</time><name>${esc(p.name || (p.added ? 'Added pin' : 'Pin'))}</name>` +
+    `  <wpt lat="${p.lat}" lon="${p.lon}"><time>${iso(p.t)}</time><name>${esc(pinTitle(p))}</name>` +
     `${p.note ? `<desc>${esc(p.note)}</desc>` : ''}${p.icon ? `<sym>${esc(p.icon)}</sym>` : ''}<type>pin</type></wpt>\n`).join('');
   const trkpts = points.filter(d => d.lat != null && d.lon != null && d.tsi != null).map(d =>
     `    <trkpt lat="${d.lat}" lon="${d.lon}"><time>${iso(d.tsi)}</time>` +

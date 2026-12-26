@@ -58,8 +58,8 @@ class ExportTest(unittest.TestCase):
         with tempfile.NamedTemporaryFile("w", suffix=".gpx", delete=False) as f:
             f.write(doc)
         try:
-            self.assertEqual(recorder.pins(f.name), [("2025-11-03T00:01:00Z", 20.91, -156.31, "Marked 14:01:00"),
-                                                     ("2025-11-03T00:01:30.500Z", 20.92, -156.32, "Added pin")])
+            self.assertEqual(recorder.pins(f.name), [("2025-11-03T00:01:00Z", 20.91, -156.31, "Big <set>"),
+                                                     ("2025-11-03T00:01:30.500Z", 20.92, -156.32, "🐢 Added pin")])
         finally:
             os.unlink(f.name)
 
