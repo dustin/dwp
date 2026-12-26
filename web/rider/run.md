@@ -62,6 +62,12 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
     ${fmt.date(runMeta.ts)} at ${fmt.time(runMeta.ts)}
     ${runMeta.foil ? `on the ${runMeta.foil}${runMeta.tail ? ` with the ${runMeta.tail}${/tail|stab/i.test(runMeta.tail) ? "" : " tail"}` : ""}` : runMeta.board ? `on the ${runMeta.board}` : ""}
     · ${html`<a href="track.html?id=${runMeta.id}">Open map</a>`}
+    ${runMeta.has_track ? html`· <a href="#" title="This run's track and pins as a GPX file" onclick=${e => {
+      e.preventDefault();
+      let pins = [];
+      try { pins = runMeta.pins ? JSON.parse(runMeta.pins) : []; } catch {}
+      downloadGpx(runMeta, runCsv, savedPins ?? pins);
+    }}>GPX</a>` : ""}
     · ${editMenu}
     ${rodeWith ? html`· <a href="together.html?id=${runMeta.id}">Compare with ${rodeWith.map(t => nameOf(t.other_rider)).join(", ")}</a>` : ""}
 </div>
@@ -77,6 +83,7 @@ const editBox = display(html`<div></div>`);
 ```js
 import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, editPins, editHistory, sendAgain, flush} from "./components/sign-in.js";
 import {trimPanel, topSpeedPanel, splitPanel, pinsPanel} from "./components/run-edit.js";
+import {downloadGpx} from "./components/gpx.js";
 {
   const key = await deviceKey();
   const kinds = (await fetchActivities()).find(a => a.slug === runMeta.activity)?.kinds ?? [];
@@ -174,11 +181,13 @@ import {trimPanel, topSpeedPanel, splitPanel, pinsPanel} from "./components/run-
       }})},
     pins: {title: "Pins", make: async () => pinsPanel({
       meta: runMeta, recorded: runCsv, trim: (await runJson)?.trim, pending: pendingEdits(runMeta.id).pins,
+      host: document.querySelector(".run-map-slot [data-run-map]")?.glMap,
       on: {
         save: (edits, pins) => {
           note = saved;
           open = null;
           editPins(runMeta.id, edits, pins, refused).then(draw);
+          pinsSaved(pins);
           draw();
         },
         cancel: close,
@@ -231,6 +240,7 @@ import {trimPanel, topSpeedPanel, splitPanel, pinsPanel} from "./components/run-
     const n = ++drawn;
     shown?.dispose?.();
     shown = null;
+    pinSlot.replaceChildren();
     if (!mine || !open) {
       editBox.replaceChildren(note || (mine && Object.keys(pending).length)
         ? html`<p class="muted" style="font-size: 0.85rem">${note || "A change is on its way; the run shows it once it's published."}</p>` : "");
@@ -239,6 +249,14 @@ import {trimPanel, topSpeedPanel, splitPanel, pinsPanel} from "./components/run-
     const panel = await panels[open].make();
     if (n !== drawn) return panel.dispose?.(); // drawn again meanwhile
     shown = panel;
+    if (open === "pins") {
+      // Under the run's map, which it works on, scrolled to.
+      editBox.replaceChildren();
+      pinSlot.replaceChildren(html`<div class="card dwp-edit-card"><h3>Pins</h3>${panel}
+        ${note ? html`<p class="muted" style="font-size: 0.85rem">${note}</p>` : ""}</div>`);
+      document.querySelector(".run-map-card")?.scrollIntoView({behavior: "smooth", block: "start"});
+      return;
+    }
     editBox.replaceChildren(html`<div class="card dwp-edit-card">
       <h3>${panels[open].title}</h3>${panel}
       ${open === "gear" ? html`<div class="dwp-edit-buttons"><button class="dwp-edit-quiet" onclick=${close}>Close</button></div>` : ""}
@@ -299,7 +317,9 @@ const onCourse = (() => {
   return c && c.runs.length > 1 ? {course: c, ...standing(c, runMeta)} : null;
 })();
 
-const callouts = findCallouts(runMeta, runCsv, [fastestSegment], {foiling: show.foilDownwind});
+// Pins just saved show on the map at once, before they're published (dwp #192).
+const callouts = findCallouts(savedPins ? {...runMeta, pins: JSON.stringify(savedPins.filter(p => !p.deleted))} : runMeta,
+  runCsv, [fastestSegment], {foiling: show.foilDownwind});
 
 const swellPartitionsByTimestamp = new Map(
   swell.map(({ts, values}) => [ts.getTime(), values])
@@ -356,6 +376,18 @@ function formatIndividualSwells(ts) {
   fastestSegments: [fastestSegment],
   courseLines,
 }))}</div></div>
+
+```js
+// The Pins editor (dwp #192) opens here, under the map it puts the pins on.
+const pinSlot = display(html`<div></div>`);
+```
+
+```js
+// The pins as last saved on this browser and not yet published (or null):
+// the map's callouts and the GPX link use them.
+const savedPins = Mutable(pendingEdits(runMeta.id).pins ?? null);
+const pinsSaved = pins => { savedPins.value = pins; };
+```
 
 <style>
 .dwp-edit { display: inline-block; position: relative; }

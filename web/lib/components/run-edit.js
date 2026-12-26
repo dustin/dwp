@@ -507,7 +507,10 @@ function pinMarker(selected) {
 // goes anywhere, its time that of the nearest point.
 // on.save(edits, pins): [{field, from, to}] for the pins changed, and every
 // pin as the panel has it now; on.cancel().
-export function pinsPanel({ meta, recorded, trim, pending, on }) {
+// host: the run page's own map (map.js renderRun's, with the track on it),
+// to put the pins on instead of a map of the panel's own; its other
+// annotations are hidden while the panel is open.
+export function pinsPanel({ meta, recorded, trim, pending, host, on }) {
   const { all } = wholeRecording(recorded, trim);
   if (all.length < 2) return html`<p class="muted">This run has no track for pins.</p>`;
   let published = [];
@@ -530,7 +533,7 @@ export function pinsPanel({ meta, recorded, trim, pending, on }) {
   const at = t => nearestTime(all, t);
   const sorted = () => [...pins.values()].sort((a, b) => a.t - b.t);
 
-  const mapEl = html`<div style="height: 340px; border-radius: 6px; overflow: hidden"></div>`;
+  const mapEl = host ? html`<span></span>` : html`<div style="height: 340px; border-radius: 6px; overflow: hidden"></div>`;
   const H = 70;
   const strip = d3.create('svg').attr('height', H).style('display', 'block').style('width', '100%')
     .style('margin-top', '6px').style('touch-action', 'none');
@@ -598,10 +601,11 @@ export function pinsPanel({ meta, recorded, trim, pending, on }) {
   function buttons() {
     save.disabled = !edits().length;
     addButton.textContent = adding ? 'Click the map…' : 'Add pin';
-    hint.textContent = adding ? 'Click where the pin goes; it can be anywhere.'
-      : 'Drag a 📍 to move it: a recorded pin along the track (or its mark on the speed strip), an added pin anywhere.';
+    hint.textContent = adding ? `Click where the pin goes on the map${host ? ' above' : ''}; it can be anywhere.`
+      : `Drag a 📍${host ? ' on the map above' : ''} to move it: a recorded pin along the track (or its mark on the speed strip), an added pin anywhere.`;
   }
-  addButton.onclick = () => { adding = !adding; mapEl.style.cursor = adding ? 'crosshair' : ''; buttons(); };
+  const cursorEl = () => (host ? host.getCanvas() : mapEl);
+  addButton.onclick = () => { adding = !adding; cursorEl().style.cursor = adding ? 'crosshair' : ''; buttons(); };
 
   // --- The speed strip ------------------------------------------------------
   let x = d3.scaleLinear().domain([all[0].tsi, all.at(-1).tsi]);
@@ -666,7 +670,31 @@ export function pinsPanel({ meta, recorded, trim, pending, on }) {
       m.getElement().style.filter = p.id === selected ? 'drop-shadow(0 0 4px #ff0) drop-shadow(0 0 2px #ff0)' : 'drop-shadow(0 1px 2px #0008)';
     }
   }
+  const onMapClick = e => {
+    if (!adding) return;
+    const i = nearestPoint(e.lngLat);
+    const p = { id: crypto.randomUUID(), t: all[i].tsi, lat: e.lngLat.lat, lon: e.lngLat.lng, note: '', added: true, deleted: false };
+    pins.set(p.id, p);
+    adding = false;
+    cursorEl().style.cursor = '';
+    select(p.id);
+    table.querySelector(`tr:nth-child(${sorted().indexOf(p) + 2}) input`)?.focus();
+  };
+  // On the page's map: its other annotations (the published 📍 among them)
+  // hidden while the panel is open, as its 💬 button hides them.
+  const hostRoot = host?.dwpRoot;
+  const hadHidden = hostRoot?.classList.contains('dwp-hide-annotations');
+  function useHost() {
+    map = host;
+    hostRoot?.classList.add('dwp-hide-annotations');
+    map.on('click', onMapClick);
+    drawMarkers();
+    const shown = sorted().filter(p => !p.deleted);
+    if (shown.length) map.fitBounds(pointBounds(shown.length > 1 ? shown : all), { padding: 40, maxZoom: 16 });
+  }
+
   function startMap() {
+    if (host) return useHost();
     setAccessToken();
     map = new mapboxgl.Map({
       container: mapEl,
@@ -686,16 +714,7 @@ export function pinsPanel({ meta, recorded, trim, pending, on }) {
       map.addLayer({ id: 'pins-casing', type: 'line', source: 'pins-track', layout, paint: { 'line-color': '#000', 'line-opacity': 0.35, 'line-width': 7 } });
       map.addLayer({ id: 'pins-line', type: 'line', source: 'pins-track', layout, paint: { 'line-color': KEPT_COLOR, 'line-width': 4 } });
     });
-    map.on('click', e => {
-      if (!adding) return;
-      const i = nearestPoint(e.lngLat);
-      const p = { id: crypto.randomUUID(), t: all[i].tsi, lat: e.lngLat.lat, lon: e.lngLat.lng, note: '', added: true, deleted: false };
-      pins.set(p.id, p);
-      adding = false;
-      mapEl.style.cursor = '';
-      select(p.id);
-      table.querySelector(`tr:nth-child(${sorted().indexOf(p) + 2}) input`)?.focus();
-    });
+    map.on('click', onMapClick);
     drawMarkers();
   }
 
@@ -732,7 +751,12 @@ export function pinsPanel({ meta, recorded, trim, pending, on }) {
   resize.observe(strip.node());
   el.dispose = () => {
     resize.disconnect();
-    map?.remove();
+    if (!host) return map?.remove();
+    // The page's map stays: take the panel's pins and click off it.
+    for (const m of markers.values()) m.remove();
+    host.off('click', onMapClick);
+    host.getCanvas().style.cursor = '';
+    if (!hadHidden) hostRoot?.classList.remove('dwp-hide-annotations');
   };
   return el;
 }

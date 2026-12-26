@@ -98,6 +98,7 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
 
   const root = d3
     .create('div')
+    .attr('data-run-map', '')
     .attr('class', 'run-map')
     .style('position', 'relative')
     .style('width', '100%')
@@ -476,6 +477,10 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
     map.addControl(new mapboxgl.AttributionControl({ compact: true }), 'bottom-right');
     map.addControl(new mapboxgl.NavigationControl({ showCompass: false }), 'top-right');
     map.addControl(new AnnotationsControl(root.node()), 'top-right');
+    // For the run page's Pins editor (run-edit.js pinsPanel), which works
+    // on this map rather than one of its own.
+    root.node().glMap = map;
+    map.dwpRoot = root.node(); // where the 💬 button's dwp-hide-annotations goes
 
     let frame = null;
     draw = () => {
