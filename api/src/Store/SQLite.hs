@@ -84,7 +84,7 @@ runStoreSQLite db = interpret \_ -> liftIO . \case
   ReimportUpload uid -> transaction db \c -> Uploads.reimportDone c uid
   DropOldGpx now -> writing db \c -> Uploads.dropOldGpx c now
   ApplyCommand cmd now -> transaction db \c -> Commands.applyCommand c cmd now
-  OpenRequest kind body now -> transaction db \c -> Requests.openRequest c kind body now
+  OpenRequest kind body now -> writing db \c -> Requests.openRequest c kind body now
   Resync -> reading db Commands.resync
   LinkedRiders -> reading db Events.linkedRiders
   PublicDay d -> reading db \c -> Events.publicDay c d
