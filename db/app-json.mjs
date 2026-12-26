@@ -27,7 +27,7 @@
 //                speed_avg, speed_max, pace_avg, best_km, hr_min, hr_avg,
 //                hr_max, land_min, land_avg, land_max}],
 //    fastest_km: {from_tsi, to_tsi, kmh, duration, distance} | null,
-//    callouts: [{tsi, lat, lon, icon, text}],
+//    callouts: [{tsi, lat, lon, icon, text, detail?}],  detail: a pin's description
 //    trim: {auto, start_tsi, end_tsi,
 //           head: {seconds, distance, points: [[tsi, lat, lon]]},
 //           tail: {...}} | null,
@@ -204,7 +204,7 @@ function runJson(meta, rows, maxHr) {
     // so the apps can put it on the scrub too.
     callouts: findCallouts(meta, recorded, [fastest], { foiling: show.foilDownwind }).map(c => {
       const at = recorded.find(d => d.lat === c.lat && d.lon === c.lon);
-      return { tsi: at?.tsi ?? null, lat: c.lat, lon: c.lon, icon: c.icon, text: c.text };
+      return { tsi: at?.tsi ?? null, lat: c.lat, lon: c.lon, icon: c.icon, text: c.text, ...(c.detail ? { detail: c.detail } : {}) };
     }),
     trim: trimJson(String(meta.id), recorded),
     dropped: dropped[String(meta.id)] ?? [],

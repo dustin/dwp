@@ -425,9 +425,11 @@ public struct RunDetail: Codable, Sendable, Equatable {
         public var lon: Double
         public var icon: String
         public var text: String
+        /// More under the text (a pin's description).
+        public var detail: String?
 
         enum CodingKeys: String, CodingKey {
-            case lat, lon, icon, text
+            case lat, lon, icon, text, detail
             case t = "tsi"
         }
     }

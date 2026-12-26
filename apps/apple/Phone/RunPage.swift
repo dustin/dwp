@@ -862,7 +862,15 @@ private struct CalloutBadge: View {
         .buttonStyle(.plain)
         .accessibilityLabel(callout.text)
         .popover(isPresented: $open) {
-            Text(callout.text).font(.footnote).padding().presentationCompactAdaptation(.popover)
+            // Wrapped, never cut off: a pin's description can run long.
+            VStack(alignment: .leading, spacing: 4) {
+                Text(callout.text).font(.footnote).fontWeight(callout.detail == nil ? .regular : .semibold)
+                if let d = callout.detail { Text(d).font(.footnote) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: 280, alignment: .leading)
+            .padding()
+            .presentationCompactAdaptation(.popover)
         }
     }
 }

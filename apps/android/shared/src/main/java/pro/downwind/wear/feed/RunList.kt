@@ -337,7 +337,7 @@ data class RunDetail(
 
     /** A mark on the map: top speed, furthest from land, a milestone. */
     @Serializable
-    data class Callout(@SerialName("tsi") val t: Double? = null, val lat: Double, val lon: Double, val icon: String, val text: String)
+    data class Callout(@SerialName("tsi") val t: Double? = null, val lat: Double, val lon: Double, val icon: String, val text: String, val detail: String? = null)
 
     companion object {
         fun fromJson(text: String): RunDetail? = runCatching { FeedClient.json.decodeFromString(serializer(), text) }.getOrNull()
