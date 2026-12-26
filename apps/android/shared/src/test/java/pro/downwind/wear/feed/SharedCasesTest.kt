@@ -527,4 +527,60 @@ class SharedCasesTest {
         is JsonPrimitive -> if (!e.isString) e.doubleOrNull?.let(::JsonPrimitive) ?: e else e
         else -> e
     }
+
+    /** RouteTracker's cues (#210): the same fixes, the same things said, on both platforms. */
+    @Test
+    fun routeCues() {
+        val doc = testcase("route-cues.json")
+        val rule = doc["rule"]!!.jsonObject
+        fun r(k: String) = rule[k]!!.jsonPrimitive.double
+        assertEquals(r("max_accuracy_m"), RouteTracker.MAX_ACCURACY, 0.0)
+        assertEquals(r("repeat_off_s"), RouteTracker.REPEAT_OFF, 0.0)
+        assertEquals(r("quiet_s"), RouteTracker.QUIET, 0.0)
+        assertEquals(r("clear_m"), RouteTracker.CLEAR, 0.0)
+        assertEquals(r("leave_m"), RouteTracker.LEAVE, 0.0)
+        assertEquals(r("moving_ms"), RouteTracker.MOVING, 0.0)
+        assertEquals(r("closing_min_ms"), RouteTracker.CLOSING_MIN, 0.0)
+        assertEquals(r("closing_share"), RouteTracker.CLOSING_SHARE, 0.0)
+        assertEquals(r("returning_max_s"), RouteTracker.RETURNING_MAX, 0.0)
+        assertEquals(r("repeat_returning_s"), RouteTracker.REPEAT_RETURNING, 0.0)
+        assertEquals(r("closing_over_s"), RouteTracker.CLOSING_OVER, 0.0)
+        assertEquals(r("closing_span_s"), RouteTracker.CLOSING_SPAN, 0.0)
+        assertEquals(r("closing_hold"), RouteTracker.CLOSING_HOLD, 0.0)
+        val routes = Routes(routes = listOf(runJson.decodeFromJsonElement(Routes.Route.serializer(), doc["route"]!!)))
+        for (sc in doc["scenarios"]!!.jsonArray.map { it.jsonObject }) {
+            val name = sc["name"]!!.jsonPrimitive.content
+            val t = RouteTracker()
+            sc["quiet_s"]?.jsonPrimitive?.doubleOrNull?.let { t.quiet = it }
+            for (f in sc["fixes"]!!.jsonArray.map { it.jsonObject }) {
+                fun n(k: String) = f[k]?.jsonPrimitive?.doubleOrNull
+                val label = "$name @${n("t")}"
+                val cue = t.take(n("t")!!, n("lat")!!, n("lon")!!, n("accuracy"), n("speed"), n("course"), routes)
+                val e = f["cue"] as? JsonObject
+                if (e == null) {
+                    assertNull(label, cue)
+                } else {
+                    val side = e["side"]?.jsonPrimitive?.content?.let { s -> Guidance.Side.entries.first { it.id == s } }
+                    val nm = e["name"]?.jsonPrimitive?.content
+                    when (e["kind"]!!.jsonPrimitive.content) {
+                        "picked" -> assertEquals(label, RouteTracker.Cue.Picked(nm!!), cue)
+                        "finished" -> assertEquals(label, RouteTracker.Cue.Finished(nm!!), cue)
+                        "warn" -> assertEquals(label, RouteTracker.Cue.Warn(side!!), cue)
+                        "off" -> assertEquals(label, RouteTracker.Cue.Off(side!!), cue)
+                        "back" -> assertEquals(label, RouteTracker.Cue.Back, cue)
+                        "returning" -> {
+                            val c = cue as? RouteTracker.Cue.Returning
+                            assertNotNull(label, c)
+                            assertEquals(label, e["seconds"]!!.jsonPrimitive.double, c!!.seconds,
+                                e["within"]?.jsonPrimitive?.doubleOrNull ?: 0.0)
+                        }
+                        else -> throw AssertionError("$label: unknown cue $e")
+                    }
+                }
+                if ("route" in f) assertEquals(label, f["route"]?.jsonPrimitive?.contentOrNull, t.route?.route)
+                if ("back_at" in f) assertEquals(label, n("back_at"), t.backAt)
+                if ("back_in" in f) assertEquals(label, f["back_in"]?.jsonPrimitive?.contentOrNull != null, t.backIn != null)
+            }
+        }
+    }
 }

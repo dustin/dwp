@@ -1,0 +1,506 @@
+{
+ "about": "RouteTracker cues (dwp #163, #210): what the watch and phone say as fixes come in, DwpFeed RouteTracker (Routes.swift) and Android shared RouteTracker (Routes.kt). route is route-guide.json's. Each scenario starts a fresh tracker (quiet_s overrides the 10 s between cues) and feeds its fixes in order; cue is what take returns (null: nothing). kind picked/finished carry name, warn/off carry side, returning carries seconds (within the given margin). Optional checks after a fix: route (null = no route followed, else its id), back_at, back_in (null or \"some\").",
+ "rule": {
+  "max_accuracy_m": 25,
+  "repeat_off_s": 10,
+  "quiet_s": 10,
+  "clear_m": 20,
+  "leave_m": 5000,
+  "moving_ms": 1.5,
+  "closing_min_ms": 0.3,
+  "closing_share": 0.25,
+  "returning_max_s": 600,
+  "repeat_returning_s": 60,
+  "closing_over_s": 10,
+  "closing_span_s": 4,
+  "closing_hold": 0.5
+ },
+ "route": {
+  "route": "t",
+  "name": "Test",
+  "start": {
+   "lat": 21.0,
+   "lon": -156.5,
+   "r": 300
+  },
+  "finish": {
+   "lat": 21.0,
+   "lon": -156.45,
+   "r": 200,
+   "name": "End"
+  },
+  "warn_m": 100,
+  "pickup_m": 2000,
+  "center": [
+   [
+    21.0,
+    -156.5
+   ],
+   [
+    21.0,
+    -156.48
+   ],
+   [
+    21.0,
+    -156.46
+   ],
+   [
+    21.0,
+    -156.45
+   ]
+  ],
+  "left": [
+   [
+    21.001799,
+    -156.5
+   ],
+   [
+    21.001799,
+    -156.48
+   ],
+   [
+    21.001799,
+    -156.46
+   ],
+   [
+    21.001799,
+    -156.45
+   ]
+  ],
+  "right": [
+   [
+    20.998201,
+    -156.5
+   ],
+   [
+    20.998201,
+    -156.48
+   ],
+   [
+    20.998201,
+    -156.46
+   ],
+   [
+    20.998201,
+    -156.45
+   ]
+  ]
+ },
+ "scenarios": [
+  {
+   "name": "picks up, warns, off, back, finishes",
+   "quiet_s": 0,
+   "fixes": [
+    {
+     "t": 0,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 270,
+     "cue": null
+    },
+    {
+     "t": 1,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "picked",
+      "name": "Test"
+     }
+    },
+    {
+     "t": 2,
+     "lat": 21.0,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null
+    },
+    {
+     "t": 3,
+     "lat": 21.001349,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "warn",
+      "side": "left"
+     }
+    },
+    {
+     "t": 4,
+     "lat": 21.0014389,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null
+    },
+    {
+     "t": 5,
+     "lat": 21.0023382,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "off",
+      "side": "left"
+     }
+    },
+    {
+     "t": 8,
+     "lat": 21.0023382,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null
+    },
+    {
+     "t": 15,
+     "lat": 21.0023382,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "off",
+      "side": "left"
+     },
+     "note": "off again after 10 s"
+    },
+    {
+     "t": 16,
+     "lat": 21.001349,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null,
+     "note": "back inside, still near: headed right, no warning"
+    },
+    {
+     "t": 17,
+     "lat": 21.0008544,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null,
+     "note": "just clear of the warning isn't back: 20 m more"
+    },
+    {
+     "t": 18,
+     "lat": 21.0004497,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "back"
+     },
+     "back_at": 18
+    },
+    {
+     "t": 19,
+     "lat": 21.0,
+     "lon": -156.4501,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "finished",
+      "name": "Test"
+     },
+     "route": null
+    },
+    {
+     "t": 20,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null,
+     "route": null,
+     "note": "done with it: not picked up again this run"
+    }
+   ]
+  },
+  {
+   "name": "keep going while closing, turn when heading away",
+   "quiet_s": 0,
+   "fixes": [
+    {
+     "t": 1,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "picked",
+      "name": "Test"
+     }
+    },
+    {
+     "t": 5,
+     "lat": 21.0035973,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "off",
+      "side": "left"
+     }
+    },
+    {
+     "t": 7,
+     "lat": 21.0035613,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null,
+     "note": "closing, but not 4 s of it yet"
+    },
+    {
+     "t": 9,
+     "lat": 21.0035253,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "returning",
+      "seconds": 96,
+      "within": 2
+     },
+     "note": "192 m out at 2 m/s"
+    },
+    {
+     "t": 10,
+     "lat": 21.0035253,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null,
+     "back_in": "some",
+     "note": "a wobble: still keep going"
+    },
+    {
+     "t": 16,
+     "lat": 21.0036333,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "off",
+      "side": "left"
+     },
+     "back_in": null,
+     "note": "heading away: turn"
+    }
+   ]
+  },
+  {
+   "name": "ten seconds between cues, the held one said as fits then",
+   "fixes": [
+    {
+     "t": 1,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "picked",
+      "name": "Test"
+     }
+    },
+    {
+     "t": 3,
+     "lat": 21.001349,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null
+    },
+    {
+     "t": 5,
+     "lat": 21.0023382,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null
+    },
+    {
+     "t": 11,
+     "lat": 21.0023382,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "off",
+      "side": "left"
+     }
+    },
+    {
+     "t": 12,
+     "lat": 21.001349,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null
+    },
+    {
+     "t": 13,
+     "lat": 21.0004497,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null
+    },
+    {
+     "t": 21,
+     "lat": 21.0004497,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "back"
+     }
+    },
+    {
+     "t": 40,
+     "lat": 21.0004497,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null
+    }
+   ]
+  },
+  {
+   "name": "rough fixes say nothing",
+   "fixes": [
+    {
+     "t": 0,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 40,
+     "speed": 5,
+     "course": 90,
+     "cue": null,
+     "route": null
+    }
+   ]
+  },
+  {
+   "name": "no speed or course: both from the last fix",
+   "fixes": [
+    {
+     "t": 0,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 5,
+     "speed": null,
+     "course": null,
+     "cue": null
+    },
+    {
+     "t": 1,
+     "lat": 21.0,
+     "lon": -156.4999,
+     "accuracy": 5,
+     "speed": null,
+     "course": null,
+     "cue": {
+      "kind": "picked",
+      "name": "Test"
+     }
+    }
+   ]
+  },
+  {
+   "name": "too slow to pick up",
+   "fixes": [
+    {
+     "t": 0,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 5,
+     "speed": 1.0,
+     "course": 90,
+     "cue": null,
+     "route": null
+    },
+    {
+     "t": 1,
+     "lat": 21.0,
+     "lon": -156.4999,
+     "accuracy": 5,
+     "speed": 1.0,
+     "course": 90,
+     "cue": null,
+     "route": null
+    }
+   ]
+  },
+  {
+   "name": "over 5 km off drops the route, silently",
+   "quiet_s": 0,
+   "fixes": [
+    {
+     "t": 1,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": {
+      "kind": "picked",
+      "name": "Test"
+     }
+    },
+    {
+     "t": 2,
+     "lat": 21.047664,
+     "lon": -156.47,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null,
+     "route": null
+    },
+    {
+     "t": 3,
+     "lat": 21.0,
+     "lon": -156.5,
+     "accuracy": 5,
+     "speed": 5,
+     "course": 90,
+     "cue": null,
+     "route": null
+    }
+   ]
+  }
+ ]
+}

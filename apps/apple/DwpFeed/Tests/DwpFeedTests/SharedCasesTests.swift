@@ -493,4 +493,56 @@ final class SharedCasesTests: XCTestCase {
             XCTAssertEqual(started?.words, step["start"] as? String, "speech step \(i)")
         }
     }
+
+    /// RouteTracker's cues (#210): the same fixes, the same things said, on both platforms.
+    func testRouteCues() throws {
+        let doc = try testcase("route-cues.json")
+        let rule = try XCTUnwrap(doc["rule"] as? [String: Double])
+        XCTAssertEqual(rule["max_accuracy_m"], RouteTracker.maxAccuracy)
+        XCTAssertEqual(rule["repeat_off_s"], RouteTracker.repeatOff)
+        XCTAssertEqual(rule["quiet_s"], RouteTracker().quiet)
+        XCTAssertEqual(rule["clear_m"], RouteTracker.clear)
+        XCTAssertEqual(rule["leave_m"], RouteTracker.leave)
+        XCTAssertEqual(rule["moving_ms"], RouteTracker.moving)
+        XCTAssertEqual(rule["closing_min_ms"], RouteTracker.closingMin)
+        XCTAssertEqual(rule["closing_share"], RouteTracker.closingShare)
+        XCTAssertEqual(rule["returning_max_s"], RouteTracker.returningMax)
+        XCTAssertEqual(rule["repeat_returning_s"], RouteTracker.repeatReturning)
+        XCTAssertEqual(rule["closing_over_s"], RouteTracker.closingOver)
+        XCTAssertEqual(rule["closing_span_s"], RouteTracker.closingSpan)
+        XCTAssertEqual(rule["closing_hold"], RouteTracker.closingHold)
+        let route = try JSONDecoder().decode(Routes.Route.self,
+                                             from: JSONSerialization.data(withJSONObject: doc["route"]!))
+        let routes = Routes(routes: [route])
+        func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        for sc in doc["scenarios"] as! [[String: Any]] {
+            let name = sc["name"] as! String
+            var t = RouteTracker()
+            if let q = num(sc["quiet_s"]) { t.quiet = q }
+            for f in sc["fixes"] as! [[String: Any]] {
+                let at = num(f["t"])!
+                let label = "\(name) @\(at)"
+                let cue = t.take(t: at, lat: num(f["lat"])!, lon: num(f["lon"])!, accuracy: num(f["accuracy"]),
+                                 speed: num(f["speed"]), course: num(f["course"]), routes: routes)
+                if let e = f["cue"] as? [String: Any] {
+                    let side = (e["side"] as? String).flatMap(Guidance.Side.init(rawValue:))
+                    switch (e["kind"] as! String, cue) {
+                    case ("picked", .picked(let n)?), ("finished", .finished(let n)?):
+                        XCTAssertEqual(n, e["name"] as? String, label)
+                    case ("warn", .warn(let s)?), ("off", .off(let s)?):
+                        XCTAssertEqual(s, side, label)
+                    case ("returning", .returning(let secs)?):
+                        XCTAssertEqual(secs, num(e["seconds"])!, accuracy: num(e["within"]) ?? 0, label)
+                    case ("back", .back?): break
+                    default: XCTFail("\(label): expected \(e), got \(String(describing: cue))")
+                    }
+                } else {
+                    XCTAssertNil(cue, label)
+                }
+                if f.keys.contains("route") { XCTAssertEqual(t.route?.route, f["route"] as? String, label) }
+                if f.keys.contains("back_at") { XCTAssertEqual(t.backAt, num(f["back_at"]), label) }
+                if f.keys.contains("back_in") { XCTAssertEqual(t.backIn != nil, f["back_in"] is String, label) }
+            }
+        }
+    }
 }
