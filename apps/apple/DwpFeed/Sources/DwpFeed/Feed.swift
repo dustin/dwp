@@ -47,18 +47,38 @@ public struct FeedClient: Sendable {
 
     public func cachedBuoys() -> BuoysFeed? { cached("buoys.json") }
 
+    /// Asked conditionally (ETag) when there's a cached copy: an unchanged
+    /// file costs a 304 and the cached copy is the answer.
     func get<T: Decodable>(_ name: String) async throws -> T {
         var req = URLRequest(url: base.appendingPathComponent(name))
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = Self.timeout
+        let file = cacheDir?.appendingPathComponent(name)
+        let tagFile = cacheDir?.appendingPathComponent(name + ".etag")
+        if let file, let tagFile, FileManager.default.fileExists(atPath: file.path),
+           let tag = try? String(contentsOf: tagFile, encoding: .utf8), !tag.isEmpty {
+            req.setValue(tag, forHTTPHeaderField: "If-None-Match")
+        }
         let (data, resp) = try await session.data(for: req)
-        if let http = resp as? HTTPURLResponse, http.statusCode != 200 {
+        let http = resp as? HTTPURLResponse
+        if http?.statusCode == 304 {
+            if let value: T = cached(name) { return value }
+            // The cached copy is gone or unreadable: ask in full next time.
+            if let tagFile { try? FileManager.default.removeItem(at: tagFile) }
+            throw FeedError.status(304)
+        }
+        if let http, http.statusCode != 200 {
             throw FeedError.status(http.statusCode)
         }
         let value = try JSONDecoder().decode(T.self, from: data)
-        if let dir = cacheDir {
+        if let dir = cacheDir, let file, let tagFile {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            try? data.write(to: dir.appendingPathComponent(name), options: .atomic)
+            try? data.write(to: file, options: .atomic)
+            if let tag = http?.value(forHTTPHeaderField: "ETag") {
+                try? Data(tag.utf8).write(to: tagFile, options: .atomic)
+            } else {
+                try? FileManager.default.removeItem(at: tagFile)
+            }
         }
         return value
     }

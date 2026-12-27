@@ -7,8 +7,10 @@ so every run page is "run"):
 
 - visits   how many times it came up
 - draw     ms from appear to the first frame (median)
-- data     ms from appear until its last file arrived (median, max)
-- ready    ms from appear to the first frame after its last file (median, max)
+- data     ms from appear until its last file arrived (median, max); only
+           the first burst, files each within 3 s of the one before, so a
+           refresh every 30 s while you stay isn't counted as loading
+- ready    ms from appear to the first frame after that (median, max)
 - stall    longest the main thread went without a frame, in any visit
 - net      requests per visit and kB per visit (medians)
 - disk     cached copies read per visit and kB per visit (medians)
@@ -22,6 +24,8 @@ import json
 import os
 import statistics
 import sys
+
+QUIET = 3000
 
 
 def load(path):
@@ -61,7 +65,15 @@ def visits(events):
         out.append(cur)
     for v in out:
         t0 = v["t0"]
-        data = [e["t"] for e in v["net"] + v["disk"]]
+        # The screen's own loading: files that come in a burst from appear,
+        # each within QUIET ms of the one before. Later ones are refreshes
+        # (every 30 s, say) and still count in net/disk, not in data/ready.
+        data, last = [], t0
+        for t in sorted(e["t"] for e in v["net"] + v["disk"]):
+            if t - last > QUIET:
+                break
+            data.append(t)
+            last = t
         v["draw"] = v["first"] - t0 if v["first"] is not None else None
         v["data"] = max(data) - t0 if data else 0.0
         last = max(data) if data else t0

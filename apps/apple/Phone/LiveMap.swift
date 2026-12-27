@@ -456,12 +456,16 @@ struct LiveTab: View {
     @Environment(\.scenePhase) private var phase
     var rider: String?
     let record: RecordButton
+    /// The tab is on screen. The phase change at launch reaches this tab
+    /// even when another one shows; without this it started polling every
+    /// 10 s, with GPS, from launch (found with apps/apple/timing).
+    @State private var shown = false
 
     var body: some View {
         NavigationStack { LiveMapView(focus: rider, record: record).id(rider) }
-            .onAppear { out.start() }
-            .onDisappear { out.stop() }
-            .onChange(of: phase) { _, p in if p == .active { out.start() } else { out.stop() } }
+            .onAppear { shown = true; out.start() }
+            .onDisappear { shown = false; out.stop() }
+            .onChange(of: phase) { _, p in if p == .active { if shown { out.start() } } else { out.stop() } }
     }
 }
 
