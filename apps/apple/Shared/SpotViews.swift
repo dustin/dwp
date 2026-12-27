@@ -28,28 +28,30 @@ struct StatusBadge: View {
 
     var body: some View {
         #if os(iOS)
-        // Always there at one size, so the record button beside it doesn't shift.
-        badge.frame(width: 22, height: 22)
+        // Always there at one size, both views always in place (only their
+        // opacity changes), so nothing beside it in the toolbar shifts.
+        ZStack {
+            ProgressView().controlSize(.small).opacity(status.loading ? 1 : 0)
+            Image(systemName: "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(WindClass.hard.color)
+                .opacity(!status.loading && status.failedAt != nil ? 1 : 0)
+        }
+        .frame(width: 22, height: 22)
+        .accessibilityElement()
+        .accessibilityLabel(status.loading ? "Updating" : status.failedAt != nil ? "Can't update" : "")
         #else
-        badge
-        #endif
-    }
-
-    @ViewBuilder private var badge: some View {
         if status.loading {
-            ProgressView()
-                #if os(iOS)
-                .controlSize(.small)
-                #endif
-                .accessibilityLabel("Updating")
+            ProgressView().accessibilityLabel("Updating")
         } else if status.failedAt != nil {
             Image(systemName: "exclamationmark.triangle")
                 .font(.caption).foregroundStyle(WindClass.hard.color)
                 .accessibilityLabel("Can't update")
         }
+        #endif
     }
 }
 
+#if os(watchOS)
 extension View {
     /// The fetch status as a StatusBadge in the top-right toolbar slot.
     func fetchStatus(_ status: FetchStatus) -> some View {
@@ -58,6 +60,7 @@ extension View {
         }
     }
 }
+#endif
 
 /// Surf alerts in force, one line each: red for a warning, orange for an
 /// advisory. Tap a line for the original NWS text in a sheet.

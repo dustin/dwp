@@ -165,17 +165,29 @@ struct PhoneView: View {
     }
 }
 
-/// Record a run: red, at the top right of every tab.
+/// Record a run: red, at the top right of every tab. To its left, the same
+/// size on every tab so the button never moves: the Conditions tab's fetch
+/// status (StatusBadge), an empty slot elsewhere.
 struct RecordButton: View {
     let action: () -> Void
+    var status: FetchStatus?
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "record.circle.fill").font(.title2).symbolRenderingMode(.palette)
-                .foregroundStyle(.white, .red)
+        HStack(spacing: 6) {
+            if let status {
+                StatusBadge(status: status)
+            } else {
+                Color.clear.frame(width: 22, height: 22)
+            }
+            Button(action: action) {
+                Image(systemName: "record.circle.fill").font(.title2).symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .red)
+            }
+            .accessibilityLabel("Record a run")
         }
-        .accessibilityLabel("Record a run")
     }
+
+    func with(status: FetchStatus) -> RecordButton { RecordButton(action: action, status: status) }
 }
 
 /// Today's pick on top, then a picker for the spot (the pick's first) over
@@ -221,13 +233,19 @@ struct ConditionsTab: View {
                     // task, which cancels the fetches ("Can't update").
                     .refreshable { await Task { await store.refresh() }.value }
                 }
-                // Updating / can't update: beside the record button, so the page never moves.
-                .fetchStatus(FetchStatus(store: store, now: tl.date))
             }
             .navigationTitle("Conditions")
             .screenName("conditions")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .topBarTrailing) { record } }
+            // Updating / can't update: in the slot beside the record button,
+            // so neither the page nor the button moves.
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    TimelineView(.periodic(from: .now, by: 10)) { tl in
+                        record.with(status: FetchStatus(store: store, now: tl.date))
+                    }
+                }
+            }
         }
     }
 }
