@@ -154,6 +154,7 @@ phone_build() {
       -destination "id=$sim" CODE_SIGNING_ALLOWED=NO -quiet -derivedDataPath "$phone_dd" >> "$log" 2>&1; then
     ok "$(printf '%-7s  built  (%d s)' build $((SECONDS - start)))"
     warnings "$log"
+    return 0  # warnings' grep finds none: still built
   else
     bad "$(printf '%-7s  didn'"'"'t build  (see %s)' build "$log")"
     grep -E "(error|warning: .*will be an error):" "$log" | sed "s|^$(pwd)/||" | sort -u | head -20 | sed 's/^/    /'
@@ -233,6 +234,7 @@ else
 fi
 unset XCACTION
 
+kill -0 "$watch_pid" 2>/dev/null && printf '  waiting for the watch tests (%s)\n' "$logs/watch.log"
 wait "$watch_pid" || failed=1
 cat "$logs/watch.summary"
 total=$((total + $(cat "$logs/watch.total" 2>/dev/null || echo 0)))
