@@ -33,6 +33,8 @@ final class WalkTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = true
+        // A walk is long; apps/apple/test stops other UI tests after 60 s.
+        executionTimeAllowance = 300
         app.launchEnvironment["DWP_WALK"] = "1"
         app.launchEnvironment["DWP_WALK_RIDER"] = ProcessInfo.processInfo.environment["DWP_WALK_RIDER"] ?? "dustin"
         // A permission alert would cover the screens: say no and carry on.

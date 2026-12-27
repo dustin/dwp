@@ -1,6 +1,7 @@
 import XCTest
 
-/// The basics, fast: the app opens to its main screen quickly, switches spot
+/// The basics, fast: the app opens to its main screen quickly, answers a
+/// scroll, switches spot
 /// pages, opens and closes Record, and switches tabs. Every step has a
 /// short time limit, so a hang fails the test instead of passing slowly.
 /// Run by the "iPhone app" workflow (.github/workflows/apple.yml) on demand.
@@ -10,11 +11,20 @@ final class SmokeTests: XCTestCase {
     static let launchLimit: TimeInterval = 2
     /// Each tap must be answered this soon.
     static let stepLimit: TimeInterval = 3
+    /// From launch() to the main screen, XCUITest's own launch included
+    /// (4-6 s in a simulator). launch() waits for the app to go idle, so an
+    /// app that never settles (a hang, an endless redraw) shows up here.
+    static let launchTotalLimit: TimeInterval = 15
+    /// A swipe and the app settling after it.
+    static let scrollLimit: TimeInterval = 5
 
     let app = XCUIApplication()
 
     override func setUp() {
         continueAfterFailure = false
+        // A hung app makes XCUITest wait minutes for it to go idle: give up
+        // sooner (apps/apple/test turns test time limits on).
+        executionTimeAllowance = 60
     }
 
     func testOpensFastAndEveryScreenAnswers() {
@@ -24,6 +34,22 @@ final class SmokeTests: XCTestCase {
                       "main screen not up within \(Self.launchLimit) s")
         let launch = Date().timeIntervalSince(start)
         print("launch to main screen: \(String(format: "%.2f", launch)) s")
+        XCTAssertLessThan(launch, Self.launchTotalLimit,
+                          "launch to main screen took \(Int(launch)) s (limit \(Int(Self.launchTotalLimit)) s)")
+
+        // A scroll is answered: XCUITest waits for the app to go idle after
+        // each gesture, so a busy or hung main thread makes these slow.
+        let gestures: [(String, () -> Void)] = [("scroll up", { self.app.swipeUp() }),
+                                                ("scroll down", { self.app.swipeDown() })]
+        for (name, gesture) in gestures {
+            let t = Date()
+            gesture()
+            let took = Date().timeIntervalSince(t)
+            XCTAssertLessThan(took, Self.scrollLimit,
+                              "\(name) took \(String(format: "%.1f", took)) s (limit \(Int(Self.scrollLimit)) s)")
+        }
+        XCTAssertTrue(app.staticTexts["TODAY'S PICK"].waitForExistence(timeout: Self.stepLimit),
+                      "main screen not back after scrolling")
 
         // Spot pages and the buoy list.
         for spot in ["Maliko", "Buoys", "Kīhei"] {

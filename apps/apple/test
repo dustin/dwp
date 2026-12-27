@@ -2,15 +2,20 @@
 # The apps' checks on the Mac, from anywhere:  apps/apple/test
 # DwpFeed's tests, then the DwpPhone scheme's tests in a simulator: the golden
 # crew wire bytes read back (PhoneTests/) and the smoke test (PhoneUITests/) —
-# main screen up fast, pages switch, every toolbar screen opens and closes —
-# and the navigation walk (PhoneUITests/WalkTests.swift, Phone/Walk.swift);
-# then the watch's swipe test (WatchUITests/): every page lands within a
-# time limit. apps/apple/profile records the swipe test under Instruments.
+# main screen up fast, a scroll answered, pages switch, every toolbar screen
+# opens and closes — then, only if those passed, the navigation walk
+# (PhoneUITests/WalkTests.swift, Phone/Walk.swift): an app that doesn't open
+# fast or answer a scroll isn't worth walking. Then the watch's swipe test
+# (WatchUITests/): every page lands within a time limit. Any one UI test
+# stuck for over a minute (a hung app) is stopped and fails (the walk tests
+# allow themselves 5). apps/apple/profile records the swipe test under
+# Instruments.
 # Same as the "iPhone app" GitHub workflow. In Xcode: DwpPhone scheme, ⌘U.
 #
 # Prints one line per step and a summary; each step's full output is in
-# build/logs/<step>.log. Every step runs even if an earlier one fails; the
-# exit status is 1 if any failed.
+# build/logs/<step>.log. Every step runs even if an earlier one fails, except
+# the iPhone walk after a failed iPhone smoke test; the exit status is 1 if
+# any failed.
 set -uo pipefail
 cd "$(dirname "$0")"
 logs=build/logs
@@ -51,11 +56,13 @@ warnings "$log"
 
 ./gen > "$logs/gen.log" 2>&1 || bad "xcodegen failed  (see $logs/gen.log)"
 
-# --- One simulator scheme: name, scheme, platform, simulator, log name ----
+# --- One simulator scheme: name, scheme, platform, simulator, log name,
+# then any extra xcodebuild arguments (-only-testing:…) ----------------------
 # Counts and failures come from the result bundle (open it in Xcode for
-# screenshots).
+# screenshots). Returns 1 if the step failed.
 sim_step() {
   local name=$1 scheme=$2 platform=$3 sim=$4 out=$5 dest
+  shift 5
   # By id, not name: a name like "iPhone 17 Pro Max" may only exist on an
   # older runtime, and xcodebuild then looks for it on the latest one and fails.
   case "$sim" in
@@ -71,7 +78,9 @@ sim_step() {
   } > "$log" 2>&1
   rm -rf "$result"
   xcodebuild test -project DwpWatch.xcodeproj -scheme "$scheme" \
-    -destination "$dest" CODE_SIGNING_ALLOWED=NO -quiet -resultBundlePath "$result" >> "$log" 2>&1
+    -destination "$dest" CODE_SIGNING_ALLOWED=NO -quiet -resultBundlePath "$result" \
+    -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
+    -maximum-test-execution-time-allowance 300 "$@" >> "$log" 2>&1
   status=$?
   local summary
   summary=$(xcrun xcresulttool get test-results summary --path "$result" 2>/dev/null | python3 -c 'import json,sys
@@ -99,13 +108,20 @@ for f in s.get("testFailures", []):
     echo "    details: open $(pwd)/$result"
   fi
   warnings "$log"
+  [ "$status" -eq 0 ]
 }
 
 # DWP_SIM / DWP_WATCH_SIM can be a simulator name or id.
 sim="${DWP_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *iPhone .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
 wsim="${DWP_WATCH_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *Apple Watch .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
 
-sim_step iPhone DwpPhone iOS "$sim" smoke
+# Opens fast and answers first; the walk only if it does.
+if sim_step iPhone DwpPhone iOS "$sim" smoke \
+    -only-testing:DwpPhoneTests -only-testing:DwpPhoneUITests/SmokeTests; then
+  sim_step walk DwpPhone iOS "$sim" walk -only-testing:DwpPhoneUITests/WalkTests
+else
+  printf '\033[33m-\033[0m walk     skipped: the iPhone app didn\x27t open fast or answer\n'
+fi
 # The watch: swipe through the pages and back, each within a time limit.
 sim_step watch DwpWatch watchOS "$wsim" watch
 
