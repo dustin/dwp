@@ -28,8 +28,6 @@ final class WalkTests: XCTestCase {
 
     let app = XCUIApplication()
     private var steps = 0
-    /// Why reveal last failed, for the failure message.
-    private var lastMiss = ""
 
     override func setUp() {
         continueAfterFailure = true
@@ -97,60 +95,79 @@ final class WalkTests: XCTestCase {
         XCTAssertGreaterThan(steps, 0, "nothing declared to follow on \(tab)")
     }
 
-    /// Follow everything declared on `screen`, the end of `path`.
+    /// Follow everything declared on `screen`, the end of `path`, top to
+    /// bottom: what's in view, then scroll on, until a scroll shows nothing
+    /// new. Of many things of one kind (run:…, upload:…) only the first.
     private func walk(from path: [String], screen here: String, depth: Int) {
         guard depth < Self.maxDepth else { return }
-        for item in declared() {
-            let parts = item.split(separator: ":", maxSplits: 1).map(String.init)
-            let (kind, target) = (parts[0], parts.count > 1 ? parts[1] : "")
-            let trail = (path + [target]).joined(separator: " → ")
-            guard reveal(item) else {
-                XCTFail("\(trail): \(item) not on screen on \(here) (\(lastMiss))")
-                continue
+        var done = Set<String>()
+        var kinds = Set<String>()
+        var lastInView: [String] = []
+        for _ in 0...Self.maxSwipes {
+            let inView = marks(["open:", "present:", "menu:"]).map(\.id)
+            for item in inView where !done.contains(item) {
+                done.insert(item)
+                let parts = item.split(separator: ":")
+                if parts.count > 2 {
+                    let kind = parts.prefix(2).joined(separator: ":")
+                    if kinds.contains(kind) { continue }
+                    kinds.insert(kind)
+                }
+                guard follow(item, path: path, here: here, depth: depth) else { return }
             }
-            switch kind {
-            case "open":
-                tap(item)
-                if showing(target) {
-                    print("walk: ✔ \(trail)")
-                    walk(from: path + [target], screen: target, depth: depth + 1)
-                } else {
-                    XCTFail("\(trail): opened \(screens()) instead")
-                }
-                back()
-                if !showing(here) {
-                    XCTFail("\(trail): Back showed \(screens()), not \(here)")
-                    back()
-                    if !showing(here) { return }
-                }
-            case "present":
-                tap(item)
-                present(target, trail: trail, here: here)
-            case "menu":
-                tap(item)
-                sleep(1)
-                let entries = ids("present:")
-                if entries.isEmpty { print("walk: \(trail): menu has no declared items") }
-                for (n, entry) in entries.enumerated() {
-                    if n > 0 {
-                        guard reveal(item) else { break }
-                        tap(item)
-                        sleep(1)
-                    }
-                    let name = String(entry.dropFirst("present:".count))
-                    let e = app.descendants(matching: .any)[entry].firstMatch
-                    guard e.waitForExistence(timeout: Self.stepLimit) else {
-                        XCTFail("\(trail): \(name) gone from the menu")
-                        continue
-                    }
-                    e.tap()
-                    steps += 1
-                    present(name, trail: (path + [target, name]).joined(separator: " → "), here: here)
-                }
-            default:
-                break
-            }
+            if inView == lastInView { break }  // the scroll moved nothing: the end
+            lastInView = inView
+            scroll()
         }
+    }
+
+    /// Tap one declared item on `here` and check what it led to. False when
+    /// the walk can't get back to `here`.
+    private func follow(_ item: String, path: [String], here: String, depth: Int) -> Bool {
+        let parts = item.split(separator: ":", maxSplits: 1).map(String.init)
+        let (kind, target) = (parts[0], parts.count > 1 ? parts[1] : "")
+        let trail = (path + [target]).joined(separator: " → ")
+        // A menu's items are what appears once it's open.
+        let presentBefore = kind == "menu" ? Set(marks(["present:"], anywhere: true).map(\.id)) : []
+        guard tap(item) else {
+            XCTFail("\(trail): \(item) went out of view on \(here)")
+            return true
+        }
+        switch kind {
+        case "open":
+            if showing(target) {
+                print("walk: ✔ \(trail)")
+                walk(from: path + [target], screen: target, depth: depth + 1)
+            } else {
+                XCTFail("\(trail): opened \(screens()) instead")
+            }
+            back()
+            if !showing(here) {
+                XCTFail("\(trail): Back showed \(screens()), not \(here)")
+                back()
+                return showing(here)
+            }
+        case "present":
+            present(target, trail: trail, here: here)
+        case "menu":
+            let entries = waitFor { self.marks(["present:"], anywhere: true).map(\.id).filter { !presentBefore.contains($0) } }
+            if entries.isEmpty { print("walk: \(trail): menu has no declared items") }
+            for (n, entry) in entries.enumerated() {
+                if n > 0 {
+                    guard tap(item) else { break }
+                    _ = waitFor { self.marks([entry], anywhere: true).map(\.id) }
+                }
+                let name = String(entry.dropFirst("present:".count))
+                guard tap(entry, anywhere: true) else {
+                    XCTFail("\(trail): \(name) gone from the menu")
+                    continue
+                }
+                present(name, trail: (path + [target, name]).joined(separator: " → "), here: here)
+            }
+        default:
+            break
+        }
+        return true
     }
 
     /// A sheet named `name` came up over `here`: check it, close it, and
@@ -173,94 +190,59 @@ final class WalkTests: XCTestCase {
         }
     }
 
-    /// Tap the middle of the visible element (not .tap(), which waits for
-    /// isHittable).
-    private func tap(_ id: String) {
-        let e = onScreen(id) ?? app.descendants(matching: .any)[id].firstMatch
-        e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+    /// Tap the middle of the declared item where it is now (not .tap(),
+    /// which waits on isHittable: it said no for things in plain view).
+    private func tap(_ id: String, anywhere: Bool = false) -> Bool {
+        guard let m = marks([id], anywhere: anywhere).first(where: { $0.id == id }) else { return false }
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: m.frame.midX, dy: m.frame.midY)).tap()
         steps += 1
+        return true
     }
 
-    /// What this screen declares, top to bottom, scrolling to find it all; of
-    /// many things of one kind (run:…, upload:…) only the first.
-    private func declared() -> [String] {
-        var seen: [String] = []
-        var kinds = Set<String>()
-        var swipes = 0
-        for _ in 0...Self.maxSwipes {
-            let before = seen.count
-            for id in ids("open:") + ids("present:") + ids("menu:") where !seen.contains(id) {
-                let parts = id.split(separator: ":")
-                if parts.count > 2 {
-                    let kind = parts.prefix(2).joined(separator: ":")
-                    if kinds.contains(kind) { continue }
-                    kinds.insert(kind)
-                }
-                seen.append(id)
+    /// Declared things with these prefixes in view, top to bottom, from one
+    /// snapshot: between the navigation bar and the tab bar, except toolbar
+    /// menus (in the navigation bar) and, with `anywhere`, menus' items.
+    private func marks(_ prefixes: [String], anywhere: Bool = false) -> [(id: String, frame: CGRect)] {
+        guard let root = try? app.snapshot() else { return [] }
+        var nav = CGRect.null, tabs = CGRect.null
+        var found: [(id: String, frame: CGRect)] = []
+        var stack: [XCUIElementSnapshot] = [root]
+        while let e = stack.popLast() {
+            if e.elementType == .navigationBar, nav.isNull { nav = e.frame }
+            if e.elementType == .tabBar, tabs.isNull { tabs = e.frame }
+            if prefixes.contains(where: { e.identifier.hasPrefix($0) }), !found.contains(where: { $0.id == e.identifier }),
+               e.frame.width > 0, e.frame.height > 0 {
+                found.append((id: e.identifier, frame: e.frame))
             }
-            if seen.count == before { break }
-            scroll(up: true)
-            swipes += 1
+            stack.append(contentsOf: e.children.reversed())
         }
-        toTop(swipes)
-        return seen
+        let window = root.frame
+        let top = nav.isNull ? window.minY + 60 : nav.maxY
+        let bottom = tabs.isNull ? window.maxY - 60 : tabs.minY
+        return found.filter { m in
+            let (x, y) = (m.frame.midX, m.frame.midY)
+            guard x > window.minX, x < window.maxX, y > window.minY, y < window.maxY else { return false }
+            return anywhere || (y > top && y < bottom) || (m.id.hasPrefix("menu:") && nav.contains(CGPoint(x: x, y: y)))
+        }
+        .sorted { $0.frame.minY < $1.frame.minY }
     }
 
-    /// Scroll until the element is on screen and can be tapped.
-    /// Scroll until the element is on screen, between the navigation bar
-    /// and the tab bar. Not isHittable: it said no for a filter chip on Runs
-    /// and a run on Achievements that were in plain view at the top.
-    private func reveal(_ id: String) -> Bool {
-        if onScreen(id) != nil { return true }
-        for _ in 0...Self.maxSwipes {
-            scroll(up: true)
-            if onScreen(id) != nil { return true }
-        }
-        toTop(Self.maxSwipes + 1)
-        for _ in 0...Self.maxSwipes {
-            if onScreen(id) != nil { return true }
-            scroll(up: true)
-        }
-        let all = app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex
-        lastMiss = "matches: " + all.map { "\($0.elementType.rawValue) \($0.frame) hittable \($0.isHittable)" }
-            .joined(separator: "; ") + "; visible band \(band())"
-        return false
+    /// Drag up in the lower part of the screen (app.swipeUp() swipes the
+    /// middle: on Conditions that's today's pick, which doesn't scroll), and
+    /// hold at the end so nothing is still gliding when the next tap lands
+    /// (a tap on a gliding page only stops it: Maliko's buoy didn't open).
+    private func scroll() {
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .default, thenHoldForDuration: 0.3)
     }
 
-    /// The element with this identifier whose middle is in the visible band.
-    private func onScreen(_ id: String) -> XCUIElement? {
-        let b = band()
-        return app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex.first { e in
-            let f = e.frame
-            return f.width > 0 && f.height > 0 && f.midY > b.lowerBound && f.midY < b.upperBound
-                && f.midX > 0 && f.midX < app.frame.maxX
-        }
-    }
-
-    /// From under the navigation bar (search field included) to above the tab bar.
-    private func band() -> ClosedRange<CGFloat> {
-        let nav = app.navigationBars.firstMatch
-        let tabs = app.tabBars.firstMatch
-        let top = nav.exists ? nav.frame.maxY : app.frame.minY + 60
-        let bottom = tabs.exists ? tabs.frame.minY : app.frame.maxY - 60
-        return top...max(top, bottom)
-    }
-
-    private func toTop(_ swipes: Int) {
-        for _ in 0..<swipes { scroll(up: false) }
-    }
-
-    /// Drag in the lower part of the screen: app.swipeUp() swipes the
-    /// middle, which on Conditions is today's pick, which doesn't scroll, so
-    /// the spot page's links below never came into view.
-    private func scroll(up: Bool) {
-        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.78))
-        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42))
-        if up {
-            low.press(forDuration: 0.05, thenDragTo: high)
-        } else {
-            high.press(forDuration: 0.05, thenDragTo: low)
-        }
+    /// What `get` finds once it finds anything, within the step limit.
+    private func waitFor(_ get: () -> [String]) -> [String] {
+        var got: [String] = []
+        _ = wait { got = get(); return !got.isEmpty }
+        return got
     }
 
     private func back() {

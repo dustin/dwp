@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 // The navigation walk's side in the app (Walk in Shared/TestMode.swift;
 // the test is PhoneUITests/WalkTests.swift). Each screen says what it is
@@ -13,6 +14,8 @@ extension Walk {
     @MainActor static func start() {
         guard on else { return }
         URLProtocol.registerClass(NoAPI.self)
+        // No push or sheet animations: the walk waits on every one.
+        UIView.setAnimationsEnabled(false)
         Runs.shared.pretendLinked(ProcessInfo.processInfo.environment["DWP_WALK_RIDER"] ?? "dustin")
         Uploads.shared.seedForWalk(Data(gpx.utf8))
     }
