@@ -43,4 +43,10 @@ const slow = track([]).map(d => ({...d, speed: d.speed / 2}));
 for (let t = 300; t < 305; t++) slow[t].speed = 7.6;
 assert.deepEqual(findWaves(slow), []);
 
+// On a foil a wave is a ride up on it (Dustin 2026-12-27), however long:
+// a 90 s ride lifts the pace around it to foiling speed, yet it's a wave.
+const foil = findWaves(track([{at: 100, sec: 90, speed: 18}, {at: 300, sec: 2, speed: 18}, {at: 400, sec: 5, speed: 10}, {at: 500, sec: 6, speed: 13}]), {foil: true});
+assert.deepEqual(foil.map(w => [w.t, w.sec]), [[1100, 89], [1500, 5]], 'the long ride and the 6 s one; not 2 s, not under 11 km/h');
+assert.equal(findWaves(track([{at: 100, sec: 90, speed: 18}])).length, 0, 'paddle rule misses the long one');
+
 console.log('waves: ok');

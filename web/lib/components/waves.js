@@ -1,3 +1,5 @@
+import {FOIL_THRESHOLD_KPH} from "./color.js";
+
 // Waves ridden on a run that isn't on a foil (dwp #215): a SUP or prone
 // rider catching a wave goes much faster than they were paddling for a few
 // seconds. Each ride is a stretch where the speed is well over the rider's
@@ -20,6 +22,11 @@ export const MIN_PACE = 1;    // km/h: below this the rider is stopped, no wave 
 export const TOP_TIMES = 2;
 export const TOP_KMH = 10;
 
+// On a foil (a SUP foil session that isn't a downwind, Dustin 2026-12-27)
+// a wave is a ride up on the foil: over FOIL_THRESHOLD_KPH for MIN_SEC.
+// Pace doesn't work there: a long ride or a pump back between waves lifts
+// the two-minute median to foiling speed, so the best rides went missing.
+
 const median = xs => {
   const s = [...xs].sort((a, b) => a - b);
   const m = s.length >> 1;
@@ -40,12 +47,14 @@ export function paceAround(points) {
 
 /** The waves on a track (data.csv rows: tsi, speed km/h, distance m), in
  *  time order: {start, end (indices), t, sec, meters, top, avg (km/h),
- *  pace (km/h around it), times (top over pace)}. */
-export function findWaves(data) {
+ *  pace (km/h around it), times (top over pace)}. With {foil: true}, a
+ *  wave is a stretch up on the foil instead (see FOIL_THRESHOLD_KPH). */
+export function findWaves(data, {foil = false} = {}) {
   const points = data.filter(d => !d.synthetic && Number.isFinite(d.speed) && Number.isFinite(d.tsi));
   if (points.length < 3 || points[0].approximate) return [];
   const pace = paceAround(points);
-  const fast = points.map((d, i) => pace[i] >= MIN_PACE && d.speed >= Math.max(pace[i] * FACTOR, pace[i] + LIFT));
+  const fast = points.map((d, i) => foil ? d.speed > FOIL_THRESHOLD_KPH
+    : pace[i] >= MIN_PACE && d.speed >= Math.max(pace[i] * FACTOR, pace[i] + LIFT));
 
   // Runs of fast points, joined across short dips.
   const spans = [];
@@ -71,5 +80,5 @@ export function findWaves(data) {
       avg: sec > 0 && Number.isFinite(meters) ? 3.6 * meters / sec : top,
       pace: around, times: top / around,
     };
-  }).filter(w => w.sec >= MIN_SEC && w.top >= TOP_KMH && w.top >= TOP_TIMES * w.pace);
+  }).filter(w => w.sec >= MIN_SEC && (foil || w.top >= TOP_KMH && w.top >= TOP_TIMES * w.pace));
 }

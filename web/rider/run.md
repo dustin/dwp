@@ -47,6 +47,8 @@ const runMeta = runMetaMap[thisId] || d3.greatest(allRuns.filter(d => d.downwind
 // Which of the page's parts apply to this run (dwp #118, relevance.js):
 // show.foil, show.downwind, show.foilDownwind.
 const show = runRelevance(runMeta, await fetchActivities());
+// Its activity's name ("SUP foil"), said at the top of the page.
+const activityName = (await fetchActivities()).find(a => a.slug === runMeta.activity)?.name;
 // Other riders who did this run too, if any.
 const rodeWith = (await fetchTogether()).get(runMeta.id);
 const nameOf = await riderNamer();
@@ -60,6 +62,7 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
 # From ${runMeta.start_beach} to ${runMeta.end_beach}
 
 <div>
+    ${activityName ? `${activityName}${show.downwind ? " downwind" : ""} ·` : ""}
     ${fmt.date(runMeta.ts)} at ${fmt.time(runMeta.ts)}
     ${gearPhrase(runMeta) ? `on ${gearPhrase(runMeta)}` : ""}
     · ${html`<a href="track.html?id=${runMeta.id}">Open map</a>`}${runMeta.has_track ? (() => {
@@ -332,8 +335,10 @@ const midRunSpectrumReading = readingNear(swellSpectrum, runMidpoint(runMeta));
 const midRunPartitions = partitionReading(midRunSpectrumReading);
 
 const fastestSegment = fastestKm(runCsv);
-// Waves ridden, on a run not on a foil (dwp #215).
-const waves = show.foil || noTrack ? [] : findWaves(runCsv);
+// Waves ridden (dwp #215): on any run but a foil downwind. On a foil a
+// wave is a ride up on it, so a SUP foil session lists its waves rather
+// than foil segments.
+const waves = show.foilDownwind || noTrack ? [] : findWaves(runCsv, {foil: show.foil});
 // The start and finish lines the run is timed on (dwp #143).
 const courseLines = courseLinesFor(await fetchBeachLines(), runMeta);
 // How it did against the rider's other times on the course, same
@@ -506,7 +511,7 @@ const pinsSaved = pins => { savedPins.value = pins; };
     <span class="big">#${onCourse.rank} <span style="font-size: 0.6em; color: var(--theme-foreground-muted)">of ${fmt.comma(onCourse.n)}</span></span>
     <div style="color: var(--theme-foreground-muted); font-size: 0.85em">${onCourse.rank === 1 ? "The best" : `${courseDiff(onCourse.vsBest)} vs best`} · ${courseDiff(onCourse.vsMedian)} vs median ${courseClock(onCourse.course.median)} →</div>
   </a>` : ""}
-  ${show.foil ? html`<div class="card">
+  ${show.foilDownwind ? html`<div class="card">
     <h2>Longest Continuous Foiling Segment</h2>
     <span class="big">
         ${known(runMeta.longest_segment_distance, d => `${(d / 1000).toFixed(2)} km / ${fmt.timeDiff(runMeta.longest_segment_start, runMeta.longest_segment_end)}`)}
@@ -568,10 +573,10 @@ function showWave(i, scroll = true) {
 const waveAt = /^#wave-(\d+)$/.exec(location.hash);
 if (waveAt) setTimeout(() => showWave(+waveAt[1] - 1), 500);
 if (waves.length) display(html`<h2 id="waves">Waves</h2>
-<p class="muted">Rides at least twice the pace you were paddling around them and 10 km/h or faster. Tap one to see it on the map.</p>
+<p class="muted">${show.foil ? "Rides up on the foil, over 11 km/h for 3 s or more." : "Rides at least twice the pace you were paddling around them and 10 km/h or faster."} Tap one to see it on the map.</p>
 <ol style="padding-left: 1.6em; max-width: 40em">${waves.map((w, i) => html`<li style="margin: 0.25em 0">
   <a href="#wave-${i + 1}" onclick=${e => { e.preventDefault(); history.replaceState(null, "", `#wave-${i + 1}`); showWave(i); }}><b>${fmt.time(new Date(w.t * 1000))}</b></a> · ${fmt.seconds(w.sec)} · ${fmt.distanceM(w.meters)} ·
-  up to <b>${fmt.speed(w.top)}</b> <span class="muted">(${w.times.toFixed(1)}× your ${fmt.speed(w.pace)} paddling)</span>
+  up to <b>${fmt.speed(w.top)}</b>${show.foil ? "" : html` <span class="muted">(${w.times.toFixed(1)}× your ${fmt.speed(w.pace)} paddling)</span>`}
 </li>`)}</ol>`);
 ```
 
@@ -638,8 +643,9 @@ function segmentTip(d) {
 
 <!-- The same segments the tip above describes, without the hover (dwp #85). -->
 ```js
-// Foil up and down segments: only for an activity that rides a foil.
-if (show.foil) display(html`<div class="card">${
+// Foil up and down segments: only for a foil downwind (a foil session
+// that isn't one lists its waves instead).
+if (show.foilDownwind) display(html`<div class="card">${
     noTrack ? html`<p>No GPS track, so no segments.</p>` :
     lazy(() => responsiveSegmentTable(Inputs, htl, segments), {height: 400})
 }</div>`);
