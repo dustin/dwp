@@ -139,7 +139,7 @@ public enum WindHistory {
     public static func stations(_ spot: Spot) -> [(site: String, name: String)] {
         switch spot {
         case .kihei: return [("kihei", "Kīhei station"), ("wailea", "Wailea")]
-        case .maliko: return [("hookipa", "Hoʻokipa")]
+        case .maliko: return [("hookipa", "Hoʻokipa"), ("kanaha", "Kanaha")]
         }
     }
 

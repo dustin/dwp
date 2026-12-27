@@ -143,7 +143,7 @@ object WindHistory {
     /** (site, name) for a spot's page, top of the run first. */
     fun stations(spot: Spot): List<Pair<String, String>> = when (spot) {
         Spot.KIHEI -> listOf("kihei" to "Kīhei station", "wailea" to "Wailea")
-        Spot.MALIKO -> listOf("hookipa" to "Hoʻokipa")
+        Spot.MALIKO -> listOf("hookipa" to "Hoʻokipa", "kanaha" to "Kanaha")
     }
 
     /** The window (epoch s) and the HST days it covers, oldest first. */
