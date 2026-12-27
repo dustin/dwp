@@ -14,7 +14,7 @@ cd "$(dirname "$0")"
 # xctrace colors its logs (dark grey) and doesn't always reset: strip colors
 # from what's shown, and reset the terminal when done.
 plain() { sed $'s/\x1b\\[[0-9;]*m//g'; }
-trap 'printf "\033[0m"' EXIT
+. ./sims.sh  # resets the terminal, and shuts down the simulator if we booted it
 ./gen
 sim="${DWP_WATCH_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *Apple Watch .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
 case "$sim" in
@@ -22,6 +22,7 @@ case "$sim" in
   *) dest="platform=watchOS Simulator,name=$sim"
      sim="$(xcrun simctl list devices available | grep -m1 -- "$sim" | sed -n 's/.*(\([0-9A-F-]\{36\}\)).*/\1/p')" ;;
 esac
+sims_use "$sim"
 echo "profile: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
 xcrun simctl bootstatus "$sim" -b
 mkdir -p build

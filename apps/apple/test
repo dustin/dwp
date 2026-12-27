@@ -20,6 +20,7 @@
 set -uo pipefail
 cd "$(dirname "$0")"
 logs=build/logs
+. ./sims.sh  # simulators this run boots are shut down again, however it ends
 rm -rf "$logs"
 mkdir -p "$logs"
 failed=0
@@ -132,6 +133,7 @@ print(best[1] if best else "")' "$@"
 }
 sim="${DWP_SIM:-$(newest iOS iPhone)}"
 wsim="${DWP_WATCH_SIM:-$(newest watchOS "Apple Watch")}"
+sims_use "$sim" "$wsim"
 
 # The watch app builds beside the iPhone steps (its own build folder, so the
 # two builds don't lock each other); its swipe test runs after them, on a
