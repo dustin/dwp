@@ -15,6 +15,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -103,6 +104,16 @@ object Store {
     val ui: StateFlow<UiState> = state.asStateFlow()
 
     fun tick() = state.update { it.copy(now = Instant.now()) }
+
+    // Refreshed only while something that shows these feeds is on screen
+    // (Conditions, a buoy, the run screen): Dustin, 2026-12-27, "if we're
+    // not looking at it, we don't need data from it". The cached copies
+    // show meanwhile, so a screen opens at once and then refreshes.
+    private val holds = MutableStateFlow(0)
+    /** How many screens on show read the feeds (HoldFeeds). */
+    val held: StateFlow<Int> = holds.asStateFlow()
+    fun hold() = holds.update { it + 1 }
+    fun release() = holds.update { maxOf(0, it - 1) }
 
     suspend fun refresh() {
         if (state.value.loading) return
@@ -349,4 +360,13 @@ private fun RateDialog(start: Int, onDismiss: () -> Unit, done: (Int) -> Unit) {
         confirmButton = { TextButton(onClick = { done(v.roundToInt()) }) { Text("Save") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
+}
+
+/** While this is composed, the spot feeds refresh (Store.hold). */
+@Composable
+fun HoldFeeds() {
+    DisposableEffect(Unit) {
+        Store.hold()
+        onDispose { Store.release() }
+    }
 }

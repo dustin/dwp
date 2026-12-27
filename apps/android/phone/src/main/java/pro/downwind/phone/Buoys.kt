@@ -211,6 +211,7 @@ fun LazyListScope.buoyItems(buoys: BuoysFeed?, now: Instant, open: (String) -> U
  */
 @Composable
 fun BuoyScreen(site: String) {
+    HoldFeeds()
     val ui by Store.ui.collectAsState()
     val now = ui.now
     val b = ui.buoys?.buoy(site)

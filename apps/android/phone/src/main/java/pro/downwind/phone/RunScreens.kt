@@ -426,6 +426,7 @@ private fun PlaceGuideView(place: PlaceGuide, heading: Double?) {
 /** While recording, full screen: status, the pages, Out now and Stop. */
 @Composable
 fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> Unit) {
+    HoldFeeds()
     val live by LiveSender.ui.collectAsState()
     val screen by RunPrefs.screen.collectAsState()
     var now by remember { mutableDoubleStateOf(nowS()) }

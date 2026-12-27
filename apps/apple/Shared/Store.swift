@@ -170,4 +170,28 @@ final class Store: ObservableObject {
         ticker?.cancel()
         ticker = nil
     }
+
+    // The phone refreshes only while something that shows these feeds is
+    // on screen (the Conditions tab, the run screen): Dustin, 2026-12-27,
+    // "if we're not looking at it, we don't need data from it". Each holds
+    // while it shows; the app going inactive stops the ticker, and coming
+    // back starts it again only if something still holds. The cached copies
+    // are shown meanwhile, so a screen opens at once and then refreshes.
+    private var holds = 0
+    private var active = true
+
+    func hold() {
+        holds += 1
+        if holds == 1, active { start() }
+    }
+
+    func release() {
+        holds = max(0, holds - 1)
+        if holds == 0 { stop() }
+    }
+
+    func phase(active: Bool) {
+        self.active = active
+        if active, holds > 0 { start() } else if !active { stop() }
+    }
 }

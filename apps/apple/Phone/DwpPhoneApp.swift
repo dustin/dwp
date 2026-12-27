@@ -38,7 +38,7 @@ struct DwpPhoneApp: App {
                 PhoneView()
                 if recorder.phase != .idle {
                     Group {
-                        if case .done(let id) = recorder.phase { PhoneRunSummary(id: id) } else { PhoneRunView() }
+                        if case .done(let id) = recorder.phase { PhoneRunSummary(id: id) } else { PhoneRunView().holdsFeeds() }
                     }
                     .background(Color(.systemBackground).ignoresSafeArea())
                 }
@@ -49,9 +49,8 @@ struct DwpPhoneApp: App {
                 .environmentObject(uploads)
                 .environmentObject(recorder)
                 .environmentObject(live)
-                .onAppear { store.start() }
                 .onChange(of: phase) { _, p in
-                    if p == .active { store.start() } else { store.stop() }
+                    store.phase(active: p == .active)  // refreshes only while Conditions or a run shows
                     if p == .active {
                         Task { await runs.flush() }
                         uploads.kick()
@@ -124,7 +123,7 @@ struct PhoneView: View {
     var body: some View {
         let record = RecordButton { sheet = .start }
         TabView(selection: $tab) {
-            ConditionsTab(record: record)
+            ConditionsTab(record: record).holdsFeeds()
                 .tabItem { Label("Conditions", systemImage: "sun.max") }
                 .tag(PhoneTab.conditions)
             LiveTab(rider: following, record: record)
@@ -271,4 +270,21 @@ struct ConditionsTab: View {
     func toPicker(_ proxy: ScrollViewProxy) {
         DispatchQueue.main.async { proxy.scrollTo(Self.pickerAnchor, anchor: .top) }
     }
+}
+
+/// While this shows, the spot feeds refresh (Store.hold): the Conditions
+/// tab and the run screen. Nothing else on the phone reads them.
+private struct HoldsFeeds: ViewModifier {
+    @EnvironmentObject var store: Store
+    @State private var held = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { if !held { held = true; store.hold() } }
+            .onDisappear { if held { held = false; store.release() } }
+    }
+}
+
+extension View {
+    func holdsFeeds() -> some View { modifier(HoldsFeeds()) }
 }

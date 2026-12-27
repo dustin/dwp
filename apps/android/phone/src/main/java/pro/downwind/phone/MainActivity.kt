@@ -70,6 +70,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -169,27 +172,29 @@ class MainActivity : ComponentActivity() {
                 EditQueue.refresh() // and how the ones sent went
                 LiveAlerts.refresh() // a token can change; an earlier send may be waiting
                 LiveAlerts.loadCrews() // whose going the run cards pick out (#95)
+                val runs = Runs.get(this@MainActivity)
+                runs.kick() // anything still in the run outbox (it retries on its own)
+                // Gear and stats (for uploads, Start and the watch) once on
+                // coming back, and when the account becomes linked; not on a timer.
+                launch {
+                    runs.log.map { linkedRider(it.account) }.distinctUntilChanged().collect { rider ->
+                        if (rider == null) return@collect
+                        RunPrefs.refresh(rider)
+                        Uploads.linked()
+                        HealthExtras.linked()
+                    }
+                }
+                // The spot feeds every 30 s, only while a screen that shows
+                // them is up (Store.held); during a run every 5 min.
                 var refreshed = 0L
-                while (isActive) {
-                    val runs = Runs.get(this@MainActivity)
-                    if (Recorder.ui.value.running) {
-                        // During a run only the wind field reads this: every 5 min is
-                        // plenty, and the radio is for the live track.
-                        if (System.currentTimeMillis() - refreshed > 300_000) {
+                Store.held.map { it > 0 }.distinctUntilChanged().collectLatest { shown ->
+                    while (shown && isActive) {
+                        if (!Recorder.ui.value.running || System.currentTimeMillis() - refreshed > 300_000) {
                             Store.refresh()
                             refreshed = System.currentTimeMillis()
                         }
-                    } else {
-                        Store.refresh()
-                        refreshed = System.currentTimeMillis()
-                        runs.kick() // anything still in the run outbox, in the background
-                        linkedRider(runs.log.value.account)?.let { rider ->
-                            RunPrefs.refresh(rider) // gear and stats, for uploads, Start and the watch
-                            Uploads.linked()
-                            HealthExtras.linked()
-                        }
+                        delay(30_000)
                     }
-                    delay(30_000)
                 }
             }
         }
@@ -459,6 +464,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun Home(ui: UiState, open: (Screen) -> Unit) {
+    HoldFeeds()
     // A spot's file name, or "buoys".
     var picked by remember { mutableStateOf<String?>(null) }
     val order = ui.order
