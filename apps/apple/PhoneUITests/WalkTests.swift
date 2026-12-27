@@ -35,6 +35,10 @@ final class WalkTests: XCTestCase {
         executionTimeAllowance = 300
         app.launchEnvironment["DWP_WALK"] = "1"
         app.launchEnvironment["DWP_WALK_RIDER"] = ProcessInfo.processInfo.environment["DWP_WALK_RIDER"] ?? "dustin"
+        // apps/apple/test's per-screen timing (TEST_RUNNER_DWP_TIMING_DIR).
+        if let dir = ProcessInfo.processInfo.environment["DWP_TIMING_DIR"] {
+            app.launchEnvironment["DWP_TIMING_DIR"] = dir
+        }
         // A permission alert would cover the screens: say no and carry on.
         addUIInterruptionMonitor(withDescription: "permission alert") { alert in
             for b in ["Don’t Allow", "Don't Allow", "Not Now", "Cancel"] where alert.buttons[b].exists {

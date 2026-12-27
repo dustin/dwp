@@ -253,6 +253,21 @@ Data Layer instead of WatchConnectivity.
   2 s, spot pages switch, Record / Live map / You open and close, each
   step within 3 s.
 
+## Timing
+
+- `apps/apple/timing` on the Mac: a Release build in an iPhone simulator,
+  launched with `DWP_TIMING_DIR`. Use the app, press Return, and it prints
+  one row per screen: time to first draw, to its data, to ready, the longest
+  main-thread stall, and requests, kB and cached copies read per visit
+  (`timing-summary.py`). Then the slowest visits and the files fetched most.
+- The walk in `apps/apple/test` writes the same table to
+  `build/logs/timing.txt`, from a Debug build with the test tool reading
+  every screen: good for comparing screens, not for absolute times.
+- How: `Timing` in DwpFeed logs events (screens from `.screenName`, every
+  `URLSession.shared` request through `TimedNet`, cached reads in SiteFiles
+  and FeedClient, late frames from `FrameClock`, `Phone/Timing.swift`).
+  Without `DWP_TIMING_DIR`, which only a simulator launch has, it's off.
+
 ## Build and install
 
 The usual way onto the watch is TestFlight (below): run `apps/apple/release`.

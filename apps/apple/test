@@ -5,7 +5,8 @@
 # launch_check); the golden crew wire bytes read back (PhoneTests/) and the
 # smoke test (PhoneUITests/): opens fast, a scroll answered, pages switch,
 # every toolbar screen opens and closes; then the navigation walk
-# (PhoneUITests/WalkTests.swift, Phone/Walk.swift). Each iPhone step runs
+# (PhoneUITests/WalkTests.swift, Phone/Walk.swift), which also writes a
+# per-screen timing table (build/logs/timing.txt). Each iPhone step runs
 # only if the one before passed. Then the watch's swipe test (WatchUITests/,
 # built beside the iPhone steps): every page lands within a time limit. Any one UI test
 # stuck for over a minute is stopped and fails (the walk tests allow
@@ -229,8 +230,19 @@ elif ! sim_step iPhone DwpPhone iOS "$sim" smoke -derivedDataPath "$phone_dd" \
   skip walk "the smoke test failed"
 else
   # Its tests side by side, each in a clone of the simulator: they mostly wait.
+  # Each walk's app logs per-screen timing (Timing in DwpFeed) into
+  # build/timing; the table is in build/logs/timing.txt.
+  rm -rf build/timing
+  export TEST_RUNNER_DWP_TIMING_DIR="$(pwd)/build/timing"
   sim_step walk DwpPhone iOS "$sim" walk -derivedDataPath "$phone_dd" \
     -only-testing:DwpPhoneUITests/WalkTests -parallel-testing-enabled YES -parallel-testing-worker-count 3
+  unset TEST_RUNNER_DWP_TIMING_DIR
+  {
+    echo "Debug build, three walks side by side, the test tool reading each screen:"
+    echo "compare screens with each other; apps/apple/timing gives cleaner numbers."
+    python3 timing-summary.py build/timing
+  } > "$logs/timing.txt" 2>&1
+  printf '  per-screen timing: %s\n' "$logs/timing.txt"
 fi
 unset XCACTION
 

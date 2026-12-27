@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Per-screen timing of the iPhone app, used by hand:  apps/apple/timing
+# Builds Release (like TestFlight; Debug's timings mislead), launches it in an
+# iPhone simulator with DWP_TIMING_DIR set, and waits while you use it. Press
+# Return when done: it closes the app and prints a row per screen (how long
+# to first draw, to its data, to ready, the longest stall, requests and kB;
+# timing-summary.py says what each column means). No test tool runs, so
+# nothing else adds to the times. The simulator runs on the Mac's CPU and
+# network, so times aren't a phone's; sizes, counts and what's slow relative
+# to the rest carry over. The app is your simulator's own, signed in or not,
+# talking to the real servers, as in normal use.
+# DWP_SIM: an iPhone simulator name or id (default: the newest iOS's first).
+set -euo pipefail
+cd "$(dirname "$0")"
+. ./sims.sh
+./gen > /dev/null
+sim="${DWP_SIM:-$(xcrun simctl list devices available -j | python3 -c 'import json, re, sys
+best = None
+for rt, devs in json.load(sys.stdin)["devices"].items():
+    m = re.search(r"SimRuntime\.iOS-([0-9-]+)$", rt)
+    if not m:
+        continue
+    v = tuple(int(x) for x in m.group(1).split("-"))
+    for d in devs:
+        if d["name"].startswith("iPhone") and (best is None or v > best[0]):
+            best = (v, d["udid"])
+            break
+print(best[1] if best else "")')}"
+case "$sim" in
+  *-*-*-*-*) ;;
+  *) sim="$(xcrun simctl list devices available | grep -m1 -- "$sim" | sed -n 's/.*(\([0-9A-F-]\{36\}\)).*/\1/p')" ;;
+esac
+[ -n "$sim" ] || { echo "timing: no iPhone simulator" >&2; exit 1; }
+sims_use "$sim"
+echo "timing: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
+xcrun simctl boot "$sim" 2>/dev/null || true
+open -a Simulator --args -CurrentDeviceUDID "$sim"
+xcrun simctl bootstatus "$sim" -b > /dev/null
+mkdir -p build/logs
+dd=build/timing-dd
+echo "timing: building Release (log: build/logs/timing-build.log)"
+xcodebuild build -project DwpWatch.xcodeproj -scheme DwpPhone -destination "id=$sim" \
+  -configuration Release -derivedDataPath "$dd" CODE_SIGNING_ALLOWED=NO -quiet \
+  > build/logs/timing-build.log 2>&1 || { echo "timing: didn't build (see build/logs/timing-build.log)" >&2; exit 1; }
+xcrun simctl install "$sim" "$dd/Build/Products/Release-iphonesimulator/DwpPhone.app"
+out="$(pwd)/build/timing"
+rm -rf "$out"
+mkdir -p "$out"
+SIMCTL_CHILD_DWP_TIMING_DIR="$out" xcrun simctl launch --terminate-running-process "$sim" pro.downwind.app > /dev/null
+echo "timing: the app is up. Use it, then press Return here."
+read -r _
+xcrun simctl terminate "$sim" pro.downwind.app 2>/dev/null || true
+echo
+python3 timing-summary.py "$out"
+echo
+echo "raw events: $out/"

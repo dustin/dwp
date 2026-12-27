@@ -64,7 +64,9 @@ public struct FeedClient: Sendable {
     }
 
     func cached<T: Decodable>(_ name: String) -> T? {
+        let t0 = Timing.now()
         guard let dir = cacheDir, let data = try? Data(contentsOf: dir.appendingPathComponent(name)) else { return nil }
+        Timing.disk(base.appendingPathComponent(name).absoluteString, bytes: data.count, since: t0)
         return try? JSONDecoder().decode(T.self, from: data)
     }
 }

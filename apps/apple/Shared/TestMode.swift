@@ -1,3 +1,4 @@
+import DwpFeed
 import SwiftUI
 
 /// Test runs (2026-12-25, after a test sent Need help to everyone): the
@@ -82,8 +83,11 @@ enum Walk {
 extension View {
     /// Which screen this is, for the walk: "uploads", "upload:<id>". Put it
     /// on the screen's outermost view (inside any NavigationStack it owns).
+    /// Per-screen timing (Timing in DwpFeed) logs its coming and going.
     func screenName(_ name: String) -> some View {
         accessibilityElement(children: .contain).accessibilityIdentifier("screen:" + name)
+            .onAppear { Timing.screen("appear", name) }
+            .onDisappear { Timing.screen("disappear", name) }
     }
 
     /// The screen this link (or a button that pushes) opens, named as that

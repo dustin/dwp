@@ -63,7 +63,9 @@ public struct SiteFiles: Sendable {
 
     /// The last good copy on disk, however old.
     public func cached(_ path: String) -> Copy? {
+        let t0 = Timing.now()
         guard let file = file(path), let data = try? Data(contentsOf: file) else { return nil }
+        Timing.disk(url(path).absoluteString, bytes: data.count, since: t0)
         let at = (try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate]) as? Date
         return Copy(data: data, fetched: at ?? .distantPast)
     }

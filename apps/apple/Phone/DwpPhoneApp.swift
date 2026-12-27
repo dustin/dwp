@@ -21,6 +21,7 @@ struct DwpPhoneApp: App {
 
     init() {
         Heartbeat.start()  // apps/apple/test's launch check only
+        Timing.startApp()  // per-screen timing only (apps/apple/timing), before Walk.start
         Walk.start()  // the navigation walk only (PhoneUITests/WalkTests.swift)
         UNUserNotificationCenter.current().delegate = NotificationRelay.shared
         Pairing.shared.start() // hear the paired watch's id and vouch for it
