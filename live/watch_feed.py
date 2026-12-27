@@ -545,7 +545,8 @@ def unwrap(text):
 
 
 def surf_alerts(alerts, spot, now):
-    """The NWS High Surf Advisories / Warnings in force for a spot, from
+    """The NWS High Surf Advisories / Warnings in force for a spot (started
+    and not ended), from
     live/alerts.json (live/surf-alerts): [{event, warning, headline, what,
     description, shores, sent, ends, url}], sent and ends as HST times or
     null, description the full NWS text unwrapped into paragraphs."""
@@ -560,7 +561,13 @@ def surf_alerts(alerts, spot, now):
             ends = datetime.fromisoformat(a["ends"]).timestamp() if a.get("ends") else None
         except ValueError:
             ends = None
-        if spot not in (a.get("spots") or []) or (ends is not None and ends <= now):
+        try:
+            onset = datetime.fromisoformat(a["onset"]).timestamp() if a.get("onset") else None
+        except ValueError:
+            onset = None
+        # ended, or not in effect yet (a warning from midnight tonight)
+        if spot not in (a.get("spots") or []) or (ends is not None and ends <= now) \
+                or (onset is not None and onset > now):
             continue
         out.append({"event": a.get("event"), "warning": "warning" in (a.get("event") or "").lower(),
                     "headline": a.get("headline"), "what": a.get("what"),

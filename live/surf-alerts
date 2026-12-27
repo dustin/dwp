@@ -6,7 +6,9 @@ Maui, with which shores they're for.
 The Kīhei and Maliko pages, the hub and the e-paper displays read it (see
 web/lib/components/surf-alerts.js). Each alert lists the spots it touches:
 maliko for north or east facing shores, kihei for south or west, both when
-the text doesn't say.
+the text doesn't say. Alerts that haven't started yet (a warning from
+midnight tonight) are kept with their onset; readers leave them out until
+then.
 
     surf-alerts [--every SECONDS] [--once] [--dry-run] [--file NWS.json]
 
@@ -44,9 +46,12 @@ NWS_PAGE = "https://www.weather.gov/hfo/"
 
 DIRS = r"(?:north|south|east|west)[a-z]*"
 DIR_LIST = rf"{DIRS}(?:\s*,?\s*(?:and\s+)?{DIRS})*"
+# "north and east facing shores", "north-facing shores", or just "north
+# shores" (2026-12-27: "* WHERE...North shores of Maui.").
+FACING = r"(?:[\s-]+facing)?\s+shores"
 # "north and east facing shores of Molokai and Maui", up to the next such
 # phrase or the end.
-SHORES = re.compile(rf"({DIR_LIST})\s+facing\s+shores\s+of\s+(.*?)(?=,?\s*(?:and\s+)?{DIR_LIST}\s+facing|$)",
+SHORES = re.compile(rf"({DIR_LIST}){FACING}\s+of\s+(.*?)(?=,?\s*(?:and\s+)?{DIR_LIST}{FACING}|$)",
                     re.I | re.S)
 SPOT_FOR = {"north": "maliko", "east": "maliko", "south": "kihei", "west": "kihei"}
 
@@ -83,7 +88,7 @@ def what_shores(what):
     """The shores a WHAT line gives surf for ("For north facing shores,
     surf 10 to 15 feet. For west facing shores, ..."), in order."""
     found = []
-    for m in re.finditer(rf"({DIR_LIST})\s+facing\s+shores", what, re.I):
+    for m in re.finditer(rf"({DIR_LIST}){FACING}", what, re.I):
         for d in re.findall(r"north|south|east|west", m.group(1).lower()):
             if d not in found:
                 found.append(d)

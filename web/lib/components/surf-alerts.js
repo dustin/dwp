@@ -13,15 +13,17 @@ import {fetchJSON, LIVE_MS} from './net.js';
 
 const DATAHOST = 'd2qwe1xndvncw9.cloudfront.net';
 
-// The alerts that haven't ended, for `spot` (kihei or maliko) or all of
+// The alerts in effect (started and not ended: a warning from midnight
+// tonight waits until then), for `spot` (kihei or maliko) or all of
 // them. [] when the file is missing, unreadable or doesn't come within a
 // few seconds: no banner, and the page goes on without it.
 export async function fetchSurfAlerts(spot, now = new Date()) {
   try {
     const {alerts} = await fetchJSON(`https://${DATAHOST}/live/alerts.json`, {cache: 'no-cache', timeout: LIVE_MS});
     return alerts
-      .map(a => ({...a, ends: a.ends ? new Date(a.ends) : null, sent: a.sent ? new Date(a.sent) : null}))
-      .filter(a => (!a.ends || a.ends > now) && (!spot || a.spots.includes(spot)));
+      .map(a => ({...a, ends: a.ends ? new Date(a.ends) : null, sent: a.sent ? new Date(a.sent) : null,
+                  onset: a.onset ? new Date(a.onset) : null}))
+      .filter(a => (!a.ends || a.ends > now) && (!a.onset || a.onset <= now) && (!spot || a.spots.includes(spot)));
   } catch {
     return [];
   }

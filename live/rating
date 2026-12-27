@@ -145,6 +145,9 @@ class SurfAlerts:
             try:
                 if a.get("ends") and datetime.fromisoformat(a["ends"]).timestamp() <= now:
                     continue
+                # not in effect yet (a warning from midnight tonight)
+                if a.get("onset") and datetime.fromisoformat(a["onset"]).timestamp() > now:
+                    continue
             except ValueError:
                 pass
             out.append(a)
