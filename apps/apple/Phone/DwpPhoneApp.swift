@@ -234,6 +234,9 @@ struct ConditionsTab: View {
                 // neither the page nor the record button moves.
                 .fetchStatus(FetchStatus(store: store, now: tl.date))
             }
+            // Here, not inside the page below: that page is replaced on
+            // every spot switch and picker tap.
+            .conditionsRoutes()
             .navigationTitle("Conditions")
             .screenName("conditions")
             .navigationBarTitleDisplayMode(.inline)

@@ -24,20 +24,44 @@ func cachedThenFresh<T: Sendable>(_ files: SiteFiles, _ path: String, _ parse: @
     }
 }
 
+/// Where a spot page's links go. The links carry these values and the
+/// Conditions stack's root opens them (`conditionsRoutes()`), so a pushed
+/// page doesn't hang off a link inside the spot page, which is rebuilt on
+/// every tick, spot switch and picker tap (Back from Wind once left the
+/// wind page up with no Back button).
+enum ConditionsRoute: Hashable {
+    case cams(Spot), wind(Spot), tides, replay(Spot)
+}
+
+extension View {
+    /// Opens `ConditionsRoute` links: put it on the stack's root, outside
+    /// anything given a new `.id`.
+    func conditionsRoutes() -> some View {
+        navigationDestination(for: ConditionsRoute.self) { r in
+            switch r {
+            case .cams(let spot): CamsView(spot: spot)
+            case .wind(let spot): WindHistoryView(spot: spot)
+            case .tides: TidesView()
+            case .replay(let spot): DownwindReplayView(spot: spot)
+            }
+        }
+    }
+}
+
 /// Cams · Wind history · Tides, under a spot's numbers.
 struct ConditionsLinks: View {
     let spot: Spot
 
     var body: some View {
         HStack(spacing: 8) {
-            link("Cams", "camera") { CamsView(spot: spot) }
-            link("Wind", "wind") { WindHistoryView(spot: spot) }
-            link("Tides", "water.waves") { TidesView() }
+            link("Cams", "camera", .cams(spot))
+            link("Wind", "wind", .wind(spot))
+            link("Tides", "water.waves", .tides)
         }
     }
 
-    private func link<D: View>(_ title: String, _ icon: String, @ViewBuilder _ dest: @escaping () -> D) -> some View {
-        NavigationLink { dest() } label: {
+    private func link(_ title: String, _ icon: String, _ route: ConditionsRoute) -> some View {
+        NavigationLink(value: route) {
             Label(title, systemImage: icon).font(.subheadline)
                 .frame(maxWidth: .infinity).padding(.vertical, 8)
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemBackground)))
@@ -52,7 +76,7 @@ struct WhereLink: View {
     let spot: Spot
 
     var body: some View {
-        NavigationLink { DownwindReplayView(spot: spot) } label: {
+        NavigationLink(value: ConditionsRoute.replay(spot)) {
             Text("See where people ride →").font(.subheadline)
         }
         .opens("replay:\(spot.rawValue)")
