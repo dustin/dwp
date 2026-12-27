@@ -56,7 +56,7 @@ struct KJLabel: View {
         if let kj = buoy.kj {
             HStack(spacing: 2) {
                 Text("\(kj) kJ").foregroundStyle(.yellow)
-                if let t = buoy.swellTrend { Text(t.arrow).foregroundStyle(t.color) }
+                if let t = buoy.swellTrend, t != .steady { Text(t.arrow).foregroundStyle(t.color) }
             }
         }
     }

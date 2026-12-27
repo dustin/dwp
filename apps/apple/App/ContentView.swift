@@ -158,10 +158,11 @@ extension ContentView {
         }.joined(separator: " · ")
     }
 
-    /// The first live buoy's dominant swell and trend: "Waimea Bay 8.9 ft 14 s NW ↓".
+    /// The first live buoy's dominant swell and trend: "Waimea Bay 8.9 ft 14 s NW ↓"
+    /// (no arrow when steady: → read as a direction).
     func buoysLine(_ now: Date) -> String {
         guard let b = store.buoys?.buoys.first(where: { !$0.isOffline(now: now) }) else { return "" }
-        return [b.label, BuoyText.line(b.heightFt, b.period, nil), b.dir.map(Compass.name), b.swellTrend?.arrow]
+        return [b.label, BuoyText.line(b.heightFt, b.period, nil), b.dir.map(Compass.name), b.swellTrend.flatMap { $0 == .steady ? nil : $0.arrow }]
             .compactMap { $0 }.joined(separator: " ")
     }
 }
