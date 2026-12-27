@@ -81,4 +81,16 @@ class VersusTest {
         assertNull(rows[1].winner(listOf(r1, r2)))
         assertEquals(0, rows[2].winner(listOf(r1, r2)))
     }
+
+    @Test
+    fun comparedGear() {
+        val r1 = RunSummary("a", 0.0, 3520.0, 17.9, gear = mapOf("foil" to "Orca 685", "board" to "Gator 95"))
+        val r2 = RunSummary("b", 0.0, 3672.0, 18.2, foil = "Orca 685", board = "Kalama 105", tail = "S 185")
+        val rows = ComparedGear.rows(listOf(r1, r2))
+        assertEquals(listOf("board", "foil"), rows[0].map { it.kind })
+        assertEquals(listOf("board", "foil", "tail"), rows[1].map { it.kind })
+        assertEquals(listOf(false, true, false), rows[1].map { it.same })
+        assertEquals("Tail", rows[1][2].label)
+        assertEquals(listOf(false, false), ComparedGear.rows(listOf(r1))[0].map { it.same })
+    }
 }

@@ -265,3 +265,38 @@ public struct RunsSideBySide: Sendable, Identifiable {
         return vs.filter { $0.1 == best.1 }.count > 1 ? nil : best.0
     }
 }
+
+/// A run's equipment for Compare: each kind it has, in activities.csv's
+/// order, and whether every compared run had the same (shown quieter, so
+/// the differences stand out).
+public struct ComparedGear: Sendable, Hashable, Identifiable {
+    public var kind: String
+    public var label: String
+    public var name: String
+    public var same: Bool
+    public var id: String { kind }
+
+    /// Each run's gear: runs.csv's gear JSON, else its foil, board and tail.
+    public static func of(_ run: RunSummary) -> [String: String] {
+        if let g = run.gear, !g.isEmpty { return g }
+        var g: [String: String] = [:]
+        if let f = run.foil { g["foil"] = f }
+        if let b = run.board { g["board"] = b }
+        if let t = run.tail { g["tail"] = t }
+        return g
+    }
+
+    /// One list per run, kinds in the activities' order; [] for a run with none.
+    public static func rows(_ runs: [RunSummary], activities: [Activity] = []) -> [[ComparedGear]] {
+        let gear = runs.map { of($0) }
+        let kinds = GearKind.all(activities, also: gear.flatMap(\.keys)).map(\.rawValue)
+        return gear.map { g in
+            kinds.compactMap { k in
+                g[k].map { n in
+                    ComparedGear(kind: k, label: k.replacingOccurrences(of: "_", with: " ").capitalized, name: n,
+                                 same: runs.count > 1 && gear.allSatisfy { $0[k] == n })
+                }
+            }
+        }
+    }
+}

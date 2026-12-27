@@ -254,3 +254,30 @@ class RunsSideBySide(val label: String, val lower: Boolean = false, val neutral:
         ).filter { row -> runs.any { row.value(it) != null } }
     }
 }
+
+/**
+ * A run's equipment for Compare: each kind it has, in activities.csv's order, and whether every
+ * compared run had the same (shown quieter, so the differences stand out).
+ */
+data class ComparedGear(val kind: String, val label: String, val name: String, val same: Boolean) {
+    companion object {
+        /** Each run's gear: runs.csv's gear JSON, else its foil, board and tail. */
+        fun of(run: RunSummary): Map<String, String> =
+            run.gear?.takeIf { it.isNotEmpty() }
+                ?: listOfNotNull(run.foil?.let { "foil" to it }, run.board?.let { "board" to it }, run.tail?.let { "tail" to it }).toMap()
+
+        /** One list per run, kinds in the activities' order; empty for a run with none. */
+        fun rows(runs: List<RunSummary>, activities: List<Activity> = emptyList()): List<List<ComparedGear>> {
+            val gear = runs.map(::of)
+            val kinds = GearKind.all(activities, gear.flatMap { it.keys }).map { it.slug }
+            return gear.map { g ->
+                kinds.mapNotNull { k ->
+                    g[k]?.let { n ->
+                        ComparedGear(k, k.replace("_", " ").split(" ").joinToString(" ") { w -> w.replaceFirstChar { it.uppercase() } }, n,
+                            runs.size > 1 && gear.all { it[k] == n })
+                    }
+                }
+            }
+        }
+    }
+}

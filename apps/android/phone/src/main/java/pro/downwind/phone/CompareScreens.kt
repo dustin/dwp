@@ -72,6 +72,11 @@ import pro.downwind.wear.feed.RunList
 import pro.downwind.wear.feed.RunSummary
 import pro.downwind.wear.feed.RunsOnOneClock
 import pro.downwind.wear.feed.RunsSideBySide
+import pro.downwind.wear.feed.ComparedGear
+import pro.downwind.wear.record.RunPrefs
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import pro.downwind.wear.feed.SharedCourse
 import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.SiteRider
@@ -214,16 +219,17 @@ fun CompareScreen(runs: List<String>, together: Boolean) {
                 Text(readout(clock, c, pairs, together), fontWeight = FontWeight.SemiBold)
                 Slider(f, { f = it })
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    pairs.forEachIndexed { i, (r, id) ->
+                    pairs.forEachIndexed { i, _ ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(8.dp).background(colorOf(i), CircleShape))
-                            Text(if (together) OtherRiders.name(r)
-                                else (if (r == pairs[0].first) "" else OtherRiders.name(r) + " ") + (OtherRiders.run(r, id)?.let { RunText.day(it.start) } ?: id),
-                                fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+                            Text(runLabel(pairs, i, together), fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
                         }
                     }
                 }
-                if (summaries.size == pairs.size) SideBySide(summaries)
+                if (summaries.size == pairs.size) {
+                    SideBySide(summaries)
+                    Equipment(summaries, pairs, together)
+                }
             }
         }
     }
@@ -244,6 +250,38 @@ private fun readout(clock: RunsOnOneClock, c: Double, pairs: List<Pair<String, S
     if (abs(d) < 5) return "$at · level"
     val label = if (pairs[0].first == pairs[1].first) (if (d > 0) "This run" else "That run") else OtherRiders.name(pairs[if (d > 0) 0 else 1].first)
     return "$at · $label ${abs(d).roundToInt()} m ahead"
+}
+
+private fun runLabel(pairs: List<Pair<String, String>>, i: Int, together: Boolean): String {
+    val (r, id) = pairs[i]
+    return if (together) OtherRiders.name(r)
+    else (if (r == pairs[0].first) "" else OtherRiders.name(r) + " ") + (OtherRiders.run(r, id)?.let { RunText.day(it.start) } ?: id)
+}
+
+/** What each run was ridden on; gear every run shared is quieter, so the differences stand out. */
+@Composable
+private fun Equipment(rs: List<RunSummary>, pairs: List<Pair<String, String>>, together: Boolean) {
+    val activities by RunPrefs.activities.collectAsState()
+    val gear = ComparedGear.rows(rs, activities)
+    if (gear.all { it.isEmpty() }) return
+    Column(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Equipment", color = Secondary, fontSize = 12.sp)
+        gear.forEachIndexed { i, g ->
+            Row {
+                Box(Modifier.padding(top = 4.dp).size(8.dp).background(colorOf(i), CircleShape))
+                Column(Modifier.padding(start = 6.dp)) {
+                    Text(runLabel(pairs, i, together), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    if (g.isEmpty()) Text("Not recorded", fontSize = 14.sp, color = Secondary)
+                    else Text(buildAnnotatedString {
+                        g.forEachIndexed { j, x ->
+                            withStyle(SpanStyle(color = Secondary)) { append((if (j == 0) "" else " · ") + x.label + " ") }
+                            withStyle(SpanStyle(color = if (x.same) Secondary else Color.White)) { append(x.name) }
+                        }
+                    }, fontSize = 14.sp)
+                }
+            }
+        }
+    }
 }
 
 @Composable

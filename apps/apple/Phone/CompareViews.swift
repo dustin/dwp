@@ -110,6 +110,7 @@ struct CompareView: View {
                     Slider(value: $f, in: 0...1)
                     legend
                     glance(summaries)
+                    equipment(summaries)
                 }
                 .padding(.horizontal)
             }
@@ -153,12 +154,48 @@ struct CompareView: View {
             ForEach(Array(runs.enumerated()), id: \.offset) { i, r in
                 HStack(spacing: 4) {
                     Circle().fill(compareColors[i % compareColors.count]).frame(width: 8, height: 8)
-                    Text(together ? shownName(r.rider, others)
-                         : (r.rider == runs[0].rider ? "" : shownName(r.rider, others) + " ")
-                            + (others.run(r.rider, r.id).map { RunText.day($0.start) } ?? r.id))
-                        .font(.caption)
+                    Text(runLabel(r)).font(.caption)
                 }
             }
+        }
+    }
+
+    private func runLabel(_ r: RiderRun) -> String {
+        together ? shownName(r.rider, others)
+            : (r.rider == runs[0].rider ? "" : shownName(r.rider, others) + " ")
+                + (others.run(r.rider, r.id).map { RunText.day($0.start) } ?? r.id)
+    }
+
+    /// What each run was ridden on; gear every run shared is quieter, so the differences stand out.
+    @ViewBuilder
+    private func equipment(_ rs: [RunSummary]) -> some View {
+        let gear = rs.count == runs.count ? ComparedGear.rows(rs, activities: RunChoiceStore.shared.activities) : []
+        if gear.contains(where: { !$0.isEmpty }) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Equipment").font(.caption).foregroundStyle(.secondary)
+                ForEach(Array(gear.enumerated()), id: \.offset) { i, g in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Circle().fill(compareColors[i % compareColors.count]).frame(width: 8, height: 8)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(runLabel(runs[i])).font(.caption.bold())
+                            if g.isEmpty {
+                                Text("Not recorded").font(.subheadline).foregroundStyle(.secondary)
+                            } else {
+                                g.reduce(Text(verbatim: "")) { t, x in
+                                    let quiet = Text(verbatim: (x.id == g.first?.id ? "" : " · ") + x.label + " ")
+                                        .foregroundStyle(.secondary)
+                                    let name = Text(verbatim: x.name).foregroundStyle(x.same ? Color.secondary : Color.primary)
+                                    return Text("\(t)\(quiet)\(name)")
+                                }
+                                .font(.subheadline)
+                            }
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
         }
     }
 

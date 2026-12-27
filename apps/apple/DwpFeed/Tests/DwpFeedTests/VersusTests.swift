@@ -76,4 +76,21 @@ final class VersusTests: XCTestCase {
         XCTAssertNil(rows[1].winner([r1, r2]))
         XCTAssertEqual(rows[2].winner([r1, r2]), 0)
     }
+
+    func testComparedGear() {
+        var r1 = RunSummary(id: "a", start: Date(), durationSec: 3520, distanceKm: 17.9, startBeach: "Maliko",
+                            endBeach: "Kahului Harbor", region: "North Shore", downwind: true, hasTrack: true)
+        r1.gear = ["foil": "Orca 685", "board": "Gator 95"]
+        var r2 = r1
+        r2.gear = nil
+        r2.foil = "Orca 685"
+        r2.board = "Kalama 105"
+        r2.tail = "S 185"
+        let rows = ComparedGear.rows([r1, r2])
+        XCTAssertEqual(rows[0].map(\.kind), ["board", "foil"])
+        XCTAssertEqual(rows[1].map(\.kind), ["board", "foil", "tail"])
+        XCTAssertEqual(rows[1].map(\.same), [false, true, false])
+        XCTAssertEqual(rows[1][2].label, "Tail")
+        XCTAssertEqual(ComparedGear.rows([r1])[0].map(\.same), [false, false])
+    }
 }
