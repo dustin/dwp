@@ -57,6 +57,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -85,6 +87,9 @@ import java.time.Instant
  */
 class MainActivity : ComponentActivity() {
     private val store: Store by viewModels()
+    /** When the start screen's gear was last asked for, and for whom. */
+    private var prefsAt = 0L
+    private var prefsRider: String? = null
 
     /** Live run alerts are on in the phone app: may this watch show them? The answer goes to the phone. */
     private val askNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -116,9 +121,27 @@ class MainActivity : ComponentActivity() {
                 Recorder.resumeIfNeeded() // a run whose service didn't come back
                 pro.downwind.wear.WearPush.refresh() // the group's "nearly there" asks, made on the phone too
                 RunUploads.kick()
+                val runs = Runs.get(this@MainActivity)
+                runs.kick() // anything still in the run outbox (it retries on its own)
+                // The start screen's foils and boards on coming back (at most
+                // every 15 min) and when the account becomes linked; not on a
+                // timer (Dustin 2026-12-27: the least the app can do).
+                launch {
+                    runs.log.map { l -> l.account?.takeIf { it.status == "linked" }?.name }.distinctUntilChanged().collect { rider ->
+                        if (rider == null) return@collect
+                        // A wrist raise resumes the app: at most every 15 min.
+                        val now = System.currentTimeMillis()
+                        if (rider == prefsRider && now - prefsAt < 900_000) return@collect
+                        prefsRider = rider
+                        prefsAt = now
+                        RunPrefs.refresh(rider)
+                        RunUploads.linked()
+                    }
+                }
+                // The conditions pages are what's on screen: their feeds every
+                // 30 s, not while dimmed, every 5 min during a run.
                 var refreshed = 0L
                 while (isActive) {
-                    val runs = Runs.get(this@MainActivity)
                     if (Recorder.ui.value.running) {
                         // During a run only the wind field reads this: every 5 min is
                         // plenty, and the radio is for the live track.
@@ -129,11 +152,6 @@ class MainActivity : ComponentActivity() {
                     } else if (!ambient) { // nobody is reading a dimmed conditions page
                         store.refresh()
                         refreshed = System.currentTimeMillis()
-                        runs.kick() // anything still in the run outbox, in the background
-                        runs.log.value.account?.takeIf { it.status == "linked" }?.name?.let { rider ->
-                            RunPrefs.refresh(rider) // the start screen's foils and boards
-                            RunUploads.linked()
-                        }
                     }
                     delay(30_000)
                 }
