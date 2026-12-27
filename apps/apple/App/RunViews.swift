@@ -143,7 +143,7 @@ struct RunView: View {
     /// -1 Stop, 0 the stack.
     @State private var side = 0
     @State private var at: Slot = .run(0)
-    /// The crown's place in the stack, in pages (0 = top). Below 0 is the
+    /// The crown's place in the stack, in `perPage` units a page (0 = top). Below 0 is the
     /// "keep turning up" past Need help.
     @State private var crown = 0.0
     @State private var placed = false
@@ -158,6 +158,9 @@ struct RunView: View {
 
     /// Crown units past the top to send Need help (about 1½ turns; tune on a watch).
     static let spin = 8.0
+    /// Crown units per page in the stack: one unit a page flipped through pages far too
+    /// fast (Dustin 2026-12-27). Raise to make page turns slower still.
+    static let perPage = 3.0
     /// Need help's crown send (Dustin 2026-12-25: scrolling around must never send it): the crown
     /// held still this long on Need help, then turned up steadily; turning back or stopping for `resetAfter` resets.
     static let still = 3.0
@@ -277,7 +280,7 @@ struct RunView: View {
         .focusable()
         .focused($focused)
         .digitalCrownRotation($crown, from: slots.first.map(Self.isHelp) == true ? -Self.spin - 0.5 : 0,
-                              through: Double(max(slots.count - 1, 0)), by: nil,
+                              through: Double(max(slots.count - 1, 0)) * Self.perPage, by: nil,
                               sensitivity: .medium, isContinuous: false, isHapticFeedbackEnabled: false)
         .onChange(of: crown) { was, c in turned(from: was, to: c, slots: slots) }
         // The crown only reaches a focused view. Asking at once on appear can be too
@@ -312,7 +315,7 @@ struct RunView: View {
     private func place(_ i: Int, in slots: [Slot]) {
         guard slots.indices.contains(i) else { return }
         at = slots[i]
-        crown = Double(i)
+        crown = Double(i) * Self.perPage
         moved = Date()
         spinning = false
     }
@@ -378,7 +381,7 @@ struct RunView: View {
             }
             return
         }
-        let i = min(slots.count - 1, max(0, Int(c.rounded())))
+        let i = min(slots.count - 1, max(0, Int((c / Self.perPage).rounded())))
         guard slots.indices.contains(i), slots[i] != at else { return }
         withAnimation(.easeOut(duration: 0.15)) { at = slots[i] }
         WKInterfaceDevice.current().play(.click)
