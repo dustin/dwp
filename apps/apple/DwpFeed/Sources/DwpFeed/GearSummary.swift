@@ -257,7 +257,7 @@ public struct GearKind: RawRepresentable, Hashable, Sendable, Identifiable {
             let i = left.firstIndex { (before[$0] ?? []).isSubset(of: Set(out)) } ?? 0
             out.append(left.remove(at: i))
         }
-        out += also.filter { !out.contains($0) }.sorted()
+        out += Set(also).subtracting(out).sorted()
         return out.map { GearKind($0) }
     }
 }
