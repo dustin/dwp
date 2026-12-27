@@ -240,10 +240,11 @@ struct ConditionsTab: View {
             // Updating / can't update: in the slot beside the record button,
             // so neither the page nor the button moves.
             .toolbar {
+                // No clock here: the store's own changes (loading, done,
+                // failed) redraw it, and a TimelineView in the toolbar didn't
+                // go well.
                 ToolbarItem(placement: .topBarTrailing) {
-                    TimelineView(.periodic(from: .now, by: 10)) { tl in
-                        record.with(status: FetchStatus(store: store, now: tl.date))
-                    }
+                    record.with(status: FetchStatus(store: store, now: .now))
                 }
             }
         }

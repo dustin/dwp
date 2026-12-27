@@ -28,13 +28,16 @@ struct StatusBadge: View {
 
     var body: some View {
         #if os(iOS)
-        // Always there at one size, both views always in place (only their
-        // opacity changes), so nothing beside it in the toolbar shifts.
+        // Always one size, so nothing beside it in the toolbar shifts. The
+        // spinner exists only while loading: a hidden one still animates,
+        // and in the toolbar that redrew it endlessly (slow, crashing).
         ZStack {
-            ProgressView().controlSize(.small).opacity(status.loading ? 1 : 0)
-            Image(systemName: "exclamationmark.triangle")
-                .font(.caption).foregroundStyle(WindClass.hard.color)
-                .opacity(!status.loading && status.failedAt != nil ? 1 : 0)
+            if status.loading {
+                ProgressView().controlSize(.small)
+            } else if status.failedAt != nil {
+                Image(systemName: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(WindClass.hard.color)
+            }
         }
         .frame(width: 22, height: 22)
         .accessibilityElement()
