@@ -180,10 +180,10 @@ struct RecordButton: View {
     }
 }
 
-/// One scroll view: Today's pick, then the spot picker (pinned under the
-/// title once scrolled to), then that spot's page. Picking a spot, or
-/// tapping the one showing, scrolls to the picker: Today's pick is out of
-/// the way when digging into a spot.
+/// One scroll view: Today's pick, then the spot picker, then that spot's
+/// page. Once the picker scrolls under the title a copy of it stays there.
+/// Picking a spot, or tapping the one showing, scrolls to the picker:
+/// Today's pick is out of the way when digging into a spot.
 struct ConditionsTab: View {
     @EnvironmentObject var store: Store
     let record: RecordButton
@@ -192,6 +192,8 @@ struct ConditionsTab: View {
     /// Bumped by every tap on the spot picker, so tapping the spot that's
     /// already showing also goes back to its top.
     @State private var taps = 0
+    /// The picker has scrolled under the title: show the pinned copy.
+    @State private var pinned = false
 
     var body: some View {
         NavigationStack {
@@ -202,42 +204,35 @@ struct ConditionsTab: View {
                     let tab = picked ?? order[0].rawValue
                     let pick = store.pick(now: tl.date)
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 8, pinnedViews: [.sectionHeaders]) {
+                        // Not lazy: scrolling to the picker needs the real
+                        // heights above it, not estimates.
+                        VStack(alignment: .leading, spacing: 8) {
                             PickView(pick: pick, hours: pick?.spot.flatMap { store.feeds[$0]?.forecast?.hours } ?? [],
                                      now: tl.date)
                                 .padding(12)
                                 .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemBackground)))
                                 .padding(.horizontal)
                                 .padding(.top, 8)
-                            // Where a spot tap scrolls to: the picker's top.
-                            Color.clear.frame(height: 0).id(Self.pickerAnchor)
-                            Section {
-                                Group {
-                                    if let spot = Spot(rawValue: tab) {
-                                        SpotContent(spot: spot, feed: store.feeds[spot], now: tl.date,
-                                                    status: FetchStatus(store: store, now: tl.date))
-                                    } else {
-                                        BuoyList(now: tl.date)
-                                    }
+                            spotPicker(order: order, tab: tab)
+                                .id(Self.pickerAnchor)
+                                .onGeometryChange(for: Bool.self) { $0.frame(in: .scrollView).minY < 0 } action: { pinned = $0 }
+                            Group {
+                                if let spot = Spot(rawValue: tab) {
+                                    SpotContent(spot: spot, feed: store.feeds[spot], now: tl.date,
+                                                status: FetchStatus(store: store, now: tl.date))
+                                } else {
+                                    BuoyList(now: tl.date)
                                 }
-                                .padding(.horizontal, SpotPage.inset)
-                                // A new page per spot, so nothing carries over from the last one.
-                                .id(tab)
-                            } header: {
-                                // Surf alerts: the pick card names them; the spot page below lists its own.
-                                Picker("Spot", selection: Binding(get: { tab }, set: { picked = $0 })) {
-                                    ForEach(order) { s in
-                                        Text(s.label).tag(s.rawValue)
-                                    }
-                                    Text("Buoys").tag("buoys")
-                                }
-                                .pickerStyle(.segmented)
-                                .simultaneousGesture(TapGesture().onEnded { taps += 1 })
-                                .padding(.horizontal)
-                                .padding(.vertical, 6)
-                                .background(Color(.systemBackground))
                             }
+                            .padding(.horizontal, SpotPage.inset)
+                            // A new page per spot, so nothing carries over from the last one.
+                            .id(tab)
                         }
+                    }
+                    // An overlay, not an inset, so nothing in the page moves
+                    // when it shows.
+                    .overlay(alignment: .top) {
+                        if pinned { spotPicker(order: order, tab: tab) }
                     }
                     // In a Task of its own: refresh() changes the store, the
                     // view redraws, and SwiftUI cancels .refreshable's own
@@ -263,6 +258,22 @@ struct ConditionsTab: View {
     }
 
     static let pickerAnchor = "spot-picker"
+
+    /// The spot picker, in the page and pinned under the title.
+    func spotPicker(order: [Spot], tab: String) -> some View {
+        // Surf alerts: the pick card names them; the spot page below lists its own.
+        Picker("Spot", selection: Binding(get: { tab }, set: { picked = $0 })) {
+            ForEach(order) { s in
+                Text(s.label).tag(s.rawValue)
+            }
+            Text("Buoys").tag("buoys")
+        }
+        .pickerStyle(.segmented)
+        .simultaneousGesture(TapGesture().onEnded { taps += 1 })
+        .padding(.horizontal)
+        .padding(.vertical, 6)
+        .background(Color(.systemBackground))
+    }
 
     func toPicker(_ proxy: ScrollViewProxy) {
         DispatchQueue.main.async { proxy.scrollTo(Self.pickerAnchor, anchor: .top) }
