@@ -112,8 +112,25 @@ for f in s.get("testFailures", []):
 }
 
 # DWP_SIM / DWP_WATCH_SIM can be a simulator name or id.
-sim="${DWP_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *iPhone .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
-wsim="${DWP_WATCH_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *Apple Watch .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
+# By default the newest runtime's first iPhone / Apple Watch: the phones run
+# the newest iOS, and an older runtime has hidden a hang they had.
+newest() {
+  xcrun simctl list devices available -j | python3 -c 'import json, re, sys
+kind, prefix = sys.argv[1], sys.argv[2]
+best = None
+for rt, devs in json.load(sys.stdin)["devices"].items():
+    m = re.search(r"SimRuntime\.%s-([0-9-]+)$" % kind, rt)
+    if not m:
+        continue
+    v = tuple(int(x) for x in m.group(1).split("-"))
+    for d in devs:
+        if d["name"].startswith(prefix) and (best is None or v > best[0]):
+            best = (v, d["udid"])
+            break
+print(best[1] if best else "")' "$@"
+}
+sim="${DWP_SIM:-$(newest iOS iPhone)}"
+wsim="${DWP_WATCH_SIM:-$(newest watchOS "Apple Watch")}"
 
 # The watch runs beside the iPhone steps (its own simulator and build folder,
 # so the two builds don't lock each other); its lines print at the end.
