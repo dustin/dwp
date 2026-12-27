@@ -49,9 +49,26 @@ final class RunCorpusTests: XCTestCase {
 
     func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
 
-    func checkFilter(_ name: String, gpx: URL, want wantCsv: URL) throws {
-        let want = try csv(wantCsv)
-        let got = GpxFilter.filter(try gunzip(gpx))
+    /// body of each item on every core at once (the corpus is big and each
+    /// run is on its own), results in the items' order, nils left out.
+    /// Asserting stays on the test's thread: body only computes.
+    func parallel<A, T>(_ items: [A], _ body: (A) throws -> T?) throws -> [T] {
+        var out = [Result<T?, Error>?](repeating: nil, count: items.count)
+        out.withUnsafeMutableBufferPointer { buf in
+            DispatchQueue.concurrentPerform(iterations: items.count) { i in
+                buf[i] = Result { try body(items[i]) }
+            }
+        }
+        return try out.compactMap { try $0!.get() }
+    }
+
+    /// The server's filtered points and GpxFilter's, for checkFilter.
+    func filtered(gpx: URL, want wantCsv: URL) throws -> (want: [[String: String]], got: [GpxFilter.Filtered]) {
+        (try csv(wantCsv), GpxFilter.filter(try gunzip(gpx)))
+    }
+
+    func checkFilter(_ name: String, _ r: (want: [[String: String]], got: [GpxFilter.Filtered])) {
+        let (want, got) = r
         XCTAssertEqual(want.count, got.count, "\(name) points")
         for (i, (w, g)) in zip(want, got).enumerated() {
             let at = "\(name) point \(i)"
@@ -67,24 +84,25 @@ final class RunCorpusTests: XCTestCase {
     }
 
     func testGpxFilterMakesWhatTheServerMakes() throws {
-        var checked = 0
-        for run in try runs() {
+        typealias Got = (want: [[String: String]], got: [GpxFilter.Filtered])
+        let results = try parallel(runs()) { run -> (String, Got)? in
             let dwid = run["dwid"] as! String
-            guard let gpx = file("gpx/\(dwid).gpx.gz") else { continue }
-            try checkFilter(dwid, gpx: gpx, want: XCTUnwrap(file("filtered/\(dwid).csv.gz")))
-            checked += 1
+            guard let gpx = file("gpx/\(dwid).gpx.gz") else { return nil }
+            return (dwid, try filtered(gpx: gpx, want: XCTUnwrap(file("filtered/\(dwid).csv.gz"))))
         }
-        XCTAssertGreaterThan(checked, 0, "no run in the corpus has a GPX")
+        for (dwid, r) in results { checkFilter(dwid, r) }
+        XCTAssertGreaterThan(results.count, 0, "no run in the corpus has a GPX")
     }
 
     /// filter-cases.json (dwp #211): GPX files only for the filter.
     func testGpxFilterMakesWhatTheServerMakesOfTheFilterCases() throws {
         let cases = try XCTUnwrap(json("filter-cases.json")["cases"] as? [[String: Any]]).map { $0["name"] as! String }
         XCTAssertFalse(cases.isEmpty, "no filter cases")
-        for name in cases {
-            try checkFilter(name, gpx: XCTUnwrap(file("filter-cases/\(name).gpx.gz")),
-                            want: XCTUnwrap(file("filter-cases/\(name).csv.gz")))
+        let results = try parallel(cases) { name -> (String, (want: [[String: String]], got: [GpxFilter.Filtered]))? in
+            (name, try filtered(gpx: XCTUnwrap(file("filter-cases/\(name).gpx.gz")),
+                                want: XCTUnwrap(file("filter-cases/\(name).csv.gz"))))
         }
+        for (name, r) in results { checkFilter(name, r) }
     }
 
     lazy var rules: RunRules = try! RunRules(json: gunzip(file("rules.json.gz")!))
@@ -102,10 +120,9 @@ final class RunCorpusTests: XCTestCase {
     func testRunStatsAreWhatTheServerComputes() throws {
         let b = rules.edges
         let names = rules.beaches.mapValues(\.name)
-        var checked = 0
-        for run in try runs() {
+        let results = try parallel(runs()) { run -> ([String: Any], ImportStats.Stats, ImportStats.Trim?)? in
             let dwid = run["dwid"] as! String
-            guard let pts = try points(dwid) else { continue }
+            guard let pts = try points(dwid) else { return nil }
             let trims = run["trims"] as! [[String: Any]]
             let trim = trims.first.map { ImportStats.Trim(start: num($0["start_ts"]), end: num($0["end_ts"])) }
             let dropped = (run["dropped"] as! [[String: Any]]).map { num($0["ts"])! }
@@ -113,18 +130,21 @@ final class RunCorpusTests: XCTestCase {
                 ImportStats.Synth(tsi: num($0["tsi"])!, lat: num($0["lat"])!, lon: num($0["lon"])!, distance: num($0["distance"])!)
             }
             let g = ImportStats.stats(pts, trim: trim, dropped: dropped, synth: synth, beaches: b)
+            return (run, g, ImportStats.autoTrim(pts))
+        }
+        for (run, g, t) in results {
+            let dwid = run["dwid"] as! String
+            let trims = run["trims"] as! [[String: Any]]
             compare(dwid, run, g, names)
             // an automatic trim is what autoTrim makes (one by hand replaces it)
             if let auto = trims.first, (auto["reason"] as? String)?.hasPrefix("auto") == true {
-                let t = ImportStats.autoTrim(pts)
                 // the database keeps a trim to the microsecond
                 func us(_ v: Double?) -> Double? { v.map { ($0 * 1e6).rounded() / 1e6 } }
                 XCTAssertEqual(us(num(auto["start_ts"])), us(t?.start), "\(dwid) auto trim start")
                 XCTAssertEqual(us(num(auto["end_ts"])), us(t?.end), "\(dwid) auto trim end")
             }
-            checked += 1
         }
-        XCTAssertGreaterThan(checked, 0, "no run in the corpus has trackpoints")
+        XCTAssertGreaterThan(results.count, 0, "no run in the corpus has trackpoints")
     }
 
     func compare(_ dwid: String, _ run: [String: Any], _ g: ImportStats.Stats, _ names: [String: String]) {
@@ -156,39 +176,47 @@ final class RunCorpusTests: XCTestCase {
 
     func testLocalRunFromTheGpxIsWhatTheServerComputes() throws {
         let names = rules.beaches.mapValues(\.name)
-        var checked = 0
-        for run in try runs() {
+        let rules = self.rules  // lazy: made once, before the threads
+        let results = try parallel(runs()) { run -> ([String: Any], LocalRun.Processed, Double)? in
             let dwid = run["dwid"] as! String
-            guard let gpx = file("gpx/\(dwid).gpx.gz") else { continue }
+            guard let gpx = file("gpx/\(dwid).gpx.gz") else { return nil }
             // what the phone can know: dropped readings and synthesized ends come from the server
-            if !(run["dropped"] as! [Any]).isEmpty || !(run["synth"] as! [Any]).isEmpty { continue }
+            if !(run["dropped"] as! [Any]).isEmpty || !(run["synth"] as! [Any]).isEmpty { return nil }
             let trims = run["trims"] as! [[String: Any]]
             let hand = trims.first.flatMap { t -> ImportStats.Trim? in
                 (t["reason"] as? String)?.hasPrefix("auto") == true ? nil : ImportStats.Trim(start: num(t["start_ts"]), end: num(t["end_ts"]))
             }
             let p = LocalRun.process(try gunzip(gpx), rules: rules, trim: hand)
-            compare(dwid, run, p.stats, names)
-            let sum = LocalRun.summary(id: dwid, p, rules: rules)
-            XCTAssertEqual(sum.distanceKm, num(run["distance_km"]) ?? 0, accuracy: 1e-9, dwid)
-            checked += 1
+            return (run, p, LocalRun.summary(id: dwid, p, rules: rules).distanceKm)
         }
-        XCTAssertGreaterThan(checked, 0, "no run in the corpus has a GPX")
+        for (run, p, km) in results {
+            let dwid = run["dwid"] as! String
+            compare(dwid, run, p.stats, names)
+            XCTAssertEqual(km, num(run["distance_km"]) ?? 0, accuracy: 1e-9, dwid)
+        }
+        XCTAssertGreaterThan(results.count, 0, "no run in the corpus has a GPX")
     }
 
     func testNearestLandIsWhatTheServerFound() throws {
         XCTAssertEqual(rules.version, RunRules.version)
-        var checked = 0
-        for run in try runs() {
+        let land = rules.land
+        // Per run: how many points, and the ones that differ (as messages).
+        let results = try parallel(runs()) { run -> (Int, [String])? in
             let dwid = run["dwid"] as! String
+            var checked = 0
+            var wrong: [String] = []
             for p in try points(dwid) ?? [] {
                 guard let lat = p.lat, let lon = p.lon else { continue }
-                let got = rules.land.nearest(lat, lon)
-                XCTAssertEqual(got.lat, p.nearLat, "\(dwid) \(p.tsi)")
-                XCTAssertEqual(got.lon, p.nearLon, "\(dwid) \(p.tsi)")
+                let got = land.nearest(lat, lon)
+                if got.lat != p.nearLat || got.lon != p.nearLon {
+                    wrong.append("\(dwid) \(p.tsi): got \(got), server \(String(describing: p.nearLat)), \(String(describing: p.nearLon))")
+                }
                 checked += 1
             }
+            return (checked, wrong)
         }
-        XCTAssertGreaterThan(checked, 0, "no stored points")
+        for w in results.flatMap(\.1) { XCTFail(w) }
+        XCTAssertGreaterThan(results.map(\.0).reduce(0, +), 0, "no stored points")
     }
 }
 #endif
