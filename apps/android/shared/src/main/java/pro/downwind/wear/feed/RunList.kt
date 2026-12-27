@@ -62,6 +62,22 @@ data class RunSummary(
     val gear: Map<String, String>? = null,
 ) {
     val end: Double get() = start + durationSec
+
+    /**
+     * All its gear for a run page's subtitle, in activities.csv's kind order
+     * (foil, tail, board, then wing, kite, ...): "Armstrong HA925, KT SuperK
+     * 70L, Duotone Unit 5.5"; foil areas left off. Without the gear column,
+     * foil and board. Null with none.
+     */
+    val gearText: String? get() {
+        val order = listOf("foil", "tail", "board")
+        val all = gear ?: listOfNotNull(foil?.let { "foil" to it }, tail?.let { "tail" to it }, board?.let { "board" to it }).toMap()
+        fun rank(k: String) = order.indexOf(k).let { if (it < 0) order.size else it }
+        val names = all.entries.sortedWith(compareBy({ rank(it.key) }, { it.key }))
+            .map { it.value.replace(Regex("""\s+\d+\.\d+ cm2"""), "") }
+            .filter { it.isNotEmpty() && it != "unspecified" && !it.startsWith("unknown") }
+        return names.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
     val onFoilFraction: Double? get() = distanceOnFoil?.let { if (distanceKm > 0) it / (1000 * distanceKm) else null }
 
     companion object {

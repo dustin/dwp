@@ -88,7 +88,7 @@ struct RunPageView: View {
                             Text([RunText.day(run.start) + " " + RunText.clock(run.start),
                                   ActivityChoice(slug: run.activity ?? Activity.defaultSlug, downwind: run.downwind)
                                     .label(choices.activities),
-                                  run.foil ?? run.board]
+                                  run.gearText]
                                     .compactMap { $0 }.joined(separator: " · "))
                                 .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.leading)
                         }

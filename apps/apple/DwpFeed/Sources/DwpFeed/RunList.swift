@@ -58,6 +58,20 @@ public struct RunSummary: Codable, Sendable, Equatable, Identifiable {
     public var gear: [String: String]? = nil
 
     public var isLocal: Bool { local == true }
+
+    /// All its gear for a run page's subtitle, in activities.csv's kind
+    /// order (foil, tail, board, then wing, kite, ...): "Armstrong HA925,
+    /// KT SuperK 70L, Duotone Unit 5.5"; foil areas left off. Without the
+    /// gear column, foil and board. Nil with none.
+    public var gearText: String? {
+        let order = ["foil", "tail", "board"]
+        let all = gear ?? ["foil": foil, "tail": tail, "board": board].compactMapValues { $0 }
+        let rank = { (k: String) in order.firstIndex(of: k) ?? order.count }
+        let names = all.sorted { (rank($0.key), $0.key) < (rank($1.key), $1.key) }
+            .map { $0.value.replacingOccurrences(of: #"\s+\d+\.\d+ cm2"#, with: "", options: .regularExpression) }
+            .filter { !$0.isEmpty && $0 != "unspecified" && !$0.hasPrefix("unknown") }
+        return names.isEmpty ? nil : names.joined(separator: ", ")
+    }
     public var end: Date { start.addingTimeInterval(durationSec) }
     public var onFoilFraction: Double? {
         distanceOnFoil.flatMap { distanceKm > 0 ? $0 / (1000 * distanceKm) : nil }

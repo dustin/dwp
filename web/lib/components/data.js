@@ -199,6 +199,32 @@ export function fetchActivities() {
   return activitiesP;
 }
 
+// Every piece of gear a run went with, in the order activities.csv lists
+// kinds (foil, tail, board, then wing, kite, ...): [{kind, name}] from
+// runs.csv's gear JSON (dwp #187), with fetchMeta's shortened foil name.
+// Older exports have no gear column: their foil, tail and board.
+const GEAR_ORDER = ['foil', 'tail', 'board'];
+export function runGear(meta) {
+  let gear = {};
+  try { gear = typeof meta.gear === 'string' ? JSON.parse(meta.gear) : meta.gear ?? {}; } catch {}
+  if (!gear || !Object.keys(gear).length) gear = {foil: meta.foil, tail: meta.tail, board: meta.board};
+  const rank = k => (GEAR_ORDER.indexOf(k) + 1) || GEAR_ORDER.length + 1;
+  return Object.entries(gear)
+    .map(([kind, name]) => ({kind, name: kind === 'foil' && meta.foil && meta.foil !== 'unknown foil' ? meta.foil : name}))
+    .filter(g => g.name && g.name !== 'unknown foil' && g.name !== 'unspecified')
+    .sort((a, b) => rank(a.kind) - rank(b.kind) || a.kind.localeCompare(b.kind));
+}
+
+// "the Armstrong HA925, Speed 200 tail, KT SuperK 70L and Duotone Unit
+// 5.5 wing": a kind's word is added when the name doesn't say it (boards
+// and foils never need it).
+export function gearPhrase(meta) {
+  const names = runGear(meta).map(({kind, name}) =>
+    kind === 'foil' || kind === 'board' || new RegExp(kind === 'tail' ? 'tail|stab' : kind, 'i').test(name) ? name : `${name} ${kind}`);
+  if (!names.length) return '';
+  return `the ${names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]}`;
+}
+
 // The beaches' timing lines (dwp #138, #143), published as
 // runs/beach-lines.json by db/publish: GeoJSON LineStrings with properties
 // beach (its name), kind ('start' or 'finish') and name. None when it

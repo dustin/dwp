@@ -27,7 +27,7 @@ import * as tl from "./components/timeline.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {runRelevance} from "./components/relevance.js";
 import {courses, courseOf, courseHref, standing, clock as courseClock, diff as courseDiff} from "./components/courses.js";
-import {fetchMeta, fetchActivities, fetchRiders, riderNamer, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor, fetchRunJson} from "./components/data.js";
+import {fetchMeta, fetchActivities, fetchRiders, riderNamer, rider, riderFile, fetchTogether, fetchRun, fetchWind, fetchSwell, fetchSwellSpectrum, fetchSwellPartitionWindow, buoySite, runMidpoint, BUOY_DATA_START, toHstParam, spectrumSampleTime, reportTimes, fetchCamReport, fetchPanoReport, fetchBeachLines, courseLinesFor, fetchRunJson, gearPhrase} from "./components/data.js";
 
 // Every run, downwind or not: any run's page opens (the lists elsewhere
 // show downwinds only).
@@ -61,7 +61,7 @@ const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));
 
 <div>
     ${fmt.date(runMeta.ts)} at ${fmt.time(runMeta.ts)}
-    ${runMeta.foil ? `on the ${runMeta.foil}${runMeta.tail ? ` with the ${runMeta.tail}${/tail|stab/i.test(runMeta.tail) ? "" : " tail"}` : ""}` : runMeta.board ? `on the ${runMeta.board}` : ""}
+    ${gearPhrase(runMeta) ? `on ${gearPhrase(runMeta)}` : ""}
     · ${html`<a href="track.html?id=${runMeta.id}">Open map</a>`}${runMeta.has_track ? (() => {
       // A quiet ▾ after Open map: the track and pins as a file.
       let pins = [];

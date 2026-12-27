@@ -459,7 +459,7 @@ fun RunPageScreen(
                     Column(Modifier.weight(1f).padding(top = 10.dp)) {
                         Text(RunText.title(run), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text(listOfNotNull(RunText.day(run.start) + " " + RunText.clock(run.start),
-                            ActivityChoice(run.activity ?: Activity.DEFAULT, run.downwind).label(activities), run.foil ?: run.board)
+                            ActivityChoice(run.activity ?: Activity.DEFAULT, run.downwind).label(activities), run.gearText)
                             .joinToString(" · "), color = Secondary, fontSize = 12.sp,
                             modifier = Modifier.clickable { editing = true })
                     }
