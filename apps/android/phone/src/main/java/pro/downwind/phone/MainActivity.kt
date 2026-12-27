@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -463,6 +464,7 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
     val spot = Spot.entries.firstOrNull { it.file == tab }
     val pick = ui.pick
     val scope = rememberCoroutineScope()
+    val list = rememberLazyListState()
     // The big pull indicator only for a pull: the 30 s refreshes show the
     // small spinner in the top bar (StatusBadge) instead.
     var pulled by remember { mutableStateOf(false) }
@@ -474,6 +476,7 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
         ) {
             LazyColumn(
                 Modifier.fillMaxSize(),
+                state = list,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -488,7 +491,16 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
                         tabs.forEachIndexed { i, (key, label) ->
                             SegmentedButton(
                                 selected = key == tab,
-                                onClick = { picked = key },
+                                onClick = {
+                                    picked = key
+                                    // Scrolled down past the picker: start the spot
+                                    // at its top (picker at the top of the screen).
+                                    // Near the top already, leave Today's pick showing.
+                                    if (list.firstVisibleItemIndex > 1 ||
+                                        (list.firstVisibleItemIndex == 1 && list.firstVisibleItemScrollOffset > 0)) {
+                                        scope.launch { list.scrollToItem(1) }
+                                    }
+                                },
                                 shape = SegmentedButtonDefaults.itemShape(i, tabs.size),
                             ) { Text(label) }
                         }

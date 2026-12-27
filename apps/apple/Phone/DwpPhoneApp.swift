@@ -187,6 +187,9 @@ struct ConditionsTab: View {
     let record: RecordButton
     /// The page under Today's pick: a spot's rawValue, or "buoys".
     @State private var picked: String?
+    /// Bumped by every tap on the spot picker, so tapping the spot that's
+    /// already showing also goes back to its top.
+    @State private var taps = 0
 
     var body: some View {
         NavigationStack {
@@ -209,6 +212,7 @@ struct ConditionsTab: View {
                         Text("Buoys").tag("buoys")
                     }
                     .pickerStyle(.segmented)
+                    .simultaneousGesture(TapGesture().onEnded { taps += 1 })
                     .padding(.horizontal)
                     Group {
                         if let spot = Spot(rawValue: tab) {
@@ -218,6 +222,9 @@ struct ConditionsTab: View {
                             ScrollView { BuoyList(now: tl.date).padding(.horizontal, SpotPage.inset) }
                         }
                     }
+                    // A new page per spot (and per tap), so each opens at its
+                    // top instead of the last spot's scroll position.
+                    .id("\(tab)#\(taps)")
                     // In a Task of its own: refresh() changes the store, the
                     // view redraws, and SwiftUI cancels .refreshable's own
                     // task, which cancels the fetches ("Can't update").
