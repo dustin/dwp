@@ -318,6 +318,56 @@ class SettleTest(EditTest):
         with self.assertRaises(edits.Waiting):
             self.edit("activity", "sup_foil", "wing", run=never)
 
+    def test_delete_and_bring_back_by_redoing_the_upload(self):
+        upload, phone = "00000000-0000-0000-0000-0000000000dd", "00000000-0000-0000-0000-0000000000ee"
+        sha = "ab" * 32
+        self.sql(f"insert into app_uploads values ('{upload}', 'dustin', '{RUN}', now()), "
+                 f"('{phone}', 'dustin', '{RUN}', now());"
+                 f"insert into matrix_imports values ('{sha}', 'dustin', '{RUN}', now());"
+                 f"insert into run_trims values ('{RUN}', null, null, 'x', now());")
+        # not theirs: left alone
+        self.assertEqual(self.edit("deleted", False, True, rider="walter")["state"], "refused")
+        self.assertEqual(self.edit("deleted", False, "yes")["state"], "refused")
+        self.assertEqual(self.edit("deleted", False, True), {"state": "applied"})
+        n = lambda t, c="dwid": self.query(f"select count(*) as n from {t} where {c} = '{RUN}'")[0]["n"]  # noqa: E731
+        self.assertEqual((n("dwlist", "id"), n("dws"), n("run_gear"), n("run_trims")), (0, 0, 0, 0))
+        # the records stay, so nothing imports it again on its own
+        self.assertEqual((n("app_uploads"), n("matrix_imports")), (2, 1))
+        self.assertEqual(self.edit("deleted", False, True), {"state": "same"})
+        # by its upload's id too
+        self.assertEqual(self.edit("deleted", False, True, run=upload), {"state": "same"})
+        asked, submitted = [], []
+        archive = {f"x/matrix/dustin/{sha}.json": b'{"name": "Mon.gpx", "foil": "Orca"}'}
+
+        def rclone(*args, data=None):
+            if args[0] == "cat":
+                return (True, archive[args[1]], b"") if args[1] in archive else (False, b"", b"not found")
+            Path(args[2]).write_text("<gpx/>")
+            return True, b"", b""
+        with mock.patch.object(edits.phone_uploads, "_backend", lambda path, method="GET": asked.append((path, method))), \
+                mock.patch.object(edits.originals, "archive", lambda: "x"), \
+                mock.patch.object(edits.originals, "_rclone", rclone), \
+                mock.patch.object(edits.import_queue, "submit", lambda *a, **k: submitted.append((a[1:], k))):
+            self.assertEqual(self.edit("deleted", True, False), {"state": "applied"})
+        self.assertEqual(asked, [(f"uploads/reimport?id={upload}", "POST"), (f"uploads/reimport?id={phone}", "POST")])
+        self.assertEqual(submitted, [(("dustin", "lost"), {"sha": sha, "name": "Mon.gpx", "foil": "Orca",
+                                                           "board": "unspecified", "activity": ""})])
+        # the room file's record goes, so its import records the new run
+        self.assertEqual(n("matrix_imports"), 0)
+        # nothing kept: nothing to bring it back from
+        self.sql("delete from app_uploads;")
+        self.assertEqual(self.edit("deleted", True, False)["state"], "refused")
+
+    def test_bringing_back_fails_when_nothing_can_be_imported(self):
+        upload = "00000000-0000-0000-0000-0000000000dd"
+        self.sql(f"insert into app_uploads values ('{upload}', 'dustin', '{RUN}', now());"
+                 f"delete from dwlist where id = '{RUN}';")
+
+        def away(path, method="GET"):
+            raise edits.urllib.error.URLError("refused")
+        with mock.patch.object(edits.phone_uploads, "_backend", away):
+            self.assertEqual(self.edit("deleted", True, False)["state"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()

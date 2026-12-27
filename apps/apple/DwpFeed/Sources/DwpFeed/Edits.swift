@@ -149,6 +149,12 @@ public struct Edit: Codable, Sendable, Equatable, Identifiable {
         Edit(subject: .run, run: run, field: "glitch:\(Int(at.rounded()))", from: .bool(!dropped), to: .bool(dropped))
     }
 
+    /// The run deleted (true) or brought back (false): bringing it back
+    /// imports its upload again, as a new run (live/API.md, deleted).
+    public static func deleted(run: String, _ deleted: Bool) -> Edit {
+        Edit(subject: .run, run: run, field: "deleted", from: .bool(!deleted), to: .bool(deleted))
+    }
+
     /// Characters in a rider's name, as the bot keeps it (bot/common.py NAME_MAX).
     public static let nameMax = 60
 
@@ -303,6 +309,7 @@ public struct EditRow: Sendable, Equatable, Identifiable {
         case "glitch": return edit.to.bool == true ? "Drop a top speed reading" : "Put back a top speed reading"
         case "split": return "Split"
         case "join": return "Join"
+        case "deleted": return edit.to.bool == true ? "Delete the run" : "Bring the run back"
         case "name": return "Name: \(Self.text(edit.from)) → \(Self.text(edit.to))"
         case "pin": return PinEdits.what(edit)
         case "gear-item":
@@ -348,5 +355,41 @@ public struct EditRow: Sendable, Equatable, Identifiable {
     public var again: Edit? {
         guard state == "conflict" else { return nil }
         return Edit(subject: edit.subject, run: edit.run, field: edit.field, from: current ?? .null, to: edit.to)
+    }
+}
+
+/// A run this device deleted, kept for `keep` so it can be brought back
+/// (Restore on the You page: the deleted edit to false, which imports its
+/// upload again). What the list shows is kept with it, since the run is
+/// gone from runs.csv once the delete is published.
+/// Android: apps/android/shared/.../feed/Edits.kt DeletedRun.
+public struct DeletedRun: Codable, Sendable, Equatable, Identifiable {
+    public var run: String
+    public var start: Date
+    public var title: String
+    public var distanceKm: Double
+    public var durationSec: Double
+    /// When it was deleted, epoch seconds.
+    public var at: Double
+    /// The delete's edit, so one that came to nothing stops hiding the run.
+    public var edit: String
+    public var id: String { run }
+
+    public init(run: String, start: Date, title: String, distanceKm: Double, durationSec: Double, at: Double, edit: String) {
+        self.run = run
+        self.start = start
+        self.title = title
+        self.distanceKm = distanceKm
+        self.durationSec = durationSec
+        self.at = at
+        self.edit = edit
+    }
+
+    /// 30 days.
+    public static let keep: Double = 30 * 86400
+
+    /// Those still kept at now whose delete didn't come to nothing, newest first.
+    public static func live(_ runs: [DeletedRun], now: Double, undone: (String) -> Bool = { _ in false }) -> [DeletedRun] {
+        runs.filter { now - $0.at < keep && !undone($0.edit) }.sorted { $0.at > $1.at }
     }
 }

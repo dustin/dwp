@@ -300,6 +300,7 @@ fun YouScreen(open: (String) -> Unit, editScreen: () -> Unit, editColors: () -> 
         item { Panel { HealthCard() } }
         if (rider != null) {
             item { Panel { HealthExtrasCard() } }
+            item { RecentlyDeletedCard() }
             yourData()
         }
     }

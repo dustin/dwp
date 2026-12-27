@@ -27,6 +27,15 @@ final class RiderRuns: ObservableObject {
     @Published private(set) var fetched: Date?
     @Published private(set) var refreshing = false
 
+    /// runs without those this phone deleted (DeleteRun.swift).
+    private static func shown(_ runs: [RunSummary]) -> [RunSummary] {
+        let hidden = RecentlyDeleted.shared.hidden
+        return hidden.isEmpty ? runs : runs.filter { !hidden.contains($0.id) }
+    }
+
+    /// A run just deleted: out of the list now, not at the next publish.
+    func hide(_ id: String) { runs.removeAll { $0.id == id } }
+
     func load(rider: String) {
         if rider != self.rider {
             self.rider = rider
@@ -46,7 +55,7 @@ final class RiderRuns: ObservableObject {
                 await MainActor.run {
                     if self.lines.isEmpty, let l { self.lines = l }
                     guard self.rider == rider else { return }
-                    if self.runs.isEmpty, let parsed { self.runs = parsed; self.fetched = r?.fetched }
+                    if self.runs.isEmpty, let parsed { self.runs = Self.shown(parsed); self.fetched = r?.fetched }
                     if self.together.isEmpty, let t { self.together = t }
                     if self.buoys.isEmpty, let b { self.buoys = b }
                     if self.summary.isEmpty, let a { self.summary = a }
@@ -75,7 +84,7 @@ final class RiderRuns: ObservableObject {
              summaryCopy.map { RiderSummary.from(json: $0.data) })
         }.value
         guard self.rider == rider else { return }
-        if let p = parsed.0 { runs = p; fetched = runsCopy?.fetched }
+        if let p = parsed.0 { runs = Self.shown(p); fetched = runsCopy?.fetched }
         if let p = parsed.1 { together = p }
         if let p = parsed.2 { buoys = p }
         if let p = parsed.3 { summary = p }

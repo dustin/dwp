@@ -141,6 +141,15 @@ object RiderRuns {
 
     private val state = MutableStateFlow(State())
     val ui: StateFlow<State> = state.asStateFlow()
+
+    /** runs without those this phone deleted (DeleteRun.kt). */
+    private fun shown(runs: List<RunSummary>?): List<RunSummary>? {
+        val hidden = RecentlyDeleted.hidden()
+        return if (runs == null || hidden.isEmpty()) runs else runs.filterNot { it.id in hidden }
+    }
+
+    /** A run just deleted: out of the list now, not at the next publish. */
+    fun hide(id: String) = state.update { s -> s.copy(runs = s.runs.filterNot { it.id == id }) }
     @Volatile private var files: SiteFiles? = null
 
     fun files(context: Context): SiteFiles = files ?: SiteFiles(context.applicationContext.cacheDir).also { files = it }
@@ -159,7 +168,7 @@ object RiderRuns {
                 val a = f.cached(SiteFiles.summary(rider))?.let { RiderSummary.fromJson(it.text) }
                 state.update {
                     if (it.rider != rider) it else it.copy(
-                        runs = runs ?: it.runs, fetched = r?.fetched ?: it.fetched,
+                        runs = shown(runs) ?: it.runs, fetched = r?.fetched ?: it.fetched,
                         together = t ?: it.together, buoys = b ?: it.buoys, lines = l ?: it.lines,
                         summary = a ?: it.summary,
                     )
@@ -194,7 +203,7 @@ object RiderRuns {
                     val summary = sc?.let { RiderSummary.fromJson(it.text) }
                     state.update {
                         if (it.rider != rider) it else it.copy(
-                            runs = runs ?: it.runs, fetched = rc?.fetched ?: it.fetched,
+                            runs = shown(runs) ?: it.runs, fetched = rc?.fetched ?: it.fetched,
                             together = together ?: it.together, buoys = buoys ?: it.buoys, lines = lines ?: it.lines,
                             summary = summary ?: it.summary,
                         )
@@ -420,7 +429,9 @@ fun RunPageScreen(
     val activities by RunPrefs.activities.collectAsState()
     val run = st.runs.firstOrNull { it.id == id }?.let { RunEdits.shown(it, runEdits) }
     if (run == null) {
-        Text("This run isn't in your runs on downwind.pro.", color = Secondary, modifier = Modifier.padding(24.dp))
+        val gone = RecentlyDeleted.kept.collectAsState().value.any { it.run == id }
+        Text(if (gone) "Deleted. You can bring it back from Recently deleted on the You page." else "This run isn't in your runs on downwind.pro.",
+            color = Secondary, modifier = Modifier.padding(24.dp))
         return
     }
     val (data, loading) = rememberRunData(st.rider, id)
@@ -436,6 +447,9 @@ fun RunPageScreen(
     // Edit: activity, Downwind and gear (RunEdit.kt).
     var editing by remember(id) { mutableStateOf(false) }
     if (editing) RunEditSheet(run, close = { editing = false }, sent = { TrimSent.at = System.currentTimeMillis() })
+    // Delete: asked once, then gone from this phone's runs (DeleteRun.kt).
+    var deleting by remember(id) { mutableStateOf(false) }
+    if (deleting) DeleteRunDialog(run) { deleting = false }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Box(Modifier.fillMaxWidth().height(260.dp)) {
@@ -464,6 +478,7 @@ fun RunPageScreen(
                             modifier = Modifier.clickable { editing = true })
                     }
                     TextButton(onClick = { editing = true }) { Text("Edit") }
+                    TextButton(onClick = { deleting = true }) { Text("Delete", color = Color(0xFFE5484D)) }
                     st.rider?.let { r ->
                         TextButton(onClick = {
                             val send = Intent(Intent.ACTION_SEND).setType("text/plain")

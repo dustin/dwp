@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.Serializable
 import java.util.UUID
 
 // Queued from/to edits (dwp #175, live/API.md "Edits"): every change to a
@@ -100,6 +101,9 @@ data class Edit(
         /** The reading at time at (epoch seconds) left out of the top speed, or put back. */
         fun glitch(run: String, at: Double, dropped: Boolean) =
             Edit(EditSubject.RUN, run, "glitch:${Math.round(at)}", JsonPrimitive(!dropped), JsonPrimitive(dropped))
+
+        /** The run deleted (true) or brought back (false): bringing it back imports its upload again, as a new run (live/API.md, deleted). */
+        fun deleted(run: String, deleted: Boolean) = Edit(EditSubject.RUN, run, "deleted", JsonPrimitive(!deleted), JsonPrimitive(deleted))
 
         /** A piece of the rider's gear: from null for a new one. Only the keys that change go in to (and name in from, which says which it is). */
         /** Characters in a rider's name, as the bot keeps it (bot/common.py NAME_MAX). */
@@ -263,6 +267,7 @@ data class EditRow(
                 "glitch" -> if (edit.to.bool == true) "Drop a top speed reading" else "Put back a top speed reading"
                 "split" -> "Split"
                 "join" -> "Join"
+                "deleted" -> if (edit.to.bool == true) "Delete the run" else "Bring the run back"
                 "name" -> "Name: ${text(edit.from)} → ${text(edit.to)}"
                 "pin" -> PinEdits.what(edit)
                 "gear-item" -> {
@@ -305,5 +310,35 @@ data class EditRow(
         is JsonPrimitive -> v.str ?: v.bool?.let { if (it) "yes" else "no" } ?: v.num?.toLong()?.toString() ?: v.content
         is JsonArray -> v.mapNotNull { it.str }.joinToString(", ")
         is JsonObject -> v["name"].str ?: "…"
+    }
+}
+
+/**
+ * A run this device deleted, kept for [KEEP] so it can be brought back
+ * (Restore on the You page: the deleted edit to false, which imports its
+ * upload again). What the list shows is kept with it, since the run is
+ * gone from runs.csv once the delete is published.
+ * As DeletedRun in apps/apple/DwpFeed/Sources/DwpFeed/Edits.swift.
+ */
+@Serializable
+data class DeletedRun(
+    val run: String,
+    /** The run's start, epoch seconds. */
+    val start: Double,
+    val title: String,
+    val distanceKm: Double,
+    val durationSec: Double,
+    /** When it was deleted, epoch seconds. */
+    val at: Double,
+    /** The delete's edit, so one that came to nothing stops hiding the run. */
+    val edit: String,
+) {
+    companion object {
+        /** 30 days. */
+        const val KEEP = 30 * 86400.0
+
+        /** Those still kept at now whose delete didn't come to nothing, newest first. */
+        fun live(runs: List<DeletedRun>, now: Double, undone: (String) -> Boolean = { false }): List<DeletedRun> =
+            runs.filter { now - it.at < KEEP && !undone(it.edit) }.sortedByDescending { it.at }
     }
 }

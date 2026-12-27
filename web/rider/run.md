@@ -85,7 +85,7 @@ const editBox = display(html`<div></div>`);
 ```
 
 ```js
-import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, editPins, editHistory, sendAgain, flush} from "./components/sign-in.js";
+import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, editPins, editHistory, sendAgain, flush, deleteRun, restoreRun, recentlyDeleted} from "./components/sign-in.js";
 import {trimPanel, topSpeedPanel, splitPanel, pinsPanel} from "./components/run-edit.js";
 import {downloadGpx} from "./components/gpx.js";
 {
@@ -216,6 +216,25 @@ import {downloadGpx} from "./components/gpx.js";
     </div>`;
   };
 
+  // Delete (the deleted field): asked once, then gone from the lists at the
+  // next publish. Restore here, or under Recently deleted on the rider's
+  // page, imports its upload again.
+  const day = new Date(+runMeta.ts).toLocaleString("en-US", {timeZone: "Pacific/Honolulu", month: "short", day: "numeric", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false});
+  const summary = {label: `${day}${runMeta.start_beach ? ` from ${runMeta.start_beach}` : ""}`, km: runMeta.distance_km, sec: runMeta.duration_sec};
+  const deleteItem = () => html`<a href="#" class="dwp-edit-delete" onclick=${e => {
+    e.preventDefault();
+    editMenu.open = false;
+    if (!confirm(`Delete ${summary.label}, ${(summary.km ?? 0).toFixed(1)} km, ${fmt.seconds(summary.sec)}?\n\nYou can bring it back from Recently deleted for 30 days, without trims, top speed fixes, activity or pin changes made since.`)) return;
+    deleteRun(runMeta.id, summary, refused).then(draw);
+    open = null;
+    note = html`<span>Deleted. It leaves your runs once published. <button class="dwp-edit-inline" onclick=${() => {
+      note = "Bringing it back: it's imported again, as a new run.";
+      restoreRun(runMeta.id, refused).then(draw);
+      draw();
+    }}>Undo</button></span>`;
+    draw();
+  }}>Delete…</a>`;
+
   const item = (label, what, hint) => html`<a href="#" onclick=${e => {
     e.preventDefault();
     editMenu.open = false;
@@ -240,6 +259,7 @@ import {downloadGpx} from "./components/gpx.js";
         item("Pins…", "pins", onItsWay("pins") || (pinCount ? `${pinCount}` : "")),
       ] : []),
       ...(editHistory(runMeta.id).length ? [item("History…", "history")] : []),
+      ...(recentlyDeleted().some(d => d.run === runMeta.id) ? [] : [deleteItem()]),
     ] : [html`<a href=${signInHref}>${key && account?.status === "pending" ? "Finish signing in" : "Sign in"} to edit</a>`]));
     const n = ++drawn;
     shown?.dispose?.();
@@ -410,6 +430,7 @@ const pinsSaved = pins => { savedPins.value = pins; };
   text-decoration: none; border-bottom: 1px solid var(--theme-foreground-faintest); }
 .dwp-edit-items a:last-child { border-bottom: none; }
 .dwp-edit-items a:hover { background: var(--theme-foreground-faintest); }
+.dwp-edit-items a.dwp-edit-delete { color: var(--theme-red, #d73a49); }
 .dwp-edit-items a span { color: var(--theme-foreground-muted); font-size: 0.8rem; }
 .dwp-edit-card h3 { margin: 0 0 8px; }
 .dwp-edit-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }

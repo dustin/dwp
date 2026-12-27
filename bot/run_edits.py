@@ -506,20 +506,23 @@ def unsplit(mx, room, event_id, dwid, rider, sender):
               html=f"✅ joined back up<br>{html}")
 
 
+def delete_sql(dwid):
+    """The statements that take run dwid out of the database: its dwlist row,
+    trackpoints, trims, synthesized points, speed exclusions, gear links,
+    recorder log and pins. Its import records (app_uploads, matrix_imports)
+    stay, so nothing imports it again on its own, and so it can be brought
+    back from its kept file (edits.py, the deleted field)."""
+    return "".join(f"delete from {t} where dwid = '{dwid}'; " for t in
+                   ("speed_exclusions", "run_trims", "synth_points", "run_gear", "run_recorder",
+                    "run_pins", "pin_edits", "dws")) + f"delete from dwlist where id = '{dwid}'; "
+
+
 def delete_run(mx, room, event_id, dwid, rider, sender):
-    """Delete run dwid from the database: its dwlist row, trackpoints, trims,
-    speed exclusions, gear links, recorder log and pins in one commit, then re-publish
-    (the lists drop it; its track file in S3 is left for !publish orphans --delete)."""
+    """Delete run dwid from the database (delete_sql) in one commit, then
+    re-publish (the lists drop it; its track file in S3 is left for
+    !publish orphans --delete)."""
     mx.react(room, event_id, "👀")
-    sql = ("use dwp; begin; "
-           f"delete from speed_exclusions where dwid = '{dwid}'; "
-           f"delete from run_trims where dwid = '{dwid}'; "
-           f"delete from run_gear where dwid = '{dwid}'; "
-           f"delete from run_recorder where dwid = '{dwid}'; "
-           f"delete from run_pins where dwid = '{dwid}'; "
-           f"delete from pin_edits where dwid = '{dwid}'; "
-           f"delete from dws where dwid = '{dwid}'; "
-           f"delete from dwlist where id = '{dwid}'; commit;")
+    sql = f"use dwp; begin; {delete_sql(dwid)}commit;"
     ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
     if ok:
         try:

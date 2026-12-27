@@ -15,6 +15,19 @@ import org.junit.Test
 // Queued from/to edits (dwp #175).
 // Mirrors apps/apple/DwpFeed/Tests/DwpFeedTests/EditsTests.swift.
 class EditsTest {
+    @Test fun deletingARunAndBringingItBack() {
+        val gone = Edit.deleted("r", true)
+        assertEquals("deleted", gone.field)
+        assertEquals(JsonPrimitive(false), gone.from)
+        assertEquals(JsonPrimitive(true), gone.to)
+        assertEquals(JsonPrimitive("run"), gone.json()["subject"])
+        assertEquals(JsonPrimitive(false), Edit.deleted("r", false).to)
+        fun run(id: String, at: Double) = DeletedRun(id, 0.0, "Kanaha", 3.0, 600.0, at, "e$id")
+        val kept = DeletedRun.live(listOf(run("a", 100.0), run("b", 200.0), run("old", 0.0)), DeletedRun.KEEP + 50) { it == "eb" }
+        assertEquals(listOf("a"), kept.map { it.run })
+        assertEquals(listOf("b", "a"), DeletedRun.live(listOf(run("a", 100.0), run("b", 200.0)), 300.0).map { it.run })
+    }
+
     @Test fun fromIsLeftOutOnlyWhenTheDeviceCantKnow() {
         val wing = Edit.gear("r", "wing", null, "Duotone Unit 5")
         assertFalse("from" in wing.json())

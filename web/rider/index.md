@@ -979,3 +979,33 @@ lazy(() => responsiveRunsTable(Inputs, htl, beachColor, shownRuns.sort((a, b) =>
     linkHref: d => `/run.html?id=${d.id}`
   }), {height: 500})
 }</div>
+
+```js
+// Runs this browser deleted in the last 30 days, for the signed-in rider:
+// Restore imports the run's upload again (sign-in.js restoreRun).
+import {deviceKey, lastAccount, canEdit, recentlyDeleted, restoreRun} from "./components/sign-in.js";
+import {rider as deletedRider} from "./components/data.js";
+const deletedBox = display(html`<div></div>`);
+{
+  const mine = (await deviceKey()) && canEdit(lastAccount(), deletedRider);
+  const note = {};
+  const draw = () => {
+    const rows = mine ? recentlyDeleted() : [];
+    const shown = [...rows, ...Object.values(note)];
+    deletedBox.replaceChildren(shown.length ? html`<div class="card">
+      <h2>Recently deleted</h2>
+      <p class="muted" style="font-size: 0.85rem">Restore imports the run again from its file: its equipment and recorded pins come back, trims, top speed fixes, activity and pin changes don't.</p>
+      ${rows.map(d => html`<div style="display: flex; justify-content: space-between; gap: 1rem; padding: 6px 0; border-bottom: solid 1px var(--theme-foreground-faintest)">
+        <span>${d.label} · ${(d.km ?? 0).toFixed(1)} km · ${fmt.seconds(d.sec)}</span>
+        <button onclick=${() => {
+          note[d.run] = html`<div class="muted" style="padding: 6px 0">${d.label}: coming back, once it's imported and published.</div>`;
+          restoreRun(d.run, (_, why) => { note[d.run] = html`<div style="padding: 6px 0">${d.label}: not restored: ${why}</div>`; draw(); });
+          draw();
+        }}>Restore</button>
+      </div>`)}
+      ${Object.values(note)}
+    </div>` : "");
+  };
+  draw();
+}
+```

@@ -27,6 +27,9 @@ struct RunPageView: View {
     @State private var glitch = false
     /// Edit run: activity, Downwind and gear.
     @State private var editing = false
+    /// Delete…: asked once, then gone from this phone's runs.
+    @State private var deleting = false
+    @Environment(\.dismiss) private var dismiss
     /// Compare with… (dwp #108): the picker, then the runs it opens.
     @State private var picking = false
     @State private var comparing: CompareTarget?
@@ -134,6 +137,8 @@ struct RunPageView: View {
                 Menu("Edit") {
                     Button("Activity and equipment…") { editing = true }.presents("edit-run")
                     if !recorded.isEmpty { Button("Top speed…") { glitch = true }.presents("glitch") }
+                    Divider()
+                    Button("Delete…", role: .destructive) { deleting = true }
                 }
                 .menuName("edit")
             }
@@ -150,6 +155,14 @@ struct RunPageView: View {
         .sheet(isPresented: $editing) {
             RunEditSheet(run: run, onSent: { trimSent = Date() })
         }
+        .confirmationDialog(deleteQuestion(run), isPresented: $deleting, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                RecentlyDeleted.shared.delete(run, title: title(run))
+                dismiss()
+            }
+        } message: {
+            Text("You can bring it back from Recently deleted on the You page for 30 days, without trims, top speed fixes, activity or pin changes made since.")
+        }
         .sheet(isPresented: $glitch) {
             GlitchSheet(run: run, recorded: recorded, dropped: detail?.dropped ?? [],
                         onSent: { trimSent = Date() })
@@ -163,6 +176,10 @@ struct RunPageView: View {
                              OtherRiders.shared.rider(o.rider).map { $0.together } ?? true
                          })
         }
+    }
+
+    private func deleteQuestion(_ r: RunSummary) -> String {
+        "Delete \(RunText.day(r.start)) \(RunText.clock(r.start)), \(String(format: "%.1f km", r.distanceKm)), \(RunText.duration(r.durationSec))?"
     }
 
     private func title(_ r: RunSummary) -> String {

@@ -633,6 +633,7 @@ struct YouView: View {
                 }
                 if linkedRider != nil {
                     HealthSections()
+                    RecentlyDeletedSection()
                     yourData
                 }
             }

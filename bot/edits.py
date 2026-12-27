@@ -16,10 +16,18 @@ published shortly after, once for a burst of edits.
 Only the Python standard library, like db/.
 """
 
+import json
+import os
 import re
+import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
 
+import import_queue
+import originals
+import phone_uploads
 import run_edits
 from run_edits import RUN_ID, GEAR_KIND, GEAR_NAME_MAX, kept_span, raw_span, split_change, split_off, unsplit_change
 from common import DWP_DB_DIR, rider_name_sql, rider_name_value, sql_str, tail
@@ -75,7 +83,7 @@ FIELDS = {
     "activity": ("run", False), "downwind": ("run", False), "gear": ("run", True), "trim": ("run", False),
     "glitch": ("run", True), "split": ("run", False), "join": ("run", False), "pin": ("run", True),
     "gear-item": ("gear", True),
-    "name": ("rider", False),
+    "name": ("rider", False), "deleted": ("run", False),
 }
 SUBJECTS = {"run": "a run's", "gear": "the rider's gear", "rider": "the rider's"}
 
@@ -110,6 +118,8 @@ def settle(e):
             return compare_apply(e, gear_item(rider, kind, ident(e)), lambda to: set_gear_item(rider, kind, ident(e), to))
         if name == "name":
             return name_edit(e, rider)
+        if name == "deleted":
+            return deleted_edit(e, rider, dwid)
         dwid = run_of(rider, dwid, e.get("received"))
         if name == "activity":
             return compare_apply(e, run_value(dwid, "activity"), lambda to: set_activity(dwid, to))
@@ -516,6 +526,84 @@ def pin_edit(e, dwid, rider, pin):
            f"{sql_str(new['description']) if new.get('description') else 'null'}, "
            f"{'null' if recorded is not None else ('true' if new['on_track'] else 'false')}); ")
     return {"state": "applied"}
+
+
+# Deleting a run, and bringing it back (the deleted field).
+
+def kept_copies(rider, run):
+    """What run (a run's id) of rider's was imported from and can be imported
+    from again: ([app upload ids], [room files' sha256]). An app upload's
+    GPX is kept by dwp-api; a room file is kept in the originals archive."""
+    r = sql_str(rider)
+    ups = [u["upload"] for u in run_edits.query(
+        f"select upload from app_uploads where dwid::varchar = '{run}' and rider = {r} order by imported_at, upload")]
+    shas = [m["sha256"] for m in run_edits.query(
+        f"select sha256 from matrix_imports where dwid::varchar = '{run}' and rider = {r} order by imported_at, sha256")]
+    return ups, shas
+
+
+def restore(rider, run, ups, shas):
+    """Import run's kept files again: each app upload queued again by dwp-api
+    (it imports as it did, with the gear the upload has now, and the copies
+    of a run recorded on two devices merge as before), each room file from
+    the archive. The run comes back with a new id; trims, glitches, its
+    activity and pin edits made since its import don't come back (Dustin,
+    2026-12-27: redoing the upload is the undo)."""
+    trouble = []
+    for u in ups:
+        try:
+            phone_uploads._backend(f"uploads/reimport?id={urllib.parse.quote(u)}", method="POST")
+        except (urllib.error.URLError, OSError, KeyError) as err:  # dwp-api away (or no token), or the GPX isn't kept
+            trouble.append(f"upload {u}: {err}")
+    if shas and not originals.archive():
+        trouble += [f"room file {s}: no archive" for s in shas]
+        shas = []
+    with tempfile.TemporaryDirectory(prefix="dwp-restore-") as tmp:
+        for s in shas:
+            base = f"{originals.archive()}/matrix/{rider}/{s}"
+            path = os.path.join(tmp, f"{s}.gpx")
+            ok, body, err = originals._rclone("cat", f"{base}.json")
+            if ok:
+                ok, _, err = originals._rclone("copyto", f"{base}.gpx", path)
+            if not ok:
+                trouble.append(f"room file {s}: {tail(err.decode(errors='replace') if isinstance(err, bytes) else str(err), 1)}")
+                continue
+            m = json.loads(body)
+            # its record goes, so the import records the run it makes now
+            change(f"delete from matrix_imports where sha256 = {sql_str(s)}; ")
+            import_queue.submit(path, rider, "lost", sha=s, name=m.get("name") or s,
+                                foil=m.get("foil") or "unspecified", board=m.get("board") or "unspecified",
+                                activity=m.get("activity") or "")
+    if trouble and len(trouble) == len(ups) + len(shas):
+        raise Failed("couldn't import it again: " + "; ".join(trouble))
+
+
+def deleted_edit(e, rider, run):
+    """A run deleted (to true) or brought back (to false). Deleting takes the
+    run out of the database as !delete does (run_edits.delete_sql), keeping
+    its import records; bringing it back imports its kept files again. A
+    run is deleted while it isn't in dwlist and some kept file of the
+    rider's is recorded as having made it. A run by its upload's id (dwp
+    #176) is the run that upload made, once it has."""
+    to = e.get("to")
+    if not isinstance(to, bool) or ("from" in e and not isinstance(e.get("from"), bool)):
+        raise Refused("deleted is true or false")
+    if not isinstance(run, str) or not RUN_ID.fullmatch(run):
+        raise Refused("run is a run's id")
+    up = run_edits.query(f"select dwid::varchar as dwid from app_uploads where upload = '{run}' and rider = {sql_str(rider)}")
+    if up and up[0]["dwid"]:
+        run = up[0]["dwid"]
+    owner = run_edits.query(f"select rider from dwlist where id = '{run}'")
+    if owner:
+        if owner[0]["rider"] != rider:
+            raise Refused("that run isn't theirs, or is gone")
+        return compare_apply(e, False, lambda _: change(run_edits.delete_sql(run)))
+    ups, shas = kept_copies(rider, run)
+    if ups or shas:
+        return compare_apply(e, True, lambda _: restore(rider, run, ups, shas))
+    if to:
+        run_of(rider, run, e.get("received"))  # a phone's run not imported yet waits; else refused
+    raise Refused("no copy of that run's file is kept to bring it back from")
 
 
 def ident(e):

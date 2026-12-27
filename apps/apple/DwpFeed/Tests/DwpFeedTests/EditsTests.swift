@@ -31,6 +31,23 @@ final class EditsTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode([Edit].self, from: Data(old.utf8)).map(\.subject), [.gear, .run, .rider])
     }
 
+    func testDeletingARunAndBringingItBack() throws {
+        let gone = Edit.deleted(run: "r", true)
+        XCTAssertEqual(gone.field, "deleted")
+        XCTAssertEqual(gone.from, .bool(false))
+        XCTAssertEqual(gone.to, .bool(true))
+        XCTAssertEqual(try json(gone)["subject"] as? String, "run")
+        XCTAssertEqual(Edit.deleted(run: "r", false).to, .bool(false))
+        XCTAssertEqual(EditRow(edit: gone, state: "applied", mine: true).what, "Delete the run")
+        let run = { (id: String, at: Double) in
+            DeletedRun(run: id, start: Date(timeIntervalSince1970: 0), title: "Kanaha", distanceKm: 3, durationSec: 600, at: at, edit: "e" + id)
+        }
+        let kept = DeletedRun.live([run("a", 100), run("b", 200), run("old", 0)], now: DeletedRun.keep + 50,
+                                   undone: { $0 == "eb" })
+        XCTAssertEqual(kept.map(\.run), ["a"])
+        XCTAssertEqual(DeletedRun.live([run("a", 100), run("b", 200)], now: 300).map(\.run), ["b", "a"])
+    }
+
     func testFields() {
         XCTAssertEqual(Edit.glitch(run: "r", at: 1766401234.4, dropped: true).field, "glitch:1766401234")
         XCTAssertEqual(Edit.autoTrim(run: "r", from: (start: 10, end: nil)).to, .string("auto"))

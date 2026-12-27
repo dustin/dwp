@@ -19,6 +19,7 @@ const OUTBOX = 'dwp-outbox';
 const PENDING = 'dwp-pending-gear';
 const EDITS = 'dwp-pending-edits';
 const SENT = 'dwp-sent-edits';
+const DELETED = 'dwp-deleted-runs';
 
 // --- The key -----------------------------------------------------------
 
@@ -275,6 +276,7 @@ function what(e) {
     case 'glitch': return `${e.to ? 'Drop' : 'Put back'} the top speed reading at ${clock(+of)}`;
     case 'split': return e.to ? `Split at ${clock(e.to.at)}` : 'Split';
     case 'join': return 'Join the next part back on';
+    case 'deleted': return e.to ? 'Delete the run' : 'Bring the run back';
     case 'pin': {
       const to = e.to ?? {};
       if (!e.from) return `Add a ${to.icon ?? 'pin'}${to.on_track ? ' on the track' : ''} at ${clock(to.t)}${to.note ? `: ${to.note}` : ''}`;
@@ -406,6 +408,26 @@ export function editPins(run, edits, pins, onRefused) {
   const ids = sendEdits(edits.map(e => ({ run, ...e })), onRefused);
   const keep = p => !(p.run === run && p.what === 'pins') && Date.now() - p.at < PENDING_FOR_MS;
   localStorage.setItem(EDITS, JSON.stringify([...readList(EDITS).filter(keep), { run, what: 'pins', fields: pins, at: Date.now(), ids }]));
+  return flushing ?? Promise.resolve();
+}
+
+// Delete a run (the deleted field). This browser keeps it as recently
+// deleted, with summary ({label, km, sec}: what the list shows), for
+// DELETED_FOR_MS, so it can be brought back: restoreRun imports its upload
+// again, as a new run with its gear and recorded pins but without later
+// trims, glitch fixes, activity or pin edits.
+const DELETED_FOR_MS = 30 * 24 * 60 * 60 * 1000;
+export function recentlyDeleted() {
+  return readList(DELETED).filter(d => Date.now() - d.at < DELETED_FOR_MS).sort((a, b) => b.at - a.at);
+}
+export function deleteRun(run, summary, onRefused) {
+  sendEdits([{ run, field: 'deleted', from: false, to: true }], onRefused);
+  localStorage.setItem(DELETED, JSON.stringify([...recentlyDeleted().filter(d => d.run !== run), { run, ...summary, at: Date.now() }]));
+  return flushing ?? Promise.resolve();
+}
+export function restoreRun(run, onRefused) {
+  sendEdits([{ run, field: 'deleted', from: true, to: false }], onRefused);
+  localStorage.setItem(DELETED, JSON.stringify(recentlyDeleted().filter(d => d.run !== run)));
   return flushing ?? Promise.resolve();
 }
 
