@@ -34,7 +34,9 @@ esac
 sims_use "$sim"
 echo "timing: simulator $(xcrun simctl list devices | grep -m1 -- "$sim" | sed 's/^ *//')"
 xcrun simctl boot "$sim" 2>/dev/null || true
-open -a Simulator --args -CurrentDeviceUDID "$sim"
+# Show it: Simulator.app lives inside Xcode, wherever Xcode is.
+open -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$sim" 2>/dev/null \
+  || echo "timing: couldn't open Simulator.app; open it yourself to see the app"
 xcrun simctl bootstatus "$sim" -b > /dev/null
 mkdir -p build/logs
 dd=build/timing-dd
