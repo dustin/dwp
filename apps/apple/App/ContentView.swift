@@ -143,6 +143,7 @@ struct ContentView: View {
                 }
                 .accessibilityIdentifier("open-buoys")
             }
+            .buttonBorderShape(.roundedRectangle(radius: 14))
             .padding(.horizontal, 4)
         }
         .fetchStatus(FetchStatus(store: store, now: now))
@@ -167,23 +168,25 @@ extension ContentView {
 }
 
 /// A button on the pick page that opens a list: title, a one-line peek, ›.
+/// The peek stays on one line (shrinking a little before it truncates) and
+/// the chevron gets its own column, so nothing runs into the rounded ends.
 private struct MenuRow: View {
     let title: String
     let detail: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack {
+        HStack(spacing: 4) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.headline)
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
+                if !detail.isEmpty {
+                    Text(detail).font(.caption2).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                }
             }
-            if !detail.isEmpty {
-                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote).foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 4)
     }
 }
 
