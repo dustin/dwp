@@ -60,11 +60,21 @@ const STATIONS = [
 ];
 // Cams down the coast, north to south (db/cams/cams.py), each with its cam_motion/cam_images
 // published under its own site. px/s isn't comparable between cams, so only
-// Wailea's has the −2 px/s line. left/right say where dx < 0 / > 0 goes.
+// Wailea's chart has colored bands. left/right say where dx < 0 / > 0 goes.
 const DOWN_COAST = {left: "toward Mākena", right: "toward Kīhei"};
+// The run rating's Wailea cam thresholds (live/rating finish()): dx from lo
+// (exclusive) to hi. Mirrors CamBand in apps/apple DwpFeed and apps/android shared.
+const WAILEA_BANDS = [
+  {lo: -Infinity, hi: -6, label: "Carries strongly", color: "#15803d", opacity: 0.35},
+  {lo: -6, hi: -2, label: "Carries", color: "#22c55e", opacity: 0.25},
+  {lo: -2, hi: -1.5, label: "Carries if Wailea has wind", color: "#86efac", opacity: 0.3},
+  {lo: -1.5, hi: -1, label: "Doubtful", color: "#facc15", opacity: 0.25},
+  {lo: -1, hi: 0, label: "Dies", color: "#9ca3af", opacity: 0.12},
+  {lo: 0, hi: Infinity, label: "Opposed (up the coast)", color: "#ef4444", opacity: 0.1},
+];
 const CAMS = [
   {site: "ulua", name: "Ulua cam", url: "https://www.ozolio.com/explore/GQRS00000091", ...DOWN_COAST, hourly: true},
-  {site: "wailea", name: "Grand Wailea cam", url: "https://www.grandwailea.com/grand-wailea-maui-webcam", ...DOWN_COAST, hourly: true, mark: {dx: -2, label: "where the finish usually carries"}},
+  {site: "wailea", name: "Grand Wailea cam", url: "https://www.grandwailea.com/grand-wailea-maui-webcam", ...DOWN_COAST, hourly: true, bands: WAILEA_BANDS},
   {site: "poolenalena", name: "Poʻolenalena cam", url: "https://makenasurf.org/makena-surf-beach-camera/", left: "offshore", right: "inshore"},
 ];
 // AlertWest's panorama from up the hill above Wailea: crops of its water

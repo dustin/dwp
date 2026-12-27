@@ -26,6 +26,8 @@ public struct CamSite: Sendable, Equatable, Identifiable {
     /// Where dx < 0 and > 0 go; nil for pictures only.
     public var left: String?
     public var right: String?
+    /// Known ranges of dx and what they mean for a run (Wailea only); empty elsewhere.
+    public var bands: [CamBand] = []
     public var id: String { site }
 
     static let downCoast = ("toward Mākena", "toward Kīhei")
@@ -42,7 +44,7 @@ public struct CamSite: Sendable, Equatable, Identifiable {
         switch spot {
         case .kihei: return [
             CamSite(site: "ulua", name: "Ulua", kinds: ["flow", "frame"], left: downCoast.0, right: downCoast.1),
-            CamSite(site: "wailea", name: "Wailea", kinds: ["flow", "frame"], left: downCoast.0, right: downCoast.1),
+            CamSite(site: "wailea", name: "Wailea", kinds: ["flow", "frame"], left: downCoast.0, right: downCoast.1, bands: CamBand.wailea),
             CamSite(site: "poolenalena", name: "Poʻolenalena", kinds: ["flow", "frame"], left: "offshore", right: "inshore"),
             CamSite(site: "wailea_pano", name: "Hillside", kinds: ["kihei", "wailea", "makena"]),
         ]
@@ -51,6 +53,32 @@ public struct CamSite: Sendable, Equatable, Identifiable {
         ]
         }
     }
+}
+
+/** A range of a cam's dx (px/s) and what it means for a run. */
+public struct CamBand: Sendable, Equatable, Identifiable {
+    /// dx from `lo` (exclusive) to `hi` (inclusive); infinite at the ends.
+    public var lo: Double
+    public var hi: Double
+    public var label: String
+    /// "#rrggbb".
+    public var color: String
+    /// How strongly to tint the chart behind it.
+    public var opacity: Double
+    public var id: String { label }
+
+    public func contains(_ dx: Double) -> Bool { dx > lo && dx <= hi }
+
+    /// The run rating's Wailea cam thresholds (live/rating finish(): CARRY_DX, LIVE_DX, LEFT_DX, STRONG_DX, UP_DX).
+    /// Mirrors CamBand.WAILEA (Android) and WAILEA_BANDS (web/hub/kihei.md).
+    public static let wailea: [CamBand] = [
+        CamBand(lo: -.infinity, hi: -6, label: "Carries strongly", color: "#15803d", opacity: 0.35),
+        CamBand(lo: -6, hi: -2, label: "Carries", color: "#22c55e", opacity: 0.25),
+        CamBand(lo: -2, hi: -1.5, label: "Carries if Wailea has wind", color: "#86efac", opacity: 0.3),
+        CamBand(lo: -1.5, hi: -1, label: "Doubtful", color: "#facc15", opacity: 0.25),
+        CamBand(lo: -1, hi: 0, label: "Dies", color: "#9ca3af", opacity: 0.12),
+        CamBand(lo: 0, hi: .infinity, label: "Opposed (up the coast)", color: "#ef4444", opacity: 0.1),
+    ]
 }
 
 /** One moment of a cam: its pictures (kind → URL) and, for a motion cam, the water's reading. */

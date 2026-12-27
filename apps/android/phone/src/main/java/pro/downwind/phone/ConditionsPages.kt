@@ -67,6 +67,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import pro.downwind.wear.feed.CamBand
 import pro.downwind.wear.feed.CamShot
 import pro.downwind.wear.feed.CamSite
 import pro.downwind.wear.feed.ConditionsFiles
@@ -254,7 +255,7 @@ fun CamsScreen(spot: Spot) {
         val measured = shots.filter { it.dx != null }
         if (cam.left != null && measured.size > 1) {
             item { SectionHeading("Water movement ${if (daysBack == 0) "today" else "yesterday"}") }
-            item { Movement(measured, shot?.t, cam.left ?: "") }
+            item { Movement(measured, shot?.t, cam.left ?: "", cam.bands) }
         }
         item {
             Text(if (daysBack == 0) "Yesterday ›" else "‹ Today", color = MaterialTheme.colorScheme.primary,
@@ -277,7 +278,7 @@ private fun caption(s: CamShot, cam: CamSite, daysBack: Int): String {
 
 /** dx over the day, toward `left` up (the site draws it reversed); the shown picture's moment marked. */
 @Composable
-private fun Movement(shots: List<CamShot>, at: Double?, left: String) {
+private fun Movement(shots: List<CamShot>, at: Double?, left: String, bands: List<CamBand>) {
     val line = MaterialTheme.colorScheme.primary
     Column(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(10.dp)) {
         Text("↑ $left", color = Secondary, fontSize = 11.sp)
@@ -287,6 +288,11 @@ private fun Movement(shots: List<CamShot>, at: Double?, left: String) {
             val m = maxOf(1.0, shots.maxOf { abs(it.dx ?: 0.0) })
             fun x(t: Double) = ((t - t0) / (t1 - t0)).toFloat() * size.width
             fun y(dx: Double) = (size.height / 2 + (dx / m).toFloat() * size.height / 2)
+            bands.forEach { b ->
+                val lo = maxOf(b.lo, -m)
+                val hi = minOf(b.hi, m)
+                if (hi > lo) drawRect(hex(b.color).copy(alpha = b.opacity.toFloat()), Offset(0f, y(lo)), Size(size.width, y(hi) - y(lo)))
+            }
             drawLine(Color.Gray, Offset(0f, size.height / 2), Offset(size.width, size.height / 2))
             val p = Path()
             shots.forEachIndexed { i, s -> if (i == 0) p.moveTo(x(s.t), y(s.dx!!)) else p.lineTo(x(s.t), y(s.dx!!)) }
@@ -296,6 +302,15 @@ private fun Movement(shots: List<CamShot>, at: Double?, left: String) {
         Row {
             Text(RunText.clock(shots.first().t), color = Secondary, fontSize = 10.sp, modifier = Modifier.weight(1f))
             Text(RunText.clock(shots.last().t), color = Secondary, fontSize = 10.sp)
+        }
+        bands.chunked(3).forEach { row ->
+            Row(Modifier.padding(top = 4.dp)) {
+                row.forEach { b ->
+                    Box(Modifier.padding(top = 2.dp, end = 4.dp).size(10.dp)
+                        .background(hex(b.color).copy(alpha = minOf(1f, b.opacity.toFloat() * 2.5f)), RoundedCornerShape(2.dp)))
+                    Text(b.label, color = Secondary, fontSize = 11.sp, modifier = Modifier.padding(end = 10.dp))
+                }
+            }
         }
     }
 }

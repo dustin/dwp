@@ -162,7 +162,17 @@ struct CamsView: View {
                     let measured = shots.filter { $0.dx != nil }
                     if !measured.isEmpty {
                         Heading("Water movement \(daysBack == 0 ? "today" : "yesterday")")
+                        let dxs = measured.compactMap(\.dx)
+                        let (lo, hi) = (min(dxs.min() ?? 0, 0) - 0.5, max(dxs.max() ?? 0, 0) + 0.5)
+                        let (t0, t1) = (Date(timeIntervalSince1970: measured[0].t), Date(timeIntervalSince1970: measured[measured.count - 1].t))
                         Chart {
+                            ForEach(cam.bands) { b in
+                                if b.hi > lo && b.lo < hi {
+                                    RectangleMark(xStart: .value("from", t0), xEnd: .value("to", t1),
+                                                  yStart: .value("lo", max(b.lo, lo)), yEnd: .value("hi", min(b.hi, hi)))
+                                        .foregroundStyle(Color(hex: b.color).opacity(b.opacity))
+                                }
+                            }
                             RuleMark(y: .value("still", 0)).foregroundStyle(.secondary.opacity(0.5))
                             ForEach(measured) { s in
                                 LineMark(x: .value("Time", Date(timeIntervalSince1970: s.t)), y: .value("px/s", s.dx ?? 0))
@@ -175,6 +185,9 @@ struct CamsView: View {
                         .chartYScale(domain: .automatic(includesZero: true, reversed: true))
                         .chartYAxisLabel("← \(cam.left ?? "")")
                         .frame(height: 150)
+                        if !cam.bands.isEmpty {
+                            BandLegend(bands: cam.bands)
+                        }
                     }
                 }
                 Button(daysBack == 0 ? "Yesterday ›" : "‹ Today") { daysBack = daysBack == 0 ? 1 : 0; picked = nil }
@@ -527,5 +540,29 @@ struct ZoomImage: View {
                 .buttonStyle(.borderedProminent).tint(Color.black.opacity(0.5))
                 .padding()
         }
+    }
+}
+
+/// What a cam chart's colored bands mean, wrapped onto as many lines as it takes.
+private struct BandLegend: View {
+    let bands: [CamBand]
+
+    var body: some View {
+        let rows = stride(from: 0, to: bands.count, by: 3).map { Array(bands[$0..<min($0 + 3, bands.count)]) }
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(rows.indices, id: \.self) { i in
+                HStack(spacing: 10) {
+                    ForEach(rows[i]) { b in
+                        HStack(spacing: 4) {
+                            RoundedRectangle(cornerRadius: 2).fill(Color(hex: b.color).opacity(min(1, b.opacity * 2.5)))
+                                .frame(width: 10, height: 10)
+                            Text(b.label)
+                        }
+                    }
+                }
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
     }
 }

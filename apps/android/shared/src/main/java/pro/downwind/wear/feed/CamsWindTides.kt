@@ -41,6 +41,8 @@ data class CamSite(
     /** Where dx < 0 and > 0 go; null for pictures only. */
     val left: String? = null,
     val right: String? = null,
+    /** Known ranges of dx and what they mean for a run (Wailea only); empty elsewhere. */
+    val bands: List<CamBand> = emptyList(),
 ) {
     companion object {
         private const val MAKENA = "toward Mākena"
@@ -55,12 +57,32 @@ data class CamSite(
         fun of(spot: Spot): List<CamSite> = when (spot) {
             Spot.KIHEI -> listOf(
                 CamSite("ulua", "Ulua", listOf("flow", "frame"), MAKENA, KIHEI),
-                CamSite("wailea", "Wailea", listOf("flow", "frame"), MAKENA, KIHEI),
+                CamSite("wailea", "Wailea", listOf("flow", "frame"), MAKENA, KIHEI, CamBand.WAILEA),
                 CamSite("poolenalena", "Poʻolenalena", listOf("flow", "frame"), "offshore", "inshore"),
                 CamSite("wailea_pano", "Hillside", listOf("kihei", "wailea", "makena")),
             )
             Spot.MALIKO -> listOf(CamSite("kahului_harbor", "Kahului Harbor", listOf("flow", "frame"), "left", "right"))
         }
+    }
+}
+
+/** A range of a cam's dx (px/s), from [lo] (exclusive) to [hi] (inclusive), and what it means for a run. */
+data class CamBand(val lo: Double, val hi: Double, val label: String, val color: String, val opacity: Double) {
+    fun contains(dx: Double) = dx > lo && dx <= hi
+
+    companion object {
+        /**
+         * The run rating's Wailea cam thresholds (live/rating finish(): CARRY_DX, LIVE_DX, LEFT_DX, STRONG_DX, UP_DX).
+         * Mirrors CamBand.wailea (Swift) and WAILEA_BANDS (web/hub/kihei.md).
+         */
+        val WAILEA = listOf(
+            CamBand(Double.NEGATIVE_INFINITY, -6.0, "Carries strongly", "#15803d", 0.35),
+            CamBand(-6.0, -2.0, "Carries", "#22c55e", 0.25),
+            CamBand(-2.0, -1.5, "Carries if Wailea has wind", "#86efac", 0.3),
+            CamBand(-1.5, -1.0, "Doubtful", "#facc15", 0.25),
+            CamBand(-1.0, 0.0, "Dies", "#9ca3af", 0.12),
+            CamBand(0.0, Double.POSITIVE_INFINITY, "Opposed (up the coast)", "#ef4444", 0.1),
+        )
     }
 }
 

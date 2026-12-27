@@ -168,7 +168,7 @@ function skipNote(readings, r, last, hourly) {
 // a calibrated dx; px/s differ between cams. hourly: the watcher still
 // measures it hourly while it skips (cams.py "floor"). read is a vision read, if any.
 // url is the cam's own live page, which the name links to.
-export function camCard({name, url, readings, left, right, mark, hourly}, read, {resize}) {
+export function camCard({name, url, readings, left, right, bands = [], hourly}, read, {resize}) {
   const title = url ? html`<a href=${url} target="_blank">${name}</a>` : name;
   const measured = readings.filter(d => !d.skipped && d.dx != null);
   const last = readings.at(-1);
@@ -178,6 +178,12 @@ export function camCard({name, url, readings, left, right, mark, hourly}, read, 
   const share = r.dx < 0 ? r.left : r.right;
   const img = r.images.flow ?? r.images.frame;
   const today = measured.filter(d => hstDay(d.ts) === hstDay(r.ts));
+  // Bands only across the readings' own range, so they don't stretch the axis.
+  const dxs = today.map(d => d.dx), times = today.map(d => d.ts);
+  const [dlo, dhi] = [Math.min(0, ...dxs) - 0.5, Math.max(0, ...dxs) + 0.5];
+  const [t0, t1] = [Math.min(...times), Math.max(...times)];
+  const shown = bands.filter(b => b.hi > dlo && b.lo < dhi)
+    .map(b => ({...b, x1: t0, x2: t1, y1: Math.max(b.lo, dlo), y2: Math.min(b.hi, dhi)}));
   return html`<div class="card">
     <h2>${title} <span class="muted" style="font-weight: normal">water motion · ${fmt.minuteStamp(r.ts)}</span></h2>
     <div class="lead">${Math.abs(r.dx).toFixed(1)} <span class="unit">px/s ${toward} · ${Math.round(100 * share)}% of the moving water${r.whitecaps == null ? "" : ` · ${r.whitecaps} whitecap${r.whitecaps === 1 ? "" : "s"}`}</span></div>
@@ -190,14 +196,15 @@ export function camCard({name, url, readings, left, right, mark, hourly}, read, 
         x: {type: "time", ticks: 4, tickFormat: fmt.clock, label: null},
         y: {label: `← ${left} (px/s)`, grid: true, reverse: true},
         marks: [
+          Plot.rect(shown, {x1: "x1", x2: "x2", y1: "y1", y2: "y2", fill: "color", fillOpacity: "opacity"}),
           Plot.ruleY([0], {stroke: "var(--theme-foreground-faint)"}),
-          mark ? Plot.ruleY([mark.dx], {stroke: "var(--theme-foreground-faint)", strokeDasharray: "2,3"}) : null,
           Plot.lineY(today, {x: "ts", y: "dx", stroke: "var(--theme-foreground-focus)", curve: "basis"}),
           Plot.dot(today, {x: "ts", y: "dx", r: d => Math.sqrt(d.whitecaps ?? 0), fill: "var(--theme-foreground-focus)", fillOpacity: 0.3}),
           Plot.tip(today, Plot.pointerX({x: "ts", y: "dx", title: d => `${fmt.clock(d.ts)}  ${d.dx.toFixed(1)} px/s, ${Math.round(100 * (d.dx < 0 ? d.left : d.right))}% ${d.dx < 0 ? "left" : "right"}${d.whitecaps == null ? "" : `, ${d.whitecaps} whitecaps`}`}))
         ]
       }))}
-      <div class="muted" style="font-size: 0.85em">${fmt.date(r.ts)}: dots sized by whitecaps${mark ? `; dashed line ${mark.dx} px/s, ${mark.label}` : ""}.</div></div>
+      <div class="muted" style="font-size: 0.85em">${fmt.date(r.ts)}: dots sized by whitecaps.</div>
+      ${bands.length ? html`<div class="muted" style="font-size: 0.85em; display: flex; flex-wrap: wrap; gap: 0.1rem 0.7rem">${bands.map(b => html`<span><span style="display: inline-block; width: 0.7em; height: 0.7em; border-radius: 2px; margin-right: 0.25em; background: ${b.color}; opacity: ${Math.min(1, b.opacity * 2.5)}"></span>${b.label}</span>`)}</div>` : ""}</div>
     </div>
   </div>`;
 }
