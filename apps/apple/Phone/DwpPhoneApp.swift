@@ -83,7 +83,6 @@ struct PhoneView: View {
     @EnvironmentObject var runs: Runs
     @EnvironmentObject var uploads: Uploads
     @EnvironmentObject var recorder: Recorder
-    @ObservedObject private var out = WhosOut.shared
     @ObservedObject private var alerts = LiveAlerts.shared
     @ObservedObject private var exporter = DataExport.shared
     @State private var tab: PhoneTab = .conditions
@@ -130,7 +129,6 @@ struct PhoneView: View {
                 .tag(PhoneTab.conditions)
             LiveTab(rider: following, record: record)
                 .tabItem { Label("Live", systemImage: "person.2.wave.2") }
-                .badge(out.liveCount ?? 0)
                 .tag(PhoneTab.live)
             RunsTab(record: record)
                 .tabItem { Label("Runs", systemImage: "water.waves") }
@@ -139,14 +137,8 @@ struct PhoneView: View {
                 .tabItem { Label("You", systemImage: "person.crop.circle") }
                 .tag(PhoneTab.you)
         }
-        // Counted every 60 s while the app is up (WhosOut.count, a tiny
-        // request that never holds anything up), for the Live tab's badge.
-        .task {
-            while !Task.isCancelled {
-                await out.count()
-                try? await Task.sleep(for: .seconds(60))
-            }
-        }
+        // No Live tab badge: it counted riders every 60 s whatever showed.
+        // Nothing live is asked for unless the Live tab or map is on screen.
         .sheet(item: $sheet) { s in
             switch s {
             case .share(let file):

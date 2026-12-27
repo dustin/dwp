@@ -26,39 +26,6 @@ final class WhosOut: NSObject, ObservableObject {
     private var polls = 0
     /// Every 2 min the whole trails again, to fill in batches that arrived late.
     static let fullEvery = 12
-    /// How many riders are out now (live, not ended, with a point to show,
-    /// as the map lists them), for the live map's toolbar button; nil until
-    /// known, or once a count can't be had for 5 min. Only published when
-    /// it changes.
-    @Published private(set) var liveCount: Int?
-    private var countedAt: Date?
-
-    private func counted(_ feed: LiveFeed) {
-        // A session with no fix yet (only "alive") isn't on the map: not counted.
-        let n = feed.riders.filter { !$0.finished && $0.replay == nil && $0.last != nil }.count
-        if n != liveCount { liveCount = n }
-        countedAt = Date()
-    }
-
-    /// Just who's live: GET /public/live with `after` in the future lists the
-    /// sessions with no points, a few hundred bytes. Short timeout; a
-    /// failure keeps the last count.
-    func count() async {
-        if loop != nil { return }  // the map's polls count already
-        var comps = URLComponents(url: Self.api, resolvingAgainstBaseURL: false)!
-        comps.queryItems = [URLQueryItem(name: "after", value: String(Int(Date().timeIntervalSince1970) + 86_400))]
-        var req = URLRequest(url: comps.url!)
-        req.timeoutInterval = FeedClient.timeout
-        req.cachePolicy = .reloadIgnoringLocalCacheData
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let feed = try? JSONDecoder().decode(LiveFeed.self, from: data) else {
-            if liveCount != nil, Date().timeIntervalSince(countedAt ?? .distantPast) > 300 { liveCount = nil }
-            return
-        }
-        counted(feed)
-    }
-
     /// This phone's own pick of where a rider is going on this run (nil:
     /// back to theirs), seen only here (#136). Shown at once.
     func pick(_ d: Destination?, for rider: String) {
@@ -160,7 +127,6 @@ final class WhosOut: NSObject, ObservableObject {
         #if os(iOS)
         trails.take(feed, full: full)
         trails.applyPicks(DestinationOverrides.load())
-        counted(feed)
         #endif
         let board = board, file = file  // written off the main thread
         Task.detached(priority: .utility) { try? JSONEncoder().encode(board).write(to: file, options: .atomic) }
