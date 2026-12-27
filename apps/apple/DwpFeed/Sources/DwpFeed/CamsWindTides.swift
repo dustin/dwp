@@ -30,6 +30,14 @@ public struct CamSite: Sendable, Equatable, Identifiable {
 
     static let downCoast = ("toward Mākena", "toward Kīhei")
 
+    /// The cam a spot's Cams page opens on (Wailea for Kīhei: it shows the finish).
+    public static func preferred(_ spot: Spot) -> String {
+        switch spot {
+        case .kihei: return "wailea"
+        case .maliko: return "kahului_harbor"
+        }
+    }
+
     public static func of(_ spot: Spot) -> [CamSite] {
         switch spot {
         case .kihei: return [

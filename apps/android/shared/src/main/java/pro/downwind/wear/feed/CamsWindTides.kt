@@ -46,6 +46,12 @@ data class CamSite(
         private const val MAKENA = "toward Mākena"
         private const val KIHEI = "toward Kīhei"
 
+        /** The cam a spot's Cams page opens on (Wailea for Kīhei: it shows the finish). */
+        fun preferred(spot: Spot): String = when (spot) {
+            Spot.KIHEI -> "wailea"
+            Spot.MALIKO -> "kahului_harbor"
+        }
+
         fun of(spot: Spot): List<CamSite> = when (spot) {
             Spot.KIHEI -> listOf(
                 CamSite("ulua", "Ulua", listOf("flow", "frame"), MAKENA, KIHEI),

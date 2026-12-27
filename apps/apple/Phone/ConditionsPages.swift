@@ -77,7 +77,7 @@ struct CamsView: View {
 
     @ViewBuilder private var screenBody: some View {
         let cams = CamSite.of(spot)
-        let cam = cams.first { $0.site == site } ?? cams[0]
+        let cam = cams.first { $0.site == (site ?? CamSite.preferred(spot)) } ?? cams[0]
         let shown = shots.filter { s in cam.kinds.contains { s.images[$0] != nil } }
         let shot = shown.first { $0.t == picked } ?? shown.last
         ScrollView {

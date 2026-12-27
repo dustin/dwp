@@ -148,7 +148,7 @@ fun WhereLink(open: () -> Unit) {
 fun CamsScreen(spot: Spot) {
     val context = LocalContext.current
     val cams = CamSite.of(spot)
-    var site by rememberSaveable { mutableStateOf(cams[0].site) }
+    var site by rememberSaveable { mutableStateOf(CamSite.preferred(spot)) }
     var daysBack by rememberSaveable { mutableStateOf(0) }
     var shots by remember { mutableStateOf<List<CamShot>>(emptyList()) }
     var picked by remember { mutableStateOf<Double?>(null) }
