@@ -21,49 +21,43 @@ struct FetchStatus {
     }
 }
 
-/// Updating or can't: a small spinner or warning sign at the top right
-/// (the toolbar), so nothing on the page moves when a refresh starts or ends.
+/// Updating or can't: a small spinner or warning sign in the toolbar, so
+/// nothing on the page moves when a refresh starts or ends. Nothing at all
+/// when current: no hidden spinner (a hidden one still animates).
 struct StatusBadge: View {
     let status: FetchStatus
 
     var body: some View {
-        #if os(iOS)
-        // Always one size, so nothing beside it in the toolbar shifts. The
-        // spinner exists only while loading: a hidden one still animates,
-        // and in the toolbar that redrew it endlessly (slow, crashing).
-        ZStack {
-            if status.loading {
-                ProgressView().controlSize(.small)
-            } else if status.failedAt != nil {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.caption).foregroundStyle(WindClass.hard.color)
-            }
-        }
-        .frame(width: 22, height: 22)
-        .accessibilityElement()
-        .accessibilityLabel(status.loading ? "Updating" : status.failedAt != nil ? "Can't update" : "")
-        #else
         if status.loading {
-            ProgressView().accessibilityLabel("Updating")
+            ProgressView()
+                #if os(iOS)
+                .controlSize(.small)
+                #endif
+                .accessibilityLabel("Updating")
         } else if status.failedAt != nil {
             Image(systemName: "exclamationmark.triangle")
                 .font(.caption).foregroundStyle(WindClass.hard.color)
                 .accessibilityLabel("Can't update")
         }
-        #endif
     }
 }
 
-#if os(watchOS)
 extension View {
-    /// The fetch status as a StatusBadge in the top-right toolbar slot.
+    /// The fetch status as a StatusBadge in a toolbar item of its own: top
+    /// right on the watch, top left on iPhone, away from the record button
+    /// so that never moves. Declared in the page's content (as in 76859a5,
+    /// the last build that launched fine), never inside the record button's
+    /// toolbar item.
     func fetchStatus(_ status: FetchStatus) -> some View {
         toolbar {
+            #if os(iOS)
+            ToolbarItem(placement: .topBarLeading) { StatusBadge(status: status) }
+            #else
             ToolbarItem(placement: .topBarTrailing) { StatusBadge(status: status) }
+            #endif
         }
     }
 }
-#endif
 
 /// Surf alerts in force, one line each: red for a warning, orange for an
 /// advisory. Tap a line for the original NWS text in a sheet.

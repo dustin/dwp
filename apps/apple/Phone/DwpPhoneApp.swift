@@ -6,7 +6,7 @@ import UserNotifications
 // the phone, and shows the same spot pages as the watch (Shared/). Never a
 // number without its age: it refreshes whenever it comes to the screen and
 // every 30 s while there, and says when it's updating or can't (a spinner or
-// warning sign at the top right, so the page doesn't move). GPX files
+// warning sign at the top left, so the page doesn't move). GPX files
 // shared to it ("Open in Downwind Pro") upload as runs (Uploads.swift). It
 // records runs too (Recorder.swift, RunScreens.swift), and shows who's out.
 @main
@@ -165,29 +165,18 @@ struct PhoneView: View {
     }
 }
 
-/// Record a run: red, at the top right of every tab. To its left, the same
-/// size on every tab so the button never moves: the Conditions tab's fetch
-/// status (StatusBadge), an empty slot elsewhere.
+/// Record a run: red, at the top right of every tab, alone in its toolbar
+/// item so nothing beside it can move it.
 struct RecordButton: View {
     let action: () -> Void
-    var status: FetchStatus?
 
     var body: some View {
-        HStack(spacing: 6) {
-            if let status {
-                StatusBadge(status: status)
-            } else {
-                Color.clear.frame(width: 22, height: 22)
-            }
-            Button(action: action) {
-                Image(systemName: "record.circle.fill").font(.title2).symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, .red)
-            }
-            .accessibilityLabel("Record a run")
+        Button(action: action) {
+            Image(systemName: "record.circle.fill").font(.title2).symbolRenderingMode(.palette)
+                .foregroundStyle(.white, .red)
         }
+        .accessibilityLabel("Record a run")
     }
-
-    func with(status: FetchStatus) -> RecordButton { RecordButton(action: action, status: status) }
 }
 
 /// Today's pick on top, then a picker for the spot (the pick's first) over
@@ -233,20 +222,14 @@ struct ConditionsTab: View {
                     // task, which cancels the fetches ("Can't update").
                     .refreshable { await Task { await store.refresh() }.value }
                 }
+                // Updating / can't update: top left, its own toolbar item, so
+                // neither the page nor the record button moves.
+                .fetchStatus(FetchStatus(store: store, now: tl.date))
             }
             .navigationTitle("Conditions")
             .screenName("conditions")
             .navigationBarTitleDisplayMode(.inline)
-            // Updating / can't update: in the slot beside the record button,
-            // so neither the page nor the button moves.
-            .toolbar {
-                // No clock here: the store's own changes (loading, done,
-                // failed) redraw it, and a TimelineView in the toolbar didn't
-                // go well.
-                ToolbarItem(placement: .topBarTrailing) {
-                    record.with(status: FetchStatus(store: store, now: .now))
-                }
-            }
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { record } }
         }
     }
 }
