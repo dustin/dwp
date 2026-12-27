@@ -6,8 +6,8 @@
 # smoke test (PhoneUITests/): opens fast, a scroll answered, pages switch,
 # every toolbar screen opens and closes; then the navigation walk
 # (PhoneUITests/WalkTests.swift, Phone/Walk.swift). Each iPhone step runs
-# only if the one before passed. Beside them, the watch's swipe test
-# (WatchUITests/): every page lands within a time limit. Any one UI test
+# only if the one before passed. Then the watch's swipe test (WatchUITests/,
+# built beside the iPhone steps): every page lands within a time limit. Any one UI test
 # stuck for over a minute is stopped and fails (the walk tests allow
 # themselves 5). apps/apple/profile records the swipe test under
 # Instruments.
@@ -133,13 +133,11 @@ print(best[1] if best else "")' "$@"
 sim="${DWP_SIM:-$(newest iOS iPhone)}"
 wsim="${DWP_WATCH_SIM:-$(newest watchOS "Apple Watch")}"
 
-# The watch runs beside the iPhone steps (its own simulator and build folder,
-# so the two builds don't lock each other); its lines print at the end.
-(
-  total=0 failed=0
-  sim_step watch DwpWatch watchOS "$wsim" watch -derivedDataPath build/watch-dd
-  echo "$total" > "$logs/watch.total"
-) > "$logs/watch.summary" 2>&1 &
+# The watch app builds beside the iPhone steps (its own build folder, so the
+# two builds don't lock each other); its swipe test runs after them, on a
+# quiet machine, since it times every page.
+xcodebuild build-for-testing -project DwpWatch.xcodeproj -scheme DwpWatch -destination "id=$wsim" \
+  CODE_SIGNING_ALLOWED=NO -quiet -derivedDataPath build/watch-dd > "$logs/watch-build.log" 2>&1 &
 watch_pid=$!
 
 # The iPhone app: built once, then the launch check, then the tests on that
@@ -234,10 +232,13 @@ else
 fi
 unset XCACTION
 
-kill -0 "$watch_pid" 2>/dev/null && printf '  waiting for the watch tests (%s)\n' "$logs/watch.log"
-wait "$watch_pid" || failed=1
-cat "$logs/watch.summary"
-total=$((total + $(cat "$logs/watch.total" 2>/dev/null || echo 0)))
+kill -0 "$watch_pid" 2>/dev/null && printf '  waiting for the watch build (%s)\n' "$logs/watch-build.log"
+if wait "$watch_pid"; then
+  XCACTION=test-without-building sim_step watch DwpWatch watchOS "$wsim" watch -derivedDataPath build/watch-dd
+else
+  bad "$(printf '%-7s  didn'"'"'t build  (see %s)' watch "$logs/watch-build.log")"
+  grep -E "(error|warning: .*will be an error):" "$logs/watch-build.log" | sed "s|^$(pwd)/||" | sort -u | head -20 | sed 's/^/    /'
+fi
 
 echo
 if [ "$failed" -eq 0 ]; then
