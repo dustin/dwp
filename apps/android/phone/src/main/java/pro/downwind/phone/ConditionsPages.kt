@@ -71,6 +71,7 @@ import pro.downwind.wear.feed.TideTurn
 import pro.downwind.wear.feed.WindHistory
 import pro.downwind.wear.feed.WindQuality
 import pro.downwind.wear.feed.WindReading
+import pro.downwind.wear.feed.knGust
 import pro.downwind.wear.record.Net
 import java.io.File
 import java.net.HttpURLConnection
@@ -300,7 +301,7 @@ fun WindHistoryScreen(spot: Spot) {
                     Row {
                         Text(name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                         rs.lastOrNull()?.let { r ->
-                            Text(listOfNotNull(r.wavg?.let { String.format(Locale.US, "%.0f kn", it) }, r.wgust?.let { String.format(Locale.US, "gust %.0f", it) },
+                            Text(listOfNotNull(r.wavg?.let { knGust(it, r.wgust) + " kn" },
                                 r.wdir?.let { "${Math.round(it) % 360}°" }).joinToString(" · "), color = Secondary, fontSize = 13.sp)
                         }
                     }

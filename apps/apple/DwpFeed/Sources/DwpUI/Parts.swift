@@ -116,3 +116,6 @@ public struct ClassBadge: View {
 }
 
 public func kn(_ v: Double?) -> String { v.map { String(Int($0.rounded())) } ?? "–" }
+
+/// Average and gust as the site writes wind: "14g20", or "14" without a gust.
+public func knGust(_ avg: Double?, _ gust: Double?) -> String { kn(avg) + (gust.map { "g\(kn($0))" } ?? "") }

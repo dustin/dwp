@@ -160,7 +160,7 @@ struct WindComplication: View {
         VStack(alignment: .leading, spacing: 1) {
             if let s = lead {
                 HStack(spacing: 4) {
-                    Text("\(entry.spot.label) \(kn(s.avg)) kn").font(.headline)
+                    Text("\(entry.spot.label) \(knGust(s.avg, s.gust))").font(.headline)
                     if let d = s.dir { Text("\(d)°").font(.headline) }
                     Spacer(minLength: 0)
                     Text(s.windClass?.label ?? "").font(.caption2)
@@ -181,14 +181,13 @@ struct WindComplication: View {
         if let s = lead {
             let arrow = s.dir.map { Compass.downwindArrow($0) + " " } ?? ""
             let dir = s.dir.map { " \($0)°" } ?? ""
-            return Text("\(arrow)\(entry.spot.label) \(kn(s.avg))\(dir) \(s.windClass?.label ?? "")")
+            return Text("\(arrow)\(entry.spot.label) \(knGust(s.avg, s.gust))\(dir) \(s.windClass?.label ?? "")")
         }
         return Text("\(entry.spot.label) –")
     }
 
     func detail(_ s: Station) -> String {
         var parts: [String] = []
-        if let g = s.gust { parts.append("gust \(kn(g))") }
         if let r = entry.feed?.rating, !r.dark { parts.append("run \(r.score)/10") }
         return parts.joined(separator: " · ")
     }

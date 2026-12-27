@@ -41,6 +41,7 @@ import pro.downwind.wear.feed.Spectrum
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.SwellTrend
 import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.knGust
 import pro.downwind.wear.feed.one
 import java.time.Instant
 import kotlin.math.PI
@@ -193,10 +194,10 @@ fun MenuChip(title: String, detail: String, onClick: () -> Unit) = Tappable(onCl
     }
 }
 
-/** "Kīhei 18 kn · Maliko 22 kn", fresh readings only. */
+/** "Kīhei 18g24 · Maliko 22g28", fresh readings only. */
 fun conditionsLine(ui: UiState, now: Instant): String = ui.order.mapNotNull { spot ->
     val lead = ui.feeds[spot]?.lead ?: return@mapNotNull null
-    if (Freshness.of(lead.stamp, now) == Freshness.GONE) null else "${spot.label} ${kn(lead.avg)} kn"
+    if (Freshness.of(lead.stamp, now) == Freshness.GONE) null else "${spot.label}\u00A0${knGust(lead.avg, lead.gust)}"
 }.joinToString(" · ")
 
 /** The first live buoy's dominant swell and trend: "Waimea Bay 8.9 ft 14 s NW ↓". */
@@ -218,7 +219,7 @@ fun ConditionsScreen(ui: UiState, now: Instant, open: (Spot) -> Unit) = WithStat
                     val feed = ui.feeds[spot]
                     val lead = feed?.lead?.takeIf { Freshness.of(it.stamp, now) != Freshness.GONE }
                     if (lead != null) {
-                        T(listOfNotNull("${kn(lead.avg)} kn", lead.dir?.let { "${Compass.name(it)} $it°" }).joinToString(" "),
+                        T(listOfNotNull(knGust(lead.avg, lead.gust), lead.dir?.let { "${Compass.name(it)} $it°" }).joinToString(" "),
                             Small, classColor(lead.windClass))
                         T(Freshness.ago(lead.stamp, now), Tiny, Secondary)
                     } else {

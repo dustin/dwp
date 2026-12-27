@@ -49,7 +49,7 @@ function spotCard(s, live) {
   return html`<div class="card">
     <h2>${s.name} now</h2>
     ${fresh
-      ? html`<div class="lead">${last.wavg.toFixed(0)} kn${last.wdir == null ? '' : ` ${compassPoint(last.wdir)}`}</div>`
+      ? html`<div class="lead">${last.wavg.toFixed(0)}${last.wgust == null ? '' : `g${last.wgust.toFixed(0)}`} kn${last.wdir == null ? '' : ` ${compassPoint(last.wdir)}`}</div>`
       : html`<div class="lead muted">–</div>`}
     <div class="muted"><a href="${HUB + s.page}">conditions</a></div>
   </div>`;

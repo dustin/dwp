@@ -307,6 +307,9 @@ object Compass {
 /** Knots, rounded: "17", or "–". */
 fun kn(v: Double?): String = v?.roundToInt()?.toString() ?: "–"
 
+/** Average and gust as the site writes wind: "14g20", or "14" without a gust. */
+fun knGust(avg: Double?, gust: Double?): String = kn(avg) + (gust?.let { "g${kn(it)}" } ?: "")
+
 /** One decimal: "1.5". */
 fun one(v: Double): String = String.format(Locale.US, "%.1f", v)
 

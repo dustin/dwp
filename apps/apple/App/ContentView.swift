@@ -150,11 +150,11 @@ struct ContentView: View {
 }
 
 extension ContentView {
-    /// "Kīhei 18 kn · Maliko 22 kn", fresh readings only.
+    /// "Kīhei 18g24 · Maliko 22g28", fresh readings only.
     func conditionsLine(_ now: Date) -> String {
         store.order(now: now).compactMap { spot in
             guard let lead = store.feeds[spot]?.lead, Freshness(stamp: lead.stamp, now: now) != .gone else { return nil }
-            return "\(spot.label) \(kn(lead.avg))\u{00A0}kn"
+            return "\(spot.label)\u{00A0}\(knGust(lead.avg, lead.gust))"
         }.joined(separator: " · ")
     }
 
@@ -215,7 +215,7 @@ private struct ConditionsList: View {
             Text(spot.label).font(.headline)
             if let lead {
                 HStack(spacing: 4) {
-                    Text("\(kn(lead.avg)) kn").foregroundStyle(classColor(lead.windClass))
+                    Text(knGust(lead.avg, lead.gust)).foregroundStyle(classColor(lead.windClass))
                     if let d = lead.dir { Text("\(Compass.name(d)) \(d)°") }
                     Text("· \(Freshness.ago(lead.stamp, now: now))").font(.caption2).foregroundStyle(.secondary)
                 }

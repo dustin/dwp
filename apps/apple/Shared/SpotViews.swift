@@ -235,7 +235,7 @@ struct NowSection: View {
         }
         ForEach(feed.stations.dropFirst()) { s in
             if Freshness(stamp: s.stamp, now: now) != .gone {
-                Text("\(s.label) \(kn(s.avg)) kn\(s.dir.map { " \($0)°" } ?? "") · \(Freshness.ago(s.stamp, now: now))")
+                Text("\(s.label) \(knGust(s.avg, s.gust))\(s.dir.map { " \($0)°" } ?? "") · \(Freshness.ago(s.stamp, now: now))")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }

@@ -236,7 +236,7 @@ struct WindHistoryView: View {
     }
 
     private func latest(_ r: WindReading) -> String {
-        [r.wavg.map { String(format: "%.0f kn", $0) }, r.wgust.map { String(format: "gust %.0f", $0) },
+        [r.wavg.map { String(format: "%.0f", $0) + (r.wgust.map { String(format: "g%.0f", $0) } ?? "") + " kn" },
          r.wdir.map { "\(Int($0.rounded()) % 360)°" }].compactMap { $0 }.joined(separator: " · ")
     }
 

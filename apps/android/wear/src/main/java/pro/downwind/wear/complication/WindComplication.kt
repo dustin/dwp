@@ -35,6 +35,7 @@ import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.Station
 import pro.downwind.wear.feed.WindClass
 import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.knGust
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.TimeUnit
@@ -101,7 +102,7 @@ object Complications {
         val deg = (if (preview) "${spot.short} " else "") + (s?.dir?.let { "$it°" } ?: "kn")
         val desc = plain(
             if (s == null) "${spot.label}: no recent wind reading"
-            else "${spot.label} ${kn(s.avg)} knots${s.dir?.let { " from $it degrees" } ?: ""}${if (stale) ", old reading" else ""}",
+            else "${spot.label} ${kn(s.avg)} knots${s.gust?.let { " gusting ${kn(it)}" } ?: ""}${s.dir?.let { " from $it degrees" } ?: ""}${if (stale) ", old reading" else ""}",
         )
         val arrow = s?.dir?.let { MonochromaticImage.Builder(arrowIcon(it)).build() }
         return when (type) {
@@ -117,7 +118,7 @@ object Complications {
                     "${spot.label} –"
                 } else {
                     val dir = s.dir?.let { " $it° ${Compass.name(it)}" } ?: ""
-                    "${if (stale) "Old: " else ""}${spot.label} ${kn(s.avg)} kn$dir ${s.windClass?.label ?: ""}".trim()
+                    "${if (stale) "Old: " else ""}${spot.label} ${knGust(s.avg, s.gust)}$dir ${s.windClass?.label ?: ""}".trim()
                 }
                 LongTextComplicationData.Builder(plain(text), desc)
                     .setTapAction(tap)

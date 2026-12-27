@@ -55,6 +55,7 @@ import pro.downwind.wear.feed.SwellForecast
 import pro.downwind.wear.feed.TideInfo
 import pro.downwind.wear.feed.Water
 import pro.downwind.wear.feed.kn
+import pro.downwind.wear.feed.knGust
 import pro.downwind.wear.feed.one
 import pro.downwind.wear.feed.oneAbs
 import java.time.Duration
@@ -229,7 +230,7 @@ fun NowSection(feed: SpotFeed, now: Instant) = Section {
     }
     feed.stations.drop(1).forEach { s ->
         if (Freshness.of(s.stamp, now) != Freshness.GONE) {
-            T("${s.label} ${kn(s.avg)} kn${s.dir?.let { " $it°" } ?: ""} · ${Freshness.ago(s.stamp, now)}", Small, Secondary)
+            T("${s.label} ${knGust(s.avg, s.gust)}${s.dir?.let { " $it°" } ?: ""} · ${Freshness.ago(s.stamp, now)}", Small, Secondary)
         }
     }
 }
