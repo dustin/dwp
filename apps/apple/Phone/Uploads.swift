@@ -376,9 +376,14 @@ final class NotificationRelay: NSObject, UNUserNotificationCenterDelegate {
     // crashed ("Call must be made on main thread").
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        let export = notification.request.content.userInfo["kind"] as? String == "export"
+        let kind = notification.request.content.userInfo["kind"] as? String
+        let export = kind == "export"
+        // a live run started or ended (not a plan): the Live tab's badge
+        let live = kind != nil && !["export", "going", "not-going", "moved"].contains(kind!)
+            && notification.request.content.userInfo["rider"] != nil
         DispatchQueue.main.async {
             if export { MainActor.assumeIsolated { DataExport.shared.refresh() } }  // the link, on the You page
+            if live { Task { @MainActor in await WhosOut.shared.count() } }
             completionHandler([.banner, .sound])
         }
     }

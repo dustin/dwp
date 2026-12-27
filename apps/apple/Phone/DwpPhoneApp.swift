@@ -59,6 +59,7 @@ struct DwpPhoneApp: App {
                         RunChecks.shared.kick()
                         EditQueue.shared.refresh()  // and how the ones sent went
                         LiveAlerts.shared.refresh()  // a new push token, or a send still waiting
+                        Task { await WhosOut.shared.count() }  // the Live tab's badge
                         // Fresh gear for the watch's start screen (Pairing.sendToWatch).
                         if let a = runs.log.account, a.status == "linked", let rider = a.name {
                             GearStore.shared.load(rider: rider)
@@ -83,6 +84,7 @@ struct PhoneView: View {
     @EnvironmentObject var uploads: Uploads
     @EnvironmentObject var recorder: Recorder
     @ObservedObject private var alerts = LiveAlerts.shared
+    @ObservedObject private var liveCount = LiveCount.shared
     @ObservedObject private var exporter = DataExport.shared
     @State private var tab: PhoneTab = .conditions
     @State private var sheet: PhoneSheet?
@@ -128,6 +130,7 @@ struct PhoneView: View {
                 .tag(PhoneTab.conditions)
             LiveTab(rider: following, record: record)
                 .tabItem { Label("Live", systemImage: "person.2.wave.2") }
+                .badge(liveCount.n ?? 0)
                 .tag(PhoneTab.live)
             RunsTab(record: record)
                 .tabItem { Label("Runs", systemImage: "water.waves") }
@@ -136,8 +139,10 @@ struct PhoneView: View {
                 .tabItem { Label("You", systemImage: "person.crop.circle") }
                 .tag(PhoneTab.you)
         }
-        // No Live tab badge: it counted riders every 60 s whatever showed.
-        // Nothing live is asked for unless the Live tab or map is on screen.
+        // The Live tab's badge: counted on each tab switch (and when the app
+        // comes to the front, or a live notification arrives), never on a
+        // timer: it used to ask every 60 s whatever showed.
+        .onChange(of: tab) { _, _ in Task { await WhosOut.shared.count() } }
         .sheet(item: $sheet) { s in
             switch s {
             case .share(let file):

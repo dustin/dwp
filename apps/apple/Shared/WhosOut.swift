@@ -26,6 +26,34 @@ final class WhosOut: NSObject, ObservableObject {
     private var polls = 0
     /// Every 2 min the whole trails again, to fill in batches that arrived late.
     static let fullEvery = 12
+    /// Counts riders out now for the Live tab's badge (LiveCount). No
+    /// polling (Dustin 2026-12-27: the least the app can do): asked when the
+    /// app comes to the front, on each tab switch, and when a live
+    /// notification arrives; the Live tab's own polls count too.
+    private func counted(_ feed: LiveFeed) {
+        // A session with no fix yet (only "alive") isn't on the map: not counted.
+        LiveCount.shared.set(feed.riders.filter { !$0.finished && $0.replay == nil && $0.last != nil }.count)
+    }
+
+    /// Just who's live: GET /public/live with `after` in the future lists the
+    /// sessions with no points, a few hundred bytes. Short timeout; a
+    /// failure keeps the last count (cleared after 5 min).
+    func count() async {
+        if loop != nil { return }  // the map's polls count already
+        var comps = URLComponents(url: Self.api, resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "after", value: String(Int(Date().timeIntervalSince1970) + 86_400))]
+        var req = URLRequest(url: comps.url!)
+        req.timeoutInterval = FeedClient.timeout
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let feed = try? JSONDecoder().decode(LiveFeed.self, from: data) else {
+            LiveCount.shared.failed()
+            return
+        }
+        counted(feed)
+    }
+
     /// This phone's own pick of where a rider is going on this run (nil:
     /// back to theirs), seen only here (#136). Shown at once.
     func pick(_ d: Destination?, for rider: String) {
@@ -127,6 +155,7 @@ final class WhosOut: NSObject, ObservableObject {
         #if os(iOS)
         trails.take(feed, full: full)
         trails.applyPicks(DestinationOverrides.load())
+        counted(feed)
         #endif
         let board = board, file = file  // written off the main thread
         Task.detached(priority: .utility) { try? JSONEncoder().encode(board).write(to: file, options: .atomic) }
@@ -284,3 +313,25 @@ enum OutText {
         return out.joined(separator: " · ")
     }
 }
+
+#if os(iOS)
+/// How many riders are out now, for the Live tab's badge: its own object,
+/// so the tab view redraws only when the number changes (not on WhosOut's
+/// GPS and heading updates). nil until known, or when the last count is
+/// over 5 min old and asking again failed.
+@MainActor
+final class LiveCount: ObservableObject {
+    static let shared = LiveCount()
+    @Published private(set) var n: Int?
+    private var at: Date?
+
+    func set(_ count: Int) {
+        if count != n { n = count }
+        at = Date()
+    }
+
+    func failed() {
+        if n != nil, Date().timeIntervalSince(at ?? .distantPast) > 300 { n = nil }
+    }
+}
+#endif
