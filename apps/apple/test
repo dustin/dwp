@@ -115,15 +115,28 @@ for f in s.get("testFailures", []):
 sim="${DWP_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *iPhone .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
 wsim="${DWP_WATCH_SIM:-$(xcrun simctl list devices available | sed -n 's/^ *Apple Watch .*(\([0-9A-F-]\{36\}\)).*/\1/p' | head -1)}"
 
+# The watch runs beside the iPhone steps (its own simulator and build folder,
+# so the two builds don't lock each other); its lines print at the end.
+(
+  total=0 failed=0
+  sim_step watch DwpWatch watchOS "$wsim" watch -derivedDataPath build/watch-dd
+  echo "$total" > "$logs/watch.total"
+) > "$logs/watch.summary" 2>&1 &
+watch_pid=$!
+
 # Opens fast and answers first; the walk only if it does.
 if sim_step iPhone DwpPhone iOS "$sim" smoke \
     -only-testing:DwpPhoneTests -only-testing:DwpPhoneUITests/SmokeTests; then
-  sim_step walk DwpPhone iOS "$sim" walk -only-testing:DwpPhoneUITests/WalkTests
+  # Its tests side by side, each in a clone of the simulator: they mostly wait.
+  sim_step walk DwpPhone iOS "$sim" walk -only-testing:DwpPhoneUITests/WalkTests \
+    -parallel-testing-enabled YES -parallel-testing-worker-count 3
 else
   printf '\033[33m-\033[0m walk     skipped: the iPhone app didn\x27t open fast or answer\n'
 fi
-# The watch: swipe through the pages and back, each within a time limit.
-sim_step watch DwpWatch watchOS "$wsim" watch
+
+wait "$watch_pid" || failed=1
+cat "$logs/watch.summary"
+total=$((total + $(cat "$logs/watch.total" 2>/dev/null || echo 0)))
 
 echo
 if [ "$failed" -eq 0 ]; then
