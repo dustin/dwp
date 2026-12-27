@@ -154,7 +154,7 @@ extension ContentView {
     func conditionsLine(_ now: Date) -> String {
         store.order(now: now).compactMap { spot in
             guard let lead = store.feeds[spot]?.lead, Freshness(stamp: lead.stamp, now: now) != .gone else { return nil }
-            return "\(spot.label) \(kn(lead.avg)) kn"
+            return "\(spot.label) \(kn(lead.avg))\u{00A0}kn"
         }.joined(separator: " · ")
     }
 
@@ -180,8 +180,10 @@ private struct MenuRow: View {
             }
             if !detail.isEmpty {
                 Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                    .multilineTextAlignment(.leading)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

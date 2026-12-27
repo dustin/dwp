@@ -27,9 +27,10 @@ extension SwellTrend {
 }
 
 enum BuoyText {
-    /// "8.9 ft 14 s NW 309°"
+    /// "8.9 ft 14 s NW 309°". Number and unit are joined by a no-break
+    /// space so a wrapped line never splits "14 s".
     static func line(_ h: Double?, _ p: Double?, _ d: Int?) -> String {
-        [h.map { String(format: "%.1f ft", $0) }, p.map { "\(Int($0.rounded())) s" },
+        [h.map { String(format: "%.1f\u{00A0}ft", $0) }, p.map { "\(Int($0.rounded()))\u{00A0}s" },
          d.map { "\(Compass.name($0)) \($0)°" }]
             .compactMap { $0 }.joined(separator: " ")
     }
