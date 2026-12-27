@@ -173,6 +173,74 @@ public enum WindHistory {
         return (from, now, days)
     }
 
+    /// One forecast hour on the wind page (epoch s).
+    public struct ForecastPoint: Sendable, Equatable {
+        public var t: Double
+        public var avg: Double
+        public var dir: Double
+        public var cls: WindClass?
+    }
+
+    /// Where the window ends with the forecast shown: 6 h ahead for 6 h,
+    /// sunset (and a half hour) for Today, the end of the third day ahead for
+    /// 3 days. Never before now.
+    public static func ahead(_ span: Span, now: Double, sunset: Double?) -> Double {
+        let cal = FeedTime.hawaiiCalendar
+        switch span {
+        case .sixHours: return now + 6 * 3600
+        case .today: return max(now, (sunset ?? now) + 1800)
+        case .threeDays:
+            let midnight = cal.startOfDay(for: Date(timeIntervalSince1970: now))
+            return cal.date(byAdding: .day, value: 4, to: midnight)!.timeIntervalSince1970
+        }
+    }
+
+    /// The forecast's hours (today's and the coming days', daylight only)
+    /// after now and up to `to`, oldest first.
+    public static func forecastPoints(_ fc: Forecast?, now: Double, to: Double) -> [ForecastPoint] {
+        guard let fc else { return [] }
+        let hours = fc.hours + (fc.days ?? []).flatMap(\.hours)
+        var seen = Set<Double>()
+        return hours.compactMap { h -> ForecastPoint? in
+            guard let t = FeedTime.date(h.ts)?.timeIntervalSince1970, t >= now - 1800, t <= to, seen.insert(t).inserted else { return nil }
+            return ForecastPoint(t: t, avg: h.avg, dir: Double(h.dir), cls: h.windClass)
+        }.sorted { $0.t < $1.t }
+    }
+
+    /// Runs of forecast hours with no night gap inside, each drawn as its own line.
+    public static func segments(_ ps: [ForecastPoint]) -> [[ForecastPoint]] {
+        var out: [[ForecastPoint]] = []
+        for p in ps {
+            if let last = out.last?.last, p.t - last.t <= 1.5 * 3600 { out[out.count - 1].append(p) } else { out.append([p]) }
+        }
+        return out
+    }
+
+    /// One arrow slot every `every` hours across the window: the station's
+    /// reading up to now, the forecast after, nil where there's neither (so
+    /// slots stay evenly spaced in time).
+    public struct Arrow: Sendable, Equatable {
+        public var t: Double
+        public var dir: Double
+        /// The forecast's class; nil for a reading (the page classes it).
+        public var cls: WindClass?
+        public var forecast: Bool
+    }
+
+    public static func arrows(_ rs: [WindReading], _ fc: [ForecastPoint], from: Double, to: Double, now: Double, every: Int) -> [Arrow?] {
+        var out: [Arrow?] = []
+        var h = (from / 3600).rounded(.up) * 3600
+        while h <= to {
+            if h <= now {
+                out.append(StationWind.at(h, in: rs).flatMap { r in r.wdir.map { Arrow(t: h, dir: $0, cls: nil, forecast: false) } })
+            } else {
+                out.append(fc.first { abs($0.t - h) < 1800 }.map { Arrow(t: h, dir: $0.dir, cls: $0.cls, forecast: true) })
+            }
+            h += Double(every) * 3600
+        }
+        return out
+    }
+
     /// One reading an hour (the nearest to each hour mark) for the direction arrows.
     public static func hourly(_ rs: [WindReading], from: Double, to: Double) -> [WindReading] {
         var out: [WindReading] = []

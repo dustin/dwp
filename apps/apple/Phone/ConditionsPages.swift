@@ -1,5 +1,6 @@
 import Charts
 import DwpFeed
+import DwpUI
 import SwiftUI
 
 // The conditions pages' cams, wind history and tides (dwp #109), from the
@@ -220,31 +221,45 @@ struct CamsView: View {
 /// Average (blue) and gust (grey) at each of a spot's stations for the last
 /// 6 h, today or 3 days, on one time axis; the green band is the station's
 /// good-wind floor and up, the arrows the direction each hour colored by
-/// how good it is (wind-quality.json).
+/// how good it is (wind-quality.json). With Forecast on (kept), the lead
+/// station's chart runs on into the feed's forecast: a dashed average with a
+/// band of its typical error and a class strip, as the site's forecast card.
+/// Daylight hours only, no gusts.
 struct WindHistoryView: View {
     let spot: Spot
+    @EnvironmentObject var store: Store
+    @AppStorage("windForecast") private var showForecast = true
     @State private var span: WindHistory.Span = .sixHours
     @State private var readings: [String: [WindReading]] = [:]
     @State private var quality: WindQuality?
 
     var body: some View { screenBody.screenName("wind:\(spot.rawValue)") }
 
+    private var forecast: Forecast? { store.feeds[spot]?.forecast }
+
     @ViewBuilder private var screenBody: some View {
-        let w = WindHistory.window(span, now: Date().timeIntervalSince1970)
+        let now = Date().timeIntervalSince1970
+        let w = WindHistory.window(span, now: now)
+        let to = showForecast ? WindHistory.ahead(span, now: now, sunset: forecast.flatMap { FeedTime.date($0.sunset) }?.timeIntervalSince1970) : w.to
+        let fc = showForecast ? WindHistory.forecastPoints(forecast, now: now, to: to) : []
         List {
             Picker("Span", selection: $span) {
                 ForEach(WindHistory.Span.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
             .pickerStyle(.segmented)
             .listRowBackground(Color.clear)
-            ForEach(WindHistory.stations(spot), id: \.site) { st in
+            Toggle("Forecast", isOn: $showForecast)
+            ForEach(Array(WindHistory.stations(spot).enumerated()), id: \.element.site) { i, st in
                 let rs = (readings[st.site] ?? []).filter { $0.t >= w.from && $0.t <= w.to }
+                let ahead = i == 0 ? fc : []
                 Section {
-                    if rs.isEmpty {
+                    if rs.isEmpty && ahead.isEmpty {
                         Text("No readings").foregroundStyle(.secondary)
                     } else {
-                        chart(st.site, rs, w.from, w.to)
-                        arrows(st.site, WindHistory.hourly(rs, from: w.from, to: w.to), every: span == .threeDays ? 6 : span == .today ? 2 : 1)
+                        chart(st.site, rs, ahead, from: w.from, to: to, now: now,
+                              note: showForecast && i > 0 && to > now ? "No forecast here" : nil)
+                        arrows(st.site, WindHistory.arrows(rs, ahead, from: w.from, to: to, now: now,
+                                                           every: span == .threeDays ? 6 : span == .today ? 2 : 1))
                     }
                 } header: {
                     HStack {
@@ -254,8 +269,7 @@ struct WindHistoryView: View {
                     }
                 }
             }
-            Text("Green band: the good-wind range for this station. Arrows: where the wind comes from, colored by how good it is.")
-                .font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
+            Text(footnote).font(.footnote).foregroundStyle(.secondary).listRowBackground(Color.clear)
         }
         .navigationTitle("Wind")
         .navigationBarTitleDisplayMode(.inline)
@@ -267,43 +281,81 @@ struct WindHistoryView: View {
         }
     }
 
+    private var footnote: String {
+        var s = "Green band: the good-wind range for this station. Arrows: where the wind comes from, colored by how good it is."
+        if showForecast, let fc = forecast {
+            s += " Dashed line: forecast average wind, shaded about how far off it usually is (±\(String(format: "%.1f", fc.typicalError)) kn); the strip and faded arrows are its wind class. Daylight hours only, no gusts."
+        }
+        return s
+    }
+
     private func latest(_ r: WindReading) -> String {
         [r.wavg.map { String(format: "%.0f", $0) + (r.wgust.map { String(format: "g%.0f", $0) } ?? "") + " kn" },
          r.wdir.map { "\(Int($0.rounded()) % 360)°" }].compactMap { $0 }.joined(separator: " · ")
     }
 
-    private func chart(_ site: String, _ rs: [WindReading], _ from: Double, _ to: Double) -> some View {
-        let top = max(25, (rs.compactMap(\.wgust).max() ?? 0) + 3)
+    private func chart(_ site: String, _ rs: [WindReading], _ fc: [WindHistory.ForecastPoint],
+                       from: Double, to: Double, now: Double, note: String?) -> some View {
+        let err = forecast?.typicalError ?? 0
+        let top = max(25, (rs.compactMap(\.wgust).max() ?? 0) + 3, (fc.map(\.avg).max() ?? 0) + err + 2)
+        let date = { (t: Double) in Date(timeIntervalSince1970: t) }
+        let segs = Array(WindHistory.segments(fc).enumerated())
         return Chart {
             if let floor = quality?.stations[site]?.floor {
-                RectangleMark(xStart: .value("from", Date(timeIntervalSince1970: from)), xEnd: .value("to", Date(timeIntervalSince1970: to)),
+                RectangleMark(xStart: .value("from", date(from)), xEnd: .value("to", date(to)),
                               yStart: .value("floor", floor), yEnd: .value("top", top))
                     .foregroundStyle(.green.opacity(0.12))
             }
             ForEach(rs.filter { $0.wgust != nil }, id: \.t) { r in
-                LineMark(x: .value("Time", Date(timeIntervalSince1970: r.t)), y: .value("kn", r.wgust ?? 0), series: .value("", "gust"))
+                LineMark(x: .value("Time", date(r.t)), y: .value("kn", r.wgust ?? 0), series: .value("", "gust"))
                     .foregroundStyle(.gray).lineStyle(StrokeStyle(lineWidth: 1))
             }
             ForEach(rs.filter { $0.wavg != nil }, id: \.t) { r in
-                LineMark(x: .value("Time", Date(timeIntervalSince1970: r.t)), y: .value("kn", r.wavg ?? 0), series: .value("", "avg"))
+                LineMark(x: .value("Time", date(r.t)), y: .value("kn", r.wavg ?? 0), series: .value("", "avg"))
                     .foregroundStyle(.blue).lineStyle(StrokeStyle(lineWidth: 2))
             }
-            RuleMark(x: .value("now", Date())).foregroundStyle(.white.opacity(0.5))
+            ForEach(segs, id: \.offset) { k, seg in
+                ForEach(seg, id: \.t) { h in
+                    AreaMark(x: .value("Time", date(h.t)), yStart: .value("low", max(0, h.avg - err)), yEnd: .value("high", h.avg + err),
+                             series: .value("", "band\(k)"))
+                        .foregroundStyle(.blue.opacity(0.18))
+                    LineMark(x: .value("Time", date(h.t)), y: .value("kn", h.avg), series: .value("", "fc\(k)"))
+                        .foregroundStyle(.blue).lineStyle(StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                    RectangleMark(xStart: .value("from", date(max(now, h.t - 1800))), xEnd: .value("to", date(min(to, h.t + 1800))),
+                                  yStart: .value("s0", -2.6), yEnd: .value("s1", -0.8))
+                        .foregroundStyle(h.cls?.color ?? Color.gray)
+                }
+            }
+            RuleMark(x: .value("now", date(now))).foregroundStyle(.white.opacity(0.5))
         }
-        .chartXScale(domain: Date(timeIntervalSince1970: from)...Date(timeIntervalSince1970: to))
-        .chartYScale(domain: 0...top)
+        .chartXScale(domain: date(from)...date(to))
+        .chartYScale(domain: (fc.isEmpty ? 0 : -3)...top)
+        .chartYAxis { AxisMarks(values: Array(stride(from: 0.0, through: top, by: 10))) }
+        .chartOverlay { proxy in
+            GeometryReader { g in
+                if let note, let x = proxy.position(forX: date((now + to) / 2)) {
+                    Text(note).font(.caption).foregroundStyle(.secondary)
+                        .position(x: x + (proxy.plotFrame.map { g[$0].minX } ?? 0), y: g.size.height / 2)
+                }
+            }
+        }
         .frame(height: 160)
     }
 
-    private func arrows(_ site: String, _ hourly: [WindReading], every: Int) -> some View {
-        let shown = hourly.enumerated().filter { $0.offset % every == 0 }.map(\.element)
-        return HStack(spacing: 0) {
-            ForEach(shown, id: \.t) { r in
-                let cls = r.wdir.flatMap { quality?.cls(site, dir: $0) }
-                Image(systemName: "arrow.down")
-                    .rotationEffect(.degrees(r.wdir ?? 0))
-                    .foregroundStyle(cls.flatMap { quality?.colors[$0] }.map { Color(hex: $0) } ?? Color.secondary)
-                    .frame(maxWidth: .infinity)
+    private func arrows(_ site: String, _ slots: [WindHistory.Arrow?]) -> some View {
+        HStack(spacing: 0) {
+            ForEach(Array(slots.enumerated()), id: \.offset) { _, a in
+                if let a {
+                    let color = a.cls?.color
+                        ?? quality?.cls(site, dir: a.dir).flatMap { quality?.colors[$0] }.map { Color(hex: $0) } ?? Color.secondary
+                    Image(systemName: "arrow.down")
+                        .rotationEffect(.degrees(a.dir))
+                        .foregroundStyle(color)
+                        .opacity(a.forecast ? 0.55 : 1)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                }
             }
         }
         .font(.caption)

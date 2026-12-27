@@ -173,6 +173,79 @@ object WindHistory {
         return Window(from, now, days)
     }
 
+    /** One forecast hour on the wind page (epoch s). */
+    data class ForecastPoint(val t: Double, val avg: Double, val dir: Double, val cls: WindClass?)
+
+    /** An arrow slot: the station's reading up to now, the forecast after (cls is the forecast's; null for a reading, which the page classes). */
+    data class Arrow(val t: Double, val dir: Double, val cls: WindClass?, val forecast: Boolean)
+
+    /**
+     * Where the window ends with the forecast shown: 6 h ahead for 6 h,
+     * sunset (and a half hour) for Today, the end of the third day ahead for
+     * 3 days. Never before now.
+     */
+    fun ahead(span: Span, now: Double, sunset: Double?): Double = when (span) {
+        Span.SIX_HOURS -> now + 6 * 3600
+        Span.TODAY -> maxOf(now, (sunset ?: now) + 1800)
+        Span.THREE_DAYS -> Instant.ofEpochMilli((now * 1000).toLong()).atZone(FeedTime.hawaii).toLocalDate()
+            .plusDays(4).atStartOfDay(FeedTime.hawaii).toEpochSecond().toDouble()
+    }
+
+    /** The forecast's hours (today's and the coming days', daylight only) after now and up to [to], oldest first. */
+    fun forecastPoints(fc: Forecast?, now: Double, to: Double): List<ForecastPoint> {
+        if (fc == null) return emptyList()
+        return (fc.hours + (fc.days ?: emptyList()).flatMap { it.hours }).mapNotNull { h ->
+            val t = FeedTime.instant(h.ts)?.epochSecond?.toDouble() ?: return@mapNotNull null
+            if (t < now - 1800 || t > to) null else ForecastPoint(t, h.avg, h.dir.toDouble(), h.windClass)
+        }.distinctBy { it.t }.sortedBy { it.t }
+    }
+
+    /** Runs of forecast hours with no night gap inside, each drawn as its own line. */
+    fun segments(ps: List<ForecastPoint>): List<List<ForecastPoint>> {
+        val out = mutableListOf<MutableList<ForecastPoint>>()
+        for (p in ps) {
+            val last = out.lastOrNull()?.lastOrNull()
+            if (last != null && p.t - last.t <= 1.5 * 3600) out.last().add(p) else out.add(mutableListOf(p))
+        }
+        return out
+    }
+
+    /** One arrow slot every [every] hours across the window; null where there's neither reading nor forecast, so slots stay evenly spaced in time. */
+    fun arrows(rs: List<WindReading>, fc: List<ForecastPoint>, from: Double, to: Double, now: Double, every: Int): List<Arrow?> {
+        val out = mutableListOf<Arrow?>()
+        var h = Math.ceil(from / 3600) * 3600
+        while (h <= to) {
+            out.add(
+                if (h <= now) StationWind.at(h, rs)?.wdir?.let { Arrow(h, it, null, false) }
+                else fc.firstOrNull { Math.abs(it.t - h) < 1800 }?.let { Arrow(h, it.dir, it.cls, true) }
+            )
+            h += every * 3600.0
+        }
+        return out
+    }
+
+    /** Time labels under a wind chart: every 3 hours ("09") up to a day and a half, else each day at midnight ("Mon"). */
+    fun ticks(from: Double, to: Double): List<Pair<Double, String>> {
+        val z = FeedTime.hawaii
+        val start = Instant.ofEpochMilli((from * 1000).toLong()).atZone(z)
+        val out = mutableListOf<Pair<Double, String>>()
+        if (to - from <= 36 * 3600) {
+            var t = start.toLocalDate().atStartOfDay(z)
+            while (t.toEpochSecond() <= to) {
+                val e = t.toEpochSecond().toDouble()
+                if (e >= from) out.add(e to String.format(Locale.US, "%02d", t.hour))
+                t = t.plusHours(3)
+            }
+        } else {
+            var d = start.toLocalDate().plusDays(1)
+            while (d.atStartOfDay(z).toEpochSecond() <= to) {
+                out.add(d.atStartOfDay(z).toEpochSecond().toDouble() to d.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, Locale.US))
+                d = d.plusDays(1)
+            }
+        }
+        return out
+    }
+
     /** One reading an hour (at each hour mark) for the direction arrows. */
     fun hourly(rs: List<WindReading>, from: Double, to: Double): List<WindReading> {
         val out = mutableListOf<WindReading>()

@@ -14,14 +14,17 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -30,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,8 +54,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -67,6 +71,7 @@ import pro.downwind.wear.feed.CamShot
 import pro.downwind.wear.feed.CamSite
 import pro.downwind.wear.feed.ConditionsFiles
 import pro.downwind.wear.feed.FeedTime
+import pro.downwind.wear.feed.Forecast
 import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.StationWind
@@ -76,6 +81,7 @@ import pro.downwind.wear.feed.TideTurn
 import pro.downwind.wear.feed.WindHistory
 import pro.downwind.wear.feed.WindQuality
 import pro.downwind.wear.feed.WindReading
+import pro.downwind.wear.feed.argbOrGrey
 import pro.downwind.wear.feed.knGust
 import pro.downwind.wear.record.Net
 import java.io.File
@@ -296,14 +302,22 @@ private fun Movement(shots: List<CamShot>, at: Double?, left: String) {
 
 private fun hex(h: String): Color = Color((h.removePrefix("#").toLongOrNull(16) ?: 0x9498a0L) or 0xFF000000L)
 
-/** Each station's average (blue) and gust (grey) for 6 h, today or 3 days; the green band is its good-wind floor and up, the arrows the direction each hour colored by how good it is. */
+/**
+ * Each station's average (blue) and gust (grey) for 6 h, today or 3 days; the green band is its good-wind floor and up, the arrows the direction each hour colored by how good it is.
+ * With Forecast on (kept), the lead station's chart runs on into the forecast: a dashed average with a band of its typical error and a class strip, as the site's forecast card. Daylight hours only, no gusts.
+ */
 @Composable
-fun WindHistoryScreen(spot: Spot) {
+fun WindHistoryScreen(spot: Spot, forecast: Forecast?) {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("wind", Context.MODE_PRIVATE) }
     var span by rememberSaveable { mutableStateOf(WindHistory.Span.SIX_HOURS) }
+    var showForecast by remember { mutableStateOf(prefs.getBoolean("forecast", true)) }
     val readings = remember { mutableStateMapOf<String, List<WindReading>>() }
     var quality by remember { mutableStateOf<WindQuality?>(null) }
-    val w = WindHistory.window(span, System.currentTimeMillis() / 1000.0)
+    val now = System.currentTimeMillis() / 1000.0
+    val w = WindHistory.window(span, now)
+    val to = if (showForecast) WindHistory.ahead(span, now, FeedTime.instant(forecast?.sunset)?.epochSecond?.toDouble()) else w.to
+    val fc = if (showForecast) WindHistory.forecastPoints(forecast, now, to) else emptyList()
     LaunchedEffect(Unit) {
         cachedThenFresh(files(context, "quality", ConditionsFiles.QUALITY_BASE), ConditionsFiles.QUALITY, { WindQuality.fromJson(it) }) {
             if (it != null) quality = it
@@ -330,8 +344,16 @@ fun WindHistoryScreen(spot: Spot) {
                 }
             }
         }
-        WindHistory.stations(spot).forEach { (site, name) ->
+        item {
+            Row(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("Forecast", modifier = Modifier.weight(1f))
+                Switch(showForecast, { on -> showForecast = on; prefs.edit().putBoolean("forecast", on).apply() })
+            }
+        }
+        WindHistory.stations(spot).forEachIndexed { i, (site, name) ->
             val rs = (readings[site] ?: emptyList()).filter { it.t >= w.from && it.t <= w.to }
+            val ahead = if (i == 0) fc else emptyList()
             item {
                 Column(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row {
@@ -341,14 +363,18 @@ fun WindHistoryScreen(spot: Spot) {
                                 r.wdir?.let { "${Math.round(it) % 360}°" }).joinToString(" · "), color = Secondary, fontSize = 13.sp)
                         }
                     }
-                    if (rs.isEmpty()) Text("No readings", color = Secondary)
+                    if (rs.isEmpty() && ahead.isEmpty()) Text("No readings", color = Secondary)
                     else {
-                        WindChart(rs, w.from, w.to, quality?.stations?.get(site)?.floor)
+                        WindChart(rs, ahead, forecast?.typicalError ?: 0.0, w.from, to, now, quality?.stations?.get(site)?.floor,
+                            if (showForecast && i > 0 && to > now) "No forecast here" else null)
+                        TimeLabels(w.from, to)
                         val every = when (span) { WindHistory.Span.THREE_DAYS -> 6; WindHistory.Span.TODAY -> 2; else -> 1 }
                         Row(Modifier.fillMaxWidth()) {
-                            WindHistory.hourly(rs, w.from, w.to).filterIndexed { i, _ -> i % every == 0 }.forEach { r ->
-                                val c = r.wdir?.let { d -> quality?.cls(site, d) }?.let { quality?.colors?.get(it) }?.let(::hex) ?: Secondary
-                                Text("↓", color = c, textAlign = TextAlign.Center, modifier = Modifier.weight(1f).rotate((r.wdir ?: 0.0).toFloat()))
+                            WindHistory.arrows(rs, ahead, w.from, to, now, every).forEach { a ->
+                                val c = a?.cls?.let { Color(it.argb) }
+                                    ?: a?.let { quality?.cls(site, it.dir) }?.let { quality?.colors?.get(it) }?.let(::hex) ?: Secondary
+                                Text(if (a == null) "" else "↓", color = c, textAlign = TextAlign.Center,
+                                    modifier = Modifier.weight(1f).rotate((a?.dir ?: 0.0).toFloat()).graphicsLayer { alpha = if (a?.forecast == true) 0.55f else 1f })
                             }
                         }
                     }
@@ -356,29 +382,76 @@ fun WindHistoryScreen(spot: Spot) {
             }
         }
         item {
-            Text("Green band: the good-wind range for this station. Arrows: where the wind comes from, colored by how good it is.",
-                color = Secondary, fontSize = 12.sp)
+            Text(listOfNotNull(
+                "Green band: the good-wind range for this station. Arrows: where the wind comes from, colored by how good it is.",
+                forecast?.takeIf { showForecast }?.let {
+                    "Dashed line: forecast average wind, shaded about how far off it usually is (±${String.format(Locale.US, "%.1f", it.typicalError)} kn); the strip and faded arrows are its wind class. Daylight hours only, no gusts."
+                }).joinToString(" "), color = Secondary, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Hours (or days, past a day and a half) under a wind chart, each at its place in time. */
+@Composable
+private fun TimeLabels(from: Double, to: Double) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(14.dp)) {
+        val width = maxWidth
+        WindHistory.ticks(from, to).forEach { (t, label) ->
+            val x = width * ((t - from) / (to - from)).toFloat()
+            Text(label, color = Secondary, fontSize = 10.sp, textAlign = TextAlign.Center,
+                modifier = Modifier.width(32.dp).offset(x = (x - 16.dp).coerceIn(0.dp, width - 32.dp)))
         }
     }
 }
 
 @Composable
-private fun WindChart(rs: List<WindReading>, from: Double, to: Double, floor: Double?) {
-    val top = maxOf(25.0, (rs.mapNotNull { it.wgust }.maxOrNull() ?: 0.0) + 3)
+private fun WindChart(
+    rs: List<WindReading>, fc: List<WindHistory.ForecastPoint>, err: Double,
+    from: Double, to: Double, now: Double, floor: Double?, note: String?,
+) {
+    val top = maxOf(25.0, (rs.mapNotNull { it.wgust }.maxOrNull() ?: 0.0) + 3, (fc.maxOfOrNull { it.avg } ?: 0.0) + err + 2)
     val avg = Color(0xFF4C9BFF)
-    Canvas(Modifier.fillMaxWidth().height(150.dp)) {
-        fun x(t: Double) = ((t - from) / (to - from)).toFloat() * size.width
-        fun y(v: Double) = size.height - (v / top).toFloat() * size.height
-        floor?.let { drawRect(Color(0x203CA951), Offset(0f, 0f), Size(size.width, y(it))) }
-        for (k in listOf(10.0, 20.0, 30.0).filter { it < top }) drawLine(Color(0x33FFFFFF), Offset(0f, y(k)), Offset(size.width, y(k)))
-        fun series(v: (WindReading) -> Double?, color: Color, width: Float) {
-            val p = Path()
-            var started = false
-            rs.forEach { r -> v(r)?.let { if (!started) { p.moveTo(x(r.t), y(it)); started = true } else p.lineTo(x(r.t), y(it)) } }
-            drawPath(p, color, style = Stroke(width))
+    Box {
+        Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+            val strip = 6.dp.toPx()
+            val plot = size.height - strip - 2.dp.toPx()
+            fun x(t: Double) = ((t - from) / (to - from)).toFloat() * size.width
+            fun y(v: Double) = plot - (v / top).toFloat() * plot
+            floor?.let { drawRect(Color(0x203CA951), Offset(0f, 0f), Size(size.width, y(it))) }
+            if (to > now) drawRect(Color(0x0AFFFFFF), Offset(x(now), 0f), Size(size.width - x(now), plot))
+            for (k in listOf(10.0, 20.0, 30.0, 40.0).filter { it < top }) drawLine(Color(0x33FFFFFF), Offset(0f, y(k)), Offset(size.width, y(k)))
+            fun series(v: (WindReading) -> Double?, color: Color, width: Float) {
+                val p = Path()
+                var started = false
+                rs.forEach { r -> v(r)?.let { if (!started) { p.moveTo(x(r.t), y(it)); started = true } else p.lineTo(x(r.t), y(it)) } }
+                drawPath(p, color, style = Stroke(width))
+            }
+            series({ it.wgust }, Color.Gray, 1.dp.toPx())
+            series({ it.wavg }, avg, 2.dp.toPx())
+            for (seg in WindHistory.segments(fc)) {
+                val band = Path()
+                seg.forEachIndexed { i, h -> if (i == 0) band.moveTo(x(h.t), y(h.avg + err)) else band.lineTo(x(h.t), y(h.avg + err)) }
+                seg.asReversed().forEach { h -> band.lineTo(x(h.t), y(maxOf(0.0, h.avg - err))) }
+                band.close()
+                drawPath(band, avg.copy(alpha = 0.18f))
+                val line = Path()
+                seg.forEachIndexed { i, h -> if (i == 0) line.moveTo(x(h.t), y(h.avg)) else line.lineTo(x(h.t), y(h.avg)) }
+                drawPath(line, avg, style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f))))
+                for (h in seg) {
+                    val l = x(maxOf(now, h.t - 1800))
+                    val r = x(minOf(to, h.t + 1800))
+                    if (r > l) drawRect(Color(h.cls.argbOrGrey()), Offset(l, size.height - strip), Size(maxOf(1f, r - l - 1f), strip))
+                }
+            }
+            if (now in from..to) drawLine(Color(0x80FFFFFF), Offset(x(now), 0f), Offset(x(now), plot), 1.dp.toPx())
         }
-        series({ it.wgust }, Color.Gray, 1.dp.toPx())
-        series({ it.wavg }, avg, 2.dp.toPx())
+        if (note != null) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(150.dp)) {
+                val mid = maxWidth * (((now + to) / 2 - from) / (to - from)).toFloat()
+                Text(note, color = Secondary, fontSize = 11.sp, textAlign = TextAlign.Center,
+                    modifier = Modifier.width(120.dp).offset(x = (mid - 60.dp).coerceIn(0.dp, maxWidth - 120.dp), y = 60.dp))
+            }
+        }
     }
 }
 

@@ -40,6 +40,30 @@ final class CamsWindTidesTests: XCTestCase {
         XCTAssertEqual(WindHistory.window(.today, now: now).days, [StationWind.day(now)])
     }
 
+    func testWindForecastAhead() throws {
+        let now = 1_797_027_000.0  // 2026-12-11 12:10 HST
+        let h = { (ts: String, c: WindClass) in ForecastHour(ts: ts, avg: 20, dir: 10, windClass: c) }
+        let fc = Forecast(sunrise: "2026-12-11T06:58:00-10:00", sunset: "2026-12-11T17:50:00-10:00", offset: 0, typicalError: 2.7,
+                          hours: [h("2026-12-11T12:00:00-10:00", .good), h("2026-12-11T13:00:00-10:00", .hard)], window: nil, afternoons: [],
+                          days: [ForecastDay(day: "2026-12-12", sunrise: "2026-12-12T06:59:00-10:00", sunset: "2026-12-12T17:51:00-10:00",
+                                             hours: [h("2026-12-12T07:00:00-10:00", .good), h("2026-12-12T08:00:00-10:00", .magic)], window: nil, afternoon: nil)])
+        let sunset = try XCTUnwrap(FeedTime.date(fc.sunset)).timeIntervalSince1970
+        XCTAssertEqual(WindHistory.ahead(.sixHours, now: now, sunset: sunset), now + 6 * 3600)
+        XCTAssertEqual(WindHistory.ahead(.today, now: now, sunset: sunset), 1_797_049_200)
+        XCTAssertEqual(WindHistory.ahead(.today, now: now, sunset: now - 7200), now)
+        XCTAssertEqual(WindHistory.ahead(.threeDays, now: now, sunset: sunset), 1_797_328_800)
+        let all = WindHistory.forecastPoints(fc, now: now, to: 1_797_328_800)
+        XCTAssertEqual(all.count, 4)
+        XCTAssertEqual(WindHistory.segments(all).map(\.count), [2, 2])
+        XCTAssertEqual(WindHistory.forecastPoints(fc, now: now, to: 1_797_049_200).count, 2)
+        XCTAssertTrue(WindHistory.forecastPoints(nil, now: now, to: now + 3600).isEmpty)
+        let arrows = WindHistory.arrows([], all, from: now - 3600, to: now + 3 * 3600, now: now, every: 1)
+        XCTAssertEqual(arrows.count, 4)
+        XCTAssertNil(arrows[0])
+        XCTAssertEqual(arrows[1], WindHistory.Arrow(t: 1_797_030_000, dir: 10, cls: .hard, forecast: true))
+        XCTAssertNil(arrows[2])
+    }
+
     func testNoaaTurns() {
         let json = #"{"predictions": [{"t": "2026-12-22 03:12", "v": "1.234", "type": "H"}, {"t": "2026-12-22 09:40", "v": "-0.1", "type": "L"}]}"#
         let turns = TideTurn.noaa(Data(json.utf8))
