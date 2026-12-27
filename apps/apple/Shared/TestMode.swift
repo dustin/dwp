@@ -31,6 +31,27 @@ struct TestFrame: ViewModifier {
     }
 }
 
+/// apps/apple/test's launch check, before any UI test: launched with
+/// DWP_HEARTBEAT set (simulator only), the main thread writes the time to
+/// tmp/heartbeat in the app's container four times a second, asked from a
+/// thread of its own. A hung main thread (a hang at launch, an endless
+/// redraw) stops the writes, and the check fails within seconds, where
+/// XCUITest waits minutes for the app to go idle.
+enum Heartbeat {
+    static func start() {
+        guard TestMode.on, ProcessInfo.processInfo.environment["DWP_HEARTBEAT"] != nil else { return }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("heartbeat")
+        Thread.detachNewThread {
+            while true {
+                DispatchQueue.main.async {
+                    try? String(Date().timeIntervalSince1970).write(to: file, atomically: true, encoding: .utf8)
+                }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+        }
+    }
+}
+
 /// The navigation walk (PhoneUITests/WalkTests.swift, Phone/Walk.swift):
 /// the test launches the app with DWP_WALK set. Simulator only. The app then
 /// refuses every request to dwp-api, keeps its runs and uploads in a

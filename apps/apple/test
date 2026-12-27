@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # The apps' checks on the Mac, from anywhere:  apps/apple/test
-# DwpFeed's tests, then the DwpPhone scheme's tests in a simulator: the golden
-# crew wire bytes read back (PhoneTests/) and the smoke test (PhoneUITests/) —
-# main screen up fast, a scroll answered, pages switch, every toolbar screen
-# opens and closes — then, only if those passed, the navigation walk
-# (PhoneUITests/WalkTests.swift, Phone/Walk.swift): an app that doesn't open
-# fast or answer a scroll isn't worth walking. Then the watch's swipe test
+# DwpFeed's tests, then the iPhone app in a simulator: built once; a launch
+# check without XCUITest (the main thread must answer within seconds, see
+# launch_check); the golden crew wire bytes read back (PhoneTests/) and the
+# smoke test (PhoneUITests/): opens fast, a scroll answered, pages switch,
+# every toolbar screen opens and closes; then the navigation walk
+# (PhoneUITests/WalkTests.swift, Phone/Walk.swift). Each iPhone step runs
+# only if the one before passed. Beside them, the watch's swipe test
 # (WatchUITests/): every page lands within a time limit. Any one UI test
-# stuck for over a minute (a hung app) is stopped and fails (the walk tests
-# allow themselves 5). apps/apple/profile records the swipe test under
+# stuck for over a minute is stopped and fails (the walk tests allow
+# themselves 5). apps/apple/profile records the swipe test under
 # Instruments.
 # Same as the "iPhone app" GitHub workflow. In Xcode: DwpPhone scheme, ⌘U.
 #
@@ -77,7 +78,7 @@ sim_step() {
     xcrun simctl bootstatus "$sim" -b
   } > "$log" 2>&1
   rm -rf "$result"
-  xcodebuild test -project DwpWatch.xcodeproj -scheme "$scheme" \
+  xcodebuild "${XCACTION:-test}" -project DwpWatch.xcodeproj -scheme "$scheme" \
     -destination "$dest" CODE_SIGNING_ALLOWED=NO -quiet -resultBundlePath "$result" \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 60 \
     -maximum-test-execution-time-allowance 300 "$@" >> "$log" 2>&1
@@ -141,15 +142,96 @@ wsim="${DWP_WATCH_SIM:-$(newest watchOS "Apple Watch")}"
 ) > "$logs/watch.summary" 2>&1 &
 watch_pid=$!
 
-# Opens fast and answers first; the walk only if it does.
-if sim_step iPhone DwpPhone iOS "$sim" smoke \
+# The iPhone app: built once, then the launch check, then the tests on that
+# build. Each step only if the one before passed: an app that doesn't open
+# fast or answer isn't worth testing further.
+phone_dd=build/phone-dd
+phone_app=$phone_dd/Build/Products/Debug-iphonesimulator/DwpPhone.app
+phone_build() {
+  local log=$logs/phone-build.log start=$SECONDS
+  xcrun simctl bootstatus "$sim" -b > "$log" 2>&1
+  if xcodebuild build-for-testing -project DwpWatch.xcodeproj -scheme DwpPhone \
+      -destination "id=$sim" CODE_SIGNING_ALLOWED=NO -quiet -derivedDataPath "$phone_dd" >> "$log" 2>&1; then
+    ok "$(printf '%-7s  built  (%d s)' build $((SECONDS - start)))"
+    warnings "$log"
+  else
+    bad "$(printf '%-7s  didn'"'"'t build  (see %s)' build "$log")"
+    grep -E "(error|warning: .*will be an error):" "$log" | sed "s|^$(pwd)/||" | sort -u | head -20 | sed 's/^/    /'
+    return 1
+  fi
+}
+
+# Launch check (Heartbeat in Shared/TestMode.swift): launched straight from
+# simctl, no XCUITest, the app's main thread must answer within 8 s of
+# launch and never go 2 s without answering over 12 s, and the app must
+# not keep a core busy once it's up.
+launch_check() {
+  local log=$logs/launch.log start=$SECONDS out pid data
+  xcrun simctl install "$sim" "$phone_app" > "$log" 2>&1 || { bad "launch   couldn't install  (see $log)"; return 1; }
+  data=$(xcrun simctl get_app_container "$sim" pro.downwind.app data 2>>"$log")
+  rm -f "$data/tmp/heartbeat"
+  out=$(SIMCTL_CHILD_DWP_HEARTBEAT=1 xcrun simctl launch --terminate-running-process "$sim" pro.downwind.app 2>>"$log")
+  echo "$out" >> "$log"
+  pid=${out##*: }
+  local verdict
+  verdict=$(python3 - "$data/tmp/heartbeat" "$pid" <<'PY'
+import os, subprocess, sys, time
+hb, pid = sys.argv[1], sys.argv[2]
+t0 = time.time()
+first, worst, cpu = None, 0.0, []
+while time.time() - t0 < 12:
+    time.sleep(0.25)
+    now = time.time()
+    try:
+        beat = float(open(hb).read())
+    except (OSError, ValueError):
+        beat = None
+    if beat is None:
+        if now - t0 > 8:
+            print("FAIL main thread never answered within 8 s of launch")
+            sys.exit()
+        continue
+    if first is None:
+        first = now - t0
+    gap = now - beat
+    worst = max(worst, gap)
+    if gap > 2:
+        print("FAIL main thread stopped answering %.1f s after launch (%.1f s without an answer)" % (now - t0, gap))
+        sys.exit()
+    if now - t0 > 6:
+        r = subprocess.run(["ps", "-o", "%cpu=", "-p", pid], capture_output=True, text=True).stdout.strip()
+        if r:
+            cpu.append(float(r))
+if len(cpu) >= 8 and sorted(cpu)[len(cpu) // 2] > 80:
+    print("FAIL main thread answers, but the app keeps a core busy (median %.0f%% CPU, 6-12 s after launch)" % sorted(cpu)[len(cpu) // 2])
+    sys.exit()
+print("OK main thread answering %.1f s after launch, worst wait %.2f s, CPU %s%%" % (
+    first, worst, "%.0f" % (sorted(cpu)[len(cpu) // 2]) if cpu else "?"))
+PY
+)
+  echo "$verdict" >> "$log"
+  xcrun simctl terminate "$sim" pro.downwind.app >> "$log" 2>&1
+  case "$verdict" in
+    OK*) ok "$(printf '%-7s  %s  (%d s)' launch "${verdict#OK }" $((SECONDS - start)))" ;;
+    *) bad "$(printf '%-7s  %s' launch "${verdict#FAIL }")"; return 1 ;;
+  esac
+}
+
+skip() { printf '\033[33m-\033[0m %-7s  skipped: %s\n' "$1" "$2"; }
+export XCACTION=test-without-building
+if ! phone_build; then
+  skip iPhone "didn't build"; skip walk "didn't build"
+elif ! launch_check; then
+  skip iPhone "the app didn't open fast or answer"; skip walk "the app didn't open fast or answer"
+elif ! sim_step iPhone DwpPhone iOS "$sim" smoke -derivedDataPath "$phone_dd" \
     -only-testing:DwpPhoneTests -only-testing:DwpPhoneUITests/SmokeTests; then
-  # Its tests side by side, each in a clone of the simulator: they mostly wait.
-  sim_step walk DwpPhone iOS "$sim" walk -only-testing:DwpPhoneUITests/WalkTests \
-    -parallel-testing-enabled YES -parallel-testing-worker-count 3
+  skip walk "the smoke test failed"
 else
-  printf '\033[33m-\033[0m walk     skipped: the iPhone app didn\x27t open fast or answer\n'
+  # Its tests side by side, each in a clone of the simulator: they mostly wait.
+  sim_step walk DwpPhone iOS "$sim" walk -derivedDataPath "$phone_dd" \
+    -only-testing:DwpPhoneUITests/WalkTests -parallel-testing-enabled YES -parallel-testing-worker-count 3
 fi
+unset XCACTION
 
 wait "$watch_pid" || failed=1
 cat "$logs/watch.summary"
