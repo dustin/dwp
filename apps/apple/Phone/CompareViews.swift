@@ -136,7 +136,7 @@ struct CompareView: View {
             guard ds.count > 1 else { return when }
             let lead = together ? shownName(runs[ds[0].0].rider, others)
                 : others.run(runs[ds[0].0].rider, runs[ds[0].0].id).map { RunText.day($0.start) } ?? "Run \(ds[0].0 + 1)"
-            return "\(when) · \(lead) leads by \(Int((ds[0].1 - ds[1].1).rounded())) m"
+            return "\(when) · \(lead) \(lead == "You" ? "lead" : "leads") by \(Int((ds[0].1 - ds[1].1).rounded())) m"
         }
         guard let d = clock.ahead(c), runs.count > 1 else { return when }
         if abs(d) < 5 { return "\(when) · level" }

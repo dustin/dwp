@@ -243,7 +243,7 @@ private fun readout(clock: RunsOnOneClock, c: Double, pairs: List<Pair<String, S
         if (ds.size < 2) return at
         val (r, id) = pairs[ds[0].first]
         val lead = if (together) OtherRiders.name(r) else OtherRiders.run(r, id)?.let { RunText.day(it.start) } ?: "Run ${ds[0].first + 1}"
-        return "$at · $lead leads by ${(ds[0].second - ds[1].second).roundToInt()} m"
+        return "$at · $lead ${if (lead == "You") "lead" else "leads"} by ${(ds[0].second - ds[1].second).roundToInt()} m"
     }
     val d = clock.ahead(c)
     if (d == null || pairs.size < 2) return at
