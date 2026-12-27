@@ -166,22 +166,21 @@ extension ContentView {
     }
 }
 
-/// A button on the pick page that opens a list: a title and a peek, both
-/// leading-aligned like a system list row. No chevron (watchOS rows don't
-/// draw one) and no shrinking: the peek wraps to a second line instead.
+/// A button on the pick page that opens a list: a title and a peek,
+/// centered so a wrapped peek sits evenly inside the pill's rounded ends.
 private struct MenuRow: View {
     let title: String
     let detail: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(spacing: 1) {
             Text(title).font(.headline)
             if !detail.isEmpty {
                 Text(detail).font(.footnote).foregroundStyle(.secondary)
-                    .lineLimit(2).multilineTextAlignment(.leading)
+                    .lineLimit(2).multilineTextAlignment(.center)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
     }
 }
 
