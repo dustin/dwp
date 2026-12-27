@@ -24,7 +24,7 @@ extension Timing {
 /// itself, marked so it isn't caught twice, and hands back what it got.
 final class TimedNet: URLProtocol, @unchecked Sendable {
     private static let mark = "pro.downwind.timed"
-    private var task: URLSessionDataTask?
+    private var inner: URLSessionDataTask?
 
     override class func canInit(with request: URLRequest) -> Bool {
         guard let scheme = request.url?.scheme, scheme == "https" || scheme == "http" else { return false }
@@ -53,11 +53,11 @@ final class TimedNet: URLProtocol, @unchecked Sendable {
             if let data { self.client?.urlProtocol(self, didLoad: data) }
             self.client?.urlProtocolDidFinishLoading(self)
         }
-        self.task = task
+        inner = task
         task.resume()
     }
 
-    override func stopLoading() { task?.cancel() }
+    override func stopLoading() { inner?.cancel() }
 }
 
 /// Ticks with the display: a tick that comes late means the main thread
