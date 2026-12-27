@@ -126,6 +126,8 @@ struct AlertSheet: View {
     }
 }
 
+/// A spot's page on the watch: its content in a scroll view of its own.
+/// The iPhone puts SpotContent in the Conditions tab's one scroll view.
 struct SpotPage: View {
     #if os(watchOS)
     static let inset: CGFloat = 8
@@ -140,53 +142,197 @@ struct SpotPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 8) {
-                if let feed {
-                    AlertLines(alerts: feed.alerts(now: now), now: now)
-                    SwellHeadsUpLine(swell: feed.swell, now: now)
-                    NowSection(feed: feed, now: now)
-                        // Off screen for a while: dim until the refresh lands.
-                        .opacity(status.behind && status.loading ? 0.4 : 1)
-                    Divider()
-                    RunCard(spot: spot, counts: feed.counts,
-                            suggest: feed.forecast?.window.map { FeedTime.clock($0.from) }, now: now)
-                    #if os(iOS)
-                    // Cams, wind history and tides (dwp #109): the phone's own pages.
-                    ConditionsLinks(spot: spot)
-                    #endif
-                    if let water = feed.water {
-                        Divider()
-                        WaterSection(water: water, now: now)
-                    }
-                    if let tide = feed.tide {
-                        Divider()
-                        TideSection(tide: tide, now: now)
-                    }
-                    if let buoys = feed.buoys, !buoys.isEmpty {
-                        Divider()
-                        SwellSection(buoys: buoys, now: now)
-                    }
-                    if let swell = feed.swell {
-                        Divider()
-                        SwellForecastSection(swell: swell, now: now)
-                    }
-                    if let fc = feed.forecast {
-                        Divider()
-                        ForecastSection(forecast: fc, now: now)
-                    }
-                    #if os(iOS)
-                    WhereLink(spot: spot)
-                    #endif
-                } else {
-                    Text(spot.label).font(.headline)
-                    ProgressView()
-                }
-            }
-            .padding(.horizontal, Self.inset)
+            SpotContent(spot: spot, feed: feed, now: now, status: status)
+                .padding(.horizontal, Self.inset)
         }
         .navigationTitle(spot.label)
     }
 }
+
+/// Everything on a spot's page, with no scroll view.
+struct SpotContent: View {
+    let spot: Spot
+    let feed: SpotFeed?
+    let now: Date
+    let status: FetchStatus
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let feed {
+                AlertLines(alerts: feed.alerts(now: now), now: now)
+                SwellHeadsUpLine(swell: feed.swell, now: now)
+                Group {
+                    #if os(iOS)
+                    // The run prediction first, then the wind at both ends
+                    // side by side; the picker above already names the spot.
+                    RatingCard(rating: feed.rating, now: now)
+                    WindPair(stations: feed.stations, now: now)
+                    #else
+                    NowSection(feed: feed, now: now)
+                    #endif
+                }
+                // Off screen for a while: dim until the refresh lands.
+                .opacity(status.behind && status.loading ? 0.4 : 1)
+                Divider()
+                RunCard(spot: spot, counts: feed.counts,
+                        suggest: feed.forecast?.window.map { FeedTime.clock($0.from) }, now: now)
+                #if os(iOS)
+                // Cams, wind history and tides (dwp #109): the phone's own pages.
+                ConditionsLinks(spot: spot)
+                #endif
+                if let water = feed.water {
+                    Divider()
+                    WaterSection(water: water, now: now)
+                }
+                if let tide = feed.tide {
+                    Divider()
+                    TideSection(tide: tide, now: now)
+                }
+                if let buoys = feed.buoys, !buoys.isEmpty {
+                    Divider()
+                    SwellSection(buoys: buoys, now: now)
+                }
+                if let swell = feed.swell {
+                    Divider()
+                    SwellForecastSection(swell: swell, now: now)
+                }
+                if let fc = feed.forecast {
+                    Divider()
+                    ForecastSection(forecast: fc, now: now)
+                }
+                #if os(iOS)
+                WhereLink(spot: spot)
+                #endif
+            } else {
+                Text(spot.label).font(.headline)
+                ProgressView()
+            }
+        }
+    }
+}
+
+#if os(iOS)
+/// The run prediction as a card: the score, ten bars filled to it, and
+/// "best bet" when it's the better side. Nothing once the rating is over an
+/// hour old.
+struct RatingCard: View {
+    let rating: Rating?
+    let now: Date
+
+    var body: some View {
+        if let r = rating, Freshness(stamp: r.stamp, now: now) != .gone {
+            let color = r.dark ? Color.secondary : Self.color(r.score)
+            VStack(alignment: .leading, spacing: 6) {
+                if r.dark {
+                    Text("Dark: no run rating").font(.headline)
+                } else {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
+                        Text("\(r.score)").font(.system(size: 36, weight: .bold, design: .rounded))
+                        Text("/10").foregroundStyle(.secondary)
+                        if r.best {
+                            Text("· best bet").font(.footnote.weight(.semibold))
+                                .foregroundStyle(WindClass.good.color).padding(.leading, 4)
+                        }
+                    }
+                    HStack(spacing: 3) {
+                        ForEach(0..<10, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(i < r.score ? color : Color.secondary.opacity(0.25))
+                                .frame(height: 6)
+                        }
+                    }
+                }
+                Text("Run prediction").font(.footnote).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(color.opacity(0.15)))
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    static func color(_ score: Int) -> Color {
+        score >= 7 ? WindClass.good.color : score >= 4 ? WindClass.hard.color : WindClass.nogo.color
+    }
+}
+
+/// The spot's stations side by side: the first is the top of the run, the
+/// next the bottom (Kīhei and Wailea, Hoʻokipa and Kanaha).
+struct WindPair: View {
+    let stations: [Station]
+    let now: Date
+
+    var body: some View {
+        Text("Wind").font(.headline)
+        if stations.isEmpty {
+            Text("No station reading").foregroundStyle(.secondary)
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                ForEach(Array(stations.prefix(2).enumerated()), id: \.element.id) { i, s in
+                    StationCard(role: stations.count > 1 ? (i == 0 ? "Top" : "Bottom") : nil, station: s, now: now)
+                }
+            }
+        }
+    }
+}
+
+/// One station: its speed, gust and lull, an arrow downwind, direction and
+/// class, and the last hour.
+struct StationCard: View {
+    let role: String?
+    let station: Station
+    let now: Date
+
+    var body: some View {
+        let s = station
+        let fresh = Freshness(stamp: s.stamp, now: now)
+        VStack(alignment: .leading, spacing: 2) {
+            if let role {
+                Text(role.uppercased()).font(.caption2).foregroundStyle(.secondary)
+            }
+            Text(s.label).font(.subheadline.weight(.semibold)).lineLimit(1)
+            AgeLabel(stamp: s.stamp, now: now)
+            if fresh == .gone {
+                Text("No reading in the last hour").font(.footnote).foregroundStyle(.secondary)
+            } else {
+                if fresh == .stale {
+                    Text("Old reading").font(.caption2.weight(.semibold))
+                        .foregroundStyle(WindClass.hard.color)
+                }
+                Group {
+                    HStack(alignment: .center) {
+                        HStack(alignment: .firstTextBaseline, spacing: 2) {
+                            Text(kn(s.avg)).font(.system(size: 34, weight: .semibold, design: .rounded))
+                            Text("kn").font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 4)
+                        WindDial(from: s.dir, color: classColor(s.windClass))
+                            .frame(width: 36, height: 36)
+                    }
+                    let gl = gustLine(s)
+                    if !gl.isEmpty { Text(gl).font(.footnote) }
+                    HStack(spacing: 4) {
+                        if let d = s.dir { Text("\(d)° \(Compass.name(d))").font(.footnote) }
+                        ClassBadge(s.windClass)
+                    }
+                    Sparkline(s.trend, color: classColor(s.windClass)).frame(height: 20)
+                }
+                .opacity(fresh == .stale ? 0.5 : 1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 12).stroke(Color.secondary.opacity(0.3)))
+    }
+
+    func gustLine(_ s: Station) -> String {
+        var parts: [String] = []
+        if let g = s.gust { parts.append("gust \(kn(g))") }
+        if let l = s.lull { parts.append("lull \(kn(l))") }
+        return parts.joined(separator: " · ")
+    }
+}
+#endif
 
 // MARK: - Now
 

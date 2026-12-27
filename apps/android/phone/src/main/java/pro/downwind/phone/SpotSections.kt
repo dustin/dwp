@@ -55,7 +55,6 @@ import pro.downwind.wear.feed.SwellForecast
 import pro.downwind.wear.feed.TideInfo
 import pro.downwind.wear.feed.Water
 import pro.downwind.wear.feed.kn
-import pro.downwind.wear.feed.knGust
 import pro.downwind.wear.feed.one
 import pro.downwind.wear.feed.oneAbs
 import java.time.Duration
@@ -67,7 +66,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 
-// A spot's page: the lead station, rating, second station, Wailea water,
+// A spot's page: the run rating, the top and bottom stations side by side, Wailea water,
 // tide, swell and forecast. Every number shows its age. Mirrors
 // apps/apple/Shared/SpotViews.swift by way of the Wear OS app's SpotPage.kt
 // (keep the three in step), laid out for a phone.
@@ -172,7 +171,10 @@ fun LazyListScope.spotItems(
     val alerts = feed.alerts(now)
     if (alerts.isNotEmpty()) item { AlertLines(alerts, now) }
     feed.swell?.headsUp(now)?.let { item { SwellHeadsUpLine(feed.swell, now) } }
-    item { Box(Modifier.alpha(dim)) { NowSection(feed, now) } }
+    // The run prediction first, then the wind at both ends side by side;
+    // the picker above already names the spot.
+    item { Box(Modifier.alpha(dim)) { RatingCard(feed, now) } }
+    item { Box(Modifier.alpha(dim)) { WindPair(feed.stations, now) } }
     item { Divider() }
     item { RunCard(spot, feed.counts, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
     // Cams, wind history and tides (dwp #109): "cams", "wind" or "tides".
@@ -187,50 +189,86 @@ fun LazyListScope.spotItems(
 
 // Now
 
+/** The run prediction as a card: the score, ten bars filled to it, "best bet". Nothing once it's over an hour old. */
 @Composable
-fun NowSection(feed: SpotFeed, now: Instant) = Section {
-    val lead = feed.lead
-    if (lead != null) {
-        val fresh = Freshness.of(lead.stamp, now)
-        Heading(feed.label)
-        AgeLabel(lead.stamp, now)
+fun RatingCard(feed: SpotFeed, now: Instant) {
+    val r = feed.rating?.takeIf { Freshness.of(it.stamp, now) != Freshness.GONE } ?: return
+    val color = when {
+        r.dark -> Secondary
+        r.score >= 7 -> LiveColor
+        r.score >= 4 -> OldColor
+        else -> BadColor
+    }
+    Column(
+        Modifier.fillMaxWidth().background(color.copy(alpha = 0.18f), RoundedCornerShape(12.dp)).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (r.dark) {
+            T("Dark: no run rating", Head, bold = true)
+        } else {
+            Row(verticalAlignment = Alignment.Bottom) {
+                T("${r.score}", 40.sp, bold = true)
+                T("/10", Body, Secondary, modifier = Modifier.padding(bottom = 6.dp))
+                if (r.best) T(" · best bet", Small, LiveColor, bold = true, modifier = Modifier.padding(bottom = 7.dp))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                repeat(10) { i ->
+                    Box(
+                        Modifier.weight(1f).height(6.dp)
+                            .background(if (i < r.score) color else Secondary.copy(alpha = 0.25f), RoundedCornerShape(2.dp)),
+                    )
+                }
+            }
+        }
+        T("Run prediction", Small, Secondary)
+    }
+}
+
+/** The spot's stations side by side: the first is the top of the run, the next the bottom (Kīhei and Wailea, Hoʻokipa and Kanaha). */
+@Composable
+fun WindPair(stations: List<Station>, now: Instant) = Section {
+    Heading("Wind")
+    if (stations.isEmpty()) {
+        T("No station reading", Small, Secondary)
+    } else {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            stations.take(2).forEachIndexed { i, s ->
+                StationCard(if (stations.size > 1) (if (i == 0) "TOP" else "BOTTOM") else null, s, now, Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** One station: its speed, gust and lull, an arrow downwind, direction and class, and the last hour. */
+@Composable
+private fun StationCard(role: String?, s: Station, now: Instant, modifier: Modifier) {
+    val fresh = Freshness.of(s.stamp, now)
+    Column(
+        modifier.background(Card, RoundedCornerShape(12.dp)).padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        role?.let { T(it, Tiny, Secondary) }
+        T(s.label, Body, bold = true)
+        AgeLabel(s.stamp, now)
         if (fresh == Freshness.GONE) {
             T("No reading in the last hour", Small, Secondary)
         } else {
             if (fresh == Freshness.STALE) T("Old reading", Tiny, OldColor, bold = true)
-            Row(
-                Modifier.alpha(if (fresh == Freshness.STALE) 0.5f else 1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Column {
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        T(kn(lead.avg), 56.sp, bold = true)
-                        T(" kn", Body, Secondary, modifier = Modifier.padding(bottom = 6.dp))
+            Column(Modifier.alpha(if (fresh == Freshness.STALE) 0.5f else 1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.Bottom) {
+                        T(kn(s.avg), 40.sp, bold = true)
+                        T(" kn", Small, Secondary, modifier = Modifier.padding(bottom = 6.dp))
                     }
-                    T(gustLine(lead), Small)
+                    WindDial(s.dir, classColor(s.windClass), Modifier.size(40.dp))
                 }
-                WindDial(lead.dir, classColor(lead.windClass), Modifier.size(64.dp))
+                gustLine(s).takeIf { it.isNotEmpty() }?.let { T(it, Small) }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    s.dir?.let { T("$it° ${Compass.name(it)}", Small) }
+                    ClassBadge(s.windClass)
+                }
+                Sparkline(s.trend, classColor(s.windClass), Modifier.fillMaxWidth().height(24.dp))
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                lead.dir?.let { T("$it° ${Compass.name(it)}", Small) }
-                ClassBadge(lead.windClass)
-            }
-            Sparkline(lead.trend, classColor(lead.windClass), Modifier.fillMaxWidth().height(32.dp))
-        }
-    } else {
-        Heading(feed.label)
-        T("No station reading", Small, Secondary)
-    }
-    feed.rating?.takeIf { Freshness.of(it.stamp, now) != Freshness.GONE }?.let { r ->
-        T(
-            if (r.dark) "Dark: no run rating" else "Run ${r.score}/10${if (r.best) " · best bet" else ""}",
-            Small, bold = true,
-        )
-    }
-    feed.stations.drop(1).forEach { s ->
-        if (Freshness.of(s.stamp, now) != Freshness.GONE) {
-            T("${s.label} ${knGust(s.avg, s.gust)}${s.dir?.let { " $it°" } ?: ""} · ${Freshness.ago(s.stamp, now)}", Small, Secondary)
         }
     }
 }

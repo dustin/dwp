@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -44,6 +45,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -453,8 +455,8 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
     }
 }
 
-/** The conditions: Today's pick, the spot picker and that spot's page. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** The conditions: Today's pick, the spot picker (pinned once scrolled to) and that spot's page, all in one list. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 private fun Home(ui: UiState, open: (Screen) -> Unit) {
     // A spot's file name, or "buoys".
@@ -485,21 +487,21 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
                         PickCard(pick, pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList(), pick?.spot?.let { ui.feeds[it]?.alerts(ui.now) } ?: emptyList(), ui.now)
                     }
                 }
-                item {
-                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                // Pinned under the top bar once scrolled to, so a spot is
+                // always one tap away.
+                stickyHeader {
+                    SingleChoiceSegmentedButtonRow(
+                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.background).padding(vertical = 6.dp),
+                    ) {
                         val tabs = order.map { it.file to it.label } + ("buoys" to "Buoys")
                         tabs.forEachIndexed { i, (key, label) ->
                             SegmentedButton(
                                 selected = key == tab,
                                 onClick = {
                                     picked = key
-                                    // Scrolled down past the picker: start the spot
-                                    // at its top (picker at the top of the screen).
-                                    // Near the top already, leave Today's pick showing.
-                                    if (list.firstVisibleItemIndex > 1 ||
-                                        (list.firstVisibleItemIndex == 1 && list.firstVisibleItemScrollOffset > 0)) {
-                                        scope.launch { list.scrollToItem(1) }
-                                    }
+                                    // Start the spot at its top: the picker at the top
+                                    // of the screen, Today's pick scrolled away.
+                                    scope.launch { list.scrollToItem(1) }
                                 },
                                 shape = SegmentedButtonDefaults.itemShape(i, tabs.size),
                             ) { Text(label) }
