@@ -29,11 +29,16 @@ struct StatusBadge: View {
 
     var body: some View {
         if status.loading {
-            ProgressView()
-                #if os(iOS)
-                .controlSize(.small)
-                #endif
+            #if os(iOS)
+            ProgressView().controlSize(.small).accessibilityLabel("Updating")
+            #else
+            // A still sign on the watch: a spinning one in the toolbar kept
+            // the watch busy (the swipe test's page-pick → page-out went
+            // from under 2.5 s to 3.3 s once it was there).
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.caption).foregroundStyle(.secondary)
                 .accessibilityLabel("Updating")
+            #endif
         } else if status.failedAt != nil {
             Image(systemName: "exclamationmark.triangle")
                 .font(.caption).foregroundStyle(WindClass.hard.color)
