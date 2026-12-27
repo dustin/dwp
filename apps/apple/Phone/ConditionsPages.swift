@@ -72,8 +72,14 @@ struct CamsView: View {
     @State private var shots: [CamShot] = []
     @State private var picked: Double?
     @State private var loading = true
+    @State private var zoomed: URL?
 
-    var body: some View { screenBody.screenName("cams:\(spot.rawValue)") }
+    var body: some View {
+        screenBody.screenName("cams:\(spot.rawValue)")
+            .fullScreenCover(isPresented: Binding(get: { zoomed != nil }, set: { if !$0 { zoomed = nil } })) {
+                if let zoomed { ZoomImage(url: zoomed) }
+            }
+    }
 
     @ViewBuilder private var screenBody: some View {
         let cams = CamSite.of(spot)
@@ -98,6 +104,8 @@ struct CamsView: View {
                     TabView(selection: Binding(get: { shot.t }, set: { picked = $0 })) {
                         ForEach(shown) { s in
                             AsyncImage(url: image(s, cam)) { img in img.resizable().scaledToFit() } placeholder: { ProgressView() }
+                                .contentShape(Rectangle())
+                                .onTapGesture { zoomed = image(s, cam) }
                                 .tag(s.t)
                         }
                     }
@@ -401,5 +409,47 @@ struct TidesView: View {
         .chartXScale(domain: Date(timeIntervalSince1970: from)...Date(timeIntervalSince1970: to))
         .chartYScale(domain: bottom...top)
         .frame(height: 120)
+    }
+}
+
+/// A cam picture full screen: pinch to zoom, drag to pan, double-tap to zoom in or back out.
+struct ZoomImage: View {
+    let url: URL
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @State private var baseScale: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var baseOffset: CGSize = .zero
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            AsyncImage(url: url) { img in img.resizable().scaledToFit() } placeholder: { ProgressView().tint(.white) }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .scaleEffect(scale)
+                .offset(offset)
+                .contentShape(Rectangle())
+                .gesture(MagnifyGesture()
+                    .onChanged { scale = min(8, max(1, baseScale * $0.magnification)) }
+                    .onEnded { _ in
+                        baseScale = scale
+                        if scale == 1 { offset = .zero; baseOffset = .zero }
+                    }
+                    .simultaneously(with: DragGesture()
+                        .onChanged { g in
+                            guard scale > 1 else { return }
+                            offset = CGSize(width: baseOffset.width + g.translation.width, height: baseOffset.height + g.translation.height)
+                        }
+                        .onEnded { _ in baseOffset = offset }))
+                .onTapGesture(count: 2) {
+                    withAnimation {
+                        if scale > 1 { scale = 1; offset = .zero; baseOffset = .zero } else { scale = 3 }
+                        baseScale = scale
+                    }
+                }
+            Button("Done") { dismiss() }
+                .buttonStyle(.borderedProminent).tint(Color.black.opacity(0.5))
+                .padding()
+        }
     }
 }

@@ -9,6 +9,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -56,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import pro.downwind.wear.feed.CamShot
@@ -106,6 +111,34 @@ private fun NetImage(url: String?, modifier: Modifier, crop: Boolean = false) {
     }
 }
 
+/** A cam picture full screen: pinch to zoom, drag to pan, double-tap to zoom in or back out. */
+@Composable
+private fun ZoomImage(url: String, onClose: () -> Unit) {
+    var scale by remember { mutableStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            NetImage(url, Modifier.fillMaxSize()
+                .pointerInput(Unit) {
+                    detectTransformGestures { _, p, z, _ ->
+                        scale = (scale * z).coerceIn(1f, 8f)
+                        pan = if (scale == 1f) Offset.Zero else pan + p
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(onDoubleTap = {
+                        if (scale > 1f) { scale = 1f; pan = Offset.Zero } else scale = 3f
+                    })
+                }
+                .graphicsLayer(scaleX = scale, scaleY = scale, translationX = pan.x, translationY = pan.y))
+            Text("Done", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)
+                    .background(Color.Black.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                    .clickable { onClose() }.padding(horizontal = 12.dp, vertical = 6.dp))
+        }
+    }
+}
+
 private val images = android.util.LruCache<String, Bitmap>(24)
 
 private suspend fun loadImage(context: Context, url: String): Bitmap? = images.get(url) ?: withContext(Dispatchers.IO) {
@@ -153,6 +186,8 @@ fun CamsScreen(spot: Spot) {
     var shots by remember { mutableStateOf<List<CamShot>>(emptyList()) }
     var picked by remember { mutableStateOf<Double?>(null) }
     var loading by remember { mutableStateOf(true) }
+    var zoomed by remember { mutableStateOf<String?>(null) }
+    zoomed?.let { ZoomImage(it) { zoomed = null } }
     val cam = cams.firstOrNull { it.site == site } ?: cams[0]
     LaunchedEffect(cam.site, daysBack) {
         loading = true
@@ -189,6 +224,7 @@ fun CamsScreen(spot: Spot) {
             item {
                 var drag by remember { mutableStateOf(0f) }
                 NetImage(image(shot), Modifier.fillMaxWidth().height(240.dp).clip(RoundedCornerShape(10.dp))
+                    .clickable { zoomed = image(shot) }
                     .pointerInput(shown, shot.t) {
                         detectHorizontalDragGestures(onDragEnd = {
                             val i = shown.indexOf(shot)
