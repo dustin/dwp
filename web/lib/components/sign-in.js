@@ -386,11 +386,13 @@ function editsFor(run, what, fields, was) {
     case 'glitch restore': return (was ?? []).map(([t]) => ({ run, field: `glitch:${Math.round(t)}`, from: true, to: false }));
     case 'split split': return [{ run, field: 'split', from: null, to: { at: fields.at, run: crypto.randomUUID() } }];
     case 'split join': return [{ run, field: 'join', from: { with: fields.with }, to: null }];
+    case 'activity set': return [{ run, field: 'activity', ...(was === undefined ? {} : { from: was }), to: fields.to }];
+    case 'downwind set': return [{ run, field: 'downwind', from: was, to: fields.to }];
     default: throw new Error(`no such edit: ${what} ${fields.action}`);
   }
 }
 
-// Ask for an edit of run (what: trim, glitch or split; fields e.g.
+// Ask for an edit of run (what: trim, glitch, split, activity or downwind; fields e.g.
 // {action: 'set', start, end}, {action: 'join', with}; was as editsFor
 // takes it). Shown at once as on its way; the bot does it and the site
 // shows it once published.

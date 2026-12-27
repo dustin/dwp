@@ -98,7 +98,7 @@ import {downloadGpx} from "./components/gpx.js";
   const runJson = runMeta.has_track ? fetchRunJson(runMeta) : Promise.resolve(null);
   let account = key ? lastAccount() : null;
   let gear = null;
-  let open = null; // gear | trim | speed | split | history
+  let open = null; // activity | gear | trim | speed | split | pins | history
   let shown = null; // the open panel, for its dispose
   let note = "";
   const back = `run.html?id=${runMeta.id}`;
@@ -140,6 +140,32 @@ import {downloadGpx} from "./components/gpx.js";
     return html`<div>${gearKinds.map(picker)}</div>`;
   };
 
+  // The run's activity and whether it was a downwind (the phone apps' Edit
+  // sheet has the same two). Only a downwind counts toward stats.
+  const activityPanel = async () => {
+    const acts = await fetchActivities();
+    const pending = pendingEdits(runMeta.id);
+    const nowAct = pending.activity?.to ?? runMeta.activity ?? "sup_foil";
+    const nowDw = pending.downwind?.to ?? runMeta.downwind !== false;
+    const select = html`<select>${acts.map(a => html`<option value=${a.slug} selected=${a.slug === nowAct}>${a.name}</option>`)}</select>`;
+    select.onchange = () => {
+      note = saved;
+      editRun(runMeta.id, "activity", {action: "set", to: select.value}, refused, pending.activity?.to ?? runMeta.activity ?? undefined);
+      draw();
+    };
+    const box = html`<input type="checkbox" checked=${nowDw}>`;
+    box.onchange = () => {
+      note = saved;
+      editRun(runMeta.id, "downwind", {action: "set", to: box.checked}, refused, nowDw);
+      draw();
+    };
+    return html`<div>
+      <label style="margin-right: 1rem">Activity ${select}</label>
+      <label>${box} Downwind</label>
+      <p class="muted" style="margin: 0.4rem 0 0">Only downwinds count toward your stats.</p>
+    </div>`;
+  };
+
   const close = () => { open = null; draw(); };
   // The rider's runs that end right where this one starts and start right
   // where it ends: a split's two parts, which a join puts back together
@@ -155,6 +181,7 @@ import {downloadGpx} from "./components/gpx.js";
     draw();
   };
   const panels = {
+    activity: {title: "Activity", make: activityPanel},
     gear: {title: "Equipment", make: async () => gearPanel()},
     trim: {title: "Trim", make: async () => trimPanel({
       meta: runMeta, recorded: runCsv, trim: (await runJson)?.trim, pending: pendingEdits(runMeta.id).trim,
@@ -254,6 +281,7 @@ import {downloadGpx} from "./components/gpx.js";
     const pending = {...pendingEdits(runMeta.id), ...(Object.keys(pendingGear()[runMeta.id] ?? {}).length ? {gear: true} : {})};
     const onItsWay = what => pending[what] ? "on its way" : "";
     items.replaceChildren(...(mine ? [
+      item("Activity…", "activity", onItsWay("activity") || onItsWay("downwind") || (activityName ? `${activityName}${show.downwind ? " downwind" : ""}` : "")),
       item("Equipment…", "gear", onItsWay("gear")),
       ...(runMeta.has_track ? [
         item("Trim…", "trim", onItsWay("trim")),
@@ -286,7 +314,7 @@ import {downloadGpx} from "./components/gpx.js";
     }
     editBox.replaceChildren(html`<div class="card dwp-edit-card">
       <h3>${panels[open].title}</h3>${panel}
-      ${open === "gear" ? html`<div class="dwp-edit-buttons"><button class="dwp-edit-quiet" onclick=${close}>Close</button></div>` : ""}
+      ${open === "gear" || open === "activity" ? html`<div class="dwp-edit-buttons"><button class="dwp-edit-quiet" onclick=${close}>Close</button></div>` : ""}
       ${note ? html`<p class="muted" style="font-size: 0.85rem">${note}</p>` : ""}
     </div>`);
   }
