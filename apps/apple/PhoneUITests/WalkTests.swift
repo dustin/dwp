@@ -28,6 +28,8 @@ final class WalkTests: XCTestCase {
 
     let app = XCUIApplication()
     private var steps = 0
+    /// Why reveal last failed, for the failure message.
+    private var lastMiss = ""
 
     override func setUp() {
         continueAfterFailure = true
@@ -101,7 +103,7 @@ final class WalkTests: XCTestCase {
             let (kind, target) = (parts[0], parts.count > 1 ? parts[1] : "")
             let trail = (path + [target]).joined(separator: " → ")
             guard reveal(item) else {
-                XCTFail("\(trail): \(item) not found on \(here) again after coming back")
+                XCTFail("\(trail): \(item) not on screen on \(here) (\(lastMiss))")
                 continue
             }
             switch kind {
@@ -218,8 +220,8 @@ final class WalkTests: XCTestCase {
             scroll(up: true)
         }
         let all = app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex
-        print("walk: \(id) not reachable; matches: " + all.map { "\($0.elementType.rawValue) \($0.frame) hittable \($0.isHittable)" }
-            .joined(separator: "; ") + "; visible band \(band())")
+        lastMiss = "matches: " + all.map { "\($0.elementType.rawValue) \($0.frame) hittable \($0.isHittable)" }
+            .joined(separator: "; ") + "; visible band \(band())"
         return false
     }
 
