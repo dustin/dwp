@@ -169,8 +169,11 @@ final class WalkTests: XCTestCase {
         }
     }
 
+    /// Tap the middle of the visible element (not .tap(), which waits for
+    /// isHittable).
     private func tap(_ id: String) {
-        app.descendants(matching: .any)[id].firstMatch.tap()
+        let e = onScreen(id) ?? app.descendants(matching: .any)[id].firstMatch
+        e.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         steps += 1
     }
 
@@ -200,19 +203,43 @@ final class WalkTests: XCTestCase {
     }
 
     /// Scroll until the element is on screen and can be tapped.
+    /// Scroll until the element is on screen, between the navigation bar
+    /// and the tab bar. Not isHittable: it said no for a filter chip on Runs
+    /// and a run on Achievements that were in plain view at the top.
     private func reveal(_ id: String) -> Bool {
-        let e = app.descendants(matching: .any)[id].firstMatch
-        if e.exists && e.isHittable { return true }
+        if onScreen(id) != nil { return true }
         for _ in 0...Self.maxSwipes {
             scroll(up: true)
-            if e.exists && e.isHittable { return true }
+            if onScreen(id) != nil { return true }
         }
         toTop(Self.maxSwipes + 1)
         for _ in 0...Self.maxSwipes {
-            if e.exists && e.isHittable { return true }
+            if onScreen(id) != nil { return true }
             scroll(up: true)
         }
+        let all = app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex
+        print("walk: \(id) not reachable; matches: " + all.map { "\($0.elementType.rawValue) \($0.frame) hittable \($0.isHittable)" }
+            .joined(separator: "; ") + "; visible band \(band())")
         return false
+    }
+
+    /// The element with this identifier whose middle is in the visible band.
+    private func onScreen(_ id: String) -> XCUIElement? {
+        let b = band()
+        return app.descendants(matching: .any).matching(identifier: id).allElementsBoundByIndex.first { e in
+            let f = e.frame
+            return f.width > 0 && f.height > 0 && f.midY > b.lowerBound && f.midY < b.upperBound
+                && f.midX > 0 && f.midX < app.frame.maxX
+        }
+    }
+
+    /// From under the navigation bar (search field included) to above the tab bar.
+    private func band() -> ClosedRange<CGFloat> {
+        let nav = app.navigationBars.firstMatch
+        let tabs = app.tabBars.firstMatch
+        let top = nav.exists ? nav.frame.maxY : app.frame.minY + 60
+        let bottom = tabs.exists ? tabs.frame.minY : app.frame.maxY - 60
+        return top...max(top, bottom)
     }
 
     private func toTop(_ swipes: Int) {
