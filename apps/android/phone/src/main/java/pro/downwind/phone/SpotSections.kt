@@ -108,13 +108,17 @@ private fun Section(content: @Composable () -> Unit) = Column(
     verticalArrangement = Arrangement.spacedBy(2.dp),
 ) { content() }
 
+/**
+ * Updating or can't: a small spinner or warning sign for the top bar. Always
+ * the same size, so neither the page nor the record button beside it moves
+ * when a refresh starts or ends.
+ */
 @Composable
-fun StatusLine(status: FetchStatus) {
-    when {
-        status.loading -> T("Updating…", Small, Secondary)
-        status.failedAt != null -> Column {
-            T("Can't update", Small, OldColor)
-            status.error?.let { T(it, 9.sp, Secondary) }
+fun StatusBadge(status: FetchStatus) {
+    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        when {
+            status.loading -> CircularProgressIndicator(Modifier.size(16.dp), color = Secondary, strokeWidth = 2.dp)
+            status.failedAt != null -> T("⚠", Small, OldColor)
         }
     }
 }

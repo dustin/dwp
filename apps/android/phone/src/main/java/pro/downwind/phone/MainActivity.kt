@@ -405,6 +405,7 @@ private fun Tabs(ui: UiState, open: (Screen) -> Unit) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().height(56.dp).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(tab.label, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            if (tab == Tab.CONDITIONS) StatusBadge(ui.status)
             IconButton(onClick = { open(Screen.Start) }) {
                 Box(Modifier.size(26.dp).background(BadColor, CircleShape), contentAlignment = Alignment.Center) {
                     Box(Modifier.size(9.dp).background(Color.White, CircleShape))
@@ -462,10 +463,13 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
     val spot = Spot.entries.firstOrNull { it.file == tab }
     val pick = ui.pick
     val scope = rememberCoroutineScope()
+    // The big pull indicator only for a pull: the 30 s refreshes show the
+    // small spinner in the top bar (StatusBadge) instead.
+    var pulled by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         PullToRefreshBox(
-            isRefreshing = ui.loading,
-            onRefresh = { scope.launch { Store.refresh() } },
+            isRefreshing = pulled && ui.loading,
+            onRefresh = { pulled = true; scope.launch { try { Store.refresh() } finally { pulled = false } } },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) {
             LazyColumn(
@@ -473,7 +477,6 @@ private fun Home(ui: UiState, open: (Screen) -> Unit) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                item { StatusLine(ui.status) }
                 item {
                     Box(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp))) {
                         PickCard(pick, pick?.spot?.let { ui.feeds[it]?.forecast?.hours } ?: emptyList(), pick?.spot?.let { ui.feeds[it]?.alerts(ui.now) } ?: emptyList(), ui.now)

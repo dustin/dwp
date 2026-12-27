@@ -98,13 +98,18 @@ private fun Section(content: @Composable () -> Unit) = Column(
     verticalArrangement = Arrangement.spacedBy(2.dp),
 ) { content() }
 
+/**
+ * A screen with its fetch status over the top: a small spinner while
+ * updating, a warning sign when it can't. It floats above the list, so
+ * nothing on the screen moves when a refresh starts or ends.
+ */
 @Composable
-fun StatusLine(status: FetchStatus) {
-    when {
-        status.loading -> T("Updating…", Small, Secondary)
-        status.failedAt != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            T("Can't update", Small, OldColor)
-            status.error?.let { T(it, 9.sp, Secondary) }
+fun WithStatus(status: FetchStatus, content: @Composable () -> Unit) = Box(Modifier.fillMaxSize()) {
+    content()
+    Box(Modifier.align(Alignment.TopCenter).padding(top = 6.dp).size(16.dp), contentAlignment = Alignment.Center) {
+        when {
+            status.loading -> CircularProgressIndicator(Modifier.size(14.dp), indicatorColor = Secondary, strokeWidth = 2.dp)
+            status.failedAt != null -> T("⚠", Small, OldColor)
         }
     }
 }
@@ -143,7 +148,7 @@ fun SpotPage(
     buoys: BuoysFeed? = null, openBuoy: (String) -> Unit = {},
 ) {
     val listState = rememberScalingLazyListState()
-    ScalingLazyColumn(
+    WithStatus(status) { ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = listState,
         // Centered, so nothing sits under the round edge.
@@ -151,7 +156,6 @@ fun SpotPage(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 28.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        item { StatusLine(status) }
         if (feed == null) {
             item { Heading(spot.label) }
             item { CircularProgressIndicator(Modifier.size(24.dp)) }
@@ -170,7 +174,7 @@ fun SpotPage(
             feed.swell?.let { sw -> item { Divider() }; item { SwellForecastSection(sw, now) } }
             feed.forecast?.let { f -> item { Divider() }; forecastItems(f, now) }
         }
-    }
+    } }
 }
 
 // Now

@@ -208,9 +208,8 @@ fun buoysLine(buoys: BuoysFeed?, now: Instant): String {
 
 /** The spots, the pick's first: each its lead reading, age and rating, opening its page. */
 @Composable
-fun ConditionsScreen(ui: UiState, now: Instant, open: (Spot) -> Unit) = Screen {
+fun ConditionsScreen(ui: UiState, now: Instant, open: (Spot) -> Unit) = WithStatus(ui.status(now)) { Screen {
     item { T("Conditions", Head, bold = true) }
-    item { StatusLine(ui.status(now)) }
     ui.order.forEach { spot ->
         item(key = spot.file) {
             Tappable({ open(spot) }) {
@@ -230,7 +229,7 @@ fun ConditionsScreen(ui: UiState, now: Instant, open: (Spot) -> Unit) = Screen {
             }
         }
     }
-}
+} }
 
 /** Every live buoy, offline ones last; tap one for its screen. */
 @Composable

@@ -21,16 +21,40 @@ struct FetchStatus {
     }
 }
 
-struct StatusLine: View {
+/// Updating or can't: a small spinner or warning sign at the top right
+/// (the toolbar), so nothing on the page moves when a refresh starts or ends.
+struct StatusBadge: View {
     let status: FetchStatus
 
     var body: some View {
+        #if os(iOS)
+        // Always there at one size, so the record button beside it doesn't shift.
+        badge.frame(width: 22, height: 22)
+        #else
+        badge
+        #endif
+    }
+
+    @ViewBuilder private var badge: some View {
         if status.loading {
-            Label("Updating…", systemImage: "arrow.triangle.2.circlepath")
-                .font(.caption2).foregroundStyle(.secondary)
+            ProgressView()
+                #if os(iOS)
+                .controlSize(.small)
+                #endif
+                .accessibilityLabel("Updating")
         } else if status.failedAt != nil {
-            Label("Can't update", systemImage: "exclamationmark.triangle")
-                .font(.caption2).foregroundStyle(WindClass.hard.color)
+            Image(systemName: "exclamationmark.triangle")
+                .font(.caption).foregroundStyle(WindClass.hard.color)
+                .accessibilityLabel("Can't update")
+        }
+    }
+}
+
+extension View {
+    /// The fetch status as a StatusBadge in the top-right toolbar slot.
+    func fetchStatus(_ status: FetchStatus) -> some View {
+        toolbar {
+            ToolbarItem(placement: .topBarTrailing) { StatusBadge(status: status) }
         }
     }
 }
@@ -112,7 +136,6 @@ struct SpotPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                StatusLine(status: status)
                 if let feed {
                     AlertLines(alerts: feed.alerts(now: now), now: now)
                     SwellHeadsUpLine(swell: feed.swell, now: now)

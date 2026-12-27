@@ -40,7 +40,7 @@ fun PickPage(
     onStart: () -> Unit,
     /** Under Start run: the Conditions and Buoys buttons. */
     more: ScalingLazyListScope.() -> Unit = {},
-) {
+) = WithStatus(status) {
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
         state = rememberScalingLazyListState(),
@@ -48,7 +48,6 @@ fun PickPage(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 28.dp, bottom = 40.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        item { StatusLine(status) }
         item {
             Column(
                 Modifier.fillMaxWidth(),

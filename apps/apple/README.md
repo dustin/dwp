@@ -42,8 +42,9 @@ written down: when a feature changes in one app, change it in the other
 - Every reading shows its age and HST time. Under 15 min is live, under an
   hour is greyed and says "Old reading", older is hidden.
 - The app refreshes on every return to the screen and every 30 s while
-  there, says "Updating…" or "Can't update", and dims a page that's
-  catching up after being off screen.
+  there. A small spinner (updating) or warning sign (can't update) sits at
+  the top right, so the page never moves for it, and a page that's
+  catching up after being off screen dims.
 - Surf alerts (NWS High Surf Advisory / Warning, the feed's `alerts`) in
   force for the spot, one line each at the top of its page and under
   Today's pick for the pick's spot: "⚠ High Surf Advisory · north facing

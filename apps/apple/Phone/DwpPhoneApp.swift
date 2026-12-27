@@ -5,7 +5,8 @@ import UserNotifications
 // The iPhone companion: it carries the watch app so it can be installed from
 // the phone, and shows the same spot pages as the watch (Shared/). Never a
 // number without its age: it refreshes whenever it comes to the screen and
-// every 30 s while there, and says when it's updating or can't. GPX files
+// every 30 s while there, and says when it's updating or can't (a spinner or
+// warning sign at the top right, so the page doesn't move). GPX files
 // shared to it ("Open in Downwind Pro") upload as runs (Uploads.swift). It
 // records runs too (Recorder.swift, RunScreens.swift), and shows who's out.
 @main
@@ -220,6 +221,8 @@ struct ConditionsTab: View {
                     // task, which cancels the fetches ("Can't update").
                     .refreshable { await Task { await store.refresh() }.value }
                 }
+                // Updating / can't update: beside the record button, so the page never moves.
+                .fetchStatus(FetchStatus(store: store, now: tl.date))
             }
             .navigationTitle("Conditions")
             .screenName("conditions")

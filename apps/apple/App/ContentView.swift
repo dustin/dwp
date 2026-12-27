@@ -109,6 +109,7 @@ struct ContentView: View {
             TimelineView(.periodic(from: .now, by: 10)) { tl in
                 SpotPage(spot: spot, feed: store.feeds[spot], now: tl.date,
                          status: FetchStatus(store: store, now: tl.date))
+                    .fetchStatus(FetchStatus(store: store, now: tl.date))
             }
             .accessibilityElement(children: .contain).accessibilityIdentifier("page-\(spot.rawValue)")
         }
@@ -119,7 +120,6 @@ struct ContentView: View {
         let pick = store.pick(now: now)
         ScrollView {
             VStack(alignment: .leading, spacing: 6) {
-                StatusLine(status: FetchStatus(store: store, now: now))
                 PickView(pick: pick, hours: pick?.spot.flatMap { store.feeds[$0]?.forecast?.hours } ?? [], now: now)
                 AlertLines(alerts: pick?.spot.flatMap { store.feeds[$0]?.alerts(now: now) } ?? [], now: now)
                 if let spot = pick?.spot, pick?.window != nil {
@@ -145,6 +145,7 @@ struct ContentView: View {
             }
             .padding(.horizontal, 4)
         }
+        .fetchStatus(FetchStatus(store: store, now: now))
     }
 }
 
@@ -194,7 +195,6 @@ private struct ConditionsList: View {
             let now = tl.date
             ScrollView {
                 VStack(alignment: .leading, spacing: 6) {
-                    StatusLine(status: FetchStatus(store: store, now: now))
                     ForEach(store.order(now: now)) { spot in
                         NavigationLink(value: ContentView.Route.spot(spot)) {
                             row(spot, now: now)
@@ -203,6 +203,7 @@ private struct ConditionsList: View {
                 }
                 .padding(.horizontal, 4)
             }
+            .fetchStatus(FetchStatus(store: store, now: now))
         }
         .navigationTitle("Conditions")
     }
