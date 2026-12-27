@@ -8,7 +8,7 @@ toc: true
 import {renderRun, createBuoySwellMarker} from "./components/map.js";
 import {findCallouts} from "./components/callouts.js";
 import {fastestKm} from "./components/fastest-km.js";
-import {findWaves} from "./components/waves.js";
+import {findWaves, MIN_SEC as WAVE_MIN_SEC} from "./components/waves.js";
 import {beachColorScale} from "./components/beaches.js";
 import {responsiveRunsTable} from "./components/runs-table.js";
 import {responsiveSplitsTable} from "./components/splits-table.js";
@@ -366,7 +366,12 @@ const fastestSegment = fastestKm(runCsv);
 // Waves ridden (dwp #215): on any run but a foil downwind. On a foil a
 // wave is a ride up on it, so a SUP foil session lists its waves rather
 // than foil segments.
-const waves = show.foilDownwind || noTrack ? [] : findWaves(runCsv, {foil: show.foil});
+const allWaves = show.foilDownwind || noTrack ? [] : findWaves(runCsv, {foil: show.foil});
+// The shortest wave the page lists, a choice by the Waves list kept in this
+// browser: 10 s on a foil, where lots of short pops up aren't rides (Dustin
+// 2026-12-27); every wave findWaves keeps on a paddle.
+const waveMinKey = `dwp-wave-min-${show.foil ? "foil" : "paddle"}`;
+const waveMinDefault = +(localStorage.getItem(waveMinKey) ?? (show.foil ? 10 : WAVE_MIN_SEC));
 // The start and finish lines the run is timed on (dwp #143).
 const courseLines = courseLinesFor(await fetchBeachLines(), runMeta);
 // How it did against the rider's other times on the course, same
@@ -599,9 +604,24 @@ function showWave(i, scroll = true) {
   if (scroll) document.querySelector(".run-map-card")?.scrollIntoView({behavior: "smooth", block: "start"});
 }
 const waveAt = /^#wave-(\d+)$/.exec(location.hash);
-if (waveAt) setTimeout(() => showWave(+waveAt[1] - 1), 500);
-if (waves.length) display(html`<h2 id="waves">Waves</h2>
-<p class="muted">${show.foil ? "Rides up on the foil, over 11 km/h for 3 s or more." : "Rides at least twice the pace you were paddling around them and 10 km/h or faster."} Tap one to see it on the map.</p>
+// Once: changing the shortest wave redefines showWave, not the page's link.
+if (waveAt && !globalThis.dwpWaveShown) { globalThis.dwpWaveShown = true; setTimeout(() => showWave(+waveAt[1] - 1), 500); }
+```
+
+```js
+if (allWaves.length) display(html`<h2 id="waves">Waves</h2>`);
+const waveMinInput = Inputs.select([...new Set([WAVE_MIN_SEC, 5, 10, 15, 20, 30, waveMinDefault])].sort((a, b) => a - b),
+  {label: "Shortest", value: waveMinDefault, format: s => `${s} s`});
+waveMinInput.addEventListener("input", () => localStorage.setItem(waveMinKey, waveMinInput.value));
+const waveMin = allWaves.length ? view(waveMinInput) : waveMinDefault;
+```
+
+```js
+const waves = allWaves.filter(w => w.sec >= waveMin);
+```
+
+```js
+if (allWaves.length) display(html`<p class="muted">${show.foil ? `Rides up on the foil, over 11 km/h for ${waveMin} s or more.` : `Rides at least twice the pace you were paddling around them, 10 km/h or faster, for ${waveMin} s or more.`} ${waves.length ? "Tap one to see it on the map." : ""}</p>
 <ol style="padding-left: 1.6em; max-width: 40em">${waves.map((w, i) => html`<li style="margin: 0.25em 0">
   <a href="#wave-${i + 1}" onclick=${e => { e.preventDefault(); history.replaceState(null, "", `#wave-${i + 1}`); showWave(i); }}><b>${fmt.time(new Date(w.t * 1000))}</b></a> · ${fmt.seconds(w.sec)} · ${fmt.distanceM(w.meters)} ·
   up to <b>${fmt.speed(w.top)}</b>${show.foil ? "" : html` <span class="muted">(${w.times.toFixed(1)}× your ${fmt.speed(w.pace)} paddling)</span>`}
