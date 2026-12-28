@@ -62,4 +62,14 @@ final class RunListTests: XCTestCase {
         XCTAssertEqual(b["a"]?.heightFt, 1.5)
         XCTAssertNil(b["b"])
     }
+
+    /// A straight line drops to its ends; a turn keeps its corner.
+    func testSimplifyKeepsTurns() {
+        let m = 1 / 111_320.0
+        let line = (0..<100).map { TrackPoint(t: Double($0), lat: Double($0) * m, lon: 0, distance: 0, synthetic: false) }
+        XCTAssertEqual(Track.simplify(line).count, 2)
+        let corner = line + (1..<100).map { TrackPoint(t: Double(100 + $0), lat: 99 * m, lon: Double($0) * m, distance: 0, synthetic: false) }
+        let s = Track.simplify(corner)
+        XCTAssertEqual(s.map(\.t), [0, 99, 199])
+    }
 }

@@ -899,17 +899,17 @@ internal fun speedLines(pts: List<TrackPoint>): List<JsonObject> {
     return out
 }
 
-/** The track cut where it goes on or off the foil (by speed with no foil), thinned for drawing. */
+/** The track cut where it goes on or off the foil (by speed with no foil), simplified for drawing. */
 private fun trackJson(track: List<TrackPoint>, detail: RunDetail?, foil: Boolean): String {
     if (track.size < 2) return collection(emptyList())
-    if (!foil) return collection(speedLines(thin(track, 2000)))
+    if (!foil) return collection(speedLines(Track.simplify(track)))
     val segs = detail?.segments
     if (segs.isNullOrEmpty()) {
-        return collection(listOf(feature(line(thin(track, 2000)), mapOf("color" to ON_FOIL))))
+        return collection(listOf(feature(line(Track.simplify(track)), mapOf("color" to ON_FOIL))))
     }
     return collection(segs.map { s ->
         val pts = track.filter { it.t >= s.fromT - 1 && it.t <= s.toT + 1 }
-        feature(line(thin(pts, 800)), mapOf("color" to if (s.up) ON_FOIL else OFF_FOIL))
+        feature(line(Track.simplify(pts)), mapOf("color" to if (s.up) ON_FOIL else OFF_FOIL))
     })
 }
 

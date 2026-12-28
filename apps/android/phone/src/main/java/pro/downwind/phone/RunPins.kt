@@ -55,6 +55,7 @@ import pro.downwind.wear.feed.RunPin
 import pro.downwind.wear.feed.PinEdits
 import pro.downwind.wear.feed.PinPoint
 import pro.downwind.wear.feed.RunSummary
+import pro.downwind.wear.feed.Track
 import pro.downwind.wear.feed.TrackPoint
 import java.util.Locale
 import kotlin.math.abs
@@ -232,7 +233,7 @@ private fun PinMap(track: List<TrackPoint>, here: Pair<Double, Double>, modifier
 }
 
 /** The track in the run map's speed colors, so a point can be told by its color. */
-private fun speedJson(track: List<TrackPoint>): String = collection(speedLines(thin(track, 2000)))
+private fun speedJson(track: List<TrackPoint>): String = collection(speedLines(Track.simplify(track)))
 
 /** A map with the run's track and a pin in the middle: pan it to where the pin goes. */
 @Composable

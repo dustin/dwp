@@ -265,7 +265,7 @@ struct SpeedTrack: MapContent {
     let points: [TrackPoint]
 
     var body: some MapContent {
-        ForEach(Array(RunMap.speedLines(SpeedChart.thin(points, to: 2000)).enumerated()), id: \.offset) { _, line in
+        ForEach(Array(RunMap.speedLines(Track.simplify(points)).enumerated()), id: \.offset) { _, line in
             MapPolyline(coordinates: line.coords).stroke(line.color, lineWidth: 3)
         }
     }

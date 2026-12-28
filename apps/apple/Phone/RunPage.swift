@@ -794,17 +794,17 @@ struct RunMap: View {
         }
     }
 
-    /// The track cut where it goes on or off the foil, thinned for drawing.
+    /// The track cut where it goes on or off the foil, simplified for drawing.
     private var lines: [(coords: [CLLocationCoordinate2D], color: Color)] {
         guard track.count > 1 else { return [] }
-        guard foil else { return Self.speedLines(SpeedChart.thin(track, to: 2000)) }
+        guard foil else { return Self.speedLines(Track.simplify(track)) }
         guard let segs = detail?.segments, !segs.isEmpty else {
-            return [(SpeedChart.thin(track, to: 2000).map(\.coordinate), Self.onFoil)]
+            return [(Track.simplify(track).map(\.coordinate), Self.onFoil)]
         }
         return segs.map { s in
             // One point of overlap so the pieces join up.
             let pts = track.filter { $0.t >= s.fromT - 1 && $0.t <= s.toT + 1 }
-            return (SpeedChart.thin(pts, to: 800).map(\.coordinate), s.up ? Self.onFoil : Self.offFoil)
+            return (Track.simplify(pts).map(\.coordinate), s.up ? Self.onFoil : Self.offFoil)
         }
     }
 

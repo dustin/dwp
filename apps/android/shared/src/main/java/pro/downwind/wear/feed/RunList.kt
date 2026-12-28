@@ -242,6 +242,42 @@ object Track {
         }.sortedBy { it.t }
     }
 
+    /**
+     * The points needed to draw the track's shape to within [tolerance] meters (Douglas-Peucker), for the
+     * map. Every nth point cuts the corners off turns; this keeps them and drops the straight stretches.
+     */
+    fun simplify(p: List<TrackPoint>, tolerance: Double = 1.0): List<TrackPoint> {
+        if (p.size <= 2) return p
+        val k = kotlin.math.cos(p[0].lat * Math.PI / 180)
+        val m = 111_320.0
+        val xs = DoubleArray(p.size) { p[it].lon * k * m }
+        val ys = DoubleArray(p.size) { p[it].lat * m }
+        val keep = BooleanArray(p.size)
+        keep[0] = true
+        keep[p.size - 1] = true
+        val stack = ArrayDeque<Pair<Int, Int>>()
+        stack.addLast(0 to p.size - 1)
+        while (stack.isNotEmpty()) {
+            val (a, b) = stack.removeLast()
+            if (b <= a + 1) continue
+            val dx = xs[b] - xs[a]
+            val dy = ys[b] - ys[a]
+            val len = maxOf(1e-9, kotlin.math.sqrt(dx * dx + dy * dy))
+            var far = 0.0
+            var at = a
+            for (i in a + 1 until b) {
+                val d = kotlin.math.abs(dy * (xs[i] - xs[a]) - dx * (ys[i] - ys[a])) / len
+                if (d > far) { far = d; at = i }
+            }
+            if (far > tolerance) {
+                keep[at] = true
+                stack.addLast(a to at)
+                stack.addLast(at to b)
+            }
+        }
+        return p.filterIndexed { i, _ -> keep[i] }
+    }
+
     /** The recorded point furthest from land (the run's max_distance), null with no distances. */
     fun furthestFromLand(points: List<TrackPoint>): TrackPoint? =
         points.filter { !it.synthetic && it.distanceToLand != null }.maxByOrNull { it.distanceToLand!! }

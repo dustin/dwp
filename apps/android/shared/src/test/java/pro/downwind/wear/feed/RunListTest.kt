@@ -70,4 +70,14 @@ class RunListTest {
         assertEquals(1.5, b["a"]!!.heightFt, 0.0)
         assertNull(b["b"])
     }
+
+    /** A straight line drops to its ends; a turn keeps its corner. */
+    @Test
+    fun simplifyKeepsTurns() {
+        val m = 1 / 111_320.0
+        val line = (0 until 100).map { TrackPoint(it.toDouble(), it * m, 0.0) }
+        assertEquals(2, Track.simplify(line).size)
+        val corner = line + (1 until 100).map { TrackPoint(100.0 + it, 99 * m, it * m) }
+        assertEquals(listOf(0.0, 99.0, 199.0), Track.simplify(corner).map { it.t })
+    }
 }

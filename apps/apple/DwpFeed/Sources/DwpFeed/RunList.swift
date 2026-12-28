@@ -286,6 +286,34 @@ public enum Track {
         return best
     }
 
+    /// The points needed to draw the track's shape to within tolerance
+    /// meters (Douglas-Peucker), for the map. Every nth point cuts the
+    /// corners off turns; this keeps them and drops the straight stretches.
+    public static func simplify(_ p: [TrackPoint], tolerance: Double = 1) -> [TrackPoint] {
+        guard p.count > 2 else { return p }
+        let k = cos(p[0].lat * .pi / 180), m = 111_320.0
+        let xs = p.map { $0.lon * k * m }, ys = p.map { $0.lat * m }
+        var keep = [Bool](repeating: false, count: p.count)
+        keep[0] = true
+        keep[p.count - 1] = true
+        var stack = [(0, p.count - 1)]
+        while let (a, b) = stack.popLast() {
+            guard b > a + 1 else { continue }
+            let dx = xs[b] - xs[a], dy = ys[b] - ys[a], len = max(1e-9, (dx * dx + dy * dy).squareRoot())
+            var far = 0.0, at = a
+            for i in (a + 1)..<b {
+                let d = abs(dy * (xs[i] - xs[a]) - dx * (ys[i] - ys[a])) / len
+                if d > far { far = d; at = i }
+            }
+            if far > tolerance {
+                keep[at] = true
+                stack.append((a, at))
+                stack.append((at, b))
+            }
+        }
+        return p.indices.filter { keep[$0] }.map { p[$0] }
+    }
+
     /// The reading at or just before t (the scrub's reading).
     public static func at(_ t: Double, in points: [TrackPoint]) -> TrackPoint? {
         guard !points.isEmpty else { return nil }
