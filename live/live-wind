@@ -46,6 +46,11 @@ LIVE_EVERY = 30  # at most one write per this many seconds
 LIVE_HEADERS = ["Content-Encoding: gzip", "Content-Type: application/json",
                 "Cache-Control: public, max-age=30"]
 WATCH_EVERY = 60
+# No write for this long means something is stuck (a hung upload, a dead
+# thread, a connection that stopped delivering): exit, and systemd restarts
+# us. Kanaha and Kīhei report every few minutes all night.
+STALE_AFTER = 1200
+UPLOAD_TIMEOUT = 60
 FORECAST_EVERY = 1800
 ALERTS_EVERY = 300  # live/surf-alerts polls the NWS every 10 minutes
 SWELL_EVERY = 1800  # live/swell-forecast polls the wave model every 3 hours
@@ -119,9 +124,15 @@ def upload(key, obj, dry_run=False):
                 with open(path, "w") as f:
                     json.dump(obj, f, indent=1, ensure_ascii=False)
             return
-        r = subprocess.run(args, capture_output=True)
+        try:
+            r = subprocess.run(args, capture_output=True, timeout=UPLOAD_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            log(f"writing {key} took over {UPLOAD_TIMEOUT}s; gave up")
+            return False
         if r.returncode != 0:
             log(f"writing {key} failed: {r.stderr.decode(errors='replace').strip()}")
+            return False
+        return True
     finally:
         os.unlink(tmp_path)
 
@@ -289,6 +300,9 @@ def write_watch(weather, sources, dry_run=False):
         upload(key, obj, dry_run)
 
 
+WROTE = [time.time()]  # when live/wind.json was last written, for the watchdog
+
+
 def write_live(weather, dry_run=False):
     """Replace LIVE_KEY with weather's last 24 hours within LIVE_EVERY
     seconds of each new reading, and the watch files every WATCH_EVERY."""
@@ -296,7 +310,11 @@ def write_live(weather, dry_run=False):
     while True:
         weather.changed.wait()
         weather.changed.clear()
-        upload(LIVE_KEY, weather.snapshot(), dry_run)
+        try:  # an error here must not end the thread: nothing would write again
+            if upload(LIVE_KEY, weather.snapshot(), dry_run) is not False:
+                WROTE[0] = time.time()
+        except Exception as e:
+            log(f"writing {LIVE_KEY} failed: {e!r}")
         if time.time() - watched >= WATCH_EVERY:
             watched = time.time()
             try:
@@ -328,7 +346,10 @@ def main(argv=None):
     threading.Thread(target=write_live, args=(weather, args.dry_run), name="live", daemon=True).start()
     log(f"writing {DEST}{LIVE_KEY} from weather/+ on {args.mqtt}")
     while True:
-        time.sleep(3600)
+        time.sleep(60)
+        if time.time() - WROTE[0] > STALE_AFTER:
+            log(f"nothing written for {int(time.time() - WROTE[0])}s; exiting so systemd restarts us")
+            os._exit(1)
 
 
 if __name__ == "__main__":
