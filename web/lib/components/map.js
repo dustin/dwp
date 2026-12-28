@@ -45,6 +45,11 @@ const coarsePointer = () => window.matchMedia?.('(pointer: coarse)').matches ?? 
 // `wind` is the interpolated station reading at this point's moment
 // (windAt, dwp #115), or null when the run's region has no station or the
 // station was down.
+// Callout tooltips live on <body>, outside the map, so they're removed by hand.
+function hideCalloutTooltip() {
+  d3.selectAll('.callout-tooltip').remove();
+}
+
 function pointTooltip(d, firstTs, wind) {
   if (d.synthetic)
     return [
@@ -296,7 +301,7 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
 
     // Project and render callouts
     const projectedCallouts = callouts
-      .map(callout => {
+      .map((callout, key) => {
         const p = projection([+callout.lon, +callout.lat]);
         if (!p || p[0] < -100 || p[0] > width + 100 || p[1] < -100 || p[1] > height + 100) {
           return null;
@@ -309,6 +314,7 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
 
         return {
           ...callout,
+          key,
           pointX: p[0],
           pointY: p[1],
           iconX: offsetX,
@@ -318,7 +324,11 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
       .filter(d => d !== null);
 
     calloutGroups = calloutGroups
-      .data(projectedCallouts, d => `${d.lat}-${d.lon}`)
+      // Keyed by position in the list, not location: two runs' callouts can
+      // share a spot, and a shared key made the join rebuild one of them on
+      // every redraw, so the one under the pointer never got its mouseleave
+      // and its tooltip stayed up.
+      .data(projectedCallouts, d => d.key)
       .join(
         enter => {
           const group = enter
@@ -365,7 +375,11 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
           return group;
         },
         update => update,
-        exit => exit.remove()
+        exit => {
+          // A callout that goes away while hovered never gets its mouseleave.
+          if (exit.filter(function () { return this.matches(':hover'); }).size()) hideCalloutTooltip();
+          return exit.remove();
+        }
       );
 
     // Update callout positions and content
@@ -412,7 +426,8 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
     // Add hover behavior with tooltip
     calloutGroups
       .on('mouseenter', function (event, d) {
-        // Create tooltip
+        // Only ever one tooltip.
+        hideCalloutTooltip();
         const tooltip = d3
           .select('body')
           .append('div')
@@ -445,7 +460,7 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
       })
       .on('mouseleave', function () {
         // Remove tooltip
-        d3.select('.callout-tooltip').remove();
+        hideCalloutTooltip();
 
         // Reset highlight
         d3.select(this).select('.callout-icon-bg').attr('fill', 'white');
@@ -517,6 +532,7 @@ export function renderRun(width, datas, callouts = [], opts = { fastestSegments:
       }
     });
     mapEl.addEventListener('mouseleave', () => {
+      hideCalloutTooltip();
       hovered = null;
       draw();
     });
