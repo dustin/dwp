@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Shared by apps/apple/changes-since and apps/android/changes-since:
-#   release-changes TAG_PREFIX "PATH..." FROM [TO]
+#   release-changes TAG_PREFIX "PATH..." [FROM [TO]]
 # Lists the commits touching PATHs (from the repository root) after release
-# FROM up to release TO (default: the newest release; @ = the working copy).
+# FROM (default: the newest release) up to release TO (default: the current
+# commit, @).
 set -euo pipefail
 prefix="$1" paths="$2"
 shift 2
-if [ $# -lt 1 ] || [ $# -gt 2 ]; then
-  echo "usage: changes-since BUILD [BUILD|@]" >&2
+if [ $# -gt 2 ]; then
+  echo "usage: changes-since [BUILD [BUILD]]" >&2
   exit 2
 fi
 cd "$(dirname "$0")/.."
@@ -34,11 +35,11 @@ sha() {  # the commit of release $1
   fi
   echo "$s"
 }
-from_name="$(name "$1")"
+from_name="$(name "${1:-$(tail -1 <<<"$tags" | awk '{ print $2 }')}")"
 from="$(sha "$from_name")"
-to_name="$(name "${2:-$(tail -1 <<<"$tags" | awk '{ print $2 }')}")"
+to_name="$(name "${2:-@}")"
 if [ "$to_name" = @ ]; then
-  to=@ label="your working copy"
+  to=@ label="the current commit"
 else
   to="$(sha "$to_name")" label="${prefix}$to_name"
 fi
