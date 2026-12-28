@@ -22,6 +22,7 @@ import {fastestKm} from "./components/fastest-km.js";
 import {compareColorizers, FOIL_THRESHOLD_KPH} from "./components/color.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import * as fmt from "./components/formatters.js";
+import * as wa from "./components/whos-ahead.js";
 import * as tl from "./components/timeline.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {fetchMeta, riderFile, rider, ridersWith, riderNamer, withRider, fetchRun, fetchWind, fetchSwell, toRelative, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
@@ -98,19 +99,14 @@ const colorizers = compareColorizers(runCsv1, runCsv2);
 // differences between devices (and wiggles) don't count.
 const gap = (() => {
   if (!together) return [];
-  const pts = runCsv1.filter(d => d.lat != null);
-  if (pts.length < 2) return [];
-  const [s0, s1] = [pts[0], pts[pts.length - 1]];
-  const kx = 111320 * Math.cos(s0.lat * Math.PI / 180), ky = 110540;
-  const ux = (s1.lon - s0.lon) * kx, uy = (s1.lat - s0.lat) * ky;
-  const len = Math.hypot(ux, uy);
-  const along = d => ((d.lon - s0.lon) * kx * ux + (d.lat - s0.lat) * ky * uy) / len;
-  const bis = d3.bisector(d => d.ts).left;
-  const other = runCsv2.filter(d => d.lat != null);
-  return pts.filter((d, i) => i % 5 === 0).flatMap(d => {
-    const i = bis(other, d.ts);
-    return i > 0 && i < other.length ? [{ts: d.ts, gap: along(d) - along(other[i])}] : [];
-  });
+  // Who's ahead by whos-ahead.js's rule, which the apps share.
+  const asTrack = csv => csv.map(d => ({t: +d.ts / 1000, lat: d.lat, lon: d.lon, distance: d.distance, synthetic: d.synthetic}));
+  const clock = wa.onOneClock([asTrack(runCsv1), asTrack(runCsv2)], {together: true});
+  if (clock.tracks.some(t => t.length < 2)) return [];
+  const [a, b] = clock.tracks;
+  const [t0, t1] = [Math.max(a[0].t, b[0].t), Math.min(a[a.length - 1].t, b[b.length - 1].t)];
+  return a.filter((d, i) => i % 5 === 0 && d.t >= t0 && d.t <= t1)
+    .map(d => ({ts: new Date(d.t * 1000), gap: wa.ahead(clock, d.t)}));
 })();
 // Stats that come from the GPS track are empty for a run entered by hand.
 const known = (v, f) => (v == null || Number.isNaN(v) ? "—" : f(v));

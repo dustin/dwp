@@ -131,12 +131,11 @@ struct CompareView: View {
     private func readout(_ clock: RunsOnOneClock, _ c: Double) -> String {
         let when = together ? RunText.clock(Date(timeIntervalSince1970: c)) : RunText.duration(c - clock.start)
         if runs.count > 2 {
-            // The leader by distance, and by how much over the next.
-            let ds = runs.indices.compactMap { i in clock.at(i, c).map { (i, $0.distance) } }.sorted { $0.1 > $1.1 }
-            guard ds.count > 1 else { return when }
-            let lead = together ? shownName(runs[ds[0].0].rider, others)
-                : others.run(runs[ds[0].0].rider, runs[ds[0].0].id).map { RunText.day($0.start) } ?? "Run \(ds[0].0 + 1)"
-            return "\(when) · \(lead) \(lead == "You" ? "lead" : "leads") by \(Int((ds[0].1 - ds[1].1).rounded())) m"
+            // The leader (testcases/whos-ahead.json's rule), and by how much over the next.
+            guard let l = clock.leader(c) else { return when }
+            let lead = together ? shownName(runs[l.index].rider, others)
+                : others.run(runs[l.index].rider, runs[l.index].id).map { RunText.day($0.start) } ?? "Run \(l.index + 1)"
+            return "\(when) · \(lead) \(lead == "You" ? "lead" : "leads") by \(Int(l.by.rounded())) m"
         }
         guard let d = clock.ahead(c), runs.count > 1 else { return when }
         if abs(d) < 5 { return "\(when) · level" }

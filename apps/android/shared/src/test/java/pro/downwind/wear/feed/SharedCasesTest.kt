@@ -600,4 +600,43 @@ class SharedCasesTest {
             }
         }
     }
+
+    /** Who's ahead on one clock: the site's whos-ahead.js on real runs. */
+    @Test
+    fun whosAhead() {
+        val doc = testcase("whos-ahead.json")
+        val rule = doc["rule"]!!.jsonObject
+        assertEquals(RunsOnOneClock.LOOP_M, rule["loop_m"]!!.jsonPrimitive.double, 0.0)
+        val tol = rule["tolerance_m"]!!.jsonPrimitive.double
+        fun near(got: Double?, want: JsonElement?, label: String) {
+            val w = (want as? JsonPrimitive)?.doubleOrNull
+            if (w == null) assertNull(label, got) else {
+                assertNotNull(label, got)
+                assertEquals(label, w, got!!, tol)
+            }
+        }
+        var n = 0
+        for (g in doc["groups"]!!.jsonArray.map { it.jsonObject }) {
+            val name = g["name"]!!.jsonPrimitive.content
+            val tracks = g["tracks"]!!.jsonArray.map { t ->
+                t.jsonObject["points"]!!.jsonArray.map { p ->
+                    val v = p.jsonArray.map { it.jsonPrimitive.double }
+                    TrackPoint(v[0], v[1], v[2], distance = v[3])
+                }
+            }
+            val clock = RunsOnOneClock(tracks, together = g["together"]!!.jsonPrimitive.boolean)
+            assertEquals(name, g["loop"]!!.jsonPrimitive.boolean, clock.loop)
+            for (c in g["cases"]!!.jsonArray.map { it.jsonObject }) {
+                val at = c["c"]!!.jsonPrimitive.double
+                val label = "$name at $at"
+                c["progress"]!!.jsonArray.forEachIndexed { i, p -> near(clock.progress(i, at), p, "$label: progress $i") }
+                near(clock.ahead(at), c["ahead"], "$label: ahead")
+                val l = clock.leader(at)
+                assertEquals(label, (c["leader"] as? JsonPrimitive)?.contentOrNull?.toInt(), l?.first)
+                near(l?.second, c["by"], "$label: by")
+                n++
+            }
+        }
+        assertTrue(n > 0)
+    }
 }

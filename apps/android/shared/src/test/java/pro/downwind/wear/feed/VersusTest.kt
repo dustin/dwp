@@ -51,7 +51,7 @@ class VersusTest {
         assertEquals("1,466 km", VersusRow("", "", "", VersusRow.Unit.KM).text(1466.0))
     }
 
-    private fun p(t: Double, d: Double) = TrackPoint(t, 20 + d / 1000, -156.0, distance = d)
+    private fun p(t: Double, d: Double) = TrackPoint(t, 20 + d / 110540, -156.0, distance = d)
 
     @Test
     fun runsOnOneClock() {
@@ -63,12 +63,12 @@ class VersusTest {
         assertEquals(1110.0, together.end, 0.0)
         assertEquals(500.0, together.at(0, 1050.0)!!.distance, 1e-9)
         assertEquals(0.0, together.at(1, 1005.0)!!.distance, 0.0) // not started: its first point
-        assertEquals(500.0 - 480.0, together.ahead(1050.0)!!, 1e-9)
+        assertEquals(500.0 - 480.0, together.ahead(1050.0)!!, 1e-6)
         // Compared: from each one's start.
         val compared = RunsOnOneClock(listOf(a, b), together = false)
         assertEquals(0.0, compared.start, 0.0)
         assertEquals(100.0, compared.end, 0.0)
-        assertEquals(500.0 - 600.0, compared.ahead(compared.clock(0.5))!!, 1e-9)
+        assertEquals(500.0 - 600.0, compared.ahead(compared.clock(0.5))!!, 1e-6)
     }
 
     @Test

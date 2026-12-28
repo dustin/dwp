@@ -8,6 +8,9 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 // Other riders in the app (dwp #108): who allows what (runs/riders.csv),
@@ -177,7 +180,11 @@ data class SharedCourse(val name: String, val a: Double, val b: Double, val aRun
 /**
  * Two (or more) runs on one clock: rode together on the time of day,
  * compared runs from each one's start. Where each was at a moment, and
- * who's ahead by distance covered.
+ * who's ahead. Who's ahead is the site's whos-ahead.js
+ * rule, checked by testcases/whos-ahead.json: progress is a run's place
+ * projected onto the first run's start-to-finish line, so devices that
+ * measure distance differently don't decide it; on a loop (that line under
+ * LOOP_M) it's the distance the run's device covered.
  */
 class RunsOnOneClock(tracks: List<List<TrackPoint>>, together: Boolean) {
     val tracks: List<List<TrackPoint>> = tracks.map { t -> t.filter { !it.synthetic } }
@@ -185,12 +192,26 @@ class RunsOnOneClock(tracks: List<List<TrackPoint>>, together: Boolean) {
     val offsets: List<Double> = this.tracks.map { if (together) 0.0 else it.firstOrNull()?.t ?: 0.0 }
     val start: Double
     val end: Double
+    /** The first run's start-to-finish line, null on a loop. */
+    private val line: Line?
+
+    private class Line(val lat: Double, val lon: Double, val kx: Double, val ux: Double, val uy: Double)
 
     init {
         val starts = this.tracks.indices.mapNotNull { i -> this.tracks[i].firstOrNull()?.let { it.t - offsets[i] } }
         val ends = this.tracks.indices.mapNotNull { i -> this.tracks[i].lastOrNull()?.let { it.t - offsets[i] } }
         start = starts.minOrNull() ?: 0.0
         end = maxOf(ends.maxOrNull() ?: 0.0, start)
+        val t0 = this.tracks.firstOrNull().orEmpty()
+        line = if (t0.size < 2) null else {
+            val s0 = t0.first()
+            val s1 = t0.last()
+            val kx = 111320 * cos(s0.lat * PI / 180)
+            val ux = (s1.lon - s0.lon) * kx
+            val uy = (s1.lat - s0.lat) * KY
+            val len = hypot(ux, uy)
+            if (len < LOOP_M) null else Line(s0.lat, s0.lon, kx, ux / len, uy / len)
+        }
     }
 
     /** The clock at fraction f (0..1) of the way through. */
@@ -220,12 +241,36 @@ class RunsOnOneClock(tracks: List<List<TrackPoint>>, together: Boolean) {
         )
     }
 
-    /** Meters track 0 had covered past track 1 at clock c (negative: behind). */
+    /** Meters of progress track i had made at clock c. */
+    fun progress(i: Int, c: Double): Double? {
+        val p = at(i, c) ?: return null
+        val l = line ?: return p.distance
+        return (p.lon - l.lon) * l.kx * l.ux + (p.lat - l.lat) * KY * l.uy
+    }
+
+    /** Meters track 0 was ahead of track 1 at clock c (negative: behind). */
     fun ahead(c: Double): Double? {
         if (tracks.size < 2) return null
-        val a = at(0, c) ?: return null
-        val b = at(1, c) ?: return null
-        return a.distance - b.distance
+        val a = progress(0, c) ?: return null
+        val b = progress(1, c) ?: return null
+        return a - b
+    }
+
+    /** The track leading at clock c and by how many meters over the next (the earlier track on a tie); null with fewer than two. */
+    fun leader(c: Double): Pair<Int, Double>? {
+        val ps = tracks.indices.mapNotNull { i -> progress(i, c)?.let { i to it } }
+            .sortedWith(compareByDescending<Pair<Int, Double>> { it.second }.thenBy { it.first })
+        if (ps.size < 2) return null
+        return ps[0].first to ps[0].second - ps[1].second
+    }
+
+    /** Whether there's no start-to-finish line to measure along, so progress is distance covered. */
+    val loop: Boolean get() = line == null
+
+    companion object {
+        /** Shorter start-to-finish lines than this are loops. */
+        const val LOOP_M = 1000.0
+        private const val KY = 110540.0
     }
 }
 

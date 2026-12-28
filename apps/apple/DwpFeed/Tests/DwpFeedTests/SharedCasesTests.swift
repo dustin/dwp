@@ -564,4 +564,43 @@ final class SharedCasesTests: XCTestCase {
             }
         }
     }
+
+    /// Who's ahead on one clock: the site's whos-ahead.js on real runs.
+    func testWhosAhead() throws {
+        let doc = try testcase("whos-ahead.json")
+        let rule = try XCTUnwrap(doc["rule"] as? [String: Double])
+        XCTAssertEqual(rule["loop_m"], RunsOnOneClock.loopM)
+        let tol = rule["tolerance_m"]!
+        func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        func near(_ got: Double?, _ want: Any?, _ label: String) {
+            if let w = num(want) {
+                guard let g = got else { return XCTFail("\(label): nil, want \(w)") }
+                XCTAssertEqual(g, w, accuracy: tol, label)
+            } else {
+                XCTAssertNil(got, label)
+            }
+        }
+        var n = 0
+        for g in try XCTUnwrap(doc["groups"] as? [[String: Any]]) {
+            let name = g["name"] as! String
+            let tracks = (g["tracks"] as! [[String: Any]]).map { t in
+                (t["points"] as! [[Double]]).map {
+                    TrackPoint(t: $0[0], lat: $0[1], lon: $0[2], speed: nil, hr: nil, distance: $0[3], distanceToLand: nil, synthetic: false)
+                }
+            }
+            let clock = RunsOnOneClock(tracks, together: g["together"] as! Bool)
+            XCTAssertEqual(clock.loop, g["loop"] as! Bool, name)
+            for c in g["cases"] as! [[String: Any]] {
+                let at = num(c["c"])!
+                let label = "\(name) at \(at)"
+                for (i, p) in (c["progress"] as! [Any]).enumerated() { near(clock.progress(i, at), p, "\(label): progress \(i)") }
+                near(clock.ahead(at), c["ahead"], "\(label): ahead")
+                let l = clock.leader(at)
+                XCTAssertEqual(l?.index, (c["leader"] as? NSNumber)?.intValue, "\(label): leader")
+                near(l?.by, c["by"], "\(label): by")
+                n += 1
+            }
+        }
+        XCTAssertGreaterThan(n, 0)
+    }
 }

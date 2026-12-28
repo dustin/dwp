@@ -180,7 +180,11 @@ public struct SharedCourse: Sendable, Equatable, Identifiable {
 /**
  * Two (or more) runs on one clock: rode together on the time of day,
  * compared runs from each one's start. Where each was at a moment, and
- * who's ahead by distance covered.
+ * who's ahead: the site's whos-ahead.js rule, checked by
+ * testcases/whos-ahead.json. Progress is a run's place projected onto the
+ * first run's start-to-finish line, so devices that measure distance
+ * differently don't decide it; on a loop (that line under loopM) it's the
+ * distance the run's device covered.
  */
 public struct RunsOnOneClock: Sendable {
     public var tracks: [[TrackPoint]]
@@ -188,6 +192,15 @@ public struct RunsOnOneClock: Sendable {
     public var offsets: [Double]
     public var start: Double
     public var end: Double
+    /// The first run's start-to-finish line (origin, meters per degree of
+    /// longitude, unit direction), nil on a loop.
+    var line: (lat: Double, lon: Double, kx: Double, ux: Double, uy: Double)?
+
+    /// Shorter start-to-finish lines than this are loops.
+    public static let loopM = 1000.0
+    /// Whether there's no start-to-finish line to measure along, so progress is distance covered.
+    public var loop: Bool { line == nil }
+    static let ky = 110540.0
 
     public init(_ tracks: [[TrackPoint]], together: Bool) {
         let ts = tracks.map { $0.filter { !$0.synthetic } }
@@ -197,6 +210,13 @@ public struct RunsOnOneClock: Sendable {
         let ends = zip(ts, offsets).compactMap { t, o in t.last.map { $0.t - o } }
         start = starts.min() ?? 0
         end = max(ends.max() ?? 0, start)
+        line = nil
+        if let t0 = ts.first, t0.count > 1, let s0 = t0.first, let s1 = t0.last {
+            let kx = 111320 * cos(s0.lat * .pi / 180)
+            let ux = (s1.lon - s0.lon) * kx, uy = (s1.lat - s0.lat) * Self.ky
+            let len = hypot(ux, uy)
+            if len >= Self.loopM { line = (s0.lat, s0.lon, kx, ux / len, uy / len) }
+        }
     }
 
     /// The clock at fraction f (0...1) of the way through.
@@ -226,10 +246,26 @@ public struct RunsOnOneClock: Sendable {
         return p
     }
 
-    /// Meters track 0 had covered past track 1 at clock c (negative: behind).
+    /// Meters of progress track i had made at clock c.
+    public func progress(_ i: Int, _ c: Double) -> Double? {
+        guard let p = at(i, c) else { return nil }
+        guard let l = line else { return p.distance }
+        return (p.lon - l.lon) * l.kx * l.ux + (p.lat - l.lat) * Self.ky * l.uy
+    }
+
+    /// Meters track 0 was ahead of track 1 at clock c (negative: behind).
     public func ahead(_ c: Double) -> Double? {
-        guard tracks.count > 1, let a = at(0, c), let b = at(1, c) else { return nil }
-        return a.distance - b.distance
+        guard tracks.count > 1, let a = progress(0, c), let b = progress(1, c) else { return nil }
+        return a - b
+    }
+
+    /// The track leading at clock c and by how many meters over the next
+    /// (the earlier track on a tie); nil with fewer than two.
+    public func leader(_ c: Double) -> (index: Int, by: Double)? {
+        let ps = tracks.indices.compactMap { i in progress(i, c).map { (i, $0) } }
+            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }
+        guard ps.count > 1 else { return nil }
+        return (ps[0].0, ps[0].1 - ps[1].1)
     }
 }
 

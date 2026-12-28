@@ -44,7 +44,7 @@ final class VersusTests: XCTestCase {
     }
 
     private func p(_ t: Double, _ d: Double) -> TrackPoint {
-        TrackPoint(t: t, lat: 20 + d / 1000, lon: -156, speed: nil, hr: nil, distance: d, distanceToLand: nil, synthetic: false)
+        TrackPoint(t: t, lat: 20 + d / 110540, lon: -156, speed: nil, hr: nil, distance: d, distanceToLand: nil, synthetic: false)
     }
 
     func testRunsOnOneClock() throws {
@@ -55,12 +55,12 @@ final class VersusTests: XCTestCase {
         XCTAssertEqual(together.end, 1110)
         XCTAssertEqual(try XCTUnwrap(together.at(0, 1050)).distance, 500, accuracy: 1e-9)
         XCTAssertEqual(try XCTUnwrap(together.at(1, 1005)).distance, 0)  // not started: its first point
-        XCTAssertEqual(try XCTUnwrap(together.ahead(1050)), 500 - 480, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(together.ahead(1050)), 500 - 480, accuracy: 1e-6)
         // Compared: from each one's start.
         let compared = RunsOnOneClock([a, b], together: false)
         XCTAssertEqual(compared.start, 0)
         XCTAssertEqual(compared.end, 100)
-        XCTAssertEqual(try XCTUnwrap(compared.ahead(compared.clock(0.5))), 500 - 600, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(compared.ahead(compared.clock(0.5))), 500 - 600, accuracy: 1e-6)
     }
 
     func testSideBySideRows() {

@@ -125,3 +125,28 @@ console.log(`ok: ${tide.heights.length} tide heights, ${tide.levels.length} leve
   }
   console.log(`ok: ${pins.icons.length} pin icon cases`);
 }
+
+// Who's ahead on one clock (whos-ahead.js): the compare and together pages;
+// the apps' RunsOnOneClock does the same.
+{
+  const wa = await component('whos-ahead.js');
+  const doc = JSON.parse(fs.readFileSync(path.join(CASES, 'whos-ahead.json'), 'utf8'));
+  assert.equal(doc.rule.loop_m, wa.LOOP_M);
+  const tol = doc.rule.tolerance_m;
+  const near = (a, b) => (a == null ? b == null : b != null && Math.abs(a - b) <= tol);
+  let n = 0;
+  for (const g of doc.groups) {
+    const clock = wa.onOneClock(g.tracks.map(t => t.points.map(([t, lat, lon, distance]) => ({t, lat, lon, distance}))), {together: g.together});
+    assert.equal(clock.line == null, g.loop, `${g.name}: loop`);
+    for (const c of g.cases) {
+      const at = `${g.name} at ${c.c}`;
+      c.progress.forEach((p, i) => assert(near(wa.progress(clock, i, c.c), p), `${at}: progress ${i}`));
+      assert(near(wa.ahead(clock, c.c), c.ahead), `${at}: ahead`);
+      const l = wa.leader(clock, c.c);
+      assert.equal(l?.index ?? null, c.leader, `${at}: leader`);
+      assert(near(l?.by ?? null, c.by), `${at}: by`);
+      n++;
+    }
+  }
+  console.log(`ok: ${n} whos-ahead times in ${doc.groups.length} groups`);
+}

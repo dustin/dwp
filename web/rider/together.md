@@ -12,6 +12,7 @@ import {createColorizer, FOIL_THRESHOLD_KPH} from "./components/color.js";
 import {foilingSpeed} from "./components/speeds.js";
 import {windRoseOrigin, windRoseScale, addWindRose, WIND_SPEED_COLORS} from "./components/wind-rose.js";
 import * as fmt from "./components/formatters.js";
+import * as wa from "./components/whos-ahead.js";
 import {fetchMeta, riderFile, rider, ridersWith, riderNamer, withRider, fetchRun, fetchWind, fetchTogether, fetchBeachLines, courseLinesForRuns} from "./components/data.js";
 
 const urlParams = new URLSearchParams(window.location.search);
@@ -188,28 +189,18 @@ const km = v => `${(v / 1000).toFixed(2)} km`;
 
 ```js
 // How far each rider was behind whoever was furthest down the course at
-// that moment. Progress is position projected onto the first rider's
-// start-to-finish line, so GPS distance differences between devices don't
-// count.
+// that moment, by whos-ahead.js's rule (the apps share it): position
+// projected onto the first rider's start-to-finish line, so GPS distance
+// differences between devices don't count.
 const behind = (() => {
-  const pts = csvs[0].filter(d => d.lat != null);
-  const [s0, s1] = [pts[0], pts[pts.length - 1]];
-  const kx = 111320 * Math.cos(s0.lat * Math.PI / 180), ky = 110540;
-  const ux = (s1.lon - s0.lon) * kx, uy = (s1.lat - s0.lat) * ky, len = Math.hypot(ux, uy);
-  const along = d => ((d.lon - s0.lon) * kx * ux + (d.lat - s0.lat) * ky * uy) / len;
-  const tracks = csvs.map(c => c.filter(d => d.lat != null));
-  const bis = d3.bisector(d => d.ts).left;
-  const at = (track, t) => {
-    const i = bis(track, t);
-    return i > 0 && i < track.length ? along(track[i]) : null;
-  };
-  const [t0, t1] = [d3.max(tracks, t => t[0].ts), d3.min(tracks, t => t[t.length - 1].ts)];
+  const clock = wa.onOneClock(csvs.map(c => c.map(d => ({t: +d.ts / 1000, lat: d.lat, lon: d.lon, distance: d.distance, synthetic: d.synthetic}))), {together: true});
+  if (clock.tracks.some(t => !t.length)) return [];
+  const t0 = Math.max(...clock.tracks.map(t => t[0].t)), t1 = Math.min(...clock.tracks.map(t => t[t.length - 1].t));
   const rows = [];
-  for (let t = +t0; t <= +t1; t += 10000) {
-    const p = tracks.map(tr => at(tr, new Date(t)));
-    if (p.some(v => v == null)) continue;
-    const lead = d3.max(p);
-    p.forEach((v, i) => rows.push({ts: new Date(t), rider: riders[i].name, behind: lead - v}));
+  for (let t = t0; t <= t1; t += 10) {
+    const p = clock.tracks.map((_, i) => wa.progress(clock, i, t));
+    const lead = Math.max(...p);
+    p.forEach((v, i) => rows.push({ts: new Date(t * 1000), rider: riders[i].name, behind: lead - v}));
   }
   return rows;
 })();
