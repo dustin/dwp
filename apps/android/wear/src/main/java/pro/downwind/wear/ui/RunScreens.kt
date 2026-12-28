@@ -286,6 +286,17 @@ fun StartScreen(onDone: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+        item {
+            var keepOn by remember { mutableStateOf(RunPrefs.keepOn) }
+            ToggleChip(
+                checked = keepOn,
+                onCheckedChange = { keepOn = it; RunPrefs.keepOn = it },
+                label = { Text("Keep screen on") },
+                secondaryLabel = { Text("Never the watch face; uses more battery", fontSize = 10.sp) },
+                toggleControl = { androidx.wear.compose.material.Switch(checked = keepOn) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         val problem = if (denied) "Recording needs location: allow it for Downwind Pro in Settings." else rec.problem
         problem?.let { item { Text(it, fontSize = 11.sp, color = OldColor, textAlign = TextAlign.Center) } }
         item {

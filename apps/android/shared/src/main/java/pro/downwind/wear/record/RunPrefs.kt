@@ -299,4 +299,15 @@ object RunPrefs {
         set(v) {
             prefs.edit().putBoolean("live", v).apply()
         }
+
+    /**
+     * The watch keeps its screen fully on while a run records: the one way to stop
+     * the watch face taking over that every watch honours. Costs battery, so off
+     * until turned on (this device only, like [live]).
+     */
+    var keepOn: Boolean
+        get() = prefs.getBoolean("keep-on", false)
+        set(v) {
+            prefs.edit().putBoolean("keep-on", v).apply()
+        }
 }
