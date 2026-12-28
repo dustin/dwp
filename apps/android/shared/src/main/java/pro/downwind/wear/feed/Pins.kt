@@ -209,6 +209,14 @@ object PinEdits {
     private val clock = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.of("Pacific/Honolulu"))
 
     /** An edit in words, for the Edits list. */
+    /** A pin as a conflict says it is now: icon (📍 for none), title and time; deleted; gone when there's no such pin. */
+    fun now(v: JsonElement?): String {
+        val o = v as? JsonObject ?: return "gone"
+        if (o["deleted"].b == true) return "deleted"
+        val at = o["t"].n?.let { "at " + clock.format(Instant.ofEpochMilli((it * 1000).toLong())) }
+        return listOfNotNull(o["icon"].s ?: DEFAULT_ICON, o["note"].s, at).joinToString(" ")
+    }
+
     fun what(e: Edit): String {
         val to = e.to as? JsonObject ?: JsonObject(emptyMap())
         fun at(t: Double) = clock.format(Instant.ofEpochMilli((t * 1000).toLong()))

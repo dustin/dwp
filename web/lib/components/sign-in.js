@@ -10,6 +10,8 @@
 // quickly, the last known account is kept in localStorage for the first
 // draw, and changes go through an outbox that sends them again later.
 
+import { again, outcome, replaced, text } from './edit-rows.js';
+
 const API = 'https://api.downwind.pro';
 const TIMEOUT_MS = 6000;
 const DB = 'dwp-sign-in';
@@ -259,8 +261,6 @@ function forgetPending(id) {
   }
 }
 
-const text = v => v === undefined ? '?' : v === null ? 'none' : typeof v === 'boolean' ? (v ? 'yes' : 'no')
-  : Array.isArray(v) ? v.join(', ') : typeof v === 'object' ? (v.name ?? '…') : String(v);
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 
 // What an edit changes, in words: "Foil: Orca 685 → Spitfire 1180".
@@ -303,33 +303,17 @@ function what(e) {
   }
 }
 
-// How it went, in words.
-function outcome(state, e) {
-  switch (state) {
-    case 'waiting': return 'Waiting to send';
-    case 'queued': return 'Sent, waiting for the server';
-    case 'applied': return 'Done';
-    case 'same': return 'Already that';
-    case 'conflict': return `Not changed: it's ${text(e.current)} now`;
-    case 'refused': return `Not done${e.why ? `: ${e.why}` : ''}`;
-    case 'failed': return `Failed${e.why ? `: ${e.why}` : ''}`;
-    default: return state;
-  }
-}
-
 // The rider's edits (of run and the runs split off it or joined to it, when
 // given), waiting first, then as dwp-api last said, newest first: {id,
-// what, outcome, state, made, mine, again}. again: for a conflict, the same
-// change from what it is now ("Use mine").
+// what, outcome, state, made, mine, replaced, again}. again: for a conflict no later
+// edit has replaced, the same change from what it is now ("Use mine").
 export function editHistory(run) {
   const of = e => !run || e.run === run || e.to?.run === run || e.from?.with === run;
-  const waiting = outbox().filter(i => i.edit && of(i.edit)).reverse()
-    .map(i => ({ id: i.id, what: what(i.edit), outcome: outcome('waiting', i.edit), state: 'waiting', made: i.edit.made, mine: true }));
+  const waiting = outbox().filter(i => i.edit && of(i.edit)).reverse().map(i => ({ ...i.edit, id: i.id, state: 'waiting', mine: true }));
   const known = new Set(waiting.map(w => w.id));
-  return [...waiting, ...sent().filter(e => of(e) && !known.has(e.id)).map(e => ({
-    id: e.id, what: what(e), outcome: outcome(e.state, e), state: e.state, made: e.made, mine: e.mine,
-    again: e.state === 'conflict' ? { ...(e.run ? { run: e.run } : {}), field: e.field, from: e.current ?? null, to: e.to } : null,
-  }))];
+  const all = [...waiting, ...sent().filter(e => of(e) && !known.has(e.id))];
+  return all.map(e => ({ id: e.id, what: what(e), outcome: outcome(e, all), state: e.state, made: e.made, mine: e.mine,
+    replaced: replaced(e, all), again: again(e, all) }));
 }
 
 // --- A run's gear ------------------------------------------------------

@@ -238,7 +238,7 @@ import {downloadGpx} from "./components/gpx.js";
     return html`<div>
       ${rows.length ? rows.map(r => html`<div style="margin: 0 0 8px">
         <div>${r.what}</div>
-        <div style="font-size: 0.85rem"><span style=${{color: color(r.state)}}>${r.outcome}</span>
+        <div style="font-size: 0.85rem"><span style=${{color: color(r.replaced ? "replaced" : r.state)}}>${r.outcome}</span>
           <span class="muted"> · ${day(r.made)}${r.mine ? "" : " · another device"}</span>
           ${r.again ? html` <button class="dwp-edit-inline" onclick=${() => { note = saved; open = null; sendAgain(r.again, refused).then(draw); draw(); }}>Use mine</button>` : ""}</div>
       </div>`) : html`<p class="muted">No edits to this run in the last 30 days.</p>`}

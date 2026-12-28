@@ -1,0 +1,75 @@
+{
+  "about": "The Edits list's rows (dwp #175): how each went, in words, and whether a conflict offers \"Use mine\". rows is the list newest first, as it shows (waiting ones, not sent yet, first). A conflict is replaced once a later edit (made after it) of the same field of the same run is waiting, queued, applied or the same: it says \"Replaced by a later edit\" and offers nothing. Otherwise a conflict says what the field is now: a pin as its icon (📍 for none), its title and its time (HH:MM:SS, Hawaii), \"deleted\" when it is, \"gone\" when there's no such pin; anything else as before (none, yes/no, a name). again: whether \"Use mine\" is offered.",
+  "cases": [
+    {
+      "name": "a pin conflict a later edit took the place of",
+      "rows": [
+        {"id": "c", "run": "r", "field": "pin:1798420363921", "made": 1798429005, "state": "applied",
+         "from": {"icon": "🏄", "note": "Squiggles", "t": 1798420363.921}, "to": {"icon": "🏄", "note": "Squiggles", "t": 1798420320.999}},
+        {"id": "b", "run": "r", "field": "pin:1798420363921", "made": 1798428165, "state": "conflict",
+         "from": {"icon": null, "note": null, "t": 1798420363.921}, "to": {"icon": "🏄", "note": "Squiggles", "t": 1798420320.999},
+         "current": {"t": 1798420363.921, "lat": 20.75, "lon": -156.46, "note": "Squiggles", "deleted": false, "icon": "🏄", "description": null, "on_track": true}},
+        {"id": "a", "run": "r", "field": "pin:1798420363921", "made": 1798428125, "state": "applied",
+         "from": {"icon": null, "note": null}, "to": {"icon": "🏄", "note": "Squiggles"}}
+      ],
+      "expect": [
+        {"outcome": "Done", "again": false},
+        {"outcome": "Replaced by a later edit", "again": false},
+        {"outcome": "Done", "again": false}
+      ]
+    },
+    {
+      "name": "a pin conflict says what the pin is",
+      "rows": [
+        {"id": "b", "run": "r", "field": "pin:1798420363921", "made": 1798428165, "state": "conflict",
+         "from": {"note": null}, "to": {"note": "Turtle"},
+         "current": {"t": 1798420363.921, "lat": 20.75, "lon": -156.46, "note": "Squiggles", "deleted": false, "icon": "🏄", "description": null, "on_track": true}}
+      ],
+      "expect": [{"outcome": "Not changed: it's 🏄 Squiggles at 15:12:43 now", "again": true}]
+    },
+    {
+      "name": "a pin with no icon or title, a deleted one, and one that's gone",
+      "rows": [
+        {"id": "c", "run": "r", "field": "pin:3", "made": 3, "state": "conflict", "from": {"note": null}, "to": {"note": "x"},
+         "current": {"t": 1798420320.999, "lat": 20.75, "lon": -156.46, "note": null, "deleted": false, "icon": null, "description": null, "on_track": true}},
+        {"id": "b", "run": "r", "field": "pin:2", "made": 2, "state": "conflict", "from": {"note": null}, "to": {"note": "x"},
+         "current": {"t": 1798420363.921, "lat": 20.75, "lon": -156.46, "note": "Big set", "deleted": true, "icon": null, "description": null, "on_track": true}},
+        {"id": "a", "run": "r", "field": "pin:0000000a-0000-0000-0000-00000000000b", "made": 1, "state": "conflict", "from": {"note": null}, "to": {"note": "x"},
+         "current": null}
+      ],
+      "expect": [
+        {"outcome": "Not changed: it's 📍 at 15:12:00 now", "again": true},
+        {"outcome": "Not changed: it's deleted now", "again": true},
+        {"outcome": "Not changed: it's gone now", "again": true}
+      ]
+    },
+    {
+      "name": "only a later edit of the same field of the same run replaces a conflict",
+      "rows": [
+        {"id": "e", "run": "r", "field": "activity", "made": 5, "state": "conflict", "from": "wing", "to": "prone", "current": "sup_foil"},
+        {"id": "d", "run": "other", "field": "activity", "made": 4, "state": "applied", "from": "sup_foil", "to": "wing"},
+        {"id": "c", "run": "r", "field": "downwind", "made": 3, "state": "applied", "from": true, "to": false},
+        {"id": "b", "run": "r", "field": "activity", "made": 2, "state": "refused", "from": "sup_foil", "to": "wing", "why": "no"},
+        {"id": "a", "run": "r", "field": "activity", "made": 1, "state": "conflict", "from": "prone", "to": "wing", "current": "sup_foil"}
+      ],
+      "expect": [
+        {"outcome": "Not changed: it's sup_foil now", "again": true},
+        {"outcome": "Done", "again": false},
+        {"outcome": "Done", "again": false},
+        {"outcome": "Not done: no", "again": false},
+        {"outcome": "Not changed: it's sup_foil now", "again": true}
+      ]
+    },
+    {
+      "name": "one waiting to send replaces it too",
+      "rows": [
+        {"id": "b", "run": "r", "field": "activity", "made": 2, "state": "waiting", "from": "sup_foil", "to": "wing"},
+        {"id": "a", "run": "r", "field": "activity", "made": 1, "state": "conflict", "from": "prone", "to": "wing", "current": "sup_foil"}
+      ],
+      "expect": [
+        {"outcome": "Waiting to send", "again": false},
+        {"outcome": "Replaced by a later edit", "again": false}
+      ]
+    }
+  ]
+}

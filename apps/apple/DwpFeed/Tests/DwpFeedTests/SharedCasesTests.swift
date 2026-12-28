@@ -351,6 +351,31 @@ final class SharedCasesTests: XCTestCase {
         }
     }
 
+    func testEditRows() throws {
+        let doc = try testcase("edit-rows.json")
+        func value(_ v: Any?) throws -> EditValue {
+            try JSONDecoder().decode(EditValue.self, from: JSONSerialization.data(withJSONObject: v ?? NSNull(), options: .fragmentsAllowed))
+        }
+        for c in doc["cases"] as! [[String: Any]] {
+            let name = c["name"] as! String
+            var rows: [EditRow] = []
+            for r in c["rows"] as! [[String: Any]] {
+                let run = r["run"] as? String, field = r["field"] as! String
+                let from = try value(r["from"]), to = try value(r["to"])
+                var current: EditValue?
+                if r.keys.contains("current") { current = try value(r["current"]) }
+                rows.append(EditRow(edit: Edit(id: r["id"] as! String, subject: .implied(run: run, field: field), run: run, field: field,
+                                               from: from, to: to, made: (r["made"] as! NSNumber).doubleValue),
+                                    state: r["state"] as! String, current: current, why: r["why"] as? String, mine: true))
+            }
+            let got = EditRow.marked(rows)
+            for (row, e) in zip(got, c["expect"] as! [[String: Any]]) {
+                XCTAssertEqual(row.outcome, e["outcome"] as? String, name)
+                XCTAssertEqual(row.again != nil, (e["again"] as! NSNumber).boolValue, name)
+            }
+        }
+    }
+
     func testPinEdits() throws {
         let doc = try testcase("pin-edits.json")
         XCTAssertEqual(((doc["rule"] as? [String: Any])?["note_max"] as? NSNumber)?.intValue, PinEdits.noteMax)

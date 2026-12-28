@@ -8,7 +8,10 @@ to be (to). The field is read as it is now:
 - `from`: the edit is applied;
 - anything else: a conflict, and what it is goes back as `current`.
 
-An object value is compared key by key, only the keys `to` has; text
+An object value is compared key by key, only the keys `to` has, and a key
+already at its `to` is left out of the `from` check: a second save that
+carries a first one's change again (a page that hadn't seen it published
+yet) applies the rest instead of conflicting over it. Text
 without regard to case, times to within half a second. The answer goes
 back as dwp/bot/edit {edit, state, current?, why?}; the change is
 published shortly after, once for a burst of edits.
@@ -168,13 +171,22 @@ def matches(current, value, to):
     return same(current, value)
 
 
+def left(current, frm, to):
+    """What of to is still to do: with objects, to without the keys
+    current already has as to wants them (those can't conflict), so from
+    is checked over the rest only."""
+    if isinstance(to, dict) and isinstance(current, dict) and isinstance(frm, dict):
+        return {k: v for k, v in to.items() if not same(current.get(k), v)}
+    return to
+
+
 def compare_apply(e, current, apply):
     """The rule: already to, same; from, apply; else conflict. An edit with
     no from at all (a device that can't know the field) applies whatever it is."""
     frm, to = e.get("from"), e.get("to")
     if matches(current, to, to):
         return {"state": "same"}
-    if "from" in e and not matches(current, frm, to):
+    if "from" in e and not matches(current, frm, left(current, frm, to)):
         return {"state": "conflict", "current": current}
     apply(to)
     return {"state": "applied"}
@@ -501,7 +513,9 @@ def pin_edit(e, dwid, rider, pin):
         return {"state": "same"}
     if "from" in e:
         frm = e.get("from")
-        if not (frm is None and current is None) and not (isinstance(frm, dict) and pin_same(current, frm, keys)):
+        # Keys already as to has them can't conflict: from is checked over the rest.
+        rest = [k for k in keys if current is None or not pin_same(current, to, [k])]
+        if not (frm is None and current is None) and not (isinstance(frm, dict) and pin_same(current, frm, rest)):
             return {"state": "conflict", "current": current}
     new = dict(current or {"note": None, "deleted": False, "icon": None, "description": None, "on_track": False})
     new.update(to)

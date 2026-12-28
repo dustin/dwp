@@ -104,6 +104,11 @@ asked (`from`) and what it's to be (`to`), and the bot settles it:
 - `refused`: it can't be done (not the rider's run, no such activity), with `why`;
 - `failed`: it should have worked and didn't, with `why`.
 
+An object value (a pin, a trim, a gear item) is compared over the keys `to`
+has, and a key already at its `to` doesn't count against `from`: a second save
+that carries an earlier one's change again, from before that was published,
+applies the rest instead of conflicting over it.
+
 An object value is compared key by key, only the keys `to` has. Text values
 are compared without regard to case. An edit with no `from` at all is from a
 device that can't know the field (a run's wing, which runs.csv doesn't carry):

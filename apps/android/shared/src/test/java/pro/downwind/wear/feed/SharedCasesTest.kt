@@ -482,6 +482,25 @@ class SharedCasesTest {
         }
     }
     @Test
+    fun editRows() {
+        for (c in testcase("edit-rows.json")["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val rows = c["rows"]!!.jsonArray.map { it.jsonObject }.map { r ->
+                val run = r["run"]?.jsonPrimitive?.contentOrNull
+                val field = r["field"]!!.jsonPrimitive.content
+                EditRow(Edit(EditSubject.implied(run, field), run, field, r["from"] ?: JsonNull, r["to"] ?: JsonNull,
+                             r["made"]!!.jsonPrimitive.double, r["id"]!!.jsonPrimitive.content),
+                        r["state"]!!.jsonPrimitive.content, r["current"], r["why"]?.jsonPrimitive?.contentOrNull, true)
+            }
+            val got = EditRow.marked(rows)
+            for ((row, e) in got.zip(c["expect"]!!.jsonArray.map { it.jsonObject })) {
+                assertEquals(name, e["outcome"]!!.jsonPrimitive.content, row.outcome)
+                assertEquals(name, e["again"]!!.jsonPrimitive.boolean, row.again != null)
+            }
+        }
+    }
+
+    @Test
     fun pinEdits() {
         val doc = testcase("pin-edits.json")
         assertEquals(doc["rule"]!!.jsonObject["note_max"]!!.jsonPrimitive.int, PinEdits.NOTE_MAX)

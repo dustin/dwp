@@ -281,9 +281,10 @@ public struct EditLog: Codable, Sendable, Equatable {
 
     /// One line per edit for the Edits list: waiting first, then dwp-api's.
     public var rows: [EditRow] {
-        outbox.reversed().map { EditRow(edit: $0, state: "waiting", current: nil, why: refused[$0.id], mine: true) }
+        let all = outbox.reversed().map { EditRow(edit: $0, state: "waiting", current: nil, why: refused[$0.id], mine: true) }
             + sent.map { EditRow(edit: Edit(id: $0.id, subject: .implied(run: $0.run, field: $0.field), run: $0.run, field: $0.field, from: $0.from, to: $0.to, made: $0.made),
                                  state: $0.state, current: $0.current, why: $0.why, mine: $0.mine) }
+        return EditRow.marked(all)
     }
 }
 
@@ -295,7 +296,23 @@ public struct EditRow: Sendable, Equatable, Identifiable {
     public var current: EditValue?
     public var why: String?
     public var mine: Bool
+    /// A conflict a later edit of the same field of the same run (waiting,
+    /// queued, done or already so) has taken the place of: nothing to do.
+    public var replaced: Bool = false
     public var id: String { edit.id }
+
+    /// rows with replaced set (testcases/edit-rows.json).
+    public static func marked(_ rows: [EditRow]) -> [EditRow] {
+        let still: Set<String> = ["waiting", "queued", "applied", "same"]
+        return rows.map { r in
+            var r = r
+            r.replaced = r.state == "conflict" && rows.contains { o in
+                o.id != r.id && o.edit.field == r.edit.field && o.edit.run == r.edit.run
+                    && o.edit.made > r.edit.made && still.contains(o.state)
+            }
+            return r
+        }
+    }
 
     /// What it changes, in words: "Foil: Orca 685 → Spitfire 1180".
     public var what: String {
@@ -332,7 +349,8 @@ public struct EditRow: Sendable, Equatable, Identifiable {
         case "queued": "Sent, waiting for the server"
         case "applied": "Done"
         case "same": "Already that"
-        case "conflict": "Not changed: it's \(Self.text(current)) now"
+        case "conflict": replaced ? "Replaced by a later edit"
+            : "Not changed: it's \(edit.field.hasPrefix("pin:") ? PinEdits.now(current) : Self.text(current)) now"
         case "refused": "Not done" + (why.map { ": \($0)" } ?? "")
         case "failed": "Failed" + (why.map { ": \($0)" } ?? "")
         default: state
@@ -353,7 +371,7 @@ public struct EditRow: Sendable, Equatable, Identifiable {
 
     /// The edit to send for "Use mine" on a conflict: the same change, from what it is now.
     public var again: Edit? {
-        guard state == "conflict" else { return nil }
+        guard state == "conflict", !replaced else { return nil }
         return Edit(subject: edit.subject, run: edit.run, field: edit.field, from: current ?? .null, to: edit.to)
     }
 }

@@ -217,8 +217,8 @@ data class EditLog(
 
     /** One line per edit for the Edits list: waiting first, then dwp-api's. */
     val rows: List<EditRow>
-        get() = outbox.reversed().map { EditRow(it, "waiting", null, refused[it.id], true) } +
-            sent.map { EditRow(it.edit, it.state, it.current, it.why, it.mine) }
+        get() = EditRow.marked(outbox.reversed().map { EditRow(it, "waiting", null, refused[it.id], true) } +
+            sent.map { EditRow(it.edit, it.state, it.current, it.why, it.mine) })
 
     fun json(): JsonObject = JsonObject(mapOf(
         "outbox" to JsonArray(outbox.map { it.json() }),
@@ -246,8 +246,22 @@ data class EditRow(
     val current: JsonElement?,
     val why: String?,
     val mine: Boolean,
+    /** A conflict a later edit of the same field of the same run (waiting, queued, done or already so) has taken the place of: nothing to do. */
+    val replaced: Boolean = false,
 ) {
     val id: String get() = edit.id
+
+    companion object {
+        private val STILL = setOf("waiting", "queued", "applied", "same")
+
+        /** rows with replaced set (testcases/edit-rows.json). */
+        fun marked(rows: List<EditRow>): List<EditRow> = rows.map { r ->
+            r.copy(replaced = r.state == "conflict" && rows.any { o ->
+                o.id != r.id && o.edit.field == r.edit.field && o.edit.run == r.edit.run &&
+                    o.edit.made > r.edit.made && o.state in STILL
+            })
+        }
+    }
 
     /** What it changes, in words: "Foil: Orca 685 → Spitfire 1180". */
     val what: String
@@ -294,7 +308,8 @@ data class EditRow(
             "queued" -> "Sent, waiting for the server"
             "applied" -> "Done"
             "same" -> "Already that"
-            "conflict" -> "Not changed: it's ${text(current)} now"
+            "conflict" -> if (replaced) "Replaced by a later edit"
+                else "Not changed: it's ${if (edit.field.startsWith("pin:")) PinEdits.now(current) else text(current)} now"
             "refused" -> "Not done" + (why?.let { ": $it" } ?: "")
             "failed" -> "Failed" + (why?.let { ": $it" } ?: "")
             else -> state
@@ -302,7 +317,7 @@ data class EditRow(
 
     /** The edit to send for "Use mine" on a conflict: the same change, from what it is now. */
     val again: Edit?
-        get() = if (state != "conflict") null else Edit(edit.subject, edit.run, edit.field, current ?: JsonNull, edit.to)
+        get() = if (state != "conflict" || replaced) null else Edit(edit.subject, edit.run, edit.field, current ?: JsonNull, edit.to)
 
     private fun text(v: JsonElement?): String = when (v) {
         null -> "?"

@@ -200,7 +200,7 @@ fun EditsCard() {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(r.what, fontSize = 15.sp)
                 Row {
-                    Text(r.outcome, fontSize = 12.sp, color = color(r.state))
+                    Text(r.outcome, fontSize = 12.sp, color = color(if (r.replaced) "replaced" else r.state))
                     Spacer(Modifier.weight(1f))
                     Text(RunClock.day(Instant.ofEpochSecond(r.edit.made.toLong())), fontSize = 12.sp, color = Secondary)
                 }

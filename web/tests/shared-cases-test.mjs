@@ -150,3 +150,14 @@ console.log(`ok: ${tide.heights.length} tide heights, ${tide.levels.length} leve
   }
   console.log(`ok: ${n} whos-ahead times in ${doc.groups.length} groups`);
 }
+
+// edit-rows.json (edit-rows.js): the Edits list's outcomes and "Use mine".
+{
+  const rows = await import('../lib/components/edit-rows.js');
+  const doc = JSON.parse(fs.readFileSync(path.join(CASES, 'edit-rows.json'), 'utf8'));
+  for (const c of doc.cases) {
+    const got = c.rows.map(e => ({ outcome: rows.outcome(e, c.rows), again: rows.again(e, c.rows) != null }));
+    assert.deepStrictEqual(got, c.expect, c.name);
+  }
+  console.log(`ok: ${doc.cases.length} edit-rows cases`);
+}

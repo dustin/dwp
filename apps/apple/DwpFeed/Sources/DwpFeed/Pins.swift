@@ -246,6 +246,19 @@ public enum PinEdits {
     }
 
     /// An edit in words, for the Edits list.
+    /// A pin as a conflict says it is now: icon (📍 for none), title and
+    /// time; deleted; gone when there's no such pin.
+    public static func now(_ v: EditValue?) -> String {
+        guard let o = v?.object else { return "gone" }
+        if o["deleted"]?.bool == true { return "deleted" }
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm:ss"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "Pacific/Honolulu")
+        let at = o["t"]?.number.map { "at " + f.string(from: Date(timeIntervalSince1970: $0)) }
+        return [o["icon"]?.string ?? defaultIcon, o["note"]?.string, at].compactMap { $0 }.joined(separator: " ")
+    }
+
     public static func what(_ e: Edit) -> String {
         let to = e.to.object ?? [:]
         let clock: (Double) -> String = { t in

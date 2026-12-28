@@ -167,7 +167,7 @@ struct EditsSection: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(r.what)
                         HStack {
-                            Text(r.outcome).foregroundStyle(color(r.state))
+                            Text(r.outcome).foregroundStyle(color(r.replaced ? "replaced" : r.state))
                             Spacer()
                             Text(RunText.day(Date(timeIntervalSince1970: r.edit.made)))
                                 .foregroundStyle(.secondary)

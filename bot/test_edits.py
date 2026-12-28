@@ -120,6 +120,24 @@ class SettleTest(EditTest):
         self.assertEqual(self.edit("join", {"with": OTHER}, None), {"state": "same"})
         self.assertEqual(self.edit("split", None, {"at": T0 + 10, "run": OTHER})["state"], "refused")
 
+    def test_a_second_save_before_publishing(self):
+        """A page that saved a pin's icon and title, then saved again before
+        it was published, sends them again from what it last saw published,
+        with a move: they're already so, so only the move is checked."""
+        self.sql(f"insert into run_pins values ('{RUN}', to_timestamp({T0 + 100}), 20.91, -156.4, 'Marked');")
+        pin = f"pin:{(T0 + 100) * 1000}"
+        first = {"icon": "🏄", "note": "Squiggles"}
+        self.assertEqual(self.edit(pin, {"icon": None, "note": None}, first), {"state": "applied"})
+        self.assertEqual(self.edit(pin, {"icon": None, "note": None, "t": T0 + 100}, {**first, "t": T0 + 60}),
+                         {"state": "applied"})
+        self.assertEqual(self.query(f"select icon, note, epoch(ts) - {T0} as t from run_pins_shown where dwid = '{RUN}'"),
+                         [{"icon": "🏄", "note": "Squiggles", "t": 60}])
+        # what's left to change still has to be from what it is
+        was = self.edit(pin, {"icon": None, "note": None, "t": T0 + 100}, {**first, "t": T0 + 80})
+        self.assertEqual(was["state"], "conflict")
+        # and a key that is something else entirely still conflicts
+        self.assertEqual(self.edit(pin, {"icon": None, "t": T0 + 60}, {"icon": "🐢", "t": T0 + 80})["state"], "conflict")
+
     def test_pins(self):
         """dwp #192: a note, a move along the track, a delete, an added pin,
         and all of them through a split, a join and the run's view."""
