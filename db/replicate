@@ -26,11 +26,15 @@ anywhere that has both; the heavy part runs on the servers.
      Macros aren't copied (quack can't create them remotely, and the
      scripts that use them make them with CREATE OR REPLACE).
   2. Rows: each table's fingerprint (count and sum of row hashes) on both
-     sides. Where they differ, rows are bucketed by hash(row) % N on both
-     sides, the replica's differing buckets are deleted (on the replica's
+     sides. Where they differ, rows are bucketed on both sides by a key
+     that keeps a write's rows together: the run (dwid) for tables that
+     have one, else the day of the table's first timestamp or date
+     column, else the row itself. So one imported run is one bucket, not
+     rows scattered over nearly every bucket (which replaced all of dws).
+     The replica's differing buckets are deleted (on the replica's
      server) and the database's rows in them inserted (the database's
-     server attaches the replica and writes to it). If most buckets
-     differ, the whole table is replaced.
+     server attaches the replica and writes to it). If most of the rows
+     are in differing buckets, the whole table is replaced.
   3. Every table's fingerprint again: exits 1 if any still differs (a
      write that landed mid-run; the next run gets it).
 
@@ -47,6 +51,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 HOME = os.path.expanduser("~")
@@ -67,6 +72,9 @@ RH = "md5_number_lower(x::varchar)"
 TZ = "SET TimeZone = 'UTC';\n"
 ROWS_PER_BUCKET = 2000
 MAX_BUCKETS = 8192
+# Longest one statement may take before it's stopped and the pass fails
+# (the next pass tries again). A full copy of dws to aws1 is the longest.
+TIMEOUT = int(os.environ.get("DWP_REPLICATE_TIMEOUT", "3600"))
 
 
 def log(msg):
@@ -101,11 +109,16 @@ def last_json(out):
 def run(where, sql, rows=False):
     """sql on where's server (SRC or REP); with rows, the last result's rows."""
     args = ["duckdb", "-bail", "--init", "quack-init.sql"] + (["-json"] if rows else [])
-    r = subprocess.run(args, cwd=where, input=TZ + sql, capture_output=True, text=True)
+    side = "replica" if where == REP else "database"
+    try:
+        r = subprocess.run(args, cwd=where, input=TZ + sql, capture_output=True, text=True,
+                           timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Failed(f"duckdb ({side}) still going after {TIMEOUT}s; stopped it:\n{sql[:300]}") from None
     err = re.sub(r"\x1b\[[0-9;]*m", "", r.stderr)
     if r.returncode != 0 or "Error" in err:
         r.stderr = err
-        raise Failed(f"duckdb ({'replica' if where == REP else 'database'}) failed:\n"
+        raise Failed(f"duckdb ({side}) failed:\n"
                      f"{r.stderr.strip()}\n--- sql:\n{sql[:1500]}")
     return last_json(r.stdout) if rows else None
 
@@ -181,6 +194,35 @@ def fingerprints(where, tables):
     return {r["t"]: (r["n"], r["h"]) for r in run(where, sql, rows=True)}
 
 
+COLUMNS = """
+select table_name as t, column_name as c, data_type as ty from duckdb_columns()
+ where database_name = current_database() and schema_name = 'main'
+ order by table_name, column_index;
+"""
+
+
+def bucket_keys(where, tables):
+    """table -> the SQL its rows are bucketed by: the run (dwid), else the
+    day of its first timestamp or date column, else the whole row. Rows a
+    write touches together land together, so an import changes a bucket
+    or two instead of a few rows in nearly all of them."""
+    cols = {}
+    for r in run(where, COLUMNS, rows=True):
+        if r["t"] in tables:
+            cols.setdefault(r["t"], []).append((r["c"], r["ty"].upper()))
+    out = {}
+    for t in tables:
+        names = dict(cols.get(t, []))
+        if "dwid" in names:
+            out[t] = "md5_number_lower(coalesce(x.dwid::varchar, ''))"
+            continue
+        day = next((c for c, ty in cols.get(t, [])
+                    if ty == "DATE" or ty.startswith("TIMESTAMP")), None)
+        out[t] = (f"md5_number_lower(coalesce(x.{ident(day)}::date::varchar, ''))"
+                  if day else RH)
+    return out
+
+
 def bucket_count(rows):
     """A power of two near rows / ROWS_PER_BUCKET, so it stays put (and
     the remembered buckets stay usable) while a table grows."""
@@ -193,7 +235,8 @@ def load_state():
         with open(STATE) as f:
             st = json.load(f)
         st["tables"] = {t: tuple(v) for t, v in st.get("tables", {}).items()}
-        st["buckets"] = {t: {"n": v["n"], "b": {int(k): tuple(x) for k, x in v["b"].items()}}
+        st["buckets"] = {t: {"n": v["n"], "key": v.get("key"),
+                             "b": {int(k): tuple(x) for k, x in v["b"].items()}}
                          for t, v in st.get("buckets", {}).items()}
         return st
     except (OSError, ValueError, KeyError):
@@ -205,13 +248,14 @@ def save_state(st):
     tmp = STATE + ".tmp"
     with open(tmp, "w") as f:
         json.dump({"verified": st["verified"], "tables": st["tables"],
-                   "buckets": {t: {"n": v["n"], "b": {str(k): x for k, x in v["b"].items()}}
+                   "buckets": {t: {"n": v["n"], "key": v["key"],
+                                   "b": {str(k): x for k, x in v["b"].items()}}
                                for t, v in st["buckets"].items()}}, f)
     os.replace(tmp, STATE)
 
 
-def buckets(where, t, n):
-    sql = (f"select ({RH} % {n})::bigint as b, count(*) as c, "
+def buckets(where, t, n, key):
+    sql = (f"select ({key} % {n})::bigint as b, count(*) as c, "
            f"sum({RH}::hugeint)::varchar as h from main.{ident(t)} x group by all;")
     return {r["b"]: (r["c"], r["h"]) for r in run(where, sql, rows=True)}
 
@@ -304,13 +348,16 @@ INSERT INTO {ALIAS}.{ident(cat)}.main.{ident(t)} SELECT * FROM main.{ident(t)} x
 DETACH {ALIAS};
 """
         where = SRC
+    t0 = time.monotonic()
     try:
         run(where, sql)
     except Failed as e:
         raise Failed(str(e).replace(token, "<token>")) from None
+    if time.monotonic() - t0 > 30:
+        log(f"{t}: copied in {time.monotonic() - t0:.0f}s")
 
 
-def sync_table(t, src_fp, rep_fp, whole, apply, st, full):
+def sync_table(t, src_fp, rep_fp, whole, apply, st, full, key):
     n_src = src_fp[0]
     if whole or rep_fp is None or rep_fp[0] == 0:
         st["buckets"].pop(t, None)
@@ -322,15 +369,17 @@ def sync_table(t, src_fp, rep_fp, whole, apply, st, full):
                 copy_rows(t)
         return
     n = bucket_count(max(n_src, rep_fp[0]))
-    a = buckets(SRC, t, n)
+    a = buckets(SRC, t, n, key)
     known = st["buckets"].get(t)
-    b = known["b"] if known and known["n"] == n and not full else buckets(REP, t, n)
-    st["buckets"][t] = {"n": n, "b": a}
+    b = (known["b"] if known and known["n"] == n and known["key"] == key and not full
+         else buckets(REP, t, n, key))
+    st["buckets"][t] = {"n": n, "key": key, "b": a}
     diff = sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
     rows = sum(a.get(k, (0, 0))[0] for k in diff)
-    if len(diff) * 2 > n:
+    gone = sum(b.get(k, (0, 0))[0] for k in diff)
+    if max(rows, gone) * 2 > max(n_src, rep_fp[0]):
         st["buckets"].pop(t, None)
-        log(f"{t}: {len(diff)} of {n} buckets differ; replacing all {n_src} rows")
+        log(f"{t}: {len(diff)} of {n} buckets differ, {rows} of {n_src} rows; replacing all")
         if apply:
             run(REP, f"DELETE FROM main.{ident(t)};")
             if n_src:
@@ -340,7 +389,7 @@ def sync_table(t, src_fp, rep_fp, whole, apply, st, full):
         f"(replica {rep_fp[0]}, database {n_src})")
     if apply:
         keys = ", ".join(str(k) for k in diff)
-        cond = f"where ({RH} % {n})::bigint in ({keys})"
+        cond = f"where ({key} % {n})::bigint in ({keys})"
         run(REP, f"DELETE FROM main.{ident(t)} x {cond};")
         if rows:
             copy_rows(t, cond)
@@ -375,8 +424,9 @@ def sync(apply=True, full=False, only=None, from_readonly=False):
         b = {t: st["tables"][t] for t in have if t in st["tables"]}
         b.update(fingerprints(REP, [t for t in have if t not in st["tables"]]))
     todo = [t for t in tables if t in fresh or a[t] != b.get(t)]
+    keys = bucket_keys(SRC, set(todo)) if todo else {}
     for t in todo:
-        sync_table(t, a[t], b.get(t), t in fresh, apply, st, full)
+        sync_table(t, a[t], b.get(t), t in fresh, apply, st, full, keys[t])
     for t in list(st["buckets"]):
         if t not in src["table"]:
             del st["buckets"][t]
@@ -418,6 +468,19 @@ def sync(apply=True, full=False, only=None, from_readonly=False):
     return 0
 
 
+def one_pass(only, ok_host, dwp_mqtt, done):
+    try:
+        if sync(only=only) == 0 and ok_host:
+            try:
+                dwp_mqtt.send(ok_host, "dwp/db/replica/ok", str(int(time.time())), retain=True)
+            except OSError as e:
+                log(f"couldn't publish dwp/db/replica/ok on {ok_host}: {e}")
+    except Failed as e:
+        log(str(e))
+    except BaseException as e:  # noqa: BLE001 - re-raised by watch()
+        done["error"] = e
+
+
 def watch(mqtt, ok_host, every, settle):
     """Sync after writes: dwp/db/changed (writers name the tables they
     wrote, "*" for any) or a finished publish (dwp/publish/status: imports
@@ -453,14 +516,31 @@ def watch(mqtt, ok_host, every, settle):
                         continue
                     only = None if (not pending or "*" in pending or now >= last_run + every) else set(pending)
                     pending, since = set(), None
+                    # The pass runs beside the connection, which keeps
+                    # answering the broker (a long pass otherwise outlived
+                    # the keepalive) and hears writes made meanwhile for
+                    # the next pass.
+                    done = {}
+                    th = threading.Thread(target=one_pass, args=(only, ok_host, dwp_mqtt, done),
+                                          daemon=True)
+                    th.start()
                     try:
-                        if sync(only=only) == 0 and ok_host:
-                            try:
-                                dwp_mqtt.send(ok_host, "dwp/db/replica/ok", str(int(time.time())), retain=True)
-                            except OSError as e:
-                                log(f"couldn't publish dwp/db/replica/ok on {ok_host}: {e}")
-                    except Failed as e:
-                        log(str(e))
+                        while th.is_alive():
+                            # Up to 15 s after the pass ends; a ping each
+                            # quiet 15 s.
+                            for topic, payload in c.messages(timeout=15):
+                                if topic == "dwp/publish/status":
+                                    pending.add("*")
+                                else:
+                                    names = payload.decode(errors="replace").split()
+                                    pending.update(names if names else ["*"])
+                                since = time.time()
+                                if not th.is_alive():
+                                    break
+                    finally:
+                        th.join()  # never two passes at once, connection or not
+                    if "error" in done:
+                        raise done["error"]
                     last_run = time.time()
         except (OSError, ConnectionError) as e:
             log(f"mqtt {mqtt}: {e}; again in 30s")
