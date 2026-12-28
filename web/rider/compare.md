@@ -234,7 +234,6 @@ function aRose(d3, svg, width, height, wind, idx, colors, off) {
       <span class="run2">${runMeta2.paddle_up_count || 0}</span>
     </span>
   </div>
-
   ${runMeta1.course_sec != null || runMeta2.course_sec != null ? html`<div class="card">
     <h2>Course Time</h2>
     <span class="big">
@@ -247,7 +246,6 @@ function aRose(d3, svg, width, height, wind, idx, colors, off) {
       html`<span class=${runMeta1.course_sec < runMeta2.course_sec ? "run1" : "run2"}>${fmt.seconds(Math.abs(runMeta1.course_sec - runMeta2.course_sec))} faster</span>`
     }, ${runMeta1.start_beach} → ${runMeta1.end_beach}</div>` : ""}
   </div>` : ""}
-
   <div class="card">
     <h2>Best km</h2>
     <span class="big">
