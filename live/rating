@@ -657,7 +657,7 @@ def main(argv=None):
     KEEPER[0] = Keeper.from_env("rating")
 
     host, _, port = args.mqtt.partition(":")
-    weather = Weather(host, int(port or 1883), topics=TOPICS)
+    weather = Weather(host, int(port or 1883), topics=TOPICS, client="dwp-rating")
     seed(weather)
     weather.start()
     wq, surf = WindQuality(), SurfAlerts()

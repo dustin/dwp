@@ -332,7 +332,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     host, _, port = args.mqtt.partition(":")
-    weather = Weather(host, int(port or 1883))
+    weather = Weather(host, int(port or 1883), client="dwp-live-wind")
     for what, seed in [("bucket", lambda: seed_from_bucket(weather)),
                        ("seed-cmd", args.seed_cmd and (lambda: seed_from_cmd(weather, args.seed_cmd)))]:
         if not seed:

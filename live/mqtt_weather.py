@@ -30,7 +30,11 @@ from zoneinfo import ZoneInfo
 HST = ZoneInfo("Pacific/Honolulu")
 KEEP = 24 * 3600  # seconds of readings kept per station (the live object's span)
 KEEPALIVE = 60
-CLIENT = "dwp-matrix-bot"  # stable, so the broker can keep a session for us
+# Stable, so the broker can keep a session for us. Each program needs its
+# own: two connections with one client id on one broker take the session
+# from each other, each connect closing the other's (live-wind and rating
+# on aws1 both used this one until 2026-12-28 and lost the feed).
+CLIENT = "dwp-matrix-bot"
 CLIENT_FLAGS = 0x00  # MQTT 3.1.1 Connect Flags: clean session (bit 6) off
 TIDE = re.compile(r"(\d{2})(\d{2})([HL])(-?[\d.]+)")
 
@@ -119,8 +123,8 @@ def _rec(kihei, ns):
 
 
 class Weather:
-    def __init__(self, host, port=1883, topics=TOPICS):
-        self.host, self.port, self.topics = host, port, topics
+    def __init__(self, host, port=1883, topics=TOPICS, client=CLIENT):
+        self.host, self.port, self.topics, self.client = host, port, topics, client
         self.ratings = queue.Queue()  # rating dicts, for the bot's main loop
         self.lock = threading.Lock()
         self.readings = {}  # site -> deque of reading dicts, oldest first
@@ -152,14 +156,14 @@ class Weather:
             # Clean session off and a stable client id: the broker keeps our
             # subscriptions and queues QoS 1 messages for us while away.
             s.sendall(_packet(0x10, _str("MQTT") + bytes([4, CLIENT_FLAGS]) +
-                              struct.pack(">H", KEEPALIVE) + _str(CLIENT)))
+                              struct.pack(">H", KEEPALIVE) + _str(self.client)))
             kind, body = _next(s)
             if kind >> 4 != 2 or body[1] != 0:
                 raise ConnectionError(f"connect refused ({body[1:2].hex()})")
             s.sendall(_packet(0x82, struct.pack(">H", 1) +
                               b"".join(_str(t) + b"\1" for t in self.topics)))
             s.sendall(_packet(0xA2, struct.pack(">H", 2) + b"".join(_str(t) for t in OLD_TOPICS)))
-            log(f"subscribed to {', '.join(self.topics)} on {self.host}")
+            log(f"subscribed to {', '.join(self.topics)} on {self.host} as {self.client}")
             heard = time.time()
             while True:
                 try:
