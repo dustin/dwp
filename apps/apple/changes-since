@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# What changed in the iPhone/watch apps between two TestFlight releases:
+#   apps/apple/changes-since 202612230415               # that build → the newest release
+#   apps/apple/changes-since 202612230415 202612281900  # between two builds
+#   apps/apple/changes-since 202612230415 @             # that build → your working copy
+# Builds are the ios/<build> tags apps/apple/release pushes; any two will do,
+# so you can compare only the ones you published as betas.
+set -euo pipefail
+prefix=ios/
+paths=(apps/apple)
+here="$(cd "$(dirname "$0")" && pwd)"
+exec "$here/../release-changes" "$prefix" "${paths[*]}" "$@"

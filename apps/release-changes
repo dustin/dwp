@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Shared by apps/apple/changes-since and apps/android/changes-since:
+#   release-changes TAG_PREFIX "PATH..." FROM [TO]
+# Lists the commits touching PATHs (from the repository root) after release
+# FROM up to release TO (default: the newest release; @ = the working copy).
+set -euo pipefail
+prefix="$1" paths="$2"
+shift 2
+if [ $# -lt 1 ] || [ $# -gt 2 ]; then
+  echo "usage: changes-since BUILD [BUILD|@]" >&2
+  exit 2
+fi
+cd "$(dirname "$0")/.."
+gitdir="$(jj git root)"
+tags="$(GIT_DIR="$gitdir" git ls-remote --refs origin "refs/tags/${prefix}*" \
+  | sed "s|refs/tags/$prefix||" | sort -k2 -n)"
+if [ -z "$tags" ]; then
+  echo "changes-since: no ${prefix}* release tags yet" >&2
+  exit 1
+fi
+name() {  # release $1 as tagged: an Android versionCode (run×10+1 or +2) becomes its run
+  if ! awk -v b="$1" '$2 == b { f = 1 } END { exit !f }' <<<"$tags" && [[ "$1" =~ ^[0-9]+[12]$ ]]; then
+    echo "${1%?}"
+  else
+    echo "$1"
+  fi
+}
+sha() {  # the commit of release $1
+  local s
+  s="$(awk -v b="$1" '$2 == b { print $1 }' <<<"$tags")"
+  if [ -z "$s" ]; then
+    echo "changes-since: no release $1; releases: $(awk '{ print $2 }' <<<"$tags" | tr '\n' ' ')" >&2
+    exit 1
+  fi
+  echo "$s"
+}
+from_name="$(name "$1")"
+from="$(sha "$from_name")"
+to_name="$(name "${2:-$(tail -1 <<<"$tags" | awk '{ print $2 }')}")"
+if [ "$to_name" = @ ]; then
+  to=@ label="your working copy"
+else
+  to="$(sha "$to_name")" label="${prefix}$to_name"
+fi
+# shellcheck disable=SC2086 # paths is a space-separated list
+if ! jj log -r "$from" --no-graph -T '' >/dev/null 2>&1 \
+   || ! jj log -r "$to" --no-graph -T '' >/dev/null 2>&1; then
+  jj git fetch >/dev/null 2>&1 || true
+fi
+echo "Changes after ${prefix}$from_name up to $label:"
+# shellcheck disable=SC2086
+log="$(jj log --no-graph -r "$from..$to" \
+  -T 'commit_id.short(7) ++ " " ++ description.first_line() ++ "\n"' $paths)"
+if [ -z "$log" ]; then
+  echo "  (none)"
+else
+  printf '%s\n' "$log" | sed 's/^/  /'
+fi

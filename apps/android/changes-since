@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# What changed in the Android phone/watch apps between two Play releases:
+#   apps/android/changes-since 512        # release "1.0 (512)" → the newest release
+#   apps/android/changes-since 512 540    # between two releases
+#   apps/android/changes-since 512 @      # that release → your working copy
+# A release is its CI run number, as in Play's "1.0 (run)" (a versionCode like
+# 5121 or 5122 works too). Releases are the android/1.0.<run> tags play-release
+# pushes; any two will do, so you can compare only the ones testers got.
+set -euo pipefail
+prefix=android/1.0.
+paths=(apps/android apps/apple/DwpFeed/Sources/DwpFeed/Resources)
+here="$(cd "$(dirname "$0")" && pwd)"
+exec "$here/../release-changes" "$prefix" "${paths[*]}" "$@"
