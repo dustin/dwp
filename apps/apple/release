@@ -5,6 +5,12 @@
 # The Apple team ID comes from apps/apple/TEAM (see gen). Each run gets a
 # fresh build number (UTC yyyymmddHHMM), so there's nothing to bump by hand.
 #
+# It builds only a pushed commit (the working copy must have no changes of its
+# own), lists the apps/apple commits since the last release, and after the
+# upload tags that commit ios/<build> on GitHub, so later
+#   jj git fetch && jj log -r 'ios/202612230415..ios/202612281900' apps/apple
+# shows what changed between two releases.
+#
 # Signing and the upload use an App Store Connect API key when one is set up,
 # which works over ssh/mosh where Xcode's signed-in account can't be reached:
 #   ~/.config/dwp/asc/AuthKey_<KEYID>.p8   the key (Team key, Admin role)
@@ -51,6 +57,45 @@ else
   echo "release: no API key in $asc_dir; using the account signed in to Xcode"
 fi
 
+# Build exactly a pushed commit: the working copy, or its parent when the
+# working copy is empty (the usual state after `jj commit` or `jj new`).
+rev=@
+if [ "$(jj log --no-graph -r @ -T empty)" = true ]; then
+  rev=@-
+fi
+sha="$(jj log --no-graph -r "$rev" -T commit_id)"
+if [ "$rev" = @ ]; then
+  echo "release: the working copy has changes; commit and push them first (jj commit, jj git push)" >&2
+  exit 1
+fi
+if [ -z "$(jj log --no-graph -r "$sha & ::remote_bookmarks(remote=\"origin\")" -T commit_id)" ]; then
+  echo "release: ${sha:0:7} isn't pushed; push it first (jj git push)" >&2
+  exit 1
+fi
+
+# The last release is the newest ios/<build> tag on GitHub.
+gitdir="$(jj git root)"
+last="$(GIT_DIR="$gitdir" git ls-remote --refs origin 'refs/tags/ios/*' | sort -k2 | tail -1)"
+changes() {
+  if [ -z "$last" ]; then
+    echo "release: no earlier ios/ tag, so no list of changes this time"
+    return
+  fi
+  local base="${last%%$'\t'*}" tag="${last##*refs/tags/}"
+  local log
+  if ! log="$(jj log --no-graph -r "$base..$sha" \
+      -T 'commit_id.short(7) ++ " " ++ description.first_line() ++ "\n"' . 2>/dev/null)"; then
+    echo "release: couldn't list changes since $tag (try jj git fetch)"
+  elif [ -z "$log" ]; then
+    echo "release: no app changes since $tag"
+  else
+    echo "release: changes since $tag:"
+    printf '%s\n' "$log" | sed 's/^/  /'
+  fi
+}
+echo "release: building ${sha:0:7}"
+changes
+
 build="$(date -u +%Y%m%d%H%M)"
 out=build
 rm -rf "$out"
@@ -80,4 +125,11 @@ xcodebuild -exportArchive -archivePath "$out/DwpPhone.xcarchive" \
   -exportOptionsPlist "$out/ExportOptions.plist" -exportPath "$out/export" \
   -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}
 
+# Mark the release, then repeat the changes (the build output buried them).
+if GIT_DIR="$gitdir" git push -q origin "$sha:refs/tags/ios/$build"; then
+  echo "release: tagged ${sha:0:7} ios/$build"
+else
+  echo "release: couldn't push tag ios/$build for ${sha:0:7}"
+fi
+changes
 echo "release: build $build uploaded; it shows in TestFlight once App Store Connect has processed it"

@@ -8,6 +8,11 @@ no review and no store listing checks, up to 100 testers.
     nix run ./apps/android#play-release -- --notes "Buoys on the watch"
     nix run ./apps/android#play-release -- --dry-run    # upload and check, publish nothing
 
+It lists the app commits since the last release first, and once the release
+is out it tags the run's commit android/1.0.<run> on GitHub, so later
+    jj git fetch && jj log -r 'android/1.0.512..android/1.0.540' apps/android
+shows what changed between two releases.
+
 Needs a Google service account key with "Release to testing tracks" on the
 app (apps/android/README.md, Google Play): ~/.config/dwp/play-service-account.json,
 or the path in DWP_PLAY_KEY. Testers' devices update from Play by themselves.
@@ -30,6 +35,9 @@ PACKAGE = "pro.downwind.app"
 REPO = "dustin/dwp"
 GH = os.environ.get("DWP_GH", "gh")
 KEY = os.environ.get("DWP_PLAY_KEY", os.path.expanduser("~/.config/dwp/play-service-account.json"))
+# What the Android apps are built from: their own folder and the shared feed resources.
+APP_PATHS = ("apps/android", "apps/apple/DwpFeed/Sources/DwpFeed/Resources")
+TAG_PREFIX = "android/1.0."
 # Which Play track each bundle goes on (form-factor tracks are "<form factor>:<track>").
 TRACKS = {"phone": "internal", "wear": "wear:internal"}
 KINDS = tuple(TRACKS)
@@ -40,17 +48,71 @@ def gh(*args):
 
 
 def find_run(run_id):
-    """(id, number) of the given run, else of the newest successful push run on main."""
+    """(id, number, commit) of the given run, else of the newest successful push run on main."""
     if run_id:
         r = json.loads(gh("api", f"repos/{REPO}/actions/runs/{run_id}"))
         if r.get("conclusion") != "success":
             sys.exit(f"Run {run_id} didn't succeed ({r.get('conclusion') or r.get('status')}).")
-        return r["id"], r["run_number"]
+        return r["id"], r["run_number"], r["head_sha"]
     runs = json.loads(gh("run", "list", "-R", REPO, "-w", "Android", "-b", "main", "-e", "push",
-                         "-s", "success", "-L", "1", "--json", "databaseId,number"))
+                         "-s", "success", "-L", "1", "--json", "databaseId,number,headSha"))
     if not runs:
         sys.exit("No successful Android run on main.")
-    return runs[0]["databaseId"], runs[0]["number"]
+    return runs[0]["databaseId"], runs[0]["number"], runs[0]["headSha"]
+
+
+def last_release(before):
+    """(tag, commit) of the newest android/1.0.<run> tag below run `before`, or None."""
+    try:
+        refs = json.loads(gh("api", f"repos/{REPO}/git/matching-refs/tags/{TAG_PREFIX}"))
+    except subprocess.CalledProcessError:
+        return None
+    tags = []
+    for r in refs:
+        n = r["ref"].removeprefix(f"refs/tags/{TAG_PREFIX}")
+        if n.isdigit() and int(n) < before and r["object"]["type"] == "commit":
+            tags.append((int(n), r["ref"].removeprefix("refs/tags/"), r["object"]["sha"]))
+    return max(tags)[1:] if tags else None
+
+
+def show_changes(number, sha):
+    """Print the app commits between the last tagged release and this run's commit."""
+    last = last_release(number)
+    if not last:
+        print(f"No earlier {TAG_PREFIX}<run> tag, so no list of changes this time.")
+        return
+    tag, base = last
+    cmp = json.loads(gh("api", f"repos/{REPO}/compare/{base}...{sha}"))
+    between = {c["sha"] for c in cmp["commits"]}
+    since = cmp["merge_base_commit"]["commit"]["committer"]["date"]
+    app = {}
+    for path in APP_PATHS:
+        page = 1
+        while True:
+            cs = json.loads(gh("api", f"repos/{REPO}/commits?sha={sha}&path={path}&since={since}"
+                                      f"&per_page=100&page={page}"))
+            app.update({c["sha"]: c for c in cs if c["sha"] in between})
+            if len(cs) < 100:
+                break
+            page += 1
+    if not app:
+        print(f"No app changes since {tag}.")
+        return
+    print(f"Changes since {tag} ({len(app)}):")
+    for c in sorted(app.values(), key=lambda c: c["commit"]["committer"]["date"], reverse=True):
+        print(f"  {c['sha'][:7]} {c['commit']['message'].splitlines()[0]}")
+    if cmp["total_commits"] > len(cmp["commits"]):
+        print(f"  (only the newest {len(cmp['commits'])} of {cmp['total_commits']} commits were checked)")
+
+
+def tag_release(number, sha):
+    """Tag the released commit android/1.0.<run> on GitHub."""
+    tag = f"{TAG_PREFIX}{number}"
+    try:
+        gh("api", "-X", "POST", f"repos/{REPO}/git/refs", "-f", f"ref=refs/tags/{tag}", "-f", f"sha={sha}")
+        print(f"  tagged {sha[:7]} {tag}")
+    except subprocess.CalledProcessError as e:
+        print(f"  couldn't tag {sha[:7]} {tag}: {(e.stderr or '').strip()}")
 
 
 def main():
@@ -62,7 +124,8 @@ def main():
 
     if not os.path.exists(KEY):
         sys.exit(f"No Play service account key at {KEY} (see apps/android/README.md, Google Play).")
-    run, number = find_run(a.run)
+    run, number, sha = find_run(a.run)
+    show_changes(number, sha)
     with tempfile.TemporaryDirectory() as tmp:
         try:
             gh("run", "download", str(run), "-R", REPO, "-n", "downwind-pro-play", "-D", tmp)
@@ -107,7 +170,9 @@ def main():
             put("draft")
             edits.commit(packageName=PACKAGE, editId=edit).execute()
             print(f"  Internal testing: {release['name']} saved as a draft; roll it out in Play Console")
+            tag_release(number, sha)
             return
+        tag_release(number, sha)
         print(f"  Internal testing: {release['name']} rolled out (phone {codes['phone']} on internal, watch {codes['wear']} on wear:internal)")
         print("Testers get it from Play within the hour.")
 
