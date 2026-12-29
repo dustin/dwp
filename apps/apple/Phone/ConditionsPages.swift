@@ -235,7 +235,7 @@ struct CamsView: View {
 /// 6 h, today or 3 days, on one time axis; the green band is the station's
 /// good-wind floor and up, the arrows the direction each hour colored by
 /// how good it is (wind-quality.json). With Forecast on (kept), the lead
-/// station's chart runs on into the feed's forecast: a dashed average with a
+/// station's chart (and any other station with its own, Kanaha) runs on into the feed's forecast: a dashed average with a
 /// band of its typical error and a class strip, as the site's forecast card.
 /// Daylight hours only, no gusts.
 struct WindHistoryView: View {
@@ -264,14 +264,15 @@ struct WindHistoryView: View {
             Toggle("Forecast", isOn: $showForecast)
             ForEach(Array(WindHistory.stations(spot).enumerated()), id: \.element.site) { i, st in
                 let rs = (readings[st.site] ?? []).filter { $0.t >= w.from && $0.t <= w.to }
-                let ahead = i == 0 ? fc : []
+                let own = i == 0 ? forecast : store.feeds[spot]?.stationForecasts?[st.site]
+                let ahead = i == 0 ? fc : showForecast ? WindHistory.forecastPoints(own, now: now, to: to) : []
                 Section {
                     if rs.isEmpty && ahead.isEmpty {
                         Text("No readings").foregroundStyle(.secondary)
                     } else {
                         if let last = rs.last, last.wavg != nil { newest(st.site, last, now: now) }
-                        chart(st.site, rs, ahead, from: w.from, to: to, now: now,
-                              note: showForecast && i > 0 && to > now ? "No forecast here" : nil)
+                        chart(st.site, rs, ahead, err: own?.typicalError ?? 0, from: w.from, to: to, now: now,
+                              note: showForecast && own == nil && to > now ? "No forecast here" : nil)
                         arrows(st.site, WindHistory.arrows(rs, ahead, from: w.from, to: to, now: now,
                                                            every: span == .threeDays ? 6 : span == .today ? 2 : 1))
                     }
@@ -334,9 +335,8 @@ struct WindHistoryView: View {
         }
     }
 
-    private func chart(_ site: String, _ rs: [WindReading], _ fc: [WindHistory.ForecastPoint],
+    private func chart(_ site: String, _ rs: [WindReading], _ fc: [WindHistory.ForecastPoint], err: Double,
                        from: Double, to: Double, now: Double, note: String?) -> some View {
-        let err = forecast?.typicalError ?? 0
         let top = max(25, (rs.compactMap(\.wgust).max() ?? 0) + 3, (fc.map(\.avg).max() ?? 0) + err + 2)
         let date = { (t: Double) in Date(timeIntervalSince1970: t) }
         let segs = Array(WindHistory.segments(fc).enumerated())

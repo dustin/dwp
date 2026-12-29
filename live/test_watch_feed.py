@@ -127,3 +127,17 @@ class SwellForecastTest(unittest.TestCase):
         up = sf.heads_up(hours)
         self.assertEqual(up["short"], "Big swell · Tue 12 ft")
         self.assertIn("Peaks ~12 ft Tue", up["text"])
+
+
+class BlendRowsTest(unittest.TestCase):
+    def test_kanaha_borrows_hookipa_models(self):
+        row = lambda m: {"model": m, "issued": 1.0, "ts": 2.0, "wavg": 10.0, "wdir": 60.0}  # noqa: E731
+        fc = {"kanaha": [row("pacioos_wrf_mo")],
+              "hookipa": [row("pacioos_wrf_mo"), row("gem_global"), row("gfs_global"),
+                          row("ukmo_global_deterministic_10km")]}
+        got = watch_feed.blend_rows("kanaha", fc)
+        self.assertEqual(sorted(r["model"] for r in got),
+                         ["gem_global", "gfs_global", "pacioos_wrf_mo", "ukmo_global_deterministic_10km"])
+        self.assertIs(next(r for r in got if r["model"] == "pacioos_wrf_mo"), fc["kanaha"][0])
+        self.assertEqual(len(watch_feed.blend_rows("hookipa", fc)), 4)
+        self.assertIn("kanaha", watch_feed.forecast_sites())

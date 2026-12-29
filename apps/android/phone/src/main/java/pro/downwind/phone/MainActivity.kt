@@ -350,7 +350,7 @@ private fun App(incoming: MutableStateFlow<Screen?>) {
                     }
                     Screen.Versus -> Framed("Versus", back) { VersusScreen { stack.add(Screen.Run(it)) } }
                     is Screen.Cams -> Framed("Cams", back) { CamsScreen(top.spot) }
-                    is Screen.Wind -> Framed("Wind", back) { WindHistoryScreen(top.spot, ui.feeds[top.spot]?.forecast) }
+                    is Screen.Wind -> Framed("Wind", back) { WindHistoryScreen(top.spot, ui.feeds[top.spot]?.forecast, ui.feeds[top.spot]?.stationForecasts.orEmpty()) }
                     Screen.Tides -> Framed("Tides", back) { TidesScreen() }
                     is Screen.Replay -> Framed("Where people ride", back) { DownwindReplayScreen(top.spot) }
                     is Screen.RunMap -> RunMapScreen(top.id, back)

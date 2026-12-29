@@ -348,10 +348,10 @@ private fun NewestReading(site: String, r: WindReading, now: Double, quality: Wi
 
 /**
  * Each station's average (blue) and gust (grey) for 6 h, today or 3 days; the green band is its good-wind floor and up, the arrows the direction each hour colored by how good it is.
- * With Forecast on (kept), the lead station's chart runs on into the forecast: a dashed average with a band of its typical error and a class strip, as the site's forecast card. Daylight hours only, no gusts.
+ * With Forecast on (kept), the lead station's chart runs on into the forecast (and any other station with its own, Kanaha): a dashed average with a band of its typical error and a class strip, as the site's forecast card. Daylight hours only, no gusts.
  */
 @Composable
-fun WindHistoryScreen(spot: Spot, forecast: Forecast?) {
+fun WindHistoryScreen(spot: Spot, forecast: Forecast?, stationForecasts: Map<String, Forecast> = emptyMap()) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("wind", Context.MODE_PRIVATE) }
     var span by rememberSaveable { mutableStateOf(WindHistory.Span.SIX_HOURS) }
@@ -397,7 +397,8 @@ fun WindHistoryScreen(spot: Spot, forecast: Forecast?) {
         }
         WindHistory.stations(spot).forEachIndexed { i, (site, name) ->
             val rs = (readings[site] ?: emptyList()).filter { it.t >= w.from && it.t <= w.to }
-            val ahead = if (i == 0) fc else emptyList()
+            val own = if (i == 0) forecast else stationForecasts[site]
+            val ahead = if (i == 0) fc else if (showForecast) WindHistory.forecastPoints(own, now, to) else emptyList()
             item {
                 Column(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row {
@@ -407,8 +408,8 @@ fun WindHistoryScreen(spot: Spot, forecast: Forecast?) {
                     if (rs.isEmpty() && ahead.isEmpty()) Text("No readings", color = Secondary)
                     else {
                         rs.lastOrNull()?.takeIf { it.wavg != null }?.let { NewestReading(site, it, now, quality) }
-                        WindChart(rs, ahead, forecast?.typicalError ?: 0.0, w.from, to, now, quality?.stations?.get(site)?.floor,
-                            if (showForecast && i > 0 && to > now) "No forecast here" else null)
+                        WindChart(rs, ahead, own?.typicalError ?: 0.0, w.from, to, now, quality?.stations?.get(site)?.floor,
+                            if (showForecast && own == null && to > now) "No forecast here" else null)
                         TimeLabels(w.from, to)
                         val every = when (span) { WindHistory.Span.THREE_DAYS -> 6; WindHistory.Span.TODAY -> 2; else -> 1 }
                         Row(Modifier.fillMaxWidth()) {

@@ -60,6 +60,8 @@ public struct SpotFeed: Codable, Sendable {
     public var alerts: [SurfAlert]?
     /// Maliko: the wave model's swell forecast off Pauwela (none in older feeds).
     public var swell: SwellForecast?
+    /// Maliko: the other stations' own forecasts by site (Kanaha; none in older feeds).
+    public var stationForecasts: [String: Forecast]?
 
     /// The station that leads the page (Kīhei; Hoʻokipa), when it's reporting.
     public var lead: Station? { stations.first }

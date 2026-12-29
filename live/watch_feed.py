@@ -48,8 +48,23 @@ SPOTS = {
     "maliko": {"label": "Maliko", "stations": ["hookipa", "kanaha"], "forecast": "hookipa",
                "rating": "ns", "at": (20.933, -156.357),
                "tide": ("kahului", "Kaʻa", None), "buoys": [("pauwela", "Pauwela"), ("waimea", "Waimea")],
-               "swell": True},
+               "swell": True, "stationForecasts": ["kanaha"]},
 }
+
+
+def forecast_sites():
+    """The wind_forecast sites the feed reads: each spot's forecast, its other
+    stations' forecasts and the sites their blends borrow models from."""
+    sites = {s["forecast"] for s in SPOTS.values()} | \
+        {site for s in SPOTS.values() for site in s.get("stationForecasts", [])}
+    return sites | {f for site in sites for f in BLEND[site].get("modelsFrom", {}).values()}
+
+
+def blend_rows(site, forecasts):
+    """forecast.js blendRows: the rows a site's blend reads, each model from the
+    site whose cell it uses (modelsFrom, else the site itself)."""
+    frm = BLEND[site].get("modelsFrom", {})
+    return [r for s, rows in forecasts.items() for r in rows or [] if frm.get(r["model"], site) == s]
 
 
 # Every live buoy (web/lib/components/buoy-map.js LIVE_BUOYS), the North
@@ -637,9 +652,14 @@ def build(recent, extra, rating, forecasts, now, buoys=None, tides=None, motion=
         lead = recent.get(s["stations"][0]) or []
         obj = {"spot": spot, "label": s["label"], "updated": hst(now), "stations": stations,
                "rating": _rating(rating, s["rating"]), "forecast": None}
-        rows = forecasts.get(s["forecast"])
+        rows = blend_rows(s["forecast"], forecasts)
         if rows:
             obj["forecast"] = forecast(s["forecast"], rows, lead, now, s["at"])
+        # The other stations' own forecasts (Kanaha), for the phones' wind page.
+        if s.get("stationForecasts"):
+            obj["stationForecasts"] = {
+                site: forecast(site, rows, recent.get(site) or [], now, s["at"])
+                for site in s["stationForecasts"] if (rows := blend_rows(site, forecasts))}
         station, tide_spot, enough = s["tide"]
         obj["tide"] = tide(station, tide_spot, enough, tides[station], now) if tides.get(station) else None
         obj["buoys"] = [buoy(site, label, *buoys.get(site, ([], [], []))[:2], now) for site, label in s["buoys"]]

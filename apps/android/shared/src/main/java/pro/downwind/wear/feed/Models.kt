@@ -54,6 +54,8 @@ data class SpotFeed(
     val alerts: List<SurfAlert>? = null,
     /** Maliko: the wave model's swell forecast off Pauwela (none in older feeds). */
     val swell: SwellForecast? = null,
+    /** Maliko: the other stations' own forecasts by site (Kanaha; none in older feeds). */
+    val stationForecasts: Map<String, Forecast>? = null,
 ) {
     /** The station that leads the page (Kīhei; Hoʻokipa), when it's reporting. */
     val lead: Station? get() = stations.firstOrNull()

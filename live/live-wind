@@ -175,7 +175,7 @@ class Forecasts(Every):
     needs no bucket creds: aws1's cover live/ only)."""
 
     def keys(self):
-        return {s["forecast"] for s in watch_feed.SPOTS.values()}
+        return watch_feed.forecast_sites()
 
     def read(self, site, now):
         rows = []
