@@ -827,7 +827,7 @@ public struct LiveMessage: Codable, Sendable, Equatable, Identifiable {
 /// app and keep the rider red on the maps until their next message.
 ///
 /// Since unified messages (Dustin 2026-12-29) each has an emoji and a color,
-/// as an escort's messages do, and can ask to be acknowledged; they go to
+/// as an escort's messages do, and go to
 /// the rider's crews. One saved before then has none and shows neutral (💬,
 /// gray) until the rider picks; Need help is always 🆘 in red.
 public struct QuickMessage: Codable, Sendable, Equatable, Identifiable, Hashable {
@@ -852,8 +852,10 @@ public struct QuickMessage: Codable, Sendable, Equatable, Identifiable, Hashable
     public var symbol: String { urgent ? "🆘" : (emoji ?? "💬") }
     /// Its color: Need help's red, else what the rider picked, else the neutral gray.
     public var tint: HintColor { urgent ? .red : (color ?? .gray) }
-    /// It asks crew-mates to acknowledge it (Need help always does).
-    public var needsAck: Bool { urgent || ack == true }
+    /// It asks crew-mates to acknowledge it: only Need help does (Dustin
+    /// 2026-12-29: other riders needn't, and an escort sees it anyway). `ack`
+    /// from an earlier build is passed over.
+    public var needsAck: Bool { urgent }
 
     /// What goes in a batch, sent at t.
     public func live(t: Double) -> LiveMessage {
@@ -868,7 +870,7 @@ public struct QuickMessage: Codable, Sendable, Equatable, Identifiable, Hashable
         .init(id: "a-while", text: "Going to be a while", emoji: "⏳", color: .blue),
         .init(id: "ok", text: "I'm OK", emoji: "👍", color: .green),
         .init(id: "heading-in", text: "Heading in", emoji: "⬇️", color: .teal),
-        .init(id: "pick-me-up", text: "Pick me up", emoji: "🚙", color: .yellow, ack: true),
+        .init(id: "pick-me-up", text: "Pick me up", emoji: "🚙", color: .yellow),
         .init(id: "help", text: "Need help", urgent: true),
     ]
 

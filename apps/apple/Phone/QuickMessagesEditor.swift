@@ -41,7 +41,7 @@ struct QuickMessagesEditor: View {
             Section {
                 ForEach(plain) { m in
                     Button { editing = m } label: {
-                        MessageChip(emoji: m.symbol, text: m.text, tint: m.tint, note: m.needsAck ? "NEEDS OK" : nil)
+                        MessageChip(emoji: m.symbol, text: m.text, tint: m.tint)
                     }
                     .buttonStyle(.plain)
                     .listRowInsets(EdgeInsets(top: 4, leading: 12, bottom: 4, trailing: 12))

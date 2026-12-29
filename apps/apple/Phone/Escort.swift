@@ -705,9 +705,10 @@ struct ComposerView: View {
                 Text("Up to \(EscortMessage.maxText) characters, so it fits the watch in big type.")
             }
             MessageLookSections(emoji: $emoji, color: $color)
-            Section {
-                Toggle("Needs acknowledgement", isOn: $ack)
-                if rider == nil {
+            // a rider's messages never ask for an acknowledgement (Dustin 2026-12-29): only Need help does
+            if rider == nil {
+                Section("Options") {
+                    Toggle("Needs acknowledgement", isOn: $ack)
                     Picker("Place on the map", selection: $place) {
                         Text("None").tag(EscortHint.Aim?.none)
                         Text("Go here").tag(EscortHint.Aim?.some(.go))
@@ -715,10 +716,6 @@ struct ComposerView: View {
                     }
                     if !editing { Toggle("Save for next time", isOn: $keep) }
                 }
-            } header: {
-                Text("Options")
-            } footer: {
-                if rider != nil { Text("Crew-mates out on a run tap it away, and you see who did.") }
             }
             Section {
                 if let rider {
@@ -727,7 +724,7 @@ struct ComposerView: View {
                         m.text = QuickMessage.clean(text)
                         m.emoji = emoji
                         m.color = color
-                        m.ack = ack ? true : nil
+                        m.ack = nil
                         rider.save(m)
                         dismiss()
                     }
@@ -756,7 +753,6 @@ struct ComposerView: View {
                 text = q.text
                 emoji = q.symbol
                 color = q.tint
-                ack = q.ack == true
             }
             guard let s = start else { return }
             text = s.text

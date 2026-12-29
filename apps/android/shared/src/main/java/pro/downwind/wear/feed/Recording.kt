@@ -797,8 +797,8 @@ data class QuickMessage(
     val symbol: String get() = if (urgent) "🆘" else emoji ?: "💬"
     /** Its color: Need help's red, else what the rider picked, else the neutral gray. */
     val tint: HintColor get() = if (urgent) HintColor.RED else color?.let { HintColor.of(it) } ?: HintColor.GRAY
-    /** It asks crew-mates to acknowledge it (Need help always does). */
-    val needsAck: Boolean get() = urgent || ack == true
+    /** It asks crew-mates to acknowledge it: only Need help does (Dustin 2026-12-29); `ack` from an earlier build is passed over. */
+    val needsAck: Boolean get() = urgent
 
     /** What goes in a batch, sent at t. */
     fun live(t: Double, id: String = UUID.randomUUID().toString()): LiveMessage =
@@ -813,7 +813,7 @@ data class QuickMessage(
             QuickMessage("a-while", "Going to be a while", emoji = "⏳", color = "blue"),
             QuickMessage("ok", "I'm OK", emoji = "👍", color = "green"),
             QuickMessage("heading-in", "Heading in", emoji = "⬇️", color = "teal"),
-            QuickMessage("pick-me-up", "Pick me up", emoji = "🚙", color = "yellow", ack = true),
+            QuickMessage("pick-me-up", "Pick me up", emoji = "🚙", color = "yellow"),
             QuickMessage("help", "Need help", urgent = true),
         )
 
