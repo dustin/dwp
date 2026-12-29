@@ -80,6 +80,7 @@ struct CompareView: View {
     let together: Bool
     @State private var tracks: [String: [TrackPoint]] = [:]
     @State private var f = 1.0
+    @State private var statsShown = true
 
     var body: some View { screenBody.screenName("compare") }
 
@@ -87,34 +88,49 @@ struct CompareView: View {
         let clock = RunsOnOneClock(runs.map { tracks[$0.rider + "/" + $0.id] ?? [] }, together: together)
         let c = clock.clock(f)
         let summaries = runs.compactMap { others.run($0.rider, $0.id) }
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                Map(interactionModes: [.zoom, .pan]) {
-                    ForEach(Array(clock.tracks.enumerated()), id: \.offset) { i, t in
-                        MapPolyline(coordinates: t.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
-                            .stroke(compareColors[i % compareColors.count].opacity(0.85), lineWidth: 3)
-                    }
-                    ForEach(runs.indices, id: \.self) { i in
-                        if let p = clock.at(i, c) {
-                            Annotation("", coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)) {
-                                Circle().fill(compareColors[i % compareColors.count]).frame(width: 14, height: 14)
-                                    .overlay(Circle().stroke(.white, lineWidth: 2))
-                            }
+        VStack(alignment: .leading, spacing: 12) {
+            Map(interactionModes: [.zoom, .pan]) {
+                ForEach(Array(clock.tracks.enumerated()), id: \.offset) { i, t in
+                    MapPolyline(coordinates: t.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) })
+                        .stroke(compareColors[i % compareColors.count].opacity(0.85), lineWidth: 3)
+                }
+                ForEach(runs.indices, id: \.self) { i in
+                    if let p = clock.at(i, c) {
+                        Annotation("", coordinate: CLLocationCoordinate2D(latitude: p.lat, longitude: p.lon)) {
+                            Circle().fill(compareColors[i % compareColors.count]).frame(width: 14, height: 14)
+                                .overlay(Circle().stroke(.white, lineWidth: 2))
                         }
                     }
                 }
-                .frame(height: 300)
-                .overlay { if clock.tracks.allSatisfy(\.isEmpty) { ProgressView() } }
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(readout(clock, c)).font(.subheadline.monospacedDigit().bold())
-                    Slider(value: $f, in: 0...1)
-                    legend
-                    glance(summaries)
-                    equipment(summaries)
-                }
-                .padding(.horizontal)
             }
-            .padding(.bottom)
+            // Hiding the stats hands the map the rest of the screen (dwp #223).
+            .frame(height: statsShown ? 300 : nil)
+            .overlay { if clock.tracks.allSatisfy(\.isEmpty) { ProgressView() } }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(readout(clock, c)).font(.subheadline.monospacedDigit().bold())
+                Slider(value: $f, in: 0...1)
+                HStack {
+                    legend
+                    Button {
+                        withAnimation { statsShown.toggle() }
+                    } label: {
+                        Label(statsShown ? "Hide stats" : "Show stats", systemImage: statsShown ? "chevron.down" : "chevron.up")
+                            .font(.caption)
+                    }
+                    .fixedSize()
+                }
+            }
+            .padding(.horizontal)
+            if statsShown {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        glance(summaries)
+                        equipment(summaries)
+                    }
+                    .padding(.horizontal)
+                    .padding(.bottom)
+                }
+            }
         }
         .navigationTitle(together ? "Rode together" : "Compare")
         .navigationBarTitleDisplayMode(.inline)

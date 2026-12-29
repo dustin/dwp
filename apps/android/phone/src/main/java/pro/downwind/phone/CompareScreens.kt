@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
@@ -179,46 +180,46 @@ fun CompareScreen(runs: List<String>, together: Boolean) {
     // Read so the names and rows follow the lists as they load.
     val summaries = remember(others, mine, ridersList) { pairs.mapNotNull { (r, id) -> OtherRiders.run(r, id) } }
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
-            Box(Modifier.fillMaxWidth().height(300.dp)) {
-                SatelliteMap(Modifier.fillMaxSize()) { m, style ->
-                    style.addSource(GeoJsonSource("tracks", collectionOf(emptyList())))
-                    style.addSource(GeoJsonSource("dots", collectionOf(emptyList())))
-                    style.addLayer(LineLayer("tracks-line", "tracks").withProperties(
-                        PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3f), PropertyFactory.lineOpacity(0.85f),
-                        PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
-                    style.addLayer(CircleLayer("dots-dot", "dots").withProperties(
-                        PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(7f),
-                        PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2f)))
-                    map = m
-                }
-            }
-            LaunchedEffect(map, clock.tracks) {
-                val m = map ?: return@LaunchedEffect
-                val style = m.style ?: return@LaunchedEffect
-                (style.getSource("tracks") as? GeoJsonSource)?.setGeoJson(collectionOf(clock.tracks.mapIndexedNotNull { i, t ->
-                    if (t.size < 2) null else featureOf(lineOf(if (t.size > 1500) List(1500) { t[it * t.size / 1500] } else t), COLORS[i % COLORS.size])
-                }))
-                val all = clock.tracks.flatten()
-                if (all.size > 1) {
-                    val b = LatLngBounds.Builder()
-                    all.forEach { b.include(LatLng(it.lat, it.lon)) }
-                    runCatching { m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), (32 * context.resources.displayMetrics.density).toInt())) }
-                }
-            }
-            LaunchedEffect(map, c, clock.tracks) {
-                val style = map?.style ?: return@LaunchedEffect
-                (style.getSource("dots") as? GeoJsonSource)?.setGeoJson(collectionOf(clock.tracks.indices.mapNotNull { i ->
-                    clock.at(i, c)?.let { featureOf(pointOf(it.lat, it.lon), COLORS[i % COLORS.size]) }
-                }))
+    var statsShown by rememberSaveable { mutableStateOf(true) }
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Hiding the stats hands the map the rest of the screen (dwp #223).
+        Box(Modifier.fillMaxWidth().then(if (statsShown) Modifier.height(300.dp) else Modifier.weight(1f))) {
+            SatelliteMap(Modifier.fillMaxSize()) { m, style ->
+                style.addSource(GeoJsonSource("tracks", collectionOf(emptyList())))
+                style.addSource(GeoJsonSource("dots", collectionOf(emptyList())))
+                style.addLayer(LineLayer("tracks-line", "tracks").withProperties(
+                    PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineWidth(3f), PropertyFactory.lineOpacity(0.85f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
+                style.addLayer(CircleLayer("dots-dot", "dots").withProperties(
+                    PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(7f),
+                    PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2f)))
+                map = m
             }
         }
-        item {
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(readout(clock, c, pairs, together), fontWeight = FontWeight.SemiBold)
-                Slider(f, { f = it })
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        LaunchedEffect(map, clock.tracks) {
+            val m = map ?: return@LaunchedEffect
+            val style = m.style ?: return@LaunchedEffect
+            (style.getSource("tracks") as? GeoJsonSource)?.setGeoJson(collectionOf(clock.tracks.mapIndexedNotNull { i, t ->
+                if (t.size < 2) null else featureOf(lineOf(if (t.size > 1500) List(1500) { t[it * t.size / 1500] } else t), COLORS[i % COLORS.size])
+            }))
+            val all = clock.tracks.flatten()
+            if (all.size > 1) {
+                val b = LatLngBounds.Builder()
+                all.forEach { b.include(LatLng(it.lat, it.lon)) }
+                runCatching { m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), (32 * context.resources.displayMetrics.density).toInt())) }
+            }
+        }
+        LaunchedEffect(map, c, clock.tracks) {
+            val style = map?.style ?: return@LaunchedEffect
+            (style.getSource("dots") as? GeoJsonSource)?.setGeoJson(collectionOf(clock.tracks.indices.mapNotNull { i ->
+                clock.at(i, c)?.let { featureOf(pointOf(it.lat, it.lon), COLORS[i % COLORS.size]) }
+            }))
+        }
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(readout(clock, c, pairs, together), fontWeight = FontWeight.SemiBold)
+            Slider(f, { f = it })
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     pairs.forEachIndexed { i, _ ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(8.dp).background(colorOf(i), CircleShape))
@@ -226,6 +227,19 @@ fun CompareScreen(runs: List<String>, together: Boolean) {
                         }
                     }
                 }
+                Text(
+                    if (statsShown) "Hide stats ▾" else "Show stats ▴",
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 12.sp,
+                    modifier = Modifier.clickable { statsShown = !statsShown }.padding(start = 12.dp, top = 6.dp, bottom = 6.dp),
+                )
+            }
+        }
+        if (statsShown) {
+            Column(
+                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 if (summaries.size == pairs.size) {
                     SideBySide(summaries)
                     Equipment(summaries, pairs, together)
