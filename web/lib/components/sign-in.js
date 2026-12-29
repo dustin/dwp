@@ -81,8 +81,14 @@ export const linkCode = device => `${device.slice(0, 4)}-${device.slice(4, 8)}`.
 // --- Calls -------------------------------------------------------------
 
 // A refusal from the API (a 4xx with its {error}), as opposed to not
-// reaching it at all.
-export class Refused extends Error {}
+// reaching it at all. status is what it answered with, for the ones a
+// refusal's words don't say (a 413 for a body that's too big).
+export class Refused extends Error {
+  constructor(why, status) {
+    super(why);
+    this.status = status;
+  }
+}
 
 // POST a signed body to an /app route: the reply, or Refused, or another
 // error when the API can't be reached in time.
@@ -98,7 +104,7 @@ export async function call(route, fields = {}) {
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const reply = await r.json().catch(() => ({}));
-  if (r.status >= 400 && r.status < 500 && r.status !== 429) throw new Refused(reply.error || `refused (${r.status})`);
+  if (r.status >= 400 && r.status < 500 && r.status !== 429) throw new Refused(reply.error || `refused (${r.status})`, r.status);
   if (!r.ok) throw new Error(reply.error || `the API answered ${r.status}`);
   if (reply.state?.account !== undefined) remember(reply.state.account);
   if (Array.isArray(reply.state?.edits)) localStorage.setItem(SENT, JSON.stringify(reply.state.edits));
@@ -176,42 +182,83 @@ function readList(name) {
 const outbox = () => readList(OUTBOX);
 const dropFromOutbox = ids => localStorage.setItem(OUTBOX, JSON.stringify(outbox().filter(i => !ids.has(i.id))));
 
-// Send what's waiting, oldest first. Edits (dwp #175) go to /app/edits up to
-// 50 at a time; dwp-api acks each once, however often it's sent. A refusal
-// drops a change (and says why through its onRefused); no answer keeps it
-// for next time. Items from before edits ({route, fields}) still go one by
-// one to their own routes. Changes queued while a flush runs go out in the
-// same flush.
+// What a refusal of a batch of edits drops: the one it names ("edits[i]:
+// why"), and only that one. A refusal that names none — this device isn't
+// linked to a rider yet, a bad signature, a body that isn't one — is about
+// none of them, so nothing is dropped and they're sent again later, as the
+// apps keep theirs (Edits.swift, Edits.kt).
+export function refusalsIn(message, edits) {
+  const [, i, why] = message.match(/^edits\[(\d+)\]: (.*)$/) ?? [];
+  if (i === undefined) return [];
+  const one = edits[+i];
+  return one ? [{ id: one.id, error: why ?? message }] : [];
+}
+
+// Send what's waiting, oldest first. Edits (dwp #175) go to /app/edits;
+// dwp-api acks each once, however often it's sent. A refusal drops a change
+// and says why; no answer keeps it for next time. Items from before edits
+// ({route, fields}) still go one by one to their own routes. Changes queued
+// while a flush runs go out in the same flush.
+const BATCH = 50; // what dwp-api takes at once (API.Edits maxBatch)
 let flushing = null;
 const refusedBy = new Map(); // item id -> onRefused, for this page's sends
-export function flush(onRefused = () => {}) {
+// Who a refusal is told to: the callback this page queued the edit with, and
+// the page's own — what watch or flush was last given — for an edit left
+// over from an earlier page, sent by a flush nobody asked for. Read when a
+// refusal comes, so one set while a flush runs is used by it.
+let defaultRefused = () => {};
+const tellRefused = (item, why) => (refusedBy.get(item.id) ?? defaultRefused)(item, why);
+
+export function flush(onRefused) {
+  if (onRefused) defaultRefused = onRefused;
   flushing ??= (async () => {
-    const tried = new Set();
+    // How many go at once. A from or a to is at most 2 KB (API.Edits
+    // maxValue) and the body at most 64 KB, so a batch of pin edits with
+    // descriptions can be too much: a 413 halves what was just sent, as
+    // LiveSender halves its own (dwp #228), down to one that is too big on
+    // its own and can never go — that one is refused, and the rest go on.
+    let at = BATCH;
     for (;;) {
-      const edits = outbox().filter(i => i.edit && !tried.has(i.id)).slice(0, 50);
+      const edits = outbox().filter(i => i.edit).slice(0, at);
       if (!edits.length) break;
-      edits.forEach(i => tried.add(i.id));
       let reply;
       try {
         reply = await call('/app/edits', { edits: edits.map(i => i.edit) });
       } catch (e) {
         if (!(e instanceof Refused)) return;
-        // "edits[i]: why" is about that one; anything else, all of them
-        const [, i, why] = e.message.match(/^edits\[(\d+)\]: (.*)$/) ?? [];
-        const bad = i === undefined ? edits : [edits[+i]].filter(Boolean);
-        reply = { acked: [], refused: bad.map(b => ({ id: b.id, error: why ?? e.message })) };
+        if (e.status === 413) {
+          if (edits.length > 1) {
+            at = Math.max(1, edits.length >> 1);
+            continue; // not dropped: half of them, at once
+          }
+          tellRefused(edits[0], 'this change is too big to send');
+          refusedBy.delete(edits[0].id);
+          forgetPending(edits[0].id);
+          dropFromOutbox(new Set([edits[0].id]));
+          // That edit was too big, not the batch: take a whole one again.
+          at = BATCH;
+          continue;
+        }
+        // A refusal that names none of them keeps them all and stops the
+        // flush here: the batch goes again on the next send, not in this one.
+        const bad = refusalsIn(e.message, edits);
+        if (!bad.length) return;
+        reply = { acked: [], refused: bad };
       }
       const gone = new Set([...(reply.acked ?? []), ...(reply.refused ?? []).map(r => r.id)]);
       for (const r of reply.refused ?? []) {
         const item = edits.find(i => i.id === r.id);
-        if (item) (refusedBy.get(item.id) ?? onRefused)(item, r.error);
+        if (item) tellRefused(item, r.error);
         refusedBy.delete(r.id);
         forgetPending(r.id);
       }
       for (const id of reply.acked ?? []) refusedBy.delete(id);
+      // Only what moved leaves the outbox, so the rest of the batch goes
+      // again at once rather than waiting for the next send.
       dropFromOutbox(gone);
       if (!gone.size) return; // nothing moved: try again later
     }
+    const tried = new Set();
     let item;
     while ((item = outbox().find(i => i.route && !tried.has(i.id)))) {
       tried.add(item.id);
@@ -219,7 +266,7 @@ export function flush(onRefused = () => {}) {
         await call(item.route, item.fields);
       } catch (e) {
         if (!(e instanceof Refused)) break;
-        (refusedBy.get(item.id) ?? onRefused)(item, e.message);
+        tellRefused(item, e.message);
       }
       refusedBy.delete(item.id);
       dropFromOutbox(new Set([item.id]));
@@ -240,8 +287,48 @@ export function sendEdits(edits, onRefused) {
   });
   localStorage.setItem(OUTBOX, JSON.stringify([...outbox(), ...items]));
   if (onRefused) for (const i of items) refusedBy.set(i.id, onRefused);
+  startTicking();
   flush();
   return items.map(i => i.id);
+}
+
+// --- Sending what waits (dwp #228) --------------------------------------
+// A change made offline waits in the outbox until something sends it again.
+// Only a page load used to: the browser coming back online, its tab being
+// looked at, and a tick while anything waits do it too now, as the apps do
+// (Edits.swift, Edits.kt). None of it waits on the network.
+
+const FLUSH_MS = 60 * 1000;
+let ticking = null;
+let watching = false;
+
+// Nothing waits: don't keep a timer for it.
+function tick() {
+  if (outbox().length) flush();
+  else stopTicking();
+}
+
+function startTicking() {
+  ticking ??= setInterval(tick, FLUSH_MS);
+}
+
+function stopTicking() {
+  clearInterval(ticking);
+  ticking = null;
+}
+
+// Send what waits when the browser comes back or its tab is looked at again,
+// and every minute while the outbox has edits. onRefused is who a refusal is
+// told to when nothing on this page asked for the send. Call once on a page
+// that edits; the sends it starts are the same however often it's called.
+export function watch(onRefused) {
+  if (onRefused) defaultRefused = onRefused;
+  if (watching) return;
+  watching = true;
+  const back = () => { if (navigator.onLine && !document.hidden) flush(); };
+  addEventListener('online', back);
+  document.addEventListener('visibilitychange', back);
+  if (outbox().length) startTicking();
 }
 
 // --- What became of the rider's edits ----------------------------------

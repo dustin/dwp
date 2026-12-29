@@ -94,6 +94,11 @@ jobs:
       - name: Test achievements per activity
         run: node tests/achievements-test.mjs
 
+      # sign-in.js's outbox (dwp #228): a body too big for the API is sent in
+      # half, a refusal of a batch drops the one it names and keeps the rest.
+      - name: Test the edits outbox
+        run: node tests/sign-in-test.mjs
+
       # Cache the Playwright browser download, keyed on the installed
       # Playwright version so a version bump fetches matching browsers.
       - name: Get Playwright version

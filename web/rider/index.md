@@ -982,12 +982,14 @@ lazy(() => responsiveRunsTable(Inputs, htl, beachColor, shownRuns.sort((a, b) =>
 
 ```js
 // Runs this browser deleted in the last 30 days, for the signed-in rider:
-// Restore imports the run's upload again (sign-in.js restoreRun).
-import {deviceKey, lastAccount, canEdit, recentlyDeleted, restoreRun} from "./components/sign-in.js";
+// Restore imports the run's upload again (sign-in.js restoreRun), queued in
+// an outbox that's sent now and again while the browser is back.
+import {deviceKey, lastAccount, canEdit, recentlyDeleted, restoreRun, flush, watch} from "./components/sign-in.js";
 import {rider as deletedRider} from "./components/data.js";
 const deletedBox = display(html`<div></div>`);
 {
-  const mine = (await deviceKey()) && canEdit(lastAccount(), deletedRider);
+  const key = await deviceKey();
+  const mine = key && canEdit(lastAccount(), deletedRider);
   const note = {};
   const draw = () => {
     const rows = mine ? recentlyDeleted() : [];
@@ -1007,5 +1009,9 @@ const deletedBox = display(html`<div></div>`);
     </div>` : "");
   };
   draw();
+  if (key) {
+    flush();
+    watch();
+  }
 }
 ```

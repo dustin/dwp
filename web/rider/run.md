@@ -88,7 +88,7 @@ const editBox = display(html`<div></div>`);
 ```
 
 ```js
-import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, editPins, editHistory, sendAgain, flush, deleteRun, restoreRun, recentlyDeleted} from "./components/sign-in.js";
+import {deviceKey, lastAccount, refresh, canEdit, pendingGear, setRunGear, pendingEdits, editRun, editPins, editHistory, sendAgain, flush, watch, deleteRun, restoreRun, recentlyDeleted} from "./components/sign-in.js";
 import {trimPanel, topSpeedPanel, splitPanel, pinsPanel} from "./components/run-edit.js";
 import {downloadGpx} from "./components/gpx.js";
 {
@@ -322,7 +322,8 @@ import {downloadGpx} from "./components/gpx.js";
   if (key) {
     riderFile("gear.csv").csv({typed: true}).catch(() => []).then(g => { gear = g; if (open === "gear") draw(); });
     refresh().then(a => { account = a; draw(); });
-    flush(refused);
+    watch(refused);
+    flush();
   }
 }
 ```
