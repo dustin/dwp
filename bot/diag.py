@@ -30,10 +30,12 @@ def hst(t):
 def workout(h):
     """One Health workout: when, which app, what kind, its events and heart rate gaps."""
     line = f"{h['a']}–{h['b']} {h['source'] or '?'}" + (f" ({h['activity']})" if h.get("activity") else "")
-    try:
-        d = json.loads(h["diag"]) if h.get("diag") else {}
-    except ValueError:
-        d = {}
+    d = h.get("diag") or {}
+    if isinstance(d, str):  # JSON text (from a database made before diag was JSON)
+        try:
+            d = json.loads(d)
+        except ValueError:
+            d = {}
     extra = [f"{hst(e['t'])} {e['type']}" for e in d.get("events", [])]
     extra += [f"no heart rate {hst(a)}–{hst(b)}" for a, b in d.get("hr_gaps", [])]
     return line + (": " + "; ".join(extra) if extra else "")

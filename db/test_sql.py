@@ -274,7 +274,7 @@ class RunCheckDiffsTest(DbTest):
                  f"insert into app_uploads values ('u1', 'dustin', '{B}', now());"
                  "insert into app_run_checks values (1, 'u1', 'dustin', 'd', 1, 'iphone/1', '"
                  '{"ts": 1000.5, "distance_km": 17.8800000001, "max_speed_kmh": 28.0, "start_pos": "' + A.upper()
-                 + '", "course_start": 1100.0, "course_sec": null, "paddle_up_count": 3}' + "', 0);")
+                 + '", "course_start": 1100.0, "course_sec": null, "paddle_up_count": 3}' + "', to_timestamp(0));")
         got = self.sql("select stat, phone, server, edited from run_check_diffs order by stat;")
         self.assertEqual(got, [{"stat": "max_speed_kmh", "phone": "28.0", "server": "27.3", "edited": False},
                                {"stat": "paddle_up_count", "phone": "3", "server": None, "edited": False}])

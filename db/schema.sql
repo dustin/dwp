@@ -55,7 +55,7 @@ CREATE TABLE routes(
   start_lat DOUBLE, start_lon DOUBLE, start_r DOUBLE, -- the start area (meters)
   finish_lat DOUBLE, finish_lon DOUBLE, finish_r DOUBLE, -- the finish (meters)
   finish_name VARCHAR, -- e.g. 'Kaunakakai'; null: the name
-  activities VARCHAR, -- the track set's activities that count, comma-separated; null: all
+  activities VARCHAR[], -- the track set's activities that count; null: all
   warn_m DOUBLE, -- warn this near an edge; null: 100
   pickup_m DOUBLE, -- a run this near the start area picks it up; null: 2000
   updated_at TIMESTAMPTZ
@@ -86,7 +86,7 @@ CREATE TABLE route_edges(
   route VARCHAR,
   side VARCHAR, -- 'left', 'right' or 'center'
   source VARCHAR, -- 'suggested' or 'drawn'
-  coords VARCHAR,
+  coords JSON,
   made_at TIMESTAMPTZ
 );
 
@@ -647,7 +647,7 @@ CREATE TABLE run_events(
   day DATE,
   spot VARCHAR,
   hour INTEGER,
-  start_at VARCHAR,  -- going: HH:MM ("at" is reserved)
+  start_at TIME,  -- going: when the rider means to start ("at" is reserved)
   score INTEGER    -- rate: 0-10
 );
 
@@ -660,12 +660,12 @@ CREATE TABLE app_edits(
   rider VARCHAR,
   run VARCHAR,                 -- the run's id (dwid); empty unless subject is run
   field VARCHAR,               -- activity, downwind, gear:<kind>, trim, glitch:<tsi>, split, join (a run's); gear-item:<kind> (gear); name (rider)
-  from_value VARCHAR,          -- JSON: what it was when asked; empty when the device couldn't know
-  to_value VARCHAR,            -- JSON: what it's to be
+  from_value JSON,             -- what it was when asked; null when the device couldn't know
+  to_value JSON,               -- what it's to be
   made TIMESTAMP WITH TIME ZONE,      -- when the rider asked (the device's clock)
   received TIMESTAMP WITH TIME ZONE,  -- when dwp-api took it
   state VARCHAR,               -- queued, applied, same, conflict, refused, failed
-  current_value VARCHAR,       -- JSON: for a conflict, what the field was instead
+  current_value JSON,          -- for a conflict, what the field was instead
   why VARCHAR,                 -- for refused or failed
   done TIMESTAMP WITH TIME ZONE,      -- when the bot settled it
   changed TIMESTAMP WITH TIME ZONE,   -- the latest of received and done; the sync reads from its max
@@ -767,9 +767,9 @@ CREATE TABLE run_health(
   active_kcal DOUBLE,
   water_temp_c DOUBLE,
   effort DOUBLE,            -- effort score, 1-10
-  zones VARCHAR,            -- JSON [{lower, upper, seconds}]: the heart rate zones it was recorded with
+  zones JSON,               -- [{lower, upper, seconds}]: the heart rate zones it was recorded with
   activity VARCHAR,         -- paddle, surf, water, sail (null: one of those, sent before 2026-12-14), or any other kind during a run
-  diag VARCHAR,             -- JSON {events: [{t, type}], hr_gaps: [[from, to]]}: pauses etc. and over a minute without heart rate (epoch seconds)
+  diag JSON,                -- {events: [{t, type}], hr_gaps: [[from, to]]}: pauses etc. and over a minute without heart rate (epoch seconds)
   received TIMESTAMP WITH TIME ZONE,
   seq BIGINT,               -- dwp-api's change counter; the sync reads after max(seq)
   PRIMARY KEY (rider, workout)
@@ -805,10 +805,11 @@ commit;
 
 -- The rest of dwp-api's log on aws1 (dwp #179), copied by run-events-sync
 -- from GET /backend/table/<name> (api/src/Store/Dump.hs). Columns mirror
--- dwp-api's own; times in DOUBLE columns are epoch seconds (the server's
--- clock unless the column says the device's), kept exact so the sync can
--- page by them. Left out on purpose: push tokens, replays of runs already
--- stored, queues, and the GPX itself (kept in the originals archive).
+-- dwp-api's own; times are the server's clock unless the column says the
+-- device's. dwp-api keeps them as epoch seconds (REAL); the sync pages by
+-- them a microsecond early, since a TIMESTAMPTZ holds microseconds. Left
+-- out on purpose: push tokens, replays of runs already stored, queues, and
+-- the GPX itself (kept in the originals archive).
 
 -- Live runs as the apps sent them (dwp #181): every session, escorts
 -- included, with its points and quick messages.
@@ -817,43 +818,44 @@ CREATE TABLE live_sessions(
   device VARCHAR,
   rider VARCHAR,
   spot VARCHAR,
-  started DOUBLE,          -- the device's clock
-  last DOUBLE,             -- the latest point's t
-  ended DOUBLE,            -- when the last batch said so
-  went BIGINT,             -- the went event it added (run_events.id), 0 if the group already had one
+  started TIMESTAMPTZ,     -- the device's clock
+  last TIMESTAMPTZ,        -- the latest point's t
+  ended TIMESTAMPTZ,       -- when the last batch said so
+  went_event BIGINT,       -- the went run event it added when it ended (run_events.id); null while
+                           -- it hasn't ended, or if the rider's group had already said they went
   foil VARCHAR,
   board VARCHAR,
   dest VARCHAR,            -- the rider's destination (private, dwp #136: never published)
   dest_lat DOUBLE,
   dest_lon DOUBLE,
   dest_seq BIGINT,
-  dest_at DOUBLE,
+  dest_at TIMESTAMPTZ,
   escort VARCHAR,          -- an escort's icon; null for a rider's run
   escort_label VARCHAR,
-  escort_for VARCHAR,      -- JSON: the riders it escorts
-  downwind BIGINT,
-  changed DOUBLE,          -- dwp-api's last write of it; the sync pages by it
+  escort_for VARCHAR[],    -- the riders it escorts
+  downwind BOOLEAN,        -- what the app said the run is; null: it didn't say (taken as a downwind)
+  changed TIMESTAMPTZ,     -- dwp-api's last write of it; the sync pages by it
   emoji VARCHAR,           -- the rider's map emoji, as the app sent it
-  stopped DOUBLE           -- when an admin ended it (bot !end, !ban): more from it was refused (dwp #199)
+  stopped TIMESTAMPTZ      -- when an admin ended it (bot !end, !ban): more from it was refused (dwp #199)
 );
 CREATE TABLE live_points(
   session VARCHAR,
-  t DOUBLE,                -- the device's clock
+  t TIMESTAMPTZ,           -- the device's clock
   lat DOUBLE,
   lon DOUBLE,
   spd DOUBLE,              -- m/s
   hr INTEGER,
-  got DOUBLE,              -- when dwp-api stored it; the sync pages by it
+  got TIMESTAMPTZ,         -- when dwp-api stored it; the sync pages by it
   PRIMARY KEY (session, t)
 );
 CREATE TABLE live_messages(
   session VARCHAR,
   id VARCHAR,
-  t DOUBLE,                -- when it was sent, the device's clock
+  t TIMESTAMPTZ,           -- when it was sent, the device's clock
   text VARCHAR,
   urgent BOOLEAN,          -- alerts everyone, stays on the map
-  received DOUBLE,
-  stored DOUBLE,           -- when dwp-api wrote it (server clock): what the sync pages by
+  received TIMESTAMPTZ,
+  stored TIMESTAMPTZ,      -- when dwp-api wrote it (server clock): what the sync pages by
   PRIMARY KEY (session, id)
 );
 
@@ -862,15 +864,15 @@ CREATE TABLE live_messages(
 CREATE TABLE live_hints(
   session VARCHAR,
   id VARCHAR,
-  t DOUBLE,                -- when it was sent, the device's clock
+  t TIMESTAMPTZ,           -- when it was sent, the device's clock
   kind VARCHAR,            -- wider, in, hazard, here, boat, wait, message
   text VARCHAR,            -- the escort's own words, if any
-  to_riders JSON,          -- the riders it's for; empty: everyone the escort is with
+  to_riders VARCHAR[],     -- the riders it's for; empty: everyone the escort is with
   lat DOUBLE,
   lon DOUBLE,
   extra JSON,              -- its other keys (emoji, color, aim, ack...)
-  received DOUBLE,         -- server clock
-  stored DOUBLE,           -- when dwp-api wrote it (server clock): what the sync pages by
+  received TIMESTAMPTZ,    -- server clock
+  stored TIMESTAMPTZ,      -- when dwp-api wrote it (server clock): what the sync pages by
   PRIMARY KEY (session, id)
 );
 
@@ -880,8 +882,8 @@ CREATE TABLE live_hint_receipts(
   session VARCHAR,
   hint VARCHAR,
   state VARCHAR,           -- got or acked
-  said_at DOUBLE,          -- server clock: when the device said so
-  stored DOUBLE,           -- when dwp-api wrote it (server clock): what the sync pages by
+  said_at TIMESTAMPTZ,     -- server clock: when the device said so
+  stored TIMESTAMPTZ,      -- when dwp-api wrote it (server clock): what the sync pages by
   PRIMARY KEY (session, hint, state)
 );
 
@@ -898,7 +900,7 @@ CREATE TABLE app_upload_log(
   state VARCHAR,           -- queued, importing, done, failed
   taken TIMESTAMP WITH TIME ZONE,
   finished TIMESTAMP WITH TIME ZONE,
-  report VARCHAR,          -- JSON: {text, url, run} or {why, final?}
+  report JSON,             -- {text, url, run} or {why, final?}
   tries INTEGER,
   retry_at TIMESTAMP WITH TIME ZONE,
   stuck BOOLEAN,           -- out of tries, for a person to look at
@@ -926,14 +928,14 @@ CREATE TABLE app_exports(
   id VARCHAR PRIMARY KEY,
   device VARCHAR,
   rider VARCHAR,
-  requested DOUBLE,
+  requested TIMESTAMPTZ,
   state VARCHAR,           -- queued, building, done, failed
-  taken DOUBLE,
-  finished DOUBLE,
+  taken TIMESTAMPTZ,
+  finished TIMESTAMPTZ,
   platform VARCHAR,
   app VARCHAR,
   url VARCHAR,
-  expires DOUBLE,
+  expires TIMESTAMPTZ,
   runs INTEGER,
   size BIGINT,
   why VARCHAR,
@@ -949,7 +951,7 @@ CREATE TABLE push_devices(
   app VARCHAR,
   started BOOLEAN,
   ended BOOLEAN,
-  updated DOUBLE,
+  updated TIMESTAMPTZ,
   messages BOOLEAN,
   help BOOLEAN,
   arriving INTEGER,        -- minutes from the destination (0: off)
@@ -964,14 +966,14 @@ CREATE TABLE push_asks(
   device VARCHAR,
   rider VARCHAR,
   minutes INTEGER,
-  day VARCHAR,             -- HST date a today-only ask is for; null: every run
-  fired VARCHAR,           -- HST date a today-only ask was used
+  day DATE,                -- HST date a today-only ask is for; null: every run
+  fired DATE,              -- HST date a today-only ask was used
   PRIMARY KEY (device, rider, minutes)
 );
 CREATE TABLE push_sent(
   session VARCHAR,         -- a live session, or plan:<run>:<rider or device>
   kind VARCHAR,            -- started, ended, message:<id>, plan:<event id>, ...
-  sent_at DOUBLE,          -- dwp-api's at (a reserved word here)
+  sent_at TIMESTAMPTZ,     -- dwp-api's at (a reserved word here)
   sent INTEGER,            -- devices it went to (0: skipped)
   PRIMARY KEY (session, kind)
 );
@@ -990,7 +992,7 @@ CREATE TABLE app_run_checks(
   rules INTEGER,           -- run-rules.json's version
   app VARCHAR,             -- the build
   stats JSON,
-  received DOUBLE          -- when dwp-api stored it
+  received TIMESTAMPTZ     -- when dwp-api stored it
 );
 -- Every admin change from the apps' admin controls or the bot's !admin
 -- (dwp-api admin_log, api/src/API/Admin.hs): admin is the admin rider (or
@@ -998,7 +1000,7 @@ CREATE TABLE app_run_checks(
 -- fields as JSON, refused why it was turned down (null: done).
 CREATE TABLE app_admin_log(
   id BIGINT PRIMARY KEY,   -- dwp-api's; the sync pages by it
-  logged DOUBLE,           -- epoch seconds, dwp-api's clock (its "at")
+  logged TIMESTAMPTZ,      -- dwp-api's clock (its "at")
   admin VARCHAR,
   device VARCHAR,
   op VARCHAR,              -- push, hide, unhide, quiet, unquiet, refuse, ban, unban, end, link, admin-add, admin-remove
@@ -1007,7 +1009,7 @@ CREATE TABLE app_admin_log(
 );
 -- Who's an admin now: each rider's latest admin-add or admin-remove that went through.
 CREATE VIEW app_admins AS
-SELECT rider, admin AS added_by, to_timestamp(logged) AS added_at
+SELECT rider, admin AS added_by, logged AS added_at
 FROM (
   SELECT args->>'rider' AS rider, op, admin, logged,
          row_number() OVER (PARTITION BY args->>'rider' ORDER BY id DESC) AS n
@@ -1048,22 +1050,22 @@ END;
 CREATE TABLE conditions_records(
   id BIGINT PRIMARY KEY,   -- dwp-api's
   kind VARCHAR,            -- rating, alerts, swell
-  stamp VARCHAR,           -- the service's own stamp
-  received DOUBLE,         -- when dwp-api stored it; the sync pages by it
+  stamp TIMESTAMPTZ,       -- the service's own stamp
+  received TIMESTAMPTZ,    -- when dwp-api stored it; the sync pages by it
   body JSON
 );
 CREATE VIEW conditions_rating AS
-SELECT stamp::TIMESTAMPTZ AS ts, body->>'$.rating.rec' AS rec,
+SELECT stamp AS ts, body->>'$.rating.rec' AS rec,
        (body->>'$.rating.kihei')::DOUBLE AS kihei, (body->>'$.rating.ns')::DOUBLE AS ns,
        body->>'$.model' AS model, body->'$.features' AS features, body->'$.caps' AS caps,
        body->'$.mins' AS mins, body->'$.scores' AS scores, body->'$.rating.surf' AS surf
 FROM conditions_records WHERE kind = 'rating';
 CREATE VIEW surf_alerts AS
-SELECT r.stamp::TIMESTAMPTZ AS ts, a.value->>'event' AS event, a.value->>'headline' AS headline,
+SELECT r.stamp AS ts, a.value->>'event' AS event, a.value->>'headline' AS headline,
        a.value->>'ends' AS ends, a.value->'shores' AS shores, a.value AS alert
 FROM conditions_records r, json_each(r.body->'$.alerts') a WHERE r.kind = 'alerts';
 CREATE VIEW swell_forecast AS
-SELECT r.stamp::TIMESTAMPTZ AS issued, (h.value->>'t')::TIMESTAMPTZ AS ts,
+SELECT r.stamp AS issued, (h.value->>'t')::TIMESTAMPTZ AS ts,
        (h.value->>'hs')::DOUBLE AS hs_ft, (h.value->>'tp')::DOUBLE AS tp_s, (h.value->>'dp')::DOUBLE AS dp,
        (h.value->>'sh')::DOUBLE AS swell_ft, (h.value->>'sp')::DOUBLE AS swell_s, (h.value->>'sd')::DOUBLE AS swell_dir,
        (h.value->>'wh')::DOUBLE AS wind_sea_ft

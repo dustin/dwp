@@ -164,10 +164,16 @@ def get_route(route):
     return rows[0]
 
 
+def lit(v):
+    """A routes field as a SQL literal: a list (activities) as VARCHAR[]."""
+    if isinstance(v, list):
+        return "[" + ", ".join(P.sql_str(x) for x in v) + "]::VARCHAR[]"
+    return P.sql_lit(v, "DOUBLE" if isinstance(v, (int, float)) else "VARCHAR")
+
+
 def upsert_route(route, fields):
     cols = ["route"] + list(fields)
-    vals = [P.sql_str(route)] + [P.sql_lit(v, "DOUBLE" if isinstance(v, (int, float)) else "VARCHAR")
-                                  for v in fields.values()]
+    vals = [P.sql_str(route)] + [lit(v) for v in fields.values()]
     sets = ", ".join(f'"{c}" = x."{c}"' for c in fields)
     return f"""
 merge into routes r using (select {', '.join(f'{v} as "{c}"' for c, v in zip(cols, vals))}) x
@@ -209,7 +215,7 @@ group by p.dwid;""", "our runs on the route")
 
 def suggest(route, frac=0.5, runs=True, tracks=True):
     rt = get_route(route)
-    acts = set(a.strip() for a in (rt["activities"] or "").split(",") if a.strip()) or None
+    acts = set(rt["activities"] or []) or None
     got = []
     if tracks:
         rows = q(f"""select t.track, list([t.lat, t.lon] order by t.ts) as pts
@@ -247,7 +253,7 @@ def edges_of(route):
     rows = q(f"""select side, source, coords from route_edges where route = {P.sql_str(route)}
                  order by source = 'drawn' desc;""", "edges")
     src = rows[0]["source"] if rows else None
-    return {r["side"]: json.loads(r["coords"]) for r in rows if r["source"] == src}, src
+    return {r["side"]: G.coords_of(r["coords"]) for r in rows if r["source"] == src}, src
 
 
 def circle(lat, lon, r, n=36):
@@ -348,6 +354,8 @@ def main(argv=None):
         for k in ("name", "finish_name", "activities", "warn_m", "pickup_m", "start_r", "finish_r"):
             if getattr(a, k, None) is not None:
                 f[k] = getattr(a, k)
+        if "activities" in f and isinstance(f["activities"], str):  # --activities A,B; "" for all
+            f["activities"] = sorted(set(x.strip() for x in f["activities"].split(",") if x.strip())) or None
         if getattr(a, "start", None):
             f["start_lat"], f["start_lon"] = a.start
         if getattr(a, "finish", None):

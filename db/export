@@ -624,12 +624,12 @@ or failed, with <code>why</code>).</dd>
 <dt>app_devices, app_events</dt><dd>The phones and watches linked to the rider in the Downwind Pro apps,
 and their going / went / rating taps.</dd>
 <dt>live_sessions, live_points, live_messages</dt><dd>Runs as the apps sent them live, while they
-happened (escorting too): times are seconds since 1970 (UTC), <code>t</code> and <code>started</code> by the
-device's clock; <code>spd</code> in m/s; <code>dest</code> the destination set (only ever shown to the
+happened (escorting too): times are UTC, <code>t</code> and <code>started</code> by the
+device's clock; <code>escort_for</code> the riders an escort was with; <code>spd</code> in m/s; <code>dest</code> the destination set (only ever shown to the
 rider); quick messages with <code>urgent</code> true for a call for help.</dd>
 <dt>live_hints, live_hint_receipts</dt><dd>Escorts' messages to riders on the water (go wider, a hazard,
 a place to meet, their own words): those the rider sent as an escort and those that reached the rider,
-with <code>to_riders</code> (JSON: who it was for, empty for everyone with the escort) and
+with <code>to_riders</code> (who it was for, empty for everyone with the escort) and
 <code>extra</code> (JSON: emoji, color, whether it asked for an acknowledgement). Receipts say when the
 rider's device <code>got</code> one to show and when the rider <code>acked</code> it.</dd>
 <dt>upload_log</dt><dd>Every GPX file the apps uploaded, whatever became of it: <code>state</code>

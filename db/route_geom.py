@@ -300,13 +300,19 @@ def middle(left, right, n=60):
 VERSION = 1
 
 
+def coords_of(v):
+    """route_edges.coords as read: JSON, which a query gives as the list
+    itself, or its text."""
+    return json.loads(v) if isinstance(v, str) else v
+
+
 def routes_json(routes, edges):
     """runs/routes.json's dict from the routes rows and route_edges rows
     (each with route, side, source, coords): drawn edges win over
     suggested; a route without both edges is left out."""
     by = {}
     for e in edges:
-        by.setdefault(e["route"], {}).setdefault(e["source"], {})[e["side"]] = json.loads(e["coords"])
+        by.setdefault(e["route"], {}).setdefault(e["source"], {})[e["side"]] = coords_of(e["coords"])
     out = []
     for r in sorted(routes, key=lambda r: r["route"]):
         srcs = by.get(r["route"], {})

@@ -36,7 +36,7 @@ API = os.environ.get("DWP_API", "").rstrip("/")
 PAGE = 1000
 COLS = [("id", "BIGINT"), ("device", "VARCHAR"), ("seq", "BIGINT"), ("ts", "TIMESTAMPTZ"),
         ("received", "TIMESTAMPTZ"), ("cmd", "VARCHAR"), ("run", "VARCHAR"), ("day", "DATE"),
-        ("spot", "VARCHAR"), ("hour", "INTEGER"), ("start_at", "VARCHAR"), ("score", "INTEGER")]
+        ("spot", "VARCHAR"), ("hour", "INTEGER"), ("start_at", "TIME"), ("score", "INTEGER")]
 
 
 DEVICE_COLS = [("device", "VARCHAR"), ("rider", "VARCHAR"), ("claim", "VARCHAR"), ("refused", "VARCHAR"),
@@ -68,7 +68,7 @@ def save_devices(devices):
 HEALTH_COLS = [("rider", "VARCHAR"), ("workout", "VARCHAR"), ("start_ts", "TIMESTAMPTZ"),
                ("end_ts", "TIMESTAMPTZ"), ("source", "VARCHAR"), ("resting_hr", "DOUBLE"),
                ("hr_recovery", "DOUBLE"), ("active_kcal", "DOUBLE"), ("water_temp_c", "DOUBLE"),
-               ("effort", "DOUBLE"), ("zones", "VARCHAR"), ("activity", "VARCHAR"), ("diag", "VARCHAR"),
+               ("effort", "DOUBLE"), ("zones", "JSON"), ("activity", "VARCHAR"), ("diag", "JSON"),
                ("received", "TIMESTAMPTZ"), ("seq", "BIGINT")]
 EXTRAS = ("resting_hr", "hr_recovery", "active_kcal", "water_temp_c", "effort")
 
@@ -94,9 +94,9 @@ def save_health(workouts):
 
 
 EDIT_COLS = [("id", "UUID"), ("device", "VARCHAR"), ("rider", "VARCHAR"), ("subject", "VARCHAR"), ("run", "VARCHAR"),
-             ("field", "VARCHAR"), ("from_value", "VARCHAR"), ("to_value", "VARCHAR"),
+             ("field", "VARCHAR"), ("from_value", "JSON"), ("to_value", "JSON"),
              ("made", "TIMESTAMPTZ"), ("received", "TIMESTAMPTZ"), ("state", "VARCHAR"),
-             ("current_value", "VARCHAR"), ("why", "VARCHAR"), ("done", "TIMESTAMPTZ"),
+             ("current_value", "JSON"), ("why", "VARCHAR"), ("done", "TIMESTAMPTZ"),
              ("changed", "TIMESTAMPTZ")]
 
 
@@ -105,9 +105,15 @@ def stamp(t):
     return None if t is None else datetime.fromtimestamp(t, timezone.utc).isoformat()
 
 
+def json_text(v):
+    """A JSON column's text, or None for none (dwp-api sends "" when there's none)."""
+    return v or None
+
+
 def edit_row(e):
-    return (e["id"], e["device"], e["rider"], e.get("subject"), e.get("run"), e["field"], e.get("from_value"), e["to_value"],
-            stamp(e["made"]), stamp(e["received"]), e["state"], e.get("current_value"), e.get("why"),
+    return (e["id"], e["device"], e["rider"], e.get("subject"), e.get("run"), e["field"], json_text(e.get("from_value")),
+            json_text(e["to_value"]), stamp(e["made"]), stamp(e["received"]), e["state"],
+            json_text(e.get("current_value")), e.get("why"),
             stamp(e.get("done")), stamp(e["changed"]))
 
 
@@ -124,7 +130,7 @@ def save_edits(edits, subject=True):
 def row(e):
     day, spot, hour = e["run"].split("/")
     return (e["id"], e["device"], e["seq"], e["ts"], e["received"], e["cmd"], e["run"],
-            day, spot, int(hour), e["at"], e["score"])
+            day, spot, int(hour), e["at"] or None, e["score"])
 
 
 CREW_COLS = [("id", "UUID"), ("name", "VARCHAR")]
@@ -170,8 +176,41 @@ def save_events(events):
 # theirs by primary key and are never deleted here, so whatever dwp-api drops
 # stays. Asking after a key tells dwp-api the database has everything before
 # it, which is what lets it delete the live log and push_sent.
+#
+# A column's type is the table's, or one of these, which dwp-api sends as
+# something else: EPOCH (epoch seconds, stored as TIMESTAMPTZ), LIST (a
+# JSON list of strings, stored as VARCHAR[]), WENT (a run_events.id with 0
+# for none, stored as BIGINT with null). For each: the type it comes in as
+# and how it's stored.
+CONVERT = {
+    "EPOCH": ("DOUBLE", 'to_timestamp("{}")'),
+    "LIST": ("VARCHAR", '"{}"::JSON::VARCHAR[]'),
+    "WENT": ("BIGINT", 'nullif("{}", 0)'),
+}
+
+
 def c(name, typ, field=None):
     return (name, typ, field or name)
+
+
+def temp_type(typ):
+    return CONVERT[typ][0] if typ in CONVERT else typ
+
+
+def stored(name, typ):
+    """The select expression storing column name, as it came, in the table."""
+    return (CONVERT[typ][1].format(name) if typ in CONVERT else f'"{name}"') + f' as "{name}"'
+
+
+def key_sql(name, typ):
+    """The select expression for a key's part to ask after. A TIMESTAMPTZ
+    holds microseconds, so an epoch time read back can be a hair later
+    than dwp-api's own double: asking a microsecond early never skips a
+    row (those at that moment come again and replace themselves) and never
+    tells dwp-api the database has a row it hasn't."""
+    if typ == "EPOCH":
+        return f'epoch("{name}") - 0.000001 as "{name}"'
+    return f'"{name}"'
 
 
 def flag(v):
@@ -181,57 +220,57 @@ def flag(v):
 TABLES = [
     ("live_sessions", "live_sessions",
      [c("id", "VARCHAR"), c("device", "VARCHAR"), c("rider", "VARCHAR"), c("spot", "VARCHAR"),
-      c("started", "DOUBLE"), c("last", "DOUBLE"), c("ended", "DOUBLE"), c("went", "BIGINT"),
+      c("started", "EPOCH"), c("last", "EPOCH"), c("ended", "EPOCH"), c("went_event", "WENT", "went"),
       c("foil", "VARCHAR"), c("board", "VARCHAR"), c("dest", "VARCHAR"), c("dest_lat", "DOUBLE"),
-      c("dest_lon", "DOUBLE"), c("dest_seq", "BIGINT"), c("dest_at", "DOUBLE"), c("escort", "VARCHAR"),
-      c("escort_label", "VARCHAR"), c("escort_for", "VARCHAR"), c("downwind", "BIGINT"),
-      c("changed", "DOUBLE", "changed_at"), c("emoji", "VARCHAR"), c("stopped", "DOUBLE")],
+      c("dest_lon", "DOUBLE"), c("dest_seq", "BIGINT"), c("dest_at", "EPOCH"), c("escort", "VARCHAR"),
+      c("escort_label", "VARCHAR"), c("escort_for", "LIST"), c("downwind", "BOOLEAN"),
+      c("changed", "EPOCH", "changed_at"), c("emoji", "VARCHAR"), c("stopped", "EPOCH")],
      ["changed", "id"]),
     ("live_points", "live_points",
-     [c("session", "VARCHAR"), c("t", "DOUBLE"), c("lat", "DOUBLE"), c("lon", "DOUBLE"), c("spd", "DOUBLE"),
-      c("hr", "INTEGER"), c("got", "DOUBLE")],
+     [c("session", "VARCHAR"), c("t", "EPOCH"), c("lat", "DOUBLE"), c("lon", "DOUBLE"), c("spd", "DOUBLE"),
+      c("hr", "INTEGER"), c("got", "EPOCH")],
      ["got", "session", "t"]),
     ("live_messages", "live_messages",
-     [c("session", "VARCHAR"), c("id", "VARCHAR"), c("t", "DOUBLE"), c("text", "VARCHAR"),
-      c("urgent", "BOOLEAN"), c("received", "DOUBLE"), c("stored", "DOUBLE")],
+     [c("session", "VARCHAR"), c("id", "VARCHAR"), c("t", "EPOCH"), c("text", "VARCHAR"),
+      c("urgent", "BOOLEAN"), c("received", "EPOCH"), c("stored", "EPOCH")],
      ["stored", "session", "id"]),
     # an escort's hints, and who got or acknowledged them (dwp #209)
     ("live_hints", "live_hints",
-     [c("session", "VARCHAR"), c("id", "VARCHAR"), c("t", "DOUBLE"), c("kind", "VARCHAR"), c("text", "VARCHAR"),
-      c("to_riders", "JSON"), c("lat", "DOUBLE"), c("lon", "DOUBLE"), c("extra", "JSON"),
-      c("received", "DOUBLE"), c("stored", "DOUBLE")],
+     [c("session", "VARCHAR"), c("id", "VARCHAR"), c("t", "EPOCH"), c("kind", "VARCHAR"), c("text", "VARCHAR"),
+      c("to_riders", "LIST"), c("lat", "DOUBLE"), c("lon", "DOUBLE"), c("extra", "JSON"),
+      c("received", "EPOCH"), c("stored", "EPOCH")],
      ["stored", "session", "id"]),
     ("live_hint_receipts", "live_hint_receipts",
-     [c("session", "VARCHAR"), c("hint", "VARCHAR"), c("state", "VARCHAR"), c("said_at", "DOUBLE"), c("stored", "DOUBLE")],
+     [c("session", "VARCHAR"), c("hint", "VARCHAR"), c("state", "VARCHAR"), c("said_at", "EPOCH"), c("stored", "EPOCH")],
      ["stored", "session", "hint", "state"]),
     ("records", "conditions_records",
-     [c("id", "BIGINT"), c("kind", "VARCHAR"), c("stamp", "VARCHAR"), c("received", "DOUBLE"), c("body", "JSON")],
+     [c("id", "BIGINT"), c("kind", "VARCHAR"), c("stamp", "TIMESTAMPTZ"), c("received", "EPOCH"), c("body", "JSON")],
      ["received", "id"]),
     ("run_checks", "app_run_checks",
      [c("id", "BIGINT"), c("upload", "VARCHAR"), c("rider", "VARCHAR"), c("device", "VARCHAR"),
-      c("rules", "INTEGER"), c("app", "VARCHAR"), c("stats", "JSON"), c("received", "DOUBLE")],
+      c("rules", "INTEGER"), c("app", "VARCHAR"), c("stats", "JSON"), c("received", "EPOCH")],
      ["id"]),
     # every admin change from the apps or the bot (API.Admin); app_admins is worked out from it
     ("admin_log", "app_admin_log",
-     [c("id", "BIGINT"), c("logged", "DOUBLE", "at"), c("admin", "VARCHAR", "by"), c("device", "VARCHAR"), c("op", "VARCHAR"),
+     [c("id", "BIGINT"), c("logged", "EPOCH", "at"), c("admin", "VARCHAR", "by"), c("device", "VARCHAR"), c("op", "VARCHAR"),
       c("args", "JSON"), c("refused", "VARCHAR")],
      ["id"]),
     ("push_sent", "push_sent",
-     [c("session", "VARCHAR"), c("kind", "VARCHAR"), c("sent_at", "DOUBLE", "at"), c("sent", "INTEGER")],
+     [c("session", "VARCHAR"), c("kind", "VARCHAR"), c("sent_at", "EPOCH", "at"), c("sent", "INTEGER")],
      ["sent_at", "session", "kind"]),
     ("push_devices", "push_devices",
      [c("device", "VARCHAR"), c("platform", "VARCHAR"), c("app", "VARCHAR"), c("started", "BOOLEAN"),
-      c("ended", "BOOLEAN"), c("updated", "DOUBLE"), c("messages", "BOOLEAN"), c("help", "BOOLEAN"),
+      c("ended", "BOOLEAN"), c("updated", "EPOCH"), c("messages", "BOOLEAN"), c("help", "BOOLEAN"),
       c("arriving", "INTEGER"), c("going", "BOOLEAN"), c("unregistered_going", "BOOLEAN"),
       c("unregistered_started", "BOOLEAN"), c("unregistered_ended", "BOOLEAN"),
       c("unregistered_messages", "BOOLEAN"), c("unregistered_help", "BOOLEAN")], []),
     ("push_asks", "push_asks",
-     [c("device", "VARCHAR"), c("rider", "VARCHAR"), c("minutes", "INTEGER"), c("day", "VARCHAR"),
-      c("fired", "VARCHAR")], []),
+     [c("device", "VARCHAR"), c("rider", "VARCHAR"), c("minutes", "INTEGER"), c("day", "DATE"),
+      c("fired", "DATE")], []),
     ("exports", "app_exports",
-     [c("id", "VARCHAR"), c("device", "VARCHAR"), c("rider", "VARCHAR"), c("requested", "DOUBLE"),
-      c("state", "VARCHAR"), c("taken", "DOUBLE"), c("finished", "DOUBLE"), c("platform", "VARCHAR"),
-      c("app", "VARCHAR"), c("url", "VARCHAR"), c("expires", "DOUBLE"), c("runs", "INTEGER"),
+     [c("id", "VARCHAR"), c("device", "VARCHAR"), c("rider", "VARCHAR"), c("requested", "EPOCH"),
+      c("state", "VARCHAR"), c("taken", "EPOCH"), c("finished", "EPOCH"), c("platform", "VARCHAR"),
+      c("app", "VARCHAR"), c("url", "VARCHAR"), c("expires", "EPOCH"), c("runs", "INTEGER"),
       c("size", "BIGINT"), c("why", "VARCHAR"), c("notified", "BOOLEAN")], []),
     ("device_calls", "device_calls",
      [c("device", "VARCHAR"), c("path", "VARCHAR"), c("agent", "VARCHAR"),
@@ -239,7 +278,7 @@ TABLES = [
     ("uploads", "app_upload_log",
      [c("id", "VARCHAR"), c("device", "VARCHAR"), c("rider", "VARCHAR"), c("received", "TIMESTAMPTZ"),
       c("name", "VARCHAR"), c("foil", "VARCHAR"), c("board", "VARCHAR"), c("state", "VARCHAR"),
-      c("taken", "TIMESTAMPTZ"), c("finished", "TIMESTAMPTZ"), c("report", "VARCHAR"), c("tries", "INTEGER"),
+      c("taken", "TIMESTAMPTZ"), c("finished", "TIMESTAMPTZ"), c("report", "JSON"), c("tries", "INTEGER"),
       c("retry_at", "TIMESTAMPTZ"), c("stuck", "BOOLEAN"), c("source", "VARCHAR"), c("gear_seq", "INTEGER"),
       c("gear_done", "INTEGER"), c("gear_error", "VARCHAR"), c("app", "VARCHAR"),
       c("gpx_kept", "BOOLEAN")], []),
@@ -249,8 +288,10 @@ TABLES = [
 def cell(v, typ):
     if typ == "BOOLEAN":
         return flag(v)
-    if typ == "JSON" and v is not None and not isinstance(v, str):
+    if typ in ("JSON", "LIST") and v is not None and not isinstance(v, str):
         return json.dumps(v)
+    if typ in ("JSON", "LIST", "DATE", "TIMESTAMPTZ") and v == "":
+        return None
     return v
 
 
@@ -262,11 +303,13 @@ def table_exists(name):
 def copy_table(token, api_name, table, cols, key):
     """Copy one table a page at a time: how many rows came."""
     types = [(name, typ) for name, typ, _ in cols]
+    temp = [(name, temp_type(typ)) for name, typ in types]
+    typ_of = dict(types)
     fields = {name: f for name, _, f in cols}
     after = None
     if key:
-        got = duckdb(f"select {', '.join(key)} from {table} order by "
-                     + ", ".join(f"{k} desc" for k in key) + " limit 1;", json_out=True)
+        got = duckdb(f"select {', '.join(key_sql(k, typ_of[k]) for k in key)} from {table} order by "
+                     + ", ".join(f'"{k}" desc' for k in key) + " limit 1;", json_out=True)
         after = [got[0][k] for k in key] if got else None
     n = 0
     while True:
@@ -276,8 +319,9 @@ def copy_table(token, api_name, table, cols, key):
         page = get(q, token)
         rows = [tuple(cell(r.get(fields[name]), typ) for name, typ in types) for r in page["rows"]]
         if rows:
-            duckdb(temp_table(f"new_{table}", types, rows)
-                   + f"\ninsert or replace into {table} by name select * from new_{table};",
+            duckdb(temp_table(f"new_{table}", temp, rows)
+                   + f"\ninsert or replace into {table} by name select "
+                   + ", ".join(stored(name, typ) for name, typ in types) + f" from new_{table};",
                    what=f"{table} upsert")
             n += len(rows)
         if not key or len(rows) < page["limit"]:
