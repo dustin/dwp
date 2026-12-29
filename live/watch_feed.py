@@ -274,8 +274,13 @@ def water(site, mo, cam):
         return None
     obj = {"site": site, "motion": None, "read": None}
     if mo:
+        down = mo.get("down_since")
+        if mo.get("good"):
+            # The cam is down: its last measured reading, with when it went down.
+            mo = {**mo["good"], "skipped": mo["skipped"]}
         dx = mo.get("dx")
         obj["motion"] = {"stamp": hst(mo["t"]), "skipped": mo.get("skipped") or None,
+                         "down": hst(down) if down else None,
                          "dx": None if dx is None else round(dx, 1),
                          "toward": None if dx is None else ("Mākena" if dx < 0 else "Kīhei"),
                          "share": None if dx is None else round(100 * (mo["left"] if dx < 0 else 1 - mo["left"])),

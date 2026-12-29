@@ -245,6 +245,8 @@ data class Water(
     data class Motion(
         val stamp: String,
         val skipped: String? = null,
+        /** When the cam went down (its stream broke); the reading is then the last one measured before that. */
+        val down: String? = null,
         val dx: Double? = null,
         val toward: String? = null,
         /** Percent of the moving water going that way. */

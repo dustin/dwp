@@ -457,6 +457,7 @@ fun WaterSection(water: Water, now: Instant) = Section {
             }
             T("${oneAbs(dx)} px/s toward $toward", Small, color, bold = true)
             T(motionNote(m), Tiny, Secondary)
+            m.down?.let { T("Cam down since ${FeedTime.clock(it)}", Tiny, OldColor) }
         } else {
             T("Not measured${m.skipped?.let { " ($it)" } ?: ""}", Small, Secondary)
         }

@@ -607,6 +607,9 @@ struct WaterSection: View {
                     .foregroundStyle(m.opposed == true ? WindClass.nogo.color
                                      : m.carries == true ? WindClass.good.color : .primary)
                 Text(motionNote(m)).font(.caption2).foregroundStyle(.secondary)
+                if let down = m.down {
+                    Text("Cam down since \(FeedTime.clock(down))").font(.caption2).foregroundStyle(WindClass.hard.color)
+                }
             } else {
                 Text("Not measured\(m.skipped.map { " (\($0))" } ?? "")").font(.footnote).foregroundStyle(.secondary)
             }

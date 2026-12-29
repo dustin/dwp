@@ -218,7 +218,8 @@ class Weather:
                 log(f"skipping {topic}: {e}")
                 return
             with self.lock:
-                self.motion[topic.rsplit("/", 1)[-1][:-len("_motion")]] = mo
+                site = topic.rsplit("/", 1)[-1][:-len("_motion")]
+                self.motion[site] = with_last_good(mo, self.motion.get(site))
             self.changed.set()
             return
         if topic.startswith("weather/conditions/"):
@@ -307,3 +308,20 @@ class Weather:
     def info(self, site):
         with self.lock:
             return dict(self.extra.get(site, {}))
+
+
+def with_last_good(mo, prev):
+    """A cam reading, and when it says the cam is down (a skip that isn't
+    for light wind, such as "cam stream broken"), the last measured reading
+    as "good" and when the cam went down as "down_since", so the apps can
+    show that reading with its age beside the outage. A light-wind skip
+    replaces the older reading on purpose, so it carries neither."""
+    if not mo.get("skipped") or mo["skipped"].endswith(" light") or not prev:
+        return mo
+    if prev.get("skipped"):
+        good, since = prev.get("good"), prev.get("down_since") or mo["t"]
+        if prev["skipped"].endswith(" light"):
+            good, since = None, mo["t"]
+    else:
+        good, since = prev, mo["t"]
+    return {**mo, "good": good, "down_since": since}

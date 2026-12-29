@@ -253,6 +253,9 @@ public struct Water: Codable, Sendable {
     public struct Motion: Codable, Sendable {
         public var stamp: String
         public var skipped: String?
+        /// When the cam went down (its stream broke); the reading is then
+        /// the last one measured before that.
+        public var down: String?
         public var dx: Double?
         public var toward: String?
         /// Percent of the moving water going that way.
