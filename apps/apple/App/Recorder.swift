@@ -143,7 +143,7 @@ final class Recorder: NSObject, ObservableObject {
     }
 
     /// The beaches' land: the cached copy at once, a fresh one if it's a day old.
-    /// Escort hints (#164): a long tap when a trusted escort's hint comes.
+    /// Escort hints (#164): a long tap when an escort's hint or a crew message comes.
     private func hearHints() {
         Nearby.shared.hinted = { [weak self] h in
             if !h.reminder { self?.log("hint", "\(h.from): \(h.hint.title)") }

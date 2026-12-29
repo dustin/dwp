@@ -391,22 +391,10 @@ struct LiveMapView: View {
                 }
             }
             Spacer(minLength: 0)
-            // Hints from it show on your watch and phone during a run (#164).
-            let s = screens.screen
-            if Trust.byCrew(s.trustedEscorts, e.escort.name, crewRiders: LiveAlerts.shared.crewRiders, crews: s.trustCrews) {
-                // In one of your crews, with Trust my crews on (Run screen settings).
-                Label("Trusted · crew", systemImage: "checkmark.shield.fill")
+            // Its messages reach you during a run when it's in one of your crews.
+            if LiveAlerts.shared.crewRiders.contains(e.escort.name.lowercased()) {
+                Label("Crew", systemImage: "person.3.fill")
                     .font(.caption.bold()).foregroundStyle(.blue)
-            } else {
-                let trusted = Trust.has(s.trustedEscorts, e.escort.name)
-                Button {
-                    screens.screen.trustedEscorts = Trust.set(s.trustedEscorts, e.escort.name, !trusted)
-                } label: {
-                    Label(trusted ? "Trusted" : "Trust hints", systemImage: trusted ? "checkmark.shield.fill" : "shield")
-                        .font(.caption.bold())
-                }
-                .buttonStyle(.bordered)
-                .tint(trusted ? .blue : .secondary)
             }
         }
         .padding(8)

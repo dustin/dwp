@@ -1,12 +1,13 @@
 import Foundation
 
-// Escort hints (dwp #164, mockup "Hints from trusted escorts", Dustin
-// 2026-12-23): an escort's phone sends one-tap guidance in its live batches
-// (`hints`), to one rider or all it escorts. dwp-api keeps each for ten
-// minutes and lists it with the escort (api/src/API/Live.hs). A rider's
-// watch and phone take them from the `near` reply of their live batches,
-// only from escorts they trust (RunScreen.trustedEscorts), and show them in
-// blue, the escort's color, so a hint never looks like a route alarm.
+// Escort hints (dwp #164) and crew messages (Dustin 2026-12-29): an
+// escort's phone sends one-tap guidance in its live batches (`hints`), to
+// one rider or all it escorts, and a rider sends messages from the watch or
+// phone. dwp-api keeps each for ten minutes and hands it to the sender's
+// crew-mates in the `crew` of their own live batches' replies (escorts and
+// riders listed alike, api/src/Live/Feed.hs crewFor): the crews decide who
+// hears whom, so there's no trusting an escort any more. A rider's watch
+// and phone show each in its own color and emoji.
 // Keep in step with apps/android shared feed/Hints.kt; cases in
 // testcases/escort-hints.json.
 
@@ -226,9 +227,10 @@ public struct HintReceipt: Sendable, Equatable {
     }
 }
 
-/// An escort message's color (#171): one of seven, so it reads on a watch.
+/// A message's color (#171): one of eight, so it reads on a watch. Gray is
+/// the neutral one: what a message from before messages had a look gets.
 public enum HintColor: String, CaseIterable, Codable, Sendable {
-    case blue, red, orange, yellow, green, teal, purple
+    case blue, red, orange, yellow, green, teal, purple, gray
 
     /// sRGB, 0–1.
     public var rgb: (Double, Double, Double) {
@@ -240,6 +242,7 @@ public enum HintColor: String, CaseIterable, Codable, Sendable {
         case .green: return (0.2, 0.78, 0.35)
         case .teal: return (0.19, 0.69, 0.78)
         case .purple: return (0.37, 0.36, 0.9)
+        case .gray: return (0.39, 0.39, 0.41)
         }
     }
 
@@ -314,8 +317,9 @@ public struct EscortMessage: Codable, Sendable, Equatable, Identifiable {
         EscortMessage(id: "wait", text: "Wait, regroup", emoji: "⏸️", color: .purple, kind: .wait),
     ]
 
-    /// The composer's emoji.
-    public static let emojis = ["⬆️", "⬇️", "⬅️", "➡️", "✋", "👀", "🌬️", "🛥️", "⚠️", "🦈", "🐢", "🌊", "💨", "⏸️", "👍", "🆘"]
+    /// The composers' emoji, a rider's and an escort's (unified messages).
+    public static let emojis = ["⬆️", "⬇️", "⬅️", "➡️", "✋", "👀", "🌬️", "🛥️", "⚠️", "🦈", "🐢", "🌊", "💨", "⏸️", "👍", "🆘",
+                                "⏳", "🚙", "📍", "💬"]
 
     public func hint(t: Double, to: [String] = [], at place: (lat: Double, lon: Double)? = nil) -> EscortHint {
         EscortHint(t: t, kind: kind.flatMap(EscortHint.Kind.init(rawValue:)) ?? .message, text: text, emoji: emoji,
@@ -620,26 +624,25 @@ public struct HintTracker: Sendable {
 
     public init() {}
 
-    /// The trusted escorts' hints for `me`, from a reply's escorts.
-    public static func forMe(_ escorts: [LiveFeed.Escort], me: String?, trusted: [String]) -> [EscortHint] {
-        pairs(escorts, me: me, trusted: trusted).map(\.1)
+    /// The hints for `me` from a reply's crew (escorts and riders alike).
+    public static func forMe(_ escorts: [LiveFeed.Escort], me: String?) -> [EscortHint] {
+        pairs(escorts, me: me).map(\.1)
     }
 
-    static func pairs(_ escorts: [LiveFeed.Escort], me: String?, trusted: [String]) -> [(LiveFeed.Escort, EscortHint)] {
+    static func pairs(_ escorts: [LiveFeed.Escort], me: String?) -> [(LiveFeed.Escort, EscortHint)] {
         guard let me, !me.isEmpty else { return [] }
-        let trust = Set(trusted.map { $0.lowercased() })
-        return escorts.filter { trust.contains($0.name.lowercased()) }.flatMap { e in
+        return escorts.flatMap { e in
             (e.hints ?? []).filter { $0.showable && $0.isFor(me, with: e.riders ?? []) }.map { (e, $0) }
         }
         .sorted { $0.1.t < $1.1.t }
     }
 
-    /// A reply's escorts at `now`. Returns the newest hint not held before.
+    /// A reply's crew at `now`. Returns the newest hint not held before.
     @discardableResult
-    public mutating func take(_ escorts: [LiveFeed.Escort], me: String?, trusted: [String], now: Double) -> EscortHint? {
+    public mutating func take(_ escorts: [LiveFeed.Escort], me: String?, now: Double) -> EscortHint? {
         var fresh: EscortHint?
         arrived = []
-        for (e, h) in Self.pairs(escorts, me: me, trusted: trusted) where now - h.t < Self.shown {
+        for (e, h) in Self.pairs(escorts, me: me) where now - h.t < Self.shown {
             let new = held[h.id] == nil && !done.contains(h.id)
             if new { got.append(h.id) }
             // The escort sent it again (it didn't know the first got through):
@@ -852,56 +855,5 @@ public struct HintTracker: Sendable {
         }
         held[n.hint.id]?.cuedAt = t
         return n
-    }
-}
-
-/// Trusting an escort on the watch, with no phone around (Dustin
-/// 2026-12-23: "we need to be able to express trust with no phone"). The
-/// list lives on the phone (RunScreen.trustedEscorts) and comes to the watch
-/// with the run screen; the watch keeps its own changes on top until the
-/// phone says it has them (its last `seq` taken).
-public struct TrustEdit: Codable, Sendable, Equatable {
-    public var name: String
-    public var on: Bool
-    /// When, in ms: later edits win; the phone takes each once.
-    public var seq: Double
-
-    public init(name: String, on: Bool, seq: Double = (Date().timeIntervalSince1970 * 1000).rounded()) {
-        self.name = name
-        self.on = on
-        self.seq = seq
-    }
-}
-
-public enum Trust {
-    public static func has(_ list: [String], _ name: String) -> Bool {
-        list.contains { $0.lowercased() == name.lowercased() }
-    }
-
-    public static func set(_ list: [String], _ name: String, _ on: Bool) -> [String] {
-        if on { return has(list, name) ? list : list + [name] }
-        return list.filter { $0.lowercased() != name.lowercased() }
-    }
-
-    public static func apply(_ list: [String], _ edits: [TrustEdit]) -> [String] {
-        edits.sorted { $0.seq < $1.seq }.reduce(list) { set($0, $1.name, $1.on) }
-    }
-
-    /// Whom to take hints from: the list, and with `crews` on, everyone in
-    /// the rider's crews too (an escort shared by a crew mate, under their
-    /// rider name; guests' names have a hyphen no rider's has).
-    public static func effective(_ list: [String], crewRiders: Set<String>, crews: Bool) -> [String] {
-        guard crews else { return list }
-        return crewRiders.sorted().reduce(list) { set($0, $1, true) }
-    }
-
-    /// Trusted only for being in one of the rider's crews: not on the list.
-    public static func byCrew(_ list: [String], _ name: String, crewRiders: Set<String>, crews: Bool) -> Bool {
-        crews && !has(list, name) && crewRiders.contains(name.lowercased())
-    }
-
-    /// Adds one, dropping any earlier one for the same escort.
-    public static func adding(_ edits: [TrustEdit], _ e: TrustEdit) -> [TrustEdit] {
-        edits.filter { $0.name.lowercased() != e.name.lowercased() } + [e]
     }
 }

@@ -148,16 +148,15 @@ final class SharedCasesTests: XCTestCase {
         XCTAssertEqual(rule["kinds"] as? [String], EscortHint.Kind.allCases.map(\.rawValue))
         let escorts = try JSONDecoder().decode([LiveFeed.Escort].self,
                                                from: JSONSerialization.data(withJSONObject: doc["escorts"]!))
-        let trusted = doc["trusted"] as! [String]
         for c in doc["for_me"] as! [[String: Any]] {
-            XCTAssertEqual(HintTracker.forMe(escorts, me: c["me"] as? String, trusted: trusted).map(\.id),
+            XCTAssertEqual(HintTracker.forMe(escorts, me: c["me"] as? String).map(\.id),
                            c["expect"] as? [String], c["me"] as! String)
         }
         let tr = doc["tracker"] as! [String: Any]
         var tracker = HintTracker()
         for (i, step) in (tr["steps"] as! [[String: Any]]).enumerated() {
             if let now = step["take"] as? NSNumber {
-                let fresh = tracker.take(escorts, me: tr["me"] as? String, trusted: trusted, now: now.doubleValue)
+                let fresh = tracker.take(escorts, me: tr["me"] as? String, now: now.doubleValue)
                 XCTAssertEqual(fresh?.id, step["expect_new"] as? String, "step \(i)")
             } else if let id = step["dismiss"] as? String {
                 tracker.dismiss(id)
@@ -181,7 +180,7 @@ final class SharedCasesTests: XCTestCase {
         var acking = HintTracker()
         for (i, step) in (ta["steps"] as! [[String: Any]]).enumerated() {
             if let now = step["take"] as? NSNumber {
-                let fresh = acking.take(escorts, me: ta["me"] as? String, trusted: trusted, now: now.doubleValue)
+                let fresh = acking.take(escorts, me: ta["me"] as? String, now: now.doubleValue)
                 XCTAssertEqual(fresh?.id, step["expect_new"] as? String, "ack step \(i)")
             } else if let id = step["dismiss"] as? String {
                 acking.dismiss(id)
@@ -208,7 +207,7 @@ final class SharedCasesTests: XCTestCase {
                 var e = tp["escort"] as! [String: Any]
                 e["hints"] = all.filter { ids.contains($0["id"] as! String) }
                 let es = try JSONDecoder().decode([LiveFeed.Escort].self, from: JSONSerialization.data(withJSONObject: [e]))
-                let fresh = rep.take(es, me: tp["me"] as? String, trusted: trusted, now: now.doubleValue)
+                let fresh = rep.take(es, me: tp["me"] as? String, now: now.doubleValue)
                 XCTAssertEqual(fresh?.id, step["expect_new"] as? String, "repeat step \(i)")
                 if let a = step["expect_arrived"] as? [String] { XCTAssertEqual(rep.arrived.map(\.hint.id), a, "repeat step \(i) arrived") }
             } else if let id = step["dismiss"] as? String {
@@ -247,7 +246,7 @@ final class SharedCasesTests: XCTestCase {
         var places = HintTracker()
         for (i, step) in (pg["steps"] as! [[String: Any]]).enumerated() {
             if let now = step["take"] as? NSNumber {
-                XCTAssertEqual(places.take(pes, me: pg["me"] as? String, trusted: trusted, now: now.doubleValue)?.id,
+                XCTAssertEqual(places.take(pes, me: pg["me"] as? String, now: now.doubleValue)?.id,
                                step["expect_new"] as? String, "place step \(i)")
             } else if let id = step["dismiss"] as? String {
                 places.dismiss(id)

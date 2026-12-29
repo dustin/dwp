@@ -472,9 +472,8 @@ struct RunView: View {
 }
 
 /// Under the radar: who's out nearby (the Who's out rows), then the
-/// escorts, each with its Trust button once unlocked (Dustin 2026-12-24:
-/// couldn't trust an escort mid-run). Its own page now that the crown
-/// moves between pages; as many as fit, nearest first.
+/// escorts, those in the rider's crews marked so. Its own page now that the
+/// crown moves between pages; as many as fit, nearest first.
 private struct WhosOutRunPage: View {
     let now: RunNow
     static let fit = 4
@@ -494,7 +493,7 @@ private struct WhosOutRunPage: View {
             ForEach(escorts.prefix(2)) { e in
                 VStack(alignment: .leading, spacing: 2) {
                     EscortRowView(row: e, heading: now.heading)
-                    EscortTrustButton(name: e.escort.name)
+                    EscortCrewBadge(name: e.escort.name)
                 }
             }
         }

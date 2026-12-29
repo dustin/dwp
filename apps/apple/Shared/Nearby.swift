@@ -15,9 +15,9 @@ import SwiftUI
 ///   or Near field is on screen.
 /// - Wrist down, or the run over: nothing.
 ///
-/// Trusting an escort (#164, RunScreen.trustedEscorts) makes every Live
-/// batch ask too, for its hints (HintTracker); without Live, hints come
-/// only while the radar or a Near field is on screen.
+/// What crew-mates send (escorts' hints and riders' messages, unified
+/// messages) comes in every Live batch's reply (`crew`), wherever they are:
+/// the crews decide who hears whom, so nothing is trusted here.
 @MainActor
 final class Nearby: NSObject, ObservableObject {
     static let shared = Nearby()
@@ -42,7 +42,7 @@ final class Nearby: NSObject, ObservableObject {
         compass.headingFilter = 5
     }
 
-    /// A trusted escort's message to cue now (#164, #171): when it comes,
+    /// An escort's or crew-mate's message to cue now (#164, #171): when it comes,
     /// then every 15 s while it shows, or every 5 s saying to look while it
     /// waits for an acknowledgement (HintNow.reminder). The recorder taps and says it.
     var hinted: ((HintNow) -> Void)?
@@ -129,17 +129,7 @@ final class Nearby: NSObject, ObservableObject {
 
     /// For LiveSender's next batch: ask for riders nearby (`near`), or nil.
     var ask: Double? {
-        running && (showing || !trusted.isEmpty) ? board.after : nil
-    }
-
-    /// Escorts whose hints show (#164).
-    var trusted: [String] {
-        #if os(watchOS)
-        WatchPrefs.shared.trusted
-        #else
-        let s = RunScreenStore.shared.screen
-        return Trust.effective(s.trustedEscorts, crewRiders: LiveAlerts.shared.crewRiders, crews: s.trustCrews)
-        #endif
+        running && showing ? board.after : nil
     }
 
     /// A batch's reply (or a poll) brought riders nearby.
@@ -147,9 +137,13 @@ final class Nearby: NSObject, ObservableObject {
         board.take(feed)
         at = Date()
         failing = false
-        guard running, let es = feed.escorts else { return }
+    }
+
+    /// A Live batch's reply brought what crew-mates sent (its `crew`).
+    func took(crew: [LiveFeed.Escort]) {
+        guard running else { return }
         let now = Date().timeIntervalSince1970
-        hints.take(es, me: WhosOut.me, trusted: trusted, now: now)
+        hints.take(crew, me: WhosOut.me, now: now)
         // each message received is pinned on the run, like an Action button press
         for a in hints.arrived {
             Recorder.shared.pinMessage("\(a.hint.symbol) \(a.from): \(a.hint.title)", at: now)
@@ -192,7 +186,7 @@ final class Nearby: NSObject, ObservableObject {
     private func takeFake(_ now: Double) {
         let me = WhosOut.me ?? "rider"
         guard let e = fake.escort(t: now, me: me) else { return }
-        hints.take([e], me: me, trusted: [FakeEscort.name], now: now)
+        hints.take([e], me: me, now: now)
         for a in hints.arrived {
             Recorder.shared.pinMessage("\(a.hint.symbol) \(a.from): \(a.hint.title)", at: now)
         }

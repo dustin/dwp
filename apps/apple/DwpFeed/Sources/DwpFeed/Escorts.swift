@@ -31,13 +31,19 @@ extension LiveFeed {
         public var points: [[Double?]]
         /// Its hints from the last ten minutes (#164, Hints.swift).
         public var hints: [EscortHint]?
+        /// In a reply's `crew` (unified messages): "rider" for a crew-mate's
+        /// run, whose messages come as hints; "escort", or nil, for an escort.
+        public var role: String? = nil
 
-        enum CodingKeys: String, CodingKey { case name, session, label, picked = "icon", riders = "for", last, points, hints }
+        enum CodingKeys: String, CodingKey { case name, session, label, picked = "icon", riders = "for", last, points, hints, role }
+
+        /// A crew-mate riding, not an escort.
+        public var isRider: Bool { role == "rider" }
 
         public var icon: String { picked ?? EscortIcon.icon }
         /// Its name ("Walter's boat"), else who's sharing it, as they're
         /// called (never re-capitalized, Dustin 2026-12-24): "Escort · swift-honu".
-        public var title: String { label ?? "Escort · \(name)" }
+        public var title: String { label ?? (isRider ? name : "Escort · \(name)") }
         /// "with dustin, walter": their usernames as they are (dwp #213), or nil.
         public var with: String? {
             guard let r = riders, !r.isEmpty else { return nil }

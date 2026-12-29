@@ -64,13 +64,13 @@ struct QuickMessagesView: View {
                         HoldToSend(message: q) { send(q) }
                     } else {
                         Button { queue(q) } label: {
-                            Text(q.text).font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(.vertical, rowPadding)
+                            MessageChip(emoji: q.symbol, text: q.text, tint: q.tint, font: .headline)
                         }
+                        .buttonStyle(.plain)
                         .disabled(queued != nil)
                     }
                 }
-                Text("Shown next to you on the live maps; people who follow you get a notification. "
+                Text("Goes to your crews: on their watch if they're out, a notification if not; shown next to you on the live maps. "
                      + "Urgent ones alert everyone with the app. They alert friends, not 911.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
@@ -80,14 +80,6 @@ struct QuickMessagesView: View {
             withAnimation { scroller.scrollTo("top", anchor: .top) }
         }
         }
-    }
-
-    private var rowPadding: CGFloat {
-        #if os(watchOS)
-        4
-        #else
-        10
-        #endif
     }
 
     /// What the last message is doing: waiting for signal, or sent.

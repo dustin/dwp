@@ -14,29 +14,6 @@ final class WatchPrefs: ObservableObject {
     @Published private(set) var screen: RunScreen
     /// The quick messages the Messages page offers (edited on the phone).
     @Published private(set) var messages: [QuickMessage]
-    /// Escorts trusted or not here, until the phone has them (TrustEdit).
-    @Published private(set) var trustEdits: [TrustEdit]
-
-    /// Escorts trusted by name: the phone's list with this watch's changes on top.
-    var listed: [String] { Trust.apply(screen.trustedEscorts, trustEdits) }
-    /// Escorts whose hints show (#164): those, and with trustCrews anyone in the rider's crews.
-    var trusted: [String] {
-        Trust.effective(listed, crewRiders: LiveAlerts.shared.crewRiders, crews: screen.trustCrews)
-    }
-    /// Trusted for being in one of the rider's crews, not by name.
-    func byCrew(_ name: String) -> Bool {
-        Trust.byCrew(listed, name, crewRiders: LiveAlerts.shared.crewRiders, crews: screen.trustCrews)
-    }
-
-    func trust(_ name: String, _ on: Bool) {
-        trustEdits = Trust.adding(trustEdits, TrustEdit(name: name, on: on))
-        saveTrust()
-        Pairing.shared.tellPhone()
-    }
-
-    private func saveTrust() {
-        if let data = try? JSONEncoder().encode(trustEdits) { d.set(data, forKey: "trust-edits") }
-    }
 
     init() {
         foils = d.stringArray(forKey: "gear-foils") ?? []
@@ -45,7 +22,7 @@ final class WatchPrefs: ObservableObject {
             ?? .standard
         messages = d.data(forKey: "quick-messages").flatMap { try? JSONDecoder().decode([QuickMessage].self, from: $0) }
             ?? QuickMessage.starting
-        trustEdits = d.data(forKey: "trust-edits").flatMap { try? JSONDecoder().decode([TrustEdit].self, from: $0) } ?? []
+        d.removeObject(forKey: "trust-edits")  // escorts aren't trusted any more: the crews decide
         // Until the phone sends a gear list: the foils and boards it sent before.
         if RunChoiceStore.shared.gear.isEmpty, !foils.isEmpty || !boards.isEmpty {
             RunChoiceStore.shared.setGear(GearList.from(gear: Gear(foils: foils, boards: boards)))
@@ -75,11 +52,6 @@ final class WatchPrefs: ObservableObject {
         if let data = ctx["screen"] as? Data, let s = try? JSONDecoder().decode(RunScreen.self, from: data) {
             screen = s
             d.set(data, forKey: "run-screen")
-        }
-        // The phone has taken the trust changes up to here: its list has them.
-        if let seen = ctx["trustSeen"] as? Double, trustEdits.contains(where: { $0.seq <= seen }) {
-            trustEdits.removeAll { $0.seq <= seen }
-            saveTrust()
         }
         if let data = ctx["trips"] as? Data, let t = try? JSONDecoder().decode([String: Trip].self, from: data) {
             DestinationMemory.setHistory(t)

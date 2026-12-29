@@ -19,21 +19,6 @@ final class RunScreenStore: ObservableObject {
             .flatMap { try? JSONDecoder().decode(RunScreen.self, from: $0) } ?? .standard
     }
 
-    /// The last watch trust change taken (TrustEdit.seq), told back to the watch.
-    var trustSeen: Double {
-        get { UserDefaults.standard.double(forKey: "trust-seen") }
-        set { UserDefaults.standard.set(newValue, forKey: "trust-seen") }
-    }
-
-    /// Escorts trusted or not on the watch: each change taken once.
-    func takeWatchTrust(_ edits: [TrustEdit]) {
-        let new = edits.filter { $0.seq > trustSeen }
-        guard let last = new.map(\.seq).max() else { return }
-        trustSeen = last
-        var s = screen
-        s.trustedEscorts = Trust.apply(s.trustedEscorts, new)
-        screen = s // sends it to the watch, with trustSeen
-    }
 }
 
 /// Pages, each a layout with a field (and units) per slot, like a watch
@@ -90,9 +75,7 @@ struct RunScreenEditor: View {
                 Toggle("Color heart rate by zone", isOn: $store.screen.hrZoneColors)
                 Toggle("Ask to stop once ashore", isOn: $store.screen.askOnLand)
                 Toggle("Guide me on courses", isOn: $store.screen.guideRoute)
-                if store.screen.guideRoute || !store.screen.trustedEscorts.isEmpty {
-                    Toggle("Say route cues and escort hints aloud (the watch says them when it records)", isOn: $store.screen.routeSpoken)
-                }
+                Toggle("Say route cues and messages aloud (the watch says them when it records)", isOn: $store.screen.routeSpoken)
                 if editing == nil {
                     Button("Back to the standard pages") { store.screen.pages = RunScreen.standard.pages }
                 }
@@ -102,23 +85,6 @@ struct RunScreenEditor: View {
                 Text("Swipe between pages on the watch. Changes go to the watch the next time it's in range. "
                      + "To be guided along a route, pick it as where you're heading (\"Kaunakakai · Pailolo Channel\"): "
                      + "yellow near an edge, red past it, with taps on the watch.")
-            }
-            Section {
-                Toggle("Trust my crews", isOn: $store.screen.trustCrews)
-                    .onChange(of: store.screen.trustCrews) { _, on in if on { LiveAlerts.shared.loadCrews() } }
-                if store.screen.trustedEscorts.isEmpty {
-                    Text("None yet").foregroundStyle(.secondary)
-                }
-                ForEach(store.screen.trustedEscorts, id: \.self) { name in
-                    Text(name)
-                }
-                .onDelete { store.screen.trustedEscorts.remove(atOffsets: $0) }
-            } header: {
-                Text("Trusted escorts")
-            } footer: {
-                Text("Hints from these escorts (Go wider, Hazard, Head here…) show on the watch and phone during a Live run. "
-                     + "Trust an escort from its card on the live map, or on the watch's Stop page during a run; "
-                     + "anyone else's hints are ignored. Trust my crews also takes them from anyone in your crews.")
             }
         }
         .navigationTitle("Run screen")

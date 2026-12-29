@@ -248,7 +248,7 @@ struct PlaceGuideView: View {
     }
 }
 
-/// A trusted escort's message filling the screen (#164, #171), in the
+/// An escort's or crew-mate's message filling the screen (#164, #171), in the
 /// color the escort picked. One asking for an acknowledgement stays until
 /// a tap (or, on the watch, a turn of the crown); others go after a minute,
 /// or sooner the same way. Either way it says how (Dustin 2026-12-24: one

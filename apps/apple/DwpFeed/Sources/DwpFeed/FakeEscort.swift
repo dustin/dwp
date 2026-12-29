@@ -8,7 +8,7 @@ import Foundation
 /// takeover, the guidance page, cues and pins work as on the water. Nothing
 /// goes to dwp-api. Mirrors apps/android shared feed/FakeEscort.kt.
 public struct FakeEscort: Sendable {
-    /// Its name, trusted for its hints whatever the rider trusts.
+    /// Its name.
     public static let name = "fake-escort"
     public static let session = "fake-escort-session"
 

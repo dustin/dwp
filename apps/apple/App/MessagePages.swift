@@ -144,7 +144,8 @@ struct MessagePage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Message \(index)/\(count)").font(.caption2).foregroundStyle(.secondary)
-            Text(message.text).font(.title3.bold()).lineLimit(3).minimumScaleFactor(0.7)
+            // in its own look, as crew-mates will see it
+            MessageChip(emoji: message.symbol, text: message.text, tint: message.tint, font: .title3.bold())
             if case let (q, at)? = messages.queued, q.id == message.id {
                 Spacer(minLength: 0)
                 UndoRing(at: at, now: now, locked: locked) { messages.cancel() }
@@ -179,7 +180,7 @@ struct MessagePage: View {
             Button { messages.queue(message) } label: {
                 Text("Send").font(.headline).frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent).tint(.blue)
+            .buttonStyle(.borderedProminent).tint(message.tint.color).foregroundStyle(message.tint.ink)
             .modifier(PrimaryAction())
         }
     }

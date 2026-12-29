@@ -84,7 +84,7 @@ public struct RecorderEvent: Codable, Sendable, Equatable {
 /// fix nearest that time. Describing, moving or deleting it comes later,
 /// on the run (dwp #192); Wear OS is #193.
 ///
-/// A message from a trusted escort is pinned too, when the watch or phone
+/// A message from an escort or a crew-mate is pinned too, when the watch or phone
 /// receives it (Dustin 2026-12-24), named for it ("✋ Ka'a boat: STOP").
 public struct Pin: Codable, Sendable, Equatable {
     public var t: Double
@@ -792,34 +792,72 @@ public struct LiveBody: Codable, Sendable {
     }
 }
 
-/// A quick message sent from a live run (live/app_live.py): in a batch, and
-/// a rider's latest in GET /public/live. t is epoch seconds.
+/// A quick message sent from a live run (api/src/API/Live.hs): in a batch,
+/// and a rider's latest in GET /public/live. t is epoch seconds. Its look
+/// (emoji, color, ack; unified messages, Dustin 2026-12-29) rides along;
+/// none is a message from before messages had one.
 public struct LiveMessage: Codable, Sendable, Equatable, Identifiable {
     public var id: String
     public var t: Double
     public var text: String
     public var urgent: Bool
+    public var emoji: String?
+    public var color: String?
+    public var ack: Bool?
 
-    public init(id: String = UUID().uuidString, t: Double, text: String, urgent: Bool) {
+    public init(id: String = UUID().uuidString, t: Double, text: String, urgent: Bool,
+                emoji: String? = nil, color: String? = nil, ack: Bool? = nil) {
         self.id = id
         self.t = t
         self.text = text
         self.urgent = urgent
+        self.emoji = emoji
+        self.color = color
+        self.ack = ack
     }
+
+    /// Its emoji, else the neutral 💬 (🆘 for a call for help).
+    public var symbol: String { emoji ?? (urgent ? "🆘" : "💬") }
+    /// Its color, else the neutral gray (red for a call for help).
+    public var tint: HintColor { color.flatMap(HintColor.init(rawValue:)) ?? (urgent ? .red : .gray) }
 }
 
 /// One entry of the rider's list of quick messages (edited on the phone,
 /// picked on the watch). Urgent ones need a hold, alert everyone with the
 /// app and keep the rider red on the maps until their next message.
+///
+/// Since unified messages (Dustin 2026-12-29) each has an emoji and a color,
+/// as an escort's messages do, and can ask to be acknowledged; they go to
+/// the rider's crews. One saved before then has none and shows neutral (💬,
+/// gray) until the rider picks; Need help is always 🆘 in red.
 public struct QuickMessage: Codable, Sendable, Equatable, Identifiable, Hashable {
     public var id: String
     public var text: String
     public var urgent: Bool
+    public var emoji: String?
+    public var color: HintColor?
+    public var ack: Bool?
 
-    public init(id: String = UUID().uuidString, text: String, urgent: Bool = false) {
+    public init(id: String = UUID().uuidString, text: String, urgent: Bool = false,
+                emoji: String? = nil, color: HintColor? = nil, ack: Bool? = nil) {
         self.id = id
         self.text = text
         self.urgent = urgent
+        self.emoji = emoji
+        self.color = color
+        self.ack = ack
+    }
+
+    /// Its emoji: Need help's own, else what the rider picked, else the neutral 💬.
+    public var symbol: String { urgent ? "🆘" : (emoji ?? "💬") }
+    /// Its color: Need help's red, else what the rider picked, else the neutral gray.
+    public var tint: HintColor { urgent ? .red : (color ?? .gray) }
+    /// It asks crew-mates to acknowledge it (Need help always does).
+    public var needsAck: Bool { urgent || ack == true }
+
+    /// What goes in a batch, sent at t.
+    public func live(t: Double) -> LiveMessage {
+        LiveMessage(t: t, text: Self.clean(text), urgent: urgent, emoji: symbol, color: tint.rawValue, ack: needsAck ? true : nil)
     }
 
     /// dwp-api's limit on a message's text.
@@ -827,10 +865,10 @@ public struct QuickMessage: Codable, Sendable, Equatable, Identifiable, Hashable
 
     /// The list a new install starts with.
     public static let starting: [QuickMessage] = [
-        .init(id: "a-while", text: "Going to be a while"),
-        .init(id: "ok", text: "I'm OK"),
-        .init(id: "heading-in", text: "Heading in"),
-        .init(id: "pick-me-up", text: "Pick me up"),
+        .init(id: "a-while", text: "Going to be a while", emoji: "⏳", color: .blue),
+        .init(id: "ok", text: "I'm OK", emoji: "👍", color: .green),
+        .init(id: "heading-in", text: "Heading in", emoji: "⬇️", color: .teal),
+        .init(id: "pick-me-up", text: "Pick me up", emoji: "🚙", color: .yellow, ack: true),
         .init(id: "help", text: "Need help", urgent: true),
     ]
 

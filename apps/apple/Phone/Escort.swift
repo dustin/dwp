@@ -18,7 +18,7 @@ import UIKit
 /// one rider or all it's with, with the next batch, right away; one with a
 /// place is placed with a tap on the map first. The escort writes its own
 /// (text, emoji, color, acknowledgement) and keeps them on this phone.
-/// Riders who trust this escort see them; whose watch or phone picked each
+/// Riders in this escort's crews see them; whose watch or phone picked each
 /// up, and who acknowledged it, comes back in the live feed (EscortHint.got,
 /// .seen). The same message again within EscortHint.repeatWindow isn't sent:
 /// the one already sent flashes with how it's doing.
@@ -45,6 +45,9 @@ final class EscortSender: ObservableObject {
     @Published var hintTo: String?
     /// The messages sent this time out, newest first.
     @Published private(set) var sent: [EscortHint] = []
+    /// What crew-mates sent this escort in the last 10 min (a rider's "Pick
+    /// me up"), newest first: the reply's `crew`, as a rider's watch gets it.
+    @Published private(set) var heard: [CrewHeard] = []
     /// When each got through.
     @Published private(set) var through: [String: Date] = [:]
     /// A message tapped again too soon: the one already sent, to flash.
@@ -230,6 +233,10 @@ final class EscortSender: ObservableObject {
             let ids = Set(hints.map(\.id))
             pendingHints.removeAll { ids.contains($0.id) }
             for id in ids { through[id] = Date() }
+            struct Reply: Decodable { var crew: [LiveFeed.Escort]? }
+            let crew = (try? JSONDecoder().decode(Reply.self, from: reply))?.crew ?? []
+            heard = crew.flatMap { e in (e.hints ?? []).filter(\.showable).map { CrewHeard(from: e.title, hint: $0) } }
+                .sorted { $0.hint.t > $1.hint.t }
         case 400, 401, 403:
             struct Problem: Decodable { var error: String }
             refused = (try? JSONDecoder().decode(Problem.self, from: reply))?.error ?? "refused (\(status))"
@@ -363,10 +370,6 @@ final class EscortMessages: ObservableObject {
     }
 }
 
-extension HintColor {
-    var color: Color { Color(red: rgb.0, green: rgb.1, blue: rgb.2) }
-}
-
 /// How a sent message is doing, rider by rider (#171 receipts): "✓✓ Dustin
 /// acknowledged 4 s · ✓ Walter not picked up yet". ✓ on the server, ✓✓ on
 /// the rider's watch or phone, green once acknowledged.
@@ -411,6 +414,13 @@ enum ReceiptBadge {
     }
 }
 
+/// A message a crew-mate sent the escort, and who.
+struct CrewHeard: Identifiable, Equatable {
+    let from: String
+    let hint: EscortHint
+    var id: String { hint.id }
+}
+
 /// The live map's line about escort mode: a button to start it, or what
 /// it's sharing and a Stop. Its messages are a sheet (MessagesView, the
 /// panel's Messages button) and how the last one did is SendBanner.
@@ -437,6 +447,10 @@ struct EscortBar: View {
                 }
                 if let m = escort.placing {
                     Text("Tap the map to place \(m.text.lowercased())").font(.caption).foregroundStyle(.yellow)
+                }
+                // what riders in your crews sent you, newest first
+                ForEach(escort.heard.prefix(2)) { h in
+                    MessageChip(emoji: h.hint.symbol, text: h.hint.title, tint: h.hint.tint, note: h.from, font: .subheadline.bold())
                 }
             } else if recorder.phase != .running && recorder.phase != .saving {
                 Button { setup = true } label: {
@@ -636,7 +650,7 @@ struct MessagesView: View {
             } header: {
                 Text("Send")
             } footer: {
-                Text("A tap sends. Swipe one to edit or delete it; Edit to move them. Riders who trust you see these. ✓ sent, ✓✓ on their watch or phone, green once they have it (or acknowledged it).")
+                Text("A tap sends. Swipe one to edit or delete it; Edit to move them. Riders in your crews see these. ✓ sent, ✓✓ on their watch or phone, green once they have it (or acknowledged it).")
             }
             if !escort.sent.isEmpty {
                 Section("Sent") {
@@ -661,12 +675,17 @@ struct MessagesView: View {
     }
 }
 
-/// Writing a message (#171): text, one emoji, one of seven colors, and
-/// whether it needs an acknowledgement, has a place, and is kept.
+/// Writing a message (#171): text, one emoji, one of eight colors, and
+/// whether it needs an acknowledgement, has a place, and is kept. The one
+/// composer for an escort's messages and a rider's (unified messages, Dustin
+/// 2026-12-29): a rider's (`rider`) has no place and isn't sent from here,
+/// only saved to their list (QuickMessagesEditor).
 struct ComposerView: View {
     let start: EscortMessage?
     let editing: Bool
     var sentIt: () -> Void = {}
+    /// Writing one of the rider's own messages: it, and where it's saved.
+    var rider: (start: QuickMessage, save: (QuickMessage) -> Void)? = nil
     @ObservedObject private var escort = EscortSender.shared
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -685,36 +704,34 @@ struct ComposerView: View {
             } footer: {
                 Text("Up to \(EscortMessage.maxText) characters, so it fits the watch in big type.")
             }
-            Section("Emoji") {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 8), spacing: 6) {
-                    ForEach(EscortMessage.emojis, id: \.self) { e in
-                        Text(e).font(.title3).padding(4)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(emoji == e ? Color.gray.opacity(0.4) : .clear))
-                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color.blue, lineWidth: emoji == e ? 2 : 0))
-                            .onTapGesture { emoji = e }
-                    }
-                }
-            }
-            Section("Color") {
-                HStack(spacing: 10) {
-                    ForEach(HintColor.allCases, id: \.self) { c in
-                        Circle().fill(c.color).frame(width: 30, height: 30)
-                            .overlay(Circle().stroke(Color.primary, lineWidth: color == c ? 3 : 0).padding(-3))
-                            .onTapGesture { color = c }
-                    }
-                }
-            }
-            Section("Options") {
+            MessageLookSections(emoji: $emoji, color: $color)
+            Section {
                 Toggle("Needs acknowledgement", isOn: $ack)
-                Picker("Place on the map", selection: $place) {
-                    Text("None").tag(EscortHint.Aim?.none)
-                    Text("Go here").tag(EscortHint.Aim?.some(.go))
-                    Text("Keep clear").tag(EscortHint.Aim?.some(.avoid))
+                if rider == nil {
+                    Picker("Place on the map", selection: $place) {
+                        Text("None").tag(EscortHint.Aim?.none)
+                        Text("Go here").tag(EscortHint.Aim?.some(.go))
+                        Text("Keep clear").tag(EscortHint.Aim?.some(.avoid))
+                    }
+                    if !editing { Toggle("Save for next time", isOn: $keep) }
                 }
-                if !editing { Toggle("Save for next time", isOn: $keep) }
+            } header: {
+                Text("Options")
+            } footer: {
+                if rider != nil { Text("Crew-mates out on a run tap it away, and you see who did.") }
             }
             Section {
-                if editing {
+                if let rider {
+                    Button("Save") {
+                        var m = rider.start
+                        m.text = QuickMessage.clean(text)
+                        m.emoji = emoji
+                        m.color = color
+                        m.ack = ack ? true : nil
+                        rider.save(m)
+                        dismiss()
+                    }
+                } else if editing {
                     Button("Save") {
                         EscortMessages.shared.save(made)
                         dismiss()
@@ -735,6 +752,12 @@ struct ComposerView: View {
         .navigationTitle(editing ? "Edit message" : "New message")
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         .onAppear {
+            if let q = rider?.start {
+                text = q.text
+                emoji = q.symbol
+                color = q.tint
+                ack = q.ack == true
+            }
             guard let s = start else { return }
             text = s.text
             emoji = s.emoji

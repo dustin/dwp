@@ -181,7 +181,7 @@ struct PhoneRunView: View {
                     }
                 }
                 .overlay {
-                    // A trusted escort's hint (#164), over the pages only, so Stop and the rest stay in reach.
+                    // An escort's hint or a crew message (#164), over the pages only, so Stop and the rest stay in reach.
                     if let h = n.hint, h.full {
                         HintView(hint: h, heading: nearby.heading, course: recorder.route?.course) {
                             nearby.dismissHint(h.hint.id)

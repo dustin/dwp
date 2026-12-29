@@ -39,6 +39,9 @@ final class LiveSender: ObservableObject {
     @Published private(set) var pending: [LiveMessage] = []
     /// The last quick message the server took this run.
     @Published private(set) var lastSaid: LiveMessage?
+    /// This run's messages of the last 10 min, with whose devices have them
+    /// and who acknowledged them (the reply's `sent`, unified messages).
+    @Published private(set) var sent: [EscortHint] = []
 
     /// The same message again this soon after it is the same message.
     static let sameAgainAfter: TimeInterval = 120
@@ -67,6 +70,7 @@ final class LiveSender: ObservableObject {
             failing = nil
             limit = Live.maxPoints
             lastSaid = nil
+            sent = []
             pending = Self.loadPending(session: id)
             lastSent = pending.last
             Nearby.shared.begin()
@@ -98,8 +102,9 @@ final class LiveSender: ObservableObject {
         // snaps back past the send point, or a second hold, must not alert
         // everyone again (2026-12-25: a loop sent Need help 30 times).
         if let p = lastSent, p.text == text, p.urgent == q.urgent, t - p.t < Self.sameAgainAfter { return true }
-        lastSent = LiveMessage(t: t, text: text, urgent: q.urgent)
-        pending.append(LiveMessage(t: t, text: text, urgent: q.urgent))
+        let m = q.live(t: t)
+        lastSent = m
+        pending.append(m)
         savePending()
         // pinned on the run where it was sent, like a received escort message (Dustin 2026-12-24);
         // one taken back with Undo never gets here
@@ -209,6 +214,9 @@ final class LiveSender: ObservableObject {
             case 200:
                 let r = try? JSONDecoder().decode(Reply.self, from: reply)
                 if !b.acks.isEmpty { Nearby.shared.told(b.acks) }  // acknowledged and taken
+                // what crew-mates sent this rider, riders and escorts alike
+                Nearby.shared.took(crew: r?.crew ?? [])
+                if let s = r?.sent { sent = s } else if r != nil { sent = [] }
                 if b.asked {
                     if let near = r?.near { Nearby.shared.took(near) } else { Nearby.shared.missed() }
                 }
@@ -296,6 +304,8 @@ final class LiveSender: ObservableObject {
         var last: Double?  // the server stores REAL
         var messages: [String]?  // ids of the quick messages it has
         var near: LiveFeed?  // riders nearby, when the batch asked
+        var crew: [LiveFeed.Escort]?  // what crew-mates sent this rider (unified messages)
+        var sent: [EscortHint]?  // this run's own messages, with receipts
     }
 
     private struct Problem: Decodable {
