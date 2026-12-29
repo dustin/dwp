@@ -28,6 +28,8 @@ public struct CamSite: Sendable, Equatable, Identifiable {
     public var right: String?
     /// Known ranges of dx and what they mean for a run (Wailea only); empty elsewhere.
     public var bands: [CamBand] = []
+    /// The cam's own live page, as the site's pages link it (kihei.md, maliko.md).
+    public var url: String? = nil
     public var id: String { site }
 
     static let downCoast = ("toward Mākena", "toward Kīhei")
@@ -43,13 +45,13 @@ public struct CamSite: Sendable, Equatable, Identifiable {
     public static func of(_ spot: Spot) -> [CamSite] {
         switch spot {
         case .kihei: return [
-            CamSite(site: "ulua", name: "Ulua", kinds: ["flow", "frame"], left: downCoast.0, right: downCoast.1),
-            CamSite(site: "wailea", name: "Wailea", kinds: ["flow", "frame"], left: downCoast.0, right: downCoast.1, bands: CamBand.wailea),
-            CamSite(site: "poolenalena", name: "Poʻolenalena", kinds: ["flow", "frame"], left: "offshore", right: "inshore"),
-            CamSite(site: "wailea_pano", name: "Hillside", kinds: ["kihei", "wailea", "makena"]),
+            CamSite(site: "ulua", name: "Ulua", kinds: ["flow", "frame"], left: downCoast.0, right: downCoast.1, url: "https://www.ozolio.com/explore/GQRS00000091"),
+            CamSite(site: "wailea", name: "Wailea", kinds: ["flow", "frame"], left: downCoast.0, right: downCoast.1, bands: CamBand.wailea, url: "https://www.grandwailea.com/grand-wailea-maui-webcam"),
+            CamSite(site: "poolenalena", name: "Poʻolenalena", kinds: ["flow", "frame"], left: "offshore", right: "inshore", url: "https://makenasurf.org/makena-surf-beach-camera/"),
+            CamSite(site: "wailea_pano", name: "Hillside", kinds: ["kihei", "wailea", "makena"], url: "https://alertwest.live/cam-console/15812"),
         ]
         case .maliko: return [
-            CamSite(site: "kahului_harbor", name: "Kahului Harbor", kinds: ["flow", "frame"], left: "left", right: "right"),
+            CamSite(site: "kahului_harbor", name: "Kahului Harbor", kinds: ["flow", "frame"], left: "left", right: "right", url: "https://www.surfline.com/surf-report/kahului-harbor/5842041f4e65fad6a7708de6"),
         ]
         }
     }

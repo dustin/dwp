@@ -43,6 +43,8 @@ data class CamSite(
     val right: String? = null,
     /** Known ranges of dx and what they mean for a run (Wailea only); empty elsewhere. */
     val bands: List<CamBand> = emptyList(),
+    /** The cam's own live page, as the site's pages link it (kihei.md, maliko.md). */
+    val url: String? = null,
 ) {
     companion object {
         private const val MAKENA = "toward Mākena"
@@ -56,12 +58,12 @@ data class CamSite(
 
         fun of(spot: Spot): List<CamSite> = when (spot) {
             Spot.KIHEI -> listOf(
-                CamSite("ulua", "Ulua", listOf("flow", "frame"), MAKENA, KIHEI),
-                CamSite("wailea", "Wailea", listOf("flow", "frame"), MAKENA, KIHEI, CamBand.WAILEA),
-                CamSite("poolenalena", "Poʻolenalena", listOf("flow", "frame"), "offshore", "inshore"),
-                CamSite("wailea_pano", "Hillside", listOf("kihei", "wailea", "makena")),
+                CamSite("ulua", "Ulua", listOf("flow", "frame"), MAKENA, KIHEI, url = "https://www.ozolio.com/explore/GQRS00000091"),
+                CamSite("wailea", "Wailea", listOf("flow", "frame"), MAKENA, KIHEI, CamBand.WAILEA, "https://www.grandwailea.com/grand-wailea-maui-webcam"),
+                CamSite("poolenalena", "Poʻolenalena", listOf("flow", "frame"), "offshore", "inshore", url = "https://makenasurf.org/makena-surf-beach-camera/"),
+                CamSite("wailea_pano", "Hillside", listOf("kihei", "wailea", "makena"), url = "https://alertwest.live/cam-console/15812"),
             )
-            Spot.MALIKO -> listOf(CamSite("kahului_harbor", "Kahului Harbor", listOf("flow", "frame"), "left", "right"))
+            Spot.MALIKO -> listOf(CamSite("kahului_harbor", "Kahului Harbor", listOf("flow", "frame"), "left", "right", url = "https://www.surfline.com/surf-report/kahului-harbor/5842041f4e65fad6a7708de6"))
         }
     }
 }

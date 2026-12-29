@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -242,6 +243,13 @@ fun CamsScreen(spot: Spot) {
                     })
             }
             item { Text(caption(shot, cam, daysBack), fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
+            cam.url?.let { url ->
+                item {
+                    val uri = LocalUriHandler.current
+                    Text("Open the live cam ↗", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp,
+                        modifier = Modifier.clickable { runCatching { uri.openUri(url) } })
+                }
+            }
             item {
                 LazyRow(state = strip, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(shown, key = { it.t }) { s ->

@@ -139,6 +139,9 @@ struct CamsView: View {
                     .background(Color.black)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     Text(caption(shot, cam)).font(.subheadline.monospacedDigit())
+                    if let u = cam.url.flatMap(URL.init(string:)) {
+                        Link("Open the live cam ↗", destination: u).font(.subheadline)
+                    }
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 4) {
