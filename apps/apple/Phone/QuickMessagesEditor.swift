@@ -60,9 +60,7 @@ struct QuickMessagesEditor: View {
             } header: {
                 Text("Messages")
             } footer: {
-                Text("""
-                Send one from the Messages page on your watch, or the run screen here, while a run records.                 It goes to everyone in your crews: on their watch if they're out on a run, as a notification if not.                 It also shows next to you on the live maps for 15 minutes. Tap one to change its words, emoji or color.                 Gray 💬 ones are from before messages had a look.
-                """)
+                Text("Your crews get these during a run. Tap one to edit it.")
             }
             Section {
                 ForEach(urgent) { m in
