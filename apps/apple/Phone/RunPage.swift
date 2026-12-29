@@ -762,8 +762,8 @@ struct RunMap: View {
                         .annotationTitles(.hidden)
                     }
                 }
-                ForEach(heads.filter { $0.trail.count > 1 }) { h in
-                    MapPolyline(coordinates: h.trail).stroke(h.color.opacity(0.85), lineWidth: 3)
+                ForEach(heads.flatMap(\.trail).filter { $0.coords.count > 1 }) { piece in
+                    MapPolyline(coordinates: piece.coords).stroke(piece.color.opacity(0.85), lineWidth: 3)
                 }
                 ForEach(heads) { h in
                     Annotation("", coordinate: h.coordinate) {
@@ -949,6 +949,7 @@ struct RunMapScreen: View {
     @State private var withTracks: [String: [TrackPoint]] = [:]
     /// Each rider's track, simplified for drawing their trail (#224).
     @State private var withLines: [String: [TrackPoint]] = [:]
+    @State private var withPieces: [String: [TrailPiece]] = [:]
     @AppStorage("replayTrails") private var trails = false
 
     static let pauwela = CLLocationCoordinate2D(latitude: 21.018, longitude: -156.421)
@@ -1025,8 +1026,10 @@ struct RunMapScreen: View {
         return together.enumerated().compactMap { i, o in
             guard shownWith.contains(o.runId), let pts = withTracks[o.runId], let first = pts.first, let last = pts.last,
                   t >= first.t, t <= last.t, let p = Track.at(t, in: pts) else { return nil }
-            let trail = trails ? (withLines[o.runId] ?? []).prefix { $0.t <= t }.map(\.coordinate) + [p.coordinate] : []
-            return MapHead(id: o.runId, color: compareColors[(i + 1) % compareColors.count], coordinate: p.coordinate, trail: trail)
+            let color = compareColors[(i + 1) % compareColors.count]
+            let trail = trails ? TrailPiece.upTo(t, here: p.coordinate, pieces: withPieces[o.runId] ?? [],
+                                                 points: withLines[o.runId] ?? []) : []
+            return MapHead(id: o.runId, color: color, coordinate: p.coordinate, trail: trail)
         }
     }
 
@@ -1073,7 +1076,9 @@ struct RunMapScreen: View {
                                 await OtherRiders.shared.track(o.rider, o.runId) { pts in
                                     let recorded = pts.filter { !$0.synthetic }
                                     withTracks[o.runId] = recorded
-                                    withLines[o.runId] = Track.simplify(recorded)
+                                    let line = Track.simplify(recorded)
+                                    withLines[o.runId] = line
+                                    withPieces[o.runId] = TrailPiece.pieces(o.runId, line, color: compareColors[(i + 1) % compareColors.count])
                                 }
                             }
                         }
@@ -1192,5 +1197,36 @@ struct MapHead: Identifiable {
     var color: Color
     var coordinate: CLLocationCoordinate2D
     /// Where they've been up to now, when trails are on (#224).
-    var trail: [CLLocationCoordinate2D] = []
+    var trail: [TrailPiece] = []
+}
+
+/// A piece of another rider's trail. The pieces they've finished never
+/// change, so the map keeps them and only redraws the newest one each frame.
+struct TrailPiece: Identifiable {
+    var id: String
+    var color: Color
+    var coords: [CLLocationCoordinate2D]
+    /// When the piece ends, on the time of day.
+    var end: Double
+
+    static let size = 64
+
+    /// A track cut into pieces of `size` points, each starting where the last ended.
+    static func pieces(_ id: String, _ points: [TrackPoint], color: Color) -> [TrailPiece] {
+        guard points.count > 1 else { return [] }
+        return stride(from: 0, to: points.count - 1, by: size).map { i in
+            let part = points[i...min(i + size, points.count - 1)]
+            return TrailPiece(id: "\(id)-\(i)", color: color, coords: part.map(\.coordinate), end: part.last!.t)
+        }
+    }
+
+    /// The finished pieces, then the one under way up to `here` at time `t`.
+    static func upTo(_ t: Double, here: CLLocationCoordinate2D, pieces: [TrailPiece], points: [TrackPoint]) -> [TrailPiece] {
+        guard let first = pieces.first, !points.isEmpty else { return [] }
+        let done = Array(pieces.prefix { $0.end <= t })
+        // Where the finished pieces end: the next piece's first point.
+        let start = min(done.count * size, points.count - 1)
+        let tail = points[start...].prefix { $0.t <= t }.map(\.coordinate)
+        return done + [TrailPiece(id: first.id + "-tip", color: first.color, coords: tail + [here], end: t)]
+    }
 }

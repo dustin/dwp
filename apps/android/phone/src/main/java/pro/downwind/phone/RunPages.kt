@@ -926,14 +926,14 @@ private fun RunTrackMap(
     lines: List<BeachLine> = emptyList(), modifier: Modifier,
     /** Others on the same clock in a run replay (#110): color (#rrggbb) and where. */
     heads: List<Pair<String, TrackPoint>> = emptyList(),
-    /** Where each of them has been up to now, when trails are on (#224): color and points. */
-    trails: List<Pair<String, List<TrackPoint>>> = emptyList(),
+    /** Where each of them has been up to now, when trails are on (#224). */
+    trails: List<Trail> = emptyList(),
 ) {
     val context = LocalContext.current
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts", "trails", "heads")) {
+            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts", "trails", "trails-tip", "heads")) {
                 style.addSource(GeoJsonSource(id, collection(emptyList())))
             }
             // What the trim cut off, faint, from the start and finish dots out.
@@ -966,9 +966,11 @@ private fun RunTrackMap(
             style.addLayer(SymbolLayer("callouts-icon", "callouts").withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true), PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM)))
-            style.addLayer(LineLayer("trails-line", "trails").withProperties(
-                PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineOpacity(0.85f), PropertyFactory.lineWidth(3f),
-                PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
+            for (id in listOf("trails", "trails-tip")) {
+                style.addLayer(LineLayer("$id-line", id).withProperties(
+                    PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineOpacity(0.85f), PropertyFactory.lineWidth(3f),
+                    PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
+            }
             style.addLayer(CircleLayer("heads-dot", "heads").withProperties(
                 PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(6f),
                 PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2f)))
@@ -1048,10 +1050,17 @@ private fun RunTrackMap(
             runCatching { m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), pad)) }
         }
     }
-    LaunchedEffect(map, trails) {
+    // The trail up to its last point passed changes only when a point is
+    // passed; the short tip from there to the dot is all that moves each frame.
+    LaunchedEffect(map, trails.map { it.color to it.passed }) {
         val style = map?.style ?: return@LaunchedEffect
-        (style.getSource("trails") as? GeoJsonSource)?.setGeoJson(
-            collection(trails.filter { it.second.size > 1 }.map { (c, pts) -> feature(line(pts), mapOf("color" to c)) }))
+        (style.getSource("trails") as? GeoJsonSource)?.setGeoJson(collection(trails.filter { it.passed > 1 }
+            .map { feature(line(it.points.subList(0, it.passed)), mapOf("color" to it.color)) }))
+    }
+    LaunchedEffect(map, trails.map { it.here }) {
+        val style = map?.style ?: return@LaunchedEffect
+        (style.getSource("trails-tip") as? GeoJsonSource)?.setGeoJson(collection(trails.filter { it.passed > 0 }
+            .map { feature(line(listOf(it.points[it.passed - 1], it.here)), mapOf("color" to it.color)) }))
     }
     LaunchedEffect(map, heads) {
         val style = map?.style ?: return@LaunchedEffect
@@ -1161,7 +1170,11 @@ fun RunMapScreen(id: String, back: () -> Unit) {
         together.mapIndexedNotNull { i, o ->
             val pts = withLines[o.runId]?.takeIf { o.runId in shownWith && it.isNotEmpty() } ?: return@mapIndexedNotNull null
             val here = Track.at(t, withTracks[o.runId] ?: pts) ?: return@mapIndexedNotNull null
-            REPLAY_COLORS[(i + 1) % REPLAY_COLORS.size] to (pts.takeWhile { it.t <= t } + here)
+            // How many points they've passed: the first point after t.
+            var lo = 0
+            var hi = pts.size
+            while (lo < hi) { val mid = (lo + hi) / 2; if (pts[mid].t <= t) lo = mid + 1 else hi = mid }
+            Trail(REPLAY_COLORS[(i + 1) % REPLAY_COLORS.size], pts, lo, here)
         }
     } ?: emptyList()
     Box(Modifier.fillMaxSize()) {
@@ -1258,6 +1271,9 @@ fun RunMapScreen(id: String, back: () -> Unit) {
         }
     }
 }
+
+/** Another rider's trail in a run replay (#224): their simplified track, how many points they've passed, and where they are. */
+private class Trail(val color: String, val points: List<TrackPoint>, val passed: Int, val here: TrackPoint)
 
 @Composable
 private fun Big(v: String, unit: String) {
