@@ -102,8 +102,10 @@ const hstDay = t => new Date(t - 10 * 3600e3).toISOString().slice(0, 10);
 const forecastRows = await fetchWindForecast("hookipa", d3.range(8).map(k => hstDay(Date.now() + k * 86400e3)));
 const hookipaToday = await fetchRecentWind("hookipa", 14).catch(() => []);
 // Kanaha's blend: PacIOOS from its own cell, the other models from Hoʻokipa's.
+// PacIOOS runs about 5 days out and the blend needs it, so only ask for
+// today and the next 5 (a missing day just reads as no rows).
 const kanahaForecast = blendRows("kanaha", {
-  kanaha: await fetchWindForecast("kanaha", d3.range(8).map(k => hstDay(Date.now() + k * 86400e3))).catch(() => []),
+  kanaha: await fetchWindForecast("kanaha", d3.range(6).map(k => hstDay(Date.now() + k * 86400e3))).catch(() => []),
   hookipa: forecastRows,
 });
 const kanahaToday = await fetchRecentWind("kanaha", 14).catch(() => []);
