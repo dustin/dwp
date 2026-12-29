@@ -223,8 +223,21 @@ export function routeFeatures(routes) {
   return out;
 }
 
-// A rider's latest quick message from the run, with when they sent it.
-const said = m => `${m.text} · ${clock(new Date(m.t * 1000))}`;
+// A message's colors, as the apps draw them (HintColor), and which want black words.
+const MSG_COLORS = {
+  blue: '#0a84ff', red: '#ff3b30', orange: '#ff9f0a', yellow: '#ffd60a',
+  green: '#34c759', teal: '#30b0c7', purple: '#5e5ce6', gray: '#636369',
+};
+const DARK_INK = new Set(['yellow']);
+
+// A message's look: its emoji and color, else neutral (💬 gray), or 🆘 red for a call for help.
+const look = m => {
+  const color = MSG_COLORS[m.color] ? m.color : m.urgent ? 'red' : 'gray';
+  return { emoji: m.emoji ?? (m.urgent ? '🆘' : '💬'), bg: MSG_COLORS[color], ink: DARK_INK.has(color) ? '#000' : '#fff' };
+};
+
+// A rider's latest quick message from the run, its emoji first, with when they sent it.
+const said = m => `${look(m).emoji} ${m.text} · ${clock(new Date(m.t * 1000))}`;
 
 // "12 s", "3 min", "1 h 5 min"
 export function ago(s) {
@@ -645,7 +658,7 @@ export function liveMap({ riders: only = null, names = new Map(), fetchLive = nu
       </div>
       ${to ? html`<div class="live-to" title=${to}>${to}</div>` : ''}
       ${where ? html`<div class="muted">${where}</div>` : ''}
-      ${s.message ? html`<div class="live-msg${s.message.urgent ? ' urgent' : ''}">${said(s.message)}</div>` : ''}
+      ${s.message ? html`<div class="live-msg${s.message.urgent ? ' urgent' : ''}" style="--mbg:${look(s.message).bg};--mink:${look(s.message).ink}">${said(s.message)}</div>` : ''}
       ${offCourse(s) ? html`<div class="live-off" title=${offCourse(s)}>⚠ ${offCourse(s)}</div>` : ''}
       ${s.replay ? html`<div class="live-replay">▶ ${replayNote(s.replay)}</div>` : ''}
       ${s.test ? html`<div class="live-replay">🧪 Test run: off everyone else's maps</div>` : ''}

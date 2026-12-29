@@ -44,8 +44,8 @@ pager: false
   .live-head-dot.emoji span { left: 26px; top: 0; }
   .live-head-dot span { position: absolute; left: 18px; top: -4px; white-space: nowrap; font: 600 12px/1.2 var(--sans-serif);
     color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
-  .live-msg { margin-top: 4px; font-size: 13px; font-weight: 600; }
-  .live-msg.urgent, .live-card.help .live-name b { color: #ff6b66; }
+  .live-msg { margin-top: 4px; font-size: 13px; font-weight: 600; display: inline-block; padding: 2px 8px; border-radius: 8px; background: var(--mbg, #636369); color: var(--mink, #fff); }
+  .live-card.help .live-name b { color: #ff6b66; }
   .live-card.help { background: #3a1312; border-left-color: #e5322d; }
   .live-off { margin-top: 4px; font-size: 13px; font-weight: 600; color: #ff9f0a; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .live-head-dot.off { box-shadow: 0 0 0 3px #ff9500, 0 0 0 4px #0006; }
