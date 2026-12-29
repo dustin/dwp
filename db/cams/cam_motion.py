@@ -70,6 +70,15 @@ def tls(cam):
 
 # Longest believable HLS segment, seconds (Ozolio's are 3-6).
 MAX_SEGMENT = 60
+# How long a cam's stream may stay broken upstream (StreamGlitch) before the
+# round fails over it, s: Ozolio's clock glitches come and go, so a short one
+# is logged as a skipped reading instead of failing the service each round.
+GLITCH_GRACE = 3 * 3600
+
+
+class StreamGlitch(OSError):
+    """The cam's stream is up but unusable (no believable segments): the
+    camera's problem, not ours."""
 
 
 def segments(src, n, get):
@@ -96,7 +105,7 @@ def segments(src, n, get):
             runs.append([])
     segs = next((r for r in reversed(runs) if r), [])[-n:]
     if not segs:
-        raise OSError(f"no usable segments in {src}")
+        raise StreamGlitch(f"no usable segments in {src}")
     return segs
 
 
@@ -467,10 +476,33 @@ def main():
                 continue
         try:
             measure(name, a)
+        except StreamGlitch as e:
+            print(f"{name}: {e!r}", file=sys.stderr)
+            if glitched(name, a):
+                failed = True
         except Exception as e:  # one cam being down shouldn't stop the others
             print(f"{name}: {e!r}", file=sys.stderr)
             failed = True
     sys.exit(1 if failed else 0)
+
+
+def glitched(name, a):
+    """Note a StreamGlitch round for cam name as a skipped reading (so an
+    older reading doesn't stand), and say whether it's gone on long enough
+    to fail the round: GLITCH_GRACE since its last measured reading, or since
+    the streams came up today (05:30 HST) if that's later. Without --log
+    there's no history, so it always fails."""
+    if not a.log:
+        return True
+    d = a.log.format(cam=name)
+    now = time.time()
+    line = json.dumps({"stamp": datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                       "skipped": "cam stream broken"})
+    if a.mqtt:
+        publish(a.mqtt, f"weather/conditions/{name}_motion", line)
+    log(d, line)
+    dawn = (now - 10 * 3600) // 86400 * 86400 + 10 * 3600 + 5.5 * 3600
+    return now - max(last_measured(d) or 0, dawn) >= GLITCH_GRACE
 
 
 if __name__ == "__main__":
