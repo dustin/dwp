@@ -46,6 +46,7 @@ The replica only ever takes writes from here, so nothing on it is lost
 by replacing it.
 """
 import argparse
+import collections
 import json
 import os
 import re
@@ -134,18 +135,27 @@ def ident(s):
 PULL = [False]  # --pull: the replica's side's server does the inserts
 
 
+Attach = collections.namedtuple("Attach", "uri token cat ext")
+
+
 def replica_attach(where=None):
-    """A side's URI, token and catalog, from its quack-init.sql, for the
-    other side's server to ATTACH it (the replica's, unless where)."""
-    with open(os.path.join(where or REP, "quack-init.sql")) as f:
+    """A side's URI, token, the catalog its tables show under and the
+    statements its extension needs, from its quack-init.sql, for the other
+    side's server to ATTACH it (the replica's, unless where). Only a quack
+    ATTACH counts: anything else and there is nothing to reach the side by.
+    db/test_replicate.py replaces this with one for sides that are local
+    DuckDB files."""
+    path = os.path.join(where or REP, "quack-init.sql")
+    with open(path) as f:
         init = f.read()
     m = re.search(r"ATTACH '(quack:[^']+)' AS \w+ \(TOKEN '([^']*)'\)", init)
     if not m or not m.group(2):
-        raise Failed(f"no quack ATTACH with a token in {REP}/quack-init.sql")
+        raise Failed(f"no quack ATTACH with a token in {path}")
     # The replica's server shows its catalogs under the alias:
     # dwp_replica.<catalog>.main.<table>.
     use = re.search(r"^\s*USE\s+(\w+)\s*;", init, re.M | re.I)
-    return m.group(1), m.group(2), use.group(1) if use else "dwp"
+    return Attach(m.group(1), m.group(2), use.group(1) if use else "dwp",
+                  "INSTALL quack; LOAD quack;\n")
 
 
 CATALOG = """
@@ -183,6 +193,22 @@ def schema_views():
         if m:
             out[m.group(1)] = st.strip() + ";"
     return out
+
+
+EXCLUDE = re.compile(r"EXCLUDE\s*\(([^()]*)\)", re.I)
+
+
+def same_view(a, b):
+    """Whether two views are the same, ignoring the order DuckDB lists
+    EXCLUDE's columns in. It doesn't stay put: after a write the saved DDL
+    of a view with two or more can come back with them swapped, which reads
+    as a schema change and would remake the view every pass (dwp #229). The
+    order doesn't change the view. A window's EXCLUDE CURRENT ROW has no
+    parentheses and isn't touched."""
+    def tidy(sql):
+        return EXCLUDE.sub(lambda m: "EXCLUDE (" + ", ".join(
+            sorted(x.strip() for x in m.group(1).split(","))) + ")", sql or "")
+    return tidy(a) == tidy(b)
 
 
 def fingerprints(where, tables):
@@ -287,7 +313,7 @@ def schema(src, rep, apply):
                 continue
             src["view"][v] = ddl
             from_schema.add(v)
-        if rep["view"].get(v) != ddl:
+        if not same_view(rep["view"].get(v), ddl):
             drop = f"DROP VIEW IF EXISTS main.{ident(v)};\n" if v in rep["view"] else ""
             views.append((f"view {v}" + (" changed" if drop else " new"), drop + ddl))
     for v in rep["view"]:
@@ -320,39 +346,34 @@ def schema(src, rep, apply):
         # the view; say which.
         have = catalog(REP)["view"]
         for v, ddl in src["view"].items():
-            if v not in have or (v not in from_schema and have[v] != ddl):
+            if v not in have or (v not in from_schema and not same_view(have[v], ddl)):
                 log(f"warning: view {v}: still missing or different on the replica")
     return fresh, bool(changes or want_views)
 
 
 def copy_rows(t, where_sql=""):
-    if PULL[0]:
-        # The replica's side's server attaches the database's side and
-        # reads from it, for a host filling itself (dwp-failover).
-        uri, token, cat = replica_attach(SRC)
-        sql = f"""
-INSTALL quack; LOAD quack;
-DETACH DATABASE IF EXISTS {ALIAS}_src;
-ATTACH {q(uri)} AS {ALIAS}_src (TOKEN {q(token)});
-INSERT INTO main.{ident(t)} SELECT * FROM {ALIAS}_src.{ident(cat)}.main.{ident(t)} x {where_sql};
-DETACH {ALIAS}_src;
+    pull = PULL[0]
+    # The replica's side's server attaches the database's side and reads from
+    # it, for a host filling itself (dwp-failover); otherwise this side's
+    # server attaches the replica and writes to it.
+    a = replica_attach(SRC if pull else None)
+    alias = f"{ALIAS}_src" if pull else ALIAS
+    own = f"main.{ident(t)}"
+    there = f"{alias}.{ident(a.cat)}.main.{ident(t)}" if a.cat else f"{alias}.main.{ident(t)}"
+    into, from_ = (own, there) if pull else (there, own)
+    token = f" (TOKEN {q(a.token)})" if a.token else ""
+    sql = f"""
+{a.ext}DETACH DATABASE IF EXISTS {alias};
+ATTACH {q(a.uri)} AS {alias}{token};
+INSERT INTO {into} SELECT * FROM {from_} x {where_sql};
+DETACH {alias};
 """
-        where = REP
-    else:
-        uri, token, cat = replica_attach()
-        sql = f"""
-INSTALL quack; LOAD quack;
-DETACH DATABASE IF EXISTS {ALIAS};
-ATTACH {q(uri)} AS {ALIAS} (TOKEN {q(token)});
-INSERT INTO {ALIAS}.{ident(cat)}.main.{ident(t)} SELECT * FROM main.{ident(t)} x {where_sql};
-DETACH {ALIAS};
-"""
-        where = SRC
+    where = REP if pull else SRC
     t0 = time.monotonic()
     try:
         run(where, sql)
     except Failed as e:
-        raise Failed(str(e).replace(token, "<token>")) from None
+        raise Failed(str(e).replace(a.token, "<token>") if a.token else str(e)) from None
     if time.monotonic() - t0 > 30:
         log(f"{t}: copied in {time.monotonic() - t0:.0f}s")
 
