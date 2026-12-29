@@ -18,9 +18,30 @@ final class RunChoiceStore: ObservableObject {
 
     @Published private(set) var activities: [Activity]
     @Published private(set) var gear: GearList
-    /// The last activity picked: the next run starts as one of those.
+    /// The start screen's activity. A run starts as the rider's usual at
+    /// the beach they're at (RunHabits); away from any, the last one used.
     @Published var choice: ActivityChoice {
         didSet { if let data = try? JSONEncoder().encode(choice) { d.set(data, forKey: "run-activity") } }
+    }
+    /// They changed the activity on this start screen: it's theirs, not the usual.
+    @Published var picked = false
+
+    /// A start screen opens.
+    func opened(at start: String?) {
+        picked = false
+        at(start)
+    }
+
+    /// The beach they're at, once known or when it changes: its usual,
+    /// unless they've picked.
+    func at(_ start: String?) {
+        guard !picked, let start, let c = RunHabits.get(start), c != choice else { return }
+        choice = c
+    }
+
+    /// The run starts: a pick at a beach stands there where it has no clear usual.
+    func starting(at start: String?) {
+        if picked, let start { RunHabits.set(choice, for: start) }
     }
 
     init() {
@@ -96,11 +117,15 @@ struct ActivityPickList: View {
 
     var body: some View {
         List {
-            Toggle("Downwind", isOn: $store.choice.downwind)
+            Toggle("Downwind", isOn: Binding(get: { store.choice.downwind }, set: {
+                store.choice.downwind = $0
+                store.picked = true
+            }))
             Section {
                 ForEach(store.activities) { a in
                     Button {
                         store.choice.slug = a.slug
+                        store.picked = true
                         dismiss()
                     } label: {
                         HStack {

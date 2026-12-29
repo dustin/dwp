@@ -627,4 +627,27 @@ final class SharedCasesTests: XCTestCase {
         }
         XCTAssertGreaterThan(n, 0)
     }
+
+    /// What a run starts as at a beach (run-defaults): the usual there, else the newer of pick and run.
+    func testRunHabits() throws {
+        let doc = try testcase("run-habits.json")
+        let rule = try XCTUnwrap(doc["rule"] as? [String: Any])
+        XCTAssertEqual((rule["recent"] as! NSNumber).intValue, RunHabits.recent)
+        XCTAssertEqual((rule["clear"] as! NSNumber).doubleValue, RunHabits.clear, accuracy: 1e-12)
+        func choice(_ a: [Any]) -> ActivityChoice { ActivityChoice(slug: a[0] as! String, downwind: a[1] as! Bool) }
+        for c in try XCTUnwrap(doc["cases"] as? [[String: Any]]) {
+            let name = c["name"] as! String
+            let runs = (c["runs"] as! [[Any]]).map {
+                RunHabits.Ran(t: ($0[0] as! NSNumber).doubleValue, beach: $0[1] as! String, choice: choice(Array($0[2...])))
+            }
+            let habits = RunHabits.habits(runs)
+            let picks = (c["picks"] as! [String: [Any]]).mapValues {
+                HabitPick(choice: choice($0), t: ($0[2] as! NSNumber).doubleValue)
+            }
+            for (beach, want) in c["expect"] as! [String: Any] {
+                let got = RunHabits.choice(habits[beach], pick: picks[beach])
+                XCTAssertEqual(got, (want as? [Any]).map(choice), "\(name): \(beach)")
+            }
+        }
+    }
 }

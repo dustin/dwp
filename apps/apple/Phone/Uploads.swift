@@ -439,7 +439,10 @@ final class GearStore: ObservableObject {
     static let base = URL(string: "https://d2qwe1xndvncw9.cloudfront.net/runs/")!
 
     @Published private(set) var gear: Gear? {
-        didSet { DestinationMemory.setHistory(gear?.trips) }  // where runs from each beach last went (#62)
+        didSet {
+            DestinationMemory.setHistory(gear?.trips)  // where runs from each beach last went (#62)
+            RunHabits.setHistory(gear?.habits)  // what they usually ride from each
+        }
     }
     private var rider: String?
 

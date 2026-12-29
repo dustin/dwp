@@ -20,8 +20,10 @@ import pro.downwind.wear.feed.GearList
 import pro.downwind.wear.feed.GearMemory
 import pro.downwind.wear.feed.GearName
 import pro.downwind.wear.feed.GearPicks
+import pro.downwind.wear.feed.HabitPick
 import pro.downwind.wear.feed.MapEmoji
 import pro.downwind.wear.feed.RiderHue
+import pro.downwind.wear.feed.RunHabits
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.Trip
@@ -219,6 +221,22 @@ object RunPrefs {
 
     private val PICKS = MapSerializer(String.serializer(), Trip.serializer())
 
+    /** What a run from beach `start` starts as (RunHabits): the rider's usual there, else the newer of their last pick there and their newest run from there. */
+    fun activityAt(start: String): ActivityChoice? =
+        RunHabits.choice(state.value.habits[start], activityPicks()[start])
+
+    /** A pick on the start screen at a beach, as of now: it stands there where the beach has no clear usual. */
+    fun rememberActivity(start: String, c: ActivityChoice) {
+        val m = activityPicks().toMutableMap()
+        m[start] = HabitPick(c, System.currentTimeMillis() / 1000.0)
+        prefs.edit().putString("activity-picks", recJson.encodeToString(ACTIVITY_PICKS, m)).apply()
+    }
+
+    private val ACTIVITY_PICKS = MapSerializer(String.serializer(), HabitPick.serializer())
+
+    private fun activityPicks(): Map<String, HabitPick> =
+        prefs.getString("activity-picks", null)?.let { runCatching { recJson.decodeFromString(ACTIVITY_PICKS, it) }.getOrNull() } ?: emptyMap()
+
     private fun picks(): Map<String, Trip> =
         prefs.getString("destination-picks", null)?.let { runCatching { recJson.decodeFromString(PICKS, it) }.getOrNull() } ?: emptyMap()
 
@@ -251,16 +269,10 @@ object RunPrefs {
         onChange?.invoke()
     }
 
-    var live: Boolean
-        get() = prefs.getBoolean("live", true)
-        set(v) {
-            prefs.edit().putBoolean("live", v).apply()
-        }
-
     /**
      * The watch keeps its screen fully on while a run records: the one way to stop
      * the watch face taking over that every watch honours. Costs battery, so off
-     * until turned on (this device only, like [live]).
+     * until turned on (this device only).
      */
     var keepOn: Boolean
         get() = prefs.getBoolean("keep-on", false)

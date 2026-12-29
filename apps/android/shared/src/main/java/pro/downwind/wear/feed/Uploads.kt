@@ -466,6 +466,8 @@ data class Gear(
     val stats: RiderStats? = null,
     /** Where they last went from each start beach (#62): RunPrefs.destination. */
     val trips: Map<String, Trip> = emptyMap(),
+    /** What they usually ride from each start beach: RunHabits, RunPrefs.activityAt. */
+    val habits: Map<String, BeachHabit> = emptyMap(),
 ) {
     companion object {
         /**
@@ -486,6 +488,9 @@ data class Gear(
             val elat = head.indexOf("end_lat")
             val elon = head.indexOf("end_lon")
             val trips = HashMap<String, Trip>()
+            val act = head.indexOf("activity")
+            val dw = head.indexOf("downwind")
+            val ran = ArrayList<RunHabits.Ran>()
             fun text(row: List<String>, i: Int): String? = if (i in row.indices) row[i].trim().ifEmpty { null } else null
             val km = head.indexOf("distance_km")
             val onFoil = head.indexOf("distance_on_foil")
@@ -512,6 +517,10 @@ data class Gear(
                 if (s != null && e != null && la != null && lo != null && t >= (trips[s]?.t ?: -1.0)) {
                     trips[s] = Trip(Destination(e, la, lo), t)
                 }
+                // Older exports: every run a SUP foil downwind.
+                if (s != null) {
+                    ran += RunHabits.Ran(t, s, ActivityChoice(text(row, act) ?: Activity.DEFAULT, text(row, dw)?.lowercase() != "false"))
+                }
                 val k = num(row, km)
                 val f = num(row, onFoil) / 1000
                 all = all.add(k, f)
@@ -523,6 +532,7 @@ data class Gear(
                 order(lastFoil), order(lastBoard), newest,
                 if (all.runs == 0) null else RiderStats(all, year, thisYear),
                 trips,
+                RunHabits.habits(ran),
             )
         }
     }

@@ -1,0 +1,462 @@
+{
+ "about": "What a run starts as at a start beach (run-defaults, 2026-12-29): the rider's usual there (at least `clear` of their latest `recent` runs from it, by activity and downwind), else the newer of the last start-screen pick there and the newest run from there, else none (the app keeps the last pick anywhere). runs: [start epoch s, start beach, activity, downwind]; picks: beach -> [activity, downwind, epoch s]; expect: beach -> [activity, downwind] or null.",
+ "rule": {
+  "recent": 20,
+  "clear": 0.6666666666666666
+ },
+ "cases": [
+  {
+   "name": "a beach's usual wins over a newer one-off pick there",
+   "runs": [
+    [
+     100,
+     "Sugar Beach",
+     "sup_foil",
+     true
+    ],
+    [
+     200,
+     "Sugar Beach",
+     "sup_foil",
+     true
+    ],
+    [
+     300,
+     "Sugar Beach",
+     "sup_foil",
+     true
+    ],
+    [
+     400,
+     "Sugar Beach",
+     "sup_foil",
+     true
+    ],
+    [
+     500,
+     "Sugar Beach",
+     "sup_foil",
+     true
+    ]
+   ],
+   "picks": {
+    "Sugar Beach": [
+     "wing",
+     false,
+     1000
+    ]
+   },
+   "expect": {
+    "Sugar Beach": [
+     "sup_foil",
+     true
+    ]
+   }
+  },
+  {
+   "name": "no clear usual (3 of 5): the last pick there, newer than the newest run",
+   "runs": [
+    [
+     100,
+     "Kalama",
+     "sup_foil",
+     true
+    ],
+    [
+     200,
+     "Kalama",
+     "sup_foil",
+     false
+    ],
+    [
+     300,
+     "Kalama",
+     "sup_foil",
+     true
+    ],
+    [
+     400,
+     "Kalama",
+     "sup_foil",
+     true
+    ],
+    [
+     500,
+     "Kalama",
+     "sup_foil",
+     false
+    ]
+   ],
+   "picks": {
+    "Kalama": [
+     "sup_foil",
+     true,
+     600
+    ]
+   },
+   "expect": {
+    "Kalama": [
+     "sup_foil",
+     true
+    ]
+   }
+  },
+  {
+   "name": "no clear usual: the newest run when it's newer than the pick",
+   "runs": [
+    [
+     100,
+     "Kalama",
+     "sup_foil",
+     true
+    ],
+    [
+     200,
+     "Kalama",
+     "sup_foil",
+     false
+    ],
+    [
+     300,
+     "Kalama",
+     "sup_foil",
+     true
+    ],
+    [
+     400,
+     "Kalama",
+     "sup_foil",
+     true
+    ],
+    [
+     500,
+     "Kalama",
+     "sup_foil",
+     false
+    ]
+   ],
+   "picks": {
+    "Kalama": [
+     "sup_foil",
+     true,
+     450
+    ]
+   },
+   "expect": {
+    "Kalama": [
+     "sup_foil",
+     false
+    ]
+   }
+  },
+  {
+   "name": "no clear usual and no pick: the newest run",
+   "runs": [
+    [
+     100,
+     "Kalama",
+     "wing",
+     false
+    ],
+    [
+     200,
+     "Kalama",
+     "sup_foil",
+     true
+    ]
+   ],
+   "picks": {},
+   "expect": {
+    "Kalama": [
+     "sup_foil",
+     true
+    ]
+   }
+  },
+  {
+   "name": "two thirds is clear",
+   "runs": [
+    [
+     100,
+     "Maliko",
+     "wing",
+     true
+    ],
+    [
+     200,
+     "Maliko",
+     "sup_foil",
+     true
+    ],
+    [
+     300,
+     "Maliko",
+     "sup_foil",
+     true
+    ],
+    [
+     400,
+     "Maliko",
+     "prone",
+     false
+    ],
+    [
+     500,
+     "Maliko",
+     "sup_foil",
+     true
+    ],
+    [
+     600,
+     "Maliko",
+     "sup_foil",
+     true
+    ]
+   ],
+   "picks": {
+    "Maliko": [
+     "wing",
+     true,
+     700
+    ]
+   },
+   "expect": {
+    "Maliko": [
+     "sup_foil",
+     true
+    ]
+   }
+  },
+  {
+   "name": "only the latest 20 runs count (15 of 20 rather than 15 of 30)",
+   "runs": [
+    [
+     1,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     2,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     3,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     4,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     5,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     6,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     7,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     8,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     9,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     10,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     11,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     12,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     13,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     14,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     15,
+     "Ka'a",
+     "wing",
+     false
+    ],
+    [
+     16,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     17,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     18,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     19,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     20,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     21,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     22,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     23,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     24,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     25,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     26,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     27,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     28,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     29,
+     "Ka'a",
+     "sup_foil",
+     true
+    ],
+    [
+     30,
+     "Ka'a",
+     "sup_foil",
+     true
+    ]
+   ],
+   "picks": {},
+   "expect": {
+    "Ka'a": [
+     "sup_foil",
+     true
+    ]
+   }
+  },
+  {
+   "name": "beaches are separate; a beach with only a pick takes it; one with neither has none",
+   "runs": [
+    [
+     100,
+     "Sugar Beach",
+     "sup_foil",
+     true
+    ],
+    [
+     200,
+     "Kalama",
+     "sup",
+     false
+    ]
+   ],
+   "picks": {
+    "Kanaha": [
+     "wing",
+     false,
+     50
+    ]
+   },
+   "expect": {
+    "Sugar Beach": [
+     "sup_foil",
+     true
+    ],
+    "Kalama": [
+     "sup",
+     false
+    ],
+    "Kanaha": [
+     "wing",
+     false
+    ],
+    "Maluaka": null
+   }
+  }
+ ]
+}

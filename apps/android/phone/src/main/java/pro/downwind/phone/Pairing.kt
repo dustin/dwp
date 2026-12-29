@@ -127,8 +127,8 @@ object Pairing {
                 val req = PutDataMapRequest.create(PHONE)
                 val g = RunPrefs.gear.value
                 if (g.foils.isNotEmpty() || g.boards.isNotEmpty()) {
-                    // Only what the start screen needs.
-                    req.dataMap.putString("gear", recJson.encodeToString(Gear.serializer(), Gear(g.foils, g.boards)))
+                    // Only what the start screen needs, and what the rider usually rides from each beach (RunHabits).
+                    req.dataMap.putString("gear", recJson.encodeToString(Gear.serializer(), Gear(g.foils, g.boards, habits = g.habits)))
                 }
                 // The start screen's lists (#100).
                 req.dataMap.putString("activities", RunPrefs.activitiesJson())

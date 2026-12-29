@@ -11,7 +11,8 @@ import SwiftUI
 struct StartRunSheet: View {
     @EnvironmentObject var recorder: Recorder
     @ObservedObject private var choice = RunChoiceStore.shared
-    @AppStorage("run-live") private var live = true
+    /// Every run starts live (Dustin 2026-12-29); off is for this run only.
+    @State private var live = true
     /// The gear for this run, per kind: the guess until they pick.
     @State private var gear: [String: String] = [:]
     @State private var gearPicked = false
@@ -56,6 +57,7 @@ struct StartRunSheet: View {
                     Button {
                         let picks = GearPicks.final(gear, for: choice.activity)
                         choice.used(picks, spot: recorder.nearSpot)
+                        choice.starting(at: from)
                         recorder.start(spot: nil, choice: choice.choice, gear: picks, live: live, destination: dest)
                         if destPicked, let f = from { DestinationMemory.set(dest, for: f) }
                         dismiss()
@@ -76,7 +78,10 @@ struct StartRunSheet: View {
                     picking = false
                 }
             }
-            .onChange(of: from) { _, f in if !destPicked { dest = f.flatMap { DestinationMemory.get($0) } } }
+            .onChange(of: from) { _, f in
+                if !destPicked { dest = f.flatMap { DestinationMemory.get($0) } }
+                choice.at(f)
+            }
             .onChange(of: recorder.nearSpot) { _, _ in pickGear() }
             // Another activity takes other gear: guess again, picked or not.
             .onChange(of: choice.choice.slug) { _, _ in
@@ -90,6 +95,7 @@ struct StartRunSheet: View {
         }
         .onAppear {
             recorder.locate()
+            choice.opened(at: from)
             if !destPicked { dest = from.flatMap { DestinationMemory.get($0) } }
             pickGear()
         }

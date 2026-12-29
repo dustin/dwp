@@ -137,13 +137,18 @@ fun StartRunScreen(onDone: () -> Unit) {
     var gear by remember { mutableStateOf(RunPrefs.guess(spot)) }
     // Another activity, or a fresh gear list: guess again unless they picked.
     LaunchedEffect(choice.slug, gearList) { if (!gearPicked) gear = RunPrefs.guess(spot) }
-    var live by remember { mutableStateOf(RunPrefs.live) }
+    // Every run starts live (Dustin 2026-12-29); off is for this run only.
+    var live by remember { mutableStateOf(true) }
     var denied by remember { mutableStateOf(false) }
     // Where they start and where they're headed (#62): the one last picked from this beach until they pick.
     val here = remember { Recorder.lastKnown() }
     val from = remember { here?.let { Beach.startOf(Fix(t = 0.0, lat = it.first, lon = it.second), OutNow.beaches) } }
     var dest by remember { mutableStateOf(from?.let(RunPrefs::destination)) }
     var destPicked by remember { mutableStateOf(false) }
+    // The activity: the rider's usual at this beach (RunHabits) until they pick.
+    var activityPicked by remember { mutableStateOf(false) }
+    val habits = RunPrefs.gear.collectAsState().value.habits
+    LaunchedEffect(habits) { if (!activityPicked) from?.let(RunPrefs::activityAt)?.let(RunPrefs::setChoice) }
     var picking by remember { mutableStateOf<String?>(null) }
     val rider = linkedRider(Runs.get(context).log.collectAsState().value.account)
     LaunchedEffect(rider) { rider?.let { RunPrefs.refresh(it) } }
@@ -152,7 +157,7 @@ fun StartRunScreen(onDone: () -> Unit) {
         // New or Unspecified: the run goes in as typed, or without one, and can be changed on the You page.
         val picks = GearPicks.final(gear, activity)
         RunPrefs.used(picks, spot)
-        RunPrefs.live = live
+        if (activityPicked) from?.let { RunPrefs.rememberActivity(it, choice) }
         if (destPicked) from?.let { RunPrefs.rememberDestination(it, dest) }
         Recorder.start(choice, picks, live, dest)
         onDone()
@@ -177,12 +182,12 @@ fun StartRunScreen(onDone: () -> Unit) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Downwind", fontSize = 17.sp, modifier = Modifier.weight(1f))
-                            Switch(checked = choice.downwind, onCheckedChange = { RunPrefs.setChoice(choice.copy(downwind = it)) })
+                            Switch(checked = choice.downwind, onCheckedChange = { RunPrefs.setChoice(choice.copy(downwind = it)); activityPicked = true })
                         }
                     }
                     items(activities.size) { i ->
                         val a = activities[i]
-                        TextButton(onClick = { RunPrefs.setChoice(choice.copy(slug = a.slug)); gearPicked = false; picking = null }) {
+                        TextButton(onClick = { RunPrefs.setChoice(choice.copy(slug = a.slug)); activityPicked = true; gearPicked = false; picking = null }) {
                             Text(a.name + if (a.slug == choice.slug) " ✓" else "")
                         }
                     }

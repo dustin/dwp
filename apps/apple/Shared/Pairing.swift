@@ -133,6 +133,7 @@ final class Pairing: NSObject, WCSessionDelegate {
             ctx["foils"] = g.foils
             ctx["boards"] = g.boards
             if let t = g.trips, let data = try? JSONEncoder().encode(t) { ctx["trips"] = data }
+            if let h = g.habits, let data = try? JSONEncoder().encode(h) { ctx["habits"] = data }
         }
         let choices = RunChoiceStore.shared
         if let a = try? JSONEncoder().encode(choices.activities) { ctx["activities"] = a }

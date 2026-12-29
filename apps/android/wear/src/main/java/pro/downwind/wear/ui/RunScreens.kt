@@ -146,13 +146,18 @@ fun StartScreen(onDone: () -> Unit) {
     var gear by remember { mutableStateOf(RunPrefs.guess(spot)) }
     // Another activity, or a fresh gear list: guess again unless they picked.
     LaunchedEffect(choice.slug, gearList) { if (!gearPicked) gear = RunPrefs.guess(spot) }
-    var live by remember { mutableStateOf(RunPrefs.live) }
+    // Every run starts live (Dustin 2026-12-29); off is for this run only.
+    var live by remember { mutableStateOf(true) }
     var choosing by remember { mutableStateOf<String?>(null) }
     var denied by remember { mutableStateOf(false) }
     // Where they start and where they're headed (#62): the one last picked from this beach until they pick.
     val here = remember { Recorder.lastKnown() }
     val from = remember { here?.let { Beach.startOf(Fix(t = 0.0, lat = it.first, lon = it.second), OutNow.beaches) } }
     var dest by remember { mutableStateOf(from?.let(RunPrefs::destination)) }
+    // The activity: the rider's usual at this beach (RunHabits) until they pick.
+    var activityPicked by remember { mutableStateOf(false) }
+    val habits = RunPrefs.gear.collectAsState().value.habits
+    LaunchedEffect(habits) { if (!activityPicked) from?.let(RunPrefs::activityAt)?.let(RunPrefs::setChoice) }
     var destPicked by remember { mutableStateOf(false) }
     // Routes (#160), kept here so the list redraws once they've loaded: drawn before the launch load finished, it would never show them.
     var routes by remember { mutableStateOf(Routes.last) }
@@ -161,7 +166,7 @@ fun StartScreen(onDone: () -> Unit) {
     val start = {
         val picks = GearPicks.final(gear, activity)
         RunPrefs.used(picks, spot)
-        RunPrefs.live = live
+        if (activityPicked) from?.let { RunPrefs.rememberActivity(it, choice) }
         if (destPicked) from?.let { RunPrefs.rememberDestination(it, dest) }
         Recorder.start(choice, picks, live, dest)
         onDone()
@@ -219,7 +224,7 @@ fun StartScreen(onDone: () -> Unit) {
                     item {
                         ToggleChip(
                             checked = choice.downwind,
-                            onCheckedChange = { RunPrefs.setChoice(choice.copy(downwind = it)) },
+                            onCheckedChange = { RunPrefs.setChoice(choice.copy(downwind = it)); activityPicked = true },
                             label = { Text("Downwind") },
                             toggleControl = { androidx.wear.compose.material.Switch(checked = choice.downwind) },
                             modifier = Modifier.fillMaxWidth(),
@@ -227,7 +232,7 @@ fun StartScreen(onDone: () -> Unit) {
                     }
                     items(activities) { a ->
                         Chip(
-                            onClick = { RunPrefs.setChoice(choice.copy(slug = a.slug)); gearPicked = false; choosing = null },
+                            onClick = { RunPrefs.setChoice(choice.copy(slug = a.slug)); activityPicked = true; gearPicked = false; choosing = null },
                             label = { Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                             colors = if (a.slug == choice.slug) ChipDefaults.primaryChipColors() else ChipDefaults.secondaryChipColors(),
                             modifier = Modifier.fillMaxWidth(),

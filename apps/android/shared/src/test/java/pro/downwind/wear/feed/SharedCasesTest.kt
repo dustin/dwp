@@ -657,4 +657,26 @@ class SharedCasesTest {
         }
         assertTrue(n > 0)
     }
+
+    /** What a run starts as at a beach (run-defaults): the usual there, else the newer of pick and run. */
+    @Test
+    fun runHabits() {
+        val doc = testcase("run-habits.json")
+        val rule = doc["rule"]!!.jsonObject
+        assertEquals(RunHabits.RECENT, rule["recent"]!!.jsonPrimitive.int)
+        assertEquals(RunHabits.CLEAR, rule["clear"]!!.jsonPrimitive.double, 1e-12)
+        fun choice(a: List<JsonElement>) = ActivityChoice(a[0].jsonPrimitive.content, a[1].jsonPrimitive.boolean)
+        for (c in doc["cases"]!!.jsonArray.map { it.jsonObject }) {
+            val name = c["name"]!!.jsonPrimitive.content
+            val runs = c["runs"]!!.jsonArray.map { it.jsonArray }.map {
+                RunHabits.Ran(it[0].jsonPrimitive.double, it[1].jsonPrimitive.content, choice(it.drop(2)))
+            }
+            val habits = RunHabits.habits(runs)
+            val picks = c["picks"]!!.jsonObject.mapValues { (_, v) -> HabitPick(choice(v.jsonArray), v.jsonArray[2].jsonPrimitive.double) }
+            for ((beach, want) in c["expect"]!!.jsonObject) {
+                val expected = (want as? kotlinx.serialization.json.JsonArray)?.let { choice(it) }
+                assertEquals("$name: $beach", expected, RunHabits.choice(habits[beach], picks[beach]))
+            }
+        }
+    }
 }

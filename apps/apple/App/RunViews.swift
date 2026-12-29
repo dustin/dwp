@@ -12,7 +12,6 @@ import WatchKit
 struct StartRunView: View {
     @EnvironmentObject var recorder: Recorder
     @EnvironmentObject var store: Store
-    @ObservedObject private var prefs = WatchPrefs.shared
     @ObservedObject private var choice = RunChoiceStore.shared
     @State private var spot: Spot?
     /// The gear for this run, per kind: the guess until they pick.
@@ -26,6 +25,8 @@ struct StartRunView: View {
     /// Routes (#160), kept here so the list redraws when they've loaded:
     /// a screen drawn before the launch load finished would never show them.
     @State private var routes: Routes? = Routes.last
+    /// Every run starts live (Dustin 2026-12-29); off is for this run only.
+    @State private var live = true
 
     private var here: (lat: Double, lon: Double)? {
         recorder.here.map { ($0.coordinate.latitude, $0.coordinate.longitude) }
@@ -55,13 +56,14 @@ struct StartRunView: View {
                     }
                 }
             }
-            Toggle("Live", isOn: Binding(get: { prefs.live }, set: { prefs.live = $0 }))
+            Toggle("Live", isOn: $live)
             if let p = recorder.problem {
                 Text(p).font(.footnote).foregroundStyle(.yellow)
             }
             Button {
                 let picks = GearPicks.final(gear, for: choice.activity)
                 choice.used(picks, spot: spot)
+                choice.starting(at: from)
                 let d: Destination? = dest.flatMap { n in
                     if n.hasPrefix("route:") {
                         return routes?.routes.first { "route:" + $0.route == n }.map { Destination($0) }
@@ -72,7 +74,7 @@ struct StartRunView: View {
                 // The spot comes from GPS (Recorder: nearest within 15 km, else none).
                 Task {
                     await recorder.start(spot: nil, choice: choice.choice, activity: choice.activity, gear: picks,
-                                         live: prefs.live, destination: d)
+                                         live: live, destination: d)
                 }
             } label: {
                 Text("Start").font(.title3.bold()).frame(maxWidth: .infinity)
@@ -86,12 +88,16 @@ struct StartRunView: View {
             Task { await recorder.askPermissions() }
             if !picked {
                 picked = true
+                choice.opened(at: from)
                 spot = recorder.nearSpot
                 pickGear()
             }
             if !destPicked { dest = from.flatMap { DestinationMemory.get($0) }.map(Self.tag) }
         }
-        .onChange(of: from) { _, f in if !destPicked { dest = f.flatMap { DestinationMemory.get($0) }.map(Self.tag) } }
+        .onChange(of: from) { _, f in
+            if !destPicked { dest = f.flatMap { DestinationMemory.get($0) }.map(Self.tag) }
+            choice.at(f)
+        }
         .onChange(of: recorder.here) { _, _ in
             if let s = recorder.nearSpot, s != spot {
                 spot = s

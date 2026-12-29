@@ -56,20 +56,16 @@ final class WatchPrefs: ObservableObject {
         if let data = ctx["trips"] as? Data, let t = try? JSONDecoder().decode([String: Trip].self, from: data) {
             DestinationMemory.setHistory(t)
         }
+        if let data = ctx["habits"] as? Data,
+           let h = try? JSONDecoder().decode([String: BeachHabit].self, from: data) {
+            RunHabits.setHistory(h)
+        }
         if let data = ctx["liveAlerts"] as? Data { LiveAlerts.shared.mirror(data) }
         if let colors = ctx["riderColors"] as? [String: String] { d.set(colors, forKey: RiderHue.key) }
         if let emoji = ctx["mapEmoji"] as? String { d.set(emoji.isEmpty ? nil : emoji, forKey: MapEmoji.key) }
         if let data = ctx["messages"] as? Data, let m = try? JSONDecoder().decode([QuickMessage].self, from: data) {
             messages = m
             d.set(data, forKey: "quick-messages")
-        }
-    }
-
-    var live: Bool {
-        get { d.object(forKey: "live") as? Bool ?? true }
-        set {
-            d.set(newValue, forKey: "live")
-            objectWillChange.send()
         }
     }
 }

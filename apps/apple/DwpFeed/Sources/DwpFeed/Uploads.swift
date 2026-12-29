@@ -415,14 +415,17 @@ public struct Gear: Codable, Sendable, Equatable {
     public var stats: RiderStats?
     /// Where they last went from each start beach (DestinationMemory, #62).
     public var trips: [String: Trip]?
+    /// What they usually ride from each start beach (RunHabits).
+    public var habits: [String: BeachHabit]?
 
     public init(foils: [String] = [], boards: [String] = [], latest: Date? = nil, stats: RiderStats? = nil,
-                trips: [String: Trip]? = nil) {
+                trips: [String: Trip]? = nil, habits: [String: BeachHabit]? = nil) {
         self.foils = foils
         self.boards = boards
         self.latest = latest
         self.stats = stats
         self.trips = trips
+        self.habits = habits
     }
 
     /// From runs.csv (db/export-lists.sql: ts as epoch seconds, foil, board,
@@ -439,6 +442,8 @@ public struct Gear: Codable, Sendable, Equatable {
         let sb = head.firstIndex(of: "start_beach"), eb = head.firstIndex(of: "end_beach")
         let elat = head.firstIndex(of: "end_lat"), elon = head.firstIndex(of: "end_lon")
         var trips: [String: Trip] = [:]
+        let act = head.firstIndex(of: "activity"), dw = head.firstIndex(of: "downwind")
+        var ran: [RunHabits.Ran] = []
         func text(_ row: [String], _ i: Int?) -> String? {
             i.flatMap { $0 < row.count ? row[$0].trimmingCharacters(in: .whitespaces) : nil }.flatMap { $0.isEmpty ? nil : $0 }
         }
@@ -461,6 +466,11 @@ public struct Gear: Codable, Sendable, Equatable {
                let lo = text(row, elon).flatMap(Double.init), t >= trips[s]?.t ?? -1 {
                 trips[s] = Trip(to: Destination(name: e, lat: la, lon: lo), t: t)
             }
+            if let s = text(row, sb) {
+                // Older exports: every run a SUP foil downwind.
+                ran.append(RunHabits.Ran(t: t, beach: s, choice: ActivityChoice(
+                    slug: text(row, act) ?? Activity.defaultSlug, downwind: text(row, dw)?.lowercased() != "false")))
+            }
             let k = num(row, km), f = num(row, onFoil) / 1000
             all.add(km: k, foilKm: f)
             if cal.component(.year, from: Date(timeIntervalSince1970: t)) == year { thisYear.add(km: k, foilKm: f) }
@@ -471,7 +481,8 @@ public struct Gear: Codable, Sendable, Equatable {
         return Gear(foils: order(lastFoil), boards: order(lastBoard),
                     latest: newest.map { Date(timeIntervalSince1970: $0) },
                     stats: all.runs == 0 ? nil : RiderStats(all: all, year: year, thisYear: thisYear),
-                    trips: trips.isEmpty ? nil : trips)
+                    trips: trips.isEmpty ? nil : trips,
+                    habits: ran.isEmpty ? nil : RunHabits.habits(ran))
     }
 }
 
