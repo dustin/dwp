@@ -44,5 +44,30 @@ class RequestsTest(unittest.TestCase):
         self.assertEqual(self.commands, [("done", {"request": "r2"})])
         self.assertEqual(len(said), 1)
 
+    def test_a_database_away_waits_unanswered(self):
+        # dwp #226: nothing decided, so not done and not answered; tried again
+        tries = []
+
+        def handle(msg):
+            tries.append(msg)
+            if len(tries) == 1:
+                raise app_work.Unavailable("IO Error: Could not connect")
+        r = self.requests()
+        r.RETRY = 3600
+        on = r.once(handle)
+        on({"request": "r3", "trim": {}})
+        self.assertEqual(self.commands, [])
+        self.assertIn("r3", r.waiting)
+        on({"request": "r3", "trim": {}})  # dwp-api's resend while it waits: its turn comes
+        self.assertEqual(len(tries), 1)
+        r.timer.cancel()
+        r.retry_now()
+        self.assertEqual(len(tries), 2)
+        self.assertEqual(self.commands, [("done", {"request": "r3"})])
+        self.assertEqual(r.waiting, {})
+        on({"request": "r3", "trim": {}})  # done now: answered, not done again
+        self.assertEqual(len(tries), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

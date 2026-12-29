@@ -381,10 +381,17 @@ class SettleTest(EditTest):
         self.sql(f"insert into app_uploads values ('{upload}', 'dustin', '{RUN}', now());"
                  f"delete from dwlist where id = '{RUN}';")
 
+        def gone(path, method="GET"):
+            raise edits.urllib.error.HTTPError(path, 404, "no GPX kept", {}, None)
+        with mock.patch.object(edits.phone_uploads, "_backend", gone):
+            self.assertEqual(self.edit("deleted", True, False)["state"], "failed")
+
+        # dwp-api away: nothing decided, the edit waits (dwp #226)
         def away(path, method="GET"):
             raise edits.urllib.error.URLError("refused")
         with mock.patch.object(edits.phone_uploads, "_backend", away):
-            self.assertEqual(self.edit("deleted", True, False)["state"], "failed")
+            with self.assertRaises(edits.Unavailable):
+                self.edit("deleted", True, False)
 
 
 if __name__ == "__main__":
@@ -399,13 +406,62 @@ class ConflictTest(unittest.TestCase):
             edits.change("select 1;")
         self.assertEqual(run.call_count, 2)
 
-    def test_other_errors_and_lasting_conflicts_fail(self):
-        with mock.patch.object(edits.run_edits, "run", return_value=(False, "Binder Error: no such column")) as run:
+    def test_a_mistake_fails_and_the_rest_wait(self):
+        # the database answers, so the error is in what was asked: failed
+        with mock.patch.object(edits.run_edits, "run", return_value=(False, "Binder Error: no such column")) as run, \
+                mock.patch.object(edits.common, "reachable", return_value=True):
             with self.assertRaises(edits.Failed):
                 edits.change("select 1;")
         self.assertEqual(run.call_count, 1)
+        # the database away: nothing decided, tried again later (dwp #226)
+        with mock.patch.object(edits.run_edits, "run", return_value=(False, "IO Error: connection refused")), \
+                mock.patch.object(edits.common, "reachable", return_value=False):
+            with self.assertRaises(edits.Unavailable):
+                edits.change("select 1;")
+        # a conflict that lasts waits too
         with mock.patch.object(edits.run_edits, "run", return_value=(False, "Conflict on update")) as run, \
                 mock.patch.object(edits.time, "sleep"):
-            with self.assertRaises(edits.Failed):
+            with self.assertRaises(edits.Unavailable):
                 edits.change("select 1;")
         self.assertEqual(run.call_count, edits.CONFLICT_TRIES)
+
+
+class DatabaseAwayTest(unittest.TestCase):
+    """A read that fails is never an answer (dwp #226): the edit waits,
+    unanswered, and settles once the database is back."""
+
+    def failing(self, cmd, **kw):
+        return edits.common.subprocess.CompletedProcess(cmd, 1, "", "IO Error: Could not connect")
+
+    def test_a_failed_read_raises_under_strict(self):
+        with mock.patch.object(edits.common.subprocess, "run", self.failing), \
+                mock.patch.object(edits.common, "reachable", return_value=False):
+            self.assertEqual(edits.run_edits.query("select 1"), [])  # outside strict, as the bot's commands had it
+            with edits.strict(), self.assertRaises(edits.Unavailable):
+                edits.run_edits.query("select 1")
+        with mock.patch.object(edits.common.subprocess, "run", self.failing), \
+                mock.patch.object(edits.common, "reachable", return_value=True):
+            with edits.strict(), self.assertRaises(RuntimeError) as err:
+                edits.run_edits.query("select nope")
+            self.assertNotIsInstance(err.exception, edits.Unavailable)
+
+    def test_clearing_gear_while_away_waits(self):
+        # Before #226, run_gear read no rows and the edit came back "same".
+        sent, said = [], []
+        e = edits.Edits(lambda eid, out: sent.append((eid, out)), said.append, lambda: None)
+        e.RETRY, e.SAY_AWAY = 3600, 0
+        edit = {"id": "g", "rider": "dustin", "run": RUN, "state": "queued",
+                "field": "gear:foil", "from": "Gator", "to": None}
+        with mock.patch.object(edits.common.subprocess, "run", self.failing), \
+                mock.patch.object(edits.common, "reachable", return_value=False):
+            e.on({"edit": edit})
+        self.assertEqual(sent, [])
+        self.assertIn("g", e.waiting)
+        self.assertEqual(len(said), 1)  # the admin room hears once
+        e.retry_timer.cancel()
+        with mock.patch.object(edits, "settle", return_value={"state": "applied"}):
+            e.retry_now()
+        self.assertEqual(sent, [("g", {"state": "applied"})])
+        self.assertEqual(e.waiting, {})
+        if e.timer:
+            e.timer.cancel()

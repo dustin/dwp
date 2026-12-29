@@ -4,12 +4,14 @@ the database, and the run summaries the bot replies with.
 Only the Python standard library, like db/.
 """
 
+import contextlib
 import json
 import os
 import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -36,15 +38,82 @@ def run(cmd, env=None, cwd=DB_DIR):
     return r.returncode == 0, r.stdout
 
 
+class Unavailable(RuntimeError):
+    """The database didn't answer, or another write held what this one
+    needed: nothing was decided, so the work waits and is tried again
+    later (dwp #226). Never an answer to give anyone. A RuntimeError, as a
+    failed checked query always was, so callers that catch that still do."""
+
+
+_strict = threading.local()
+
+
+@contextlib.contextmanager
+def strict():
+    """Within it, on this thread, every query is checked: a read that fails
+    raises (Unavailable when trying again can fix it) instead of answering
+    no rows, and write_failed() raises Unavailable for a write that trying
+    again can fix. Work from the apps runs in it, so a database that's away
+    is never taken for an answer (dwp #226)."""
+    was = getattr(_strict, "on", False)
+    _strict.on = True
+    try:
+        yield
+    finally:
+        _strict.on = was
+
+
+def strict_on():
+    return getattr(_strict, "on", False)
+
+
+QUERY_TIMEOUT = 300  # seconds a checked query may take before it counts as the database being away
+PROBE_TIMEOUT = 30
+
+
+def reachable():
+    """Whether the database answers a plain select 1 now."""
+    try:
+        r = subprocess.run(["duckdb", "-bail", "--init", "quack-init.sql", "-c", "use dwp; select 1;"],
+                           cwd=DWP_DB_DIR, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           timeout=PROBE_TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError):
+        return False
+    return r.returncode == 0
+
+
+def retryable(out):
+    """Whether a failed duckdb (its output) is one trying again can fix: a
+    write conflict, or a database that doesn't answer a plain select 1
+    either. Anything else is a mistake in what was asked (a binder error, a
+    missing column), which trying again won't fix."""
+    return "onflict" in (out or "") or not reachable()
+
+
+def write_failed(what, out):
+    """Call when a write failed: under strict(), Unavailable when trying
+    again can fix it; otherwise nothing, and the caller reports the failure."""
+    if strict_on() and retryable(out):
+        raise Unavailable(f"{what}: {tail(out, 3)}")
+
+
 def query(sql, check=False):
-    """Rows of a query against the database, as dicts. With check, a query
-    that fails raises rather than answering no rows."""
-    r = subprocess.run(["duckdb", "--init", "quack-init.sql", "-json"] + (["-bail"] if check else [])
-                       + ["-c", "use dwp; " + sql],
-                       cwd=DWP_DB_DIR, stdout=subprocess.PIPE, stderr=subprocess.PIPE if check else subprocess.DEVNULL,
-                       text=True)
+    """Rows of a query against the database, as dicts. With check (always
+    under strict()), a query that fails raises rather than answering no
+    rows: Unavailable when trying again can fix it, else RuntimeError."""
+    check = check or strict_on()
+    try:
+        r = subprocess.run(["duckdb", "--init", "quack-init.sql", "-json"] + (["-bail"] if check else [])
+                           + ["-c", "use dwp; " + sql],
+                           cwd=DWP_DB_DIR, stdout=subprocess.PIPE, stderr=subprocess.PIPE if check else subprocess.DEVNULL,
+                           text=True, timeout=QUERY_TIMEOUT if check else None)
+    except subprocess.TimeoutExpired:
+        raise Unavailable(f"query took over {QUERY_TIMEOUT} s") from None
     if check and r.returncode != 0:
-        raise RuntimeError(f"query failed: {tail(r.stderr or r.stdout, 3)}")
+        out = r.stderr or r.stdout
+        if retryable(out):
+            raise Unavailable(f"query failed: {tail(out, 3)}")
+        raise RuntimeError(f"query failed: {tail(out, 3)}")
     # The init file's statements print their own result sets first; the
     # query's rows are the last JSON array.
     dec, i, rows = json.JSONDecoder(), 0, []

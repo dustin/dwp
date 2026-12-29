@@ -11,7 +11,7 @@ import re
 import uuid
 from datetime import datetime
 
-from common import HST, DWP_DB_DIR, escape, latest, query, run, sql_str, summary, tail
+from common import HST, DWP_DB_DIR, escape, latest, query, run, sql_str, summary, tail, write_failed
 import dwp_publish  # db/, which common puts on the path
 
 
@@ -375,6 +375,8 @@ def db_change(what, dwid, change, dwids, auto_trim=False):
     sql = ("use dwp; begin; "
            + change + dwp_publish.run_stats_sql(dwids, auto_trim) + "\ncommit;")
     ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
+    if not ok:
+        write_failed(what, out)  # app work: a database that's away waits (dwp #226)
     if ok:
         try:
             dwp_publish.run()
@@ -618,7 +620,9 @@ def app_glitch(msg, say):
     sql = ("use dwp; begin; " + change +
            "update dwlist as l set max_speed_kmh = t.max_speed_kmh from run_top_speed t "
            f"where l.id = t.dwid and l.id = '{dwid}'; commit;")
-    ok, out = run(["duckdb", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
+    ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c", sql], cwd=DWP_DB_DIR)
+    if not ok:
+        write_failed("glitch", out)  # app work: a database that's away waits (dwp #226)
     if ok:
         try:
             dwp_publish.run()
@@ -716,6 +720,8 @@ def app_gear(msg, say):
         return
     ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
                    f"use dwp; begin; {change}commit;"], cwd=DWP_DB_DIR)
+    if not ok:
+        write_failed("run gear", out)
     if ok:
         try:
             dwp_publish.run()
@@ -796,6 +802,8 @@ def app_gear_edit(msg, say):
         return
     ok, out = run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
                    f"use dwp; begin; {''.join(sql)} commit;"], cwd=DWP_DB_DIR)
+    if not ok:
+        write_failed("gear", out)
     if ok:
         try:
             dwp_publish.run()

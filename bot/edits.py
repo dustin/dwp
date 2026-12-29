@@ -33,7 +33,8 @@ import originals
 import phone_uploads
 import run_edits
 from run_edits import RUN_ID, GEAR_KIND, GEAR_NAME_MAX, kept_span, raw_span, split_change, split_off, unsplit_change
-from common import DWP_DB_DIR, rider_name_sql, rider_name_value, sql_str, tail
+import common
+from common import DWP_DB_DIR, Unavailable, rider_name_sql, rider_name_value, sql_str, strict, tail
 import dwp_publish  # db/, which common puts on the path
 
 
@@ -200,18 +201,23 @@ CONFLICT_TRIES = 3  # a write conflict with an import or another edit is tried a
 def change(sql, dwids=(), auto_trim=False):
     """Run sql in one transaction, recomputing runs dwids' stats in it (and,
     with auto_trim, trimming those with no trim at their ends on land).
-    A write conflict (the import that made the run, often) is tried again,
-    as the importer does: failed is the edit's last word. Publishing is
-    left to the caller."""
+    A write conflict (the import that made the run, often) is tried again
+    at once, as the importer does; one that lasts, or a database that's
+    away, is Unavailable, and the edit waits to be tried later (dwp #226).
+    Failed, the edit's last word, is only for what trying again won't fix.
+    Publishing is left to the caller."""
     stats = dwp_publish.run_stats_sql(list(dwids), auto_trim) if dwids else ""
     for i in range(CONFLICT_TRIES):
         ok, out = run_edits.run(["duckdb", "-bail", "--init", "quack-init.sql", "-c",
                                  f"use dwp; begin; {sql}{stats}\ncommit;"], cwd=DWP_DB_DIR)
         if ok:
             return
-        if "onflict" not in out or i == CONFLICT_TRIES - 1:
-            raise Failed(tail(out))
-        time.sleep(2 + 3 * i)
+        if "onflict" in out and i < CONFLICT_TRIES - 1:
+            time.sleep(2 + 3 * i)
+            continue
+        if common.retryable(out):
+            raise Unavailable(tail(out, 3))
+        raise Failed(tail(out))
 
 
 def gear_kind(kind):
@@ -563,12 +569,15 @@ def restore(rider, run, ups, shas):
     the archive. The run comes back with a new id; trims, glitches, its
     activity and pin edits made since its import don't come back (Dustin,
     2026-12-27: redoing the upload is the undo)."""
-    trouble = []
+    trouble, away = [], 0
     for u in ups:
         try:
             phone_uploads._backend(f"uploads/reimport?id={urllib.parse.quote(u)}", method="POST")
         except (urllib.error.URLError, OSError, KeyError) as err:  # dwp-api away (or no token), or the GPX isn't kept
             trouble.append(f"upload {u}: {err}")
+            # no answer, or a server in trouble: trying again can fix that
+            if not isinstance(err, KeyError) and not (isinstance(err, urllib.error.HTTPError) and err.code < 500):
+                away += 1
     if shas and not originals.archive():
         trouble += [f"room file {s}: no archive" for s in shas]
         shas = []
@@ -589,6 +598,8 @@ def restore(rider, run, ups, shas):
                                 foil=m.get("foil") or "unspecified", board=m.get("board") or "unspecified",
                                 activity=m.get("activity") or "")
     if trouble and len(trouble) == len(ups) + len(shas):
+        if away == len(trouble):  # dwp-api away for every one: wait and try again
+            raise Unavailable("couldn't reach dwp-api: " + "; ".join(trouble))
         raise Failed("couldn't import it again: " + "; ".join(trouble))
 
 
@@ -678,11 +689,14 @@ class Edits:
     """Settles each queued edit, answers dwp-api, and publishes once a burst
     of edits is over. report(eid, outcome) sends the edit command;
     say(text) tells the admin room about what isn't plain sailing. An edit
-    to a phone's run not imported yet waits here, tried again every
-    RETRY seconds (dwp-api sends it again when the bot starts)."""
+    to a phone's run not imported yet, and any edit while the database is
+    away (a read or write that failed in a way trying again can fix, dwp
+    #226), waits here unanswered, tried again every RETRY seconds (dwp-api
+    sends it again when the importer starts)."""
 
     QUIET = 3  # seconds without an edit before publishing
     RETRY = 60  # seconds between tries of waiting edits
+    SAY_AWAY = 1800  # seconds the database may be away before the admin room hears
 
     def __init__(self, report, say, publish=None):
         self.report, self.say = report, say
@@ -692,6 +706,8 @@ class Edits:
         self.settling = threading.Lock()  # one at a time, from a message or a retry
         self.waiting = {}  # edit id: the edit, in the order they came
         self.retry_timer = None
+        self.away_since = None  # when the database stopped answering edits, while it hasn't since
+        self.said_away = False
 
     def on(self, msg):
         e = msg.get("edit") or {}
@@ -703,19 +719,37 @@ class Edits:
     def try_edit(self, e):
         with self.settling:
             try:
-                out = settle(e)
+                with strict():  # a read that fails is never taken for an answer (dwp #226)
+                    out = settle(e)
             except Waiting:
                 self.waiting[e["id"]] = e
                 self.retry_soon()
                 return
+            except Unavailable as err:  # nothing decided: it waits, queued, and is tried again
+                self.waiting[e["id"]] = e
+                self.away(err)
+                self.retry_soon()
+                return False
             except Exception as err:  # a bug: say so, rather than leave it queued for ever
                 out = {"state": "failed", "why": f"{err!r}"[:500]}
             self.waiting.pop(e["id"], None)
+            self.away_since, self.said_away = None, False
         self.report(e["id"], out)
         if out["state"] == "applied":
             self.publish_soon()
         elif out["state"] in ("refused", "failed"):
             self.say(f"✏️ {e.get('rider')}'s {e.get('field')} edit {out['state']}: {out.get('why')}")
+
+    def away(self, err):
+        """The database didn't answer an edit: logged each time, and said in
+        the admin room once it has been away SAY_AWAY."""
+        common.log(f"edits: database away, {len(self.waiting)} waiting: {err}")
+        now = time.time()
+        self.away_since = self.away_since or now
+        if not self.said_away and now - self.away_since >= self.SAY_AWAY:
+            self.said_away = True
+            self.say(f"⏳ The database hasn't answered for {int((now - self.away_since) // 60)} min; "
+                     f"{len(self.waiting)} edits wait and are tried every {self.RETRY} s.")
 
     def retry_soon(self):
         with self.lock:
@@ -727,11 +761,13 @@ class Edits:
 
     def retry_now(self):
         """Each waiting edit again, in the order they came: one to a run
-        just imported settles, the rest wait on."""
+        just imported settles, the rest wait on. While the database is away
+        the pass stops at the first that finds it so."""
         with self.lock:
             self.retry_timer = None
         for e in list(self.waiting.values()):
-            self.try_edit(e)
+            if self.try_edit(e) is False:
+                break  # the database is still away: the rest wait for the next try
 
     def publish_soon(self):
         with self.lock:

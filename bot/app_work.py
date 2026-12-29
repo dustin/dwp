@@ -24,7 +24,7 @@ import api_link
 import app_exports
 import edits
 import phone_uploads
-from common import log
+from common import Unavailable, log, strict
 from run_edits import app_gear, app_gear_edit, app_glitch, app_split, app_trim
 
 CLIENT = "dwp-importer-api"  # stable: the broker keeps this session for whichever host runs it
@@ -36,9 +36,13 @@ class Requests:
     """Trims, a run's gear, glitches, splits and gear changes are kept by
     dwp-api and sent again until we say done (dwp #214). Each is done once:
     the ids done are remembered across restarts, so a resend after our
-    answer was lost is only answered again."""
+    answer was lost is only answered again. While the database is away
+    (dwp #226) a request isn't done or answered: it waits here and is tried
+    again every RETRY seconds, in the order they came (and dwp-api sends it
+    again when we connect, should we restart meanwhile)."""
 
     KEEP = 1000
+    RETRY = 60
 
     def __init__(self, path, command, say=None):
         self.path, self.command, self.say = path, command, say or (lambda text: None)
@@ -48,6 +52,9 @@ class Requests:
                 self.done = dict.fromkeys(json.load(f))
         except (OSError, ValueError):
             self.done = {}
+        self.waiting = {}  # request id: (handle, msg), in the order they came
+        self.timer = None
+        self.doing = threading.Lock()  # one request at a time, from a message or a retry
 
     def save(self):
         tmp = self.path + ".tmp"
@@ -58,23 +65,56 @@ class Requests:
     def once(self, handle):
         """handle, done at most once per request id; a message from before
         requests were kept (no id) is just handled."""
-        def on(msg):
-            rid = msg.get("request")
-            with self.lock:
-                seen = rid in self.done
-            if not seen:
-                try:
+        return lambda msg: self.attempt(handle, msg)
+
+    def attempt(self, handle, msg):
+        """Do one request: done and answered, or (the database away) left
+        waiting, unanswered; False then."""
+        rid = msg.get("request")
+        with self.lock:
+            seen = rid in self.done
+            if rid and not seen and rid in self.waiting and self.waiting[rid][1] is not msg:
+                return None  # a resend of one already waiting here: its turn comes
+        if not seen:
+            try:
+                with self.doing, strict():  # a read that fails is never taken for an answer (dwp #226)
                     handle(msg)
-                except Exception as e:  # noqa: BLE001 - answered anyway, or it would come back forever
-                    log(f"app work: request {rid}: {e!r}")
-                    self.say(f"⚠️ A request from the apps failed and won't be tried again: {e!r}")
+            except Unavailable as e:
+                log(f"app work: request {rid}: database away, tried again in {self.RETRY} s: {e}")
                 if rid:
                     with self.lock:
-                        self.done[rid] = None
-                        self.save()
+                        self.waiting.setdefault(rid, (handle, msg))
+                    self.retry_soon()
+                return False
+            except Exception as e:  # noqa: BLE001 - answered anyway, or it would come back forever
+                log(f"app work: request {rid}: {e!r}")
+                self.say(f"⚠️ A request from the apps failed and won't be tried again: {e!r}")
             if rid:
-                self.command("done", {"request": rid})
-        return on
+                with self.lock:
+                    self.waiting.pop(rid, None)
+                    self.done[rid] = None
+                    self.save()
+        if rid:
+            self.command("done", {"request": rid})
+        return True
+
+    def retry_soon(self):
+        with self.lock:
+            if self.timer:
+                return
+            self.timer = threading.Timer(self.RETRY, self.retry_now)
+            self.timer.daemon = True
+            self.timer.start()
+
+    def retry_now(self):
+        """The waiting requests again, oldest first, stopping at the first
+        that finds the database still away."""
+        with self.lock:
+            self.timer = None
+            todo = list(self.waiting.values())
+        for handle, msg in todo:
+            if self.attempt(handle, msg) is False:
+                break
 
 
 def start(host, port, state_dir, export_upload=None, export_link=None, tmp_dir=None, find_lost=True):
