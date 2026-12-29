@@ -145,6 +145,9 @@ struct CamsView: View {
                                 ForEach(shown) { s in
                                     AsyncImage(url: image(s, cam)) { img in img.resizable().scaledToFill() } placeholder: { Color(.tertiarySystemFill) }
                                         .frame(width: 64, height: 40).clipped()
+                                        // clipped() doesn't clip taps: without this a filled
+                                        // image's overflow takes its neighbors' taps.
+                                        .contentShape(Rectangle())
                                         .overlay(RoundedRectangle(cornerRadius: 3).stroke(s.t == shot.t ? Color.accentColor : .clear, lineWidth: 2))
                                         .onTapGesture { picked = s.t }
                                         .id(s.t)
