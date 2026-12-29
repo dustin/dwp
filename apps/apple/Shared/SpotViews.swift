@@ -173,17 +173,26 @@ struct SpotContent: View {
                 }
                 // Off screen for a while: dim until the refresh lands.
                 .opacity(status.behind && status.loading ? 0.4 : 1)
-                Divider()
-                RunCard(spot: spot, counts: feed.counts,
-                        suggest: feed.forecast?.window.map { FeedTime.clock($0.from) }, now: now)
                 #if os(iOS)
-                // Cams, wind history and tides (dwp #109): the phone's own pages.
-                ConditionsLinks(spot: spot)
-                #endif
+                // The phone: Wailea water right under the wind, then the
+                // links to Cams, Wind and Tides (dwp #109), then Runs today.
                 if let water = feed.water {
                     Divider()
                     WaterSection(water: water, now: now)
                 }
+                ConditionsLinks(spot: spot)
+                Divider()
+                RunCard(spot: spot, counts: feed.counts,
+                        suggest: feed.forecast?.window.map { FeedTime.clock($0.from) }, now: now)
+                #else
+                Divider()
+                RunCard(spot: spot, counts: feed.counts,
+                        suggest: feed.forecast?.window.map { FeedTime.clock($0.from) }, now: now)
+                if let water = feed.water {
+                    Divider()
+                    WaterSection(water: water, now: now)
+                }
+                #endif
                 if let tide = feed.tide {
                     Divider()
                     TideSection(tide: tide, now: now)

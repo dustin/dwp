@@ -175,11 +175,12 @@ fun LazyListScope.spotItems(
     // the picker above already names the spot.
     item { Box(Modifier.alpha(dim)) { RatingCard(feed, now) } }
     item { Box(Modifier.alpha(dim)) { WindPair(feed.stations, now) } }
-    item { Divider() }
-    item { RunCard(spot, feed.counts, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
+    // Wailea water right under the wind.
+    feed.water?.let { w -> item { Divider() }; item { WaterSection(w, now) } }
     // Cams, wind history and tides (dwp #109): "cams", "wind" or "tides".
     item { ConditionsLinks(spot, openConditions) }
-    feed.water?.let { w -> item { Divider() }; item { WaterSection(w, now) } }
+    item { Divider() }
+    item { RunCard(spot, feed.counts, feed.forecast?.window?.let { FeedTime.clock(it.from) }, now) }
     feed.tide?.let { t -> item { Divider() }; item { TideSection(t, now) } }
     feed.buoys?.takeIf { it.isNotEmpty() }?.let { b -> item { Divider() }; item { SwellSection(b, buoys, now, openBuoy) } }
     feed.swell?.let { sw -> item { Divider() }; item { SwellForecastSection(sw, now) } }
