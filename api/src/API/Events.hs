@@ -421,7 +421,7 @@ testDevice p = any testRider (catMaybes [riderName <$> p.rider, p.claim])
 
 -- | The bot's test riders (app_people.TEST_RIDERS: test-user*, testrider*).
 testRider :: Text -> Bool
-testRider r = any (`T.isPrefixOf` r) ["test-user", "testrider"]
+testRider r = any (`T.isPrefixOf` r) ["test-user", "testrider", "testuser", "test-rider"]
 
 -- | A model or User-Agent that says simulator or emulator: Apple's
 -- simulators give the Mac's CPU where a device gives "iPhone18,1", and

@@ -204,6 +204,7 @@ class RequestsTest(Work):
         room still sees it, and other names still wait."""
         self.assertTrue(app_people.is_test_rider("test-user"))
         self.assertTrue(app_people.is_test_rider("testrider2"))
+        self.assertTrue(app_people.is_test_rider("test-rider-7c"))
         self.assertFalse(app_people.is_test_rider("test"))
         self.assertFalse(app_people.is_test_rider("my-testrider"))
         self.assertFalse(app_people.is_test_rider("walter"))

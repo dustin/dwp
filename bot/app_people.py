@@ -359,7 +359,7 @@ SUPPORT = "They can email support@downwind.pro"
 # Names a device gets at once when it asks for one, no admin needed: riders
 # for testing the apps. Whole-name globs; such a rider is kept off the hub,
 # versus, compare and together (matrix-bot add_rider).
-TEST_RIDERS = ("test-user*", "testrider*")
+TEST_RIDERS = ("test-user*", "testrider*", "testuser*", "test-rider*")
 AUTO_BY = "auto-accept (test rider)"
 
 
