@@ -579,7 +579,7 @@ struct ToMenu: View {
 }
 
 /// One saved message: a tap sends it (or, with a place, waits for the map).
-struct MessageChip: View {
+struct SendChip: View {
     let m: EscortMessage
     var mine: LiveFeed.Escort? = nil
     var after: () -> Void = {}
@@ -638,7 +638,7 @@ struct MessagesView: View {
             Section {
                 ToMenu(riders: riders)
                 ForEach(saved.list) { m in
-                    MessageChip(m: m, mine: mine) { dismiss() }
+                    SendChip(m: m, mine: mine) { dismiss() }
                         .swipeActions(edge: .trailing) {
                             Button("Delete", role: .destructive) { saved.list.removeAll { $0.id == m.id } }
                             Button("Edit") { editing = m }.tint(.gray)
