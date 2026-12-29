@@ -80,7 +80,6 @@ import pro.downwind.wear.feed.Routes
 import pro.downwind.wear.feed.RunText
 import pro.downwind.wear.feed.SiteFiles
 import pro.downwind.wear.feed.Spot
-import pro.downwind.wear.feed.Trust
 import pro.downwind.wear.record.OutNow
 import pro.downwind.wear.record.RunPrefs
 import java.time.Instant
@@ -740,22 +739,11 @@ private fun EscortCard(e: EscortTrail, now: Double, me: Pair<Double, Double>?, g
                 Text("${d.first} ${d.second} ${Geo.compass(b)} of you", fontSize = 12.sp, color = Secondary)
             }
         }
-        // Hints from it show on your watch and phone during a run (#164).
-        val screen by RunPrefs.screen.collectAsState()
+        // Shared by someone in your crews: its messages reach you during a run.
         val crew by RunPrefs.crewRiders.collectAsState()
-        if (Trust.byCrew(screen.trustedEscorts, e.escort.name, crew, screen.trustCrews)) {
-            // In one of your crews, with Trust my crews on (Run screen settings).
-            Text("✓ Trusted · crew", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0A84FF),
+        if (e.escort.name.lowercase() in crew) {
+            Text("Crew", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF0A84FF),
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-        } else {
-            val trusted = Trust.has(screen.trustedEscorts, e.escort.name)
-            Text(
-                if (trusted) "✓ Trusted" else "Trust hints", fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
-                color = if (trusted) Color.White else Color(0xFF0A84FF),
-                modifier = Modifier.background(if (trusted) Color(0xFF0A3D7A) else Color.Transparent, RoundedCornerShape(8.dp))
-                    .clickable { RunPrefs.setScreen(screen.copy(trustedEscorts = Trust.set(screen.trustedEscorts, e.escort.name, !trusted))) }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            )
         }
     }
 }

@@ -33,6 +33,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
 import pro.downwind.wear.Runs
 import pro.downwind.wear.feed.EscortBody
+import pro.downwind.wear.feed.Escort as CrewSender
 import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.HintReceipt
 import pro.downwind.wear.feed.EscortInfo
@@ -57,7 +58,7 @@ import java.util.UUID
  *
  * Messages (#164, #171): one tap sends a saved message (EscortMessage) to one rider or all it's with, right away;
  * one with a place is placed with a tap on the map first. The escort writes its own and keeps them here;
- * riders who trust it see them, and who acknowledged comes back in the live feed (EscortHint.seen).
+ * riders in its crews see them, and who acknowledged comes back in the live feed (EscortHint.seen).
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object Escort {
@@ -84,6 +85,8 @@ object Escort {
         val through: Map<String, Double> = emptyMap(),
         /** A message tapped again too soon: the one already sent, to flash. */
         val echo: String? = null,
+        /** What crew-mates sent this escort in the last 10 min (a rider's "Pick me up"), newest first: the reply's `crew`, as a rider's watch gets it. */
+        val heard: List<Pair<String, EscortHint>> = emptyList(),
     ) {
         val on: Boolean get() = info != null
     }
@@ -265,6 +268,9 @@ object Escort {
     @Serializable
     private data class Problem(val error: String? = null)
 
+    @Serializable
+    private data class Reply(val crew: List<CrewSender>? = null)
+
     private suspend fun send(ended: Boolean) {
         if (!sending.tryLock()) return
         try {
@@ -288,8 +294,10 @@ object Escort {
                     synchronized(pending) { pending.removeAll { it.t in sent } }
                     val through = hints.map { it.id }.toSet()
                     synchronized(pendingHints) { pendingHints.removeAll { it.id in through } }
+                    val crew = runCatching { recJson.decodeFromString(Reply.serializer(), r.body).crew }.getOrNull() ?: emptyList()
+                    val heard = crew.flatMap { c -> c.hints.filter { it.showable }.map { c.title to it } }.sortedByDescending { it.second.t }
                     state.update { st ->
-                        st.copy(failing = null, sentAt = now(), through = st.through + through.associateWith { now() })
+                        st.copy(failing = null, sentAt = now(), through = st.through + through.associateWith { now() }, heard = heard)
                     }
                 }
                 r.status in listOf(400, 401, 403) -> {

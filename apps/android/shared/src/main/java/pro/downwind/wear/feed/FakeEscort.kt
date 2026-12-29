@@ -62,7 +62,7 @@ class FakeEscort {
     }
 
     companion object {
-        /** Its name, trusted for its hints whatever the rider trusts. */
+        /** Its name: its hints show whatever the rider's crews. */
         const val NAME = "fake-escort"
         const val SESSION = "fake-escort-session"
 

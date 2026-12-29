@@ -468,6 +468,6 @@ object LiveRunText {
         st.hr?.let { add("HR" to "$it") }
     }
 
-    /** "Going to be a while · 13:58". */
-    fun said(m: LiveMessage): String = "${m.text} · ${RunText.clock(m.t)}"
+    /** "⏳ Going to be a while · 13:58": its emoji first. */
+    fun said(m: LiveMessage): String = "${m.symbol} ${m.text} · ${RunText.clock(m.t)}"
 }

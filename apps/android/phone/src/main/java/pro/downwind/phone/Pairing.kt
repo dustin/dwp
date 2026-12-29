@@ -1,7 +1,6 @@
 package pro.downwind.phone
 
 import kotlinx.serialization.builtins.ListSerializer
-import pro.downwind.wear.feed.TrustEdit
 import android.annotation.SuppressLint
 import android.content.Context
 import com.google.android.gms.wearable.DataEvent
@@ -96,10 +95,6 @@ object Pairing {
                 )
                 state.value = s
                 s.device?.let { Runs.get(ctx).vouch(it) }
-                // Escorts trusted on the watch.
-                m.getString("trust")?.let { j ->
-                    runCatching { recJson.decodeFromString(ListSerializer(TrustEdit.serializer()), j) }.getOrNull()
-                }?.let { RunPrefs.takeWatchTrust(it) }
             }
             path.startsWith(RUN) -> {
                 val asset = m.getAsset("gpx") ?: return
@@ -141,8 +136,7 @@ object Pairing {
                 req.dataMap.putString("screen", recJson.encodeToString(RunScreen.serializer(), RunPrefs.screen.value))
                 req.dataMap.putString("riderColors", RunPrefs.riderColorsJson())
                 req.dataMap.putString("mapEmoji", RunPrefs.mapEmoji.value ?: "")
-                req.dataMap.putLong("trustSeen", RunPrefs.trustTaken)
-                // Whose escorts Trust my crews covers (the watch has no crew list of its own).
+                // Who's in the rider's crews, for the Crew badge (the watch has no crew list of its own).
                 req.dataMap.putStringArray("crewRiders", RunPrefs.crewRiders.value.sorted().toTypedArray())
                 // Live run alerts are on: the watch asks to show notifications (LiveAlerts).
                 req.dataMap.putBoolean("liveAlerts", LiveAlerts.prefs.value.on)

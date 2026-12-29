@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.Escort
 import pro.downwind.wear.feed.EscortRow
 import pro.downwind.wear.feed.FakeEscort
 import pro.downwind.wear.feed.HintNow
@@ -39,9 +40,9 @@ import pro.downwind.wear.feed.recJson
  * and the reply carries everyone live within 10 km; without Live it reads
  * GET /public/live every 15 s while showing. Mirrors apps/apple/Shared/Nearby.swift.
  *
- * Trusting an escort (#164, RunScreen.trustedEscorts) makes every Live batch
- * ask too, for its hints (HintTracker); without Live, hints come only while
- * the radar or a Near field is on screen.
+ * What crew-mates send (escorts' hints and riders' messages, unified
+ * messages) comes in every Live batch's reply (`crew`), wherever they are:
+ * the crews decide who hears whom, so nothing is trusted here.
  */
 @SuppressLint("StaticFieldLeak") // the application context only
 object Nearby {
@@ -68,7 +69,7 @@ object Nearby {
     @Volatile private var hints = HintTracker()
 
     /**
-     * A trusted escort's message to cue now (#164, #171): when it comes, then every 15 s while it shows, or every
+     * An escort's or crew-mate's message to cue now (#164, #171): when it comes, then every 15 s while it shows, or every
      * 5 s saying to look while it waits for an acknowledgement (HintNow.reminder). The recorder buzzes and says it.
      */
     @Volatile var hinted: ((HintNow) -> Unit)? = null
@@ -149,10 +150,7 @@ object Nearby {
     }
 
     /** For LiveSender's next batch: ask for riders nearby (`near`), or null. */
-    val ask: Double? get() = if (running && (showing || trusted().isNotEmpty())) state.value.board.after else null
-
-    /** Escorts whose hints show (#164). */
-    private fun trusted(): List<String> = RunPrefs.trusted()
+    val ask: Double? get() = if (running && showing) state.value.board.after else null
 
     /** Who this device rides as, once linked. */
     private fun me(): String? = ctx?.let { c -> Runs.get(c).log.value.account?.takeIf { it.status == "linked" }?.name }
@@ -160,10 +158,13 @@ object Nearby {
     /** A batch's reply (or a poll) brought riders nearby. */
     fun took(feed: LiveFeed) {
         state.update { it.copy(board = it.board.take(feed), at = System.currentTimeMillis() / 1000.0, failing = false) }
-        val es = feed.escorts ?: return
+    }
+
+    /** A Live batch's reply brought what crew-mates sent (its `crew`). */
+    fun took(crew: List<Escort>) {
         if (!running) return
         val now = System.currentTimeMillis() / 1000.0
-        if (hints.take(es, me(), trusted(), now) != null) state.update { it.copy(hints = it.hints + 1) }
+        if (hints.take(crew, me(), now) != null) state.update { it.copy(hints = it.hints + 1) }
         tick()
     }
 
@@ -197,7 +198,7 @@ object Nearby {
     private fun takeFake(now: Double) {
         val me = me() ?: "rider"
         val e = fake.escort(now, me) ?: return
-        if (hints.take(listOf(e), me, listOf(FakeEscort.NAME), now) != null) state.update { it.copy(hints = it.hints + 1) }
+        if (hints.take(listOf(e), me, now) != null) state.update { it.copy(hints = it.hints + 1) }
         hints.told(fake.ids) // nothing about them goes to dwp-api
     }
 

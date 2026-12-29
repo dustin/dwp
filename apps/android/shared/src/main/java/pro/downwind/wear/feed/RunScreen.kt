@@ -143,10 +143,6 @@ data class RunScreen(
     val guideRoute: Boolean = true,
     /** The phone says the route cues aloud (to earbuds, or its speaker). */
     val routeSpoken: Boolean = true,
-    /** Escorts whose hints show (#164, HintTracker), by who shares them (Escort.name); anyone else's are passed over. */
-    val trustedEscorts: List<String> = emptyList(),
-    /** Trust every escort shared by someone in the rider's crews, on top of [trustedEscorts] (Dustin 2026-12-24). Off until turned on. */
-    val trustCrews: Boolean = false,
 ) {
     /** The pages a run of this activity shows: its own, else Default, with fields that don't fit swapped for stand-ins. */
     fun pagesFor(activity: Activity, downwind: Boolean): List<RunPage> {
@@ -211,7 +207,7 @@ data class RunNow(
     val whereabouts: Whereabouts? = null,
     /** The route the run is on (Route field); null when none. */
     val route: RouteNow? = null,
-    /** A trusted escort's hint showing (#164): in the Route field as an arrow. */
+    /** An escort's or crew-mate's hint showing (#164): in the Route field as an arrow. */
     val hint: HintNow? = null,
     /** Pins dropped this run, placed on the track (DroppedPin.placed): the radar, and the last in Last pin (#216). */
     val pins: List<DroppedPin> = emptyList(),

@@ -1,5 +1,7 @@
 package pro.downwind.wear.feed
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import java.util.Locale
@@ -415,6 +417,27 @@ object Geo {
         else String.format(Locale.US, if (m < 10_000) "%.1f" else "%.0f", m / 1000) to "km"
 }
 
-/** A quick message sent from a live run (live/app_live.py), a rider's latest in GET /public/live. t is epoch seconds. Mirrors LiveMessage in Recording.swift. */
+/**
+ * A quick message sent from a live run (api/src/API/Live.hs), a rider's latest in GET /public/live. t is epoch seconds.
+ * Its look (emoji, color, ack; unified messages, Dustin 2026-12-29) rides along; none is a message from before
+ * messages had one. Mirrors LiveMessage in Recording.swift.
+ */
 @Serializable
-data class LiveMessage(val id: String = "", val t: Double, val text: String, val urgent: Boolean = false)
+data class LiveMessage(
+    val id: String = "",
+    val t: Double,
+    val text: String,
+    val urgent: Boolean = false,
+    /** Left out of a batch when null, like the rest of its look. */
+    @OptIn(ExperimentalSerializationApi::class) @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val emoji: String? = null,
+    @OptIn(ExperimentalSerializationApi::class) @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val color: String? = null,
+    @OptIn(ExperimentalSerializationApi::class) @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val ack: Boolean? = null,
+) {
+    /** Its emoji, else the neutral 💬 (🆘 for a call for help). */
+    val symbol: String get() = emoji ?: if (urgent) "🆘" else "💬"
+    /** Its color, else the neutral gray (red for a call for help). */
+    val tint: HintColor get() = color?.let { HintColor.of(it) } ?: if (urgent) HintColor.RED else HintColor.GRAY
+}

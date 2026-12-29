@@ -51,7 +51,7 @@ class PhoneApp : Application() {
             ),
         )
         LiveAlerts.init(this)
-        // Whose escorts Trust my crews covers, here and on the watch.
+        // Who's in the rider's crews (the Crew badge), here and on the watch.
         MainScope().launch { LiveAlerts.crews.collect { cs -> RunPrefs.takeCrewRiders(cs.filter { it.real }.flatMap { it.riders }) } }
         DataExport.init(this)
         Pairing.start(this)

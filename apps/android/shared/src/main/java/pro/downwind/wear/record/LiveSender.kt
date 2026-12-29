@@ -16,9 +16,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import java.util.UUID
 import pro.downwind.wear.AppApi
 import pro.downwind.wear.Runs
+import pro.downwind.wear.feed.Escort
+import pro.downwind.wear.feed.EscortHint
 import pro.downwind.wear.feed.Live
 import pro.downwind.wear.feed.LiveBody
 import pro.downwind.wear.feed.LiveFeed
@@ -55,6 +56,8 @@ object LiveSender {
         val pending: List<LiveMessage> = emptyList(),
         /** The last quick message the server took this run. */
         val lastSaid: LiveMessage? = null,
+        /** This run's messages of the last 10 min, with whose devices have them and who acknowledged them (the reply's `sent`, unified messages). */
+        val sent: List<EscortHint> = emptyList(),
     )
 
     private lateinit var ctx: Context
@@ -149,10 +152,10 @@ object LiveSender {
         // help 30 times).
         val prior = lastSent
         if (prior != null && prior.text == text && prior.urgent == q.urgent && t - prior.t < SAME_AGAIN_AFTER_S) return true
-        val m = LiveMessage(UUID.randomUUID().toString(), t, text, q.urgent)
+        val m = q.live(t)
         lastSent = m
         // pinned on the run where it was sent, as on the Apple Watch
-        Recorder.pinMessage("${if (q.urgent) "🆘" else "📤"} Sent: $text", t)
+        Recorder.pinMessage("${q.symbol} Sent: $text", t)
         state.update { it.copy(pending = it.pending + m, refused = null) } // a message is worth another try
         savePending()
         scope.launch { send(ended = false) }
@@ -174,7 +177,15 @@ object LiveSender {
     }
 
     @Serializable
-    private data class Reply(val last: Double? = null, val near: LiveFeed? = null, val messages: List<String>? = null)
+    private data class Reply(
+        val last: Double? = null,
+        val near: LiveFeed? = null,
+        val messages: List<String>? = null,
+        /** What crew-mates sent this rider (unified messages). */
+        val crew: List<Escort>? = null,
+        /** This run's own messages, with receipts. */
+        val sent: List<EscortHint>? = null,
+    )
 
     @Serializable
     private data class Problem(val error: String? = null)
@@ -214,6 +225,9 @@ object LiveSender {
                     200 -> {
                         val reply = runCatching { recJson.decodeFromString(Reply.serializer(), r.body) }.getOrNull()
                         if (acks.isNotEmpty() || got.isNotEmpty()) Nearby.told(acks + got)
+                        // what crew-mates sent this rider, riders and escorts alike
+                        Nearby.took(reply?.crew ?: emptyList())
+                        if (reply != null) state.update { it.copy(sent = reply.sent ?: emptyList()) }
                         // the ids it has; an older server without the list took them all
                         val took = reply?.messages?.toSet() ?: said.map { it.id }.toSet()
                         if (took.isNotEmpty()) {

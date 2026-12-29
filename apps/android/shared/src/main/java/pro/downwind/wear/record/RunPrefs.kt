@@ -25,8 +25,6 @@ import pro.downwind.wear.feed.RiderHue
 import pro.downwind.wear.feed.RunScreen
 import pro.downwind.wear.feed.Spot
 import pro.downwind.wear.feed.Trip
-import pro.downwind.wear.feed.Trust
-import pro.downwind.wear.feed.TrustEdit
 import pro.downwind.wear.feed.recJson
 
 /**
@@ -63,11 +61,8 @@ object RunPrefs {
     private val choiceState = MutableStateFlow(ActivityChoice())
     /** The last activity picked: the next run starts as one of those. */
     val choice: StateFlow<ActivityChoice> = choiceState.asStateFlow()
-    private val trustState = MutableStateFlow<List<TrustEdit>>(emptyList())
-    /** On the watch: escorts trusted or not here, until the phone has them (TrustEdit). */
-    val trustEdits: StateFlow<List<TrustEdit>> = trustState.asStateFlow()
     private val crewState = MutableStateFlow<Set<String>>(emptySet())
-    /** Everyone in a real crew the rider is in, lowercased: whose escorts Trust my crews covers. The phone's, sent to the watch. */
+    /** Everyone in a real crew the rider is in, lowercased: for the Crew badge on an escort shared by one of them. The phone's, sent to the watch. */
     val crewRiders: StateFlow<Set<String>> = crewState.asStateFlow()
     private var fetched = 0L
     private var fetchedFor: String? = null
@@ -94,8 +89,6 @@ object RunPrefs {
         gearListState.value = prefs.getString("gear-list", null)
             ?.let { runCatching { recJson.decodeFromString(GearList.serializer(), it) }.getOrNull() }
             ?: GearList.fromGear(state.value)
-        trustState.value = prefs.getString("trust-edits", null)
-            ?.let { runCatching { recJson.decodeFromString(TRUST, it) }.getOrNull() } ?: emptyList()
         crewState.value = prefs.getStringSet("crew-riders", null)?.toSet() ?: emptySet()
         choiceState.value = prefs.getString("activity", null)
             ?.let { runCatching { recJson.decodeFromString(ActivityChoice.serializer(), it) }.getOrNull() } ?: ActivityChoice()
@@ -239,16 +232,8 @@ object RunPrefs {
         onChange?.invoke()
     }
 
-    private val TRUST = ListSerializer(TrustEdit.serializer())
-
-    /** Escorts trusted by name: the phone's list with the watch's changes on top. */
-    fun listed(): List<String> = Trust.apply(screenState.value.trustedEscorts, trustState.value)
-
-    /** Escorts whose hints show (#164): those, and with trustCrews anyone in the rider's crews. */
-    fun trusted(): List<String> = Trust.effective(listed(), crewState.value, screenState.value.trustCrews)
-
-    /** Trusted for being in one of the rider's crews, not by name. */
-    fun byCrew(name: String): Boolean = Trust.byCrew(listed(), name, crewState.value, screenState.value.trustCrews)
+    /** In one of the rider's crews: an escort shared by a crew mate, under their rider name. */
+    fun inCrew(name: String): Boolean = name.lowercase() in crewState.value
 
     /** The rider's crew mates: on the phone from its crew list, on the watch from the phone. */
     fun takeCrewRiders(riders: Collection<String>) {
@@ -257,34 +242,6 @@ object RunPrefs {
         crewState.value = s
         prefs.edit().putStringSet("crew-riders", s).apply()
         onChange?.invoke()
-    }
-
-    /** On the watch: trust an escort, or stop. The watch's Pairing tells the phone. */
-    fun trust(name: String, on: Boolean) {
-        setTrustEdits(Trust.adding(trustState.value, TrustEdit(name, on)))
-    }
-
-    /** On the watch: the phone has taken the changes up to [seen]. */
-    fun trustSeen(seen: Long) {
-        if (trustState.value.any { it.seq <= seen }) setTrustEdits(trustState.value.filter { it.seq > seen })
-    }
-
-    private fun setTrustEdits(e: List<TrustEdit>) {
-        trustState.value = e
-        prefs.edit().putString("trust-edits", recJson.encodeToString(TRUST, e)).apply()
-    }
-
-    /** On the phone: the last watch trust change taken, told back to the watch. */
-    val trustTaken: Long get() = prefs.getLong("trust-seen", 0L)
-
-    /** On the phone: escorts trusted or not on the watch, each change taken once. */
-    fun takeWatchTrust(edits: List<TrustEdit>) {
-        val new = edits.filter { it.seq > trustTaken }
-        val last = new.maxOfOrNull { it.seq } ?: return
-        prefs.edit().putLong("trust-seen", last).apply()
-        val s = screenState.value
-        val list = Trust.apply(s.trustedEscorts, new)
-        if (list != s.trustedEscorts) setScreen(s.copy(trustedEscorts = list)) else onChange?.invoke()
     }
 
     fun setScreen(s: RunScreen) {

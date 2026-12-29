@@ -785,17 +785,35 @@ class FoilIslands {
  * apps/apple/DwpFeed/Sources/DwpFeed/Recording.swift.
  */
 @Serializable
-data class QuickMessage(val id: String, val text: String, val urgent: Boolean = false) {
+data class QuickMessage(
+    val id: String,
+    val text: String,
+    val urgent: Boolean = false,
+    val emoji: String? = null,
+    val color: String? = null,
+    val ack: Boolean? = null,
+) {
+    /** Its emoji: Need help's own, else what the rider picked, else the neutral 💬. */
+    val symbol: String get() = if (urgent) "🆘" else emoji ?: "💬"
+    /** Its color: Need help's red, else what the rider picked, else the neutral gray. */
+    val tint: HintColor get() = if (urgent) HintColor.RED else color?.let { HintColor.of(it) } ?: HintColor.GRAY
+    /** It asks crew-mates to acknowledge it (Need help always does). */
+    val needsAck: Boolean get() = urgent || ack == true
+
+    /** What goes in a batch, sent at t. */
+    fun live(t: Double, id: String = UUID.randomUUID().toString()): LiveMessage =
+        LiveMessage(id, t, clean(text), urgent, symbol, tint.id, if (needsAck) true else null)
+
     companion object {
         /** dwp-api's limit on a message's text. */
         const val MAX_LENGTH = 40
 
         /** The list a new install starts with (the phone's editor comes with #64). */
         val STARTING = listOf(
-            QuickMessage("a-while", "Going to be a while"),
-            QuickMessage("ok", "I'm OK"),
-            QuickMessage("heading-in", "Heading in"),
-            QuickMessage("pick-me-up", "Pick me up"),
+            QuickMessage("a-while", "Going to be a while", emoji = "⏳", color = "blue"),
+            QuickMessage("ok", "I'm OK", emoji = "👍", color = "green"),
+            QuickMessage("heading-in", "Heading in", emoji = "⬇️", color = "teal"),
+            QuickMessage("pick-me-up", "Pick me up", emoji = "🚙", color = "yellow", ack = true),
             QuickMessage("help", "Need help", urgent = true),
         )
 

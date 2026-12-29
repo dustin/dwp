@@ -188,7 +188,16 @@ fun MessagePage(q: QuickMessage, index: Int, count: Int, locked: Boolean, stem: 
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text("Message $index/$count", fontSize = 10.sp, color = Muted)
-        Text(q.text, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center, maxLines = 3)
+        // in its own look, as crew-mates will see it
+        val ink = if (q.tint.darkText) Color.Black else Color.White
+        Row(
+            Modifier.fillMaxWidth().background(Color(q.tint.argb), RoundedCornerShape(12.dp)).padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(q.symbol, fontSize = 19.sp)
+            Text(q.text, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = ink, maxLines = 3)
+        }
         val w = queued
         if (w != null && w.q.id == q.id) {
             Spacer(Modifier.weight(1f))
@@ -201,7 +210,7 @@ fun MessagePage(q: QuickMessage, index: Int, count: Int, locked: Boolean, stem: 
             RunMessages.status(q, live, nowS)?.let { (s, c) -> Text(s, fontSize = 11.sp, color = c) }
             Spacer(Modifier.weight(1f))
             when {
-                !locked -> Pill("Send", Color(0xFF1E6FD9)) { RunMessages.queue(q) }
+                !locked -> Pill("Send", Color(q.tint.argb), if (q.tint.darkText) Color.Black else Color.White) { RunMessages.queue(q) }
                 stem -> Text("Button to send", fontSize = 11.sp, color = ButtonHint)
                 else -> Text("Hold the screen 2 s to unlock, then tap Send", fontSize = 10.sp, color = Muted, textAlign = TextAlign.Center)
             }
@@ -270,11 +279,11 @@ private fun Ring(fill: Double, color: Color, label: String) {
 }
 
 @Composable
-private fun Pill(label: String, color: Color, onClick: () -> Unit) {
+private fun Pill(label: String, color: Color, ink: Color = Color.White, onClick: () -> Unit) {
     Box(
         Modifier.fillMaxWidth().height(40.dp).background(color, RoundedCornerShape(20.dp)).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White) }
+    ) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = ink) }
 }
 
 /** Need help unlocked: hold 3 s (as the Apple Watch). */

@@ -318,7 +318,7 @@ private fun runNow(rec: Recorder.State, live: LiveSender.State, feeds: Map<Spot,
     )
 }
 
-/** A trusted escort's message filling the screen (#164, #171), in the color the escort picked. A tap puts it away, or acknowledges one that asks. */
+/** An escort's or crew-mate's message filling the screen (#164, #171), in the color its sender picked. A tap puts it away, or acknowledges one that asks. */
 @Composable
 private fun HintView(hint: HintNow, heading: Double?, course: Double?, dismiss: () -> Unit) {
     val h = hint.hint
@@ -486,7 +486,7 @@ fun PhoneRunView(rec: Recorder.State, feeds: Map<Spot, SpotFeed>, outNow: () -> 
                 }
                 else pages.getOrNull(i - gs)?.let { PhonePage(it, n, screen.showUnits) }
             }
-            // A trusted escort's hint (#164): over the pages only, so Stop stays in reach.
+            // An escort's or crew-mate's message (#164): over the pages only, so Stop stays in reach.
             val hint = n.hint
             if (hint != null && hint.full) {
                 HintView(hint, n.heading, rec.route?.course) { Nearby.dismissHint(hint.hint.id) }
@@ -942,38 +942,11 @@ fun RunScreenEditor() {
                 Switch(checked = screen.guideRoute, onCheckedChange = { set(screen.copy(guideRoute = it)) })
             }
         }
-        if (screen.guideRoute || screen.trustedEscorts.isNotEmpty()) {
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Say route cues and escort hints aloud (the watch says them when it records)", fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Switch(checked = screen.routeSpoken, onCheckedChange = { set(screen.copy(routeSpoken = it)) })
-                }
-            }
-        }
-        item { Text("Trusted escorts", fontSize = 15.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Trust my crews", fontSize = 15.sp, modifier = Modifier.weight(1f))
-                Switch(checked = screen.trustCrews, onCheckedChange = { on ->
-                    set(screen.copy(trustCrews = on))
-                    if (on) LiveAlerts.loadCrews()
-                })
+                Text("Say route cues and crew messages aloud (the watch says them when it records)", fontSize = 15.sp, modifier = Modifier.weight(1f))
+                Switch(checked = screen.routeSpoken, onCheckedChange = { set(screen.copy(routeSpoken = it)) })
             }
-        }
-        if (screen.trustedEscorts.isEmpty()) item { Text("None yet", fontSize = 15.sp, color = Secondary) }
-        items(screen.trustedEscorts) { name ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(name, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = { set(screen.copy(trustedEscorts = screen.trustedEscorts - name)) }) { Text("Remove") }
-            }
-        }
-        item {
-            Text(
-                "Hints from these escorts (Go wider, Hazard, Head here…) show on the watch and phone during a Live run. " +
-                    "Trust an escort from its card on the live map, or under the watch's radar during a run; anyone else's hints " +
-                    "are ignored. Trust my crews also takes them from anyone in your crews.",
-                fontSize = 13.sp, color = Secondary,
-            )
         }
         if (activity == null) {
             item { TextButton(onClick = { set(screen.copy(pages = RunScreen.standard.pages)) }) { Text("Back to the standard pages") } }

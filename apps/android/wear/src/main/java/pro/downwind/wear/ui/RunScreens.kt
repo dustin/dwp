@@ -733,7 +733,7 @@ private fun PlaceGuideView(place: PlaceGuide, heading: Double?) {
 }
 
 /**
- * A trusted escort's message filling the screen (#164, #171), in the color the escort picked. One asking for an
+ * An escort's or crew-mate's message filling the screen (#164, #171), in the color its sender picked. One asking for an
  * acknowledgement stays until a tap or a turn of the crown; others go after a minute, or sooner the same way. Mirrors HintView in
  * apps/apple/Shared/RunPageView.swift.
  */

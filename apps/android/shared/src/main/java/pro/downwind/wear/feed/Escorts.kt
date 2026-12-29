@@ -33,11 +33,16 @@ data class Escort(
     val points: List<List<Double?>> = emptyList(),
     /** Its hints from the last ten minutes (#164, Hints.kt). */
     val hints: List<EscortHint> = emptyList(),
+    /** In a reply's `crew` (unified messages): "rider" for a crew-mate's run, whose messages come as hints; "escort", or null, for an escort. */
+    val role: String? = null,
 ) {
     val icon: String get() = picked ?: ESCORT_ICON
 
+    /** A crew-mate riding, not an escort. */
+    val isRider: Boolean get() = role == "rider"
+
     /** Its name ("Walter's boat"), else who's sharing it, as they're called (never re-capitalized, Dustin 2026-12-24): "Escort · swift-honu". */
-    val title: String get() = label ?: "Escort · $name"
+    val title: String get() = label ?: if (isRider) name else "Escort · $name"
 
     /** "with dustin, walter": their usernames as they are (dwp #213), or null. */
     val with: String?

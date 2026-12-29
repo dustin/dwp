@@ -10,13 +10,14 @@ import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-// Escort hints (dwp #164, mockup "Hints from trusted escorts", Dustin
-// 2026-12-23): an escort's phone sends one-tap guidance in its live batches
-// (`hints`), to one rider or all it escorts. dwp-api keeps each for ten
-// minutes and lists it with the escort (api/src/API/Live.hs). A rider's
-// watch and phone take them from the `near` reply of their live batches,
-// only from escorts they trust (RunScreen.trustedEscorts), and show them in
-// blue, the escort's color, so a hint never looks like a route alarm.
+// Escort hints (dwp #164) and crew messages (Dustin 2026-12-29): an
+// escort's phone sends one-tap guidance in its live batches (`hints`), to
+// one rider or all it escorts, and a rider sends messages from the watch or
+// phone. dwp-api keeps each for ten minutes and hands it to the sender's
+// crew-mates in the `crew` of their own live batches' replies (escorts and
+// riders listed alike, api/src/Live/Feed.hs crewFor): the crews decide who
+// hears whom, so there's no trusting an escort any more. A rider's watch
+// and phone show each in its own color and emoji.
 // Mirrors apps/apple/DwpFeed/Sources/DwpFeed/Hints.swift; cases in
 // testcases/escort-hints.json.
 
@@ -177,7 +178,9 @@ enum class HintColor(val id: String, val argb: Long) {
     YELLOW("yellow", 0xFFFFD60A),
     GREEN("green", 0xFF34C759),
     TEAL("teal", 0xFF30B0C7),
-    PURPLE("purple", 0xFF5E5CE6);
+    PURPLE("purple", 0xFF5E5CE6),
+    /** The neutral one: what a message from before messages had a look gets. */
+    GRAY("gray", 0xFF636369);
 
     /** Black words on it read better than white. */
     val darkText: Boolean get() = this == YELLOW
@@ -244,7 +247,8 @@ data class EscortMessage(
         )
 
         /** The composer's emoji. */
-        val emojis = listOf("⬆️", "⬇️", "⬅️", "➡️", "✋", "👀", "🌬️", "🛥️", "⚠️", "🦈", "🐢", "🌊", "💨", "⏸️", "👍", "🆘")
+        val emojis = listOf("⬆️", "⬇️", "⬅️", "➡️", "✋", "👀", "🌬️", "🛥️", "⚠️", "🦈", "🐢", "🌊", "💨", "⏸️", "👍", "🆘",
+            "⏳", "🚙", "📍", "💬")
     }
 }
 
@@ -457,14 +461,13 @@ class HintTracker {
             return if (spoken) "position $n minute${if (n == 1) "" else "s"} old" else "$n min old"
         }
 
-        /** The trusted escorts' hints for `me`, from a reply's escorts. */
-        fun forMe(escorts: List<Escort>, me: String?, trusted: List<String>): List<EscortHint> =
-            pairs(escorts, me, trusted).map { it.second }
+        /** The hints for `me` from a reply's crew (escorts and riders alike). */
+        fun forMe(escorts: List<Escort>, me: String?): List<EscortHint> =
+            pairs(escorts, me).map { it.second }
 
-        internal fun pairs(escorts: List<Escort>, me: String?, trusted: List<String>): List<Pair<Escort, EscortHint>> {
+        internal fun pairs(escorts: List<Escort>, me: String?): List<Pair<Escort, EscortHint>> {
             if (me.isNullOrEmpty()) return emptyList()
-            val trust = trusted.map { it.lowercase() }.toSet()
-            return escorts.filter { it.name.lowercase() in trust }.flatMap { e ->
+            return escorts.flatMap { e ->
                 e.hints.filter { it.showable && it.isFor(me, e.riders) }.map { e to it }
             }.sortedBy { it.second.t }
         }
@@ -501,11 +504,11 @@ class HintTracker {
     /** Taken to show, until a batch has told the escort (#171 receipts). */
     val got: List<String> @Synchronized get() = gotList.toList()
 
-    /** A reply's escorts at `now`. Returns the newest hint not held before. */
+    /** A reply's crew at `now`. Returns the newest hint not held before. */
     @Synchronized
-    fun take(escorts: List<Escort>, me: String?, trusted: List<String>, now: Double): EscortHint? {
+    fun take(escorts: List<Escort>, me: String?, now: Double): EscortHint? {
         var fresh: EscortHint? = null
-        for ((e, h) in pairs(escorts, me, trusted)) {
+        for ((e, h) in pairs(escorts, me)) {
             if (now - h.t >= SHOWN) continue
             val old = held[h.id]
             val new = old == null && h.id !in done
@@ -716,37 +719,4 @@ class HintTracker {
         h.cuedAt = t
         return n
     }
-}
-
-/**
- * Trusting an escort on the watch, with no phone around (Dustin 2026-12-23: "we need to be able to express trust
- * with no phone"). The list lives on the phone (RunScreen.trustedEscorts) and comes to the watch with the run screen;
- * the watch keeps its own changes on top until the phone says it has them (its last [seq] taken).
- */
-@Serializable
-data class TrustEdit(val name: String, val on: Boolean, val seq: Long = System.currentTimeMillis())
-
-object Trust {
-    fun has(list: List<String>, name: String): Boolean = list.any { it.equals(name, ignoreCase = true) }
-
-    fun set(list: List<String>, name: String, on: Boolean): List<String> =
-        if (on) (if (has(list, name)) list else list + name) else list.filterNot { it.equals(name, ignoreCase = true) }
-
-    fun apply(list: List<String>, edits: List<TrustEdit>): List<String> =
-        edits.sortedBy { it.seq }.fold(list) { l, e -> set(l, e.name, e.on) }
-
-    /**
-     * Whom to take hints from: the list, and with [crews] on, everyone in the rider's crews too (an escort shared by a
-     * crew mate, under their rider name; guests' names have a hyphen no rider's has).
-     */
-    fun effective(list: List<String>, crewRiders: Set<String>, crews: Boolean): List<String> =
-        if (!crews) list else crewRiders.sorted().fold(list) { l, r -> set(l, r, true) }
-
-    /** Trusted only for being in one of the rider's crews: not on the list. */
-    fun byCrew(list: List<String>, name: String, crewRiders: Set<String>, crews: Boolean): Boolean =
-        crews && !has(list, name) && name.lowercase() in crewRiders
-
-    /** Adds one, dropping any earlier one for the same escort. */
-    fun adding(edits: List<TrustEdit>, e: TrustEdit): List<TrustEdit> =
-        edits.filterNot { it.name.equals(e.name, ignoreCase = true) } + e
 }

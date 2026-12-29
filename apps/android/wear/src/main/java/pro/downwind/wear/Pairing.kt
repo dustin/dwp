@@ -22,7 +22,6 @@ import pro.downwind.wear.feed.GearList
 import pro.downwind.wear.feed.Activity
 import kotlinx.serialization.builtins.ListSerializer
 import pro.downwind.wear.feed.RunScreen
-import pro.downwind.wear.feed.TrustEdit
 import pro.downwind.wear.feed.Upload
 import pro.downwind.wear.feed.recJson
 import pro.downwind.wear.record.Recorder
@@ -73,9 +72,6 @@ object Pairing {
                     req.dataMap.putBoolean("live", h.live)
                     req.dataMap.putDouble("since", h.started)
                 }
-                // Escorts trusted on the watch, for the phone's list.
-                val edits = RunPrefs.trustEdits.value
-                if (edits.isNotEmpty()) req.dataMap.putString("trust", recJson.encodeToString(ListSerializer(TrustEdit.serializer()), edits))
                 Wearable.getDataClient(ctx).putDataItem(req.asPutDataRequest().setUrgent()).await()
                 take(Wearable.getDataClient(ctx).getDataItems(android.net.Uri.parse("wear://*$PHONE")).await().let { b ->
                     try {
@@ -123,7 +119,6 @@ object Pairing {
         m.getString("screen")?.let { j -> runCatching { recJson.decodeFromString(RunScreen.serializer(), j) }.getOrNull() }
             ?.takeIf { it.pages.isNotEmpty() }
             ?.let { RunPrefs.setScreen(it) }
-        if (m.containsKey("trustSeen")) RunPrefs.trustSeen(m.getLong("trustSeen"))
         m.getStringArray("crewRiders")?.let { RunPrefs.takeCrewRiders(it.toList()) }
         m.getString("riderColors")?.let { j ->
             runCatching { recJson.decodeFromString(MapSerializer(String.serializer(), String.serializer()), j) }.getOrNull()

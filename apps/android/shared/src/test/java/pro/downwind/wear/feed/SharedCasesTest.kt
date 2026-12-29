@@ -269,10 +269,9 @@ class SharedCasesTest {
         assertEquals(HintTracker.HAZARD_NEAR, rule["hazard_near_m"]!!.jsonPrimitive.double, 0.0)
         assertEquals(rule["kinds"]!!.jsonArray.map { it.jsonPrimitive.content }, EscortHint.Kind.entries.map { it.id })
         val escorts = doc["escorts"]!!.jsonArray.map { runJson.decodeFromJsonElement(Escort.serializer(), it) }
-        val trusted = doc["trusted"]!!.jsonArray.map { it.jsonPrimitive.content }
         for (c in doc["for_me"]!!.jsonArray.map { it.jsonObject }) {
             val me = c["me"]!!.jsonPrimitive.content
-            assertEquals(me, c["expect"]!!.jsonArray.map { it.jsonPrimitive.content }, HintTracker.forMe(escorts, me, trusted).map { it.id })
+            assertEquals(me, c["expect"]!!.jsonArray.map { it.jsonPrimitive.content }, HintTracker.forMe(escorts, me).map { it.id })
         }
         val tr = doc["tracker"]!!.jsonObject
         val me = tr["me"]!!.jsonPrimitive.content
@@ -282,7 +281,7 @@ class SharedCasesTest {
             val dismiss = step["dismiss"]?.jsonPrimitive?.content
             when {
                 take != null -> assertEquals("step $i", step["expect_new"]?.jsonPrimitive?.contentOrNull,
-                    tracker.take(escorts, me, trusted, take)?.id)
+                    tracker.take(escorts, me, take)?.id)
                 dismiss != null -> tracker.dismiss(dismiss)
                 else -> {
                     val n = tracker.now(step["t"]!!.jsonPrimitive.double, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double)
@@ -309,7 +308,7 @@ class SharedCasesTest {
             val dismiss = step["dismiss"]?.jsonPrimitive?.content
             when {
                 take != null -> assertEquals("ack step $i", step["expect_new"]?.jsonPrimitive?.contentOrNull,
-                    acking.take(escorts, ame, trusted, take)?.id)
+                    acking.take(escorts, ame, take)?.id)
                 dismiss != null -> {
                     acking.dismiss(dismiss)
                     assertEquals("ack step $i", step["expect_acks"]!!.jsonArray.map { it.jsonPrimitive.content }, acking.acks)
@@ -343,7 +342,7 @@ class SharedCasesTest {
                     val e = kotlinx.serialization.json.JsonObject(tp["escort"]!!.jsonObject +
                         ("hints" to kotlinx.serialization.json.JsonArray(all.filter { it["id"]!!.jsonPrimitive.content in want })))
                     val es = listOf(runJson.decodeFromJsonElement(Escort.serializer(), e))
-                    assertEquals("repeat step $i", step["expect_new"]?.jsonPrimitive?.contentOrNull, rep.take(es, rme, trusted, take)?.id)
+                    assertEquals("repeat step $i", step["expect_new"]?.jsonPrimitive?.contentOrNull, rep.take(es, rme, take)?.id)
                 }
                 dismiss != null -> rep.dismiss(dismiss)
                 told != null -> rep.told(told)
@@ -384,7 +383,7 @@ class SharedCasesTest {
             val guide = step["guide"]?.jsonPrimitive?.double
             when {
                 take != null -> assertEquals("place step $i", step["expect_new"]?.jsonPrimitive?.contentOrNull,
-                    places.take(pes, pg["me"]!!.jsonPrimitive.content, trusted, take)?.id)
+                    places.take(pes, pg["me"]!!.jsonPrimitive.content, take)?.id)
                 dismiss != null -> places.dismiss(dismiss)
                 guide != null -> {
                     val g = places.guide(guide, step["lat"]!!.jsonPrimitive.double, step["lon"]!!.jsonPrimitive.double,

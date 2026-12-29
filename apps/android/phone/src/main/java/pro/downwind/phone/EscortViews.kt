@@ -87,6 +87,16 @@ fun EscortBar(trails: List<LiveTrails.Trail>) {
             Button(onClick = { Escort.stop() }, colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE5322D))) { Text("Stop") }
         }
         e.placing?.let { Text("Tap the map to place ${it.text.lowercase()}", fontSize = 12.sp, color = Color(0xFFFFD60A)) }
+        // what riders in your crews sent you, newest first
+        e.heard.take(2).forEach { (from, h) ->
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp).background(Color(h.tint.argb), RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val fg = if (h.tint.darkText) Color.Black else Color.White
+                Text(h.symbol, fontSize = 18.sp)
+                Text(h.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = fg, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(from, fontSize = 12.sp, color = fg.copy(alpha = 0.8f), maxLines = 1)
+            }
+        }
     } else if (rec.phase != Recorder.Phase.RUNNING && rec.phase != Recorder.Phase.SAVING) {
         Text("$ESCORT_ICON Be an escort", fontSize = 13.sp, color = Color(0xFF0A84FF),
             modifier = Modifier.padding(top = 6.dp).clickable { setup = true })
@@ -272,7 +282,7 @@ fun MessagesDialog(riders: List<String>, e: Escort.State, mine: pro.downwind.wea
                 items(saved, key = { it.id }) { m -> MessageChip(m, e.placing?.id == m.id, Modifier.fillMaxWidth(), mine, edit = { editing = m }, after = close) }
                 item {
                     Text("＋ New message", fontSize = 14.sp, color = Color(0xFF0A84FF), modifier = Modifier.clickable { composing = true }.padding(vertical = 6.dp))
-                    Text("A tap sends; hold one to edit or delete it. Riders who trust you see these. ✓ sent, ✓✓ on their watch or phone, green once they have it (or acknowledged it).", fontSize = 11.sp, color = Secondary)
+                    Text("A tap sends; hold one to edit or delete it. Riders in your crews see these. ✓ sent, ✓✓ on their watch or phone, green once they have it (or acknowledged it).", fontSize = 11.sp, color = Secondary)
                 }
                 if (e.sent.isNotEmpty()) {
                     item { Text("SENT", fontSize = 11.sp, color = Secondary, modifier = Modifier.padding(top = 8.dp)) }
