@@ -112,7 +112,7 @@ spec = do
     r <- rawPost w [("Authorization", "Bearer sekrit")] "/backend/live/ban" (encode (object ["who" .= who, "minutes" .= (10 :: Double)]))
     (statusCode (simpleStatus r), at ["ended"] (jsonBody r)) `shouldBe` (200, Just (toList [String "s1-00000000"]))
     r2 <- live w secretA "s2-00000000" [-10] []
-    (statusCode (simpleStatus r2), at ["error"] (jsonBody r2)) `shouldBe` (400, Just (String "live sharing is off for 10 more min"))
+    (statusCode (simpleStatus r2), at ["error"] (jsonBody r2)) `shouldBe` (403, Just (String "live sharing is off for 10 more min"))
     observeOnce w
     t <- clockNow w
     runIn w (loadFeed t) >>= \f -> do
