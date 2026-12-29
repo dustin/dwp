@@ -46,7 +46,7 @@ spec = \case
     \ JOIN live_sessions s ON s.id = p.session WHERE s.replay_of IS NULL AND s.test IS NULL"
     ["got", "session", "t"] True)
   "live_messages" -> Just (Spec
-    "SELECT m.session, m.id, m.t, m.text, m.urgent, m.received, coalesce(m.stored, m.received) AS stored\
+    "SELECT m.session, m.id, m.t, m.text, m.urgent, m.received, coalesce(m.stored, m.received) AS stored, m.extra\
     \ FROM live_messages m JOIN live_sessions s ON s.id = m.session WHERE s.replay_of IS NULL AND s.test IS NULL"
     ["stored", "session", "id"] True)
   "live_hints" -> Just (Spec

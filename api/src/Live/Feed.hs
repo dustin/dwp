@@ -35,6 +35,11 @@ module Live.Feed
   , Eta (..)
   , snapshot
   , near
+  , CrewSender (..)
+  , crewFor
+  , sentFrom
+  , crewmatesOf
+  , riderIcon
   , LiveFacts (..)
   , facts
   , etaOf
@@ -60,7 +65,8 @@ import           API.Units                 (Latitude (..), Longitude (..),
                                             Timestamp (..), elapsed, later)
 import           Control.Applicative       ((<|>))
 import           Control.Monad             (mfilter)
-import           Data.Aeson                (ToJSON (..), Value, object, (.=))
+import           Data.Aeson                (Object, ToJSON (..), Value (..), object, (.=))
+import qualified Data.Aeson.KeyMap         as KM
 import           Data.Aeson.Types          (Pair)
 import           Data.Containers.ListUtils (nubOrdOn)
 import           Data.Int                  (Int64)
@@ -127,7 +133,9 @@ fillGap = 30
 
 -- * The state
 
-data Message = Message {id :: Text, t :: Timestamp, text :: Text, urgent :: Bool, received :: Timestamp}
+-- | A rider's message as the feed keeps it: what the batch said ('QuickMessage',
+-- its look in @extra@), and when it came.
+data Message = Message {id :: Text, t :: Timestamp, text :: Text, urgent :: Bool, received :: Timestamp, extra :: Object}
   deriving stock (Eq, Show)
 
 -- | A point, and the feed seq of the batch that brought it (0 for one
@@ -211,10 +219,11 @@ data Feed = Feed
   , quiet    :: Set Text -- ^ told went quiet; cleared when they speak again
   , stopped  :: Set Text -- ^ sessions an admin ended: anything more from them is refused (logged: live_sessions.stopped)
   , bans     :: Map Rider Timestamp -- ^ riders (or guests) whose live sharing is off until a time
+  , crews    :: Map Rider (Set Rider) -- ^ each rider's crew-mates (riders who share a crew), from crew_members: who hears their messages
   }
 
 emptyFeed :: Feed
-emptyFeed = Feed 0 M.empty M.empty M.empty S.empty S.empty M.empty
+emptyFeed = Feed 0 M.empty M.empty M.empty S.empty S.empty M.empty M.empty
 
 -- | A device's rider, or its guest name.
 riderFor :: Feed -> Device -> Rider
@@ -291,7 +300,7 @@ applyOpen rider replay now b feed = case M.lookup b.session feed.sessions of
       ended' = b.ended && not filling
       alive' = if filling then Nothing else b.alive
       -- in the batch's order, the first of an id
-      said = [Message m.id m.t m.text m.urgent now | m <- nubOrdOn (.id) b.messages, not (M.member m.id base.messages)]
+      said = [Message m.id m.t m.text m.urgent now m.extra | m <- nubOrdOn (.id) b.messages, not (M.member m.id base.messages)]
       new = M.fromList [(m.id, m) | m <- said]
       -- a message saying what the run's message before it said (Need help
       -- again, "I'm OK" again) is the same message: kept, but no edge, so the
@@ -526,8 +535,11 @@ instance ToJSON RiderRow where
     , "foil" .= r.foil, "board" .= r.board, "emoji" .= r.emoji, "destination" .= r.destination, "eta" .= r.eta, "alive" .= r.alive
     , "route" .= r.route, "pins" .= r.pins, "test" .= r.test, "points" .= r.points ]
 
+-- | Its own keys win over any extra of the same name, as a hint's do.
 messageJson :: Message -> Value
-messageJson m = object ["id" .= m.id, "t" .= m.t, "text" .= m.text, "urgent" .= m.urgent]
+messageJson m = Object (KM.union own m.extra)
+  where
+    own = KM.fromList ["id" .= m.id, "t" .= m.t, "text" .= m.text, "urgent" .= m.urgent]
 
 -- | Someone escorting: their points have no heart rate.
 data EscortRow = EscortRow
@@ -644,7 +656,7 @@ etaOver window s d = etaFrom <$> lastPoint s <*> (lastPoint s >>= \l -> (.point)
 -- comes with its latest point.
 escorts :: Timestamp -> Bool -> Timestamp -> Feed -> [EscortRow]
 escorts after latestToo now feed =
-  sortOn (\e -> T.toLower (fromMaybe (riderText e.name) e.label)) (go S.empty (sortOn (Down . (.last)) live))
+  sortOn (\e -> T.toLower (fromMaybe (riderName e.name) e.label)) (go S.empty (sortOn (Down . (.last)) live))
   where
     live = [s | s <- M.elems feed.sessions, isJust s.escort, isNothing s.ended, maybe False (>= later (negate active) now) s.last]
     go _ [] = []
@@ -659,17 +671,112 @@ escorts after latestToo now feed =
       where
         from = if after == Timestamp 0 then maybe after (later (negate escortTail)) s.last else after
         pts = [a.point | a <- M.elems s.points, a.point.t > from]
-    riderText (Rider r) = r
-    -- who acknowledged each hint (dwp #171), from the riders' sessions
+    withSeen = receiptsOn feed
+
+-- | A hint with who acknowledged it (dwp #171) and whose device took it to
+-- show, from the receivers' sessions.
+receiptsOn :: Feed -> Hint -> Hint
+receiptsOn feed h = Hint
+  { id = h.id, t = h.t, kind = h.kind, text = h.text, to = h.to, lat = h.lat, lon = h.lon, extra = h.extra
+  , seen = M.findWithDefault M.empty h.id seenBy, got = M.findWithDefault M.empty h.id gotBy }
+  where
     seenBy = by (.acked)
-    -- whose device took each to show (dwp #171 receipts)
     gotBy = by (.taken)
     by :: (Session -> Map Text Timestamp) -> Map Text (Map Text Timestamp)
     by pick = M.fromListWith (M.unionWith min)
-      [(hid, M.singleton (riderText s.rider) at) | s <- M.elems feed.sessions, (hid, at) <- M.toList (pick s)]
-    withSeen h = Hint
-      { id = h.id, t = h.t, kind = h.kind, text = h.text, to = h.to, lat = h.lat, lon = h.lon, extra = h.extra
-      , seen = M.findWithDefault M.empty h.id seenBy, got = M.findWithDefault M.empty h.id gotBy }
+      [(hid, M.singleton (riderName s.rider) at) | s <- M.elems feed.sessions, (hid, at) <- M.toList (pick s)]
+
+riderName :: Rider -> Text
+riderName (Rider r) = r
+
+-- * Crew messages
+
+-- | Someone in a rider's crews who sent them something: a rider or an
+-- escort, as an escort is listed (an app reads both the same way), with
+-- @role@ to tell them apart and just the latest point, for an arrow.
+data CrewSender = CrewSender
+  { name    :: Rider
+  , session :: Text
+  , role    :: Text -- ^ rider or escort
+  , label   :: Maybe Text
+  , icon    :: Text
+  , for     :: [Text]
+  , last    :: Maybe Timestamp
+  , points  :: [LivePoint]
+  , hints   :: [Hint] -- ^ what they sent this rider within 'hintShown', oldest first
+  }
+  deriving stock (Eq, Show)
+
+instance ToJSON CrewSender where
+  toJSON c = object
+    [ "name" .= c.name, "session" .= c.session, "role" .= c.role, "label" .= c.label, "icon" .= c.icon, "for" .= c.for
+    , "last" .= c.last, "points" .= [(p.t, p.lat, p.lon, p.spd) | p <- c.points], "hints" .= c.hints ]
+
+-- | A rider with no map emoji, among the senders.
+riderIcon :: Text
+riderIcon = "🏄"
+
+-- | What a session's rider has been sent (unified messages, Dustin
+-- 2026-12-29): every crew-mate's messages and hints from within
+-- 'hintShown', from a run or an escort, wherever they are. The crews decide
+-- it, so there is no trusting an escort any more: an escort is in your
+-- crews or isn't. An escort's hint goes to the riders it names (@to@), else
+-- to those it's with (@for@), else to all its crew-mates; a rider's message
+-- to all of theirs. Replays and test runs send nobody anything.
+crewFor :: Text -> Timestamp -> Feed -> [CrewSender]
+crewFor sid now feed = case M.lookup sid feed.sessions of
+  Nothing -> []
+  Just me ->
+    [ senderOf s hs
+    | s <- M.elems feed.sessions, s.id /= sid, s.rider /= me.rider, S.member s.rider (mates me.rider)
+    , isNothing s.replay, not s.test
+    , hs@(_ : _) <- [filter (forRider me.rider s) (sentBy now feed s)] ]
+  where
+    mates r = M.findWithDefault S.empty r feed.crews
+    senderOf s hs = CrewSender
+      { name = s.rider, session = s.id, role = maybe "rider" (const "escort") s.escort
+      , label = s.escort >>= (.label), icon = maybe (fromMaybe riderIcon s.emoji) (.icon) s.escort
+      , for = maybe [] (.for) s.escort, last = s.last, points = maybeToList (lastPoint s), hints = hs }
+
+-- | Whether a sender's hint is for a rider: as 'crewFor' says.
+forRider :: Rider -> Session -> Hint -> Bool
+forRider (Rider r) s h
+  | not (null h.to) = named h.to
+  | otherwise = maybe True (\e -> null e.for || named e.for) s.escort
+  where
+    named = any ((== T.toLower r) . T.toLower)
+
+-- | What a session sent within 'hintShown', oldest first, with its
+-- receipts: an escort's hints, or a rider's messages in a hint's shape.
+sentBy :: Timestamp -> Feed -> Session -> [Hint]
+sentBy now feed s = sortOn (.t) (map (receiptsOn feed) (filter recent sent))
+  where
+    recent h = h.t >= later (negate hintShown) now
+    sent
+      | isJust s.escort = M.elems s.hints
+      | otherwise = map messageHint (M.elems s.messages)
+
+-- | A rider's message as a hint: its words, and its look, which an older
+-- app's message doesn't have (neutral: 💬 in gray), and a call for help's
+-- (🆘 in red, to be acknowledged) unless the app said otherwise.
+messageHint :: Message -> Hint
+messageHint m = Hint
+  { id = m.id, t = m.t, kind = "message", text = Just m.text, to = [], lat = Nothing, lon = Nothing
+  , extra = KM.insert "urgent" (Bool m.urgent) (KM.union m.extra look), seen = M.empty, got = M.empty }
+  where
+    look
+      | m.urgent = KM.fromList ["emoji" .= ("🆘" :: Text), "color" .= ("red" :: Text), "ack" .= True]
+      | otherwise = KM.fromList ["emoji" .= ("💬" :: Text), "color" .= ("gray" :: Text)]
+
+-- | A session's own recent messages or hints with their receipts, for its
+-- batch's reply: how they're doing with the crew.
+sentFrom :: Text -> Timestamp -> Feed -> [Hint]
+sentFrom sid now feed = maybe [] (sentBy now feed) (M.lookup sid feed.sessions)
+
+-- | Each rider's crew-mates, from the crews' rosters: everyone who shares
+-- a crew with them, not themselves.
+crewmatesOf :: [[Rider]] -> Map Rider (Set Rider)
+crewmatesOf rosters = M.mapWithKey S.delete (M.fromListWith S.union [(r, S.fromList rs) | rs <- rosters, r <- rs])
 
 lastPoint :: Session -> Maybe LivePoint
 lastPoint s = (.point) . snd <$> M.lookupMax s.points
@@ -713,6 +820,7 @@ instance ToJSON LiveFacts where
         <> [ "message" .= object
                ([ "rider" .= s.rider, "session" .= s.id, "spot" .= s.spot, "id" .= m.id, "t" .= m.t, "text" .= m.text
                 , "urgent" .= m.urgent, "received" .= m.received, "replay" .= s.replay, "test" .= s.test ]
+                  <> ["emoji" .= e | Just e <- [KM.lookup "emoji" m.extra]]
                   <> position s m.t)
            | Just m <- [f.message] ]
 

@@ -232,8 +232,8 @@ alert n = case n.about of
   Started s -> plain s (who s <> " started a run" <> where_ s) "Tap to follow live."
   Ended s began -> plain s (endTitle s) (if isJust s.ended then how s began else "No signal for 15 min (" <> how s began <> ").")
   Said s m after ->
-    (base s [("text", String m.text), ("urgent", Bool m.urgent)])
-      { title = (if s.test then "Test: " else "") <> who s <> ": " <> m.text
+    (base s ([("text", String m.text), ("urgent", Bool m.urgent)] <> [("emoji", String e) | Just e <- [emojiOf m]]))
+      { title = (if s.test then "Test: " else "") <> maybe "" (<> " ") (emojiOf m) <> who s <> ": " <> m.text
       , body = hhmm m.t <> where_ s <> "." <> said s m after <> " Tap for the map."
       , urgent = m.urgent }
   Heading s ->
@@ -245,6 +245,11 @@ alert n = case n.about of
       { title = who s <> " is about " <> tshow (max 1 (fromMaybe minutes e.minutes)) <> " min from " <> destName s
       , body = fixed 1 e.km <> " km to go at " <> fixed 1 (fromMaybe 0 e.kmh) <> " km/h. Tap for the map." }
   where
+    -- the message's own emoji, when its app gave it one
+    emojiOf :: Message -> Maybe Text
+    emojiOf m = case KM.lookup "emoji" m.extra of
+      Just (String e) -> Just e
+      _ -> Nothing
     plain s title body = (base s []) {title, body}
     base s extra = Alert {title = "", body = "", data_ = common s <> KM.fromList extra, urgent = False}
     common s = KM.fromList

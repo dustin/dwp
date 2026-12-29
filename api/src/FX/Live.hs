@@ -11,8 +11,10 @@ module FX.Live
   , applyBatch
   , snapshotOf
   , nearOf
+  , crewOf
   , waitFor
   , setRiders
+  , setCrews
   , endLive
   , banLive
   , bansNow
@@ -22,7 +24,7 @@ module FX.Live
   ) where
 
 import           API.Check                  (Check)
-import           API.Live                   (LiveBatch (..), Replay)
+import           API.Live                   (Hint, LiveBatch (..), Replay)
 import           API.Types                  (Device, Rider)
 import           API.Units                  (Timestamp)
 import           Control.Concurrent.STM     (TQueue, TVar, atomically, check,
@@ -38,9 +40,11 @@ import           Data.Time                  (NominalDiffTime)
 import           Effectful                  (Eff, Effect, IOE, liftIO, (:>))
 import           Effectful.Dispatch.Dynamic (interpret)
 import           Effectful.TH               (makeEffect)
-import           Live.Feed                  (After, Edge, Feed (..), Session,
-                                             Snapshot, apply, ban, endRider,
-                                             near, riderFor, snapshot, unban)
+import           Data.Set                   (Set)
+import           Live.Feed                  (After, CrewSender, Edge, Feed (..),
+                                             Session, Snapshot, apply, ban,
+                                             crewFor, endRider, near, riderFor,
+                                             sentFrom, snapshot, unban)
 
 data Live :: Effect where
   -- | Apply a batch at a time, as the device's rider (or as the one given,
@@ -50,11 +54,16 @@ data Live :: Effect where
   SnapshotOf :: Maybe [Rider] -> After -> Timestamp -> Live m Snapshot
   -- | The others near a session, points after a time.
   NearOf :: Text -> Timestamp -> Timestamp -> Live m Snapshot
+  -- | What a session's rider was sent by their crew-mates, and how what
+  -- the session sent is doing with them (unified messages).
+  CrewOf :: Text -> Timestamp -> Live m ([CrewSender], [Hint])
   -- | Block until a batch after this seq is applied, or the time runs out:
   -- the seq now.
   WaitFor :: Int -> NominalDiffTime -> Live m Int
   -- | Linked devices' riders changed.
   SetRiders :: Map Device Rider -> Live m ()
+  -- | Who shares a crew with whom changed.
+  SetCrews :: Map Rider (Set Rider) -> Live m ()
   -- | An admin ends a rider's open sessions (escorts only, runs only, or
   -- both for Nothing): the sessions ended.
   EndLive :: Maybe Bool -> Rider -> Timestamp -> Live m [Text]
@@ -84,12 +93,14 @@ runLiveSTM h = interpret \_ -> liftIO . \case
         pure (Right s)
   SnapshotOf wanted after now -> snapshot wanted after now <$> readTVarIO h.feed
   NearOf sid after now -> near sid after now <$> readTVarIO h.feed
+  CrewOf sid now -> (\f -> (crewFor sid now f, sentFrom sid now f)) <$> readTVarIO h.feed
   WaitFor n secs -> do
     timeout <- registerDelay (round (realToFrac secs * 1_000_000 :: Double))
     atomically do
       ((readTVar h.feed >>= \f -> check (f.seq /= n)) `orElse` (readTVar timeout >>= check))
       (.seq) <$> readTVar h.feed
   SetRiders rs -> atomically (modifyTVar' h.feed \f -> f {riders = rs})
+  SetCrews cs -> atomically (modifyTVar' h.feed \f -> f {crews = cs})
   EndLive onlyEscorts who now -> changeFeed h (endRider onlyEscorts who now)
   BanLive who (Just till) now -> changeFeed h (ban who till now)
   BanLive who Nothing _ -> atomically ([] <$ modifyTVar' h.feed (unban who))

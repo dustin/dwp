@@ -856,6 +856,7 @@ CREATE TABLE live_messages(
   urgent BOOLEAN,          -- alerts everyone, stays on the map
   received TIMESTAMPTZ,
   stored TIMESTAMPTZ,      -- when dwp-api wrote it (server clock): what the sync pages by
+  extra JSON,              -- its look (emoji, color, ack); null: an older app's, shown as a gray 💬
   PRIMARY KEY (session, id)
 );
 

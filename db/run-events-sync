@@ -232,7 +232,7 @@ TABLES = [
      ["got", "session", "t"]),
     ("live_messages", "live_messages",
      [c("session", "VARCHAR"), c("id", "VARCHAR"), c("t", "EPOCH"), c("text", "VARCHAR"),
-      c("urgent", "BOOLEAN"), c("received", "EPOCH"), c("stored", "EPOCH")],
+      c("urgent", "BOOLEAN"), c("received", "EPOCH"), c("stored", "EPOCH"), c("extra", "JSON")],
      ["stored", "session", "id"]),
     # an escort's hints, and who got or acknowledged them (dwp #209)
     ("live_hints", "live_hints",

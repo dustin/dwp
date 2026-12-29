@@ -4,7 +4,7 @@ module Spec.FeedSpec (spec) where
 import           API.Live
 import           API.Types
 import           API.Units
-import           Data.Aeson      (Object, Value (Null), object, toJSON, (.=))
+import           Data.Aeson      (Object, Value (Null, String), object, toJSON, (.=))
 import qualified Data.Aeson.Key as Key
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.Map.Strict as M
@@ -207,6 +207,33 @@ spec = do
         (map (.rider) n.riders, map (.session) n.escorts) `shouldBe` ([], ["e1"])
       map (\r -> length r.points) (near "s2" (sec 2000) (sec 1000) f).riders `shouldBe` []
 
+  it "brings a rider what crew-mates sent, from a run or an escort, and nobody else's (unified messages)" do
+    given (run [ (Rider "boat", sec 1000, hinted [wider 1000, hazard 1010])
+               , (dustin, sec 1005, batchOf "s2" (Device "d-s2") [pointAt 1005 20.8] noExtras Nothing False [pickUp, help])
+               , (Rider "jeff", sec 1005, batchOf "s3" (Device "d-s3") [pointAt 1005 20.8] noExtras Nothing False [okAt 1005])
+               , (walter, sec 1012, receiving ["q9"] []) ]) \(f0, _) ->
+      given f0 {crews = crewmatesOf [[walter, dustin, Rider "boat"], [Rider "jeff"]]} \f -> do
+        map (\c -> (c.name, c.role, map (.id) c.hints)) (crewFor "s1" (sec 1020) f)
+          `shouldBe` [(Rider "boat", "escort", ["h1", "h2"]), (dustin, "rider", ["q9", "q3"])]
+        -- a rider's message in a hint's shape, with its look; an older app's
+        -- call for help in the look help has
+        [(h.kind, h.text, KM.lookup "emoji" h.extra, KM.lookup "color" h.extra) | c <- crewFor "s1" (sec 1020) f, c.name == dustin, h <- c.hints]
+          `shouldBe` [ ("message", Just "Pick me up", Just (String "🚙"), Just (String "yellow"))
+                     , ("message", Just "Need help", Just (String "🆘"), Just (String "red")) ]
+        -- the escort is with walter only, and walter sent nothing
+        crewFor "s2" (sec 1020) f `shouldBe` []
+        -- jeff's crew has nobody else in it
+        crewFor "s3" (sec 1020) f `shouldBe` []
+        -- the sender hears whose device took it
+        [(h.id, h.got) | h <- sentFrom "s2" (sec 1020) f] `shouldBe` [("q9", M.fromList [("walter", sec 1012)]), ("q3", M.empty)]
+        -- gone after 'hintShown'
+        crewFor "s1" (later hintShown (sec 1011)) f `shouldBe` []
+
+  it "gives a message no look an older app didn't send; what it sent comes with it" do
+    map (\m -> KM.lookup "color" m.extra) . (.messages)
+      <$> parseLive (sec 1000) (Device "d-s1") (KM.insert "messages" (toJSON [plain, looked]) (body False []))
+      `shouldBe` Right [Nothing, Just (String "yellow")]
+
   it "carries an escort's hints for 'hintShown'" do
     given (run [(Rider "boat", sec 1000, hinted [wider 1000, hazard 1010])]) \(f, _) -> do
       map (map (.kind) . (.hints)) (snapshot Nothing (PointsAfter (sec 0)) (sec 1020) f).escorts
@@ -296,15 +323,18 @@ spec = do
     map guestName [Device "56475aa75463474c0285df5dbf2bcab7", Device "replay", Device "0000000a"]
       `shouldBe` [Rider "quiet-mahi", Rider "zippy-ulua", Rider "brave-honu"]
   where
-    m = QuickMessage "q1" (sec 1015) "Going to be a while" False
-    m2 = QuickMessage "q2" (sec 1016) "I'm OK" False
-    help = QuickMessage "q3" (sec 1010) "Need help" True
-    helpAt i at = QuickMessage i (sec at) "Need help" True
-    okAt at = QuickMessage ("ok" <> T.pack (show (round at :: Int))) (sec at) "I'm OK" False
+    m = QuickMessage "q1" (sec 1015) "Going to be a while" False KM.empty
+    m2 = QuickMessage "q2" (sec 1016) "I'm OK" False KM.empty
+    help = QuickMessage "q3" (sec 1010) "Need help" True KM.empty
+    helpAt i at = QuickMessage i (sec at) "Need help" True KM.empty
+    pickUp = QuickMessage "q9" (sec 1005) "Pick me up" False (KM.fromList ["emoji" .= ("🚙" :: Text), "color" .= ("yellow" :: Text)])
+    plain = object ["id" .= ("m1-00000000" :: Text), "t" .= (1000 :: Double), "text" .= ("I'm OK" :: Text)]
+    looked = object ["id" .= ("m2-00000000" :: Text), "t" .= (1000 :: Double), "text" .= ("Pick me up" :: Text), "color" .= ("yellow" :: Text)]
+    okAt at = QuickMessage ("ok" <> T.pack (show (round at :: Int))) (sec at) "I'm OK" False KM.empty
     isSaid = \case
       Said _ -> True
       _ -> False
-    said q at = Message q.id q.t q.text q.urgent (sec at)
+    said q at = Message q.id q.t q.text q.urgent (sec at) q.extra
     riders f t = (snapshot Nothing (PointsAfter (sec 0)) t f).riders
     boat = Escort escortIcon Nothing []
     -- past 'active' since the last point, heard from a minute before

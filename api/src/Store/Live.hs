@@ -114,6 +114,7 @@ withPoints c s = do
 
 messageOf :: Row -> Message
 messageOf r = Message (col "id" r) (col "t" r) (col "text" r) (col "urgent" r) (col "received" r)
+  (fromMaybe mempty (A.decodeStrict . TE.encodeUtf8 =<< col "extra" r))
 
 -- | A live_hints row (dwp #209). Who has seen it comes from the riders'
 -- sessions, so it starts empty here.
@@ -150,8 +151,11 @@ writeSession c s p = do
     -- stored: when it's written, which is what the sync pages by. received
     -- is when the batch came, and the log is written behind, a session at
     -- a time: paging by it could step past a message not yet written.
-    ("INSERT OR IGNORE INTO live_messages(session, id, t, text, urgent, received, stored) VALUES (?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
-    [toField s.id, toField m.id, toField m.t, toField m.text, toField m.urgent, toField m.received]
+    -- extra: its look (emoji, color, ack); none for an older app's, which
+    -- the apps show in the neutral look
+    ("INSERT OR IGNORE INTO live_messages(session, id, t, text, urgent, received, extra, stored) VALUES (?, ?, ?, ?, ?, ?, ?, " <> serverNow <> ")")
+    [ toField s.id, toField m.id, toField m.t, toField m.text, toField m.urgent, toField m.received
+    , toField (if null m.extra then Nothing else Just (encoded m.extra)) ]
   -- an escort's hints and what riders' devices said of them (dwp #209)
   for_ (M.elems p.newHints) \(h, came) -> execute c
     ("INSERT OR IGNORE INTO live_hints(session, id, t, kind, text, to_riders, lat, lon, extra, received, stored)\

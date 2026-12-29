@@ -626,7 +626,7 @@ and their going / went / rating taps.</dd>
 <dt>live_sessions, live_points, live_messages</dt><dd>Runs as the apps sent them live, while they
 happened (escorting too): times are UTC, <code>t</code> and <code>started</code> by the
 device's clock; <code>escort_for</code> the riders an escort was with; <code>spd</code> in m/s; <code>dest</code> the destination set (only ever shown to the
-rider); quick messages with <code>urgent</code> true for a call for help.</dd>
+rider); quick messages with <code>urgent</code> true for a call for help and <code>extra</code> their look (emoji, color).</dd>
 <dt>live_hints, live_hint_receipts</dt><dd>Escorts' messages to riders on the water (go wider, a hazard,
 a place to meet, their own words): those the rider sent as an escort and those that reached the rider,
 with <code>to_riders</code> (who it was for, empty for everyone with the escort) and

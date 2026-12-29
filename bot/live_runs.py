@@ -167,7 +167,8 @@ def said(m):
         if m.get("lat") is not None:
             text += f" Last position {m['lat']:.5f}, {m['lon']:.5f}."
     else:
-        text = f"💬 {who}: {m['text']} ({when})."
+        # its own emoji when the app gave it one (dwp-api passes it on)
+        text = f"{m.get('emoji') or '💬'} {who}: {m['text']} ({when})."
     return {"msgtype": "m.text" if m.get("urgent") else "m.notice", "body": f"{text} Map: {url}",
             "format": "org.matrix.custom.html",
             "formatted_body": f"{escape(text)} <a href=\"{escape(url)}\">Map</a>"}

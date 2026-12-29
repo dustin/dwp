@@ -13,8 +13,10 @@
 -- @alive@, the app still recording with no new GPS fix (its time and the
 -- heart rate then), so followers see a rider whose GPS is out isn't gone.
 -- An escort's batch may carry @hints@ (dwp #164): one-tap guidance for the
--- riders it escorts ("go wider", a hazard at a place), which riders who
--- trust that escort see on their watch and phone for 'hintShown'.
+-- riders it escorts ("go wider", a hazard at a place). A rider's messages
+-- and an escort's hints go the same way: to the sender's crew-mates, in the
+-- @crew@ of their own batches' replies, for 'hintShown' ("Live.Feed"
+-- 'crewFor').
 module API.Live
   ( -- * A batch
     LivePoint (..)
@@ -95,7 +97,8 @@ liveKeep = 2 * nominalDay
 maxAhead :: NominalDiffTime
 maxAhead = 120
 
--- | An escort's hint is shown this long after it's sent.
+-- | An escort's hint, or a crew-mate's message, is shown this long after
+-- it's sent.
 hintShown :: NominalDiffTime
 hintShown = 10 * 60
 
@@ -144,7 +147,11 @@ data LivePoint = LivePoint {t :: Timestamp, lat :: Latitude, lon :: Longitude, s
 instance ToJSON LivePoint where
   toJSON p = toJSON (p.t, p.lat, p.lon, p.spd, p.hr)
 
-data QuickMessage = QuickMessage {id :: Text, t :: Timestamp, text :: Text, urgent :: Bool}
+-- | A rider's message: its words, whether it's a call for help, and since
+-- the messages took the escorts' look (dwp unified messages) whatever else
+-- the app puts with it (@extra@: an emoji, a color, @ack@), kept as it is
+-- within 'maxHintExtra' and passed on, as a hint's is.
+data QuickMessage = QuickMessage {id :: Text, t :: Timestamp, text :: Text, urgent :: Bool, extra :: Object}
   deriving stock (Eq, Show)
 
 -- | Where a rider means to finish.
@@ -362,9 +369,16 @@ message now v = do
   text <- orRefuse ("a message's text is 1 to " <> tshow maxText <> " characters on one line")
     (field "text" m >>= asText >>= keep (\x -> not (T.null (T.strip x)) && T.length (T.strip x) <= maxText && not (T.any control x)))
   t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "message t" (field "t" m)
-  pure QuickMessage {id = mid, t = Timestamp t, text = T.strip text, urgent = isTrue (field "urgent" m)}
+  pure QuickMessage {id = mid, t = Timestamp t, text = T.strip text, urgent = isTrue (field "urgent" m), extra = look m}
   where
     control c = ord c < 32 || (ord c >= 0x7f && ord c < 0xa0)
+    -- too much of it is left out, never the message: the words still go
+    look = keepSmall . KM.filterWithKey (\k _ -> Key.toText k `notElem` messageKeys)
+    keepSmall x = if BL.length (encode x) <= fromIntegral maxHintExtra then x else KM.empty
+
+-- | A message's own keys; the others are its extra.
+messageKeys :: [Text]
+messageKeys = ["id", "t", "text", "urgent"]
 
 -- | A pin: its time (as a point's may be) and any name, on one line, cut
 -- to 'maxName'.

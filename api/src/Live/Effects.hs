@@ -12,8 +12,10 @@ module Live.Effects
   , tick
   , flush
   , pruneEvery
+  , refreshCrews
   ) where
 
+import           API.Crews              (CrewRoster (..))
 import           API.Bus                (ApiMessage (..), Change (..),
                                          changeMessage)
 import           API.Units              (Timestamp, elapsed, timestamp)
@@ -32,12 +34,13 @@ import           FX.Bus                 (Bus, send)
 import           FX.Clock               (Clock, now)
 import           FX.Live                (FeedHandle (..))
 import           FX.Logging             (LogFX, logErrorL, tshow)
-import           FX.Store               (Store, addWent, forgetStaleTests,
-                                         linkedRiders, pruneLog, writeSession)
+import           FX.Store               (Store, addWent, crewRosters,
+                                         forgetStaleTests, linkedRiders,
+                                         pruneLog, writeSession)
 import           FX.Wake                (Wake, wakePush)
 import           Live.Feed              (Edge (..), EdgeKind (..), Feed (..),
-                                         Session (..), due, facts, markWent,
-                                         prune, take_, untake)
+                                         Session (..), crewmatesOf, due, facts,
+                                         markWent, prune, take_, untake)
 
 -- | How often the feed and the log forget what's older than they keep.
 pruneEvery :: NominalDiffTime
@@ -68,7 +71,7 @@ tick h secs pruned = do
   t <- timestamp <$> now
   mapM_ (act h) =<< liftIO (atomically (stateTVar h.feed (due t)))
   pruneNow <- if elapsed pruned t >= pruneEvery
-    then True <$ (liftIO (atomically (STM.modifyTVar' h.feed (prune t))) >> pruneLog t >> forgetTests h)
+    then True <$ (liftIO (atomically (STM.modifyTVar' h.feed (prune t))) >> pruneLog t >> forgetTests h >> refreshCrews h)
     else pure False
   flush h
   pure (if pruneNow then t else pruned)
@@ -83,6 +86,14 @@ forgetTests h = do
     mapM_ (send . changeMessage . DeviceChanged) gone
     rs <- linkedRiders
     liftIO (atomically (STM.modifyTVar' h.feed \f -> f {riders = rs}))
+
+-- | Who shares a crew with whom, read again from the crews: at the start,
+-- after an admin changes a crew, and with each prune, for rows written by
+-- hand. It says whose messages reach whom ("Live.Feed" 'crewFor').
+refreshCrews :: (Store :> es, IOE :> es) => FeedHandle -> Eff es ()
+refreshCrews h = do
+  cs <- crewmatesOf . map (.riders) <$> crewRosters
+  liftIO (atomically (STM.modifyTVar' h.feed \f -> f {crews = cs}))
 
 -- | Write what's pending. A failed write puts back what it took, so the
 -- next tick tries it again.

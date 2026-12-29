@@ -22,7 +22,7 @@ import qualified API.Edits                 as Edits
 import           API.Check                 (Check, asBool, asList, asNumber, asObject,
                                             asText, field, isTrue)
 import           API.Counts                (spotCounts)
-import           API.Crews                 (parseCrewSet)
+import           API.Crews                 (CrewRoster (..), parseCrewSet)
 import qualified API.Crews                 as Crews
 import           API.Events                (DeviceRow (..), EventBatch (..),
                                             linkCode, parseBatch, spots)
@@ -82,11 +82,11 @@ import           Effectful                 (Eff, IOE, liftIO, (:>))
 import           FX.Bus                    (Bus, send)
 import           FX.Clock                  (Clock, now)
 import           FX.Live                   (Live, applyBatch, banLive, bansNow,
-                                            endLive, nearOf, setRiders,
-                                            snapshotOf)
+                                            crewOf, endLive, nearOf, setCrews,
+                                            setRiders, snapshotOf)
 import           FX.Store
 import           FX.Wake                   (Wake, wakePush)
-import           Live.Feed                 (After (..), Session (..))
+import           Live.Feed                 (After (..), Session (..), crewmatesOf)
 import           Network.HTTP.Types        (Status, StdMethod (..),
                                             hContentType, status200, status400,
                                             status401, status403, status404, status405,
@@ -303,10 +303,14 @@ livePost = do
   batch <- checked (parseLive t who o)
   ses <- orRefuse (applyBatch Nothing Nothing batch t)
   near <- lift (traverse (\after -> nearOf batch.session after t) batch.near)
+  -- what crew-mates sent this rider, and how what it sent is doing
+  (crew, sent) <- lift (crewOf batch.session t)
   withState who $
     ["last" .= ses.last]
       <> ["messages" .= map (.id) batch.messages | not (null batch.messages)]
       <> map ("near" .=) (maybeToList near)
+      <> ["crew" .= crew | not (null crew)]
+      <> ["sent" .= sent | not (null sent)]
 
 uploadsPost :: Api es => Action es ()
 uploadsPost = do
@@ -546,7 +550,11 @@ applyAdmin by@(Rider byName) op t = case op of
   SetAdmin r on
     | not on && r == by -> pure (Left (Refusal "you can't remove yourself as an admin"))
     | otherwise -> fmap (const []) <$> changeAdmin r on byName ts
-  CrewOp ch -> fmap crewNote <$> changeCrew ch
+  CrewOp ch -> do
+    done <- changeCrew ch
+    -- whose messages reach whom changed with it
+    crewRosters >>= setCrews . crewmatesOf . map (.riders)
+    pure (crewNote <$> done)
   where
     ts = timestamp t
     onDevice action (Device h) = applyCommand (deviceCommand action h) t >>= \case

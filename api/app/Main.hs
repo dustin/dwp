@@ -30,7 +30,7 @@ import           FX.Logging               (LogFX, logErrorL, logInfoL, runLogFX,
                                            tshow)
 import           FX.Store                 (Store, linkedRiders, loadFeed)
 import           FX.Wake                  (Wake, Waker, newWaker, runWake)
-import           Live.Effects             (flush, observe)
+import           Live.Effects             (flush, observe, refreshCrews)
 import           Network.HTTP.Types       (status500)
 import qualified Network.Wai              as Wai
 import qualified Network.Wai.Handler.Warp as Warp
@@ -63,7 +63,7 @@ main = do
   waker <- newWaker
   let run :: Eff Stack a -> IO a
       run = runner db feed outbox waker
-  run (linkedRiders >>= setRiders >> resend)
+  run (linkedRiders >>= setRiders >> refreshCrews feed >> resend)
   sender <- run (senderFor cfg.push)
   -- the kill switch: while this file is there, no notifications go out
   let pushOff = reverse (dropWhile (/= '/') (reverse cfg.dbPath)) <> "push-off"

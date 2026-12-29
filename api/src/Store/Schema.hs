@@ -28,6 +28,9 @@ migrate c = do
   -- whether crew_members had help before this: a file from before help was a
   -- crew's flag gets it below, and then keepHelpOff
   helpWas <- elem "help" <$> tableColumns c "crew_members"
+  -- likewise whether messages had their look: a file from before gets the
+  -- crews' messages turned on, once (crewMessagesOn)
+  lookWas <- elem "extra" <$> tableColumns c "live_messages"
   for_ added \(table, cols) -> do
     have <- tableColumns c table
     for_ [new | new@(name, _) <- cols, name `notElem` have] \(name, kind) ->
@@ -43,6 +46,16 @@ migrate c = do
   -- leave them no tries at all, and stuck on their first failure (dwp #84).
   script c "UPDATE uploads SET tries = 1 WHERE tries < 1"
   unless helpWas (script c keepHelpOff)
+  unless lookWas (script c crewMessagesOn)
+
+-- | When riders' messages became the crew's way to reach each other (with
+-- the escorts' look, and delivered as escorts' are), a crew's messages
+-- became on unless turned off (Dustin 2026-12-29), for the riders already in
+-- one too. Runs once, as live_messages gets its extra column. A file made
+-- before this keeps the column's old default, 'ignore', but nothing adds a
+-- membership without saying its flags (Store.Crews 'joined').
+crewMessagesOn :: Text
+crewMessagesOn = "UPDATE crew_members SET messages = 'notify'"
 
 -- | When help became a crew's flag, on for every membership by default: a
 -- rider who had turned "help requests from any rider" off on every device
@@ -306,7 +319,7 @@ tables =
   , "  going TEXT NOT NULL DEFAULT 'ignore',    -- ignore | notify: a rider saying they're going"
   , "  started TEXT NOT NULL DEFAULT 'ignore',  -- a rider starting a run"
   , "  ended TEXT NOT NULL DEFAULT 'ignore',    -- a run finishing, or going quiet"
-  , "  messages TEXT NOT NULL DEFAULT 'ignore', -- quick messages from a rider in the crew"
+  , "  messages TEXT NOT NULL DEFAULT 'notify', -- messages from a rider in the crew: on unless turned off (crewMessagesOn)"
   , "  help TEXT NOT NULL DEFAULT 'notify',     -- a rider in the crew asking for help: on unless turned off"
   , "  PRIMARY KEY(crew, rider)"
   , ") WITHOUT ROWID;"
@@ -369,7 +382,8 @@ added =
                      , ("stopped", "REAL") -- server clock: an admin ended it, so more from it is refused (dwp #199)
                      , ("test", "INTEGER")]) -- 1: a test run (simulator, Test mode): only the rider's own devices hear of it
   , ("live_points", [("got", "REAL")]) -- server clock: when it was stored, for the sync
-  , ("live_messages", [("stored", "REAL")]) -- server clock: when it was written, for the sync (received is when it came)
+  , ("live_messages", [ ("stored", "REAL") -- server clock: when it was written, for the sync (received is when it came)
+                      , ("extra", "TEXT")]) -- JSON: its look (emoji, color, ack); null: an older app's, shown neutral. See crewMessagesOn
   , ("push_devices", [("replays", "INTEGER NOT NULL DEFAULT 0"), ("messages", "INTEGER NOT NULL DEFAULT 0"), ("help", "INTEGER NOT NULL DEFAULT 1"), ("guests", "INTEGER NOT NULL DEFAULT 0"), ("arriving", "INTEGER NOT NULL DEFAULT 0"), ("going", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_going", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_started", "INTEGER NOT NULL DEFAULT 0")
                     , ("unregistered_ended", "INTEGER NOT NULL DEFAULT 0"), ("unregistered_messages", "INTEGER NOT NULL DEFAULT 0")
