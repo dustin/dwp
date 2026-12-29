@@ -22,7 +22,7 @@ import qualified API.Edits                 as Edits
 import           API.Check                 (Check, asBool, asList, asNumber, asObject,
                                             asText, field, isTrue)
 import           API.Counts                (spotCounts)
-import           API.Crews                 (CrewRoster (..), parseCrewSet)
+import           API.Crews                 (parseCrewSet, rosterRiders)
 import qualified API.Crews                 as Crews
 import           API.Events                (DeviceRow (..), EventBatch (..),
                                             linkCode, parseBatch, spots)
@@ -553,7 +553,7 @@ applyAdmin by@(Rider byName) op t = case op of
   CrewOp ch -> do
     done <- changeCrew ch
     -- whose messages reach whom changed with it
-    crewRosters >>= setCrews . crewmatesOf . map (.riders)
+    crewRosters >>= setCrews . crewmatesOf . rosterRiders
     pure (crewNote <$> done)
   where
     ts = timestamp t

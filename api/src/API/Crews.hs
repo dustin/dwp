@@ -39,6 +39,7 @@ module API.Crews
   , crewName
   , nameTaken
   , joined
+  , rosterRiders
   ) where
 
 import           API.Check       (Check, asText, field, has, isTrue, orRefuse, refuse)
@@ -306,3 +307,8 @@ nameTaken crews self n = any clash crews
 -- crew's own page.
 joined :: Flags
 joined = Flags Notify Notify Notify Notify Notify
+
+-- | Who is in each crew, crew by crew: whose messages reach whom
+-- ("Live.Feed" 'crewmatesOf').
+rosterRiders :: [CrewRoster] -> [[Rider]]
+rosterRiders = map (.riders)

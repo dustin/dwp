@@ -15,7 +15,7 @@ module Live.Effects
   , refreshCrews
   ) where
 
-import           API.Crews              (CrewRoster (..))
+import           API.Crews              (rosterRiders)
 import           API.Bus                (ApiMessage (..), Change (..),
                                          changeMessage)
 import           API.Units              (Timestamp, elapsed, timestamp)
@@ -92,7 +92,7 @@ forgetTests h = do
 -- hand. It says whose messages reach whom ("Live.Feed" 'crewFor').
 refreshCrews :: (Store :> es, IOE :> es) => FeedHandle -> Eff es ()
 refreshCrews h = do
-  cs <- crewmatesOf . map (.riders) <$> crewRosters
+  cs <- crewmatesOf . rosterRiders <$> crewRosters
   liftIO (atomically (STM.modifyTVar' h.feed \f -> f {crews = cs}))
 
 -- | Write what's pending. A failed write puts back what it took, so the
