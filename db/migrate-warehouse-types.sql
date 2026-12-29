@@ -165,6 +165,7 @@ CREATE TABLE live_messages(
   urgent BOOLEAN,          -- alerts everyone, stays on the map
   received TIMESTAMPTZ,
   stored TIMESTAMPTZ,      -- when dwp-api wrote it (server clock): what the sync pages by
+  extra JSON,              -- its look (emoji, color, ack): unified messages; kept if already added
   PRIMARY KEY (session, id)
 );
 INSERT INTO live_messages BY NAME SELECT * REPLACE (to_timestamp("t") AS "t", to_timestamp("received") AS "received", to_timestamp("stored") AS "stored") FROM live_messages_old;
