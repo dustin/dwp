@@ -269,6 +269,7 @@ struct WindHistoryView: View {
                     if rs.isEmpty && ahead.isEmpty {
                         Text("No readings").foregroundStyle(.secondary)
                     } else {
+                        if let last = rs.last, last.wavg != nil { newest(st.site, last, now: now) }
                         chart(st.site, rs, ahead, from: w.from, to: to, now: now,
                               note: showForecast && i > 0 && to > now ? "No forecast here" : nil)
                         arrows(st.site, WindHistory.arrows(rs, ahead, from: w.from, to: to, now: now,
@@ -278,7 +279,7 @@ struct WindHistoryView: View {
                     HStack {
                         Text(st.name)
                         Spacer()
-                        if let last = rs.last { Text(latest(last)).monospacedDigit() }
+                        if let last = rs.last { Text("\(WindHistory.age(now - last.t)) ago").monospacedDigit() }
                     }
                 }
             }
@@ -302,9 +303,35 @@ struct WindHistoryView: View {
         return s
     }
 
-    private func latest(_ r: WindReading) -> String {
-        [r.wavg.map { String(format: "%.0f", $0) + (r.wgust.map { String(format: "g%.0f", $0) } ?? "") + " kn" },
-         r.wdir.map { "\(Int($0.rounded()) % 360)°" }].compactMap { $0 }.joined(separator: " · ")
+    /// The newest reading: an arrow (where the wind is going, as tall as the
+    /// numbers beside it, colored like the arrows under the chart), speed,
+    /// gust and direction. Gray, with its age spelled out, once it's stale.
+    private func newest(_ site: String, _ r: WindReading, now: Double) -> some View {
+        let stale = now - r.t > WindHistory.staleAfter
+        let color = stale ? Color.secondary
+            : r.wdir.flatMap { quality?.cls(site, dir: $0) }.flatMap { quality?.colors[$0] }.map { Color(hex: $0) } ?? Color.primary
+        return VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                if let dir = r.wdir {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 34, weight: .bold))
+                        .foregroundStyle(color)
+                        .rotationEffect(.degrees(dir))
+                }
+                Text(String(format: "%.0f", r.wavg ?? 0)).font(.system(size: 34, weight: .semibold))
+                    + Text(" kn").font(.title3).foregroundColor(.secondary)
+                    + Text(r.wgust.map { String(format: " g%.0f", $0) } ?? "").font(.title2.weight(.semibold))
+                if let dir = r.wdir {
+                    Text("\(Compass.name(Int(dir.rounded()))) \(Int(dir.rounded()) % 360)°").font(.title3).foregroundStyle(.secondary)
+                }
+            }
+            .foregroundStyle(stale ? Color.secondary : Color.primary)
+            .monospacedDigit()
+            if stale {
+                Text("Newest reading \(WindHistory.age(now - r.t)) old (\(WindHistory.clock(r.t)))")
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.orange)
+            }
+        }
     }
 
     private func chart(_ site: String, _ rs: [WindReading], _ fc: [WindHistory.ForecastPoint],

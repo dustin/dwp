@@ -89,4 +89,12 @@ class CamsWindTidesTest {
         assertEquals(6 * 3600.0 + 28 * 60, turns[1].t - turns[0].t, 0.0)
         assertTrue(TideTurn.noaa("{}").isEmpty())
     }
+
+    @Test fun windAge() {
+        assertEquals("8 min", WindHistory.age(8 * 60 + 59.0))
+        assertEquals("1 h 21 min", WindHistory.age(81 * 60.0))
+        assertEquals("3 h", WindHistory.age(3 * 3600.0))
+        assertEquals("0 min", WindHistory.age(-5.0))
+        assertEquals("09:26", WindHistory.clock(1_798_572_360.0))
+    }
 }

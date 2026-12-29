@@ -70,6 +70,7 @@ import kotlinx.coroutines.withContext
 import pro.downwind.wear.feed.CamBand
 import pro.downwind.wear.feed.CamShot
 import pro.downwind.wear.feed.CamSite
+import pro.downwind.wear.feed.Compass
 import pro.downwind.wear.feed.ConditionsFiles
 import pro.downwind.wear.feed.FeedTime
 import pro.downwind.wear.feed.Forecast
@@ -83,7 +84,6 @@ import pro.downwind.wear.feed.WindHistory
 import pro.downwind.wear.feed.WindQuality
 import pro.downwind.wear.feed.WindReading
 import pro.downwind.wear.feed.argbOrGrey
-import pro.downwind.wear.feed.knGust
 import pro.downwind.wear.record.Net
 import java.io.File
 import java.net.HttpURLConnection
@@ -317,6 +317,35 @@ private fun Movement(shots: List<CamShot>, at: Double?, left: String, bands: Lis
 
 private fun hex(h: String): Color = Color((h.removePrefix("#").toLongOrNull(16) ?: 0x9498a0L) or 0xFF000000L)
 
+/** The newest reading: an arrow (where the wind is going, as tall as the
+ *  numbers beside it, colored like the arrows under the chart), speed, gust
+ *  and direction. Gray, with its age spelled out, once it's stale. */
+@Composable
+private fun NewestReading(site: String, r: WindReading, now: Double, quality: WindQuality?) {
+    val stale = now - r.t > WindHistory.STALE_AFTER
+    val text = if (stale) Secondary else Color.White
+    val arrow = if (stale) Secondary
+        else r.wdir?.let { quality?.cls(site, it) }?.let { quality?.colors?.get(it) }?.let(::hex) ?: Color.White
+    Column {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            r.wdir?.let { dir ->
+                Text("↓", color = arrow, fontSize = 34.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.alignByBaseline().rotate(dir.toFloat()))
+            }
+            Text("%.0f".format(r.wavg ?: 0.0), color = text, fontSize = 34.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.alignByBaseline())
+            Text("kn" + (r.wgust?.let { " g%.0f".format(it) } ?: ""), color = text, fontSize = 20.sp,
+                modifier = Modifier.alignByBaseline())
+            r.wdir?.let { dir ->
+                val d = Math.round(dir).toInt()
+                Text("${Compass.name(d)} ${d % 360}°", color = Secondary, fontSize = 18.sp, modifier = Modifier.alignByBaseline())
+            }
+        }
+        if (stale) Text("Newest reading ${WindHistory.age(now - r.t)} old (${WindHistory.clock(r.t)})",
+            color = Color(0xFFFF9F0A), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
 /**
  * Each station's average (blue) and gust (grey) for 6 h, today or 3 days; the green band is its good-wind floor and up, the arrows the direction each hour colored by how good it is.
  * With Forecast on (kept), the lead station's chart runs on into the forecast: a dashed average with a band of its typical error and a class strip, as the site's forecast card. Daylight hours only, no gusts.
@@ -373,13 +402,11 @@ fun WindHistoryScreen(spot: Spot, forecast: Forecast?) {
                 Column(Modifier.fillMaxWidth().background(Card, RoundedCornerShape(12.dp)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row {
                         Text(name, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        rs.lastOrNull()?.let { r ->
-                            Text(listOfNotNull(r.wavg?.let { knGust(it, r.wgust) + " kn" },
-                                r.wdir?.let { "${Math.round(it) % 360}°" }).joinToString(" · "), color = Secondary, fontSize = 13.sp)
-                        }
+                        rs.lastOrNull()?.let { r -> Text("${WindHistory.age(now - r.t)} ago", color = Secondary, fontSize = 13.sp) }
                     }
                     if (rs.isEmpty() && ahead.isEmpty()) Text("No readings", color = Secondary)
                     else {
+                        rs.lastOrNull()?.takeIf { it.wavg != null }?.let { NewestReading(site, it, now, quality) }
                         WindChart(rs, ahead, forecast?.typicalError ?: 0.0, w.from, to, now, quality?.stations?.get(site)?.floor,
                             if (showForecast && i > 0 && to > now) "No forecast here" else null)
                         TimeLabels(w.from, to)

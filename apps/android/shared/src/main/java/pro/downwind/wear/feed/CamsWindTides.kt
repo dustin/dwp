@@ -166,6 +166,22 @@ data class WindQuality(val colors: Map<String, String>, val stations: Map<String
 object WindHistory {
     enum class Span(val label: String) { SIX_HOURS("6 h"), TODAY("Today"), THREE_DAYS("3 days") }
 
+    /** A station's newest reading older than this (s) no longer shows as current. */
+    const val STALE_AFTER = 15 * 60.0
+
+    /** How old a reading is, for people: "8 min", "1 h 21 min", "3 h". */
+    fun age(seconds: Double): String {
+        val m = maxOf(0, Math.floor(seconds / 60).toInt())
+        if (m < 60) return "$m min"
+        return if (m % 60 == 0) "${m / 60} h" else "${m / 60} h ${m % 60} min"
+    }
+
+    /** Epoch s as an HST 24-hour clock, "09:26" (Hawaii has no DST). */
+    fun clock(t: Double): String {
+        val m = (Math.floorMod(Math.floor(t).toLong() - 10 * 3600, 86400L) / 60).toInt()
+        return String.format(java.util.Locale.US, "%02d:%02d", m / 60, m % 60)
+    }
+
     data class Window(val from: Double, val to: Double, val days: List<String>)
 
     /** (site, name) for a spot's page, top of the run first. */

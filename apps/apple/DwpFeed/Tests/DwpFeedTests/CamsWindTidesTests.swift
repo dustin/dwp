@@ -104,4 +104,12 @@ final class DownwindReplayTests: XCTestCase {
         let c = TrailHeatmap.rgb(15)
         XCTAssertGreaterThan(c.r, c.b)
     }
+
+    func testWindAge() {
+        XCTAssertEqual(WindHistory.age(8 * 60 + 59), "8 min")
+        XCTAssertEqual(WindHistory.age(81 * 60), "1 h 21 min")
+        XCTAssertEqual(WindHistory.age(3 * 3600), "3 h")
+        XCTAssertEqual(WindHistory.age(-5), "0 min")
+        XCTAssertEqual(WindHistory.clock(1_798_572_360), "09:26")
+    }
 }

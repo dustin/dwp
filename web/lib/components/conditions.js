@@ -8,7 +8,7 @@ import * as Plot from 'npm:@observablehq/plot';
 import {html} from 'npm:htl';
 import * as fmt from './formatters.js';
 import {compassPoint} from './spectrum.js';
-import {qualityStrip, qualityBadge} from './wind-quality.js';
+import {qualityStrip, qualityBadge, windClass, CLASSES} from './wind-quality.js';
 
 const RATING_STALE = 30 * 60e3;
 
@@ -70,12 +70,28 @@ export function runsCard(runs) {
 }
 
 // One station's readings over xDomain, on the page's shared wind scale.
+// A station's newest reading older than this no longer shows as current.
+const READING_STALE = 15 * 60e3;
+
+// An arrow for where the wind is going, as tall as the numbers beside it
+// (rotating it doesn't change the line's height).
+function windArrow(dir, color) {
+  return html`<svg viewBox="0 0 20 24" aria-label=${`wind from ${Math.round(dir)}°`}
+    style="height: 0.75em; width: 0.75em; overflow: visible; display: inline-block; vertical-align: baseline; margin-right: 0.25em; transform: rotate(${dir}deg)">
+    <path d="M10 24 L20 12 L13.5 13.5 L13.5 0 L6.5 0 L6.5 13.5 L0 12 Z" fill=${color}/></svg>`;
+}
+
 export function stationCard({site, name, where, rows, live}, yMax, xDomain, {resize, hours}) {
   const last = rows.at(-1);
   if (!last) return html`<div class="card"><h2>${name}</h2><div class="muted">No recent readings</div></div>`;
+  const age = Date.now() - +last.ts;
+  const stale = age > READING_STALE;
+  const cls = windClass(site, last);
+  const arrowColor = stale ? 'var(--theme-foreground-faint)' : (cls ? CLASSES[cls].color : 'var(--theme-foreground-focus)');
   return html`<div class="card">
-    <h2>${name} <span class="muted" style="font-weight: normal">${where} · ${live ? 'live · ' : ''}${fmt.relativeTime(last.ts)}</span></h2>
-    <div class="lead">${last.wavg.toFixed(0)} <span class="unit">kn</span>${last.wgust == null ? '' : ` g${last.wgust.toFixed(0)}`}${last.wdir == null ? '' : html` <span class="unit">${compassPoint(last.wdir)} ${Math.round(last.wdir)}°</span>`} ${qualityBadge(site, last)}</div>
+    <h2>${name} <span class="muted" style="font-weight: normal">${where} · ${live && !stale ? 'live · ' : ''}${fmt.relativeTime(last.ts)}</span></h2>
+    <div class="lead" style=${stale ? 'color: var(--theme-foreground-muted)' : ''}>${last.wdir == null ? '' : windArrow(last.wdir, arrowColor)}${last.wavg.toFixed(0)} <span class="unit">kn</span>${last.wgust == null ? '' : ` g${last.wgust.toFixed(0)}`}${last.wdir == null ? '' : html` <span class="unit">${compassPoint(last.wdir)} ${Math.round(last.wdir)}°</span>`} ${stale ? '' : qualityBadge(site, last)}</div>
+    ${stale ? html`<div style="color: #b45309; font-weight: 600; font-size: 0.9em">Newest reading ${fmt.relativeTime(last.ts)} (${fmt.clock(last.ts)})</div>` : ''}
     ${resize(width => Plot.plot({
       width, height: 110, marginLeft: 28, marginBottom: 20,
       x: {type: 'time', domain: xDomain, ticks: 6, tickFormat: fmt.clock, label: null},

@@ -171,6 +171,22 @@ public enum WindHistory {
         case sixHours = "6 h", today = "Today", threeDays = "3 days"
     }
 
+    /// A station's newest reading older than this (s) no longer shows as current.
+    public static let staleAfter: Double = 15 * 60
+
+    /// How old a reading is, for people: "8 min", "1 h 21 min", "3 h".
+    public static func age(_ seconds: Double) -> String {
+        let m = max(0, Int((seconds / 60).rounded(.down)))
+        if m < 60 { return "\(m) min" }
+        return m % 60 == 0 ? "\(m / 60) h" : "\(m / 60) h \(m % 60) min"
+    }
+
+    /// Epoch s as an HST 24-hour clock, "09:26" (Hawaii has no DST).
+    public static func clock(_ t: Double) -> String {
+        let m = Int(((t - 10 * 3600).truncatingRemainder(dividingBy: 86400) + 86400).truncatingRemainder(dividingBy: 86400) / 60)
+        return String(format: "%02d:%02d", m / 60, m % 60)
+    }
+
     /// (site, name) for a spot's page, top of the run first.
     public static func stations(_ spot: Spot) -> [(site: String, name: String)] {
         switch spot {
