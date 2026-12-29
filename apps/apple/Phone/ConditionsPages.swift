@@ -139,9 +139,6 @@ struct CamsView: View {
                     .background(Color.black)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                     Text(caption(shot, cam)).font(.subheadline.monospacedDigit())
-                    if let u = cam.url.flatMap(URL.init(string:)) {
-                        Link("Open the live cam ↗", destination: u).font(.subheadline)
-                    }
                     ScrollViewReader { proxy in
                         ScrollView(.horizontal, showsIndicators: false) {
                             LazyHStack(spacing: 4) {
@@ -198,6 +195,9 @@ struct CamsView: View {
                 }
                 Button(daysBack == 0 ? "Yesterday ›" : "‹ Today") { daysBack = daysBack == 0 ? 1 : 0; picked = nil }
                     .font(.subheadline)
+                if let u = cam.url.flatMap(URL.init(string:)) {
+                    Link("Open the live cam ↗", destination: u).font(.subheadline)
+                }
             }
             .padding()
         }

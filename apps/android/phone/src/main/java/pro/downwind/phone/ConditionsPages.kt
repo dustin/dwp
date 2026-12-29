@@ -243,13 +243,6 @@ fun CamsScreen(spot: Spot) {
                     })
             }
             item { Text(caption(shot, cam, daysBack), fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
-            cam.url?.let { url ->
-                item {
-                    val uri = LocalUriHandler.current
-                    Text("Open the live cam ↗", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp,
-                        modifier = Modifier.clickable { runCatching { uri.openUri(url) } })
-                }
-            }
             item {
                 LazyRow(state = strip, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     items(shown, key = { it.t }) { s ->
@@ -268,6 +261,13 @@ fun CamsScreen(spot: Spot) {
         item {
             Text(if (daysBack == 0) "Yesterday ›" else "‹ Today", color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clickable { daysBack = if (daysBack == 0) 1 else 0; picked = null }.padding(vertical = 6.dp))
+        }
+        cam.url?.let { url ->
+            item {
+                val uri = LocalUriHandler.current
+                Text("Open the live cam ↗", color = MaterialTheme.colorScheme.primary, fontSize = 14.sp,
+                    modifier = Modifier.clickable { runCatching { uri.openUri(url) } })
+            }
         }
     }
 }
