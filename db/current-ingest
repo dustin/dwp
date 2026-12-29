@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""Keep PacIOOS's modeled ocean surface current along the Kīhei and north
+shore runs, so each run can be told whether the current was with it,
+against it, or slack (dwp #238, #239).
+
+    ./current-ingest                     # newest forecast + the settled hindcast of the last days
+    ./current-ingest --backfill          # the hindcast since the first run (dws), month by month
+    ./current-ingest --backfill --from 2024-06-01   # pick up where a backfill stopped
+
+Source: PacIOOS ROMS for the main Hawaiian islands on its ERDDAP, surface
+layer (0.25 m), ~4 km grid, 3-hourly, tides included. Two datasets:
+
+- roms_hiig: the 7-day forecast, new run once a day. Its ERDDAP keeps no run
+  time, so issued is when a value was first seen: a cell and hour go in only
+  when its value differs from the newest one stored. Fetched at most every
+  FORECAST_EVERY, so the half-hourly job doesn't ask for it each time.
+- roms_hiig_assim: the data-assimilating hindcast (back to 2015-04-12), the
+  model's best guess at what the water did. Each run re-fits the previous 3
+  days, so an hour is only taken once it is SETTLED old; issued is null.
+  Hours the database already has are skipped.
+
+Every ocean cell in each AREAS box goes in (the grid treats water near shore
+as land, so the cells are mostly 1-4 km off). u and v are knots toward east
+and north, the way the water moves. Each fetch is its own transaction; it
+never creates or changes tables: ocean_current must already exist
+(schema.sql, migrate-ocean-current.sql).
+
+Run it with the conditions job (update-buoys), from db's nix dev shell.
+"""
+
+import os
+import sys
+import time
+import urllib.parse
+import urllib.request
+from datetime import date, datetime, timedelta, timezone
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dwp_publish import duckdb, temp_table, sql_lit, PublishError  # noqa: E402
+
+# area -> ((lat from, lat to), (lon from, lon to)): the boxes of model
+# cells kept. kihei covers Maʻalaea to Mākena, north Maliko to Kahului.
+AREAS = {
+    "kihei": ((20.60, 20.83), (-156.57, -156.42)),
+    "north": ((20.90, 21.01), (-156.52, -156.18)),
+}
+FORECAST = "roms_hiig"
+HINDCAST = "roms_hiig_assim"
+HINDCAST_START = date(2015, 4, 12)
+SETTLED = timedelta(days=3)
+RECENT = timedelta(days=10)  # how far back the regular run looks for hindcast hours
+FORECAST_EVERY = timedelta(hours=6)
+ERDDAP = "https://pae-paha.pacioos.hawaii.edu/erddap/griddap/"
+KN = 1.943844
+
+
+def log(msg):
+    print(f"current-ingest: {msg}", file=sys.stderr, flush=True)
+
+
+def get(url, tries=4):
+    """The body of url. PacIOOS drops connections and 502s now and then; a
+    month of hindcast can take a while to cut, so allow 2 minutes."""
+    for i in range(tries):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r:
+                return r.read().decode()
+        except OSError as e:
+            if i == tries - 1:
+                raise
+            log(f"{e}; retrying")
+            time.sleep(10 * (i + 1))
+
+
+def stamp(t):
+    return t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fetch(model, area, t0, t1):
+    """[(area, ts, lat, lon, u kn, v kn)] for the ocean cells of area from t0
+    to t1 (a datetime, or "last")."""
+    (la0, la1), (lo0, lo1) = AREAS[area]
+    end = t1 if t1 == "last" else stamp(t1)
+    sel = urllib.parse.quote(f"[({stamp(t0)}):1:({end})][(0.25)][({la0}):1:({la1})][({lo0}):1:({lo1})]")
+    rows = []
+    for line in get(f"{ERDDAP}{model}.csv?u{sel},v{sel}").splitlines()[2:]:
+        t, _, lat, lon, u, v = line.split(",")
+        if "NaN" in (u, v):
+            continue  # land
+        ts = datetime.fromisoformat(t.replace("Z", "+00:00"))
+        rows.append((area, ts, float(lat), float(lon), round(float(u) * KN, 3), round(float(v) * KN, 3)))
+    return rows
+
+
+def store(model, rows, issued):
+    """Put rows from fetch() in ocean_current; see the docstring for which."""
+    if not rows:
+        return
+    src = "new_current"
+    table = temp_table(src, [("area", "VARCHAR"), ("ts", "TIMESTAMPTZ"), ("lat", "DOUBLE"),
+                             ("lon", "DOUBLE"), ("u", "DOUBLE"), ("v", "DOUBLE")],
+                       [(a, ts.isoformat(), la, lo, u, v) for a, ts, la, lo, u, v in rows])
+    m = sql_lit(model, "VARCHAR")
+    if issued is None:
+        fresh = f"""not exists (select 1 from ocean_current o where o.model = {m}
+                        and o.lat = n.lat and o.lon = n.lon and o.ts = n.ts)"""
+    else:
+        fresh = f"""not exists (select 1 from (
+                        select arg_max(u, issued) as u, arg_max(v, issued) as v
+                        from ocean_current o where o.model = {m}
+                          and o.lat = n.lat and o.lon = n.lon and o.ts = n.ts
+                        having count(*) > 0) o
+                    where o.u = n.u and o.v = n.v)"""
+    duckdb(table + f"""
+        begin;
+        insert into ocean_current by name
+            select area, {m} as model, {sql_lit(issued and issued.isoformat(), 'TIMESTAMPTZ')} as issued,
+                   ts, (ts at time zone 'Pacific/Honolulu')::date as day, lat, lon, u, v
+            from {src} n where {fresh};
+        commit;""")
+
+
+def check_table():
+    if not duckdb("select 1 from information_schema.tables where table_catalog = 'dwp' "
+                  "and table_name = 'ocean_current';", json_out=True):
+        raise PublishError("no ocean_current table in the database (see migrate-ocean-current.sql)")
+
+
+def newest(model, col):
+    r = duckdb(f"select epoch(max({col})) as t from ocean_current where model = {sql_lit(model, 'VARCHAR')};",
+               json_out=True)
+    t = r and r[0]["t"]
+    return datetime.fromtimestamp(t, timezone.utc) if t is not None else None
+
+
+def hindcast(t0, t1):
+    """The settled hindcast from t0 to t1, a month at a time so an
+    interrupted backfill keeps what it got. The model's hours are 00, 03, ...
+    UTC, so t0 starts on one."""
+    t0 = t0.replace(minute=0, second=0, microsecond=0) + timedelta(hours=-t0.hour % 3)
+    while t0 < t1:
+        nxt = min(t1, (t0.replace(day=1) + timedelta(days=32)).replace(day=1, hour=0))
+        if nxt - t0 <= timedelta(hours=1):
+            break
+        for area in AREAS:
+            try:
+                rows = fetch(HINDCAST, area, t0, nxt - timedelta(hours=1))
+            except OSError as e:
+                log(f"{HINDCAST} {area} {t0:%Y-%m}: {e}; stopping (rerun with --from {t0:%Y-%m-%d})")
+                return 1
+            store(HINDCAST, rows, None)
+            log(f"{HINDCAST} {area} {t0:%Y-%m-%d}..{nxt:%Y-%m-%d}: {len(rows)} cell-hours")
+        t0 = nxt
+    return 0
+
+
+def first_run_day():
+    r = duckdb("select min(date) as d from dws;", json_out=True)
+    return date.fromisoformat(r[0]["d"]) if r and r[0]["d"] else HINDCAST_START
+
+
+def main():
+    args = sys.argv[1:]
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    settled = now - SETTLED
+    try:
+        check_table()
+        if "--backfill" in args:
+            if "--from" in args:
+                start = date.fromisoformat(args[args.index("--from") + 1])
+            else:
+                start = max(first_run_day(), HINDCAST_START)
+            log(f"backfilling {HINDCAST} from {start}")
+            return hindcast(datetime(start.year, start.month, start.day, tzinfo=timezone.utc), settled)
+        failed = 0
+        last = newest(FORECAST, "issued")
+        if last is None or now - last >= FORECAST_EVERY:
+            for area in AREAS:
+                try:
+                    rows = fetch(FORECAST, area, now, "last")
+                except OSError as e:
+                    log(f"{FORECAST} {area}: {e}; skipped")
+                    failed = 1
+                    continue
+                store(FORECAST, rows, now)
+                log(f"{FORECAST} {area}: {len(rows)} cell-hours fetched")
+        have = newest(HINDCAST, "ts")
+        t0 = max(have + timedelta(hours=1) if have else now - RECENT, now - RECENT)
+        return hindcast(t0, settled) or failed
+    except PublishError as e:
+        log(str(e))
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

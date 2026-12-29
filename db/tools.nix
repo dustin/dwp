@@ -1,4 +1,4 @@
-# The database tools that work from any host (cam-ingest, forecast-ingest,
+# The database tools that work from any host (cam-ingest, forecast-ingest, current-ingest,
 # wind-ingest, publish, publishd, replicate, failover, update-buoys),
 # with what they need on PATH (python3, DuckDB 2.0, rclone, curl, nc, and
 # node with d3 for publish's app-json.mjs, which runs the web's code from
@@ -21,7 +21,7 @@ stdenvNoCC.mkDerivation {
     root = ../.;
     fileset = lib.fileset.unions [
       ../web/lib/node-web.mjs ../web/lib/components
-      ./app-json.mjs ./cam-ingest ./forecast-ingest ./wind-ingest ./run-events-sync ./publish ./publishd ./dwp_publish.py ./dwp_mqtt.py
+      ./app-json.mjs ./cam-ingest ./forecast-ingest ./current-ingest ./wind-ingest ./run-events-sync ./publish ./publishd ./dwp_publish.py ./dwp_mqtt.py
       ./beach_land.py ./nearest_land.py ./coastline.parquet ./route_geom.py
       ./replicate ./failover ./schema.sql
       ./export-lists.sql
@@ -34,7 +34,7 @@ stdenvNoCC.mkDerivation {
     mkdir -p $out/share/dwp $out/bin
     cp -r . $out/share/dwp/
     share=$out/share/dwp/db
-    for t in cam-ingest forecast-ingest wind-ingest run-events-sync publish publishd replicate failover; do
+    for t in cam-ingest forecast-ingest current-ingest wind-ingest run-events-sync publish publishd replicate failover; do
       makeWrapper ${python3}/bin/python3 $out/bin/dwp-$t \
         --add-flags $share/$t \
         --prefix PATH : ${lib.makeBinPath [ duckdb rclone nodejs ]} \

@@ -2,7 +2,7 @@
 #
 # The half-hourly buoy job (services.dwp-buoys, buoys.nix; on pitrick):
 # Every Hawaiʻi buoy's readings and spectra (swell/collect), the latest
-# Pauwela report to MQTT, then forecast-ingest, wind-ingest and publish. (cam-ingest
+# Pauwela report to MQTT, then forecast-ingest, current-ingest, wind-ingest and publish. (cam-ingest
 # runs with the cam watcher, wherever that is: see cams/hm-module.nix. The
 # e-paper displays render from the published data on their own timer:
 # display/hm-module.nix.)
@@ -48,6 +48,7 @@ step buoy_update
 
 cd "$here"
 step ./forecast-ingest
+step ./current-ingest
 # bee1's InfluxDB being away only stalls the database's wind; publish goes on.
 step ./wind-ingest
 # The apps' run events from dwp-api, when this host has the sync token.

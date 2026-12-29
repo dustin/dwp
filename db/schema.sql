@@ -618,6 +618,24 @@ CREATE TABLE wind_forecast(
   wdir DOUBLE  -- degrees, from
 );
 
+-- PacIOOS's modeled ocean surface current (ROMS, ~4 km, 3-hourly) for
+-- every ocean cell in the boxes along the Kīhei and north shore runs
+-- (db/current-ingest, dwp #238). area is the box (kihei, north); model is
+-- roms_hiig (forecast: issued is when that value was first seen) or
+-- roms_hiig_assim (hindcast, issued null). u and v are knots toward east and
+-- north, the way the water moves. day is the Hawaii day of ts.
+CREATE TABLE ocean_current(
+  area VARCHAR,
+  model VARCHAR,
+  issued TIMESTAMP WITH TIME ZONE,
+  ts TIMESTAMP WITH TIME ZONE,
+  day DATE,
+  lat DOUBLE,
+  lon DOUBLE,
+  u DOUBLE,
+  v DOUBLE
+);
+
 -- What publish (dwp_publish.py) has put in S3, one row per object: key
 -- under the bucket, sha256 of the uncompressed CSV, size in S3, the JSON
 -- list of headers it went up with, the fingerprint of the database rows it was
