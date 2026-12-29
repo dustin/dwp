@@ -57,7 +57,7 @@ display(swellHeadsUp(swellFc));
 ```js
 import * as fmt from "./components/formatters.js";
 import {fetchMeta, riderFile, ridersWith, fetchRecentWind, fetchLiveWind, runCountsFeed, fetchCamReadings, fetchWindForecast, fetchSwellPartitionWindow, fetchSwellSpectrumWindow, fetchBuoySnapshot, runBuoySnapshots} from "./components/data.js";
-import {forecastCard, finishCard} from "./components/forecast.js";
+import {forecastCard, blendRows} from "./components/forecast.js";
 import {ratingCard, runsCard, stationCard, similarRuns, similarRunsCard, similarBuoyRuns, BUOY_LIMITS, camCard} from "./components/conditions.js";
 import {tideCardData, tideCard} from "./components/tides.js";
 const tide = tideCardData("Kaʻa");
@@ -101,7 +101,11 @@ const windNow = (async function* () {
 const hstDay = t => new Date(t - 10 * 3600e3).toISOString().slice(0, 10);
 const forecastRows = await fetchWindForecast("hookipa", d3.range(8).map(k => hstDay(Date.now() + k * 86400e3)));
 const hookipaToday = await fetchRecentWind("hookipa", 14).catch(() => []);
-const kanahaForecast = await fetchWindForecast("kanaha", d3.range(2).map(k => hstDay(Date.now() + k * 86400e3))).catch(() => []);
+// Kanaha's blend: PacIOOS from its own cell, the other models from Hoʻokipa's.
+const kanahaForecast = blendRows("kanaha", {
+  kanaha: await fetchWindForecast("kanaha", d3.range(8).map(k => hstDay(Date.now() + k * 86400e3))).catch(() => []),
+  hookipa: forecastRows,
+});
 const kanahaToday = await fetchRecentWind("kanaha", 14).catch(() => []);
 // Kahului Harbor cam (db/cams/cams.py): whitecaps in and outside the harbor
 // and the swell coming in. Today and yesterday, so night shows the last daylight.
@@ -225,7 +229,7 @@ function buoyCard(readings, {snap = null, site = "pauwela", name = "Pauwela buoy
 <div class="grid grid-cols-1 spot-col">${(() => {
   const live = stations[1].rows;
   const obs = [...kanahaToday.filter(d => !live.length || d.ts < live[0].ts), ...live];
-  return finishCard(kanahaForecast, obs, {resize, site: "kanaha"});
+  return forecastCard("kanaha", kanahaForecast, obs, {name: "Kanaha forecast", resize});
 })()}</div>
 
 ```js

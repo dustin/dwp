@@ -1,5 +1,5 @@
 {
- "_about": "Wind forecast blend per station (db/forecast-ingest fills wind_forecast). Hourly: a + b x the average of the models' wind (kn) for that hour of the day (HST), plus the station's current error, fading with exp(-hours ahead / nowcastHours). Afternoon: a + b x the models' 12-16 HST average. Direction from directionModel. Fitted 2026-10-16 on day-ahead forecasts vs station wind, 2024-03 to 2026-10 (see the downwind.pro project's pacioos/day-ahead.md). typicalError is the mean absolute error, kn.",
+ "_about": "Wind forecast blend per station (db/forecast-ingest fills wind_forecast). Hourly: a + b x the average of the models' wind (kn) for that hour of the day (HST), plus the station's current error, fading with exp(-hours ahead / nowcastHours). Afternoon: a + b x the models' 12-16 HST average. Direction from directionModel. Fitted 2026-10-16 on day-ahead forecasts vs station wind, 2024-03 to 2026-10 (see the downwind.pro project's pacioos/day-ahead.md). typicalError is the mean absolute error, kn. Kanaha (fitted 2026-12-29 on the station's 2025-05/07 and 2026-10/12 readings, 84 afternoons): PacIOOS from its own cell; the other models are Hoʻokipa's cells (modelsFrom), which are the nearest cells to Kanaha too.",
  "stations": {
   "kihei": {
    "models": [
@@ -135,6 +135,79 @@
    "typicalError": {
     "hourly": 2.2,
     "afternoon": 2.1
+   }
+  },
+  "kanaha": {
+   "models": [
+    "pacioos_wrf_mo",
+    "ukmo_global_deterministic_10km",
+    "gem_global",
+    "gfs_global"
+   ],
+   "modelsFrom": {
+    "ukmo_global_deterministic_10km": "hookipa",
+    "gem_global": "hookipa",
+    "gfs_global": "hookipa"
+   },
+   "directionModel": "pacioos_wrf_mo",
+   "hourly": {
+    "7": {
+     "a": -0.07,
+     "b": 0.822
+    },
+    "8": {
+     "a": -0.51,
+     "b": 0.899
+    },
+    "9": {
+     "a": 2.31,
+     "b": 0.812
+    },
+    "10": {
+     "a": 2.82,
+     "b": 0.836
+    },
+    "11": {
+     "a": -0.15,
+     "b": 1.034
+    },
+    "12": {
+     "a": -1.98,
+     "b": 1.164
+    },
+    "13": {
+     "a": -1.07,
+     "b": 1.131
+    },
+    "14": {
+     "a": 0.41,
+     "b": 1.05
+    },
+    "15": {
+     "a": 0.52,
+     "b": 1.038
+    },
+    "16": {
+     "a": 1.73,
+     "b": 0.944
+    },
+    "17": {
+     "a": 2.05,
+     "b": 0.905
+    },
+    "18": {
+     "a": 1.72,
+     "b": 0.866
+    }
+   },
+   "afternoon": {
+    "a": -0.3,
+    "b": 1.078
+   },
+   "nowcastHours": 4,
+   "typicalError": {
+    "hourly": 1.9,
+    "afternoon": 1.6
    }
   }
  }

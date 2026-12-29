@@ -12,7 +12,14 @@ const CONFIG = (await FileAttachment('../data/wind-forecast.json').json()).stati
 
 const HOUR = 3600e3;
 const RIDEABLE = new Set(['magic', 'good', 'hard']);
-const SPOTS = {kihei: [20.785, -156.466], hookipa: [20.933, -156.357]};
+const SPOTS = {kihei: [20.785, -156.466], hookipa: [20.933, -156.357], kanaha: [20.898, -156.437]};
+
+// The rows a site's blend reads: each model from the site whose cell it
+// uses (modelsFrom, else the site itself). rowsBySite: {site: rows}.
+export function blendRows(site, rowsBySite) {
+  const from = CONFIG[site].modelsFrom ?? {};
+  return Object.entries(rowsBySite).flatMap(([s, rows]) => rows.filter(d => (from[d.model] ?? site) === s));
+}
 
 // The Hawaii day ('YYYY-MM-DD') a time falls on, and the hour there.
 export const hstDay = t => new Date(+t - 10 * HOUR).toISOString().slice(0, 10);
@@ -121,7 +128,10 @@ export function forecastCard(site, rows, obs, {now = new Date(), name = 'Forecas
   else {
     const ok = ahead.filter(h => RIDEABLE.has(h.cls));
     const peak = d3.greatest(ahead, h => h.wavg);
-    summary = ok.length
+    // A station with no good-wind table yet has no classes to judge by.
+    summary = !ahead.some(h => h.cls)
+      ? html`Peaks near <b>${Math.round(peak.wavg)} kn</b> at ${hourLabel(peak.ts)} (${Math.round(peak.wdir)}°).`
+      : ok.length
       ? html`Rideable from about <b>${hourLabel(ok[0].ts)}</b> to <b>${hourLabel(ok.at(-1).ts)}</b>, peaking near <b>${Math.round(peak.wavg)} kn</b> at ${hourLabel(peak.ts)} (${Math.round(peak.wdir)}°).`
       : html`Not rideable for the rest of today; peaks near ${Math.round(peak.wavg)} kn at ${hourLabel(peak.ts)} (${Math.round(peak.wdir)}°).`;
   }
@@ -148,7 +158,7 @@ export function forecastCard(site, rows, obs, {now = new Date(), name = 'Forecas
     <h2>${name} <span class="muted" style="font-weight: normal">rest of today · sunset ${fmt.clock(set)}</span></h2>
     <div>${summary}</div>
     ${chart}
-    ${chart ? html`<div class="muted" style="font-size: 0.85em">Solid: the station today (grey, gusts). Dashed: the forecast, ± ${Math.round(err)} kn shaded, nudged ${offset >= 0 ? '+' : '−'}${Math.abs(offset).toFixed(1)} kn by what the station reads now. The strip is the expected wind class.</div>` : ''}
+    ${chart ? html`<div class="muted" style="font-size: 0.85em">Solid: the station today (grey, gusts). Dashed: the forecast, ± ${Math.round(err)} kn shaded, nudged ${offset >= 0 ? '+' : '−'}${Math.abs(offset).toFixed(1)} kn by what the station reads now.${ahead.some(h => h.cls) ? ' The strip is the expected wind class.' : ''}</div>` : ''}
     ${days.length ? html`<div class="fc-days">${days.map(d => html`<div class="fc-day" style="--wq: ${clsColor(d.cls)}">
       <span class="muted">${d.day === today ? 'Today' : weekday(d.day)} ${d.day.slice(5)}</span>
       <b>${Math.round(d.wavg)} kn · ${Math.round(d.wdir)}°</b>
@@ -198,7 +208,6 @@ export function forecastMini(site, rows, obs, {now = new Date(), name, href, day
 const WAILEA = [20.686, -156.443];
 const FINISHES = {
   wailea: {place: "Wailea", spot: WAILEA, note: "Dashed: PacIOOS for the water just off Wailea Beach, uncorrected. Solid: the Wailea station today (inland, so it reads lower than the water)."},
-  kanaha: {place: "Kanaha", spot: [20.898, -156.437], note: "Dashed: PacIOOS for the water just off Kanaha Beach Park, uncorrected. Solid: the Kanaha station today."},
 };
 export function finishCard(rows, obs, {now = new Date(), resize, site = "wailea"} = {}) {
   const {place, spot, note} = FINISHES[site];
