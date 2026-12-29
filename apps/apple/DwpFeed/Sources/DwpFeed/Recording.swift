@@ -876,8 +876,12 @@ public struct QuickMessage: Codable, Sendable, Equatable, Identifiable, Hashable
 
     /// Text the server takes: trimmed, one line, at most maxLength.
     public static func clean(_ text: String) -> String {
-        // The server counts code points, and refuses control characters.
-        let scalars = text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0) }
+        // The server counts code points, and makes control characters spaces.
+        // Only those (Cc): CharacterSet.controlCharacters has format
+        // characters too, such as the joiner inside 👨‍👩‍👧 (dwp #227).
+        let scalars = text.unicodeScalars.filter {
+            !($0.value < 0x20 || (0x7f..<0xa0).contains($0.value)) && !CharacterSet.newlines.contains($0)
+        }
         let one = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
         return String(String.UnicodeScalarView(one.unicodeScalars.prefix(maxLength))).trimmingCharacters(in: .whitespaces)
     }

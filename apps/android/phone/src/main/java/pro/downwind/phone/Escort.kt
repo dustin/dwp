@@ -107,6 +107,8 @@ object Escort {
     private val pending = ArrayList<LivePoint>()
     private val pendingHints = ArrayList<EscortHint>()
     private var lastT = 0.0
+    /** After a 400 (dwp-api couldn't read a batch), the next try waits till then (epoch ms): sharing stays on, just not every tick (dwp #227). */
+    @Volatile private var holdUntil = 0L
     private var loop: Job? = null
     private var thread: HandlerThread? = null
     private val sending = Mutex()
@@ -272,6 +274,7 @@ object Escort {
     private data class Reply(val crew: List<CrewSender>? = null)
 
     private suspend fun send(ended: Boolean) {
+        if (!ended && System.currentTimeMillis() < holdUntil) return
         if (!sending.tryLock()) return
         try {
             val s = state.value
@@ -300,10 +303,18 @@ object Escort {
                         st.copy(failing = null, sentAt = now(), through = st.through + through.associateWith { now() }, heard = heard)
                     }
                 }
-                r.status in listOf(400, 401, 403) -> {
+                // not linked, banned, the session ended: stop sharing
+                r.status == 401 || r.status == 403 -> {
                     val why = runCatching { recJson.decodeFromString(Problem.serializer(), r.body).error }.getOrNull()
                     state.update { it.copy(refused = why ?: "refused (${r.status})", info = null, since = null) }
                     stopLocal()
+                }
+                // dwp-api couldn't read the batch (an app and server that disagree):
+                // no reason to leave the map; try again in a while (dwp #227)
+                r.status == 400 -> {
+                    val why = runCatching { recJson.decodeFromString(Problem.serializer(), r.body).error }.getOrNull()
+                    state.update { it.copy(failing = "HTTP 400: ${why ?: "refused"}") }
+                    holdUntil = System.currentTimeMillis() + 120_000L
                 }
                 else -> state.update { it.copy(failing = "HTTP ${r.status}") }
             }

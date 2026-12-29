@@ -50,6 +50,10 @@ final class LiveSender: ObservableObject {
 
     private var last = 0
     private var limit = Live.maxPoints
+    /// After a 400 (dwp-api couldn't read a batch), the next try waits till
+    /// then: live sharing stays on, just not every tick (dwp #227).
+    private var holdUntil: Date?
+    static let holdAfterRefusal: TimeInterval = 120
     private var session: String?
     private var loop: Task<Void, Never>?
     private var sending = false
@@ -67,6 +71,7 @@ final class LiveSender: ObservableObject {
             last = 0
             sentAt = nil
             refused = nil
+            holdUntil = nil
             failing = nil
             limit = Live.maxPoints
             lastSaid = nil
@@ -186,6 +191,7 @@ final class LiveSender: ObservableObject {
     @discardableResult
     private func send(ended: Bool) async -> Bool {
         guard !sending else { return false }
+        if !ended, let h = holdUntil, Date() < h { return false }
         sending = true
         defer { sending = false }
         #if os(iOS)
@@ -225,7 +231,9 @@ final class LiveSender: ObservableObject {
                 } else if let t = b.last {
                     last = max(last, t)
                 }
+                // what it has, and what it can't take (no words): neither is sent again
                 let took = Set(r?.messages ?? (b.said.isEmpty ? [] : b.said.map(\.id)))
+                    .union((r?.left_out ?? []).map(\.id))
                 if !took.isEmpty {
                     lastSaid = b.said.last(where: { took.contains($0.id) }) ?? lastSaid
                     pending.removeAll { took.contains($0.id) }
@@ -236,10 +244,17 @@ final class LiveSender: ObservableObject {
                 if !b.more { return true }
             case 413:
                 limit = max(60, limit / 2)  // smaller batches
-            case 400, 401, 403:
+            case 401, 403:  // not linked, banned, the session ended or taken: stop sharing this run
                 let why = (try? JSONDecoder().decode(Problem.self, from: reply))?.error
                 refused = why ?? "refused (\(status))"
                 return true
+            case 400:
+                // dwp-api couldn't read the batch (an app and server that
+                // disagree): no reason to leave the map; try again in a while
+                let why = (try? JSONDecoder().decode(Problem.self, from: reply))?.error
+                failing = "HTTP 400: " + (why ?? "refused")
+                holdUntil = Date().addingTimeInterval(Self.holdAfterRefusal)
+                return false
             default:
                 return false  // 429, 5xx: next tick
             }
@@ -306,6 +321,11 @@ final class LiveSender: ObservableObject {
         var near: LiveFeed?  // riders nearby, when the batch asked
         var crew: [LiveFeed.Escort]?  // what crew-mates sent this rider (unified messages)
         var sent: [EscortHint]?  // this run's own messages, with receipts
+        var left_out: [LeftOut]?  // messages it can't take (dwp #227), not to send again
+    }
+
+    private struct LeftOut: Decodable {
+        var id: String
     }
 
     private struct Problem: Decodable {

@@ -69,6 +69,9 @@ object LiveSender {
     /** Pins the server has (dwp #194): a new one is worth a batch with no new points. */
     private var pinsTold = 0
     private var limit = Live.MAX_POINTS
+    /** After a 400 (dwp-api couldn't read a batch), the next try waits till then (epoch ms): live sharing stays on, just not every tick (dwp #227). */
+    private var holdUntil = 0L
+    private const val HOLD_AFTER_REFUSAL_MS = 120_000L
     private var session: String? = null
     private var fillSession: String? = null
     private var fillLast = 0L
@@ -88,6 +91,7 @@ object LiveSender {
             last = 0
             pinsTold = 0
             limit = Live.MAX_POINTS
+            holdUntil = 0L
             state.value = State(pending = loadPending(id))
             lastSent = state.value.pending.lastOrNull()
             Nearby.begin()
@@ -185,13 +189,19 @@ object LiveSender {
         val crew: List<Escort>? = null,
         /** This run's own messages, with receipts. */
         val sent: List<EscortHint>? = null,
+        /** Messages it can't take (dwp #227), not to send again. */
+        @Suppress("PropertyName") val left_out: List<LeftOut>? = null,
     )
+
+    @Serializable
+    private data class LeftOut(val id: String)
 
     @Serializable
     private data class Problem(val error: String? = null)
 
     /** true: nothing more to send. */
     private suspend fun send(ended: Boolean): Boolean {
+        if (!ended && System.currentTimeMillis() < holdUntil) return false
         if (!sending.tryLock()) return false
         try {
             while (true) {
@@ -229,7 +239,9 @@ object LiveSender {
                         Nearby.took(reply?.crew ?: emptyList())
                         if (reply != null) state.update { it.copy(sent = reply.sent ?: emptyList()) }
                         // the ids it has; an older server without the list took them all
-                        val took = reply?.messages?.toSet() ?: said.map { it.id }.toSet()
+                        // what it has, and what it can't take (no words): neither is sent again
+                        val took = (reply?.messages?.toSet() ?: said.map { it.id }.toSet()) +
+                            (reply?.left_out ?: emptyList()).map { it.id }
                         if (took.isNotEmpty()) {
                             state.update { st ->
                                 st.copy(lastSaid = said.lastOrNull { it.id in took } ?: st.lastSaid, pending = st.pending.filter { it.id !in took })
@@ -244,10 +256,19 @@ object LiveSender {
                         if (!more) return true
                     }
                     413 -> limit = maxOf(60, limit / 2) // smaller batches
-                    400, 401, 403 -> {
+                    // not linked, banned, the session ended or taken: stop sharing this run
+                    401, 403 -> {
                         val why = runCatching { recJson.decodeFromString(Problem.serializer(), r.body).error }.getOrNull()
                         state.update { it.copy(refused = why ?: "refused (${r.status})") }
                         return true
+                    }
+                    // dwp-api couldn't read the batch (an app and server that disagree):
+                    // no reason to leave the map; try again in a while (dwp #227)
+                    400 -> {
+                        val why = runCatching { recJson.decodeFromString(Problem.serializer(), r.body).error }.getOrNull()
+                        state.update { it.copy(failing = "HTTP 400: ${why ?: "refused"}") }
+                        holdUntil = System.currentTimeMillis() + HOLD_AFTER_REFUSAL_MS
+                        return false
                     }
                     else -> return false // 429, 5xx: next tick
                 }

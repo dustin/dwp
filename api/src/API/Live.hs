@@ -34,6 +34,7 @@ module API.Live
   , noExtras
   , LiveBatch (..)
   , parseLive
+  , messagesLeftOut
   , Replay (..)
     -- * Names
   , guestName
@@ -52,7 +53,7 @@ module API.Live
 
 import           API.Check
 import           API.Time                  (parseIso)
-import           API.Types                 (Device (..), Rider (..))
+import           API.Types                 (Device (..), Refusal (..), Rider (..))
 import           API.Units                 (Latitude (..), Longitude (..),
                                             Speed (..), Timestamp (..), later)
 import           Control.Applicative       ((<|>))
@@ -279,46 +280,60 @@ data Replay = Replay {of_ :: Text, started :: Timestamp}
 instance ToJSON Replay where
   toJSON r = object ["of" .= r.of_, "started" .= r.started]
 
--- | A signed @POST /app/live@ body, at a time, checked in the Python
--- server's order: all or nothing.
+-- | A signed @POST /app/live@ body, at a time. Only what leaves the batch
+-- meaningless refuses it: no session, no start, no list of points (or too
+-- many), an escort filling a run. Anything else that can't be taken is
+-- fitted or left out, and the rest goes (dwp #227): an app stops sharing
+-- for the run when it's refused, and a rider leaving every map is far
+-- worse than a field missing from one batch. So a point out of range is
+-- left out (a heart rate or speed out of range is just not said); a
+-- message is fitted to one line of 'maxText' ('messagesOf'); gear, a
+-- destination, a route, @alive@, @near@ or @downwind@ that can't be read
+-- says nothing; an escort's messages, gear and route, and a rider's
+-- hints, are left out.
 parseLive :: Timestamp -> Device -> Object -> Check LiveBatch
 parseLive now who o = do
   session <- orRefuse "session is a UUID" (field "session" o >>= asText >>= keep uuidLike)
-  spot <- case field "spot" o of
-    Nothing -> Right Nothing
-    Just v -> Just <$> orRefuse ("spot is one of " <> T.intercalate ", " spots <> " or null") (asText v >>= keep (`elem` spots))
   started <- orRefuse "started is an ISO time with its offset" (field "started" o >>= asText >>= epochOf)
   ps <- orRefuse ("points is a list of at most " <> tshow maxPoints) (field "points" o >>= asList >>= keep ((<= maxPoints) . length))
-  points <- traverse (point now) ps
-  ms <- orRefuse ("messages is a list of at most " <> tshow maxMessages)
-    (maybe (Just []) (asList >=> keep ((<= maxMessages) . length)) (lookupRaw "messages"))
-  messages <- traverse (message now) ms
-  extras <- extrasOf o
-  escort <- traverse escortOf (field "escort" o)
-  require (not (isJust escort && (not (null messages) || extras /= noExtras))) "an escort sends no messages, gear or destination"
-  hs <- orRefuse ("hints is a list of at most " <> tshow maxMessages)
-    (maybe (Just []) (asList >=> keep ((<= maxMessages) . length)) (field "hints" o))
-  require (null hs || isJust escort) "only an escort sends hints"
-  -- a hint that can't be taken is left out, never the batch: an escort's
-  -- app stops sharing on a refusal, and the boat would leave every map
-  -- (dwp #204)
-  let hints = mapMaybe (either (const Nothing) Just . hint now) hs
-  -- receipts only: an id that isn't one, or past the cap, is left out, so
-  -- a rider's track never stops over them
-  acks <- orRefuse "acks is a list of hint ids" (maybe (Just []) hintIds (field "acks" o))
-  got <- orRefuse "got is a list of hint ids" (maybe (Just []) hintIds (field "got" o))
-  -- likewise a pin that can't be taken is left out, never the batch
-  pins <- orRefuse "pins is a list of {t, name}" (maybe (Just []) (fmap (take maxPins . mapMaybe (either (const Nothing) Just . pin now)) . asList) (field "pins" o))
-  near <- traverse (\v -> Timestamp <$> number 0 (unstamp (later maxAhead now)) "near" (Just v)) (field "near" o)
-  alive <- traverse (aliveOf now) (field "alive" o)
-  downwind <- traverse (orRefuse "downwind is true or false" . asBool) (field "downwind" o)
-  route <- routeOf o
-  require (not (isJust escort && route /= Unsaid)) "an escort follows no route"
   require (not (isJust escort && isTrue (field "filler" o))) "an escort fills no one's run"
-  pure LiveBatch {session, device = who, spot, started, points, messages, extras, escort, hints, acks = nubOrd acks, got = nubOrd got, pins, ended = isTrue (field "ended" o), near, alive, downwind, route, filler = isTrue (field "filler" o), test = isTrue (field "test" o)}
+  pure LiveBatch
+    { session, device = who, spot, started, points = mapMaybe (taken . point now) ps
+    , messages = if isJust escort then [] else fst (messagesOf now o)
+    , extras = if isJust escort then noExtras else extrasOf o
+    , escort
+    , hints = if isJust escort then mapMaybe (taken . hint now) (listOf "hints") else []
+    , acks = nubOrd (hintIdsOf "acks"), got = nubOrd (hintIdsOf "got")
+    , pins = take maxPins (mapMaybe (taken . pin now) (listOf "pins"))
+    , ended = isTrue (field "ended" o), near, alive = field "alive" o >>= aliveOf now
+    , downwind = field "downwind" o >>= asBool
+    , route = if isJust escort then Unsaid else routeOf o
+    , filler = isTrue (field "filler" o), test = isTrue (field "test" o) }
   where
-    -- Python's req.get("messages", []): a null is refused
-    lookupRaw k = if has k o then Just (fromMaybe Null (field k o)) else Nothing
+    taken :: Check a -> Maybe a
+    taken = either (const Nothing) Just
+    escort = escortOf <$> field "escort" o
+    spot = field "spot" o >>= asText >>= keep (`elem` spots)
+    listOf k = maybe [] (take maxMessages) (field k o >>= asList)
+    -- receipts only: an id that isn't one, or past the cap, is left out
+    hintIdsOf k = fromMaybe [] (field k o >>= hintIds)
+    near = Timestamp <$> (field "near" o >>= asNumber >>= keep (finiteIn 0 (unstamp (later maxAhead now))))
+
+-- | A batch's messages, at most 'maxMessages' of them: those taken, each
+-- fitted ('message'), and those left out with why, by their ids.
+messagesOf :: Timestamp -> Object -> ([QuickMessage], [(Text, Text)])
+messagesOf now o = foldr one ([], []) (maybe [] (take maxMessages) (field "messages" o >>= asList))
+  where
+    one v (ok, out) = case message now v of
+      Right m -> (m : ok, out)
+      Left (Refusal why) -> (ok, maybe out (\i -> (i, why) : out) (asObject v >>= field "id" >>= asText))
+
+-- | The messages of a batch that couldn't be taken, with why: the reply
+-- names them, so the app stops sending them (dwp #227).
+messagesLeftOut :: Timestamp -> Object -> [(Text, Text)]
+messagesLeftOut now o
+  | isJust (field "escort" o) = []
+  | otherwise = snd (messagesOf now o)
 
 -- | An ISO time as epoch seconds. One with no offset counts as UTC (the
 -- Python server read it in the server's zone, which is UTC).
@@ -329,49 +344,57 @@ epochOf t = case parseIso t of
   where
     stamp = Timestamp . realToFrac . utcTimeToPOSIXSeconds
 
+-- | A point, if it has a time and a place in range; a heart rate or speed
+-- out of range (a sensor's glitch) is just not said.
 point :: Timestamp -> Value -> Check LivePoint
 point now v = do
   p <- orRefuse "a point is an object" (asObject v)
   t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "t" (field "t" p)
-  hr <- nullable 20 250 "hr" (field "hr" p)
   lat <- number (-90) 90 "lat" (field "lat" p)
   lon <- number (-180) 180 "lon" (field "lon" p)
-  spd <- nullable 0 60 "spd" (field "spd" p)
-  pure LivePoint {t = Timestamp t, lat = Latitude lat, lon = Longitude lon, spd = Speed <$> spd, hr = truncate <$> hr}
+  pure LivePoint {t = Timestamp t, lat = Latitude lat, lon = Longitude lon, spd = Speed <$> within 0 60 (field "spd" p), hr = truncate <$> within 20 250 (field "hr" p)}
 
-aliveOf :: Timestamp -> Value -> Check Alive
+-- | A number in a range, or nothing.
+within :: Double -> Double -> Maybe Value -> Maybe Double
+within lo hi v = v >>= asNumber >>= keep (finiteIn lo hi)
+
+aliveOf :: Timestamp -> Value -> Maybe Alive
 aliveOf now v = do
-  a <- orRefuse "alive is {t, hr}" (asObject v)
-  t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "alive t" (field "t" a)
-  hr <- nullable 20 250 "alive hr" (field "hr" a)
-  pure Alive {t = Timestamp t, hr = truncate <$> hr}
+  a <- asObject v
+  t <- within (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) (field "t" a)
+  pure Alive {t = Timestamp t, hr = truncate <$> within 20 250 (field "hr" a)}
 
--- | A batch's route: unsaid when the key isn't there, cleared by null.
-routeOf :: Object -> Check (Setting RouteNow)
+-- | A batch's route: unsaid when the key isn't there, or it can't be read;
+-- cleared by null.
+routeOf :: Object -> Setting RouteNow
 routeOf o
-  | not (has "route" o) = Right Unsaid
-  | otherwise = maybe (Right Cleared) (fmap SetTo . one) (field "route" o)
+  | not (has "route" o) = Unsaid
+  | otherwise = maybe Cleared (maybe Unsaid SetTo . one) (field "route" o)
   where
     one v = do
-      r <- orRefuse "route is {id, name, state, side, edge_m}" (asObject v)
-      rid <- orRefuse ("a route's id is 1 to " <> tshow maxName <> " characters") (field "id" r >>= asText >>= keep short)
-      nm <- traverse (orRefuse ("a route's name is 1 to " <> tshow maxName <> " characters") . (asText >=> keep short . T.strip)) (field "name" r)
-      st <- orRefuse "a route's state is on, near or off" (field "state" r >>= asText >>= keep (`elem` ["on", "near", "off"]))
-      sd <- traverse (orRefuse "a route's side is left or right" . (asText >=> keep (`elem` ["left", "right"]))) (field "side" r)
-      e <- number 0 1000000 "route edge_m" (field "edge_m" r)
-      pure RouteNow {id = rid, name = fromMaybe rid nm, state = st, side = sd, edge = e}
+      r <- asObject v
+      rid <- field "id" r >>= asText >>= keep short
+      st <- field "state" r >>= asText >>= keep (`elem` ["on", "near", "off"])
+      e <- within 0 1000000 (field "edge_m" r)
+      pure RouteNow
+        { id = rid, name = fromMaybe rid (field "name" r >>= asText >>= keep short . T.strip), state = st
+        , side = field "side" r >>= asText >>= keep (`elem` ["left", "right"]), edge = e }
     short x = not (T.null x) && T.length x <= maxName
 
+-- | A rider's message, fitted rather than refused (dwp #227): its words on
+-- one line, cut to 'maxText' code points (a call for help with no words
+-- left says Need help), and a time outside what's kept (a clock far off)
+-- is when it came. Only one with no id, or no words at all, is left out.
 message :: Timestamp -> Value -> Check QuickMessage
 message now v = do
   m <- orRefuse "a message is an object" (asObject v)
   mid <- orRefuse "a message's id is a UUID" (field "id" m >>= asText >>= keep uuidLike)
-  text <- orRefuse ("a message's text is 1 to " <> tshow maxText <> " characters on one line")
-    (field "text" m >>= asText >>= keep (\x -> not (T.null (T.strip x)) && T.length (T.strip x) <= maxText && not (T.any control x)))
-  t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "message t" (field "t" m)
-  pure QuickMessage {id = mid, t = Timestamp t, text = T.strip text, urgent = isTrue (field "urgent" m), extra = look m}
+  text <- orRefuse "a message has words" (wordsOf m)
+  pure QuickMessage {id = mid, t = Timestamp (fromMaybe (unstamp now) (timeOf m)), text, urgent = urgentOf m, extra = look m}
   where
-    control c = ord c < 32 || (ord c >= 0x7f && ord c < 0xa0)
+    urgentOf m = isTrue (field "urgent" m)
+    wordsOf m = fitLine maxText (fromMaybe "" (field "text" m >>= asText)) <|> (if urgentOf m then Just "Need help" else Nothing)
+    timeOf m = within (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) (field "t" m)
     -- too much of it is left out, never the message: the words still go
     look = keepSmall . KM.filterWithKey (\k _ -> Key.toText k `notElem` messageKeys)
     keepSmall x = if BL.length (encode x) <= fromIntegral maxHintExtra then x else KM.empty
@@ -400,7 +423,7 @@ hint now v = do
   t <- number (unstamp (later (negate liveKeep) now)) (unstamp (later maxAhead now)) "hint t" (field "t" h)
   kind <- orRefuse ("a hint's kind is one of " <> T.intercalate ", " hintKinds)
     (maybe (Just "message") (asText >=> keep (`elem` hintKinds)) (field "kind" h))
-  text <- (>>= fitText) <$> orRefuse "a hint's text is text" (traverse asText (field "text" h))
+  text <- (>>= fitLine maxHintText) <$> orRefuse "a hint's text is text" (traverse asText (field "text" h))
   require (kind /= "message" || isJust text) "a message has its text"
   require (BL.length (encode (extraOf h)) <= fromIntegral maxHintExtra) ("the rest of a hint is at most " <> tshow maxHintExtra <> " bytes")
   to <- orRefuse ("a hint's to is a list of at most " <> tshow maxFor <> " rider names")
@@ -412,37 +435,39 @@ hint now v = do
   pure Hint {id = hid, t = Timestamp t, kind, text, to = nubOrd to, lat = Latitude <$> lat, lon = Longitude <$> lon, extra = extraOf h, seen = M.empty, got = M.empty}
   where
     extraOf = KM.filterWithKey (\k _ -> Key.toText k `notElem` hintKeys)
-    -- one line, cut to 'maxHintText' code points (the apps count what they
-    -- show, so an emoji can make it longer here); nothing left is none
-    fitText x = case T.take maxHintText (T.strip (T.map (\c -> if ord c < 32 then ' ' else c) x)) of
-      "" -> Nothing
-      f -> Just (T.stripEnd f)
+
+-- | Text on one line (control characters as spaces), stripped and cut to n
+-- code points (the apps count what they show, so an emoji can make it
+-- longer here); nothing left is none.
+fitLine :: Int -> Text -> Maybe Text
+fitLine n x = case T.take n (T.strip (T.map (\c -> if control c then ' ' else c) x)) of
+  "" -> Nothing
+  f -> Just (T.stripEnd f)
+  where
+    control c = ord c < 32 || (ord c >= 0x7f && ord c < 0xa0)
 
 -- | A rider's acks or receipts: the hint ids in a list, at most
 -- 'maxMessages'; anything else in it is left out.
 hintIds :: Value -> Maybe [Text]
 hintIds v = take maxMessages . filter uuidLike . mapMaybe asText <$> asList v
 
--- | The gear and destination keys the batch has.
-extrasOf :: Object -> Check Extras
-extrasOf o = do
-  foil <- gear "foil"
-  board <- gear "board"
-  destination <- whenHas "destination" \d -> case asObject d of
-    Nothing -> refuse "destination is {name, lat, lon} or null"
-    Just x -> do
-      n <- traverse (name "destination name") (field "name" x)
-      lat <- number (-90) 90 "destination lat" (field "lat" x)
-      lon <- number (-180) 180 "destination lon" (field "lon" x)
-      pure Destination {name = n, lat = Latitude lat, lon = Longitude lon}
-  pure Extras {foil, board, destination, emoji = emojiOf}
+-- | The gear and destination keys the batch has. One that can't be read
+-- (a name too long, a destination with no place) says nothing, as a key
+-- that isn't there: the batch, and the rider's track, still go (dwp #227).
+extrasOf :: Object -> Extras
+extrasOf o = Extras {foil = gear "foil", board = gear "board", destination = whenHas "destination" destinationOf, emoji = emojiOf}
   where
     -- a key that isn't there says nothing; null clears
-    whenHas :: Text -> (Value -> Check a) -> Check (Setting a)
+    whenHas :: Text -> (Value -> Maybe a) -> Setting a
     whenHas k f
-      | not (has k o) = Right Unsaid
-      | otherwise = maybe (Right Cleared) (fmap SetTo . f) (field k o)
-    gear what = whenHas what (name what)
+      | not (has k o) = Unsaid
+      | otherwise = maybe Cleared (maybe Unsaid SetTo . f) (field k o)
+    gear what = whenHas what name
+    destinationOf d = do
+      x <- asObject d
+      lat <- within (-90) 90 (field "lat" x)
+      lon <- within (-180) 180 (field "lon" x)
+      pure Destination {name = field "name" x >>= name, lat = Latitude lat, lon = Longitude lon}
     -- one this server doesn't take (an app whose list of escort icons
     -- differs) says nothing: the batch, and the rider's track, still go
     emojiOf
@@ -450,28 +475,28 @@ extrasOf o = do
       | otherwise = case field "emoji" o of
           Nothing -> Cleared
           Just v -> maybe Unsaid (SetTo . T.strip) (asText v >>= keep (riderEmojiOk . T.strip))
-    name what v = T.strip <$> orRefuse (what <> " is a name of at most " <> tshow maxName <> " characters, or null")
-      (asText v >>= keep (\x -> not (T.null (T.strip x)) && T.length (T.strip x) <= maxName))
+    name v = T.strip <$> (asText v >>= keep (\x -> not (T.null (T.strip x)) && T.length (T.strip x) <= maxName))
 
-escortOf :: Value -> Check Escort
-escortOf v = do
-  e <- orRefuse "escort is {label, icon, for}" (asObject v)
-  icon <- traverse (orRefuse "an escort's icon is an emoji, or null" . (asText >=> keep iconOk)) (field "icon" e)
-  label <- traverse (orRefuse ("an escort's label is 1 to " <> tshow maxText <> " characters, or null") . (asText >=> keep labelOk)) (field "label" e)
-  who <- orRefuse ("an escort's for is a list of at most " <> tshow maxFor <> " rider names")
-    (maybe (Just []) (asList >=> keep ((<= maxFor) . length) >=> traverse (asText >=> keep (\r -> T.length r > 0 && T.length r <= maxText))) (field "for" e))
-  pure Escort {icon = maybe escortIcon T.strip icon, label = T.strip <$> label, for = nubOrd who}
+-- | An escort: what of it can't be read is left as if unsaid (the usual
+-- icon, no label, the riders whose names can be), never refused.
+escortOf :: Value -> Escort
+escortOf v = Escort
+  { icon = maybe escortIcon T.strip (field "icon" e >>= asText >>= keep iconOk)
+  , label = T.strip <$> (field "label" e >>= asText >>= keep labelOk)
+  , for = nubOrd (take maxFor (mapMaybe (asText >=> keep (\r -> T.length r > 0 && T.length r <= maxText)) (fromMaybe [] (field "for" e >>= asList)))) }
   where
+    e = fromMaybe KM.empty (asObject v)
     iconOk i = T.length (T.strip i) > 0 && T.length (T.strip i) <= maxIcon && T.all ((>= 128) . ord) (T.strip i)
     labelOk l = T.length (T.strip l) > 0 && T.length (T.strip l) <= maxText && not (T.any ((< 32) . ord) l)
 
 -- | A finite number in a range.
 number :: Double -> Double -> Text -> Maybe Value -> Check Double
-number lo hi what v = orRefuse (what <> " out of range") (v >>= asNumber >>= keep (\x -> not (isNaN x || isInfinite x) && lo <= x && x <= hi))
+number lo hi what v = orRefuse (what <> " out of range") (v >>= asNumber >>= keep (finiteIn lo hi))
+
+finiteIn :: Double -> Double -> Double -> Bool
+finiteIn lo hi x = not (isNaN x || isInfinite x) && lo <= x && x <= hi
 
 -- | The same, or nothing for a null.
-nullable :: Double -> Double -> Text -> Maybe Value -> Check (Maybe Double)
-nullable lo hi what = maybe (Right Nothing) (fmap Just . number lo hi what . Just)
 
 -- | 8 to 64 letters, digits and hyphens: a UUID, or near enough.
 uuidLike :: Text -> Bool

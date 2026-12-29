@@ -170,8 +170,14 @@ spec = do
       code r `shouldBe` 200
       r2 <- signedPost w secretB "/app/live" [("session", "s1-00000000"), ("started", "2026-12-01T09:50:00-10:00"), ("points", toJSONList [])]
       at ["error"] (jsonBody r2) `shouldBe` Just (String "that session is taken")
+      code r2 `shouldBe` 403  -- the apps stop sharing this run
+      -- a point it can't take is left out, never the batch (dwp #227)
       r3 <- signedPost w secretB "/app/live" [("session", "s2-00000000"), ("started", "2026-12-01T09:50:00-10:00"), ("points", toJSONList [object ["t" .= epoch (-3 * 86400)]])]
-      at ["error"] (jsonBody r3) `shouldBe` Just (String "t out of range")
+      code r3 `shouldBe` 200
+      at ["last"] (jsonBody r3) `shouldBe` Just Null
+      -- a batch with no session is meaningless: a 400, which the apps try again later
+      r4 <- signedPost w secretB "/app/live" [("started", "2026-12-01T09:50:00-10:00"), ("points", toJSONList [])]
+      code r4 `shouldBe` 400
 
     it "replays a run through the feed" do
       w <- newWorld

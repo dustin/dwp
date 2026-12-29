@@ -246,13 +246,35 @@ spec = do
   it "takes hints from an escort only; one it can't take is left out, not the batch" do
     map (.kind) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "wider" False])
       `shouldBe` Right ["wider"]
-    fmap (const ()) (parseLive (sec 1000) (Device "d-s1") (body False [hintJson "wider" False]))
-      `shouldBe` Left (Refusal "only an escort sends hints")
+    -- a rider's hints are left out, not the batch (dwp #227)
+    map (.kind) . (.hints) <$> parseLive (sec 1000) (Device "d-s1") (body False [hintJson "wider" False])
+      `shouldBe` Right []
     -- a hazard without its place is left out; the escort's batch still goes (dwp #204)
     map (.kind) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" False, hintJson "wider" False])
       `shouldBe` Right ["wider"]
     map (.lat) . (.hints) <$> parseLive (sec 1000) (Device "d-e1") (body True [hintJson "hazard" True])
       `shouldBe` Right [Just (Latitude 20.95)]
+
+  it "fits or leaves out what it can't take, and the batch still goes (dwp #227)" do
+    let msgs = [ object ["id" .= ("m1-00000000" :: Text), "t" .= (1000 :: Double), "text" .= ("  Going\nin \x7f" <> T.replicate 50 "a" :: Text)]
+               , object ["id" .= ("m2-00000000" :: Text), "t" .= (999999 :: Double), "text" .= ("\x00A0" :: Text), "urgent" .= True]
+               , object ["id" .= ("m3-00000000" :: Text), "t" .= (1000 :: Double), "text" .= (" " :: Text)]
+               , object ["id" .= ("no" :: Text), "t" .= (1000 :: Double), "text" .= ("I'm OK" :: Text)] ]
+        pts = [ object ["t" .= (1000 :: Double), "lat" .= (20.9 :: Double), "lon" .= (-156.2 :: Double), "hr" .= (300 :: Double), "spd" .= (-1 :: Double)]
+              , object ["t" .= (1001 :: Double), "lat" .= (200 :: Double), "lon" .= (-156.2 :: Double)]
+              , object ["t" .= (999999 :: Double), "lat" .= (20.9 :: Double), "lon" .= (-156.2 :: Double)] ]
+        o = KM.insert "route" (object ["id" .= ("x" :: Text)]) (KM.insert "foil" (String (T.replicate 200 "f"))
+              (KM.insert "messages" (toJSON msgs) (KM.insert "points" (toJSON pts) (body False []))))
+    given (parseLive (sec 1000) (Device "d-s1") o) \case
+      Left why -> expectationFailure (show why)
+      Right b -> do
+        -- one line, cut to 40; a call for help with no words says so, at the time it came
+        map (\m -> (m.id, m.text, m.t)) b.messages
+          `shouldBe` [("m1-00000000", "Going in  " <> T.replicate 30 "a", sec 1000), ("m2-00000000", "Need help", sec 1000)]
+        -- a heart rate or speed out of range isn't said; a point out of range is left out
+        map (\p -> (p.t, p.hr, p.spd)) b.points `shouldBe` [(sec 1000, Nothing, Nothing)]
+        (b.extras.foil, b.route) `shouldBe` (Unsaid, Unsaid)
+    messagesLeftOut (sec 1000) o `shouldBe` [("m3-00000000", "a message has words"), ("no", "a message's id is a UUID")]
 
   it "takes a rider's map emoji; text or an escort's icon says nothing, and the batch still goes" do
     map riderEmojiOk ["🦈", "\x1F3C4\x200D\x2640\xFE0F", "🛥️", "⚠️", "D", "🦈 shark", ""] `shouldBe` [True, False, False, False, False, False, False]

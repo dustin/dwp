@@ -64,6 +64,9 @@ final class EscortSender: ObservableObject {
     private var updates: Task<Void, Never>?
     private var loop: Task<Void, Never>?
     private var sending = false
+    /// After a 400 (dwp-api couldn't read a batch), the next try waits till
+    /// then: sharing stays on, just not every tick (dwp #227).
+    private var holdUntil: Date?
 
     func start(_ info: EscortInfo) {
         stopLocal()
@@ -203,6 +206,7 @@ final class EscortSender: ObservableObject {
 
     private func send(ended: Bool) async {
         guard !sending, let info, let start = since, refused == nil else { return }
+        if !ended, let h = holdUntil, Date() < h { return }
         let points = pending
         let hints = pendingHints
         if points.isEmpty && hints.isEmpty && !ended { return }
@@ -237,10 +241,16 @@ final class EscortSender: ObservableObject {
             let crew = (try? JSONDecoder().decode(Reply.self, from: reply))?.crew ?? []
             heard = crew.flatMap { e in (e.hints ?? []).filter(\.showable).map { CrewHeard(from: e.title, hint: $0) } }
                 .sorted { $0.hint.t > $1.hint.t }
-        case 400, 401, 403:
+        case 401, 403:  // not linked, banned, the session ended: stop sharing
             struct Problem: Decodable { var error: String }
             refused = (try? JSONDecoder().decode(Problem.self, from: reply))?.error ?? "refused (\(status))"
             stopLocal()
+        case 400:
+            // dwp-api couldn't read the batch (an app and server that
+            // disagree): no reason to leave the map; try again in a while
+            struct Problem: Decodable { var error: String }
+            failing = "HTTP 400: " + ((try? JSONDecoder().decode(Problem.self, from: reply))?.error ?? "refused")
+            holdUntil = Date().addingTimeInterval(LiveSender.holdAfterRefusal)
         default:
             failing = "HTTP \(status)"
         }

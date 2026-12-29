@@ -83,6 +83,8 @@ final class WhosOutTests: XCTestCase {
     func testQuickMessagesInTheBatch() throws {
         XCTAssertEqual(QuickMessage.clean("  Back\nsoon  "), "Backsoon")
         XCTAssertEqual(QuickMessage.clean(String(repeating: "x", count: 50)).count, QuickMessage.maxLength)
+        // only control characters go: the joiner inside an emoji stays (dwp #227)
+        XCTAssertEqual(QuickMessage.clean("On my way 👨\u{200D}👩\u{200D}👧\u{7F}"), "On my way 👨\u{200D}👩\u{200D}👧")
         let none = try JSONEncoder().encode(LiveBody(key: "k", session: "s", spot: nil, started: 0, points: [],
                                                      ended: false))
         XCTAssertFalse(String(decoding: none, as: UTF8.self).contains("messages"))

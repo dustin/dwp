@@ -301,16 +301,26 @@ livePost = do
   (who, o) <- signed Live.maxBody withKey
   t <- timestamp <$> lift now
   batch <- checked (parseLive t who o)
-  ses <- orRefuse (applyBatch Nothing Nothing batch t)
+  -- a ban, a session an admin ended, one another device has: a 403, which
+  -- the apps take as "stop sharing this run"; anything else they try again
+  -- later (dwp #227)
+  ses <- lift (applyBatch Nothing Nothing batch t) >>= either (\(Refusal why) -> refuse status403 why) pure
   near <- lift (traverse (\after -> nearOf batch.session after t) batch.near)
   -- what crew-mates sent this rider, and how what it sent is doing
   (crew, sent) <- lift (crewOf batch.session t)
   withState who $
     ["last" .= ses.last]
       <> ["messages" .= map (.id) batch.messages | not (null batch.messages)]
+      <> leftOutOf (Live.messagesLeftOut t o)
       <> map ("near" .=) (maybeToList near)
       <> ["crew" .= crew | not (null crew)]
       <> ["sent" .= sent | not (null sent)]
+  where
+    -- messages that can't be taken (no words): named, so the app stops sending them
+    leftOutOf :: [(Text, Text)] -> [Pair]
+    leftOutOf = \case
+      [] -> []
+      l -> ["left_out" .= [object ["id" .= mid, "why" .= why] | (mid, why) <- l]]
 
 uploadsPost :: Api es => Action es ()
 uploadsPost = do
