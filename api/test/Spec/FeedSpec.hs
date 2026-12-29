@@ -269,7 +269,7 @@ spec = do
       Left why -> expectationFailure (show why)
       Right b -> do
         -- one line, cut to 40; a call for help with no words says so, at the time it came
-        map (\m -> (m.id, m.text, m.t)) b.messages
+        map (\q -> (q.id, q.text, q.t)) b.messages
           `shouldBe` [("m1-00000000", "Going in  " <> T.replicate 30 "a", sec 1000), ("m2-00000000", "Need help", sec 1000)]
         -- a heart rate or speed out of range isn't said; a point out of range is left out
         map (\p -> (p.t, p.hr, p.spd)) b.points `shouldBe` [(sec 1000, Nothing, Nothing)]
