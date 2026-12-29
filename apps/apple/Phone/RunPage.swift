@@ -762,6 +762,9 @@ struct RunMap: View {
                         .annotationTitles(.hidden)
                     }
                 }
+                ForEach(heads.filter { $0.trail.count > 1 }) { h in
+                    MapPolyline(coordinates: h.trail).stroke(h.color.opacity(0.85), lineWidth: 3)
+                }
                 ForEach(heads) { h in
                     Annotation("", coordinate: h.coordinate) {
                         Circle().fill(h.color).frame(width: 12, height: 12).overlay(Circle().stroke(.white, lineWidth: 2))
@@ -944,6 +947,9 @@ struct RunMapScreen: View {
     @State private var speed = 30.0
     @State private var shownWith: Set<String> = []
     @State private var withTracks: [String: [TrackPoint]] = [:]
+    /// Each rider's track, simplified for drawing their trail (#224).
+    @State private var withLines: [String: [TrackPoint]] = [:]
+    @AppStorage("replayTrails") private var trails = false
 
     static let pauwela = CLLocationCoordinate2D(latitude: 21.018, longitude: -156.421)
 
@@ -1019,7 +1025,8 @@ struct RunMapScreen: View {
         return together.enumerated().compactMap { i, o in
             guard shownWith.contains(o.runId), let pts = withTracks[o.runId], let first = pts.first, let last = pts.last,
                   t >= first.t, t <= last.t, let p = Track.at(t, in: pts) else { return nil }
-            return MapHead(id: o.runId, color: compareColors[(i + 1) % compareColors.count], coordinate: p.coordinate)
+            let trail = trails ? (withLines[o.runId] ?? []).prefix { $0.t <= t }.map(\.coordinate) + [p.coordinate] : []
+            return MapHead(id: o.runId, color: compareColors[(i + 1) % compareColors.count], coordinate: p.coordinate, trail: trail)
         }
     }
 
@@ -1040,6 +1047,14 @@ struct RunMapScreen: View {
             if !together.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
+                        Button { trails.toggle() } label: {
+                            Label("Trails", systemImage: "point.topleft.down.to.point.bottomright.curvepath")
+                                .font(.caption)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Capsule().fill(.white.opacity(trails ? 0.25 : 0.08)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(trails ? "Hide the riders' trails" : "Show the riders' trails")
                         ForEach(Array(together.enumerated()), id: \.element.runId) { i, o in
                             let on = shownWith.contains(o.runId)
                             Button {
@@ -1056,7 +1071,9 @@ struct RunMapScreen: View {
                             .task(id: on) {
                                 guard on, withTracks[o.runId] == nil else { return }
                                 await OtherRiders.shared.track(o.rider, o.runId) { pts in
-                                    withTracks[o.runId] = pts.filter { !$0.synthetic }
+                                    let recorded = pts.filter { !$0.synthetic }
+                                    withTracks[o.runId] = recorded
+                                    withLines[o.runId] = Track.simplify(recorded)
                                 }
                             }
                         }
@@ -1174,4 +1191,6 @@ struct MapHead: Identifiable {
     var id: String
     var color: Color
     var coordinate: CLLocationCoordinate2D
+    /// Where they've been up to now, when trails are on (#224).
+    var trail: [CLLocationCoordinate2D] = []
 }

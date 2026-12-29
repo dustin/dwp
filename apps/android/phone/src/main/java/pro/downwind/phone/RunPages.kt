@@ -926,12 +926,14 @@ private fun RunTrackMap(
     lines: List<BeachLine> = emptyList(), modifier: Modifier,
     /** Others on the same clock in a run replay (#110): color (#rrggbb) and where. */
     heads: List<Pair<String, TrackPoint>> = emptyList(),
+    /** Where each of them has been up to now, when trails are on (#224): color and points. */
+    trails: List<Pair<String, List<TrackPoint>>> = emptyList(),
 ) {
     val context = LocalContext.current
     var map by remember { mutableStateOf<MapLibreMap?>(null) }
     Box(modifier) {
         SatelliteMap(Modifier.fillMaxSize(), gestures = interactive) { m, style ->
-            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts", "heads")) {
+            for (id in listOf("trimmed", "course", "track", "fastest", "land", "land-scrub", "land-label", "ends", "scrub", "callouts", "trails", "heads")) {
                 style.addSource(GeoJsonSource(id, collection(emptyList())))
             }
             // What the trim cut off, faint, from the start and finish dots out.
@@ -964,6 +966,9 @@ private fun RunTrackMap(
             style.addLayer(SymbolLayer("callouts-icon", "callouts").withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")), PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true), PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM)))
+            style.addLayer(LineLayer("trails-line", "trails").withProperties(
+                PropertyFactory.lineColor(Expression.get("color")), PropertyFactory.lineOpacity(0.85f), PropertyFactory.lineWidth(3f),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)))
             style.addLayer(CircleLayer("heads-dot", "heads").withProperties(
                 PropertyFactory.circleColor(Expression.get("color")), PropertyFactory.circleRadius(6f),
                 PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(2f)))
@@ -1043,6 +1048,11 @@ private fun RunTrackMap(
             runCatching { m.moveCamera(CameraUpdateFactory.newLatLngBounds(b.build(), pad)) }
         }
     }
+    LaunchedEffect(map, trails) {
+        val style = map?.style ?: return@LaunchedEffect
+        (style.getSource("trails") as? GeoJsonSource)?.setGeoJson(
+            collection(trails.filter { it.second.size > 1 }.map { (c, pts) -> feature(line(pts), mapOf("color" to c)) }))
+    }
     LaunchedEffect(map, heads) {
         val style = map?.style ?: return@LaunchedEffect
         (style.getSource("heads") as? GeoJsonSource)?.setGeoJson(
@@ -1108,6 +1118,10 @@ fun RunMapScreen(id: String, back: () -> Unit) {
     var speed by remember { mutableStateOf(30) }
     var shownWith by remember(id) { mutableStateOf(setOf<String>()) }
     val withTracks = remember(id) { mutableStateMapOf<String, List<TrackPoint>>() }
+    // Each rider's track simplified for drawing, and whether to draw it up to now (#224).
+    val withLines = remember(id) { mutableStateMapOf<String, List<TrackPoint>>() }
+    val prefs = remember { context.getSharedPreferences("replay", Context.MODE_PRIVATE) }
+    var trailsOn by remember { mutableStateOf(prefs.getBoolean("trails", false)) }
     val riders by OtherRiders.riders.collectAsState()
     val together = st.together[run.id]?.filter { o -> riders.firstOrNull { it.rider == o.rider }?.together ?: true } ?: emptyList()
     LaunchedEffect(playing, speed, recorded) {
@@ -1129,7 +1143,11 @@ fun RunMapScreen(id: String, back: () -> Unit) {
     shownWith.forEach { rid ->
         val o = together.firstOrNull { it.runId == rid } ?: return@forEach
         LaunchedEffect(rid) {
-            if (withTracks[rid] == null) OtherRiders.track(context, o.rider, rid) { pts -> withTracks[rid] = pts.filter { !it.synthetic } }
+            if (withTracks[rid] == null) OtherRiders.track(context, o.rider, rid) { pts ->
+                val recorded = pts.filter { !it.synthetic }
+                withTracks[rid] = recorded
+                withLines[rid] = Track.simplify(recorded)
+            }
         }
     }
     val heads = scrub?.let { t ->
@@ -1139,10 +1157,17 @@ fun RunMapScreen(id: String, back: () -> Unit) {
             Track.at(t, pts)?.let { REPLAY_COLORS[(i + 1) % REPLAY_COLORS.size] to it }
         }
     } ?: emptyList()
+    val trails = if (!trailsOn) emptyList() else scrub?.let { t ->
+        together.mapIndexedNotNull { i, o ->
+            val pts = withLines[o.runId]?.takeIf { o.runId in shownWith && it.isNotEmpty() } ?: return@mapIndexedNotNull null
+            val here = Track.at(t, withTracks[o.runId] ?: pts) ?: return@mapIndexedNotNull null
+            REPLAY_COLORS[(i + 1) % REPLAY_COLORS.size] to (pts.takeWhile { it.t <= t } + here)
+        }
+    } ?: emptyList()
     Box(Modifier.fillMaxSize()) {
         val lines = BeachLines.forRun(st.lines, run)
         RunTrackMap(track, detail, foil, scrub, interactive = true, onScrub = { scrub = it }, callouts = true,
-            recenter = recenter, lines = lines, modifier = Modifier.fillMaxSize(), heads = heads)
+            recenter = recenter, lines = lines, modifier = Modifier.fillMaxSize(), heads = heads, trails = trails)
         Column(Modifier.align(Alignment.TopStart).fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -1202,6 +1227,10 @@ fun RunMapScreen(id: String, back: () -> Unit) {
                 }
                 if (together.isNotEmpty()) {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Trails", fontSize = 12.sp, color = if (trailsOn) Color.White else Secondary,
+                            modifier = Modifier.background(if (trailsOn) CardHigh else Card, RoundedCornerShape(50))
+                                .clickable { trailsOn = !trailsOn; prefs.edit().putBoolean("trails", trailsOn).apply() }
+                                .padding(horizontal = 10.dp, vertical = 4.dp))
                         together.forEachIndexed { i, o ->
                             val on = o.runId in shownWith
                             Text("● ${OtherRiders.name(o.rider)}", fontSize = 12.sp,
