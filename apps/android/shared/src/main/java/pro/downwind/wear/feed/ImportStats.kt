@@ -162,8 +162,8 @@ object ImportStats {
             val dt = rt.max() - rt.min()
             if (dt == 0.0) null else 3.6 * (rd.max() - rd.min()) / dt
         }
-        var maxSpeed = rp.mapNotNull { it.speed }.maxOrNull()
-        topSpeed(rp, dropped.map(::micros).toSet())?.let { maxSpeed = it.value }
+        // run_top_speed, or none when no reading counts (all dropped, dwp #248)
+        val maxSpeed = topSpeed(rp, dropped.map(::micros).toSet())?.value
 
         val (startBeach, endBeach) = ends(rp, beaches.edges)
         val course = course(rp, startBeach, endBeach, beaches.lines)
@@ -194,7 +194,7 @@ object ImportStats {
 
     /** run_top_speed (schema.sql): the fastest point no more than 6 km/h
      *  over the fastest other point within 2 s, dropped readings left out.
-     *  null when no point counts (the first UPDATE's max(speed) stays). */
+     *  null when no point counts: the run has no top speed (dwp #248). */
     private fun topSpeed(rp: List<RP>, dropped: Set<Long>): Box<Double?>? {
         val p = rp.filter { it.us !in dropped }
         if (p.isEmpty()) return null

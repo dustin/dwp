@@ -158,8 +158,8 @@ public enum ImportStats {
         if let dmax = rd.max(), let dmin = rd.min(), let tmax = rt.max(), let tmin = rt.min(), tmax - tmin != 0 {
             st.avgSpeedKmh = 3.6 * (dmax - dmin) / (tmax - tmin)
         }
-        st.maxSpeedKmh = rp.compactMap(\.speed).max()
-        if let top = topSpeed(rp, Set(dropped.map(micros))) { st.maxSpeedKmh = top.value }
+        // run_top_speed, or none when no reading counts (all dropped, dwp #248)
+        st.maxSpeedKmh = topSpeed(rp, Set(dropped.map(micros)))?.value
 
         st.startBeach = nearestBeach(rp.first!, beaches.edges)
         st.endBeach = rp.count > 1 ? nearestBeach(rp.last!, beaches.edges) : nil
@@ -188,7 +188,7 @@ public enum ImportStats {
 
     /// run_top_speed (schema.sql): the fastest point no more than 6 km/h
     /// over the fastest other point within 2 s, dropped readings left out.
-    /// nil when no point counts (the first UPDATE's max(speed) stays).
+    /// nil when no point counts: the run has no top speed (dwp #248).
     static func topSpeed(_ rp: [RP], _ dropped: Set<Int64>) -> Box<Double?>? {
         let p = rp.filter { !dropped.contains($0.us) }
         guard !p.isEmpty else { return nil }
