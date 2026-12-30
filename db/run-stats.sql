@@ -50,11 +50,16 @@ FROM (
 WHERE l.id = ups.dwid;
 -- dwlist.ts is `double` and stores tsi (epoch seconds), despite the column name.
 
--- Top speed without lone spikes or excluded points (schema.sql).
+-- Top speed without lone spikes or excluded points (schema.sql). A run
+-- with every reading excluded has no row in run_top_speed, and no top
+-- speed: before, it kept max(speed) from above (Marie's 2026-12-13 run).
 UPDATE dwlist AS l
 SET    max_speed_kmh = t.max_speed_kmh
-FROM   run_top_speed t
-WHERE  l.id = t.dwid AND list_contains(getvariable('restat_ids'), t.dwid);
+FROM   (SELECT r.dwid, t.max_speed_kmh
+        FROM (SELECT DISTINCT dwid FROM restat_points) r
+        LEFT JOIN (SELECT * FROM run_top_speed
+                   WHERE list_contains(getvariable('restat_ids'), dwid)) t USING (dwid)) t
+WHERE  l.id = t.dwid;
 
 -- Name the start and end beaches: the nearest beach to the first and last
 -- trackpoints, or none (null, an unknown beach) when even that one is

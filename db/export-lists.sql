@@ -199,7 +199,10 @@ ORDER BY
     -- False for runs entered by hand (import-manual.sql): no trackpoints,
     -- so the web draws an approximate route between the beaches, which
     -- are placed at the beach outlines' centers.
-    EXISTS (SELECT 1 FROM dws WHERE dws.dwid = dr.id) AS has_track,
+    -- A run whose whole route is synthesized (synth_points, no dws rows)
+    -- still has a track: another rider's, when the recorder saved none.
+    EXISTS (SELECT 1 FROM dws WHERE dws.dwid = dr.id)
+      OR EXISTS (SELECT 1 FROM synth_points s WHERE s.dwid = dr.id) AS has_track,
     ST_Y(ST_Centroid(bs.geom)) AS start_lat,
     ST_X(ST_Centroid(bs.geom)) AS start_lon,
     ST_Y(ST_Centroid(be.geom)) AS end_lat,
@@ -224,7 +227,13 @@ ORDER BY
     -- Every kind of the run's gear as JSON {kind: name} (dwp #187), board,
     -- foil and tail too, for the apps' Equipment pages: a kind added to
     -- gear_kinds shows with no new column.
-    gg.gear
+    gg.gear,
+    -- A run whose whole route is synthesized (has_track above): what its
+    -- synth_points say the route is (their source), which the run page
+    -- shows. Null for every other run.
+    CASE WHEN NOT EXISTS (SELECT 1 FROM dws WHERE dws.dwid = dr.id)
+         THEN (SELECT any_value(s.source) FROM synth_points s WHERE s.dwid = dr.id)
+    END AS borrowed_route
   FROM dwlist_resolved dr
   LEFT JOIN run_health_match rh ON rh.dwid = dr.id
   LEFT JOIN (

@@ -251,6 +251,41 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class BorrowedRouteTest(DbTest):
+    """A run whose readings say nothing about its rider's speed: every one
+    excluded (speed_exclusions), or the whole route synthesized
+    (synth_points only, Marie's 2026-12-13 run on Dustin's track)."""
+
+    stats, ride, LINES = CourseTest.stats, CourseTest.ride, CourseTest.LINES
+
+    EAST = [-156.36 - 0.01 * i for i in range(12)]
+
+    def stat(self, dwid, col):
+        return self.sql(f"select {col} as v from dwlist where id = '{dwid}';")[0]["v"]
+
+    def test_every_reading_excluded_leaves_no_top_speed(self):
+        self.ride(A, self.EAST)
+        self.sql(f"update dwlist set max_speed_kmh = 99 where id = '{A}';"
+                 f"insert into speed_exclusions (dwid, ts, speed) select dwid, ts, speed from dws where dwid = '{A}';")
+        self.stats([], A)
+        self.assertIsNone(self.stat(A, "max_speed_kmh"))
+
+    def test_a_wholly_synthesized_route_has_distance_and_time_but_no_speeds(self):
+        self.ride(A, self.EAST, metres=500)
+        self.sql(f"""update dws set speed = 30 where dwid = '{A}';
+            insert into synth_points (dwid, tsi, ts, lat, lon, distance, source)
+            select dwid, tsi, ts, lat, lon, distance, 'someone else''s track' from dws where dwid = '{A}';
+            delete from dws where dwid = '{A}';""")
+        self.stats(self.LINES, A)
+        r = self.sql(f"""select distance_km, duration_sec, max_speed_kmh, avg_speed_kmh, max_speed_1k,
+                                distance_on_foil, longest_segment_distance, paddle_up_count,
+                                max_distance, course_sec, min_foiling_hr
+                         from dwlist where id = '{A}';""")[0]
+        self.assertAlmostEqual(r.pop("distance_km"), 5.5)
+        self.assertAlmostEqual(r.pop("duration_sec"), 110)
+        self.assertEqual(set(r.values()), {None}, r)
+
+
 class ResolvedViewTest(DbTest):
     """dwlist_resolved has one region, the start beach's (dwp #157)."""
 

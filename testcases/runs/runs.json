@@ -19020,7 +19020,7 @@
    "longest_segment_start": 1797214170.0,
    "max_distance": 1840.0429931964447,
    "max_speed_1k": 24.24346308724832,
-   "max_speed_kmh": 32.186,
+   "max_speed_kmh": null,
    "min_foiling_hr": 146.0,
    "paddle_up_count": 8,
    "paused_sec": null,

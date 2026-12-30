@@ -339,6 +339,12 @@ const [runTrack, wind, swell, swellSpectrum] = await Promise.all([
 // db/schema.sql) has a place and time but no speed or heart rate.
 const runCsv = runTrack.filter(d => !d.synthetic);
 const synthetic = runTrack.filter(d => d.synthetic);
+// A run whose whole route is synthesized: its recorder saved none, so the
+// route is borrowed from another rider's track of the same ride (runs.csv
+// borrowed_route says whose). Like a run with no track, nothing below
+// derives speeds, heart rate or foiling from it.
+const borrowed = !noTrack && !runCsv.length && synthetic.length > 0;
+const noRecorded = noTrack || !runCsv.length;
 const synthStart = runCsv.at(-1);
 const synthSummary = synthetic.length && synthStart ? {
   km: (synthetic.at(-1).distance - synthStart.distance) / 1000,
@@ -370,7 +376,7 @@ const fastestSegment = fastestKm(runCsv);
 // Waves ridden (dwp #215): on any run but a foil downwind. On a foil a
 // wave is a ride up on it, so a SUP foil session lists its waves rather
 // than foil segments.
-const allWaves = show.foilDownwind || noTrack ? [] : findWaves(runCsv, {foil: show.foil});
+const allWaves = show.foilDownwind || noRecorded ? [] : findWaves(runCsv, {foil: show.foil});
 // The shortest wave the page lists, a choice by the Waves list kept in this
 // browser: 10 s on a foil, where lots of short pops up aren't rides (Dustin
 // 2026-12-27); every wave findWaves keeps on a paddle.
@@ -403,6 +409,8 @@ function formatIndividualSwells(ts) {
     g.paused ? "the app wasn't running" : g.beats ? "the app kept running (heart rate kept coming); only GPS was missing" : "the app kept running; only GPS was missing (no heart rate either, which often means the watch was under water)"
   }${g.events.length ? html`<ul>${g.events.map(e => html`<li>${gapClock(e.t)} ${e.kind}${e.detail ? `: ${e.detail}` : ""}</li>`)}</ul>` : ""}</li>`)
 }</ul></details>`}</div>
+
+<div>${borrowed ? html`<p style="color: var(--theme-foreground-muted)"><b>This run has no recording of its own.</b> The gray dashed line is ${runMeta.borrowed_route || "another rider's track of the same ride"}. Distance and total time come from it; speeds, heart rate and foiling stats are left out, since they'd be someone else's.</p>` : ""}</div>
 
 <div>${synthSummary ? html`<p style="color: var(--theme-foreground-muted)"><b>Part of this track is synthesized.</b> The recording stopped at ${fmt.time(synthSummary.from)}; the gray dashed line is a guess at the rest, from a similar run fitted to where and when the run ended. Distance and total time include its ${synthSummary.km.toFixed(2)} km and ${fmt.seconds(synthSummary.sec)}; speeds, heart rate and foiling stats only use the recorded part.</p>` : ""}</div>
 
@@ -524,15 +532,15 @@ const pinsSaved = pins => { savedPins.value = pins; };
   </div>` : ""}
   ${show.foilDownwind ? html`<div class="card">
     <h2>First Paddle Up</h2>
-    <span class="big">${noTrack ? "—" : runMeta.distance_to_first_paddle_up ? (runMeta.distance_to_first_paddle_up).toFixed(0) + " meters" : "LOL"}</span>
+    <span class="big">${noRecorded ? "—" : runMeta.distance_to_first_paddle_up ? (runMeta.distance_to_first_paddle_up).toFixed(0) + " meters" : "LOL"}</span>
   </div>` : ""}
   ${show.foilDownwind ? html`<div class="card">
     <h2>Paddle Ups</h2>
-    <span class="big">${runMeta.paddle_up_count || 0}</span>
+    <span class="big">${noRecorded ? "—" : runMeta.paddle_up_count || 0}</span>
   </div>` : ""}
   <div class="card">
     <h2>Max Speed</h2>
-    <span class="big">${fmt.speed(runMeta.max_speed_kmh)}</span>
+    <span class="big">${known(runMeta.max_speed_kmh, fmt.speed)}</span>
   </div>
   <div class="card">
     <h2>Best km</h2>
@@ -564,8 +572,8 @@ const pinsSaved = pins => { savedPins.value = pins; };
     <span class="big">${known(runMeta.max_distance, d => `${(d / 1000).toFixed(2)} km`)}</span>
   </div>
   <div class="card">
-    <h2>${noTrack || !show.foilDownwind ? "Heart Rate" : "Foiling Heart Rate"}</h2>
-    <span class="big">${noTrack ? known(runMeta.avg_foiling_hr, d => `${fmt.hr(d)} avg`)
+    <h2>${noRecorded || !show.foilDownwind ? "Heart Rate" : "Foiling Heart Rate"}</h2>
+    <span class="big">${noRecorded ? known(runMeta.avg_foiling_hr, d => `${fmt.hr(d)} avg`)
       : show.foilDownwind ? html`${fmt.hr(runMeta.avg_foiling_hr || 0)} (min: ${fmt.hr(runMeta.min_foiling_hr || 0)})`
       // Not a foil downwind: the whole run's, when there is any.
       : known(d3.mean(runCsv, d => d.hr), d => html`${fmt.hr(d)} avg (max: ${fmt.hr(d3.max(runCsv, d => d.hr))})`)}</span>
@@ -672,7 +680,7 @@ function segmentTip(d) {
 ```
 
 <div class="card">${
-    noTrack ? html`<p>No GPS track, so no speed over time.</p>` :
+    noRecorded ? html`<p>No GPS track, so no speed over time.</p>` :
     resize(width => Plot.plot({
         title: "Speed",
         width, x: {tickFormat: fmt.clock},
@@ -698,7 +706,7 @@ function segmentTip(d) {
 // Foil up and down segments: only for a foil downwind (a foil session
 // that isn't one lists its waves instead).
 if (show.foilDownwind) display(html`<div class="card">${
-    noTrack ? html`<p>No GPS track, so no segments.</p>` :
+    noRecorded ? html`<p>No GPS track, so no segments.</p>` :
     lazy(() => responsiveSegmentTable(Inputs, htl, segments), {height: 400})
 }</div>`);
 ```
@@ -711,15 +719,15 @@ const foilSpeed = foilingSpeed(runMeta);
 <div class="grid grid-cols-4" style="grid-auto-rows: auto;">
     <div class="card">
       <h2>Average Speed</h2>
-      <span class="big">${fmt.speed(runMeta.avg_speed_kmh)}</span>
+      <span class="big">${known(runMeta.avg_speed_kmh, fmt.speed)}</span>
     </div>
     ${show.foil ? html`<div class="card">
       <h2>Average Foiling Speed</h2>
-      <span class="big">${noTrack || foilSpeed == null ? "—" : `${fmt.speed(foilSpeed)} (${fmt.pace(foilSpeed)})`}</span>
+      <span class="big">${noRecorded || foilSpeed == null ? "—" : `${fmt.speed(foilSpeed)} (${fmt.pace(foilSpeed)})`}</span>
     </div>` : ""}
     <div class="card">
       <h2>Max Speed</h2>
-      <span class="big">${fmt.speed(runMeta.max_speed_kmh)}</span>
+      <span class="big">${known(runMeta.max_speed_kmh, fmt.speed)}</span>
     </div>
     <div class="card">
       <h2>Best km</h2>
@@ -923,11 +931,11 @@ const splits = tl.computeSplits(runCsv);
 ```
 
 ```js
-noTrack ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplitsTable(Inputs, htl, splits), {height: 500})
+noRecorded ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplitsTable(Inputs, htl, splits), {height: 500})
 ```
 
 <div class="card">${
-  noTrack ? html`<p>No GPS track, so no speed by km.</p>` : lazyResize((width) => Plot.plot({
+  noRecorded ? html`<p>No GPS track, so no speed by km.</p>` : lazyResize((width) => Plot.plot({
       title: "Speed",
       color: { legend: true },
       width, x: { interval: 1, label: "km" },
@@ -942,7 +950,7 @@ noTrack ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplits
 }</div>
 
 <div class="card">${
-  noTrack ? html`<p>No GPS track, so no pace by km.</p>` : lazyResize((width) => Plot.plot({
+  noRecorded ? html`<p>No GPS track, so no pace by km.</p>` : lazyResize((width) => Plot.plot({
       title: "Pace",
       color: { legend: true },
       clip: true,
@@ -959,7 +967,7 @@ noTrack ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplits
 }</div>
 
 <div class="card">${
-  noTrack ? html`<p>No GPS track, so no heart rate by km.</p>` : !hasHr ? html`<p>No heart rate recorded.</p>` : lazyResize((width) => Plot.plot({
+  noRecorded ? html`<p>No GPS track, so no heart rate by km.</p>` : !hasHr ? html`<p>No heart rate recorded.</p>` : lazyResize((width) => Plot.plot({
       title: "Heart Rate",
       color: { legend: true },
       width, x: { interval: 1, label: "km" },
@@ -974,7 +982,7 @@ noTrack ? html`<p>No GPS track, so no splits.</p>` : lazy(() => responsiveSplits
 }</div>
 
 <div class="card">${
-noTrack ? html`<p>No GPS track, so no heart rate over time.</p>` : !hasHr ? html`<p>No heart rate recorded.</p>` :
+noRecorded ? html`<p>No GPS track, so no heart rate over time.</p>` : !hasHr ? html`<p>No heart rate recorded.</p>` :
 lazyResize((width) => {
   const maxSpeed = d3.max([...onFoil, ...offFoil], d => d.speed);
   const maxHr = d3.max(runCsv, d => d.hr);
@@ -1027,7 +1035,7 @@ const hrBounds = appleBounds ?? (maxHr ? zoneBounds(maxHr) : null);
 const hrNote = appleBounds
   ? "Zones from Apple Health, as the workout was recorded with them."
   : `Zones from a max heart rate of ${maxHr} bpm (${hrRider?.maxHrSet ? "set with the bot's !maxhr" : "the highest in a year of runs, unless set with the bot's !maxhr"}): Z1 under 60%, Z2 60–70%, Z3 70–80%, Z4 80–90%, Z5 90% and up.`;
-const hasHr = !noTrack && runCsv.some(d => d.hr != null);
+const hasHr = !noRecorded && runCsv.some(d => d.hr != null);
 // The phone's health extras for the run, those it has.
 const extras = [
   ["Resting heart rate that day", runMeta.resting_hr, v => fmt.hr(v)],
@@ -1045,13 +1053,13 @@ const hrCards = [
   ...extras.map(([label, v, f]) => [label, f(v)]),
   // Foiling heart rate is a foil downwind's (dwp #118); the rest only
   // when there's heart rate at all.
-  ...(show.foilDownwind && (noTrack || hasHr) ? [
-    ["Min Foiling Heart Rate", noTrack ? "—" : fmt.hr(runMeta.min_foiling_hr || 0)],
-    ["Average Foiling Heart Rate", noTrack ? "—" : fmt.hr(runMeta.avg_foiling_hr || 0)],
+  ...(show.foilDownwind && (noRecorded || hasHr) ? [
+    ["Min Foiling Heart Rate", noRecorded ? "—" : fmt.hr(runMeta.min_foiling_hr || 0)],
+    ["Average Foiling Heart Rate", noRecorded ? "—" : fmt.hr(runMeta.avg_foiling_hr || 0)],
   ] : []),
-  ...(noTrack || hasHr ? [
-    ["Overall Average Heart Rate", noTrack ? known(runMeta.avg_foiling_hr, fmt.hr) : fmt.hr(d3.mean(runCsv.map(d => d.hr)))],
-    ["Max Heart Rate", noTrack ? known(runMeta.max_hr, fmt.hr) : fmt.hr(d3.max(runCsv.map(d => d.hr)))],
+  ...(noRecorded || hasHr ? [
+    ["Overall Average Heart Rate", noRecorded ? known(runMeta.avg_foiling_hr, fmt.hr) : fmt.hr(d3.mean(runCsv.map(d => d.hr)))],
+    ["Max Heart Rate", noRecorded ? known(runMeta.max_hr, fmt.hr) : fmt.hr(d3.max(runCsv.map(d => d.hr)))],
   ] : []),
 ];
 const showZones = hasHr && hrBounds;

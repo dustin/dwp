@@ -213,19 +213,21 @@ class Tracks(Table):
         return """
             with p as (select dwid, count(*) as n, sum(hash(d))::varchar as h, max(ts) as mx
                        from dws d group by dwid),
-                 s as (select dwid, count(*)::varchar || ':' || sum(hash(s))::varchar as h
+                 s as (select dwid, count(*)::varchar || ':' || sum(hash(s))::varchar as h, max(ts) as mx
                        from synth_points s group by dwid),
                  t as (select dwid, hash(start_ts, end_ts)::varchar as h from run_trims)
             select 'runs/rider=' || l.rider || '/dwid=' || l.id || '/data.csv' as k,
-                   p.n::varchar || ':' || p.h || ':' || coalesce(t.h, '') || ':' || coalesce(s.h, '') as fp,
-                   p.mx > current_timestamp - interval 14 days as recent,
+                   coalesce(p.n::varchar, '0') || ':' || coalesce(p.h, '') || ':' || coalesce(t.h, '') || ':' || coalesce(s.h, '') as fp,
+                   coalesce(p.mx, s.mx) > current_timestamp - interval 14 days as recent,
                    l.rider as rider, l.id::varchar as dwid, l.date::varchar as date, b.region as region
             from dwlist l
-            join p on p.dwid = l.id
+            left join p on p.dwid = l.id
             left join t on t.dwid = l.id
             left join s on s.dwid = l.id
             left join beaches b on b.id = l.start_pos
-            where l.rider is not null"""
+            -- a run whose whole route is synthesized (borrowed from
+            -- another rider's track) has no dws rows, only synth_points
+            where l.rider is not null and (p.dwid is not null or s.dwid is not null)"""
 
     def filter(self, keys):
         ids = [re.search(r"/dwid=([^/]+)/", k).group(1) for k in keys]
