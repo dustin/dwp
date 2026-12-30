@@ -146,7 +146,7 @@ final class Recorder: NSObject, ObservableObject {
     /// Escort hints (#164): a long tap when an escort's hint or a crew message comes.
     private func hearHints() {
         Nearby.shared.hinted = { [weak self] h in
-            if !h.reminder { self?.log("hint", "\(h.from): \(h.hint.title)") }
+            if !h.repeated { self?.log("hint", "\(h.from): \(h.hint.title)") }
             // waiting for an acknowledgement: a stronger tap, every few seconds
             WKInterfaceDevice.current().play(h.hint.needsAck ? .retry : .notification)
             WatchSpeech.shared.say(h.spoken, .of(h))

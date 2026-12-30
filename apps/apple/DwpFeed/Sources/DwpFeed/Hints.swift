@@ -506,6 +506,8 @@ public struct HintNow: Sendable, Equatable {
     public var full: Bool
     /// A cue that only says to look (waiting for an acknowledgement).
     public var reminder = false
+    /// A cue that has been given before (a repeat while it shows); the recorder logs only the first.
+    public var repeated = false
     /// Seconds since the escort's position was sent, pointing at the escort
     /// (Come to the boat); nil for a fixed place.
     public var age: Double?
@@ -852,6 +854,7 @@ public struct HintTracker: Sendable {
         if let c = h.cuedAt {
             guard t - c >= (n.hint.needsAck ? Self.nag : Self.again) else { return nil }
             n.reminder = n.hint.needsAck
+            n.repeated = true
         }
         held[n.hint.id]?.cuedAt = t
         return n

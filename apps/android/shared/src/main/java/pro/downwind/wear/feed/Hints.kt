@@ -379,6 +379,8 @@ data class HintNow(
     val full: Boolean,
     /** A cue that only says to look (waiting for an acknowledgement). */
     val reminder: Boolean = false,
+    /** A cue that has been given before (a repeat while it shows); the recorder logs only the first. */
+    val repeated: Boolean = false,
     /** Seconds since the escort's position was sent, pointing at the escort (Come to the boat); null for a fixed place. */
     val age: Double? = null,
 ) {
@@ -714,7 +716,7 @@ class HintTracker {
         val c = h.cuedAt
         if (c != null) {
             if (t - c < if (n.hint.needsAck) NAG else AGAIN) return null
-            n = n.copy(reminder = n.hint.needsAck)
+            n = n.copy(reminder = n.hint.needsAck, repeated = true)
         }
         h.cuedAt = t
         return n

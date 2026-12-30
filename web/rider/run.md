@@ -355,7 +355,10 @@ const recorderGaps = (() => {
   // (older apps kept it) to the first real one: not a gap in the run.
   const started = d3.min(events.filter(e => e.kind === "start"), e => e.t) ?? -Infinity;
   return rows.filter(r => r.kind === "gap" && r.until != null && r.t >= started).map(g => ({
-    ...g, events: events.filter(e => e.t >= g.t - 60 && e.t <= g.until + 60)
+    ...g, events: events.filter(e => e.t >= g.t - 60 && e.t <= g.until + 60),
+    // The app says when it wasn't running: watchOS/Android paused it
+    // (logged on the next tick, so up to ~30 s after) or it died and came back.
+    paused: events.some(e => ["suspended", "relaunched", "orphan"].includes(e.kind) && e.t >= g.t && e.t <= g.until + 30),
   }));
 })();
 const gapClock = t => fmt.time(new Date(t * 1000));
@@ -397,7 +400,7 @@ function formatIndividualSwells(ts) {
 
 <div>${recorderGaps.length === 0 ? "" : html`<details style="color: var(--theme-foreground-muted)"><summary><b>${recorderGaps.length === 1 ? "A gap" : `${recorderGaps.length} gaps`} in the recording</b> (no GPS for ${fmt.seconds(d3.sum(recorderGaps, g => g.until - g.t))}), and what the app saw</summary><ul>${
   recorderGaps.map(g => html`<li>No GPS ${gapClock(g.t)}–${gapClock(g.until)} (${fmt.seconds(g.until - g.t)}): ${
-    g.beats ? "the app kept running (heart rate kept coming); only GPS was missing" : "no heart rate either, so the app wasn't running"
+    g.paused ? "the app wasn't running" : g.beats ? "the app kept running (heart rate kept coming); only GPS was missing" : "the app kept running; only GPS was missing (no heart rate either, which often means the watch was under water)"
   }${g.events.length ? html`<ul>${g.events.map(e => html`<li>${gapClock(e.t)} ${e.kind}${e.detail ? `: ${e.detail}` : ""}</li>`)}</ul>` : ""}</li>`)
 }</ul></details>`}</div>
 
