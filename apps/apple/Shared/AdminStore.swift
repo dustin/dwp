@@ -150,8 +150,17 @@ final class AdminStore: ObservableObject {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(sig.base64EncodedString(), forHTTPHeaderField: "X-Signature")
         req.setValue(DeviceAbout.agent, forHTTPHeaderField: "User-Agent")
-        guard let (got, resp) = try? await URLSession.shared.data(for: req),
-              let status = (resp as? HTTPURLResponse)?.statusCode else {
+        let got: Data, resp: URLResponse
+        do {
+            (got, resp) = try await URLSession.shared.data(for: req)
+        } catch {
+            // A page that went away (or a pull to refresh SwiftUI dropped)
+            // isn't a problem to show on every admin page.
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { return nil }
+            problem = "Couldn't reach downwind.pro. Try again in a bit."
+            return nil
+        }
+        guard let status = (resp as? HTTPURLResponse)?.statusCode else {
             problem = "Couldn't reach downwind.pro. Try again in a bit."
             return nil
         }
@@ -164,6 +173,8 @@ final class AdminStore: ObservableObject {
                 problem = "downwind.pro answered with something this app doesn't understand."
                 return nil
             }
+            // it answered, so an earlier failure no longer stands (#256)
+            problem = nil
             return d
         case 403:
             Runs.shared.heardAdmin(false)

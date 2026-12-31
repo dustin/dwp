@@ -195,8 +195,11 @@ object AdminStore {
             200 -> {
                 val json = runCatching { runJson.parseToJsonElement(reply.body).jsonObject }.getOrNull()
                 json?.get("state")?.jsonObject?.get("admin")?.jsonPrimitive?.booleanOrNull?.let { runs.heardAdmin(it) }
-                return runCatching { runJson.decodeFromString(AdminData.serializer(), reply.body) }.getOrNull()
-                    ?: run { problemState.value = "downwind.pro answered with something this app doesn't understand."; null }
+                val got = runCatching { runJson.decodeFromString(AdminData.serializer(), reply.body) }.getOrNull()
+                    ?: run { problemState.value = "downwind.pro answered with something this app doesn't understand."; return null }
+                // it answered, so an earlier failure no longer stands (#256)
+                problemState.value = null
+                return got
             }
             403 -> {
                 runs.heardAdmin(false)
