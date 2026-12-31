@@ -60,6 +60,16 @@ extension RunDetail {
         public var isOnTrack: Bool { !isAdded || (onTrack ?? false) }
         /// What it shows as on a map.
         public var shownIcon: String { icon ?? PinEdits.defaultIcon }
+
+        /// What the watch or phone named it, when that says more than a press's
+        /// "Marked 10:42:07": a message sent or received during the run (#251).
+        public var recordedName: String? {
+            guard let n = name?.trimmingCharacters(in: .whitespaces), !n.isEmpty, !n.hasPrefix("Marked ") else { return nil }
+            return n
+        }
+
+        /// Its title: the rider's note, else what it was recorded as.
+        public var title: String? { note ?? recordedName }
     }
 }
 

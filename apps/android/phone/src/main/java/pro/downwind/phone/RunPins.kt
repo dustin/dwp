@@ -90,7 +90,7 @@ fun PinsSection(run: RunSummary, pins: List<RunPin>, track: List<TrackPoint>) {
         Row(Modifier.fillMaxWidth().clickable { open = p }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(p.shownIcon + " " + pinWhen(p), fontSize = 14.sp)
             Spacer(Modifier.width(12.dp))
-            Text(p.note ?: "Add a title", color = if (p.note == null) Secondary.copy(alpha = 0.6f) else Secondary, fontSize = 14.sp,
+            Text(p.title ?: "Add a title", color = if (p.title == null) Secondary.copy(alpha = 0.6f) else Secondary, fontSize = 14.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text("›", color = Secondary)
         }

@@ -43,8 +43,8 @@ struct PinsSection: View {
                     HStack(spacing: 8) {
                         Text(p.shownIcon + " " + PinRow.when(p)).font(.subheadline.monospacedDigit())
                         Spacer()
-                        Text(p.note ?? "Add a title").lineLimit(1).font(.subheadline)
-                            .foregroundStyle(p.note == nil ? HierarchicalShapeStyle.tertiary : .secondary)
+                        Text(p.title ?? "Add a title").lineLimit(1).font(.subheadline)
+                            .foregroundStyle(p.title == nil ? HierarchicalShapeStyle.tertiary : .secondary)
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
                     }
                     .contentShape(Rectangle())

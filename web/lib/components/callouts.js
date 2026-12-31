@@ -105,16 +105,21 @@ export function findCallouts(runMeta, data, fastestSegments = [], {foiling = tru
 
   // Pins the rider dropped during the run (the watch's Action button):
   // runs.csv pins, JSON [{id, t, lat, lon, name, note, moved, added, icon}] from
-  // run_pins_shown: the rider's note when they gave one (dwp #192).
+  // run_pins_shown: the rider's note when they gave one (dwp #192), else
+  // what the app named it when that says more than a press's "Marked
+  // 10:42:07": a message sent or received during the run (#251).
   let pins = [];
   try { pins = runMeta?.pins ? JSON.parse(runMeta.pins) : []; } catch { pins = []; }
   for (const p of pins) {
     if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) continue;
+    const recorded = p.name?.trim() && !p.name.trim().startsWith('Marked ') ? p.name.trim() : null;
+    const title = p.note || recorded;
+    const at = fmt.time(new Date(p.t * 1000));
     callouts.push({
       lat: p.lat,
       lon: p.lon,
-      icon: p.icon || '📍',
-      text: p.note ? `${p.note} (${fmt.time(new Date(p.t * 1000))})` : `Marked at ${fmt.time(new Date(p.t * 1000))}`,
+      icon: p.icon || (!p.note && recorded ? '💬' : '📍'),
+      text: title ? `${title} (${at})` : `Marked at ${at}`,
       // Under the title in the tooltip (map.js), wrapped.
       detail: p.description || null,
     });

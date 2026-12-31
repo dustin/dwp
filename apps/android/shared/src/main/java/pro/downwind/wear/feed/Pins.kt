@@ -51,6 +51,12 @@ data class RunPin(
 
     /** What it shows as on a map. */
     val shownIcon: String get() = icon ?: PinEdits.DEFAULT_ICON
+
+    /** What the watch or phone named it, when that says more than a press's "Marked 10:42:07": a message sent or received during the run (#251). */
+    val recordedName: String? get() = name?.trim()?.takeIf { it.isNotEmpty() && !it.startsWith("Marked ") }
+
+    /** Its title: the rider's note, else what it was recorded as. */
+    val title: String? get() = note ?: recordedName
 }
 
 /** A reading of the run's track, for snapping pins to it. */
