@@ -27,9 +27,10 @@ export default {
 
   // Some additional configuration options and their defaults:
   // theme: "default", // try "light", "dark", "slate", etc.
-  // Every viewer's own units (dwp #255): one quiet link on every page.
-  header: '<a href="units.html" style="margin-left: auto; font-weight: normal; font-size: 0.85rem; color: var(--theme-foreground-muted)">⚙ Units</a>',
-  footer: "",
+  // Every viewer's own units (dwp #255): a quiet link in the footer, so it
+  // takes no room above the page.
+  // header: "", // what to show in the header (HTML)
+  footer: '<a href="units.html" style="color: var(--theme-foreground-muted)">Units</a>',
   sidebar: false, // whether to show the sidebar
   // toc: true, // whether to show the table of contents
   pager: false, // whether to show previous & next links in the footer
